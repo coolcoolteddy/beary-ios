@@ -238,6 +238,16 @@ class BearyTimelineViewController: UIViewController {
     var calendarAnchor: (year: Int, month: Int, day: Int)?
     var calendarDisplayedMonth: (year: Int, month: Int)?
     var selectedDayKey: String? { didSet { cachedSections = nil } }
+    /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
+    /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
+    /// 日历与写一笔收起，顶部出筛选条。只影响展示，不删数据。
+    var selectedTagFilter: String? { didSet { cachedSections = nil } }
+    /// 筛选变化通知容器（同步抽屉选中态）。
+    var onTagFilterChanged: ((String?) -> Void)?
+    /// 筛选条（表头内，日历卡上方；筛选态显示、日历隐藏）。
+    let tagFilterBar = UIView()
+    let tagFilterLabel = UILabel()
+    let tagFilterClearButton = BearyHit44Button(type: .custom)
     /// 第 3 项翻周/翻月选区跟随：新视图月份缓存未到齐时挂起，到达后在
     /// fetchCalendarMonth 回包里重试（tryStepFollowSelection）。
     var pendingStepFollow = false
@@ -365,6 +375,39 @@ class BearyTimelineViewController: UIViewController {
         calendarCache.removeAll()
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()
+        // 切号清标签筛选：旧号标签不得筛新号日记。
+        if selectedTagFilter != nil {
+            selectedTagFilter = nil
+            onTagFilterChanged?(nil)
+            updateTagFilterBar()
+        }
+    }
+
+    /// 设置／清除标签筛选（抽屉单选与筛选条清除钮共用入口）。
+    func setTagFilter(_ tag: String?) {
+        guard selectedTagFilter != tag else { return }
+        selectedTagFilter = tag
+        onTagFilterChanged?(tag)
+        clearStaggerEntries()
+        updateTagFilterBar()
+        tableView.reloadData()
+        updateChrome()
+        if tag != nil {
+            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        }
+    }
+
+    /// 筛选条显隐与文案（筛选态藏日历卡，表头高度随之重算）。
+    func updateTagFilterBar() {
+        if let tag = selectedTagFilter {
+            tagFilterLabel.text = "#" + tag + " · " + NSLocalizedString("drawer.tag_filtering", comment: "")
+            tagFilterBar.isHidden = false
+            calendarCard.isHidden = true
+        } else {
+            tagFilterBar.isHidden = true
+            calendarCard.isHidden = false
+        }
+        refreshHeaderHeight()
     }
     /// 相邻日预取在途集合（key=北京日）：独立通道专用，与正向单槽
     /// （dayKeyForLoad + dayState）完全分开；同日只发一次，失败不留痕。

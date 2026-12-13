@@ -37,6 +37,23 @@ extension BearyChromeViewController {
         }
         for child in children where child !== timelineDrawerVC {
             child.view.transform = CGAffineTransform(translationX: dx, y: 0)
+            applyDrawerContentCorner(child.view, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
+        }
+        // 交界圆角恢复（Li 2026-12-13 问「之前的圆角怎么没了」）：旧形态
+        // 面板右缘 20pt 圆角，2026-12-11 #3221 改抽屉沉底新形态时去掉；
+        // 新形态圆角落在右移后首页的左缘两角，跟屏幕角同心，顶／底栏与
+        // 提亮层同步裁，抽屉从弯角处露出来（深浅色同口径）。
+        if let top = topGlass {
+            applyDrawerContentCorner(top, corners: [.layerMinXMinYCorner])
+        }
+        if let bottom = bottomSegmented {
+            applyDrawerContentCorner(bottom, corners: [.layerMinXMaxYCorner])
+        }
+        if let blur = bottomBlurView {
+            applyDrawerContentCorner(blur, corners: [.layerMinXMaxYCorner])
+        }
+        if let lighten = drawerHomeLightenView {
+            applyDrawerContentCorner(lighten, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
         // 底栏组跟首页同进度同位移（Li 2026-12-13 定），收起下移在
         // chromeBottomBarTransform 里叠加。
@@ -51,6 +68,19 @@ extension BearyChromeViewController {
         // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 即恢复。
         drawerHomeLightenView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerHomeLightenView?.alpha = drawerSlideProgress * BearyChromeDrawerMetrics.homeLightenAlpha
+    }
+
+    /// 抽屉打开时给右移内容左缘裁屏幕圆角；关着恢复方角不裁剪。
+    private func applyDrawerContentCorner(_ view: UIView, corners: CACornerMask) {
+        if drawerSlideProgress > 0 {
+            view.layer.cornerRadius = BearyScreenCornerRadius.current
+            view.layer.maskedCorners = corners
+            view.layer.cornerCurve = .continuous
+            view.clipsToBounds = true
+        } else if view.layer.cornerRadius != 0 {
+            view.layer.cornerRadius = 0
+            view.clipsToBounds = false
+        }
     }
 
     /// 装抽屉 child VC 并挂左边缘手势（buildChrome 末尾调一次）。
@@ -119,10 +149,14 @@ extension BearyChromeViewController {
             self?.applyChromeContentTransforms()
         }
         drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
-        drawer.onOpenCollections = { [weak self] in self?.presentCollections() }
+        drawer.onOpenBook = { [weak self] filter in self?.presentDiaryBook(filter: filter) }
+        drawer.onSelectTagFilter = { [weak self, weak drawer] tag in
+            guard let self = self else { return }
+            self.ensureTimelineVC().setTagFilter(tag)
+            drawer?.close(animated: true)
+        }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
-        drawer.onOpenDrafts = { [weak self] in self?.presentDraftBoxFromChrome() }
         drawer.onOpenSettings = { [weak self] in self?.presentSettings() }
         timelineDrawerVC = drawer
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleDrawerEdgePan(_:)))
@@ -180,6 +214,7 @@ extension BearyChromeViewController {
             drawer.close(animated: true)
         } else {
             wireDrawerClosePanPriority()
+            drawer.selectedTagFilter = timelineVC?.selectedTagFilter
             drawer.open(animated: true)
         }
     }
@@ -195,6 +230,7 @@ extension BearyChromeViewController {
         switch pan.state {
         case .began:
             wireDrawerClosePanPriority()
+            drawer.selectedTagFilter = timelineVC?.selectedTagFilter
             drawer.beginInteractiveOpen()
         case .changed:
             drawer.updateInteractiveOpen(translationX: pan.translation(in: view).x)

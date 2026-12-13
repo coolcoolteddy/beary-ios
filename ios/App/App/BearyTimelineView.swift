@@ -18,13 +18,14 @@ extension BearyTimelineViewController {
     /// 是否当日面板：dayKey == selectedDayKey。日期组永不取该键（循环里
     /// 已跳过选中日），置顶区取哨兵键，故唯一；调用方传对应快照。
     func isDayPanelSection(_ section: Int, in sections: [DaySection]) -> Bool {
-        guard let key = selectedDayKey else { return false }
+        // 标签筛选态无当日面板（日期组 dayKey 可能等于选中日，不得误认）。
+        guard selectedTagFilter == nil, let key = selectedDayKey else { return false }
         return sections.indices.contains(section) && sections[section].dayKey == key
     }
 
     /// 当日面板在给定快照里的序号；无选中日时为 nil。
     func dayPanelSectionIndex(in sections: [DaySection]) -> Int? {
-        guard let key = selectedDayKey else { return nil }
+        guard selectedTagFilter == nil, let key = selectedDayKey else { return nil }
         return sections.firstIndex { $0.dayKey == key }
     }
 
