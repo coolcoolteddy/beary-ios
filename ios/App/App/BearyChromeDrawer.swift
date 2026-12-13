@@ -59,7 +59,7 @@ extension BearyChromeViewController {
         // chromeBottomBarTransform 里叠加。
         let bottomTransform = chromeBottomBarTransform()
         bottomSegmented?.transform = bottomTransform
-        bottomBlurView?.transform = bottomTransform
+        bottomBlurView?.transform = chromeBottomBaseTransform()
         bottomFadePad?.transform = bottomTransform
         composeFabButton?.transform = bottomTransform
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)

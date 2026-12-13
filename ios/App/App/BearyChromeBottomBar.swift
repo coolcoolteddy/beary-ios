@@ -175,6 +175,7 @@ extension BearyChromeViewController {
     /// 与右滑返回“过半完成”同口径。
     func bottomSegmentTrackingChanged(_ x: CGFloat?) {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
+        bottomBaseTrackingChanged(x)
         guard let x = x else {
             let committed: Int? = seg.selectedSegmentIndex == UISegmentedControl.noSegment ? nil : seg.selectedSegmentIndex
             // 若已有向同一目标的滑动在跑，不重开（valueChanged 刚发的滑动即此情形）。
@@ -186,6 +187,117 @@ extension BearyChromeViewController {
         capsuleDisplayLink = nil
         capsuleSliderX = min(max(x, 0), seg.bounds.width)
         updateBottomFillMasks()
+    }
+
+
+    // MARK: - 底座交互形变（Li 2026-12-13 定）
+
+    /// 底座高光层搭建（buildChrome 调一次）：径向白高光挂 blur.contentView，
+    /// 随底座 transform 一起形变；alpha 由按压进度驱动，静止时全透明。
+    /// 高光宽 110、中心钳在栏内，高光框永不伸出底座（blur 裁剪被抽屉
+    /// 圆角逻辑开关过，不靠它兜底）。
+    func setupBottomBaseHighlight() {
+        guard let blur = bottomBlurView, bottomBaseHighlightView == nil else { return }
+        let highlight = UIView()
+        highlight.isUserInteractionEnabled = false
+        highlight.isAccessibilityElement = false
+        highlight.alpha = 0
+        highlight.clipsToBounds = true
+        highlight.layer.cornerRadius = BearyChromeMetrics.bottomBarCornerRadius
+        let gradient = CAGradientLayer()
+        gradient.type = .radial
+        gradient.colors = [
+            UIColor.white.withAlphaComponent(0.38).cgColor,
+            UIColor.white.withAlphaComponent(0).cgColor,
+        ]
+        gradient.locations = [0, 1]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        highlight.layer.addSublayer(gradient)
+        blur.contentView.addSubview(highlight)
+        bottomBaseHighlightView = highlight
+        layoutBottomBaseHighlight()
+    }
+
+    /// 高光框跟手指 x（中心钳 55…栏宽-55，高光框不伸出底座）。
+    func layoutBottomBaseHighlight() {
+        guard let highlight = bottomBaseHighlightView else { return }
+        let width = BearyChromeMetrics.bottomBarWidth
+        let center = min(max(bottomBasePressX, 55), width - 55)
+        highlight.frame = CGRect(
+            x: center - 55, y: 0,
+            width: 110, height: BearyChromeMetrics.bottomBarHeight
+        )
+        highlight.layer.sublayers?.first?.frame = highlight.bounds
+    }
+
+    /// 底座最终 transform：chrome 位移（抽屉跟移＋收起下移）∘ 按压拉伸。
+    /// 拉伸只动底座：横 1.025／纵 1.035（胶囊不缩放，胀幅压低防边缘错位；
+    /// 官方 interactive 玻璃的局部膨胀另计，不全额叠加），并朝手指侧
+    /// 微移至多 2.5pt，读作整条底座随手拉伸。减动效不形变。
+    func chromeBottomBaseTransform() -> CGAffineTransform {
+        let base = chromeBottomBarTransform()
+        let progress = bottomBasePressProgress
+        guard progress > 0, !UIAccessibility.isReduceMotionEnabled else { return base }
+        let width = BearyChromeMetrics.bottomBarWidth
+        let hinge = (bottomBasePressX - width / 2) / (width / 2)
+        return CGAffineTransform(scaleX: 1 + 0.025 * progress, y: 1 + 0.035 * progress)
+            .concatenating(CGAffineTransform(translationX: hinge * 2.5 * progress, y: 0))
+            .concatenating(base)
+    }
+
+    /// 手指按住／拖动／松手驱动底座：按下进度→1（高光跟手指 x），
+    /// 松手进度→0 恢复。只动底座 blur 与高光，分段器与选中胶囊不动。
+    func bottomBaseTrackingChanged(_ x: CGFloat?) {
+        if let x = x {
+            bottomBasePressX = min(max(x, 0), BearyChromeMetrics.bottomBarWidth)
+            layoutBottomBaseHighlight()
+            if bottomBaseAnimTo != 1 || bottomBaseDisplayLink == nil {
+                animateBottomBasePress(to: 1)
+            }
+        } else if bottomBaseAnimTo != 0 || bottomBaseDisplayLink == nil {
+            animateBottomBasePress(to: 0)
+        }
+    }
+
+    /// 按压进度插值（displayLink，与填色滑块同路）：松手／按下都从当前
+    /// 进度重开，不跳变；每帧重算底座 transform 与高光 alpha。减透明度
+    /// 时高光关闭（实色底座只留形变），减动效时直设终值不形变。
+    func animateBottomBasePress(to target: CGFloat) {
+        bottomBaseDisplayLink?.invalidate()
+        bottomBaseDisplayLink = nil
+        bottomBaseAnimTo = target
+        if UIAccessibility.isReduceMotionEnabled {
+            bottomBasePressProgress = target
+            applyBottomBasePress()
+            return
+        }
+        bottomBaseAnimFrom = bottomBasePressProgress
+        bottomBaseAnimStart = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(bottomBaseDisplayLinkTick(_:)))
+        link.add(to: .main, forMode: .common)
+        bottomBaseDisplayLink = link
+    }
+
+    @objc func bottomBaseDisplayLinkTick(_ link: CADisplayLink) {
+        let duration: CFTimeInterval = BearyMotion.micro
+        let progress = min(1, max(0, (CACurrentMediaTime() - bottomBaseAnimStart) / duration))
+        let eased = 1 - pow(1 - progress, 3)
+        bottomBasePressProgress = bottomBaseAnimFrom
+            + (bottomBaseAnimTo - bottomBaseAnimFrom) * CGFloat(eased)
+        applyBottomBasePress()
+        if progress >= 1 {
+            link.invalidate()
+            bottomBaseDisplayLink = nil
+            bottomBasePressProgress = bottomBaseAnimTo
+            applyBottomBasePress()
+        }
+    }
+
+    func applyBottomBasePress() {
+        bottomBlurView?.transform = chromeBottomBaseTransform()
+        bottomBaseHighlightView?.alpha = UIAccessibility.isReduceTransparencyEnabled
+            ? 0 : bottomBasePressProgress
     }
 
     /// 底栏选中态：分段器选段与 currentPage 双向同步。当前页不是 tab（搜索 /
