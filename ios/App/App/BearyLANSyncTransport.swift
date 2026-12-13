@@ -192,13 +192,17 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
             return
         }
-        // 两阶段（切片 2 表情字节）：先 negotiate 算合并预览与
+        // 两阶段（切片 2 表情／切片 3 评论图字节共用）：先 negotiate 算合并预览与
         // want/offer 清单，字节补齐（推走媒体会话、拉逐份 fetch，
         // 都先落盘验哈希）后再 commit 正式合并。整库表情字节内联
         // 一帧会爆 16MB 帧上限（100 份 × 1MB 级），故逐份走。
         // 头像字节小（256px JPEG）仍随 commit 内联。旧对端忽略
         // phase 直接合并、回包无 want/offer，按旧路收尾。
-        let present = local.liveEmojis.map { $0.hash }
+        // present 清单字段名沿用 presentEmojiHashes（旧对端兼容：
+        // 多出的评论图哈希旧对端 want/offer 计算只认活表情、自然
+        // 忽略；新对端按表情＋评论图全集算）。
+        let present = Array(Set(
+            local.liveEmojis.map { $0.hash } + local.liveCommentImageHashes))
             .filter { BearyProfileAssetsStore.hasAssetData(forHash: $0) }
         let negotiatePayload: [String: Any] = [
             "profileAssets": dict,
@@ -228,12 +232,12 @@ extension BearyLANSync {
                     completion(.success(remote))
                     return
                 }
-                self.pushProfileAssetEmojis(hashes: want, index: 0) { pushResult in
+                self.pushProfileAssetBytes(hashes: want, index: 0) { pushResult in
                     switch pushResult {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullProfileAssetEmojis(hashes: offer, index: 0) {
+                        self.pullProfileAssetBytes(hashes: offer, index: 0) {
                             self.commitProfileAssets(local: local, dict: dict, completion: completion)
                         }
                     }
@@ -274,11 +278,11 @@ extension BearyLANSync {
         }
     }
 
-    /// 逐份推表情字节给对端：走日记媒体同款分块媒体会话
+    /// 逐份推表情／评论图字节给对端：走日记媒体同款分块媒体会话
     /// （init 带 profileAssetHash，对端 complete 验总哈希后落
     /// 小资产持久目录）。串行推，任一份失败整腿失败、下轮重试
     /// （记录尚未 commit，不会留下指向空气的记录）。
-    private func pushProfileAssetEmojis(
+    private func pushProfileAssetBytes(
         hashes: [String], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -288,7 +292,7 @@ extension BearyLANSync {
         }
         let hash = hashes[index]
         guard let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
-            pushProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
+            pushProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
             return
         }
         let isGIF = data.count >= 4 && data[0] == 0x47 && data[1] == 0x49
@@ -315,14 +319,14 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN profile-asset media key mismatch")))))
                     return
                 }
-                self.pushProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
+                self.pushProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
             }
         }
     }
 
-    /// 逐份拉对端表情字节：单份 fetch、验哈希落持久目录；
+    /// 逐份拉对端表情／评论图字节：单份 fetch、验哈希落持久目录；
     /// 单份失败静默继续（记录照常 commit、显示占位，下轮再补）。
-    private func pullProfileAssetEmojis(
+    private func pullProfileAssetBytes(
         hashes: [String], index: Int, completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {
@@ -340,7 +344,7 @@ extension BearyLANSync {
                 completion()
                 return
             }
-            self.pullProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
+            self.pullProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
         }
     }
 

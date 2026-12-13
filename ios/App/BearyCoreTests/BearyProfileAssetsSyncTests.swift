@@ -326,3 +326,190 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(BearyProfileAssetsStore.assetData(forHash: hash), data)
     }
 }
+
+// MARK: 评论（切片 3）
+
+extension BearyProfileAssetsSyncTests {
+
+    private func comment(
+        _ uuid: String, _ entryId: String = "b_1", _ content: String = "hi",
+        imageHash: String? = nil, createdAt: Int64 = 10, deleted: Bool = false
+    ) -> BearyCommentSyncRecord {
+        BearyCommentSyncRecord(
+            uuid: uuid, entryId: entryId, content: content,
+            imageHash: imageHash, createdAt: createdAt, deleted: deleted)
+    }
+
+    func testCommentUnionAndTombstoneAlwaysWinsBothOrders() {
+        let live = comment("c1", content: "body", imageHash: "img1")
+        let tombstone = comment("c1", content: "", deleted: true)
+        let other = comment("c2", "b_2", "yo", createdAt: 20)
+        let local = BearyProfileAssetsSet(avatar: .empty, emojis: [], comments: [live])
+        let remote = BearyProfileAssetsSet(avatar: .empty, emojis: [], comments: [tombstone, other])
+        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        XCTAssertEqual(merged.comments.map { $0.uuid }, ["c1", "c2"])
+        // 墓碑胜且正文／图哈希剥离，不留已删内容。
+        let winner = merged.comments.first { $0.uuid == "c1" }
+        XCTAssertEqual(winner?.deleted, true)
+        XCTAssertEqual(winner?.content, "")
+        XCTAssertNil(winner?.imageHash)
+        // 墓碑先到、后到正文同样压制；交换顺序收敛一致。
+        XCTAssertEqual(BearyProfileAssetsSet.merge(local: remote, remote: local), merged)
+        // 带正文的单边墓碑（旧版本／对端）合并后也剥离。
+        let dirty = BearyProfileAssetsSet(
+            avatar: .empty, emojis: [],
+            comments: [comment("c9", content: "deleted-body", imageHash: "img9", deleted: true)])
+        let cleaned = BearyProfileAssetsSet.merge(local: .empty, remote: dirty)
+        XCTAssertEqual(cleaned.comments.first?.content, "")
+        XCTAssertNil(cleaned.comments.first?.imageHash)
+    }
+
+    func testLiveCommentsSortedOldToNewAndImageHashes() {
+        let set = BearyProfileAssetsSet(
+            avatar: .empty, emojis: [],
+            comments: [comment("c2", createdAt: 20),
+                       comment("c1", imageHash: "img1", createdAt: 10),
+                       comment("c3", "b_2", createdAt: 5),
+                       comment("c4", imageHash: "img1", createdAt: 30),
+                       comment("c5", content: "", imageHash: "img2", createdAt: 40, deleted: true)])
+        XCTAssertEqual(set.liveComments(entryId: "b_1").map { $0.uuid }, ["c1", "c2", "c4"])
+        XCTAssertEqual(set.liveCommentImageHashes, ["img1"])
+        XCTAssertEqual(Set(set.referencedHashes), Set(["img1"]))
+    }
+
+    func testAddRemoveRestoreCommentStore() {
+        let accountId = 987_201
+        defer { UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId)) }
+        UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId))
+
+        let record = BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "hello", imageHash: nil,
+            accountId: accountId, uuid: "c1", createdAtMs: 100)
+        XCTAssertEqual(record?.uuid, "c1")
+        // 纯图可发；空文无图、超长不建。
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "", imageHash: "img1",
+            accountId: accountId, uuid: "c2", createdAtMs: 200))
+        XCTAssertNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "", imageHash: nil, accountId: accountId))
+        XCTAssertNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1",
+            content: String(repeating: "x", count: BearyProfileAssetsStore.commentMaxContentCount + 1),
+            imageHash: nil, accountId: accountId))
+        // 同 uuid 重复建回已有、不重复。
+        XCTAssertEqual(
+            BearyProfileAssetsStore.addComment(
+                entryId: "b_1", content: "other", imageHash: nil,
+                accountId: accountId, uuid: "c1", createdAtMs: 300)?.content,
+            "hello")
+        XCTAssertEqual(
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            ["c1", "c2"])
+
+        // 删除写墓碑剥离正文；撤销恢复原记录。
+        BearyProfileAssetsStore.removeComment(uuid: "c1", entryId: "b_1", accountId: accountId)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            ["c2"])
+        let tombstone = BearyProfileAssetsStore.set(accountId: accountId)
+            .comments.first { $0.uuid == "c1" }
+        XCTAssertEqual(tombstone?.deleted, true)
+        XCTAssertEqual(tombstone?.content, "")
+        if let record {
+            BearyProfileAssetsStore.restoreComment(record, accountId: accountId)
+        }
+        XCTAssertEqual(
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            ["c1", "c2"])
+        // 无记录删除也写墓碑防复活。
+        BearyProfileAssetsStore.removeComment(uuid: "cX", entryId: "b_9", accountId: accountId)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.set(accountId: accountId)
+                .comments.first { $0.uuid == "cX" }?.deleted,
+            true)
+    }
+
+    func testAdoptGuestCommentsUnionIntoNonEmptyAccount() {
+        let accountId = 987_202
+        let keys = [BearyProfileAssetsStore.key(accountId: accountId),
+                    BearyProfileAssetsStore.key(accountId: -1)]
+        let savedGuest = UserDefaults.standard.data(forKey: keys[1])
+        defer {
+            UserDefaults.standard.removeObject(forKey: keys[0])
+            if let savedGuest {
+                UserDefaults.standard.set(savedGuest, forKey: keys[1])
+            } else {
+                UserDefaults.standard.removeObject(forKey: keys[1])
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: keys[0])
+        UserDefaults.standard.removeObject(forKey: keys[1])
+
+        // 账号已有评论、游客也有：并集并入，示例篇不并。
+        _ = BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "account", imageHash: nil,
+            accountId: accountId, uuid: "a1", createdAtMs: 10)
+        _ = BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "guest", imageHash: nil,
+            accountId: -1, uuid: "g1", createdAtMs: 20)
+        _ = BearyProfileAssetsStore.addComment(
+            entryId: "sample-1", content: "sample", imageHash: nil,
+            accountId: -1, uuid: "g2", createdAtMs: 30)
+        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
+        XCTAssertEqual(
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            ["a1", "g1"])
+        XCTAssertTrue(
+            BearyProfileAssetsStore.liveComments(entryId: "sample-1", accountId: accountId).isEmpty)
+        // 重复并入无变化；账号墓碑压游客活记录不复活。
+        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
+        BearyProfileAssetsStore.removeComment(uuid: "g1", entryId: "b_1", accountId: accountId)
+        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
+        XCTAssertEqual(
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            ["a1"])
+    }
+
+    func testFilteringCommentsExcludingDeviceOnlyEntries() {
+        let set = BearyProfileAssetsSet(
+            avatar: .empty, emojis: [],
+            comments: [comment("c1", "b_1"), comment("c2", "b_2"), comment("c3", "b_2", content: "", deleted: true)])
+        let filtered = BearyProfileAssetsStore.filteringComments(set, excludingEntryIds: ["b_2"])
+        XCTAssertEqual(filtered.comments.map { $0.uuid }, ["c1"])
+        // 本地仍保留全集（过滤只作用于外发集）。
+        XCTAssertEqual(set.comments.count, 3)
+    }
+
+    func testCommentMigrationPlanMappingAndDeterministicUUID() {
+        let accountId = 987_203
+        let mappingKey = "beary.v2.profileAssets.migratedComments.\(accountId)"
+        let entriesKey = "beary.v2.profileAssets.commentMigratedEntries.\(accountId)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: mappingKey)
+            UserDefaults.standard.removeObject(forKey: entriesKey)
+        }
+        UserDefaults.standard.removeObject(forKey: mappingKey)
+        UserDefaults.standard.removeObject(forKey: entriesKey)
+
+        // 确定性 uuid：同账号同 note 同值（多设备同迁不重复），
+        // 不同 note／账号不同值。
+        let uuid = BearyProfileAssetsStore.legacyCommentUUID(accountId: accountId, serverNoteId: 42)
+        XCTAssertEqual(uuid, BearyProfileAssetsStore.legacyCommentUUID(accountId: accountId, serverNoteId: 42))
+        XCTAssertNotEqual(uuid, BearyProfileAssetsStore.legacyCommentUUID(accountId: accountId, serverNoteId: 43))
+        XCTAssertNotEqual(uuid, BearyProfileAssetsStore.legacyCommentUUID(accountId: accountId + 1, serverNoteId: 42))
+
+        XCTAssertEqual(
+            BearyProfileAssetsStore.commentMigrationPlan(
+                serverNoteIds: [1, 2, 2, 3], mapping: ["2": uuid]),
+            [1, 3])
+        BearyProfileAssetsStore.recordCommentMigration(
+            serverNoteId: 42, uuid: uuid, accountId: accountId)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId),
+            ["42": uuid])
+        BearyProfileAssetsStore.markCommentEntryMigrated(entryId: "b_1", accountId: accountId)
+        BearyProfileAssetsStore.markCommentEntryMigrated(entryId: "b_1", accountId: accountId)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.commentMigratedEntryIds(accountId: accountId), ["b_1"])
+    }
+}
