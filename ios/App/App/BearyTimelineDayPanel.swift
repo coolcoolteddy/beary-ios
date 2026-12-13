@@ -84,7 +84,6 @@ extension BearyTimelineViewController {
                 tableView.reloadData()
             }
             fetchDayEntries(key: key, clear: false)
-            updateInlineComposerDay()
             return
         }
         let hadPanel = selectedDayKey != nil
@@ -98,7 +97,6 @@ extension BearyTimelineViewController {
             return key < oldKey ? .earlier : .later
         }()
         selectedDayKey = key
-        updateInlineComposerDay()
         renderCalendar()
         // N3：换日时日历标题淡入（仅非减动效；只动标题 alpha，不动高度）。
         if UIAccessibility.isReduceMotionEnabled == false && tableView.window != nil {
@@ -275,7 +273,7 @@ extension BearyTimelineViewController {
     /// 表的已渲染行数与旧快照对不上，此时 reloadSections(面板分区）会触发
     /// Invalid number of rows 闪退（build 137 实测）；行数对不上返回 false，
     /// 调用方回落整表重载。返回 true 表示已分区重载。
-    /// - Parameter oldRowCount: 更新前当日面板分区已渲染的行数（条目数＋写一笔行）。
+    /// - Parameter oldRowCount: 更新前当日面板分区已渲染的行数（条目数）。
     func reloadDayPanelSectionIfRenderedMatches(oldRowCount: Int, with animation: UITableView.RowAnimation) -> Bool {
         guard tableView.window != nil, selectedDayKey != nil else { return false }
         let sections = currentSections()
@@ -412,7 +410,7 @@ extension BearyTimelineViewController {
                 let sectionsSnapshotBeforeUpdate = strongSelf.currentSections()
                 let sectionsBeforeUpdate = sectionsSnapshotBeforeUpdate.map { $0.dayKey }
                 // 行数快照（与分区身份快照同批取）：当日面板更新前面板分区的
-                // 已渲染行数（条目数＋写一笔行），供回包分区重载核对表当前
+                // 已渲染行数（条目数），供回包分区重载核对表当前
                 // 已渲染行数（见 reloadDayPanelSectionIfRenderedMatches）。
                 // 面板序号按快照取（置顶区在时面板不在 0 组，.first 是置顶区）。
                 let panelIndexBeforeUpdate = strongSelf.dayPanelSectionIndex(in: sectionsSnapshotBeforeUpdate) ?? 0
@@ -433,7 +431,6 @@ extension BearyTimelineViewController {
                     timelinePatchChanged = timelineBefore != strongSelf.timelineEntries.map { strongSelf.entrySignature($0) }
                     strongSelf.dayEntriesKey = key
                     strongSelf.dayState = .loaded
-                    strongSelf.updateInlineComposerDay()
                     // 相邻日预取触发点：正向加载成功后才触发（失败不触发）；
                     // 预取只写日缓存，不动面板与时间线行（见 prefetchAdjacentDays）。
                     strongSelf.prefetchAdjacentDays(for: key)
@@ -459,14 +456,13 @@ extension BearyTimelineViewController {
                     }
                 case .failure(let error):
                     // 本地免登：从未登录过时当日拉取 401 只是无会话——不显“加载失败”，
-                    // 按空日正常渲染（写一笔行仍在）；会话过期时保留 .failed。
+                    // 按空日正常渲染；会话过期时保留 .failed。
                     if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
                         strongSelf.dayEntries = []
                         strongSelf.dayState = .loaded
                     } else {
                         strongSelf.dayState = .failed
                     }
-                    strongSelf.updateInlineComposerDay()
                 }
                 // M2：同日刷新（clear:false）只重载当日面板分区，不整表 reloadData。
                 // 本批 4b：换日（clear:true）回包也不再一律整表——分区数稳定且

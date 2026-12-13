@@ -394,31 +394,9 @@ extension BearyTimelineViewController {
             self?.didTapStats()
         }
 
-        // 写一笔速写器：写选中那天的日记，见 BearyInlineComposerView；
-        // 发布回调走 publishInlineComposer。
-        inlineComposer.translatesAutoresizingMaskIntoConstraints = false
-        inlineComposer.presenter = self
-        inlineComposer.onToast = { [weak self] message in
-            self?.showTimelineToast(message: message)
-        }
-        inlineComposer.onHeightChanged = { [weak self] in
-            self?.refreshComposerRowHeight()
-        }
-        inlineComposer.onPublish = { [weak self] snapshot in
-            self?.publishInlineComposer(snapshot)
-        }
-        inlineComposer.onFocusChanged = { [weak self] focused in
-            self?.inlineComposerFocused = focused
-            if !focused { self?.consumePendingSyncRefreshIfNeeded() }
-        }
-        inlineComposer.onRequireLogin = { [weak self] in
-            self?.onRequireLogin?()
-        }
-
         // 表头顺序（v14 改版；标题 2026-12-07 Li 定摘掉，pill 组随 #3090
         // 撤掉、整行消失）：留灯回来卡片（有需要时才显示）→ 合并统计行
-        // （本月篇数，本月计数只在统计行留）→ 日历 → 日记；写一笔速写器
-        // 2026-12-01 改版后不再挂表头，改为当日面板第 0 行（分组标题正下方）。
+        // （本月篇数，本月计数只在统计行留）→ 日历 → 日记。
         // ≥821pt 居中列 / ≤820pt 全宽列与左右各 16 边距一律不动
         // （见下方约束与 SceneDelegate 宽度口径）。
         // 留灯·回来卡片：默认隐藏；离上一篇超过 7 天时由 refreshWelcomeBackCard
@@ -479,8 +457,6 @@ extension BearyTimelineViewController {
             stack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
         ])
         tableView.tableHeaderView = headerContainer
-        // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：表头初建即按当前登录态算一次。
-        updateInlineComposerVisibility()
     }
 
     func refreshHeaderHeight() {

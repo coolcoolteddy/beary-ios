@@ -7,8 +7,6 @@ extension BearyTimelineViewController {
     // MARK: - 视图
     /// 自定义下拉刷新进行中标志（消息页 isCustomPullRefreshing 同款）。
     var isCustomPullRefreshing: Bool { pullRefreshController.isRefreshing }
-    /// 当日面板的写一笔行数（显示 1、隐藏 0）；其余组恒为 0。
-    var composerRowCount: Int { composerRowVisible ? 1 : 0 }
 
     /// 是否置顶区：按哨兵 dayKey 认；调用方传对应快照（新／旧）。
     func isPinnedSection(_ section: Int, in sections: [DaySection]) -> Bool {
@@ -29,28 +27,14 @@ extension BearyTimelineViewController {
         return sections.firstIndex { $0.dayKey == key }
     }
 
-    /// 是否写一笔行：当日面板的第 0 行，且行未被游客态隐藏。
-    func isComposerRow(_ indexPath: IndexPath) -> Bool {
-        isDayPanelSection(indexPath.section, in: currentSections()) && composerRowVisible && indexPath.row == 0
-    }
-    /// 条目序号 → 表行号：当日面板行号 = 序号 + 写一笔行（若有）；其余组行号即序号。
-    func tableRow(forEntryRow row: Int, section: Int) -> Int {
-        isDayPanelSection(section, in: currentSections()) ? row + composerRowCount : row
-    }
+    /// 条目序号 → 表行号（写一笔行已去掉，2026-12-13 Li 定：恒等）。
+    func tableRow(forEntryRow row: Int, section: Int) -> Int { row }
     func tableIndexPath(forEntryRow row: Int, section: Int) -> IndexPath {
-        IndexPath(row: tableRow(forEntryRow: row, section: section), section: section)
+        IndexPath(row: row, section: section)
     }
-    /// 表行号 → 条目序号：当日面板减去写一笔行；写一笔行本身返回 nil。
-    func entryRow(forTableRow row: Int, section: Int) -> Int? {
-        if isDayPanelSection(section, in: currentSections()) {
-            let entryRow = row - composerRowCount
-            return entryRow >= 0 ? entryRow : nil
-        }
-        return row
-    }
-    /// 当日面板期望行数（条目数 + 写一笔行）；其余组即条目数。供 diff／删行
-    /// 的“表已渲染行数与旧快照一致”校验用。
-    func expectedRowCount(for section: Int, entriesCount: Int) -> Int {
-        isDayPanelSection(section, in: currentSections()) ? entriesCount + composerRowCount : entriesCount
-    }
+    /// 表行号 → 条目序号（恒等）。
+    func entryRow(forTableRow row: Int, section: Int) -> Int? { row }
+    /// 分区期望行数即条目数。供 diff／删行的“表已渲染行数与旧快照
+    /// 一致”校验用。
+    func expectedRowCount(for section: Int, entriesCount: Int) -> Int { entriesCount }
 }
