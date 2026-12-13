@@ -26,23 +26,34 @@ import SQLite3
 extension BearyDiaryImport {
 
     static func parseDurian(files: [ZipReader.FileEntry]) -> ParseResult? {
-        guard let dbEntry = files.first(where: { $0.name.lowercased() == "app_database.db" }),
+        // 库可嵌套在文件夹里（整包再套一层）：取层级最浅的那个，
+        // 避免误拿深层备份库；照片认库同目录的 image/，根目录 image/ 兜底。
+        let dbCandidates = files.filter {
+            ($0.name.lowercased() as NSString).lastPathComponent == "app_database.db"
+        }.sorted {
+            $0.name.components(separatedBy: "/").count < $1.name.components(separatedBy: "/").count
+        }
+        guard let dbEntry = dbCandidates.first,
               let database = DurianDatabase(data: dbEntry.data) else { return nil }
+        let dbDir = (dbEntry.name.lowercased() as NSString).deletingLastPathComponent
+        let imagePrefix = dbDir.isEmpty ? "image/" : dbDir + "/image/"
         var imageFiles: [String: Data] = [:]
         for file in files {
             let lower = file.name.lowercased()
-            if lower.hasPrefix("image/") {
+            if lower.hasPrefix(imagePrefix) {
+                imageFiles["image/" + String(lower.dropFirst(imagePrefix.count))] = file.data
+            } else if lower.hasPrefix("image/"), imageFiles[lower] == nil {
                 imageFiles[lower] = file.data
             }
         }
         var tagNames: [String: String] = [:]
-        for row in database.query("SELECT id, name FROM tag") {
+        for row in database.query("SELECT id, name FROM tag") ?? [] {
             if let id = row["id"] as? String, let name = row["name"] as? String {
                 tagNames[id] = name
             }
         }
         var diaryTags: [String: [String]] = [:]
-        for row in database.query("SELECT diary_id, tag_id FROM relation_diary_tag") {
+        for row in database.query("SELECT diary_id, tag_id FROM relation_diary_tag") ?? [] {
             guard let diaryId = row["diary_id"] as? String,
                   let tagId = row["tag_id"] as? String,
                   let name = tagNames[tagId] else { continue }
@@ -50,7 +61,7 @@ extension BearyDiaryImport {
         }
         var diaryPhotos: [String: [Data]] = [:]
         var diarySkippedMedia: [String: Int] = [:]
-        for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") {
+        for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") ?? [] {
             guard let diaryId = row["diary_id"] as? String,
                   let name = row["name"] as? String else { continue }
             if diaryPhotos[diaryId, default: []].count >= maxPhotosPerEntry {
@@ -65,9 +76,14 @@ extension BearyDiaryImport {
         }
         var entries: [ImportEntry] = []
         var skippedMedia = 0
+        // query 返回 nil = SQL 备不出来（缺列），空数组 = 真没行；
+        // 只有缺列才退核心列，全删光时绝不把已删篇捞回来。
         let diaryRows = database.query(
             "SELECT id, title, content, create_time, address, location FROM diary " +
             "WHERE deleted = 0 ORDER BY create_time ASC")
+            ?? database.query(
+                "SELECT id, title, content, create_time FROM diary ORDER BY create_time ASC")
+            ?? []
         for row in diaryRows {
             guard let id = row["id"] as? String,
                   let createdAtMs = intValue(row["create_time"]) else { continue }
@@ -142,11 +158,12 @@ private final class DurianDatabase {
     }
 
     /// 只读查询：返回行字典（TEXT→String，INTEGER→Int64，REAL→Double）。
-    func query(_ sql: String) -> [[String: Any]] {
-        guard let db = db else { return [] }
+    /// nil = SQL 备不出来（表／列缺失），与真没行（空数组）分开。
+    func query(_ sql: String) -> [[String: Any]]? {
+        guard let db = db else { return nil }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let statement = stmt else { return [] }
+              let statement = stmt else { return nil }
         defer { sqlite3_finalize(statement) }
         var rows: [[String: Any]] = []
         while sqlite3_step(statement) == SQLITE_ROW {
