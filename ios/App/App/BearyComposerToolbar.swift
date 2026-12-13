@@ -387,8 +387,9 @@ extension BearyComposerViewController {
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.tintColor = BearyColors.gray
         // 地址完整显示（2026-12-13 Li 定）：不省略号截断，长地址换行，
-        // 天气 chip 排在地址右边同行。图钉＋标签自钉进按钮（UIButton
-        // 自带 titleLabel 多行高度不随换行长高，会纵向裁切）。
+        // 天气 chip 排在地址右边同行。图钉＋标签自钉进 UIControl 容器：
+        // 容器无 intrinsic，宽由约束链＋标签 intrinsic 推导；用 UIButton
+        // 时其 intrinsic 不算自钉子视图，stack 分宽塌陷、地址逐字竖排。
         locationMetaIconView.image = BearyLocationIcon.image(pointSize: 16)
         locationMetaIconView.tintColor = BearyColors.gray
         locationMetaIconView.translatesAutoresizingMaskIntoConstraints = false
@@ -398,9 +399,15 @@ extension BearyComposerViewController {
         locationMetaLabel.adjustsFontForContentSizeCategory = true
         locationMetaLabel.textColor = BearyColors.gray
         locationMetaLabel.numberOfLines = 0
-        locationMetaLabel.lineBreakMode = .byWordWrapping
+        // 按字换行：长英文/数字 token 也能断行完整显示，不溢出不截断。
+        locationMetaLabel.lineBreakMode = .byCharWrapping
         locationMetaLabel.translatesAutoresizingMaskIntoConstraints = false
         locationMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        locationMetaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        locationMetaIconView.isUserInteractionEnabled = false
+        locationMetaLabel.isUserInteractionEnabled = false
+        locationMetaButton.isAccessibilityElement = true
+        locationMetaButton.accessibilityTraits = .button
         locationMetaButton.addSubview(locationMetaIconView)
         locationMetaButton.addSubview(locationMetaLabel)
         NSLayoutConstraint.activate([
@@ -417,6 +424,7 @@ extension BearyComposerViewController {
         // 压缩抵抗高于尾部 spacer、低于天气 chip：行宽不够时先压 spacer、
         // 再让地址换行，天气 chip 保持完整宽度排在地址右边。
         locationMetaButton.setContentCompressionResistancePriority(UILayoutPriority(251), for: .horizontal)
+        locationMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
         // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
         // 内边距 7/12/7/12、13 号字），移到底部元信息行后平时仅作展示；
         // 取数失败变重试态时才可点按（点按按已选地点坐标重取，见 didTapWeatherChip）。

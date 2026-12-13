@@ -98,15 +98,15 @@ enum BearyIconMotion {
     /// 不被吞）与 .beginFromCurrentState（新按压从当前态起播，中断旧回弹）。
     /// 按下曲线仍为 easeOut、幅度仍为 0.95 缩放；按下 0.1s、松开 0.18s
     /// 两段（Li 2026-11-21 点选）。
-    static func pressDownVisual(on button: UIButton) {
+    static func pressDownVisual(on control: UIControl) {
         let pressed = CGAffineTransform(scaleX: 0.95, y: 0.95)
         guard BearyMotion.animated(true) else {
-            button.transform = pressed
+            control.transform = pressed
             return
         }
         // Li 2026-11-21 点选：按下 0.1s，不走 BearyMotion.micro（全局 0.18s token）。
         UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: { // beary-lint: allow
-            button.transform = pressed
+            control.transform = pressed
         })
     }
 
@@ -116,13 +116,13 @@ enum BearyIconMotion {
     /// 减动效关时瞬时回 1（普通按压）。
     /// 审计 M1：同 pressDownVisual，补 .allowUserInteraction 与
     /// .beginFromCurrentState——回弹中途再按不从模型值起跳、不吞下一按。
-    static func pressUp(on button: UIButton) {
+    static func pressUp(on control: UIControl) {
         guard BearyMotion.animated(true) else {
-            button.transform = .identity
+            control.transform = .identity
             return
         }
         UIView.animate(withDuration: BearyMotion.micro, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
-            button.transform = .identity
+            control.transform = .identity
         })
     }
 
@@ -209,8 +209,8 @@ enum BearyIconMotion {
     }
 }
 
-extension UIButton {
-    /// W6：挂通用按压反馈（touchDown 缩放；松手/滑出/取消回弹）。不改原有
+extension UIControl {
+    /// W6：挂通用按压反馈（UIButton 与自钉子视图的 UIControl 容器同走；touchDown 缩放，松手/滑出/取消回弹）。不改原有
     /// touchUpInside 逻辑与布局；钮自身作 target，不依赖所在 VC 的方法。
     /// 审计 15 项第 12 项：补 touchDragExit（滑出恢复）与 touchDragEnter
     /// （滑入恢复按压态）；业务动作仍只由 touchUpInside 执行；滚动容器
