@@ -146,7 +146,7 @@ extension BearyChromeViewController {
         page.onOpenEntry = { [weak self, weak page] entry in
             self?.openTagEntry(entry, from: page)
         }
-        // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+        // 卡片菜单接线（共用 BearyDiaryMoreMenu 8 行，与时间线／详情一致）：
         // 编辑／删除走时间线同款容器流程；删除含本页摘行（确认后退场、
         // 失败按原位插回）；置顶／归档成功后页退出时刷新时间线。
         page.onEditEntry = { [weak self] entry in
@@ -157,6 +157,13 @@ extension BearyChromeViewController {
         }
         page.onEntriesChanged = { [weak self] in
             self?.timelineVC?.refreshAfterDetailChange()
+        }
+        page.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
+            self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+        }
+        page.onVaultChanged = { [weak self] updated in
+            self?.timelineVC?.applyVaultChanged(updated)
+            self?.profileVC?.reloadProfile()
         }
         // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
         // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
@@ -211,7 +218,7 @@ extension BearyChromeViewController {
             entriesPage.onOpenEntryById = { [weak self] entryId in
                 self?.gotoEntry(entryId: entryId)
             }
-            // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+            // 卡片菜单接线（共用 BearyDiaryMoreMenu 8 行，与时间线／详情一致）：
             // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
             // 成功后页退出时刷新时间线。
             entriesPage.onEditEntry = { [weak self] entry in
@@ -222,6 +229,13 @@ extension BearyChromeViewController {
             }
             entriesPage.onEntriesChanged = { [weak self] in
                 self?.timelineVC?.refreshAfterDetailChange()
+            }
+            entriesPage.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
+                self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+            }
+            entriesPage.onVaultChanged = { [weak self] updated in
+                self?.timelineVC?.applyVaultChanged(updated)
+                self?.profileVC?.reloadProfile()
             }
             entriesPage.onBack = { [weak nav] in
                 nav?.popViewController(animated: true)
@@ -240,7 +254,7 @@ extension BearyChromeViewController {
                 tagPage.onOpenEntry = { [weak self, weak tagPage] entry in
                     self?.openTagEntry(entry, from: tagPage)
                 }
-                // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+                // 卡片菜单接线（共用 BearyDiaryMoreMenu 8 行，与时间线／详情一致）：
                 // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
                 // 成功后页退出时刷新时间线。
                 tagPage.onEditEntry = { [weak self] entry in
@@ -251,6 +265,13 @@ extension BearyChromeViewController {
                 }
                 tagPage.onEntriesChanged = { [weak self] in
                     self?.timelineVC?.refreshAfterDetailChange()
+                }
+                tagPage.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
+                    self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+                }
+                tagPage.onVaultChanged = { [weak self] updated in
+                    self?.timelineVC?.applyVaultChanged(updated)
+                    self?.profileVC?.reloadProfile()
                 }
                 // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
                 // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。

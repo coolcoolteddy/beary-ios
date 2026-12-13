@@ -58,7 +58,7 @@ enum BearyBookmarkStore {
     /// 未收藏空心＋ink 不着色（iconTintColor 传 nil，随行字色）。
     static func menuAction(for entry: Entry, in viewController: UIViewController) -> BearyConfirmSheet.Action {
         guard let entryId = entry.id, !entryId.isEmpty else {
-            return BearyConfirmSheet.Action(title: NSLocalizedString("timeline.foot.bookmark", comment: ""), style: .default, isEnabled: false)
+            return BearyConfirmSheet.Action(title: NSLocalizedString("timeline.foot.bookmark", comment: ""), style: .default, isEnabled: false, iconName: "icon_bookmark")
         }
         let bookmarked = isBookmarked(entryId: entryId)
         return BearyConfirmSheet.Action(

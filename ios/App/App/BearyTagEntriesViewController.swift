@@ -3,8 +3,8 @@ import UIKit
 // ===== 标签聚合页（2026-11-18 标签完整版）=====
 // 卡片上点标签进来：该标签的日记列表，复用首页列表同款卡片
 // （BearyDiaryCardCell 首页模式）与同款分页口径（20/页、before 游标、
-// 倒数第 3 行预取下一页）。卡片 ⋯ 菜单与时间线同款五项（2026-12-10
-// Li 定：所有日记卡片菜单统一）；表情添加不在本页做——点表情加号、
+// 倒数第 3 行预取下一页）。卡片 ⋯ 菜单走共用 BearyDiaryMoreMenu，
+// 与时间线／详情同一份 8 行带图标菜单；表情添加不在本页做——点表情加号、
 // 行点按都进详情页。分享走系统分享单（只分享正文）。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
@@ -29,11 +29,15 @@ final class BearyTagEntriesViewController: UIViewController {
     var onDeleteEntry: ((Entry) -> Void)?
     /// 本页置顶／归档成功后，页退出时通知容器刷新时间线（容器接线）。
     var onEntriesChanged: (() -> Void)?
+    /// 快照恢复（容器接线：时间线同款 presentComposerForEdit 预填快照文字）。
+    var onRestoreSnapshotToEditor: ((Entry, BearyEntrySnapshot) -> Void)?
+    /// 隐私页变化（容器接线：时间线 applyVaultChanged＋个人页重刷，
+    /// 与时间线 onVaultChanged 同款；本页列表先就地对齐）。
+    var onVaultChanged: ((Entry) -> Void)?
 
     private var entries: [Entry] = []
-    /// 置顶／归档在途守卫（时间线 archiveBusyIds 同款口径，按篇记）。
+    /// 置顶在途守卫（按篇记）。
     private var pinBusyIds = Set<String>()
-    private var archiveBusyIds = Set<String>()
     /// 本页置顶／归档成功过：页退出时通知容器刷新时间线（删除已由容器
     /// 删除流程同步时间线，不经这里）。
     private var didChangeEntries = false
@@ -512,8 +516,8 @@ final class BearyTagEntriesViewController: UIViewController {
 
     /// 本页卡片接线（与首页 wireCell 同款回调集；表情添加不在本页做，
     /// 点表情加号进详情页）。
-    /// 卡片 ⋯ 菜单（2026-12-10 Li 定：所有日记卡片菜单统一）：与时间线
-    /// 同款五项、顺序一致——置顶／收藏／编辑内容／放进暗格／删除。
+    /// 卡片 ⋯ 菜单：共用 BearyDiaryMoreMenu，与时间线／详情同一份
+    /// 8 行带图标菜单（暗格走隐私页，不再一键直达）。
     private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
         // 2026-12-06 本地优先收窄：作者行点按不再跳他人页（只剩本人页，
         // 详情页 authorTapped 的本人分支本就直接 return）；本页不接 onAuthorTapped。
@@ -525,14 +529,20 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.onMoreRequested = { [weak self] _, _ in
             guard let self = self else { return }
-            let actions = BearyDiaryCardMenu.actions(
-                entry: entry,
-                presenter: self,
+            let actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
-                onArchive: { [weak self] in self?.handleArchiveEntry(entry) },
+                showSnapshot: !entry.isArchived,
+                onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
+                onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
+                isLocked: entry.isFaceLocked,
+                onLockToggle: { [weak self] in self?.handleLockToggle(entry) },
+                onSaveAsImage: { [weak self] in
+                    guard let self = self else { return }
+                    BearyShareImageOptionsViewController.show(from: self, entry: entry)
+                },
                 onDelete: { [weak self] in self?.onDeleteEntry?(entry) }
-            )
+            ))
             // 审计-时间线同款守卫：已有弹窗时不叠页。
             guard presentedViewController == nil else { return }
             BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
@@ -566,6 +576,8 @@ final class BearyTagEntriesViewController: UIViewController {
             next.onEditEntry = self.onEditEntry
             next.onDeleteEntry = self.onDeleteEntry
             next.onEntriesChanged = self.onEntriesChanged
+            next.onRestoreSnapshotToEditor = self.onRestoreSnapshotToEditor
+            next.onVaultChanged = self.onVaultChanged
             self.navigationController?.pushViewController(next, animated: true)
         }
     }
@@ -682,42 +694,87 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
-    /// 菜单放进暗格（时间线 handleArchiveEntry 同款：只藏时间线、不删除；
-    /// 乐观更新：行即从本页消失，成功后以服务端回包为准，失败回滚＋toast）。
-    private func handleArchiveEntry(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 归档是作者动作——非作者不执行（时间线同款纵深门控）。
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
-        if archiveBusyIds.contains(entryId) { return }
-        archiveBusyIds.insert(entryId)
-        let originalIndex = entries.firstIndex(where: { $0.id == entryId })
-        // 先行：行即从本页消失。
-        if let idx = originalIndex {
-            entries.remove(at: idx)
-            tableView.deleteRows(at: [IndexPath(row: idx, section: 0)], with: .none)
+    /// 快照列表（时间线 presentSnapshotList 同款）：暗格篇不进（白名单）；
+    /// 已上锁的篇先过 Face ID；恢复时先关列表再经 onRestoreSnapshotToEditor
+    /// 交容器开编辑器（快照文字预填、手动保存）。
+    private func presentSnapshotList(entry: Entry) {
+        guard !entry.isArchived else { return }
+        guard entry.id?.isEmpty == false else { return }
+        if entry.isFaceLocked {
+            BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+                guard let self = self else { return }
+                guard granted else { return }
+                self.presentSnapshotListVerified(entry: entry)
+            }
+            return
+        }
+        presentSnapshotListVerified(entry: entry)
+    }
+
+    /// 快照列表本体（presentSnapshotList 验锁后的落点）。
+    private func presentSnapshotListVerified(entry: Entry) {
+        BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
+            self?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.onRestoreSnapshotToEditor?(entry, snapshot)
+            }
+        }
+    }
+
+    /// 暗格隐私页（时间线 presentVaultSheet 同款入口）：两个开关上下排；
+    /// 变化先就地对齐本页列表（放进暗格即从本页拿走），再经 onVaultChanged
+    /// 交容器刷新时间线＋个人页。
+    private func presentVaultSheet(entry: Entry) {
+        guard entry.id?.isEmpty == false else { return }
+        BearyDiaryVaultSheetViewController.show(from: self, entry: entry) { [weak self] updated in
+            guard let self = self else { return }
+            self.applyVaultChanged(updated)
+            self.onVaultChanged?(updated)
+        }
+    }
+
+    /// 隐私页变化就地对齐本页：放进暗格的篇从本页列表拿走（旧一键归档
+    /// 同款退场），其余只改标记刷可见行；页退出时经 onEntriesChanged
+    /// 通知容器刷新时间线。
+    private func applyVaultChanged(_ updated: Entry) {
+        guard let entryId = updated.id, !entryId.isEmpty else { return }
+        didChangeEntries = true
+        guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return }
+        if updated.isArchived {
+            entries.remove(at: index)
+            tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: .none)
             refreshStateLabel()
             updateLoadMoreFooter()
+        } else {
+            entries[index].archived = updated.archived
+            entries[index].archivedAt = updated.archivedAt
+            entries[index].deviceOnly = updated.deviceOnly
+            reloadVisibleRow(entryId: entryId)
         }
-        BearyAPI.shared.archiveEntry(id: entryId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.archiveBusyIds.remove(entryId)
-                switch result {
-                case .success:
-                    self.didChangeEntries = true
-                case .failure(let err):
-                    // 回滚：按原位插回本页。
-                    if let idx = originalIndex, !self.entries.contains(where: { $0.id == entryId }) {
-                        let at = min(idx, self.entries.count)
-                        self.entries.insert(entry, at: at)
-                        self.tableView.insertRows(at: [IndexPath(row: at, section: 0)], with: .none)
-                        self.refreshStateLabel()
-                        self.updateLoadMoreFooter()
-                    }
-                    BearyToast.show(in: self.view, message: BearyTimelineViewController.archiveErrorMessage(for: err))
-                }
+    }
+
+    /// 日记上锁切换（时间线 handleLockToggle 同款）：先验 Face ID（上锁与
+    /// 取消上锁都要验），通过后写盘，成功就地改本页副本＋刷可见行；
+    /// 写盘失败不改界面、只 toast。取消／失败静默留在原地。
+    private func handleLockToggle(_ entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 上锁是作者动作——非作者不执行（时间线同款纵深门控）。
+        let viewerId = SessionManager.shared.currentUser?.id
+        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
+        let targetLocked = !entry.isFaceLocked
+        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
+            guard let self = self else { return }
+            guard granted else { return }
+            guard let updated = BearyDiaryLock.setLocked(entry: entry, locked: targetLocked) else {
+                BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                return
             }
+            for index in self.entries.indices where self.entries[index].id == entryId {
+                self.entries[index].faceLocked = updated.faceLocked
+                self.entries[index].faceLockedAt = updated.faceLockedAt
+                self.entries[index].updatedAt = updated.updatedAt
+            }
+            self.didChangeEntries = true
+            self.reloadVisibleRow(entryId: entryId)
         }
     }
 
