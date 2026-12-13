@@ -36,7 +36,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private var didChangeEntries = false
 
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: Self.title(for: filter), backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+        BearyTopBar(title: Self.title(for: filter), onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()

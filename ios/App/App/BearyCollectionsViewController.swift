@@ -40,7 +40,6 @@ final class BearyCollectionsViewController: UIViewController {
     private lazy var topBarView: BearyTopBar = {
         BearyTopBar(
             title: NSLocalizedString("collections.title", comment: ""),
-            backgroundColor: BearyColors.surface1,
             onBack: { [weak self] in self?.backButtonTapped() })
     }()
     private var gridStack: UIStackView?

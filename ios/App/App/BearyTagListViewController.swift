@@ -34,7 +34,7 @@ final class BearyTagListViewController: UIViewController {
     var onBack: (() -> Void)?
 
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: NSLocalizedString("collections.tags", comment: ""), backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+        BearyTopBar(title: NSLocalizedString("collections.tags", comment: ""), onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()

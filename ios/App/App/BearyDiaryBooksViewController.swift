@@ -280,7 +280,7 @@ final class BearyDiaryBooksViewController: UIViewController {
     var onBack: (() -> Void)?
 
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: NSLocalizedString("books.title", comment: ""), backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+        BearyTopBar(title: NSLocalizedString("books.title", comment: ""), onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()
