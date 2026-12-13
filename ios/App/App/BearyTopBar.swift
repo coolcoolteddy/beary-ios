@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 全 App 共用顶栏（返回按钮统一第 1 支，2026-11-29 Li 定机械组＋离群组一起做）=====
 // 规格：icon_back 24pt、墨色、返回玻璃圆（BearyGlassButton.navCircle）、44×44、左＝顶栏＋16、
-// 顶栏高 44、标题 17 bold 居中（固定高度容器版，超大字号截断到 20pt 防撑破）。
+// 顶栏高 60（2026-11-23 Li 定全站统一 60；2026-12-13 设置页真机实测 44 时返回圆填满栏高、滚动后与卡片相切，落地 60 给圆上下各留 8）、标题 17 bold 居中（固定高度容器版，超大字号截断到 20pt 防撑破）。
 // 只做返回＋标题，不做右侧按钮——需要右侧钮的页（如个人页的更多／分享）
 // 把自己的钮加进本栏，再补一条标题尾缘约束即可。
 // 顶锚点由调用方定：默认安全区顶；个人页容器态吸顶要贴 view.top 时传
@@ -16,8 +16,8 @@ final class BearyTopBar: UIView {
         case viewTop
     }
 
-    /// 默认顶栏高 44pt。
-    static let defaultHeight: CGFloat = 44
+    /// 默认顶栏高 60pt（全站统一口径，返回圆 44 居中上下各留 8）。
+    static let defaultHeight: CGFloat = 60
 
     /// 返回钮：icon_back 24pt、墨色、44×44 玻璃圆，点按走 onBack。
     let backButton: BearyGlassButton
@@ -28,7 +28,7 @@ final class BearyTopBar: UIView {
     /// 本栏高：init 参数存下来，供 heightConstraint 懒初始化用。
     private let barHeight: CGFloat
 
-    /// 本栏高约束：调用方改 constant 即可（如个人页 modal 44／容器态 0），不用另建。
+    /// 本栏高约束：调用方改 constant 即可（如个人页 modal 60／容器态 0），不用另建。
     /// 懒初始化——高约束要挂 heightAnchor，须等 super.init 之后才能建。
     private(set) lazy var heightConstraint: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: barHeight)
 
@@ -36,7 +36,7 @@ final class BearyTopBar: UIView {
 
     /// - Parameters:
     ///   - title: 标题文案（nil 即空标题，调用方事后给 titleLabel.text 赋值也行）。
-    ///   - height: 顶栏高，默认 44。
+    ///   - height: 顶栏高，默认 60。
     ///   - backgroundColor: 栏底色，默认 bg；个人页传 .clear（吸顶条已接管背景）。
     ///   - onBack: 返回钮点按回调。
     init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, backLeadingInset: CGFloat = BearySpace.lg, titleTrailingInset: CGFloat = BearySpace.lg, adaptiveHeight: Bool = false, onBack: (() -> Void)? = nil) {
@@ -64,8 +64,8 @@ final class BearyTopBar: UIView {
         addSubview(titleLabel)
         backButton.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
         if adaptiveHeight {
-            // 大字号长高：栏高下限 44、标题上下各留 6、封顶 88（五页手工
-            // 顶栏迁入前的同款口径）；常规字号仍是 44。
+            // 大字号长高：栏高下限 60、标题上下各留 6、封顶 88；常规字号 60，
+            // 标题高+12 的内容等式只在标题撑过 60 时接管长高。
             heightConstraint.isActive = false
             let contentHeight = heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
             contentHeight.priority = .defaultHigh

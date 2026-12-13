@@ -84,10 +84,10 @@ final class BearySubpageLayoutGuard {
 /// 正文全空，即非本机制，需凭新截图另查，不要再往本处加界。
 /// 2026-12-07 再修：上界本身不够——[52, 88] 区间仍无锚，实测 solver
 /// 照样解到 88（子页标题中心 106pt，见 r7 38/39 截图）。改内容等式
-/// 钉死高度（见 constraints），上界 88 只留作兜底；下界 52→44，与
-/// 主页及顶栏 44pt 定版口径统一（52 无出处，旧文误记主页为 >= 52）。
+/// 钉死高度（见 constraints），上界 88 只留作兜底；下界 60，与
+/// 主页及顶栏 60pt 统一口径一致（2026-12-13 落地，44 时返回圆与滚动内容相切）。
 enum BearySubpageTopBarHeight {
-    static let min: CGFloat = 44
+    static let min: CGFloat = 60
     static let max: CGFloat = 88
     static func constraints(for topBar: UIView, titleLabel: UILabel) -> [NSLayoutConstraint] {
         // 内容等式（标题高 + 上下各 6pt，750 优先级）：常规字号栏高
@@ -143,7 +143,7 @@ class BearySettingsSubpageViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
         // 共用件 BearyTopBar：子页壳顶栏走共享件（返回＋标题）；栏高内容
-        // 等式（常规 44，见 BearySubpageTopBarHeight）——件内 44 等式关掉，
+        // 等式（常规 60，见 BearySubpageTopBarHeight）——件内 60 等式关掉，
         // 改走 BearySubpageTopBarHeight（见下）。
         let topBar = BearyTopBar(title: pageTitle, onBack: { [weak self] in
             self?.closeTapped()

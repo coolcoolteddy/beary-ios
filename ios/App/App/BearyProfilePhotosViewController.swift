@@ -158,7 +158,7 @@ final class BearyProfilePhotosViewController: UIViewController {
 
     /// 共用件 BearyTopBar：返回＋标题走共享件；标题是动态计数
     ///（照片 · N 张，见 setTitleTextFaded），初始空、由 updateTitleAndEmpty 填。
-    /// 标题仍允许换到 2 行（见下 numberOfLines），栏高 ≥44、常态 44
+    /// 标题仍允许换到 2 行（见下 numberOfLines），栏高 ≥60、常态 60
     ///（defaultHigh 等式，见 viewDidLoad），原行为保持。
     lazy var topBarView: BearyTopBar = {
         let bar = BearyTopBar(onBack: { [weak self] in
@@ -329,9 +329,9 @@ final class BearyProfilePhotosViewController: UIViewController {
             topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // 无障碍：第 7 轮好友顶栏同款口径——顶栏不再钉死 44，只定最小
-            // 高；标题上下约束撑高顶栏，默认字号下仍为 44。新增照片逐项
+            // 高；标题上下约束撑高顶栏，默认字号下仍为 60。新增照片逐项
             // 动画的减动效短路已存在，本支不动它。
-            topBarView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            topBarView.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
             topBarView.titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBarView.topAnchor, constant: 7),
             topBarView.titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBarView.bottomAnchor, constant: -7),
             // 标题尾缘仍收 −52（原值）：栏内无右侧钮，件内默认 −16 不收紧亦可，
@@ -368,7 +368,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         // required 下限 ≥44、无上界、无定值——高度在约束层面未定，solver
         // 在异常组合下会把顶栏撑满整页（设置页 #115 同款实证），本页顶栏
         // 下移约 478pt 即此所致。给定值等式（defaultHigh）：常规字号下顶栏
-        // 钉死 44；大字号时标题的 required 上下不等式把下限抬高，定值等式
+        // 钉死 60；大字号时标题的 required 上下不等式把下限抬高，定值等式
         // 让位、栏随字长高，“栏随字长高”意图不动，只把常态高度定下来。
         // 件内 heightConstraint 本是 required 等式，在此降为 defaultHigh。
         topBarView.heightConstraint.priority = .defaultHigh

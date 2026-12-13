@@ -391,7 +391,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     // 返回钮左缘屏左 16，原居中列顶栏是屏左 32）
 
     private func buildChrome() {
-        // 共用件 BearyTopBar：栏高内容等式（常规 44）——件内 44 等式关掉，
+        // 共用件 BearyTopBar：栏高内容等式（常规 60）——件内 60 等式关掉，
         // 改走 BearySubpageTopBarHeight（见下）。
         let topBar = BearyTopBar(title: NSLocalizedString("feedback.title", comment: ""), onBack: { [weak self] in
             self?.closeTapped()
