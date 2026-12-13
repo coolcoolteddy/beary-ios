@@ -341,7 +341,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 暗格篇不进标签页（2026-12-09 暗格）：服务端标签
                     // scope 不保证滤暗格，客户端再挡一道（上锁篇留行、
                     // 卡片遮罩，口径同时间线）。
-                    self.entries = (list.entries ?? []).filter { !$0.isArchived }
+                    self.entries = BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }).filter { !$0.isArchived }
                     self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。

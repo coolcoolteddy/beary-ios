@@ -71,16 +71,22 @@ extension BearyTimelineViewController {
                 sections.append(DaySection(dayKey: key, title: cachedDayTitle(for: key, ms: createdMs, tzName: entry.tzName), entries: [entry]))
             }
         }
-        // 置顶篇只在置顶区出现：从当日面板／日期分区里摘掉；摘空的日期组
-        // 整个去掉（当日面板恒留位，写一笔行住在里面）。后置摘除不改上方
-        // 追加行与循环内 guard 的原文，与归档（#3103）的同函数改动零重叠。
-        if !pinned.isEmpty {
-            let pinnedIds = Set(pinned.compactMap { $0.id })
-            for index in sections.indices where sections[index].dayKey != Self.pinnedSectionDayKey {
-                sections[index].entries.removeAll { $0.id.map { pinnedIds.contains($0) } == true }
+        // 同一篇只出现一次（2026-12-13 Li 报置顶后多出一篇）：全分区按 id
+        // 去重、首现胜出——分区序即置顶区 → 当日面板 → 日期分区，置顶篇
+        // 只在置顶区出现，原位副本摘掉；模型里同 id 双副本（首屏／当日
+        // 面板／日缓存多源拼装）也只留第一份。无 id 的篇不参与去重
+        // （身份不明，宁可保留不误删）。摘空的日期组整个去掉（当日面板
+        // 恒留位，写一笔行住在里面）。
+        var seenEntryIds: Set<String> = []
+        for index in sections.indices {
+            sections[index].entries = sections[index].entries.filter { entry in
+                guard let entryId = entry.id, !entryId.isEmpty else { return true }
+                if seenEntryIds.contains(entryId) { return false }
+                seenEntryIds.insert(entryId)
+                return true
             }
-            sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }
         }
+        sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }
         return sections
     }
 

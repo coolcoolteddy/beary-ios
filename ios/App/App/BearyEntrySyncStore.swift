@@ -188,10 +188,23 @@ enum BearyEntrySyncStore {
     /// r17-C2：活盘文件缺失/损坏时回落到上一份完整版本（.bak 桶里的同日文件）；
     /// 空数组文件仍是「已同步、该日为空」，只有活盘与 .bak 都无该日才算未同步。
     static func loadDay(accountId: Int, dayKey: String) -> [Entry]? {
-        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
-            return live
+        // 读后按 id 去重（2026-12-13 同类审计）：日文件里一旦落了同 id
+        // 重复，整表直读的当日面板/游客日历会重复显示/多计；首个为准，
+        // 无 id/空 id 保留。写侧 saveDay 同步去重，重复不再落盘。
+        func deduped(_ entries: [Entry]?) -> [Entry]? {
+            guard let entries = entries else { return nil }
+            var seenIds: Set<String> = []
+            return entries.filter { entry in
+                guard let entryId = entry.id, !entryId.isEmpty else { return true }
+                if seenIds.contains(entryId) { return false }
+                seenIds.insert(entryId)
+                return true
+            }
         }
-        return loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId))
+        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
+            return deduped(live)
+        }
+        return deduped(loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)))
     }
 
     /// 新一轮 06：本地已同步日记全量快照——读账号目录下全部 <YYYY-MM-DD>.json
@@ -424,7 +437,16 @@ enum BearyEntrySyncStore {
         // 否则一次服务端同步就会把标记洗掉、这篇下次又被同步出去。
         // 本方法是全部日文件写盘的收口（mergeDayPage／upsertEntry／
         // commitFullSync 都走这里），一处守住即全覆盖。
-        var resolved = entries
+        // 写前按 id 去重（2026-12-13 同类审计）：重复落盘后 upsert 只替
+        // 第一份、第二份永远留在盘上，finalize 篇数校验恒失败。首个为准，
+        // 无 id/空 id 保留；计数 delta 按去重后篇数算（见下方）。
+        var seenResolvedIds: Set<String> = []
+        var resolved = entries.filter { entry in
+            guard let entryId = entry.id, !entryId.isEmpty else { return true }
+            if seenResolvedIds.contains(entryId) { return false }
+            seenResolvedIds.insert(entryId)
+            return true
+        }
         if let old = oldEntries {
             var oldById: [String: Entry] = [:]
             for entry in old { if let id = entry.id { oldById[id] = entry } }
@@ -488,7 +510,7 @@ enum BearyEntrySyncStore {
         // 记忆/搜索里全看不到——本地桶每次写盘成功后全量重扫对齐标记
         // （存量数据下一次任意 saveDay 即恢复可读；不走增量计数，免
         // 跨日重复 id 等情形下计数漂移后无人重写），口径见 heal 函数。
-        let delta = entries.count - oldCount
+        let delta = resolved.count - oldCount
         if accountId == localBucketAccountId {
             healLocalBucketCompletion(accountId: accountId)
         } else if delta != 0 {
@@ -1338,11 +1360,13 @@ enum BearyEntrySyncStore {
     static func upsertEntry(accountId: Int, entry: Entry) -> Bool {
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
-        if let idx = entries.firstIndex(where: { $0.id == entry.id }) {
-            entries[idx] = entry
-        } else {
-            entries.append(entry)
+        // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
+        // 会让第二份重复永远留在盘上。无 id/空 id 不按 id 匹配（nil==nil
+        // 会误替别人的无 id 篇），直接追加。
+        if let entryId = entry.id, !entryId.isEmpty {
+            entries.removeAll { $0.id == entryId }
         }
+        entries.append(entry)
         entries.sort { (a, b) in
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")

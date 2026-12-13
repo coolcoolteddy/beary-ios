@@ -157,6 +157,10 @@ extension BearyTimelineViewController {
         if let uid = SessionManager.shared.currentUser?.id {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
+        // 分区快照显式失效：该篇只在日缓存里时 timelineEntries／dayEntries
+        // 无下标改写、didSet 不触发，快照不清会拿旧分区渲染（置顶区不出
+        // 或原位不摘）。显式清掉，下一次读取按新模型重建。
+        cachedSections = nil
         reloadVisibleTimelineRow(entryId: entryId)
     }
 

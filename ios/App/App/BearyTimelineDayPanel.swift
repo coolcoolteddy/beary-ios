@@ -424,7 +424,7 @@ extension BearyTimelineViewController {
                     // 新篇不被整日替换删掉（相邻日预取走同一入口）。
                     // N2：成功回包写入日缓存（失败不写）；静默刷新比对签名。
                     // 写透：内存与落盘同写（见 cacheDayEntries）。
-                    strongSelf.dayEntries = strongSelf.cacheDayEntries(key: key, entries: list.entries ?? [])
+                    strongSelf.dayEntries = strongSelf.cacheDayEntries(key: key, entries: BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }))
                     dayUnchanged = (clear == false && oldDaySignatures == strongSelf.dayEntries.map { strongSelf.entrySignature($0) })
                     // B-G7: patch the timeline copy from the fresh day-panel copy
                     // before reload, so both copies render the same state.
