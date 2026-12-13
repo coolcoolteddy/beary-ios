@@ -1,10 +1,11 @@
 import ImageIO
 import UIKit
 
-// ===== 暗格隐私页（2026-12-09 暗格；2026-12-13 Li 定入口挪位）=====
-// 卡片／详情页 ⋯ 菜单「隐私」开的一页，选项行按当前状态给：未进暗格
-// 给「放进暗格」，点后弹选项选同步范围（移入暗格并同步／移入暗格且
-// 只留在这台手机）；已在暗格给「移出暗格」与改同步范围（改为只留在
+// ===== 暗格页（2026-12-09 暗格；2026-12-13 Li 定入口挪位＋精简）=====
+// 卡片／详情页 ⋯ 菜单「移入暗格／移出暗格」开的一页，选项行按当前
+// 状态给：未进暗格首屏直接给同步范围两行（移入暗格并同步／移入暗格
+// 且只留在这台手机），不再先点一行再弹一层；已在暗格给「移出暗格」
+// 与改同步范围（改为只留在
 // 这台手机／关闭只留在这台手机恢复同步）；存量未进暗格但已只留本机
 // 的篇（旧编辑页开关留下的）另给关闭只留本机的路，不困死。编辑页
 // 不再有只留本机开关。放进暗格＝从时间线拿走＋Face ID 才能打开；
@@ -15,11 +16,11 @@ import UIKit
 // 打开时先把服务端媒体副本搬到本地，再对每条已生效同步路删已有
 // 副本（见 setDeviceOnly 与 BearyDeviceOnlyRemotePurge），删不掉的
 // 路在页内明说并给重试。
-// 容器（详情页）接 onChanged：更新本页 entry、刷新时间线；放进暗格后容器关详情。
+// 容器（详情页）接 onChanged：更新本页 entry、刷新时间线；移入暗格后容器关详情。
 // 呈现走 BearySystemSheet（快照列表同款底 sheet）；部署目标 iOS 15.0、
 // Swift 5.0——只用闭包回调，不用 async/await。
 
-/// 暗格隐私页度量（裸数值一律收这里，不散落各处）。
+/// 暗格页度量（裸数值一律收这里，不散落各处）。
 private enum BearyDiaryVaultSheetMetrics {
     /// 选项行最小高（44pt 命中目标之上，留余量；抽屉行 52 同档）。
     static let rowMinHeight: CGFloat = 52
@@ -44,7 +45,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private var currentActions: [VaultAction] = []
 
     private enum VaultAction {
-        case moveIn
+        case moveInSync
+        case moveInDeviceOnly
         case moveOut
         case turnDeviceOnlyOn
         case turnDeviceOnlyOff
@@ -101,7 +103,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.spacing = BearySpace.md
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.text = NSLocalizedString("vault.sheet.title", comment: "")
+        titleLabel.text = NSLocalizedString(entry.isArchived ? "vault.sheet.title" : "diary.archive", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
@@ -174,11 +176,12 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.setCustomSpacing(BearySpace.md, after: subtitleLabel)
     }
 
-    /// 选项行按当前状态重排（2026-12-13 入口挪位）：未进暗格给移入
-    /// （点后弹同步范围选项）；已在暗格给改同步范围＋移出；存量未进
+    /// 选项行按当前状态重排（2026-12-13 精简）：未进暗格首屏直接给
+    /// 同步范围两行；已在暗格给改同步范围＋移出；存量未进
     /// 暗格但已只留本机的篇另给关闭只留本机。忙碌（转换／落盘在途）
     /// 时整组禁用，防重复点按把状态拨叉。
     private func refreshActionRows() {
+        titleLabel.text = NSLocalizedString(entry.isArchived ? "vault.sheet.title" : "diary.archive", comment: "")
         for view in cardStack.arrangedSubviews {
             cardStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -196,9 +199,12 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             }
             rows.append((NSLocalizedString("vault.move_out", comment: ""), nil, .moveOut))
         } else {
-            rows.append((NSLocalizedString("diary.archive", comment: ""),
+            rows.append((NSLocalizedString("vault.move_in.sync", comment: ""),
                          String(format: NSLocalizedString("vault.move_in.desc", comment: ""), BearyAppLockSettings.biometryName),
-                         .moveIn))
+                         .moveInSync))
+            rows.append((NSLocalizedString("vault.move_in.device_only", comment: ""),
+                         NSLocalizedString("vault.device_only.desc", comment: ""),
+                         .moveInDeviceOnly))
             if entry.isDeviceOnly {
                 rows.append((NSLocalizedString("vault.device_only.turn_off", comment: ""),
                              NSLocalizedString("vault.device_only.off.message", comment: ""),
@@ -257,8 +263,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     @objc private func actionRowTapped(_ sender: UIButton) {
         guard currentActions.indices.contains(sender.tag) else { return }
         switch currentActions[sender.tag] {
-        case .moveIn:
-            presentMoveInOptions()
+        case .moveInSync:
+            moveIn(deviceOnly: false)
+        case .moveInDeviceOnly:
+            moveIn(deviceOnly: true)
         case .moveOut:
             setArchived(false)
         case .turnDeviceOnlyOn:
@@ -268,36 +276,23 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         }
     }
 
-    /// 移入暗格时选同步范围（2026-12-13 Li 定）：并同步／且只留在这台
-    /// 手机。顺序先定同步范围、再移入——详情页容器在移入后关详情
-    /// （本 sheet 随之收掉），只留本机的媒体转换若排在移入之后会被
-    /// 关页截断；存量已只留本机却选并同步的，先走关闭确认再移入，
-    /// 取消确认则不移入（不静默恢复同步）。
-    private func presentMoveInOptions() {
-        BearyConfirmSheet.show(
-            from: self,
-            title: NSLocalizedString("diary.archive", comment: ""),
-            message: String(format: NSLocalizedString("vault.move_in.desc", comment: ""), BearyAppLockSettings.biometryName),
-            actions: [
-                BearyConfirmSheet.Action(title: NSLocalizedString("vault.move_in.sync", comment: ""), style: .default, handler: { [weak self] in
-                    guard let self = self else { return }
-                    if self.entry.isDeviceOnly {
-                        self.setDeviceOnly(false) { [weak self] in self?.setArchived(true) }
-                    } else {
-                        self.setArchived(true)
-                    }
-                }),
-                BearyConfirmSheet.Action(title: NSLocalizedString("vault.move_in.device_only", comment: ""), style: .default, handler: { [weak self] in
-                    guard let self = self else { return }
-                    if self.entry.isDeviceOnly {
-                        self.setArchived(true)
-                    } else {
-                        self.setDeviceOnly(true) { [weak self] in self?.setArchived(true) }
-                    }
-                }),
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil)
-            ]
-        )
+    /// 移入暗格选同步范围（2026-12-13 Li 定，精简后页内直选）：顺序
+    /// 先定同步范围、再移入——详情页容器在移入后关详情（本 sheet
+    /// 随之收掉），只留本机的媒体转换若排在移入之后会被关页截断；
+    /// 存量已只留本机却选并同步的，先走关闭确认再移入，取消确认
+    /// 则不移入（不静默恢复同步）。
+    private func moveIn(deviceOnly: Bool) {
+        if deviceOnly {
+            if entry.isDeviceOnly {
+                setArchived(true)
+            } else {
+                setDeviceOnly(true) { [weak self] in self?.setArchived(true) }
+            }
+        } else if entry.isDeviceOnly {
+            setDeviceOnly(false) { [weak self] in self?.setArchived(true) }
+        } else {
+            setArchived(true)
+        }
     }
 
     // MARK: - 内容高（底 sheet detent 用）
@@ -321,7 +316,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
 
     // MARK: - 暗格／只留本机
 
-    /// 放进／移出暗格：本地落盘＋bump updatedAt 即终态，随同步路
+    /// 移入／移出暗格：本地落盘＋bump updatedAt 即终态，随同步路
     /// （iCloud／WebDAV／局域网）传播——同步推阶段只认 updatedAt
     /// 变大才推，不 bump 暗格标记可能永远推不出去（上锁同款口径，
     /// 见 BearyDiaryLock.setLocked）。服务端 archive/unarchive 降为
@@ -552,7 +547,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
             _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
             // 隐私变更即时重算小组件快照（落盘后重算，读到的已是新态）：
-            // 放进暗格的今天篇摘要不得残留在主屏／锁屏。
+            // 移入暗格的今天篇摘要不得残留在主屏／锁屏。
             BearyWidgetSnapshotWriter.refresh()
             completion?()
         }
