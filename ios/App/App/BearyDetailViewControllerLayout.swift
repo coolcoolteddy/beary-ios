@@ -202,6 +202,9 @@ extension BearyDetailViewController {
             weatherImageView.widthAnchor.constraint(equalTo: weatherWrapLabel.widthAnchor),
             weatherImageView.heightAnchor.constraint(equalTo: weatherWrapLabel.heightAnchor),
         ])
+        // 天气组是 lazy stack：先触发创建，让 wrap/name/temp 进同一栈，
+        // 否则下面跨视图约束激活时两端无共同祖先、进详情即崩（140 实证）。
+        _ = weatherGroup
         weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         // 隐藏子视图的固定尺寸用 999 优先级，避免与 stack 压零冲突（首页同款）。
         let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
