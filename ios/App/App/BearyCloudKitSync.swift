@@ -546,7 +546,11 @@ extension BearyCloudKitSync {
     private func pushThenPull() async throws {
         try await ensureEngine()
         try await pullLatest()
-        let local = BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []
+        // 推阶段读可读快照不用全量完整性口径（140 止血）：待同步篇
+        // 使总数与标记对不上时 loadAllEntries 恒 nil，推阶段失明、
+        // 本机新版（历史迁移哈希版）推不出去，随后拉回旧版盖回。
+        // 本文件其余读本地处同口径（子集只少推／少删，不误删）。
+        let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
         for entry in local {
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
             if let remote = mirrorRecord(for: entryId) {
@@ -825,7 +829,7 @@ extension BearyCloudKitSync {
                 // 先拉：拿到当前 server change token，后面的就地改才不会
                 // 报 serverRecordChanged。
                 try await pullLatest()
-                guard var entry = BearyEntrySyncStore.loadAllEntries(accountId: accountId)?
+                guard var entry = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)?
                     .first(where: { $0.id == id })
                     ?? mirrorEntries().first(where: { $0.id == id }) else {
                     completion(.failure(.notFound))

@@ -41,18 +41,22 @@ enum BearyDiaryLock {
         return entries.first(where: { $0.id == id })?.isFaceLocked == true
     }
 
-    /// 服务端回包叠加本地锁态：服务端没有 face_locked 列，列表回包的
-    /// faceLocked 恒为 nil——只信回包 flag 的卡片（时间线／标签／个人页
-    /// 照片墙与模块／地图）刷新后遮罩就消失、内容裸奔（点开仍有
-    /// requestAccessIfLocked 兜底验锁，但标题正文已露）。此处按 id 从
-    /// 本机日文件取回锁态叠到回包副本上；只叠本人篇（authorId 缺失或
-    /// 等于当前账号）、只补 nil（显式 0/1 以回包为准，与 saveDay 保值
-    /// 同口径）。同步读盘，调用方须在后台队列调（API 回包线程即可）。
+    /// 服务端回包叠加本地锁态与哈希媒体：服务端没有 face_locked 列，
+    /// 列表回包的 faceLocked 恒为 nil——只信回包 flag 的卡片（时间线／
+    /// 标签／个人页照片墙与模块／地图）刷新后遮罩就消失、内容裸奔
+    /// （点开仍有 requestAccessIfLocked 兜底验锁，但标题正文已露）。
+    /// 媒体同理（140 照片全加载失败止血）：服务端回包仍引用服务端
+    /// 旧 key（副本可能已被历史迁移删掉），本机日文件里已是哈希版
+    /// 时，读侧（时间线／九宫格等全部 fetchEntries 回包）须叠本地
+    /// 哈希引用，否则照片加载失败。此处按 id 从本机日文件取回锁态
+    /// 与媒体叠到回包副本上；只叠本人篇（authorId 缺失或等于当前
+    /// 账号）；锁态只补 nil（显式 0/1 以回包为准，与 saveDay 保值
+    /// 同口径），媒体口径见 overlayingLocalHashMedia。同步读盘，
+    /// 调用方须在后台队列调（API 回包线程即可）。
     static func overlayLocalLockState(_ entries: [Entry]) -> [Entry] {
         guard let accountId = SessionManager.shared.currentUser?.id else { return entries }
         let ids = Set(entries.compactMap { entry -> String? in
-            guard entry.faceLocked == nil,
-                  entry.authorId == nil || entry.authorId == accountId,
+            guard entry.authorId == nil || entry.authorId == accountId,
                   let id = entry.id, !id.isEmpty else { return nil }
             return id
         })
@@ -60,19 +64,20 @@ enum BearyDiaryLock {
               let local = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids)
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: ids)
         else { return entries }
-        var lockById: [String: (locked: Int?, lockedAt: Int?)] = [:]
+        var localById: [String: Entry] = [:]
         for entry in local {
             if let id = entry.id {
-                lockById[id] = (entry.faceLocked, entry.faceLockedAt)
+                localById[id] = entry
             }
         }
-        guard lockById.values.contains(where: { $0.locked != nil }) else { return entries }
         return entries.map { entry in
-            guard entry.faceLocked == nil, let id = entry.id,
-                  let local = lockById[id], local.locked != nil else { return entry }
-            var copy = entry
-            copy.faceLocked = local.locked
-            copy.faceLockedAt = local.lockedAt
+            guard entry.authorId == nil || entry.authorId == accountId,
+                  let id = entry.id, let stored = localById[id] else { return entry }
+            var copy = BearyEntrySyncStore.overlayingLocalHashMedia(entry, local: stored)
+            if copy.faceLocked == nil, stored.faceLocked != nil {
+                copy.faceLocked = stored.faceLocked
+                copy.faceLockedAt = stored.faceLockedAt
+            }
             return copy
         }
     }
@@ -154,7 +159,9 @@ enum BearyDiaryLock {
         }
         return entries.map { entry in
             guard let id = entry.id, let stored = localById[id] else { return entry }
-            var copy = entry
+            // 媒体同口径：快照副本还引用服务端旧 key、本机已是哈希版
+            // 时叠哈希引用（140 照片全加载失败止血，读侧同款）。
+            var copy = BearyEntrySyncStore.overlayingLocalHashMedia(entry, local: stored)
             if stored.isFaceLocked {
                 copy.faceLocked = 1
                 copy.faceLockedAt = stored.faceLockedAt

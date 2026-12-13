@@ -492,4 +492,86 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: testAccountId, entryCount: 3))
         XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId)?.count, 3)
     }
+
+    // MARK: - 140 照片止血：哈希媒体保值／LWW／恢复
+
+    private var hashKey: String { String(repeating: "a", count: 64) }
+
+    func testMergeDayPageLWWKeepsNewerLocalHashVersion() {
+        var local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        local.images = [hashKey]
+        local.localOrigin = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [local]))
+        // 拉回旧服务端版（旧 key、updatedAt 更小）：本地哈希版整篇保留。
+        var pulledOld = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000, content: "old")
+        pulledOld.images = ["123/old.jpg"]
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: ["2025-01-01": [pulledOld]]))
+        var stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.images, [hashKey])
+        XCTAssertEqual(stored?.localOrigin, true)
+        XCTAssertEqual(stored?.updatedAt, 2000)
+        // 拉回同版（updatedAt 相等，推已确认）：以拉回版为准、清标记。
+        var pulledSame = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        pulledSame.images = [hashKey]
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: ["2025-01-01": [pulledSame]]))
+        stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.localOrigin, false)
+    }
+
+    func testSaveDayPreservesHashImagesAgainstOlderServerVersion() {
+        var local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        local.images = [hashKey]
+        local.liveVideos = [hashKey: String(repeating: "b", count: 64)]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [local]))
+        // 旧服务端版经任意写盘路入盘：媒体不被旧 key 盖回。
+        var serverOld = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000, content: "from server")
+        serverOld.images = ["123/old.jpg"]
+        serverOld.liveVideos = ["123/old.jpg": "123/old.mov"]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [serverOld]))
+        var stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.images, [hashKey])
+        XCTAssertEqual(stored?.liveVideos, [hashKey: String(repeating: "b", count: 64)])
+        // 严格更新的真新版（对端改图）：放行，不保旧哈希。
+        var serverNew = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 3000, content: "edited")
+        serverNew.images = ["123/new.jpg"]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [serverNew]))
+        stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.images, ["123/new.jpg"])
+    }
+
+    func testOverlayingLocalHashMediaReadSide() {
+        var local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        local.images = [hashKey]
+        var remote = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
+        remote.images = ["123/old.jpg"]
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images, [hashKey])
+        // 回包严格更新：不叠。
+        remote.updatedAt = 3000
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images, ["123/old.jpg"])
+        // 张数不等：不叠（防复活已删图／丢新图）。
+        remote.updatedAt = 1000
+        remote.images = ["123/old.jpg", "123/old2.jpg"]
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images,
+                       ["123/old.jpg", "123/old2.jpg"])
+    }
+
+    func testRecoverHashMediaFromBackup() throws {
+        // 活盘已被旧服务端版盖回；.bak 里留着哈希版。
+        var live = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
+        live.images = ["123/old.jpg"]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [live]))
+        var backup = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        backup.images = [hashKey]
+        let backupDir = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        let data = try BearyJSON.encoder.encode([backup])
+        try data.write(to: backupDir.appendingPathComponent("2025-01-01.json"), options: .atomic)
+        XCTAssertEqual(BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: testAccountId), 1)
+        let stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.images, [hashKey])
+        XCTAssertEqual(stored?.localOrigin, true)
+        XCTAssertGreaterThan(stored?.updatedAt ?? 0, 2000)
+        // 再跑一遍无可恢复（已是哈希版）。
+        XCTAssertEqual(BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: testAccountId), 0)
+    }
 }

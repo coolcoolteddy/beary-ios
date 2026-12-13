@@ -696,11 +696,16 @@ struct BearyDeviceOnlyConverter {
 }
 
 
-/// 媒体迁移片6：历史服务端副本迁移清理。本地条目里仍引用服务端
+/// 媒体迁移片6：历史服务端副本迁移。本地条目里仍引用服务端
 /// key 的图／实况／视频，后台逐篇取回字节进本地内容缓存、改哈希
-/// 引用落盘（bump updatedAt 随 iCloud／局域网／WebDAV 同步路带走），
-/// 落盘成功后才请服务端删旧副本（deleteImages 只删本人且不被其他
-/// 日记引用的 key，被服务端条目引用时 fail-closed 跳过，不丢图）。
+/// 引用落盘（bump updatedAt＋置 localOrigin，随 iCloud／局域网／
+/// WebDAV 同步路带走）。
+/// 止血（140 照片全加载失败）：转换后绝不删服务端副本——旧版
+/// 落盘后立即 deleteImages，转换版又无本地独有保护，同步拉回的
+/// 旧服务端 key 把哈希版盖回后，图在服务端已删、本地引用已丢，
+/// 照片全加载失败。服务端旧副本留着当兜底，清理等媒体迁移全量
+/// 落地后再议。扫前先跑 .bak 哈希版恢复（recoverHashMediaFromBackup），
+/// 把已被盖回的篇先救回来。
 /// 每轮上限 30 篇，本进程试过的篇不重试（离线失败下次启动再扫）；
 /// 只留本机篇已转过、游客无服务端副本，均不扫。触发口在
 /// BearyEntrySync.onKickForLoggedInUser（AppDelegate 接线）。
@@ -740,6 +745,16 @@ enum BearyHistoricalMediaMigration {
             running = false
             lock.unlock()
         }
+        // 恢复路先行：已被旧服务端版盖回的哈希版先从 .bak 救回
+        // 本地条目（置 localOrigin＋bump updatedAt），再扫待转换篇。
+        // 写盘与同步轮次串行（runDiaryDiskWrite），带超时防卡死。
+        var recoveredCount = 0
+        let recoverSem = DispatchSemaphore(value: 0)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            recoveredCount = BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: accountId)
+            recoverSem.signal()
+        }
+        _ = recoverSem.wait(timeout: .now() + 60)
         // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
         // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。
         guard let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) else { return }
@@ -755,9 +770,9 @@ enum BearyHistoricalMediaMigration {
             batch.append(entry)
             if batch.count >= maxEntriesPerRound { break }
         }
-        var convertedAny = false
+        var convertedAny = recoveredCount > 0
         for entry in batch {
-            guard let entryId = entry.id else { continue }
+            guard entry.id != nil else { continue }
             var outcome: BearyDeviceOnlyConverter.Outcome?
             let sem = DispatchSemaphore(value: 0)
             BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false) { result in
@@ -768,6 +783,11 @@ enum BearyHistoricalMediaMigration {
             guard let outcome else { continue }
             var converted = outcome.entry
             converted.updatedAt = Date.nowMs
+            // 本地独有保护：转换版只在本机与 iCloud／局域网／WebDAV
+            // 路上存在，服务端还是旧 key 版——置 localOrigin 后同步
+            // 收尾不把它当已删清掉、mergeDayPage 的 LWW 不被旧版
+            // 盖回；哈希版推到对端并拉回同版时标记自动清除。
+            converted.localOrigin = true
             var upserted = false
             let writeSem = DispatchSemaphore(value: 0)
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
@@ -778,9 +798,8 @@ enum BearyHistoricalMediaMigration {
             _ = writeSem.wait(timeout: .now() + 60)
             guard upserted else { continue }
             convertedAny = true
-            if !outcome.keysToDelete.isEmpty {
-                BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: entryId) { _ in }
-            }
+            // 止血：不删服务端副本（outcome.keysToDelete 不再使用）。
+            // 转换只落本地，服务端旧副本留作兜底——见本枚举头注释。
         }
         if convertedAny {
             DispatchQueue.main.async {
