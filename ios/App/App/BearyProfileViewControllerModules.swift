@@ -200,20 +200,12 @@ extension BearyProfileViewController {
             yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
 
-        // —— 年度报告入口：当年累计行 + 进入全屏故事式年报的钮。
-        reportCard.contentStack.addArrangedSubview(reportSummaryLabel)
-        reportCard.contentStack.addArrangedSubview(reportOpenButton)
-        NSLayoutConstraint.activate([
-            reportOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
-
         modulesStack.addArrangedSubview(pastSelfDeliveryCard)
         modulesStack.addArrangedSubview(heatmapView)
         modulesStack.addArrangedSubview(statsCard)
         modulesStack.addArrangedSubview(thisDayCard)
         modulesStack.addArrangedSubview(randomCard)
         modulesStack.addArrangedSubview(yearCard)
-        modulesStack.addArrangedSubview(reportCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
     }
 
@@ -446,7 +438,7 @@ extension BearyProfileViewController {
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
-                    for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard, reportCard] {
+                    for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
                         card.isHidden = true
                     }
                 }
@@ -460,7 +452,6 @@ extension BearyProfileViewController {
                 renderPastSelf(visible: visible)
                 renderRandom(visible: visible)
                 renderYear(visible: visible)
-                renderReport(visible: visible)
             }
             updateModulesRetryRow()
             modulesRetryRow.isHidden = false
@@ -482,7 +473,7 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard, reportCard] {
+            for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
                 card.isHidden = true
             }
             updateModulesRetryRow()
@@ -509,8 +500,7 @@ extension BearyProfileViewController {
         renderPastSelf(visible: visible)
         renderRandom(visible: visible)
         renderYear(visible: visible)
-        renderReport(visible: visible)
-        let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard, reportCard].contains { !$0.isHidden }
+        let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         let modulesWasHidden = modulesContainer.isHidden
         modulesContainer.isHidden = !anyVisible
         modulesHeightConstraint.isActive = !anyVisible

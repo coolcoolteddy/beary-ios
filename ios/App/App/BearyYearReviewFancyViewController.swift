@@ -189,6 +189,25 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return button
     }()
 
+    /// 年度报告入口（Li 2026-12-13 定 v3）：回顾页不再单独一块，
+    /// 改本页右上角液态玻璃胶囊；只本人可见（与原入口卡同口径，
+    /// 无 Plus 门），点按按当前选中年进全屏故事式年度报告。
+    private let annualReportButton: BearyGlassButton = {
+        let button = BearyGlassButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(NSLocalizedString("annual_report.card_title", comment: ""), for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.tintColor = BearyColors.ink
+        button.glassInteractive = true
+        button.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        button.accessibilityLabel = NSLocalizedString("annual_report.card_title", comment: "")
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.bearyAddPressFeedback()
+        return button
+    }()
+
     private let yearLabel: UILabel = {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -277,14 +296,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         ])
 
         topBar.addSubview(titleLabel)
-        // polish-p3-20：标题居中只作默认位，左右避让为 required（右避让
-        // 年份切换器在下方补），大字号不与切换器重叠；缩字只作最后兜底。
+        // polish-p3-20：标题居中只作默认位，左右避让为 required（左避让
+        // 年份切换器、右避让年度报告胶囊，均在下方补），大字号不重叠；
+        // 缩字只作最后兜底。
         let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
         titleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
             titleCenterX,
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: topBar.leadingAnchor, constant: BearySpace.lg),
         ])
 
         prevYearButton.addTarget(self, action: #selector(prevYearTapped), for: .touchUpInside)
@@ -295,15 +314,53 @@ final class BearyYearReviewFancyViewController: UIViewController {
         switcherStack.alignment = .center
         switcherStack.spacing = BearySpace.sm
         topBar.addSubview(switcherStack)
+        // 年份切换器挪左上角（Li 2026-12-13 定 v3）：右上角让给
+        // 年度报告玻璃胶囊。胶囊视觉高 36、热区由 BearyHit44Button
+        // 扩到 44；只本人可见，非本人整钮隐藏不占位。
+        annualReportButton.isHidden = !isOwnFlag
+        annualReportButton.addTarget(self, action: #selector(annualReportTapped), for: .touchUpInside)
+        topBar.addSubview(annualReportButton)
         NSLayoutConstraint.activate([
-            switcherStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            switcherStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
             switcherStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             prevYearButton.widthAnchor.constraint(equalToConstant: 32),
             prevYearButton.heightAnchor.constraint(equalToConstant: 44),
             nextYearButton.widthAnchor.constraint(equalToConstant: 32),
             nextYearButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: switcherStack.leadingAnchor, constant: -BearySpace.sm),
+            annualReportButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            annualReportButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            annualReportButton.heightAnchor.constraint(equalToConstant: 36),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: switcherStack.trailingAnchor, constant: BearySpace.sm),
         ])
+        // 非本人胶囊隐藏：标题右避让改对顶栏边，不被隐藏钮占位挤窄。
+        if isOwnFlag {
+            titleLabel.trailingAnchor.constraint(
+                lessThanOrEqualTo: annualReportButton.leadingAnchor, constant: -BearySpace.sm).isActive = true
+        } else {
+            titleLabel.trailingAnchor.constraint(
+                lessThanOrEqualTo: topBar.trailingAnchor, constant: -BearySpace.lg).isActive = true
+        }
+    }
+
+    /// 年度报告：按当前选中年进全屏故事式年度报告（原回顾页入口卡
+    /// 同款构造与口径：只本人、无 Plus 门；语料已是 visibleEntries
+    /// 过滤后的本人可见集）。选中年无篇时不打开（切换器只给有篇年，
+    /// 正常走不到，仅兜底）。
+    @objc private func annualReportTapped() {
+        guard isOwnFlag, presentedViewController == nil else { return }
+        let yearEntries = BearyProfilePersonalLogic.yearEntries(
+            entries: filteredEntries, year: selectedYear, calendar: BearyBeijingDay.deviceCalendar)
+        guard !yearEntries.isEmpty else { return }
+        let accountKey: String
+        if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
+            accountKey = "author:\(authorId)"
+        } else {
+            accountKey = "own:unknown"
+        }
+        let data = AnnualReportData(entries: filteredEntries, year: selectedYear)
+        let report = BearyAnnualReportViewController(data: data, entries: filteredEntries, accountKey: accountKey)
+        report.modalPresentationStyle = .fullScreen
+        present(report, animated: BearyMotion.animated(true), completion: nil)
     }
 
     private func setupContentScrollView() {
