@@ -11,8 +11,6 @@ private enum BearyChromeDrawerMetrics {
     static let edgeShadowWidth: CGFloat = 16
     /// 交界柔影最深 alpha（内容左缘处，向左淡出）。
     static let edgeShadowAlpha: CGFloat = 0.12
-    /// 柔影渐变层高（横向渐变与高度无关，取远大于任何屏幕的值，免得旋转重算）。
-    static let edgeShadowGradientHeight: CGFloat = 3000
     /// 深色下抽屉全开时首页提亮层 alpha（Li 2026-12-13 定：负一屏与首页
     /// 同为 #0B0B0D 融在一起，打开时首页搞浅一点）。白层 0.11 盖在
     /// #0B0B0D 上约得 #262628（预览定版 #24242A 同档）；卡片 surface1
@@ -217,19 +215,10 @@ extension BearyChromeViewController {
 
     /// 交界柔影：左清右深的横向渐变，贴内容左缘；平时藏在屏左外、alpha 0。
     private func makeDrawerEdgeShadowView() -> UIView {
-        let shadow = UIView()
+        let shadow = BearyDrawerEdgeShadowView()
         shadow.translatesAutoresizingMaskIntoConstraints = false
         shadow.isUserInteractionEnabled = false
         shadow.alpha = 0
-        let gradient = CAGradientLayer()
-        gradient.colors = [
-            UIColor.clear.cgColor,
-            UIColor.black.withAlphaComponent(BearyChromeDrawerMetrics.edgeShadowAlpha).cgColor,
-        ]
-        gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        gradient.frame = CGRect(x: 0, y: 0, width: BearyChromeDrawerMetrics.edgeShadowWidth, height: BearyChromeDrawerMetrics.edgeShadowGradientHeight)
-        shadow.layer.addSublayer(gradient)
         // 约束不在此处激活：shadow 尚未入层级，见 installTimelineDrawerIfNeeded。
         return shadow
     }
@@ -351,5 +340,54 @@ private final class BearyDrawerEdgeStrokeView: UIView {
 
     private func updateStrokeColor() {
         strokeLayer.strokeColor = BearyColors.line.resolvedColor(with: traitCollection).cgColor
+    }
+}
+
+/// 交界柔影视图：横向渐变贴内容左缘（左清右深），纵向两端按屏幕圆角
+/// 半径淡出。柔影本体是全高直矩形，不淡出时其右缘最深处在上下弯角
+/// 切口区仍直竖贯穿——浅色抽屉白底上会留一条直边，与底部渐进模糊垫
+/// 填弯角同类（Li 2026-12-13 深色真机报底部弯角直竖线时同查）。纵向
+/// 线性淡出近似弯角曲线离直边的距离，弯角区柔影自然收掉、不硬切；
+/// 直边段（两弯角之间）满强度不变。
+private final class BearyDrawerEdgeShadowView: UIView {
+    private let gradientLayer = CAGradientLayer()
+    private let fadeMaskLayer = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        gradientLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(BearyChromeDrawerMetrics.edgeShadowAlpha).cgColor,
+        ]
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        layer.addSublayer(gradientLayer)
+        fadeMaskLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.white.cgColor,
+            UIColor.white.cgColor,
+            UIColor.clear.cgColor,
+        ]
+        fadeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        fadeMaskLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.mask = fadeMaskLayer
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradientLayer.frame = bounds
+        fadeMaskLayer.frame = bounds
+        let radius = min(BearyScreenCornerRadius.current, bounds.height / 2)
+        let fade = bounds.height > 0 ? radius / bounds.height : 0
+        fadeMaskLayer.locations = [
+            NSNumber(value: 0),
+            NSNumber(value: Double(fade)),
+            NSNumber(value: Double(1 - fade)),
+            NSNumber(value: 1),
+        ]
     }
 }
