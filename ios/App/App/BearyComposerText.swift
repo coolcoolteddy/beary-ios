@@ -509,7 +509,7 @@ extension BearyComposerViewController {
             provider.loadFileRepresentation(forTypeIdentifier: UTType.gif.identifier) { [weak self] url, error in
                 guard let self = self else { return }
                 guard error == nil, let url = url, let data = try? Data(contentsOf: url) else {
-                    DispatchQueue.main.async { self.showToast(message: "GIF 上传失败，请重试") }
+                    DispatchQueue.main.async { self.showToast(message: NSLocalizedString("emoji.gif.add_failed", comment: "")) }
                     return
                 }
                 DispatchQueue.main.async { self.finishGIFUpload(data: data) }
@@ -527,13 +527,13 @@ extension BearyComposerViewController {
             }
         }
         guard let typeIdentifier = typeIdentifier else {
-            showToast(message: "图片上传失败，请重试")
+            showToast(message: NSLocalizedString("emoji.image.add_failed", comment: ""))
             return
         }
         provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, error in
             guard let self = self else { return }
             guard error == nil, let url = url, let data = try? Data(contentsOf: url), let image = UIImage(data: data) else {
-                DispatchQueue.main.async { self.showToast(message: "图片上传失败，请重试") }
+                DispatchQueue.main.async { self.showToast(message: NSLocalizedString("emoji.image.add_failed", comment: "")) }
                 return
             }
             DispatchQueue.main.async { self.finishImageUpload(image: image) }
@@ -542,19 +542,18 @@ extension BearyComposerViewController {
 
     /// GIF 校验＋上传：上传前逐帧缩放到表情尺寸（最长边 240px，动画保留，
     /// 见 BearyGIF.resizedEmojiGIFData），不再原样传 1000px／1MB；
-    /// 本地先验 magic/宽高/帧数/1MB（超了直接 toast，不发请求）；缩放后
-    /// 仍超 1MB 时回落原数据（长动图极少数情况，不拒传）；服务端 413
-    /// 'gif too large' 同样 toast「GIF 不能超过 1MB」；上传成功后记 key、
-    /// 插进光标处；库满时服务端仍回 key，GIF 照插、另 toast 提醒删库；
-    /// 去重命中（服务端 duplicate）时 toast「已经添加过了」，照插旧 key。
+    /// 本地先验 magic/宽高/帧数/1MB（超了直接 toast）；缩放后
+    /// 仍超 1MB 时回落原数据（长动图极少数情况，不拒）；入库成功
+    /// 只进本地库、不插入正文；库满 toast 提醒删库；哈希已在库
+    /// （含删过墓碑）toast「已经添加过了」。
     /// 线程：1MB 字节上限先在主线程预检（只读 count，O(1)）；GIF 结构
-    /// 遍历、逐帧缩放、首帧解码、缩略图、两次 Base64 编码全在 imagePrepQueue（照片
+    /// 遍历、逐帧缩放、首帧解码、首帧解码全在 imagePrepQueue（照片
     /// 预处理同款后台队列）上做，主线程只更新界面。旧实现在主线程先遍历
     /// GIF 结构再查 1MB、随后首帧解码＋缩略图＋编码，1MB GIF 会卡主线程一拍。
     func finishGIFUpload(data: Data) {
         // 1MB 预检放最前：不用先遍历 GIF 结构。
         if data.count > BearyGIF.maxBytes {
-            showToast(message: "GIF 不能超过 1MB")
+            showToast(message: NSLocalizedString("emoji.gif.too_large", comment: ""))
             return
         }
         // 在途占位先行：后台校验/编码期间再进上传仍按“上传中”拦，与旧实现
@@ -569,7 +568,7 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.gifUploadInFlight = false
-                    self.showToast(message: "GIF 上传失败，请重试")
+                    self.showToast(message: NSLocalizedString("emoji.gif.add_failed", comment: ""))
                 }
                 return
             }
@@ -577,7 +576,7 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.gifUploadInFlight = false
-                    self.showToast(message: "这个 GIF 加不了")
+                    self.showToast(message: NSLocalizedString("emoji.gif.invalid", comment: ""))
                 }
                 return
             }
@@ -594,54 +593,38 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.gifUploadInFlight = false
-                    self.showToast(message: "GIF 上传失败，请重试")
+                    self.showToast(message: NSLocalizedString("emoji.gif.add_failed", comment: ""))
                 }
                 return
             }
-            let thumbData = BearyImagePrep.thumbData(firstFrame)
-            // 去重指纹：对压完后的文件算 SHA-256，服务端命中旧 key 时直接
-            // 回旧 key + duplicate，不再存一份（只表情路传，照片不传）。
-            let fingerprint = BearyGIF.sha256Hex(payload.data)
-            let dataUrl = "data:image/gif;base64,\(payload.data.base64EncodedString())"
-            let thumbDataUrl = thumbData.map { BearyImagePrep.dataURL($0) }
+            // 本地入库（切片 2）：字节落持久目录、哈希即 ID，不再
+            // 上传服务器；哈希去重天然成立——同图再加回 alreadyAdded。
+            // 只进库、不插入正文（与旧口径一致）。
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                BearyAPI.shared.uploadImage(dataUrl: dataUrl, width: payload.w, height: payload.h, thumbDataUrl: thumbDataUrl, fingerprint: fingerprint) { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        self.gifUploadInFlight = false
-                        switch result {
-                        case .success(let response):
-                            guard let key = response.key, let rand = BearyGIF.randKey(from: key) else {
-                                self.showToast(message: "GIF 上传失败，请重试")
-                                return
-                            }
-                            if response.libraryFull == true {
-                                self.showToast(message: "表情库满了，先删掉一些再添加")
-                            }
-                            if response.duplicate == true {
-                                self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
-                            }
-                            self.gifFirstFrames[rand] = firstFrame
-                        case .failure(let error):
-                            if case .server(let code, _) = error, code == "gif too large" {
-                                self.showToast(message: "GIF 不能超过 1MB")
-                            } else {
-                                self.showToast(message: "GIF 上传失败，请重试")
-                            }
-                        }
+                BearyGIFLibrary.add(data: payload.data) { [weak self] result, hash in
+                    guard let self = self else { return }
+                    self.gifUploadInFlight = false
+                    switch result {
+                    case .added:
+                        if let hash = hash { self.gifFirstFrames[hash] = firstFrame }
+                    case .alreadyAdded:
+                        self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
+                        if let hash = hash { self.gifFirstFrames[hash] = firstFrame }
+                    case .full:
+                        self.showToast(message: NSLocalizedString("emoji.library.full", comment: ""))
+                    case .notViewable, .failed:
+                        self.showToast(message: NSLocalizedString("emoji.gif.add_failed", comment: ""))
                     }
                 }
             }
         }
     }
 
-    /// 常规图片上传（自定义心情的非 GIF 图）：表情尺寸——JPEG 转码
+    /// 常规图片入库（自定义心情的非 GIF 图）：表情尺寸——JPEG 转码
     /// （最长边 240px、q0.85，见 BearyGIF.emojiMaxSide，不再用照片口径
-    /// 1600／0.92）、data:image/jpeg;base64、5MB 上限（服务端非 GIF
-    /// 上限同值；压完几乎不可能超）；成功后显式调库接口进库（服务端
-    /// 只对 GIF 上传自动进库，部署前 add 会 400、静默忽略）；
-    /// 去重命中（服务端 duplicate）时 toast「已经添加过了」、不再调 add。
+    /// 1600／0.92）、5MB 上限（压完几乎不可能超）；字节落本地持久
+    /// 目录进库、不插入正文；哈希已在库时 toast「已经添加过了」。
     /// 失败 toast 用图片口径。线程口径与 finishGIFUpload
     /// 同款（编码在 imagePrepQueue，主线程只更新界面）。
     func finishImageUpload(image: UIImage) {
@@ -653,57 +636,40 @@ extension BearyComposerViewController {
         imagePrepQueue.async { [weak self] in
             guard let self = self else { return }
             guard let full = BearyImagePrep.jpegData(image, maxSide: BearyGIF.emojiMaxSide, quality: BearyGIF.emojiJPEGQuality),
-                  let thumbData = BearyImagePrep.thumbData(image),
                   let firstFrame = UIImage(data: full.data) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.gifUploadInFlight = false
-                    self.showToast(message: "图片上传失败，请重试")
+                    self.showToast(message: NSLocalizedString("emoji.image.add_failed", comment: ""))
                 }
                 return
             }
-            // JPEG 转码后几乎不可能超 5MB；服务端 413 'too large' 同样 toast。
+            // JPEG 转码后几乎不可能超 5MB。
             guard full.data.count <= 5 * 1024 * 1024 else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.gifUploadInFlight = false
-                    self.showToast(message: "图片太大，请换一张")
+                    self.showToast(message: NSLocalizedString("emoji.image.too_large", comment: ""))
                 }
                 return
             }
-            // 去重指纹：对压完后的 JPEG 文件算 SHA-256（只表情路传，照片不传）。
-            let fingerprint = BearyGIF.sha256Hex(full.data)
-            let dataUrl = BearyImagePrep.dataURL(full.data)
-            let thumbDataUrl = BearyImagePrep.dataURL(thumbData)
+            // 本地入库（切片 2）：JPEG 字节落持久目录、哈希即 ID，
+            // 不再上传服务器；只进库、不插入正文。
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                BearyAPI.shared.uploadImage(dataUrl: dataUrl, width: full.w, height: full.h, thumbDataUrl: thumbDataUrl, fingerprint: fingerprint) { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        self.gifUploadInFlight = false
-                        switch result {
-                        case .success(let response):
-                            guard let key = response.key, let rand = BearyGIF.randKey(from: key) else {
-                                self.showToast(message: "图片上传失败，请重试")
-                                return
-                            }
-                            if response.duplicate == true {
-                                // 指纹已在库里：服务端直接回了旧 key，不再存一份；
-                                // 行已存在，不再调 add，toast 后不插旧 key。
-                                self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
-                            } else {
-                                // 非 GIF 上传服务端不自动进库：显式调 add；部署前 400
-                                // 静默忽略——图只进自定义库，不插进正文。
-                                BearyGIFLibrary.add(key: key, fingerprint: fingerprint) { _ in }
-                            }
-                            self.gifFirstFrames[rand] = firstFrame
-                        case .failure(let error):
-                            if case .server(let code, _) = error, code == "too large" {
-                                self.showToast(message: "图片太大，请换一张")
-                            } else {
-                                self.showToast(message: "图片上传失败，请重试")
-                            }
-                        }
+                BearyGIFLibrary.add(data: full.data) { [weak self] result, hash in
+                    guard let self = self else { return }
+                    self.gifUploadInFlight = false
+                    switch result {
+                    case .added:
+                        if let hash = hash { self.gifFirstFrames[hash] = firstFrame }
+                    case .alreadyAdded:
+                        self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
+                        if let hash = hash { self.gifFirstFrames[hash] = firstFrame }
+                    case .full:
+                        self.showToast(message: NSLocalizedString("emoji.library.full", comment: ""))
+                    case .notViewable, .failed:
+                        self.showToast(message: NSLocalizedString("emoji.image.add_failed", comment: ""))
                     }
                 }
             }

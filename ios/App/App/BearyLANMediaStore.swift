@@ -24,6 +24,10 @@ final class BearyLANMediaStore {
         var mimeType: String
         var confirmed: [Int: String] = [:]
         var previewBase64: String?
+        /// profile-assets 表情字节：complete 时总哈希与它对上，
+        /// 字节另落小资产持久目录（Caches 的 lan-media 可被系统清，
+        /// 不能当表情唯一副本）。
+        var profileAssetHash: String?
     }
 
     private let directory: URL
@@ -171,6 +175,10 @@ final class BearyLANMediaStore {
             try FileManager.default.moveItem(at: finalURL, to: storedURL)
         } catch {
             return nil
+        }
+        if let expected = session.profileAssetHash, expected == totalHash,
+           let data = try? Data(contentsOf: storedURL) {
+            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: expected)
         }
         var result: [String: Any] = ["key": totalHash, "size": session.totalSize]
         if let previewBase64 = session.previewBase64,

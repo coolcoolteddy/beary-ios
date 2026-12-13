@@ -260,7 +260,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             _ = BearyProfileAssetsStore.storeAssetData(avatarData, expectedHash: hash)
         }
         _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)
+        _ = BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId)
         _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: Notification.Name("BearyGIFLibraryDidChange"), object: nil)
+        }
         let merged = BearyProfileAssetsStore.set(accountId: accountId)
         // 回去的是合并后全集＋合并后头像的本机字节（有才带）：
         // 调用方凭它补齐自己缺的字节，一次往返双向收敛。

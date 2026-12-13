@@ -242,7 +242,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         return true
     }
 
-    /// 打开时从服务端拉一次库（失败只 toast，有缓存保留内容）；增删后通知到时按 key 增量
+    /// 打开时读本地库（登录态顺带踢旧库迁移）；增删后通知到时按 key 增量
     /// 插删“自定义”组（已有项不重建、不清首帧与动画，只有新项入场；
     /// 共同项相对顺序变了才整刷）。
     private func refreshLibrary() {
@@ -277,7 +277,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         loadLibrary()
     }
 
-    /// 拉库：失败时有缓存保留内容、只 toast 提示刷新失败（不再静默冒充成功）。
+    /// 读本地库：恒成功；失败分支只留旧签名兼容。
     private func loadLibrary() {
         BearyGIFLibrary.refresh { [weak self] result in
             guard let self = self else { return }
@@ -287,8 +287,8 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         }
     }
 
-    /// “自定义”组内长按 cell：删库内图片（只删库行，不删文件、不影响已发日记）。
-    /// 服务端确认成功才算删掉；失败保留原项，摇头＋toast，下次同步还会出现。
+    /// “自定义”组内长按 cell：删库内图片（写墓碑本地生效，不删字节、
+    /// 不影响已发日记）。本地删除恒成功，失败反馈只留旧路兜底。
     private func confirmDeleteGIF(key: String) {
         BearyConfirmSheet.show(from: self, title: "从自定义里删除？", message: nil, actions: [
             BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
@@ -509,7 +509,9 @@ final class BearyMoodPickerCell: UICollectionViewCell {
             gifImageView = imageView
         }
         gifImageView?.isHidden = false
-        gifImageView?.image = nil
+        // 未同步到本机的字节：首帧占位（surface2 圆角，与正文内联
+        // 占位同款），同步到达后通知刷新换真图；不转圈、不亮重试。
+        gifImageView?.image = BearyText.inlineGIFPlaceholderImage(size: 46)
         guard let url = BearyImageURLs.imageURL(key: key, thumb: true) else { return }
         BearyImageLoader.shared.loadImageData(url: url) { [weak self] result in
             guard let self = self, self.gifGeneration == generation, self.currentKey == key else { return }
@@ -543,7 +545,7 @@ final class BearyMoodPickerCell: UICollectionViewCell {
 
     /// 第 25 轮 69 项：读屏“删除 GIF”自定义操作——与长按同一路（弹确认再删库）。
     @objc private func deleteGIFFromAccessibility() -> Bool {
-        guard let key = currentKey, key.hasSuffix(".gif") else { return false }
+        guard let key = currentKey, BearyGIF.isImageKey(key) else { return false }
         onDeleteGIF?(key)
         return true
     }
@@ -552,11 +554,12 @@ final class BearyMoodPickerCell: UICollectionViewCell {
     /// 不重建视图、不回 0 帧重播开场。
     func setPlaying(_ playing: Bool) {
         guard let key = currentKey, BearyGIF.isImageKey(key) else { return }
-        // 先判是不是 GIF 再改播放态：常规图（JPEG/PNG 等）不播动画，
+        // 旧服务端 key 先判是不是 GIF 再改播放态：常规图不播动画，
         // 若先把 gifPlaying 置 true 再提前返回，缩略图回包时会被
-        // gifPlaying 门控挡住、格子一直空白。静态图只贴已到的首帧，
-        // 未到则保持 gifPlaying 为 false，等缩略图回包直接贴。
-        guard key.lowercased().hasSuffix(".gif") else {
+        // gifPlaying 门控挡住、格子一直空白。本地哈希 key 无后缀，
+        // 是不是 GIF 看字节（animatedImage 对非 GIF 回 nil、保留
+        // 首帧），直接走取整图路。
+        guard key.lowercased().hasSuffix(".gif") || BearyGIF.isLocalEmojiKey(key) else {
             if playing, let firstFrame = gifFirstFrame {
                 gifImageView?.image = firstFrame
             }

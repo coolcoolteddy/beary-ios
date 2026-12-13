@@ -10,8 +10,9 @@ import Foundation
 // 不能当唯一副本，同步收到字节后落持久目录并镜像一份进媒体缓存供
 // 图片加载器按哈希伪 URL 直读。
 //
-// 本片只载头像单条记录；表情／评论集合字段结构预留、合并只做并集保全
-// （不丢对端已有的预留条目），其业务（添加／删除／显示）留切片 2／3。
+// 切片 1 载头像单条记录；切片 2 起表情集合正式启用（本地库／墓碑／
+// 100 上限截断，见 BearyGIFLibrary）；评论集合字段仍预留、合并只做
+// 并集保全，其业务留切片 3。
 //
 // 本文件进 App 与 BearyCoreTests 双 target（与 BearySyncTransport 同款）：
 // 只碰 Foundation、UserDefaults、BearyCrypto、BearyCloudKitSync 的媒体
@@ -44,8 +45,9 @@ struct BearyAvatarSyncRecord: Codable, Equatable {
     }
 }
 
-/// 自定义表情一条（切片 2 预留）：哈希即 ID；deleted 为删除墓碑，
-/// 合并时墓碑恒胜防复活（业务留切片 2，本片只保全并集）。
+/// 自定义表情一条：哈希即 ID（字节的 SHA-256，内容寻址天然去重）；
+/// deleted 为删除墓碑，合并时墓碑恒胜防复活——同一哈希删过即永不
+/// 复活（重新添加同一张图也拦，见 addEmoji 的 .tombstoned）。
 struct BearyEmojiSyncRecord: Codable, Equatable {
     var hash: String
     var addedAt: Int64
@@ -90,9 +92,16 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         comments = try container.decodeIfPresent([BearyCommentSyncRecord].self, forKey: .comments) ?? []
     }
 
-    /// 全集合并：头像 LWW；表情按哈希并集（墓碑恒胜、addedAt 取大）；
-    /// 评论按 uuid 并集（墓碑恒胜）。结果按 id 排序，保证两台设备
-    /// 合并出的集合逐字节一致、applyRemote 的变更判定稳定。
+    /// 表情库上限（与旧服务端库同值）：并集超限时确定性截断。
+    static let emojiMaxCount = 100
+
+    /// 全集合并：头像 LWW；表情按哈希并集（墓碑恒胜、addedAt 取大），
+    /// 活条目超 emojiMaxCount 时按 addedAt 降序、hash 升序截前 100
+    /// （保最新、淘汰最旧；墓碑不计数、永不截掉，防删过的表情被
+    /// 旧设备复活）。被截掉的活条目若被旧设备再次带回，仍按同一
+    /// 排序截掉，可见集全设备收敛。评论按 uuid 并集（墓碑恒胜）。
+    /// 结果按 id 排序，保证两台设备合并出的集合逐字节一致、
+    /// applyRemote 的变更判定稳定。
     static func merge(local: BearyProfileAssetsSet, remote: BearyProfileAssetsSet) -> BearyProfileAssetsSet {
         var emojiByHash: [String: BearyEmojiSyncRecord] = [:]
         for record in local.emojis + remote.emojis {
@@ -115,10 +124,28 @@ struct BearyProfileAssetsSet: Codable, Equatable {
                 commentByUUID[record.uuid] = record
             }
         }
+        let live = emojiByHash.values.filter { !$0.deleted }
+            .sorted { a, b in
+                if a.addedAt != b.addedAt { return a.addedAt > b.addedAt }
+                return a.hash < b.hash
+            }
+        let keptLive = Set(live.prefix(emojiMaxCount).map { $0.hash })
+        let emojis = emojiByHash.values
+            .filter { $0.deleted || keptLive.contains($0.hash) }
+            .sorted { $0.hash < $1.hash }
         return BearyProfileAssetsSet(
             avatar: BearyAvatarSyncRecord.merge(local.avatar, remote.avatar),
-            emojis: emojiByHash.values.sorted { $0.hash < $1.hash },
+            emojis: emojis,
             comments: commentByUUID.values.sorted { $0.uuid < $1.uuid })
+    }
+
+    /// 活表情（未删），最新在前：addedAt 降序、hash 升序破平局，
+    /// 与合并截断同排序，选择器列表直接读它。
+    var liveEmojis: [BearyEmojiSyncRecord] {
+        emojis.filter { !$0.deleted }.sorted { a, b in
+            if a.addedAt != b.addedAt { return a.addedAt > b.addedAt }
+            return a.hash < b.hash
+        }
     }
 
     /// 本集引用的全部媒体哈希（缺失字节补齐的清单来源）。
@@ -142,6 +169,11 @@ enum BearyProfileAssetsStore {
     static let changedName = Notification.Name("bearyProfileAssetsChanged")
 
     private static let deviceIdKey = "beary.v2.profileAssets.deviceId"
+
+    /// 记录集读-改-写互斥：本地增删（后台队列）与同步腿 applyRemote
+    /// （同步队列／LAN 入站）并发时不互相覆盖。postChanged 异步派发
+    /// 主线程，锁内调用不死锁。
+    private static let mutationLock = NSLock()
 
     static func key(accountId: Int) -> String {
         "beary.v2.profileAssets.\(accountId)"
@@ -182,6 +214,8 @@ enum BearyProfileAssetsStore {
     /// 合并对端全集进本地（腿的收尾）：有变化才写盘＋广播。
     @discardableResult
     static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         let local = set(accountId: accountId)
         let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
         guard merged != local else { return false }
@@ -194,6 +228,8 @@ enum BearyProfileAssetsStore {
     /// 记录，记录指向的字节本机恒在）。updatedAt 取当前毫秒；与现行
     /// 记录同哈希时仍刷新时间（用户明确重设即最新意图）。
     static func setAvatar(hash: String, accountId: Int, nowMs: Int64? = nil) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         var current = set(accountId: accountId)
         current.avatar = BearyAvatarSyncRecord(
             hash: hash,
@@ -206,6 +242,8 @@ enum BearyProfileAssetsStore {
     /// 主动移除头像：写当前时间的空墓碑（现行 UI 无移除入口，本函数
     /// 只备结构与后续入口；字节不删，引用保留延迟回收与评论图同口径）。
     static func removeAvatar(accountId: Int, nowMs: Int64? = nil) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         var current = set(accountId: accountId)
         current.avatar = BearyAvatarSyncRecord(
             hash: nil,
@@ -221,6 +259,8 @@ enum BearyProfileAssetsStore {
     /// 既有头像／移除意图优先）。与日记本地桶并入同口径。
     @discardableResult
     static func adoptGuestAvatarIfNeeded(accountId: Int) -> Bool {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
         let account = set(accountId: accountId)
         guard account.avatar.isEmpty else { return false }
@@ -231,6 +271,122 @@ enum BearyProfileAssetsStore {
         save(merged, accountId: accountId)
         postChanged()
         return true
+    }
+
+    // MARK: 自定义表情库（切片 2）
+
+    enum EmojiAddOutcome: Equatable {
+        case added
+        case alreadyAdded
+        /// 该哈希删过（墓碑在）：墓碑恒胜，不复活。
+        case tombstoned
+        case full
+    }
+
+    /// 活表情哈希（最新在前），选择器列表的本地来源。
+    static func liveEmojiHashes(accountId: Int) -> [String] {
+        set(accountId: accountId).liveEmojis.map { $0.hash }
+    }
+
+    static func emojiRecord(hash: String, accountId: Int) -> BearyEmojiSyncRecord? {
+        set(accountId: accountId).emojis.first { $0.hash == hash }
+    }
+
+    /// 添加表情：调用方须先经 storeAssetData 落盘校验字节（先落盘、
+    /// 后建记录）。已在库回 alreadyAdded；墓碑在回 tombstoned；
+    /// 活条目满 100 回 full（不自动淘汰用户已有的，旧服务端同口径）。
+    @discardableResult
+    static func addEmoji(hash: String, accountId: Int, nowMs: Int64? = nil) -> EmojiAddOutcome {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        var current = set(accountId: accountId)
+        if let existing = current.emojis.first(where: { $0.hash == hash }) {
+            return existing.deleted ? .tombstoned : .alreadyAdded
+        }
+        guard current.liveEmojis.count < BearyProfileAssetsSet.emojiMaxCount else {
+            return .full
+        }
+        current.emojis.append(BearyEmojiSyncRecord(
+            hash: hash,
+            addedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+            deleted: false))
+        current.emojis.sort { $0.hash < $1.hash }
+        save(current, accountId: accountId)
+        postChanged()
+        return .added
+    }
+
+    /// 删除表情：写墓碑本地立即生效；字节不删（已发日记的 [gif:]
+    /// 引用保留，延迟回收与评论图同口径）。本机无此记录时也写墓碑，
+    /// 防对端旧记录同步回来复活。
+    static func removeEmoji(hash: String, accountId: Int, nowMs: Int64? = nil) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        var current = set(accountId: accountId)
+        if let index = current.emojis.firstIndex(where: { $0.hash == hash }) {
+            guard !current.emojis[index].deleted else { return }
+            current.emojis[index].deleted = true
+        } else {
+            current.emojis.append(BearyEmojiSyncRecord(
+                hash: hash,
+                addedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+                deleted: true))
+            current.emojis.sort { $0.hash < $1.hash }
+        }
+        save(current, accountId: accountId)
+        postChanged()
+    }
+
+    /// 游客表情并入账号桶（仿 adoptGuestAvatarIfNeeded）：账号桶尚无
+    /// 任何表情记录（活／墓碑皆无）且游客桶有记录时整集并入；
+    /// 账号已有记录时不动（登录用户的既有库／删除意图优先）。
+    @discardableResult
+    static func adoptGuestEmojisIfNeeded(accountId: Int) -> Bool {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard accountId != -1 else { return false }
+        let account = set(accountId: accountId)
+        guard account.emojis.isEmpty else { return false }
+        let guest = set(accountId: -1)
+        guard !guest.emojis.isEmpty else { return false }
+        var merged = account
+        merged.emojis = guest.emojis
+        save(merged, accountId: accountId)
+        postChanged()
+        return true
+    }
+
+    // MARK: 旧服务端表情库迁移映射
+
+    private static func emojiMigrationMappingKey(accountId: Int) -> String {
+        "beary.v2.profileAssets.migratedEmojis.\(accountId)"
+    }
+
+    /// 服务端 key -> 本地哈希映射（值为空串＝该 key 已在本机删除/
+    /// 抑制，迁移不再下回）。防重复迁移与防删后复活都靠它。
+    static func emojiMigrationMapping(accountId: Int) -> [String: String] {
+        guard let data = UserDefaults.standard.data(forKey: emojiMigrationMappingKey(accountId: accountId)),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    static func recordEmojiMigration(serverKey: String, hash: String, accountId: Int) {
+        var mapping = emojiMigrationMapping(accountId: accountId)
+        mapping[serverKey] = hash
+        if let data = try? JSONEncoder().encode(mapping) {
+            UserDefaults.standard.set(data, forKey: emojiMigrationMappingKey(accountId: accountId))
+        }
+    }
+
+    /// 待迁移的服务端 key：未映射的、去重保序（服务端列表最新在前，
+    /// 迁移按此序赋 addedAt 保序）。已映射（含抑制空串）一律跳过。
+    static func emojiMigrationPlan(serverKeys: [String], mapping: [String: String]) -> [String] {
+        var seen = Set<String>()
+        return serverKeys.filter { key in
+            mapping[key] == nil && seen.insert(key).inserted
+        }
     }
 
     // MARK: 字节（持久目录＋媒体缓存镜像）
@@ -261,7 +417,11 @@ enum BearyProfileAssetsStore {
         guard !data.isEmpty else { return nil }
         let hash = BearyCrypto.sha256Hex(data)
         let url = persistentDirectory().appendingPathComponent(hash)
-        if !FileManager.default.fileExists(atPath: url.path) {
+        // 已有同名文件但内容对不上（崩溃半文件／损坏）时原子重写
+        // 修复，不让坏文件永久毒化内容寻址存储；对得上才跳过。
+        let existingOK = (try? Data(contentsOf: url))
+            .map { BearyCrypto.sha256Hex($0) == hash } ?? false
+        if !existingOK {
             do {
                 try data.write(to: url, options: [.atomic])
             } catch {

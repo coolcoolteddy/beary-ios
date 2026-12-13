@@ -198,6 +198,34 @@ extension BearyLANSync {
             }
             let avatarData = (payload["avatarDataBase64"] as? String)
                 .flatMap { Data(base64Encoded: $0) }
+            if payload["phase"] as? String == "negotiate" {
+                // 协商阶段（切片 2 表情字节）：只算合并预览、不落记录。
+                // wantHashes＝合并后活表情里本机缺字节、对方有字节的，
+                // 对方随后走媒体会话逐份推（单份 ≤1MB 级、整库内联
+                // 会爆 16MB 帧上限）；offerHashes＝本机有字节、对方
+                // 缺的，对方逐份 fetchProfileAsset 拉。字节都落盘验
+                // 哈希后，对方再发 commit 阶段正式合并——先字节、
+                // 后记录。旧对端不发 phase，走下面 commit 旧路。
+                let present = Set(payload["presentEmojiHashes"] as? [String] ?? [])
+                let localSet = BearyProfileAssetsStore.set(accountId: accountId)
+                let merged = BearyProfileAssetsSet.merge(local: localSet, remote: set)
+                guard let dict = BearyLANJSON.dictionary(from: merged) else {
+                    reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                    return
+                }
+                let want = merged.liveEmojis.map { $0.hash }.filter {
+                    present.contains($0) && !BearyProfileAssetsStore.hasAssetData(forHash: $0)
+                }
+                let offer = merged.liveEmojis.map { $0.hash }.filter {
+                    !present.contains($0) && BearyProfileAssetsStore.hasAssetData(forHash: $0)
+                }
+                reply(to: message, payload: [
+                    "profileAssets": dict,
+                    "wantHashes": want,
+                    "offerHashes": offer,
+                ], errorCode: nil, on: connection)
+                return
+            }
             peerServer.serveSyncProfileAssets(set, avatarData: avatarData) { [weak self] result in
                 guard let self else { return }
                 switch result {
@@ -215,6 +243,20 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opFetchProfileAsset:
+            // 逐份拉表情字节：单份 ≤1MB 级，base64 后远低于帧上限；
+            // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。
+            guard let hash = payload["hash"] as? String,
+                  BearyCloudKitSync.isContentHash(hash),
+                  let data = BearyProfileAssetsStore.assetData(forHash: hash),
+                  data.count <= 8 * 1024 * 1024 else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            reply(to: message, payload: [
+                "hash": hash,
+                "dataBase64": data.base64EncodedString(),
+            ], errorCode: nil, on: connection)
         case Self.opMediaInit:
             guard let mediaStore,
                   let replyPayload = mediaStore.handleInit(payload: payload) else {

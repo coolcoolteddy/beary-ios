@@ -23,6 +23,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             BearyHistoricalMediaMigration.run(accountId: accountId)
             // 头像本地化切片 1：旧服务端头像下回本地（失败下次重试）。
             BearyAvatarMigration.run(accountId: accountId)
+            // 表情本地化切片 2：旧服务端表情库下回本地（失败下次重试）。
+            BearyGIFLibrary.migrateLegacyIfNeeded(accountId: accountId)
         }
         // 审计动效组：启动时后台预热全部 11 音，首次播放不走主线程文件 IO。
         // 第三轮审计 14：音效关闭时不预热（门控在 BearySoundPlayer.prewarmAll 内）。

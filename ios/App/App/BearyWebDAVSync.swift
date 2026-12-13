@@ -1226,11 +1226,11 @@ final class BearyWebDAVSync: BearySyncTransport {
     // MARK: - profile-assets 腿
 
     /// profile-assets 交换：GET 全集文件（404 即空集）-> 与本地合并
-    /// -> 头像字节先推 media/<hash>（已在云端跳过）-> 合并集与远端
-    /// 不同才 PUT 全集 -> 本机缺合并后头像字节时 GET media/<hash>
-    /// 验哈希落持久目录。下载失败不拦整腿（记录照常合并、显示走
-    /// 首字母占位，下轮再补）；GET 全集解不出即整腿失败，不拿本地集
-    /// 覆盖远端（防把对端预留集合冲掉）。
+    /// -> 引用字节（头像＋表情）先逐个推 media/<hash>（已在云端
+    /// 跳过）-> 合并集与远端不同才 PUT 全集 -> 本机缺的引用字节
+    /// 逐个 GET media/<hash> 验哈希落持久目录。下载失败不拦整腿
+    /// （记录照常合并、显示走占位，下轮再补）；GET 全集解不出即
+    /// 整腿失败，不拿本地集覆盖远端（防把对端集合冲掉）。
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -1261,7 +1261,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                             return
                         }
                         let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
-                        self.pushProfileAssetsAvatar(client: client, set: merged) { pushResult in
+                        self.pushProfileAssetsMedia(client: client, set: merged) { pushResult in
                             switch pushResult {
                             case .failure(let error):
                                 completion(.failure(error))
@@ -1271,7 +1271,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                                     case .failure(let error):
                                         completion(.failure(error))
                                     case .success:
-                                        self.pullProfileAssetsAvatar(client: client, set: merged) {
+                                        self.pullProfileAssetsMedia(client: client, set: merged) {
                                             completion(.success(merged))
                                         }
                                     }
@@ -1284,18 +1284,42 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
     }
 
-    /// 合并后头像字节本机有就推 media/<hash>（putMediaIfMissing 自带
-    /// 存在跳过）；本机没有字节时不推——记录照走，等有字节的设备补。
-    private func pushProfileAssetsAvatar(
+    /// 合并后引用字节（头像＋活表情）本机有的逐个推 media/<hash>
+    /// （putMediaIfMissing 自带存在跳过）；本机没有字节的不推——
+    /// 记录照走，等有字节的设备补。串行推（上限 101 份、每份
+    /// ≤1MB 级，存在跳过只剩一次 PROPFIND）。
+    private func pushProfileAssetsMedia(
         client: BearyWebDAVClient, set: BearyProfileAssetsSet,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
-        guard let hash = set.avatar.hash,
-              let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
+        let hashes = Array(Set(set.referencedHashes)).sorted()
+        pushProfileAssetsMedia(client: client, hashes: hashes, index: 0, completion: completion)
+    }
+
+    private func pushProfileAssetsMedia(
+        client: BearyWebDAVClient, hashes: [String], index: Int,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard index < hashes.count else {
             completion(.success(()))
             return
         }
-        putMediaIfMissing(client: client, key: hash, data: data, mimeType: "image/jpeg", progress: nil, completion: completion)
+        let hash = hashes[index]
+        guard let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
+            pushProfileAssetsMedia(client: client, hashes: hashes, index: index + 1, completion: completion)
+            return
+        }
+        let mimeType = (data.count >= 4 && data[0] == 0x47 && data[1] == 0x49
+            && data[2] == 0x46 && data[3] == 0x38) ? "image/gif" : "image/jpeg"
+        putMediaIfMissing(client: client, key: hash, data: data, mimeType: mimeType, progress: nil) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.pushProfileAssetsMedia(client: client, hashes: hashes, index: index + 1, completion: completion)
+            }
+        }
     }
 
     private func putProfileAssetsIfChanged(
@@ -1321,22 +1345,37 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
     }
 
-    /// 本机缺合并后头像字节时拉 media/<hash>：验哈希落持久目录；
-    /// 拉不到／对不上都静默收尾（best-effort，与媒体预热同口径）。
-    private func pullProfileAssetsAvatar(
+    /// 本机缺的合并后引用字节逐个拉 media/<hash>：验哈希落持久
+    /// 目录；拉不到／对不上都静默继续下一份（best-effort，与媒体
+    /// 预热同口径），记录照常合并、显示走占位等下轮补。
+    private func pullProfileAssetsMedia(
         client: BearyWebDAVClient, set: BearyProfileAssetsSet,
         completion: @escaping () -> Void
     ) {
-        guard let hash = set.avatar.hash,
-              !BearyProfileAssetsStore.hasAssetData(forHash: hash) else {
+        let missing = Array(Set(set.referencedHashes))
+            .filter { !BearyProfileAssetsStore.hasAssetData(forHash: $0) }
+            .sorted()
+        pullProfileAssetsMedia(client: client, hashes: missing, index: 0, completion: completion)
+    }
+
+    private func pullProfileAssetsMedia(
+        client: BearyWebDAVClient, hashes: [String], index: Int,
+        completion: @escaping () -> Void
+    ) {
+        guard index < hashes.count else {
             completion()
             return
         }
-        client.get(path: "\(Self.mediaPath)/\(hash)") { result in
+        let hash = hashes[index]
+        client.get(path: "\(Self.mediaPath)/\(hash)") { [weak self] result in
             if case .success(let data) = result {
                 _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
             }
-            completion()
+            guard let self else {
+                completion()
+                return
+            }
+            self.pullProfileAssetsMedia(client: client, hashes: hashes, index: index + 1, completion: completion)
         }
     }
 

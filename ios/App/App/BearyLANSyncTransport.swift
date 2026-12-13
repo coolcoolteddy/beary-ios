@@ -192,16 +192,24 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
             return
         }
-        var payload: [String: Any] = ["profileAssets": dict]
-        // 头像字节内联补齐（256px JPEG，百 KB 级）：本机有字节就带上，
-        // 对端验哈希落持久目录；记录本身只存哈希，字节进 SHA-256
-        // 媒体库。表情／评论图的字节补齐留切片 2／3 的媒体会话路。
-        if let hash = local.avatar.hash,
-           let data = BearyProfileAssetsStore.assetData(forHash: hash) {
-            payload["avatarDataBase64"] = data.base64EncodedString()
-        }
-        sendRequest(op: Self.opSyncProfileAssets, payload: payload) { result in
+        // 两阶段（切片 2 表情字节）：先 negotiate 算合并预览与
+        // want/offer 清单，字节补齐（推走媒体会话、拉逐份 fetch，
+        // 都先落盘验哈希）后再 commit 正式合并。整库表情字节内联
+        // 一帧会爆 16MB 帧上限（100 份 × 1MB 级），故逐份走。
+        // 头像字节小（256px JPEG）仍随 commit 内联。旧对端忽略
+        // phase 直接合并、回包无 want/offer，按旧路收尾。
+        let present = local.liveEmojis.map { $0.hash }
+            .filter { BearyProfileAssetsStore.hasAssetData(forHash: $0) }
+        let negotiatePayload: [String: Any] = [
+            "profileAssets": dict,
+            "phase": "negotiate",
+            "presentEmojiHashes": present,
+        ]
+        sendRequest(op: Self.opSyncProfileAssets, payload: negotiatePayload) { [weak self] result in
+            guard let self else { return }
             switch result {
+            case .failure(let error):
+                completion(.failure(error))
             case .success(let reply):
                 guard let replyPayload = reply.payload,
                       let setDict = replyPayload["profileAssets"] as? [String: Any],
@@ -209,16 +217,130 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets reply does not decode")))))
                     return
                 }
-                // 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
+                guard let want = replyPayload["wantHashes"] as? [String],
+                      let offer = replyPayload["offerHashes"] as? [String] else {
+                    // 旧对端已直接合并：头像字节照旧路落盘收尾。
+                    if let base64 = replyPayload["avatarDataBase64"] as? String,
+                       let data = Data(base64Encoded: base64),
+                       let hash = remote.avatar.hash {
+                        _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+                    }
+                    completion(.success(remote))
+                    return
+                }
+                self.pushProfileAssetEmojis(hashes: want, index: 0) { pushResult in
+                    switch pushResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        self.pullProfileAssetEmojis(hashes: offer, index: 0) {
+                            self.commitProfileAssets(local: local, dict: dict, completion: completion)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// commit 阶段：字节已补齐，正式交换全集＋头像内联字节；
+    /// 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
+    private func commitProfileAssets(
+        local: BearyProfileAssetsSet, dict: [String: Any],
+        completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void
+    ) {
+        var payload: [String: Any] = ["profileAssets": dict, "phase": "commit"]
+        if let hash = local.avatar.hash,
+           let data = BearyProfileAssetsStore.assetData(forHash: hash) {
+            payload["avatarDataBase64"] = data.base64EncodedString()
+        }
+        sendRequest(op: Self.opSyncProfileAssets, payload: payload) { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let reply):
+                guard let replyPayload = reply.payload,
+                      let setDict = replyPayload["profileAssets"] as? [String: Any],
+                      let remote = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets commit reply does not decode")))))
+                    return
+                }
                 if let base64 = replyPayload["avatarDataBase64"] as? String,
                    let data = Data(base64Encoded: base64),
                    let hash = remote.avatar.hash {
                     _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
                 }
                 completion(.success(remote))
+            }
+        }
+    }
+
+    /// 逐份推表情字节给对端：走日记媒体同款分块媒体会话
+    /// （init 带 profileAssetHash，对端 complete 验总哈希后落
+    /// 小资产持久目录）。串行推，任一份失败整腿失败、下轮重试
+    /// （记录尚未 commit，不会留下指向空气的记录）。
+    private func pushProfileAssetEmojis(
+        hashes: [String], index: Int,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard index < hashes.count else {
+            completion(.success(()))
+            return
+        }
+        let hash = hashes[index]
+        guard let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
+            pushProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
+            return
+        }
+        let isGIF = data.count >= 4 && data[0] == 0x47 && data[1] == 0x49
+            && data[2] == 0x46 && data[3] == 0x38
+        runMediaSession(
+            totalSize: data.count, mimeType: isGIF ? "image/gif" : "image/jpeg",
+            width: 0, height: 0,
+            fingerprint: nil, previewData: nil,
+            profileAssetHash: hash,
+            readChunk: { offset, length in
+                guard offset >= 0, length > 0, offset < data.count else { return nil }
+                let end = min(offset + length, data.count)
+                return data.subdata(in: offset..<end)
+            },
+            resume: BearyMediaResumeState(), progress: nil, onResumeState: nil,
+            isCancelled: { false }
+        ) { [weak self] result in
+            guard let self else { return }
+            switch result {
             case .failure(let error):
                 completion(.failure(error))
+            case .success(let uploaded):
+                guard uploaded.key == hash else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN profile-asset media key mismatch")))))
+                    return
+                }
+                self.pushProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
             }
+        }
+    }
+
+    /// 逐份拉对端表情字节：单份 fetch、验哈希落持久目录；
+    /// 单份失败静默继续（记录照常 commit、显示占位，下轮再补）。
+    private func pullProfileAssetEmojis(
+        hashes: [String], index: Int, completion: @escaping () -> Void
+    ) {
+        guard index < hashes.count else {
+            completion()
+            return
+        }
+        let hash = hashes[index]
+        sendRequest(op: Self.opFetchProfileAsset, payload: ["hash": hash]) { [weak self] result in
+            if case .success(let reply) = result,
+               let base64 = reply.payload?["dataBase64"] as? String,
+               let data = Data(base64Encoded: base64) {
+                _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+            }
+            guard let self else {
+                completion()
+                return
+            }
+            self.pullProfileAssetEmojis(hashes: hashes, index: index + 1, completion: completion)
         }
     }
 

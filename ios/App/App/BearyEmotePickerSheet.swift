@@ -129,7 +129,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 视觉批 2-2：本次打开时读到的最近使用列表（倒序、最多 8 个）；空时不建
     /// 最近节，collection 退回单节全量网格，不留空行占位。
     private var recentEmoteKeys: [String] = BearyEmoteRecentStore.load()
-    /// composer 模式：自定义组 key（最新在前；打开时从服务端刷新，
+    /// composer 模式：自定义组 key（最新在前；打开时读本地库，
     /// 见 refreshCustomLibrary，与心情选择器同口径）。
     private var customGifKeys: [String] = []
     private var libraryObserver: NSObjectProtocol?
@@ -394,7 +394,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         refreshCustomLibrary()
     }
 
-    /// composer 模式：打开时从服务端拉一次自定义库（失败静默用缓存）；
+    /// composer 模式：打开时读本地自定义库（登录态顺带踢旧库迁移）；
     /// 增删后通知到时跟帧刷新自定义组（与心情选择器同口径）。
     private func refreshCustomLibrary() {
         guard mode == .composer else { return }
@@ -409,7 +409,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         BearyGIFLibrary.refresh()
     }
 
-    /// 自定义组内长按 cell：删库内图片（只删库行，不删文件、不影响已发日记；
+    /// 自定义组内长按 cell：删库内图片（写墓碑，不删字节、不影响已发日记；
     /// 与心情选择器同口径）。
     private func confirmDeleteGIF(key: String) {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("emote_picker.custom.delete_confirm_title", comment: ""), message: nil, actions: [

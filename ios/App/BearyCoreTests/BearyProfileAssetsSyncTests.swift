@@ -180,3 +180,149 @@ final class BearyProfileAssetsSyncTests: XCTestCase {
         XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: "../etc/passwd"))
     }
 }
+
+// MARK: - 表情集合（切片 2）
+
+extension BearyProfileAssetsSyncTests {
+
+    private func emoji(_ hash: String, _ addedAt: Int64, _ deleted: Bool = false) -> BearyEmojiSyncRecord {
+        BearyEmojiSyncRecord(hash: hash, addedAt: addedAt, deleted: deleted)
+    }
+
+    func testEmojiUnionDedupAndTombstoneAlwaysWins() {
+        let local = BearyProfileAssetsSet(
+            avatar: .empty,
+            emojis: [emoji("e1", 10), emoji("e2", 20)],
+            comments: [])
+        let remote = BearyProfileAssetsSet(
+            avatar: .empty,
+            emojis: [emoji("e2", 30, true), emoji("e3", 40)],
+            comments: [])
+        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        XCTAssertEqual(merged.liveEmojis.map { $0.hash }, ["e3", "e1"])
+        XCTAssertEqual(merged.emojis.first { $0.hash == "e2" }?.deleted, true)
+        XCTAssertEqual(BearyProfileAssetsSet.merge(local: remote, remote: local), merged)
+        // 墓碑再与活记录合并仍胜（防复活）。
+        let again = BearyProfileAssetsSet.merge(local: merged, remote: local)
+        XCTAssertEqual(again.emojis.first { $0.hash == "e2" }?.deleted, true)
+    }
+
+    func testEmojiMergeTruncatesLiveTo100DeterministicallyKeepingTombstones() {
+        // 本地 80 活 + 远端 80 活（重叠 10）+ 5 墓碑：并集活 150，
+        // 按 addedAt 降序、hash 升序截前 100，墓碑全保留。
+        let localEmojis = (0..<80).map { emoji(String(format: "a%03d", $0), Int64($0)) }
+        let remoteEmojis = (70..<150).map { emoji(String(format: "a%03d", $0), Int64($0)) }
+            + (0..<5).map { emoji("dead\($0)", 999, true) }
+        let local = BearyProfileAssetsSet(avatar: .empty, emojis: localEmojis, comments: [])
+        let remote = BearyProfileAssetsSet(avatar: .empty, emojis: remoteEmojis, comments: [])
+        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        XCTAssertEqual(merged.liveEmojis.count, 100)
+        XCTAssertEqual(merged.liveEmojis.first?.hash, "a149")
+        XCTAssertEqual(merged.liveEmojis.last?.hash, "a050")
+        XCTAssertEqual(merged.emojis.filter { $0.deleted }.count, 5)
+        XCTAssertEqual(BearyProfileAssetsSet.merge(local: remote, remote: local), merged)
+        // 被截掉的旧条目被旧设备带回仍截掉（可见集收敛）。
+        let reintroduced = BearyProfileAssetsSet.merge(local: merged, remote: local)
+        XCTAssertEqual(reintroduced.liveEmojis.map { $0.hash }, merged.liveEmojis.map { $0.hash })
+    }
+
+    func testEmojiTruncationTieBreaksByHashAscending() {
+        let emojis = (0..<105).map { emoji(String(format: "b%03d", $0), 1000) }
+        let set = BearyProfileAssetsSet(avatar: .empty, emojis: emojis, comments: [])
+        let merged = BearyProfileAssetsSet.merge(local: set, remote: .empty)
+        XCTAssertEqual(merged.liveEmojis.count, 100)
+        XCTAssertEqual(merged.liveEmojis.first?.hash, "b000")
+        XCTAssertEqual(merged.liveEmojis.last?.hash, "b099")
+    }
+
+    func testAddRemoveEmojiStoreOutcomes() {
+        let accountId = 987_101
+        defer { UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId)) }
+        UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId))
+
+        XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "h1", accountId: accountId, nowMs: 10), .added)
+        XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "h1", accountId: accountId, nowMs: 20), .alreadyAdded)
+        XCTAssertEqual(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId), ["h1"])
+
+        BearyProfileAssetsStore.removeEmoji(hash: "h1", accountId: accountId)
+        XCTAssertEqual(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId), [])
+        // 删过同哈希再加：墓碑恒胜，不复活。
+        XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "h1", accountId: accountId, nowMs: 30), .tombstoned)
+        // 无记录直接删也写墓碑，防对端旧记录复活。
+        BearyProfileAssetsStore.removeEmoji(hash: "h2", accountId: accountId, nowMs: 40)
+        XCTAssertEqual(BearyProfileAssetsStore.emojiRecord(hash: "h2", accountId: accountId)?.deleted, true)
+    }
+
+    func testAddEmojiFullAt100() {
+        let accountId = 987_102
+        defer { UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId)) }
+        UserDefaults.standard.removeObject(forKey: BearyProfileAssetsStore.key(accountId: accountId))
+        for i in 0..<100 {
+            XCTAssertEqual(
+                BearyProfileAssetsStore.addEmoji(hash: "f\(i)", accountId: accountId, nowMs: Int64(i)),
+                .added)
+        }
+        XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "overflow", accountId: accountId), .full)
+        // 删一个腾位后可再加。
+        BearyProfileAssetsStore.removeEmoji(hash: "f0", accountId: accountId)
+        XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "overflow", accountId: accountId), .added)
+    }
+
+    func testAdoptGuestEmojisOnlyIntoEmptyAccount() {
+        let accountId = 987_103
+        let keys = [BearyProfileAssetsStore.key(accountId: accountId),
+                    BearyProfileAssetsStore.key(accountId: -1)]
+        let savedGuest = UserDefaults.standard.data(forKey: keys[1])
+        defer {
+            UserDefaults.standard.removeObject(forKey: keys[0])
+            if let savedGuest {
+                UserDefaults.standard.set(savedGuest, forKey: keys[1])
+            } else {
+                UserDefaults.standard.removeObject(forKey: keys[1])
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: keys[0])
+        UserDefaults.standard.removeObject(forKey: keys[1])
+
+        _ = BearyProfileAssetsStore.addEmoji(hash: "guest1", accountId: -1, nowMs: 10)
+        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
+        XCTAssertEqual(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId), ["guest1"])
+        // 账号已有记录后不再并入。
+        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
+    }
+
+    func testEmojiMigrationPlanSkipsMappedAndDedups() {
+        let plan = BearyProfileAssetsStore.emojiMigrationPlan(
+            serverKeys: ["k1", "k2", "k2", "k3", "k4"],
+            mapping: ["k2": "hash2", "k4": ""])
+        XCTAssertEqual(plan, ["k1", "k3"])
+        XCTAssertEqual(
+            BearyProfileAssetsStore.emojiMigrationPlan(serverKeys: [], mapping: [:]), [])
+    }
+
+    func testEmojiMigrationMappingRoundTrip() {
+        let accountId = 987_104
+        let key = "beary.v2.profileAssets.migratedEmojis.\(accountId)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        BearyProfileAssetsStore.recordEmojiMigration(serverKey: "srv1", hash: "hash1", accountId: accountId)
+        BearyProfileAssetsStore.recordEmojiMigration(serverKey: "srv2", hash: "", accountId: accountId)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.emojiMigrationMapping(accountId: accountId),
+            ["srv1": "hash1", "srv2": ""])
+    }
+}
+
+extension BearyProfileAssetsSyncTests {
+
+    func testStoreAssetDataRepairsCorruptExistingFile() {
+        let data = Data("beary-emoji-repair-\(UUID().uuidString)".utf8)
+        let hash = BearyCrypto.sha256Hex(data)
+        let url = BearyProfileAssetsStore.persistentDirectory().appendingPathComponent(hash)
+        defer { try? FileManager.default.removeItem(at: url) }
+        // 同名坏文件先占位：落盘须重写修复而不是跳过。
+        try? Data("corrupt".utf8).write(to: url)
+        XCTAssertEqual(BearyProfileAssetsStore.storeAssetData(data), hash)
+        XCTAssertEqual(BearyProfileAssetsStore.assetData(forHash: hash), data)
+    }
+}

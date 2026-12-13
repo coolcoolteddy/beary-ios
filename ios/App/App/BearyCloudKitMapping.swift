@@ -353,7 +353,8 @@ enum BearyCloudKitRecord {
 
     /// 全集 -> CKRecord：整集编 JSON 字符串进 payload（字段增减靠
     /// BearyProfileAssetsSet 的容缺解码，不逐字段建列）；avatarHash
-    /// 单独存一份供引擎判定要不要挂 asset／拉回后落哪份字节。
+    /// 单独存一份供引擎判定要不要挂 asset／拉回后落哪份字节；
+    /// emojiHashes 与 emojiAssets 两平行列表（同序同长）载表情字节。
     /// 编不出来时返回 nil。
     static func record(forProfileAssets set: BearyProfileAssetsSet, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
         guard let payload = jsonString(for: set) else { return nil }
@@ -363,6 +364,8 @@ enum BearyCloudKitRecord {
         record["payload"] = payload as CKRecordValue
         if let hash = set.avatar.hash { record["avatarHash"] = hash as CKRecordValue }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
+        let emojiHashes = set.liveEmojis.map { $0.hash }.sorted()
+        if !emojiHashes.isEmpty { record["emojiHashes"] = emojiHashes as CKRecordValue }
         return record
     }
 
@@ -380,6 +383,8 @@ enum BearyCloudKitRecord {
         }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
         if set.avatar.hash == nil { record["avatarAsset"] = nil }
+        // emojiHashes／emojiAssets 的对齐与保全由引擎 attach 时做
+        // （本机缺字节的表情要保留镜像上已有的 asset，不在这里清）。
     }
 
     /// CKRecord -> 全集。类型不对、payload 缺失／解不出时返回 nil。
