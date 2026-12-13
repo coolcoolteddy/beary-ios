@@ -742,7 +742,23 @@ final class BearyGlassButton: BearyHit44Button {
         let button = BearyGlassButton(type: type)
         button.glassInteractive = true
         button.glassTint = nil
+        // 默认墨色（浅黑深白）：调用方忘了设 tint 时箭头/叉也不能白着看不见
+        // （2026-12-13 搜索页实证）；需要别色的调用方后设覆盖。
+        button.tintColor = BearyColors.ink
         return button
+    }
+
+    /// 模板图 tint 同步到 imageView：.custom 型按钮不保证把 tintColor
+    /// 作用到模板图上（2026-12-13 搜索页返回箭头白着看不见），
+    /// 在工厂类里统一兜住，全部玻璃圆调用点不再各漏各的。
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        imageView?.tintColor = tintColor
+    }
+
+    override func setImage(_ image: UIImage?, for state: UIControl.State) {
+        super.setImage(image, for: state)
+        imageView?.tintColor = tintColor
     }
 
     private func rebuildGlass() {

@@ -48,9 +48,12 @@ extension BearySearchViewController {
         backTitleLabel.text = "搜索"
         backRowView.addSubview(backTitleLabel)
 
-        // 搜索框占位（流内 50 高）。
+        // 搜索框占位（流内 50 高）。返回行与搜索框留 12 间距，
+        // 玻璃圆底边不再贴着搜索框顶边（2026-12-13 Li 截图）；
+        // sticky 位移按占位位置推导，间距自动算进去。
         boxPlaceholderView.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(boxPlaceholderView)
+        contentStack.setCustomSpacing(BearySpace.md, after: backRowView)
 
         // 搜索框：view 级视图（sticky 用，见 updateStickyBoxPosition），
         // 后于 scrollView 加入视图层级，滚动内容从它下方滑过时被盖住。
