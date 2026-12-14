@@ -167,3 +167,22 @@ extension BearyAPI {
         }
     }
 }
+
+// MCP 收编中转队列（本地化批4支20，服务端 diff 未部署前接口 404，
+// 调用方静默失败、不置退役标记）：
+// GET /beary/api/mcp-inbox?limit=50 → {entries:[Entry]}（未消费队列，
+// created_at DESC）；POST /beary/api/mcp-inbox/ack {ids:[...]} →
+// 服务端立刻删该篇（Li 定：一台设备拉到确认即删，未 ACK 永不删）。
+// 鉴权走登录会话（非 MCP key）。
+extension BearyAPI {
+
+    func mcpInboxList(limit: Int, completion: @escaping (Result<[Entry], APIError>) -> Void) {
+        request("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"]) { (result: Result<EntryList, APIError>) in
+            completion(result.map { $0.entries ?? [] })
+        }
+    }
+
+    func mcpInboxAck(ids: [String], completion: @escaping (Result<Void, APIError>) -> Void) {
+        requestVoid("/beary/api/mcp-inbox/ack", method: "POST", jsonBody: ["ids": ids], completion: completion)
+    }
+}

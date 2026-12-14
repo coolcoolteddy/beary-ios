@@ -51,6 +51,12 @@ extension BearyTimelineViewController {
         }
     }
 
+    /// MCP 收编落本地后静默刷新首屏（退役账号读本地、未退役走增量）。
+    @objc func handleMCPInboxDidLand() {
+        guard isViewLoaded, SessionManager.shared.currentUser != nil else { return }
+        loadTimelineFirstPage()
+    }
+
     func loadTimelineFirstPage(completion: (() -> Void)? = nil, force: Bool = false) {
         // 截图测试种子：只画缓存快照，不发首拉——种子态网络模拟为离线，首拉必失败，
         // 失败态会顶掉已落表的种子内容；静默对齐／下拉／重载都走这里，种子态一律跳过。
@@ -94,6 +100,15 @@ extension BearyTimelineViewController {
         // 不变则按行 diff 插删改，否则回落整表 reloadData（首屏旧表为空时同样 reloadData）。
         let oldSections = currentSections()
         let hadOldRows = timelineEntries.isEmpty == false
+        // MCP 收编退役（本地化批4支20）：存量已扫入本地的账号停读
+        // 服务器列表，首屏／增量刷新一律读本地存档。
+        if let uid = SessionManager.shared.currentUser?.id,
+           BearyMCPInboxSync.isServerListRetired(userId: uid) {
+            loadTimelineLocalFirstPage(
+                seq: seq, userId: uid, oldSections: oldSections,
+                hadOldRows: hadOldRows, completion: completion)
+            return
+        }
         // 113：常规刷新（force 除外、已有行）先走 since 增量——新篇前插、
         // 旧篇不动、不跳顶；空表、force、游标取不到时走全量。
         if force == false,
@@ -541,6 +556,85 @@ extension BearyTimelineViewController {
         }
     }
 
+    // MARK: - MCP 收编退役后本地读（本地化批4支20）
+
+    /// 本地存档时间线口径：暗格篇不进时间线（与服务器 scope=timeline
+    /// 不含暗格同口径），createdAt DESC、id DESC 与服务器排序一致。
+    private func retiredLocalEntries(userId: Int) -> [Entry] {
+        let all = BearyEntrySyncStore.loadReadableEntries(accountId: userId) ?? []
+        return all
+            .filter { !$0.isArchived }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+                return ($0.id ?? "") > ($1.id ?? "")
+            }
+    }
+
+    private func loadTimelineLocalFirstPage(seq: Int, userId: Int, oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)?) {
+        dayDiskReadQueue.async { [weak self] in
+            let local = self?.retiredLocalEntries(userId: userId) ?? []
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                guard seq == strongSelf.timelineFirstPageSeq else {
+                    strongSelf.refreshIconView.stopSpinning()
+                    strongSelf.endCustomPullRefresh()
+                    return
+                }
+                strongSelf.timelineFirstPageInFlight = false
+                if BearyDevPreviewState.forcedTimeline != .none {
+                    strongSelf.applyDevForcedTimeline()
+                    strongSelf.finishTimelineFirstPage(diffEligible: false, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion)
+                    return
+                }
+                strongSelf.timelineEntries = Array(local.prefix(strongSelf.firstPageLimit))
+                strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
+                strongSelf.timelineHasMore = local.count > strongSelf.firstPageLimit
+                strongSelf.timelineState = .loaded
+                strongSelf.timelinePageFailed = false
+                strongSelf.lastTimelineFirstPageSuccessAt = Date()
+                if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
+                    strongSelf.deferredDayKeyForFirstPage = nil
+                    strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                }
+                strongSelf.updateCountsLabel()
+                strongSelf.refreshHeaderHeight()
+                strongSelf.finishTimelineFirstPage(diffEligible: true, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion)
+            }
+        }
+    }
+
+    private func loadTimelineLocalNextPage(userId: Int) {
+        guard let last = timelineEntries.last,
+              let lastId = last.id, let lastCreated = last.createdAt else {
+            timelineLoadingMore = false
+            return
+        }
+        let knownIds = Set(timelineEntries.compactMap { $0.id })
+        let nextPageSeq = timelineFirstPageSeq
+        dayDiskReadQueue.async { [weak self] in
+            let local = self?.retiredLocalEntries(userId: userId) ?? []
+            let older = local.filter { entry in
+                guard let createdAt = entry.createdAt, let entryId = entry.id else { return false }
+                if knownIds.contains(entryId) { return false }
+                return createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId)
+            }
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.timelineLoadingMore = false
+                guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
+                      nextPageSeq == strongSelf.timelineFirstPageSeq,
+                      SessionManager.shared.currentUser?.id == userId else { return }
+                strongSelf.timelineEntries.append(contentsOf: older.prefix(strongSelf.pageLimit))
+                strongSelf.timelineHasMore = older.count > strongSelf.pageLimit
+                strongSelf.timelinePageFailed = false
+                strongSelf.timelinePageFailureCount = 0
+                strongSelf.timelinePageRetryNotBefore = nil
+                strongSelf.tableView.reloadData()
+                strongSelf.updateChrome()
+            }
+        }
+    }
+
     func loadTimelineNextPage(manual: Bool = false) {
         if timelineLoadingMore || !timelineHasMore { return }
         // 审计 r16 第 17 项：失败退避窗口内不发新请求（自动触发与手动重试同拦，
@@ -555,6 +649,12 @@ extension BearyTimelineViewController {
         timelineLoadingMore = true
         timelinePageFailed = false
         updateChrome()
+        // MCP 收编退役：分页读本地存档，不发服务器列表请求。
+        if let uid = SessionManager.shared.currentUser?.id,
+           BearyMCPInboxSync.isServerListRetired(userId: uid) {
+            loadTimelineLocalNextPage(userId: uid)
+            return
+        }
         // M2：分页新增行走 insertRows + 错峰滑入（willDisplay 起播），不再整表 reloadData。
         let oldSections = currentSections()
         // 80 包 A3：分页代际（首屏 timelineFirstPageSeq 同口径）——首屏重拉即作废在途分页。

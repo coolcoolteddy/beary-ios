@@ -276,6 +276,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyBookSync.shared.kickForCurrentUser()
         // 设置同步（2026-12-07）：回前台按当前账号拉取并推本地改动（在途不重复）。
         BearySettingsSync.shared.kickForCurrentUser()
+        // MCP 收编（本地化批4支20）：回前台拉中转队列（在途不重复）。
+        BearyMCPInboxSync.shared.kickForCurrentUser()
         // 离线 outbox（审阅 #3）：回前台补发排队意图（在线变化已自动补发，
         // 这里兜底监控首报未到、或补发中途又断网的队）。
         BearyOfflineOutbox.flush()
@@ -747,8 +749,12 @@ final class BearyChromeViewController: UIViewController {
             BearySettingsSync.shared.setAccount(userId: user?.id ?? SessionManager.localAccountId)
             if let uid = user?.id {
                 BearySettingsSync.shared.kickIfNeeded(userId: uid)
+                // MCP 收编（本地化批4支20）：登录／切号拉中转队列落
+                // 本地＋存量扫入；服务端未部署时静默失败不退役。
+                BearyMCPInboxSync.shared.kick(userId: uid)
             } else {
                 BearySettingsSync.shared.noteLoggedOut()
+                BearyMCPInboxSync.shared.noteLoggedOut()
             }
             // 我页 tab 跟账号走：重建判断放 sessionFlipArmed 早退之前——
             // 进程内首个 onUserChanged 也可能是翻转（登录回另一号），

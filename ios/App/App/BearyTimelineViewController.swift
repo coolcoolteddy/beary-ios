@@ -619,6 +619,8 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
+        // MCP 收编（本地化批4支20）：中转队列落本地／退役置位后刷新首屏。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleMCPInboxDidLand), name: BearyMCPInboxSync.didLandNotification, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
         // 第 2 项 A 调用点 1/2（初次进入）：置守卫挂起；2026-11-04 不跳日口径：
