@@ -65,6 +65,39 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first?.name, "Work")
     }
 
+    // MARK: - JSON 导出合并（本地化批4支13）
+
+    private func exportEntry(id: String?, content: String, createdAt: Int) throws -> Entry {
+        let idField = id.map { "\"id\":\"\($0)\"," } ?? ""
+        let json = "{\(idField)\"content\":\"\(content)\",\"created_at\":\(createdAt)}"
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Entry.self, from: Data(json.utf8))
+    }
+
+    func testMergedExportEntriesLocalWinsAndDedupes() throws {
+        let server = [try exportEntry(id: "a", content: "server-a", createdAt: 200),
+                      try exportEntry(id: "b", content: "server-b", createdAt: 100)]
+        let local = [try exportEntry(id: "a", content: "local-a", createdAt: 200),
+                     try exportEntry(id: "c", content: "local-c", createdAt: 300)]
+        let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: server, localEntries: local)
+        XCTAssertEqual(merged.map { $0.id }, ["c", "a", "b"])
+        XCTAssertEqual(merged.first { $0.id == "a" }?.content, "local-a")
+    }
+
+    func testMergedExportEntriesKeepsNoIdEntriesFromBothSides() throws {
+        let server = [try exportEntry(id: nil, content: "server", createdAt: 100)]
+        let local = [try exportEntry(id: nil, content: "local", createdAt: 200)]
+        let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: server, localEntries: local)
+        XCTAssertEqual(merged.map { $0.content }, ["local", "server"])
+    }
+
+    func testLocalExportEntriesEmptyBucketIsComplete() {
+        let result = BearyDiaryBookStore.localExportEntries(accountId: 987650013)
+        XCTAssertTrue(result.entries.isEmpty)
+        XCTAssertTrue(result.complete)
+    }
+
     // MARK: - 映射
 
     func testAssignAndUnassign() throws {
