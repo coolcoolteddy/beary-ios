@@ -9,7 +9,8 @@ import UIKit
 // 内容左滑、点时间线、顶栏菜单钮。
 // 内容（2026-12-13 Li 定 v8）：日记本最顶部横向排列（封面＋名称＋篇数，
 // 新建同排，点本进本内日记）；标签竖向全部列出单选（全部＋每标签一行，
-// 点选关抽屉回时间线筛选）；暗格／收藏／回收站竖向列表分组卡；设置沉底。
+// 点选关抽屉回时间线筛选）；暗格／收藏／回收站竖向列表分组卡
+// （有冲突副本时多一行「冲突副本」，本地优先 P0-4）；设置沉底。
 // 合集／日常笺中间层与草稿箱入口已去掉（草稿功能与数据保留）。
 // 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；与上面五行
 // 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
@@ -116,6 +117,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 收藏行点按（宿主接线：打开收藏列表；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenFavorites: (() -> Void)?
+
+    /// 冲突副本行点按（宿主接线：打开冲突副本列表；与 onOpenTrash 同口径，
+    /// 本文件只定义回调，不做页面跳转）。行仅在有可见冲突副本时出现。
+    var onOpenConflicts: (() -> Void)?
 
     /// 设置行点按（2026-12-10 Li 定：设置入口挪到抽屉；宿主接线 presentSettings，
     /// 与 onOpenTrash 同口径，本文件只定义回调，不做页面跳转）。
@@ -773,13 +778,20 @@ final class BearyTimelineDrawerViewController: UIViewController {
         card.layer.cornerRadius = BearyCorners.single
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
-        let stack = UIStackView(arrangedSubviews: [
+        var rows: [UIView] = [
             makeGroupRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
             makeGroupSeparator(),
             makeGroupRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
             makeGroupSeparator(),
             makeGroupRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
-        ])
+        ]
+        // 冲突副本（本地优先 P0-4）：有可见副本才显行，平时不占位；
+        // 显隐与列表页同一可见分类（防幻影行），reloadContent 时现算。
+        if !BearyConflictSnapshotsViewController.visibleConflicts(accountId: accountId).snapshots.isEmpty {
+            rows.append(makeGroupSeparator())
+            rows.append(makeGroupRow(iconName: "icon_history", titleKey: "drawer.conflicts", action: #selector(didTapConflictsRow)))
+        }
+        let stack = UIStackView(arrangedSubviews: rows)
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
@@ -879,6 +891,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func didTapFavoritesRow() {
         onOpenFavorites?()
+    }
+
+    @objc private func didTapConflictsRow() {
+        onOpenConflicts?()
     }
 
     @objc private func didTapSettingsRow() {

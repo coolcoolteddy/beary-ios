@@ -355,6 +355,7 @@ final class BearyChromeViewController: UIViewController {
     var trashEdgeDismiss: BearyEdgeDismissController?
     var archivedEdgeDismiss: BearyEdgeDismissController?
     var favoritesEdgeDismiss: BearyEdgeDismissController?
+    var conflictsEdgeDismiss: BearyEdgeDismissController?
     /// Plus 页 modal 的 EdgeDismiss 强持有（小组件锁态点按经 beary://plus 进页，同款）。
     var plusPageEdgeDismiss: BearyEdgeDismissController?
     var editProfileEdgeDismiss: BearyEdgeDismissController?
