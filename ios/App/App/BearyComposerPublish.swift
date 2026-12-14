@@ -1222,6 +1222,29 @@ extension BearyComposerViewController {
         if assembled.videoPosterKey != editingEntry?.videoPosterKey {
             updated.videoPosterUrl = nil
         }
+        // 语音终态（本地化批4支16）：有语音项即音频字节进媒体
+        // 缓存、voiceKey 哈希引用随条目同步；无项（移除／本无）
+        // 清引用，对端拉到严格更新版后删本地语音文件。哈希失败
+        // 时保留旧引用不静默丢录音（文件还在语音库，下轮再试）。
+        if let voiceItem {
+            let voiceAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            if let voiceURL = BearyVoiceStore.fileURL(
+                    forVoiceId: voiceItem.voiceId, fileExtension: voiceItem.fileExtension,
+                    accountId: voiceAccountId),
+               let voiceSize = (try? FileManager.default.attributesOfItem(
+                    atPath: voiceURL.path))?[.size] as? NSNumber,
+               let voiceHash = try? BearyCloudKitSync.cacheMediaFile(
+                    at: voiceURL, totalBytes: voiceSize.int64Value, progress: nil,
+                    isCancelled: { false }) {
+                updated.voiceKey = voiceHash
+                updated.voiceDuration = voiceItem.duration
+                updated.voiceFileExtension = voiceItem.fileExtension
+            }
+        } else {
+            updated.voiceKey = nil
+            updated.voiceDuration = nil
+            updated.voiceFileExtension = nil
+        }
         updated.weather = selectedWeather
         updated.tags = selectedTags
         updated.temperatureC = selectedTemperature

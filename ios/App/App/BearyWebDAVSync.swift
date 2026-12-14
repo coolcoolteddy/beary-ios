@@ -756,7 +756,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         var seen = Set<String>()
         let candidates = (entry.images ?? [])
             + Array((entry.liveVideos ?? [:]).values)
-            + [entry.videoKey, entry.videoPosterKey].compactMap { $0 }
+            + [entry.videoKey, entry.videoPosterKey, entry.voiceKey].compactMap { $0 }
         for key in candidates where BearyCloudKitSync.isContentHash(key) && !seen.contains(key) {
             seen.insert(key)
             if BearyCloudKitSync.localMediaFileURL(forKey: key) != nil {
@@ -2092,6 +2092,11 @@ final class BearyWebDAVSync: BearySyncTransport {
             if let video = entry.videoKey, BearyCloudKitSync.isContentHash(video),
                BearyCloudKitSync.localMediaFileURL(forKey: video) == nil {
                 videos.append(video)
+            }
+            // 语音哈希字节返页前同步拉（音频小，与图片同档）。
+            if let voice = entry.voiceKey, BearyCloudKitSync.isContentHash(voice),
+               BearyCloudKitSync.localMediaFileURL(forKey: voice) == nil {
+                eager.append(voice)
             }
         }
         // 并发拉，至多等 15 秒：超时即返页，剩下的下次再拉。

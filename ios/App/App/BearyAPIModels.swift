@@ -216,6 +216,16 @@ struct Entry: Codable {
     /// 可编辑、进本地搜索；字数统计只算 content，不算本字段。
     /// 同步落盘时入盘版为 nil 沿用旧盘（见 BearyEntrySyncStore.saveDay）。
     var transcriptText: String? = nil
+    /// 语音日记哈希引用（本地化批4支16）：voiceKey = 音频字节 sha256
+    /// 内容哈希（与图片／视频同口径，进媒体缓存、三路同步按哈希搬字节）；
+    /// voiceDuration 秒数；voiceFileExtension 源扩展名（m4a/mp3/…，
+    /// 哈希文件无扩展名，落回语音库时靠它命名）。服务端暂无此列，
+    /// convertFromSnakeCase 直解（voice_key 等），旧记录缺键按 nil。
+    /// 入盘版没带且不比旧盘新时沿用旧盘（见 BearyEntrySyncStore.saveDay）；
+    /// 严格更新的入盘版 voiceKey 为 nil 即对端已移除语音，本地文件随删。
+    var voiceKey: String? = nil
+    var voiceDuration: Int? = nil
+    var voiceFileExtension: String? = nil
 }
 
 /// 标签完整版（2026-11-18）：GET /beary/api/tags 的单条——标签名 + 该标签的本人篇数。

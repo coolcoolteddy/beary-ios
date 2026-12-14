@@ -955,7 +955,7 @@ extension BearyComposerViewController {
     /// entryId，与已归属的文件名一致；无录音时不行，调用方先清旧项）。
     func fillVoiceItemFromEntry(_ entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty,
-              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
+              let url = BearyVoiceStore.audioURL(for: entry, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
               let duration = BearyVoiceStore.duration(of: url) else { return }
         guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
         setVoiceItem(item)

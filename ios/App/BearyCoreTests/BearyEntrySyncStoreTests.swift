@@ -1026,6 +1026,64 @@ final class BearyEntrySyncStoreTests: XCTestCase {
     }
 
 
+    // MARK: - 语音哈希引用保值／删除传播（本地化批4支16）
+
+    func testVoiceKeyPreservedWhenIncomingNotNewer() {
+        var entry = BearySyncTestHelpers.makeEntry(id: "v1", createdAtMs: 1735689600000)
+        entry.voiceKey = String(repeating: "a", count: 64)
+        entry.voiceDuration = 12
+        entry.voiceFileExtension = "m4a"
+        entry.updatedAt = 1735689600000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        // 旧路入盘版没带 voiceKey 且不更新：引用沿用旧盘，不洗掉。
+        var incoming = BearySyncTestHelpers.makeEntry(id: "v1", createdAtMs: 1735689600000)
+        incoming.updatedAt = 1735689600000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [incoming]))
+        let loaded = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(loaded?.voiceKey, String(repeating: "a", count: 64))
+        XCTAssertEqual(loaded?.voiceDuration, 12)
+        XCTAssertEqual(loaded?.voiceFileExtension, "m4a")
+    }
+
+    func testVoiceRemovalPropagatesAndDeletesLocalVoiceFile() {
+        var entry = BearySyncTestHelpers.makeEntry(id: "v2", createdAtMs: 1735689600000)
+        entry.voiceKey = String(repeating: "b", count: 64)
+        entry.voiceDuration = 8
+        entry.voiceFileExtension = "m4a"
+        entry.updatedAt = 1735689600000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        // 本地语音库放一份该篇录音。
+        let base = FileManager.appSupportDirectory!
+        let voiceDir = base.appendingPathComponent("beary_voice_\(testAccountId)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: voiceDir, withIntermediateDirectories: true)
+        let voiceFile = voiceDir.appendingPathComponent("v2.m4a")
+        XCTAssertTrue(FileManager.default.createFile(atPath: voiceFile.path, contents: Data("x".utf8)))
+        defer { try? FileManager.default.removeItem(at: voiceDir) }
+        // 对端严格更新版已移除语音：引用清掉、本地文件随删。
+        var incoming = BearySyncTestHelpers.makeEntry(id: "v2", createdAtMs: 1735689600000)
+        incoming.updatedAt = 1735689600000 + 60000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [incoming]))
+        let loaded = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertNil(loaded?.voiceKey)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: voiceFile.path))
+    }
+
+    func testEntryVoiceFieldsSnakeCaseRoundTrip() {
+        let json = """
+        {"id":"v3","created_at":1735689600000,"voice_key":"abc","voice_duration":9,"voice_file_extension":"mp3"}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let entry = try! decoder.decode(Entry.self, from: Data(json.utf8))
+        XCTAssertEqual(entry.voiceKey, "abc")
+        XCTAssertEqual(entry.voiceDuration, 9)
+        XCTAssertEqual(entry.voiceFileExtension, "mp3")
+    }
+
     // MARK: - outbox 持久脏表（本地化批2支5）
 
     func testOutboxUpsertPersistsAndPreservesAttemptsOnReseed() {

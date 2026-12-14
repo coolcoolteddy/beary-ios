@@ -66,6 +66,10 @@ struct PublishSnapshot {
     /// 文件附件（点按时刻的附件列；只存本地，成功后由 succeed 搬进
     /// 日记 sidecar，见 adoptDraftAttachments；须是 var，见上方 video 同款说明）。
     var attachments: [BearyDiaryAttachment] = []
+    /// 语音日记项（本地化批4支16）：本地组装时音频字节按哈希进
+    /// 媒体缓存、Entry.voiceKey 引用；transport 发布后本地补丁
+    /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
+    var voice: BearyDraftVoiceItem? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
     var deviceOnly: Bool = false
@@ -862,6 +866,35 @@ final class BearyPublishCenter {
             // 与失败同款处理，故借 onFailed 只做摘标记。
             runningJob.job.onFailed?()
             return
+        }
+        // 语音哈希引用补丁（本地化批4支16）：transport 发布建的
+        // 远端条目不带 voiceKey（协议未带语音参数，单独后续），
+        // 本地条目已落盘时补 voiceKey／时长／扩展名并抬 updatedAt
+        // 后 kick，下一轮同步推阶段带走（WebDAV 推条目＋媒体、
+        // iCloud 推记录＋voice0、LAN 随本地条目 JSON）。本地条目
+        // 尚未落盘时不造条目，语音文件已 adopt 到 entryId、详情
+        // 本机可播，引用补丁等编辑保存时再组装（PR 说明注明）。
+        if let voice = snapshot.voice, !snapshot.deviceOnly {
+            let bucket = snapshot.accountId ?? -1
+            if var local = BearyEntrySyncStore.loadEntries(
+                    accountId: bucket, byIds: Set([entryId]))?.first,
+               local.voiceKey == nil,
+               let voiceURL = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: bucket)
+                   ?? BearyVoiceStore.fileURL(forVoiceId: voice.voiceId,
+                                              fileExtension: voice.fileExtension,
+                                              accountId: bucket),
+               let voiceSize = Self.fileSize(of: voiceURL),
+               let voiceHash = try? BearyCloudKitSync.cacheMediaFile(
+                    at: voiceURL, totalBytes: voiceSize, progress: nil,
+                    isCancelled: { false }) {
+                local.voiceKey = voiceHash
+                local.voiceDuration = voice.duration
+                local.voiceFileExtension = voice.fileExtension
+                local.updatedAt = Int(Date().timeIntervalSince1970 * 1000)
+                if BearyEntrySyncStore.upsertEntry(accountId: bucket, entry: local) {
+                    BearyEntrySync.shared.kickForCurrentUser()
+                }
+            }
         }
         runningJob.job.onPublished?(entryId, runningJob.job.publishToken)
         // 两阶段上传：发布已成功，原图档的图在后台补传、换 key（静默）。
@@ -1884,9 +1917,25 @@ extension BearyPublishCenter {
         // 缺一整单失败保留草稿——succeed 会删草稿图片／视频原
         // 文件，条目只剩哈希引用，字节不在持久目录即原图真丢。
         // 非哈希 key（游客 server key／内联 GIF）不经本判定。
+        // 语音日记：音频文件进内容缓存按哈希引用（与视频同口径：
+        // 有语音意图却进不了缓存整单失败保留草稿，不发没录音的篇）。
+        var voiceKey: String?
+        if let voice = snapshot.voice {
+            guard let voiceURL = BearyVoiceStore.fileURL(
+                    forVoiceId: voice.voiceId, fileExtension: voice.fileExtension,
+                    accountId: accountId),
+                  let voiceSize = Self.fileSize(of: voiceURL),
+                  let voiceHash = try? BearyCloudKitSync.cacheMediaFile(
+                    at: voiceURL, totalBytes: voiceSize, progress: nil,
+                    isCancelled: { false }) else {
+                return nil
+            }
+            voiceKey = voiceHash
+        }
         var hashKeys = imageKeys + Array(liveVideos.values)
         if let videoKey { hashKeys.append(videoKey) }
         if let videoPosterKey { hashKeys.append(videoPosterKey) }
+        if let voiceKey { hashKeys.append(voiceKey) }
         for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
             guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
         }
@@ -1917,6 +1966,11 @@ extension BearyPublishCenter {
         if let videoKey { dict["videoKey"] = videoKey }
         if let videoPosterKey { dict["videoPosterKey"] = videoPosterKey }
         if let videoDuration { dict["videoDuration"] = videoDuration }
+        if let voiceKey {
+            dict["voiceKey"] = voiceKey
+            dict["voiceDuration"] = snapshot.voice?.duration
+            dict["voiceFileExtension"] = snapshot.voice?.fileExtension
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               var entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
         // deviceOnly 只随用户开关写：游客篇回 nil 不误标只留

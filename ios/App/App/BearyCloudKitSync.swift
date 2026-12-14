@@ -862,6 +862,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
         store(assetField: "video0", key: entry.videoKey)
         store(assetField: "poster0", key: entry.videoPosterKey)
+        store(assetField: "voice0", key: entry.voiceKey)
     }
 
     private func mirrorEntries() throws -> [Entry] {
@@ -1700,6 +1701,7 @@ extension BearyCloudKitSync {
         }
         record["video0"] = nil
         record["poster0"] = nil
+        record["voice0"] = nil
         if let images = entry.images {
             for (index, key) in images.enumerated() {
                 guard let fileURL = Self.localMediaFileURL(forKey: key) else { continue }
@@ -1718,6 +1720,10 @@ extension BearyCloudKitSync {
         if let posterKey = entry.videoPosterKey,
            let fileURL = Self.localMediaFileURL(forKey: posterKey) {
             record["poster0"] = CKAsset(fileURL: fileURL)
+        }
+        if let voiceKey = entry.voiceKey,
+           let fileURL = Self.localMediaFileURL(forKey: voiceKey) {
+            record["voice0"] = CKAsset(fileURL: fileURL)
         }
     }
 }

@@ -454,6 +454,7 @@ enum BearyEntrySyncStore {
             seenResolvedIds.insert(entryId)
             return true
         }
+        var voiceFilesToDelete: [String] = []
         if let old = oldEntries {
             var oldById: [String: Entry] = [:]
             for entry in old { if let id = entry.id { oldById[id] = entry } }
@@ -528,6 +529,25 @@ enum BearyEntrySyncStore {
                     resolved[index].transcriptText = oldById[id]?.transcriptText
                 }
             }
+            // 语音哈希引用保值＋删除传播（本地化批4支16）：入盘版
+            // voiceKey 为 nil 且不比旧盘严格更新（服务端回包／旧
+            // 路条目没带本字段）时沿用旧盘，不洗掉引用；严格更新
+            // 的入盘版 voiceKey 为 nil 即对端已移除语音，记下待删
+            // 本地语音文件（写盘成功后删，见下方）。换了新
+            // voiceKey 同样删旧 entryId 文件，播放按新哈希物化。
+            for index in resolved.indices {
+                guard let id = resolved[index].id, let old = oldById[id],
+                      old.voiceKey != nil else { continue }
+                let incomingMs = resolved[index].updatedAt ?? resolved[index].createdAt ?? 0
+                let oldMs = old.updatedAt ?? old.createdAt ?? 0
+                if resolved[index].voiceKey == nil, incomingMs <= oldMs {
+                    resolved[index].voiceKey = old.voiceKey
+                    resolved[index].voiceDuration = old.voiceDuration
+                    resolved[index].voiceFileExtension = old.voiceFileExtension
+                } else if resolved[index].voiceKey != old.voiceKey, incomingMs > oldMs {
+                    voiceFilesToDelete.append(id)
+                }
+            }
         }
         guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
         // 回读校验：id 序列与写入一致才算成功。
@@ -545,9 +565,32 @@ enum BearyEntrySyncStore {
         } else if delta != 0 {
             adjustCompletionCount(accountId: accountId, delta: delta)
         }
+        // 语音删除传播落点：写盘成功后删本地语音库里该篇文件
+        // （按约定在此按路径删，不引 BearyVoiceStore——它不在
+        // 测试 target，见 mergeLocalVoiceSidecars 同款口径）。
+        // 媒体缓存里的哈希字节不删（内容寻址，可能被别篇引用）。
+        for entryId in voiceFilesToDelete {
+            deleteLocalVoiceFile(accountId: accountId, entryId: entryId)
+        }
         // 活盘内容变了：记一次修订号（搜索侧按修订号快查，免全量读盘）。
         bumpRevision(accountId: accountId)
         return true
+    }
+
+    /// 删语音库里某篇的录音文件（<sanitized entryId>.*，扩展名
+    /// 跟来源走）；消毒口径与 BearyVoiceStore.sanitizedId 同款。
+    private static func deleteLocalVoiceFile(accountId: Int, entryId: String) {
+        guard let base = FileManager.appSupportDirectory else { return }
+        let dir = base.appendingPathComponent("beary_voice_\(accountId)", isDirectory: true)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        var stem = ""
+        for scalar in entryId.unicodeScalars {
+            stem.append(allowed.contains(scalar) ? Character(scalar) : "-")
+        }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        for name in names where name.hasPrefix(stem + ".") {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
     }
 
     /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记——

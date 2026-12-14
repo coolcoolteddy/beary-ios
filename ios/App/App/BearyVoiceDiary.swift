@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import AVFoundation
 
@@ -6,9 +7,13 @@ import AVFoundation
 // 两个来源：① App 内直接录；② 手机其他 App 里的录音文件导进来
 // （系统文件选择器，见编辑器 didTapVoice）。
 // 不做转录（Li 同日改定），不引 WhisperKit、不接 SpeechAnalyzer。
-// 音频只存本地：录音文件存在 beary_voice_<uid>/ 目录，
-// 草稿期文件名 <voiceId>.<ext>，发布成功后改名 <entryId>.<ext>；
-// 不同步到服务器／iCloud（同步是后一步，这次不做）。
+// 音频落语音库 beary_voice_<uid>/：草稿期文件名 <voiceId>.<ext>，
+// 发布成功后改名 <entryId>.<ext>；录音直接写语音库（不经 tmp），
+// 起录先落引用 sidecar（<voiceId>.recording.json），杀 App／崩溃后
+// 启动扫孤儿恢复成草稿（见 BearyVoiceRecovery）。发布／编辑时音频
+// 字节按 sha256 进媒体缓存、Entry.voiceKey 引用，三路同步按哈希
+// 搬字节（WebDAV media/<sha>、iCloud voice0 asset、LAN 随条目
+// JSON＋媒体会话）；语音库文件仍是本机播放副本。
 // 录音／播放 UI 参考 ElevenLabs UI（github.com/elevenlabs/ui，MIT，
 // shadcn/ui 之上的音频组件库；React/Next.js 代码装不进原生 UIKit，
 // 只借交互与结构）：录音行按 VoiceButton 的五态状态机做
@@ -110,6 +115,8 @@ enum BearyVoiceStore {
                 try FileManager.default.removeItem(at: url)
             }
             try FileManager.default.copyItem(at: sourceURL, to: url)
+            // 引用先落：草稿保存前被杀，启动清扫凭 sidecar 恢复。
+            writeRecordingReference(voiceId: voiceId, accountId: accountId)
             return (voiceId, ext)
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -136,6 +143,7 @@ enum BearyVoiceStore {
                 try FileManager.default.removeItem(at: destURL)
             }
             try FileManager.default.moveItem(at: sourceURL, to: destURL)
+            clearRecordingReference(voiceId: voiceId, accountId: accountId)
             return true
         } catch {
             return false
@@ -155,6 +163,7 @@ enum BearyVoiceStore {
         for name in names where name.hasPrefix(voiceId + ".") {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
+        clearRecordingReference(voiceId: voiceId, accountId: accountId)
     }
 
     /// 音频时长（秒）：AVAudioPlayer 只读文件头，不解码整文件；
@@ -163,6 +172,66 @@ enum BearyVoiceStore {
         guard let player = try? AVAudioPlayer(contentsOf: url),
               player.duration.isFinite, player.duration > 0 else { return nil }
         return player.duration
+    }
+
+    /// 引用 sidecar 文件名后缀：起录／导入落库时先写，草稿引用
+    /// 落盘后由启动清扫删除；无草稿引用的 sidecar 即孤儿录音。
+    static let recordingReferenceSuffix = ".recording.json"
+
+    static func recordingReferenceURL(voiceId: String, accountId: Int?) -> URL? {
+        guard let dir = directory(forAccount: accountId) else { return nil }
+        return dir.appendingPathComponent(voiceId + recordingReferenceSuffix)
+    }
+
+    /// 落引用 sidecar（voiceId＋创建时间）；失败返回 false。
+    @discardableResult
+    static func writeRecordingReference(voiceId: String, accountId: Int?) -> Bool {
+        guard let url = recordingReferenceURL(voiceId: voiceId, accountId: accountId) else { return false }
+        let payload: [String: Any] = [
+            "voiceId": voiceId,
+            "createdAtMs": Int(Date().timeIntervalSince1970 * 1000),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    static func clearRecordingReference(voiceId: String, accountId: Int?) {
+        guard let url = recordingReferenceURL(voiceId: voiceId, accountId: accountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// 起录落点：新 voiceId、语音库内 <voiceId>.m4a、先落引用
+    /// sidecar 再回 URL——录音从第一帧起就在语音库，进程被杀
+    /// 也有文件＋引用可恢复，不再经 tmp 中转。
+    static func beginRecordingFile(accountId: Int?) -> (voiceId: String, url: URL)? {
+        let voiceId = UUID().uuidString
+        guard let url = fileURL(forVoiceId: voiceId, fileExtension: "m4a", accountId: accountId),
+              writeRecordingReference(voiceId: voiceId, accountId: accountId) else { return nil }
+        return (voiceId, url)
+    }
+
+    /// 已发布篇播放落点：语音库 <entryId>.* 优先；没有时按
+    /// Entry.voiceKey 从媒体缓存物化回语音库（对端同步来的
+    /// 录音在本机只有哈希字节），扩展名跟 voiceFileExtension。
+    static func audioURL(for entry: Entry, accountId: Int?) -> URL? {
+        guard let entryId = entry.id, !entryId.isEmpty else { return nil }
+        if let url = audioURL(forEntryId: entryId, accountId: accountId) { return url }
+        guard let voiceKey = entry.voiceKey,
+              BearyCloudKitSync.isContentHash(voiceKey),
+              let cached = BearyCloudKitSync.localMediaFileURL(forKey: voiceKey),
+              let dir = directory(forAccount: accountId) else { return nil }
+        let ext = (entry.voiceFileExtension ?? "m4a").lowercased()
+        guard supportedExtensions.contains(ext) else { return nil }
+        let dest = dir.appendingPathComponent("\(sanitizedId(entryId)).\(ext)")
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: cached, to: dest)
+            return dest
+        } catch {
+            return nil
+        }
     }
 
     /// 时长文案：mm:ss（00:12；录音计时与播放行左右时长同款，
@@ -201,6 +270,8 @@ final class BearyVoiceRecorder: NSObject {
     private var recorder: AVAudioRecorder?
     private var startDate: Date?
     private var accountId: Int?
+    /// 本次录音的 voiceId（起录时在语音库定下，停表直接回它）。
+    private var recordingVoiceId: String?
     private var timer: Timer?
     private var interruptionObserver: NSObjectProtocol?
     private var finished = false
@@ -210,8 +281,9 @@ final class BearyVoiceRecorder: NSObject {
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
         }
-        // 析构即停录（编辑器中途退出时麦克风不一直开着）；不调 onFinish，
-        // 未落盘的 tmp 录音由系统 tmp 清理，不进语音库。
+        // 析构即停录（编辑器中途退出时麦克风不一直开着）；不调 onFinish。
+        // 文件已在语音库＋引用 sidecar 在，启动清扫会恢复成草稿，
+        // 不在这里删（与杀 App 同款恢复路径）。
         recorder?.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -257,8 +329,13 @@ final class BearyVoiceRecorder: NSObject {
             DispatchQueue.main.async { self.onFinish?(.failure(.sessionFailed)) }
             return
         }
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("beary-voice-record-\(UUID().uuidString).m4a")
+        // 直接写语音库：先落引用 sidecar 再起录，杀 App 也能恢复。
+        guard let (voiceId, recordURL) = BearyVoiceStore.beginRecordingFile(accountId: accountId) else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            return
+        }
+        recordingVoiceId = voiceId
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
             AVSampleRateKey: 44100,
@@ -266,13 +343,15 @@ final class BearyVoiceRecorder: NSObject {
             AVEncoderBitRateKey: 64000,
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
         ]
-        guard let recorder = try? AVAudioRecorder(url: tmpURL, settings: settings) else {
+        guard let recorder = try? AVAudioRecorder(url: recordURL, settings: settings) else {
+            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
             return
         }
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
+            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
             return
@@ -316,22 +395,28 @@ final class BearyVoiceRecorder: NSObject {
             return
         }
         let elapsed = recorder.currentTime
-        let tmpURL = recorder.url
+        let recordURL = recorder.url
         recorder.stop()
         self.recorder = nil
         isRecording = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        guard elapsed >= 1 else {
-            try? FileManager.default.removeItem(at: tmpURL)
-            DispatchQueue.main.async { self.onFinish?(.failure(.tooShort)) }
-            return
-        }
-        guard let voiceId = BearyVoiceStore.saveRecording(tmpURL: tmpURL, accountId: accountId) else {
-            try? FileManager.default.removeItem(at: tmpURL)
+        guard let voiceId = recordingVoiceId else {
             DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
             return
         }
-        try? FileManager.default.removeItem(at: tmpURL)
+        guard elapsed >= 1 else {
+            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            DispatchQueue.main.async { self.onFinish?(.failure(.tooShort)) }
+            return
+        }
+        // 文件已在语音库；验可读时长才算成稿，引用 sidecar 留着
+        // 等草稿引用落盘后由启动清扫删（中途被杀凭它恢复）。
+        guard FileManager.default.fileExists(atPath: recordURL.path),
+              BearyVoiceStore.duration(of: recordURL) != nil else {
+            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            return
+        }
         let duration = Int(elapsed.rounded())
         DispatchQueue.main.async { self.onFinish?(.success((voiceId: voiceId, duration: duration))) }
     }
@@ -349,9 +434,10 @@ final class BearyVoiceRecorder: NSObject {
             interruptionObserver = nil
         }
         if let recorder = recorder {
-            let tmpURL = recorder.url
             recorder.stop()
-            try? FileManager.default.removeItem(at: tmpURL)
+            if let voiceId = recordingVoiceId {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            }
         }
         recorder = nil
         isRecording = false
@@ -929,5 +1015,125 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         waveformView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+// MARK: - 启动孤儿恢复
+
+/// 启动扫孤儿录音恢复（本地化批4支16）：录音直接写语音库＋引用
+/// sidecar，进程被杀时文件与引用都在。启动后台扫全部
+/// beary_voice_<uid>/ 的 sidecar 与旧版 tmp 残留
+/// （旧 tmp 录音残留）：
+/// - sidecar 的 voiceId 已被某篇草稿引用：只删 sidecar；
+/// - 未被引用且音频可读、时长 >=1 秒：建一篇只有录音的恢复草稿
+///   引用它，再删 sidecar（用户在草稿箱能找到，不静默丢）；
+/// - 音频缺失／不可读／太短：文件与 sidecar 一并删。
+/// 无 sidecar 的语音库文件不动（已发布篇的录音、老草稿录音都在
+/// 其中，误删不可逆）。
+enum BearyVoiceRecovery {
+
+    static func runInBackground() {
+        DispatchQueue.global(qos: .utility).async {
+            recoverLegacyTmpRecordings()
+            recoverOrphanReferences()
+        }
+    }
+
+    /// 旧版 tmp 录音残留：有效则搬进当前账号语音库并建恢复草稿。
+    private static func recoverLegacyTmpRecordings() {
+        let tmp = FileManager.default.temporaryDirectory
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: tmp.path) else { return }
+        let accountId = BearyDraftStore.currentAccountId ?? -1
+        for name in names where name.hasPrefix("beary-voice-" + "record-") && name.hasSuffix(".m4a") {
+            let url = tmp.appendingPathComponent(name)
+            defer { try? FileManager.default.removeItem(at: url) }
+            guard let duration = BearyVoiceStore.duration(of: url), duration >= 1,
+                  let voiceId = BearyVoiceStore.saveRecording(tmpURL: url, accountId: accountId) else {
+                continue
+            }
+            if !makeRecoveryDraft(voiceId: voiceId, duration: Int(duration.rounded()),
+                                  fileExtension: "m4a", accountId: accountId) {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            }
+        }
+    }
+
+    private static func recoverOrphanReferences() {
+        guard let base = FileManager.appSupportDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+        for name in names where name.hasPrefix("beary_voice_") {
+            guard let accountId = Int(name.dropFirst("beary_voice_".count)) else { continue }
+            recoverAccount(accountId: accountId)
+        }
+    }
+
+    private static func recoverAccount(accountId: Int) {
+        guard let dir = BearyVoiceStore.directory(forAccount: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        let referenced = Set(BearyDraftStore.loadAll(forAccount: accountId)
+            .compactMap { $0.voice?.voiceId })
+        // 已发布篇的 voiceKey 哈希集合：发布成功但 adopt 前被杀时
+        // sidecar 还在、草稿已删，凭哈希认出已归属，不重复建草稿。
+        let publishedVoiceKeys = Set(
+            (BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
+                .compactMap { $0.voiceKey })
+        for name in names where name.hasSuffix(BearyVoiceStore.recordingReferenceSuffix) {
+            let voiceId = String(name.dropLast(BearyVoiceStore.recordingReferenceSuffix.count))
+            guard !voiceId.isEmpty else { continue }
+            if referenced.contains(voiceId) {
+                BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
+                continue
+            }
+            // 找同 voiceId 的音频文件（扩展名跟来源走）。
+            let audioName = names.first {
+                $0.hasPrefix(voiceId + ".")
+                    && BearyVoiceStore.supportedExtensions.contains(
+                        ($0 as NSString).pathExtension.lowercased())
+            }
+            guard let audioName,
+                  let duration = BearyVoiceStore.duration(of: dir.appendingPathComponent(audioName)),
+                  duration >= 1 else {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+                continue
+            }
+            let ext = (audioName as NSString).pathExtension.lowercased()
+            if let data = try? Data(contentsOf: dir.appendingPathComponent(audioName)),
+               publishedVoiceKeys.contains(
+                   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()) {
+                BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
+                continue
+            }
+            if makeRecoveryDraft(voiceId: voiceId, duration: Int(duration.rounded()),
+                                 fileExtension: ext, accountId: accountId) {
+                BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
+            }
+            // 建草稿失败：sidecar 留着，下次启动重试，不删录音。
+        }
+    }
+
+    private static func makeRecoveryDraft(voiceId: String, duration: Int,
+                                          fileExtension: String, accountId: Int) -> Bool {
+        let draft = BearyDraft(
+            draftId: BearyDraftStore.newDraftId(),
+            content: "",
+            images: [],
+            voice: BearyDraftVoiceItem(voiceId: voiceId, duration: duration,
+                                       fileExtension: fileExtension),
+            clientReq: BearyDraftStore.newClientReq(),
+            updatedAt: Date().timeIntervalSince1970,
+            weather: nil,
+            recipientId: nil,
+            recipientName: nil,
+            recipientAvatar: nil,
+            quoteId: nil,
+            quoteAuthorName: nil,
+            quoteAuthorAvatar: nil,
+            quoteCreatedAt: nil,
+            quoteContent: nil,
+            quoteImages: [],
+            quoteIsPublic: nil,
+            quoteDeleted: false
+        )
+        return BearyDraftStore.save(draft, forAccount: accountId)
     }
 }
