@@ -33,13 +33,18 @@ extension BearyEditProfileViewController {
                 return
             }
         }
-        // 非幂等不进队（审阅 #3）：文字／用户名改动要走服务端，无网
-        // 直接 toast，不改界面；只改头像是纯本地保存，无网照常存
-        // （头像本地化，同步等有路时由通用腿带走）。
+        // 本地化批3支12：文字／用户名／签名离线不再直接 toast 丢弃——
+        // 先写 pending（queued）＋乐观本地快照，联网自动提交（见
+        // BearyPendingProfileEdit.resumeIfNeeded）；handle 联网冲突时
+        // 回滚快照并提示。只改头像仍是纯本地保存，无网照常存。
+        // 身份未确认（非游客又无账号 id）分不了桶时才回旧口径 toast，
+        // 不把记录塞进游客桶冒充。
         let needsServer = handleValue != effectiveHandle
             || nameValue != (committedDisplayName ?? "")
             || signatureHasChange
-        if needsServer && BearyConnectivity.isOffline {
+        let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId)
+        let queueOffline = needsServer && BearyConnectivity.isOffline
+        if queueOffline && bucketId == nil {
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.no_network", comment: ""))
             return
         }
@@ -68,10 +73,33 @@ extension BearyEditProfileViewController {
             BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
         savingSnapshot = snapshot
-        // 在途改资料落盘（数据同步审阅 #7）：只记文字（不记图片 dataURL），
-        // 仅文字有改动时记；保存成功才清——被杀或断网时下次进页恢复填回。
+        // 已有 queued 记录且本次文字与排队意图一致（进页填回后直接点
+        // 保存）：pending 原样保留等联网提交，不走空 body 成功路径把
+        // 记录清掉；在线则立即触发自动提交。
+        if !needsServer, let bucketId = bucketId,
+           let queuedRecord = BearyPendingProfileEdit.load(accountId: bucketId),
+           queuedRecord.queued == true,
+           queuedRecord.displayName == nameValue,
+           queuedRecord.handle == handleValue,
+           !queuedRecord.signatureChanged || queuedRecord.signature == signatureValue {
+            applyOptimisticProfile(snapshot: snapshot)
+            optimisticSaveRetainer = nil
+            optimisticDismissed = false
+            savingSnapshot = nil
+            if BearyConnectivity.isOffline {
+                BearyToast.show(in: optimisticToastContainer ?? view,
+                                message: NSLocalizedString("offline.toast.queued", comment: ""))
+            } else {
+                BearyPendingProfileEdit.resumeIfNeeded()
+            }
+            return
+        }
+        // pending 先写（在途／离线同路）：只记文字（不记图片 dataURL），
+        // 仅文字有改动时记；保存成功才清。离线记 queued=true，联网
+        // 自动提交；在线记 queued=false，被杀／中途断网时进页恢复或
+        // 转 queued（见 finishSavingWithError）。游客 -1 桶与登录分开。
         if snapshot.nameChanged || snapshot.handleChanged || snapshot.signatureChanged,
-           let accountId = fetchedUserId ?? SessionManager.shared.currentUser?.id {
+           let bucketId = bucketId {
             BearyPendingProfileEdit.record(BearyPendingProfileEdit.Record(
                 displayName: nameValue,
                 handle: handleValue,
@@ -82,8 +110,21 @@ extension BearyEditProfileViewController {
                 baseDisplayName: committedDisplayName ?? "",
                 baseHandle: effectiveHandle,
                 baseSignature: initialSignature ?? "",
-                accountId: accountId,
-                atMs: Int(Date().timeIntervalSince1970 * 1000)))
+                accountId: bucketId,
+                atMs: Int(Date().timeIntervalSince1970 * 1000),
+                queued: queueOffline,
+                handleSubmitted: submittedHandle == handleValue && snapshot.handleChanged ? true : nil))
+        }
+        if queueOffline {
+            // 离线：乐观本地快照即时生效并关页，pending 已落盘等联网
+            // 自动提交；不发请求、不回滚，toast 明示已排队。
+            applyOptimisticProfile(snapshot: snapshot)
+            optimisticSaveRetainer = nil
+            optimisticDismissed = false
+            savingSnapshot = nil
+            BearyToast.show(in: optimisticToastContainer ?? view,
+                            message: NSLocalizedString("offline.toast.queued", comment: ""))
+            return
         }
         isSaving = true
         updateSaveButtonState()
@@ -158,6 +199,14 @@ extension BearyEditProfileViewController {
                     // G3：handle 成功后立即记下已提交 handle；第二步资料失败时
                     // 重试以它为准，跳过已成功的 handle 步，不再重发同一 handle。
                     strongSelf.submittedHandle = handleValue
+                    // pending 同步记 handle 已提交：资料步断网转 queued
+                    // 后续传跳过 handle 步，不重发已成功的改名。
+                    if let bucketId = BearyPendingProfileEdit.bucketId(
+                        isGuest: strongSelf.isGuestProfile, accountId: strongSelf.currentAccountId),
+                       var pending = BearyPendingProfileEdit.load(accountId: bucketId) {
+                        pending.handleSubmitted = true
+                        BearyPendingProfileEdit.record(pending)
+                    }
                     strongSelf.saveProfile(snapshot: snapshot)
                 case .failure(let err):
                     if strongSelf.isRetryableSaveError(err: err), !strongSelf.handleRetryUsed {
@@ -167,7 +216,7 @@ extension BearyEditProfileViewController {
                             strongSelf.requestHandleChange(handleValue: handleValue, snapshot: snapshot)
                         }
                     } else {
-                        strongSelf.finishSavingWithError(message: strongSelf.handleErrorMessage(err: err))
+                        strongSelf.finishSavingWithError(message: strongSelf.handleErrorMessage(err: err), err: err)
                     }
                 }
             }
@@ -287,7 +336,7 @@ extension BearyEditProfileViewController {
                         if let snapshot = strongSelf.savingSnapshot {
                             strongSelf.persistProfileSaveFailure(err: err, snapshot: snapshot)
                         }
-                        strongSelf.finishSavingWithError(message: message)
+                        strongSelf.finishSavingWithError(message: message, err: err)
                     }
                 }
             }
@@ -301,8 +350,8 @@ extension BearyEditProfileViewController {
     func finishSavingSuccess(profileResponse: BearyProfileUpdateResponse?) {
         // 在途改资料落盘（数据同步审阅 #7）：保存成功即清——签名 echo 未确认
         // 只是复核问题，PUT 本身已落库，不再恢复填回。
-        if let accountId = fetchedUserId ?? SessionManager.shared.currentUser?.id {
-            BearyPendingProfileEdit.clear(accountId: accountId)
+        if let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId) {
+            BearyPendingProfileEdit.clear(accountId: bucketId)
         }
         // 失败态持久化（数据同步审阅 #10）：保存成功即清上次失败记录。
         if let accountId = currentAccountId {
@@ -339,6 +388,12 @@ extension BearyEditProfileViewController {
                 initialSignature = snapshot.signatureValue
                 signatureLoaded = true
                 signatureEdited = false
+                // 签名基线缓存随确认值更新，离线进页按它显示与比对。
+                if let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId) {
+                    BearyProfileSignatureBaseline.save(
+                        signature: snapshot.signatureValue.isEmpty ? nil : snapshot.signatureValue,
+                        accountId: bucketId)
+                }
             }
             avatarChanged = false
             pendingAvatarData = nil
@@ -386,6 +441,10 @@ extension BearyEditProfileViewController {
                         strongSelf.initialSignature = expected
                         strongSelf.signatureLoaded = true
                         strongSelf.signatureEdited = false
+                        if let bucketId = BearyPendingProfileEdit.bucketId(
+                            isGuest: strongSelf.isGuestProfile, accountId: strongSelf.currentAccountId) {
+                            BearyProfileSignatureBaseline.save(signature: expected, accountId: bucketId)
+                        }
                         strongSelf.onSaved?()
                     } else {
                         BearyToast.show(in: strongSelf.backgroundToastContainer, message: NSLocalizedString("editprofile.signature_not_synced", comment: ""))
@@ -397,7 +456,33 @@ extension BearyEditProfileViewController {
         }
     }
 
-    func finishSavingWithError(message: String) {
+    func finishSavingWithError(message: String, err: APIError? = nil) {
+        // 在线保存中途断网（传输层失败）：pending 转 queued、乐观快照
+        // 保留不回滚，联网自动提交；与离线保存同一口径，不再把已改
+        // 的名字／用户名／签名打回旧值。
+        if let err = err, case .network = err,
+           let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId),
+           var pending = BearyPendingProfileEdit.load(accountId: bucketId) {
+            pending.queued = true
+            BearyPendingProfileEdit.record(pending)
+            savingSnapshot = nil
+            isSaving = false
+            hideUploadProgress()
+            updateSaveButtonState()
+            let container = backgroundToastContainer
+            optimisticDismissed = false
+            optimisticSaveRetainer = nil
+            BearyToast.show(in: container, message: NSLocalizedString("offline.toast.queued", comment: ""))
+            return
+        }
+        // 确定性失败：pending 保留供进页填回，但 queued 置 false 不再
+        // 自动提交（handle 冲突等裁决后回滚乐观快照，见下）。
+        if let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId),
+           var pending = BearyPendingProfileEdit.load(accountId: bucketId),
+           pending.queued == true {
+            pending.queued = false
+            BearyPendingProfileEdit.record(pending)
+        }
         // 失败恢复：快照丢弃（重试时按当前输入重新定格），但待存标记与
         // 已提交 handle 保留（G3：重试跳过已成功的 handle 步）。
         savingSnapshot = nil

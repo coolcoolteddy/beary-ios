@@ -279,6 +279,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 离线 outbox（审阅 #3）：回前台补发排队意图（在线变化已自动补发，
         // 这里兜底监控首报未到、或补发中途又断网的队）。
         BearyOfflineOutbox.flush()
+        // 资料离线 pending：回前台兜底自动提交（联网变化已自动触发，
+        // 这里覆盖监控首报未到／提交中途断网的记录；内部守门防重入）。
+        BearyPendingProfileEdit.resumeIfNeeded()
         // 本地墓碑传播重试（批1止血支3）：回前台再试一次未确认的
         // 删除／恢复／彻底删除传播，并迁移旧 PendingDelete 遗留。
         if let chrome = window?.rootViewController as? BearyChromeViewController {
@@ -661,6 +664,9 @@ final class BearyChromeViewController: UIViewController {
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
         SessionManager.shared.onUserChanged = { [weak self] user in
             self?.applyLoginState(user)
+            // 资料离线 pending：登录／身份确认后按当前账号桶自动提交
+            // （游客 -1 桶记录不串到登录账号，内部按真账号 id 守门）。
+            BearyPendingProfileEdit.resumeIfNeeded()
             // 主屏幕小组件：/me 回包即身份／Plus 态确认，重算快照（登录／切号／买 Plus
             // 成功后服务端回包都经此刷新；id 未变时只刷新快照，不触发换号分支）。
             BearyWidgetSnapshotWriter.refresh()

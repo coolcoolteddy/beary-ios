@@ -6,7 +6,7 @@ import Network
 
 // MARK: - 离线连接状态与离线 outbox（数据同步审阅 #3）
 // 幂等开关类（置顶）在无网时落盘排队、联网后只发最后一次；
-// 非幂等（删除／改资料）不进队，调用点直接 toast「无网络」且不改界面。
+// 删除走在途落盘续传；改资料离线先写 pending＋乐观快照，联网自动提交。
 // 预检（isOffline）只是快路：监控首报到达前、或在途中断网时，
 // 仍由各写点失败分支的 .network 分流兜底进队。
 
@@ -91,7 +91,10 @@ enum BearyOfflineOutbox {
     /// 冷启动接线（SceneDelegate willConnectTo 调一次）：起监控，
     /// 离线→在线时自动补发。
     static func start() {
-        BearyConnectivity.onBecameOnline = { BearyOfflineOutbox.flush() }
+        BearyConnectivity.onBecameOnline = {
+            BearyOfflineOutbox.flush()
+            BearyPendingProfileEdit.resumeIfNeeded()
+        }
         BearyConnectivity.startIfNeeded()
     }
 
