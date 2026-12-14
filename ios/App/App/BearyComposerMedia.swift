@@ -259,9 +259,10 @@ extension BearyComposerViewController {
             case .failure(let error):
                 switch error {
                 case .prepareFailed, .posterFailed:
-                    // 直通失败不丢视频：回落 720p 压缩路并告诉用户。
+                    // 原图档直通失败：提示重选，绝不回落 720p 压缩
+                    // （原画质定版）；压缩只在用户主动选省空间档时走。
+                    try? FileManager.default.removeItem(at: url)
                     self.showToast(message: NSLocalizedString("composer.video.original_failed", comment: ""))
-                    self.compressPickedVideo(url: url)
                 default:
                     try? FileManager.default.removeItem(at: url)
                     self.showToast(message: self.videoErrorMessage(error))

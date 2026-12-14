@@ -366,11 +366,8 @@ extension BearyComposerViewController {
             item.originalOversize = img.originalOversize
             if item.uploadMode == .original, let originalFile = item.originalFile,
                !BearyDraftImageStore.originalExists(originalFile) {
-                item.uploadMode = .compressed
-                item.originalFile = nil
-                item.originalBytes = nil
-                item.originalOversize = false
-                item.fellBackFromOriginal = true
+                if item.key == nil { item.failed = true }
+                item.fellBackFromOriginal = false
             } else if item.uploadMode == nil, item.originalFile == nil {
                 item.uploadMode = .compressed
             } else if item.uploadMode == nil {
@@ -1395,9 +1392,10 @@ extension BearyComposerViewController {
             var uploadHeight = item.height
             var liveUploadData: Data?
             if imageKey == nil {
-                // 新图原图档（片5）：剥 GPS 的原图字节（含 DNG、
-                // 不限大小）进缓存＋transport，不发压缩版；原图
-                // 不可用才回落下方压缩本地文件。
+                // 新图原图档：剥 GPS 的原图字节（含 DNG、不限
+                // 大小）进缓存＋transport，不发压缩版。原画质
+                // 定版：原图不可用整单失败、检查点暂存待重试，
+                // 绝不回落下方压缩本地文件；省空间档才走下方。
                 var assembledOriginal = false
                 if item.uploadMode == .original, let originalFile = item.originalFile,
                    let rawData = BearyDraftImageStore.originalData(for: originalFile),
@@ -1417,8 +1415,11 @@ extension BearyComposerViewController {
                         assembledOriginal = true
                     }
                 }
+                if item.uploadMode == .original, !assembledOriginal {
+                    return nil
+                }
                 if !assembledOriginal {
-                    // 新图（新选／裁剪）：本地文件必须在且进得了
+                    // 省空间档新图：本地文件必须在且进得了
                     // 缓存，否则整单失败保留，不丢图假成功。
                     guard let name = item.localFile,
                           let fileURL = BearyDraftImageStore.fileURL(for: name, accountId: accountId),

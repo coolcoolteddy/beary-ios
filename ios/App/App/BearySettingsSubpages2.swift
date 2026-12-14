@@ -313,8 +313,8 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(clearButton)
         // 数据用量（原独立子页两行并入，行为一字不动）。
         let qualityDetail = BearyUploadQuality.current == .original
-            ? NSLocalizedString("settings.upload_quality.original", comment: "")
-            : NSLocalizedString("settings.upload_quality.compressed", comment: "")
+            ? NSLocalizedString("settings.upload_quality.original", comment: "") + " · " + NSLocalizedString("settings.upload_quality.original_subtitle", comment: "")
+            : NSLocalizedString("settings.upload_quality.compressed", comment: "") + " · " + NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: "")
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail, target: self, action: #selector(uploadQualityRowTapped))
         let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
         let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, target: self, action: #selector(autoplaySwitchChanged(_:)))
@@ -330,12 +330,12 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         // 原图人人可选（2026-12-08 Li 定去掉 Plus 门），选项标题不带“（Plus）”。
         let originalTitle = NSLocalizedString("settings.upload_quality.original", comment: "")
         let actions: [BearyConfirmSheet.Action] = [
-            BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: originalTitle, subtitle: NSLocalizedString("settings.upload_quality.original_subtitle", comment: ""), style: .default, handler: { [weak self] in
                 guard let self = self else { return }
                 BearyUploadQuality.setCurrent(.original)
                 self.render()
             }, isSelected: current == .original),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), style: .default, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: ""), style: .default, handler: { [weak self] in
                 BearyUploadQuality.setCurrent(.compressed)
                 self?.render()
             }, isSelected: current == .compressed),

@@ -19,6 +19,9 @@ enum BearyConfirmSheet {
     struct Action {
         enum Style { case `default`, cancel, destructive }
         let title: String
+        /// 副标题（默认 nil）：档位选择器用，如原图「支持 HDR」／
+        /// 压缩「省空间」；有值时行内标题下挂一行小字。
+        let subtitle: String?
         let style: Style
         let handler: (() -> Void)?
         /// 禁用态（默认 true）：详情页更多菜单的过期编辑／已举报两项置灰用；
@@ -36,8 +39,9 @@ enum BearyConfirmSheet {
         /// 有值时图标单独按此色 tint、标题仍走行字色。收藏行用：
         /// 已收藏传 bookmarkGold，未收藏传 nil（空心＋ink 不着色）。
         let iconTintColor: UIColor?
-        init(title: String, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil) {
+        init(title: String, subtitle: String? = nil, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil) {
             self.title = title
+            self.subtitle = subtitle
             self.style = style
             self.handler = handler
             self.isEnabled = isEnabled
@@ -295,12 +299,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 let card = BearyGroupedSheetCardView()
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                    let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
+                    let row = BearySheetCardView.makeActionRow(title: action.title, subtitle: action.subtitle, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
                     row.tag = flatIndex
                     flatIndex += 1
                     row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
                     row.bearyAddPressFeedback()
-                    card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+                    card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg))
                 }
                 buttonStack.addArrangedSubview(card)
             }

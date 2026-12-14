@@ -91,7 +91,7 @@ enum BearyImagePrep {
     }
 
     /// 按 magic bytes 认图片格式（与服务端 sniffImageFormat 同口径）：
-    /// jpeg / png / webp / heic / dng；认不出返 nil（调用方回落压缩）。
+    /// jpeg / png / webp / heic / heif / avif / gif / tiff / bmp / dng；认不出返 nil（调用方暂存重试，不回落压缩）。
     /// DNG 先认（TIFF magic ＋ IFD0 的 DNGVersion tag；只认 magic 会把
     /// TIFF/CR2/NEF/ARW 也放进来；BearyRAWImage.isDNG 只读文件头）。
     static func mimeType(of data: Data) -> String? {
@@ -100,19 +100,27 @@ enum BearyImagePrep {
         let bytes = [UInt8](data.prefix(12))
         if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF { return "image/jpeg" }
         if bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 { return "image/png" }
+        if bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 { return "image/gif" }
+        if (bytes[0] == 0x49 && bytes[1] == 0x49 && bytes[2] == 0x2A && bytes[3] == 0x00)
+            || (bytes[0] == 0x4D && bytes[1] == 0x4D && bytes[2] == 0x00 && bytes[3] == 0x2A) { return "image/tiff" }
+        if bytes[0] == 0x42 && bytes[1] == 0x4D { return "image/bmp" }
         if bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 { return "image/webp" }
         if bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
             let brand = String(bytes: bytes[8...11], encoding: .ascii) ?? ""
-            if ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs"].contains(brand) { return "image/heic" }
+            if ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "heif"].contains(brand) { return "image/heic" }
+            if ["mif1", "mif2"].contains(brand) { return "image/heif" }
+            if ["avif"].contains(brand) { return "image/avif" }
         }
         return nil
     }
 
-    /// 原图可接受的格式集：jpeg / png / webp / heic ＋ dng（ProRAW）；
-    /// 原图只存本地／走 transport、不限大小（片5），不放其他 RAW
-    ///（TIFF/CR2/NEF/ARW 都拦，见 BearyRAWImage.isDNG）。
+    /// 原图可接受的格式集（原画质定版扩围）：jpeg / png / webp /
+    /// heic / heif / avif / gif / tiff / bmp ＋ dng（ProRAW）。
+    /// TIFF 系 RAW（CR2/NEF/ARW 等）按 tiff 原样存、原样发，字节
+    /// 不丢；认不出的格式仍原样存 .orig 暂存，发布时停单重试，
+    /// 绝不回落压缩（见各发布组装处）。
     /// 编辑器与发布中心两处起传共用，改一处即同步）。
-    static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/dng"]
+    static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/tiff", "image/bmp", "image/dng"]
 
     /// 原图像素尺寸（不解码像素，只读图片头；读不到返 nil）。
     /// DNG 也走这条——IFD0 的宽高可能是预览图的尺寸，主 RAW 在

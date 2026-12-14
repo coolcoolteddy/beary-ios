@@ -1091,10 +1091,10 @@ final class BearySheetCardView: UIView {
     /// （收藏已收藏态传 bookmarkGold）；nil 时图标随字色。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil) -> UIButton {
+    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil) -> UIButton {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = title
+        button.accessibilityLabel = subtitle.map { title + "，" + $0 } ?? title
         button.isEnabled = isEnabled
         button.alpha = isEnabled ? 1.0 : BearyButton.disabledAlpha
         if isSelected { button.accessibilityTraits.insert(.selected) }
@@ -1109,10 +1109,28 @@ final class BearySheetCardView: UIView {
         label.lineBreakMode = .byWordWrapping
         button.addSubview(label)
         var constraints: [NSLayoutConstraint] = [
-            label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             label.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.sm),
             label.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
         ]
+        if let subtitle = subtitle, !subtitle.isEmpty {
+            let subtitleLabel = UILabel()
+            subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+            subtitleLabel.text = subtitle
+            subtitleLabel.font = BearyDynamicType.smallBodyFont()
+            subtitleLabel.adjustsFontForContentSizeCategory = true
+            subtitleLabel.textColor = BearyColors.gray
+            subtitleLabel.numberOfLines = 0
+            button.addSubview(subtitleLabel)
+            constraints.append(contentsOf: [
+                label.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -BearySpace.sm),
+                subtitleLabel.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 2),
+                subtitleLabel.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -16),
+                subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
+            ])
+        } else {
+            constraints.append(label.centerYAnchor.constraint(equalTo: button.centerYAnchor))
+        }
         if let iconName = iconName, let iconImage = BearyIconImages.image(named: iconName, pointSize: 21) {
             let iconView = UIImageView(image: iconImage)
             iconView.translatesAutoresizingMaskIntoConstraints = false
