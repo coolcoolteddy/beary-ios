@@ -433,19 +433,22 @@ extension BearySettingsViewController {
     /// 广播、切号。
     func refreshSyncStatusRow() {
         let sync = BearyEntrySync.shared
-        let state = sync.currentSyncState
+        let state = sync.displaySyncState
+        let displayAccountId = sync.displayAccountId
         if state != .synced {
             syncStatusLastSyncDate = nil
         }
-        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.currentFailedLegTitles, road: sync.currentRoadKind)
+        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.displayFailedLegTitles, road: sync.currentRoadKind)
         syncRowButton?.accessibilityValue = syncStatusDetailLabel.text
         guard state == .synced, syncStatusLastSyncDate == nil else { return }
         sync.lastCombinedSyncDate { [weak self] lastSync in
             guard let self = self, let lastSync = lastSync else { return }
-            // 旧回包守卫：回包时已离开已同步态即丢弃，不覆盖失败／同步中。
-            guard BearyEntrySync.shared.currentSyncState == .synced else { return }
+            // 旧回包守卫：回包时账号已变或已离开已同步态即丢弃，
+            // 不覆盖失败／同步中，也不把旧账号时间写到新账号行上。
+            guard BearyEntrySync.shared.displayAccountId == displayAccountId,
+                  BearyEntrySync.shared.displaySyncState == .synced else { return }
             self.syncStatusLastSyncDate = lastSync
-            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.currentFailedLegTitles, road: BearyEntrySync.shared.currentRoadKind)
+            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.displayFailedLegTitles, road: BearyEntrySync.shared.currentRoadKind)
             self.syncRowButton?.accessibilityValue = self.syncStatusDetailLabel.text
         }
     }

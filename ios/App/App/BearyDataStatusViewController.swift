@@ -32,6 +32,11 @@ final class BearyDataStatusViewController: UIViewController {
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidChange, object: nil
         )
+        // 游客轮次只发组合态发布广播（见同步页同款注），靠它刷新本页。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStateChanged),
+            name: .bearySyncStateDidPublish, object: nil
+        )
 
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setTitle(nil, for: .normal)
@@ -53,9 +58,9 @@ final class BearyDataStatusViewController: UIViewController {
         topBar.addSubview(titleLabel)
 
         let sync = BearyEntrySync.shared
-        let state = sync.currentSyncState
+        let state = sync.displaySyncState
         let stateText = state.displayText
-        let failedLegs = sync.currentFailedLegTitles
+        let failedLegs = sync.displayFailedLegTitles
         var rows: [UIView] = []
         // 日记与回收站：状态文案先显，上次同步时间后台读到后再补进本行
         // （两腿状态文件不在主线程读盘；无确认过的整合同步时间时只显状态，
@@ -182,7 +187,7 @@ final class BearyDataStatusViewController: UIViewController {
     @objc private func retryTapped() {
         // 同步中连点不重复报“正在重新同步”；留在本页看状态变迁，
         // toast 不随关页消失。
-        guard BearyEntrySync.shared.currentSyncState != .syncing else { return }
+        guard BearyEntrySync.shared.displaySyncState != .syncing else { return }
         BearyEntrySync.shared.kickForCurrentUser()
         retryButton.isEnabled = false
         retryButton.alpha = BearyButton.disabledAlpha
@@ -191,14 +196,14 @@ final class BearyDataStatusViewController: UIViewController {
 
     @objc private func syncStateChanged() {
         // 状态变迁即原地刷新日记行文案与重试钮可用态，不整页重建。
-        let state = BearyEntrySync.shared.currentSyncState
+        let state = BearyEntrySync.shared.displaySyncState
         diaryDetailLabel?.text = state.displayText
         retryButton.isEnabled = state != .syncing
         retryButton.alpha = state != .syncing ? 1 : BearyButton.disabledAlpha
         if state != .syncing {
             BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
                 guard let self = self, let lastSync = lastSync else { return }
-                guard BearyEntrySync.shared.currentSyncState == state else { return }
+                guard BearyEntrySync.shared.displaySyncState == state else { return }
                 self.diaryDetailLabel?.text = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, BearyText.monthDayHourMinuteFormatter.string(from: lastSync))
             }
         }

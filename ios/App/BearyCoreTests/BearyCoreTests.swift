@@ -781,7 +781,7 @@ final class BearyAccountLoadStalenessTests: XCTestCase {
 /// 生产 SessionManager（SessionManager.swift，不进测试 target）的最小口径：
 /// 只含 BearyEntrySync / BearyDiaryPin / BearyDraftFiles / BearyDraftSync /
 /// BearySharedEntryLoader 用到的 shared + currentUser + localAccountId +
-/// hasPriorSession。localAccountId 须与生产值（-1）一致，
+/// hasPriorSession + identityResolved。localAccountId 须与生产值（-1）一致，
 /// 否则本地桶迁移／同步守卫的测试走错桶。
 /// 登录/切号/持久化等行为不在此替身内；测试直接置 currentUser 模拟切号。
 final class SessionManager {
@@ -791,6 +791,11 @@ final class SessionManager {
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
     var hasPriorSession = false
+    /// 生产口径：身份已确认（登录成功／确认游客等）才 true，冷启动
+    /// 未回包 false，展示读口此时回 nil 不冒充游客。替身默认 true
+    /// （已确认游客，与用例置 currentUser=nil 模拟游客同口径）；
+    /// 需要未确认态的用例直接置 false，置完须自行复位。
+    var identityResolved = true
 }
 
 /// 生产 BearyPlusGate（BearyPlusGate.swift，不进测试 target）的最小口径：

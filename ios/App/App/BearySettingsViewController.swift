@@ -243,6 +243,8 @@ final class BearySettingsViewController: UIViewController {
         // 同步状态行：状态变迁（同步中／已同步／失败）与发布后补拉待办
         // 变迁（待同步天数）都实时跟进行尾文案，不弹提示。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidChange, object: nil)
+        // 游客轮次只发组合态发布广播，同步行靠它跟进游客态。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidPublish, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearyPendingRefetchDidChange, object: nil)
     }
 
