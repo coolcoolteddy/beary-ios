@@ -283,13 +283,31 @@ final class BearyWebDAVTests: XCTestCase {
         _ call: (@escaping (Result<T, APIError>) -> Void) -> Void
     ) -> Result<T, APIError> {
         let exp = expectation(description: "webdav")
-        var out: Result<T, APIError>!
+        var out: Result<T, APIError>?
+        var timedOut = false
+        let lock = NSLock()
         call { result in
-            out = result
-            exp.fulfill()
+            lock.lock()
+            let late = timedOut
+            if !late { out = result }
+            lock.unlock()
+            // 超时后迟到的回调不再 fulfill 已等完的 expectation。
+            if !late { exp.fulfill() }
         }
-        waitForExpectations(timeout: 5)
-        return out
+        // 30 秒与 LAN 同步测试同口径：5 秒在 CI 负载下太紧
+        // （2026-12-15 main CI 两测首轮 fetch 5 秒超时实证，
+        // 同 tree 批尾 PR CI 全绿；根因未证实，超时信息带
+        // stub 请求计数，下次红能分清卡在哪一步）。
+        waitForExpectations(timeout: 30)
+        lock.lock()
+        timedOut = out == nil
+        let result = out
+        lock.unlock()
+        guard let result else {
+            XCTFail("webdav call did not complete within 30s; stub requests: \(BearyWebDAVStubURLProtocol.counts)")
+            return .failure(.network(URLError(.timedOut)))
+        }
+        return result
     }
 
     private func publishEntry(clientReq: String, content: String) -> Result<BearyPublishResult, APIError> {
