@@ -308,7 +308,10 @@ final class BearyTimelineCell: UITableViewCell {
             // 与 didTapThumb 同口径重算 keys（去空、去内联图），下标才对得上。
             let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
             guard index >= 0 && index < keys.count else { return }
-            self.onTapImages?(keys, index, frame, thumbnail)
+            // 日记上锁：九宫格点格先验锁，泡沫消散后才开灯箱。
+            self.guardLockAccessThen { [weak self] in
+                self?.onTapImages?(keys, index, frame, thumbnail)
+            }
         }
         return view
     }()
@@ -568,6 +571,10 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsHeightConstraint = thumbsScrollView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
         thumbsHeightConstraint?.isActive = true
         installImageStripPinch()
+        // 揭示态退后台清账后在屏卡重新糊上（selector 观察者随 dealloc 自动摘）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(lockRevealCleared),
+            name: BearyDiaryLock.revealClearedNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -592,6 +599,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 可能盖住它）；未上锁时 isHidden，不占位、不拦截点按。
         if !lockBlurView.isHidden {
             cardView.bringSubviewToFront(lockBlurView)
+            updateLockFoamRegions()
         }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
@@ -602,7 +610,8 @@ final class BearyTimelineCell: UITableViewCell {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
-        let visible = window != nil
+        // 上锁泡沫盖着时内联 GIF 不播（糊着动也漏轮廓），揭示后恢复。
+        let visible = window != nil && !isLockFoamActive
         bodyGIFOverlay.setVisible(visible)
         titleGIFOverlay.setVisible(visible)
         bodyMoodOverlay.setVisible(visible)
@@ -620,7 +629,11 @@ final class BearyTimelineCell: UITableViewCell {
             onLongPressGIF: { [weak self] rand in
                 guard let self = self,
                       let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+                // 日记上锁：长按 GIF 先验锁，泡沫消散后才弹添加表情。
+                self.guardLockAccessThen { [weak self] in
+                    guard let self = self else { return }
+                    BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+                }
             }
         )
         titleGIFOverlay.attach(
@@ -629,7 +642,11 @@ final class BearyTimelineCell: UITableViewCell {
             onLongPressGIF: { [weak self] rand in
                 guard let self = self,
                       let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+                // 日记上锁：长按 GIF 先验锁，泡沫消散后才弹添加表情。
+                self.guardLockAccessThen { [weak self] in
+                    guard let self = self else { return }
+                    BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+                }
             }
         )
         let dark = traitCollection.userInterfaceStyle == .dark
@@ -886,7 +903,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
-        guard !imageCarousel.isActive else { return }
+        // 日记上锁泡沫盖着时不捏合（图在泡沫下变形漏轮廓）。
+        guard !imageCarousel.isActive, !isLockFoamActive else { return }
         stripPinch.handle(gesture, slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, visibleCount: thumbImageViews.count, settleDuration: BearyMotion.normal)
     }
 
@@ -1157,12 +1175,29 @@ final class BearyTimelineCell: UITableViewCell {
     /// 图片／引用／位置／标签区（自标题顶至栈底）；meta 行（时间＋小锁＋•••）
     /// 与置顶行露在遮罩之上。模糊只是视觉：锁住的内容同时对 VoiceOver 隐藏，
     /// 否则读屏仍能读出标题正文。
+    /// 泡沫是否正盖着：已上锁且未揭示。揭示期内卡片原地露出，
+    /// 进详情／灯箱免验（退后台清揭示态后重新糊上）。
+    @objc private func lockRevealCleared() {
+        guard let entry = currentEntry, entry.isFaceLocked else { return }
+        applyLockAppearance(entry: entry)
+        bodyGIFOverlay.setVisible(false)
+        titleGIFOverlay.setVisible(false)
+    }
+
+    var isLockFoamActive: Bool {
+        guard let entry = currentEntry else { return false }
+        return entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+    }
+
     private func applyLockAppearance(entry: Entry) {
-        let locked = entry.isFaceLocked
+        let locked = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
         lockBlurView.setLocked(locked, entryId: entry.id)
         if locked {
             cardView.bringSubviewToFront(lockBlurView)
+            setNeedsLayout()
         }
+        // 泡沫盖着时图片条不横滑（图在泡沫下移动漏轮廓），揭示后恢复。
+        thumbsScrollView.isScrollEnabled = !locked
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
         thumbsScrollView.accessibilityElementsHidden = locked
@@ -1171,6 +1206,64 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.accessibilityElementsHidden = locked
         timelineLocationStack.accessibilityElementsHidden = locked
         timelineTagsScrollView.accessibilityElementsHidden = locked
+    }
+
+    /// 泡沫区域贴合（2026-12-14 Li 定）：文字块／图片区／引用卡／
+    /// 位置标签小片各一层，区域间留白清晰。layout 时按各子视图实际
+    /// frame 换算到遮罩坐标系；隐藏或零高的行不产区域。
+    private func updateLockFoamRegions() {
+        guard lockBlurView.bounds.width > 1 else { return }
+        var rects: [CGRect] = []
+        func frameInFoam(_ view: UIView) -> CGRect? {
+            guard !view.isHidden, view.bounds.height > 1 else { return nil }
+            return view.convert(view.bounds, to: lockBlurView)
+        }
+        // 文字块：标题（藏时正文）顶到正文底，横向撑满遮罩宽。
+        let textTop = frameInFoam(titleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
+        if let textTop, let contentFrame = frameInFoam(contentLabel) {
+            rects.append(CGRect(x: 0, y: max(0, textTop - 2),
+                                width: lockBlurView.bounds.width,
+                                height: contentFrame.maxY + 6 - max(0, textTop - 2)))
+        }
+        // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满）。
+        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(thumbsScrollView) {
+            rects.append(imageFrame)
+        }
+        // 引用卡单独一片。
+        if let quoteFrame = frameInFoam(quoteCard) {
+            rects.append(CGRect(x: 0, y: quoteFrame.minY - 4,
+                                width: lockBlurView.bounds.width,
+                                height: quoteFrame.height + 8))
+        }
+        // 位置＋标签小片：两行并集。
+        let footFrames = [frameInFoam(timelineLocationStack), frameInFoam(timelineTagsScrollView)].compactMap { $0 }
+        if let first = footFrames.first {
+            let union = footFrames.dropFirst().reduce(first) { $0.union($1) }
+            rects.append(CGRect(x: 0, y: union.minY - 4,
+                                width: lockBlurView.bounds.width,
+                                height: union.height + 8))
+        }
+        lockBlurView.setRegions(rects)
+    }
+
+    /// 上锁入口统一门：已上锁未揭示先验 Face ID，通过后泡沫逐行消散、
+    /// 卡片同步揭示终值，再执行动作（开灯箱／添加表情）；验失败不动。
+    /// 未上锁或已揭示直接执行。复用换篇后旧回调作废，防串篇。
+    func guardLockAccessThen(_ action: @escaping () -> Void) {
+        guard let entry = currentEntry else { return }
+        let wasFoamActive = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
+            guard granted, let self = self, self.currentEntry?.id == entry.id else { return }
+            guard wasFoamActive else {
+                action()
+                return
+            }
+            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
+                guard let self = self, self.currentEntry?.id == entry.id else { return }
+                self.applyLockAppearance(entry: entry)
+                action()
+            }
+        }
     }
 
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；
@@ -1281,7 +1374,12 @@ final class BearyTimelineCell: UITableViewCell {
         guard let entry = currentEntry else { return }
         let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         guard index >= 0 && index < keys.count else { return }
-        onTapImages?(keys, index, sourceView.convert(sourceView.bounds, to: nil), sourceView.image)
+        // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
+        let frame = sourceView.convert(sourceView.bounds, to: nil)
+        let thumbnail = sourceView.image
+        guardLockAccessThen { [weak self] in
+            self?.onTapImages?(keys, index, frame, thumbnail)
+        }
     }
 
     @objc private func moreTapped() {

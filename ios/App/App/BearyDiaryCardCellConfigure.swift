@@ -247,15 +247,94 @@ extension BearyDiaryCardCell {
     /// 日记上锁（2026-12-11）：遮罩＋锁图标＋VoiceOver 同步锁态。遮罩盖住标题／
     /// 正文区（自标题顶至正文栈底）；作者行（名字／时间／小锁）与 ••• 露在外面。
     /// 模糊只是视觉：锁住的标题／正文同时对 VoiceOver 隐藏。
+    /// 泡沫是否正盖着：已上锁且未揭示。揭示期内卡片原地露出，
+    /// 进详情／灯箱免验（退后台清揭示态后重新糊上）。
+    @objc func lockRevealCleared() {
+        guard let entry = currentEntry, entry.isFaceLocked else { return }
+        applyLockAppearance(entry: entry)
+        bodyGIFOverlay.setVisible(false)
+        titleGIFOverlay.setVisible(false)
+    }
+
+    var isLockFoamActive: Bool {
+        guard let entry = currentEntry else { return false }
+        return entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+    }
+
     func applyLockAppearance(entry: Entry) {
-        let locked = entry.isFaceLocked
-        lockIconView.isHidden = !locked
+        let locked = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+        lockIconView.isHidden = !entry.isFaceLocked
         lockBlurView.setLocked(locked, entryId: entry.id)
         if locked {
             contentView.bringSubviewToFront(moreButton)
+            setNeedsLayout()
         }
+        // 泡沫盖着时图片条不横滑、视频不点播、展开钮不展开
+        // （内容在泡沫下动／展开漏轮廓），揭示后恢复。
+        imagesScrollView.isScrollEnabled = !locked
+        videoPlayerView.isUserInteractionEnabled = !locked
+        foldButton.isUserInteractionEnabled = !locked
         entryTitleLabel.accessibilityElementsHidden = locked
         bodyStack.accessibilityElementsHidden = locked
+    }
+
+    /// 泡沫区域贴合（2026-12-14 Li 定）：文字块（标题＋正文）／图片区
+    /// （视频／图片条／九宫格）／引用卡／位置标签小片各一层，区域间
+    /// 留白与回应行清晰。layout 时按子视图实际 frame 换算；隐藏或
+    /// 零高的行不产区域。
+    func updateLockFoamRegions() {
+        guard lockBlurView.bounds.width > 1 else { return }
+        var rects: [CGRect] = []
+        func frameInFoam(_ view: UIView) -> CGRect? {
+            guard !view.isHidden, view.bounds.height > 1 else { return nil }
+            return view.convert(view.bounds, to: lockBlurView)
+        }
+        // 文字块：标题（藏时正文）顶到正文底，横向撑满遮罩宽。
+        let textTop = frameInFoam(entryTitleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
+        if let textTop, let contentFrame = frameInFoam(contentLabel) {
+            let y = max(0, textTop - 2)
+            rects.append(CGRect(x: 0, y: y, width: lockBlurView.bounds.width,
+                                height: contentFrame.maxY + 6 - y))
+        }
+        // 图片区：视频／九宫格／图片条实际 frame（贴图片区，不撑满）。
+        if let imageFrame = frameInFoam(videoPlayerView) ?? frameInFoam(inlineGridView) ?? frameInFoam(imagesScrollView) {
+            rects.append(imageFrame)
+        }
+        // 引用卡单独一片。
+        if let quoteFrame = frameInFoam(quoteView) {
+            rects.append(CGRect(x: 0, y: quoteFrame.minY - 4,
+                                width: lockBlurView.bounds.width,
+                                height: quoteFrame.height + 8))
+        }
+        // 位置＋标签小片：两行并集（回应行在标签下方，不糊）。
+        let footFrames = [frameInFoam(locationStack), frameInFoam(tagsScrollView)].compactMap { $0 }
+        if let first = footFrames.first {
+            let union = footFrames.dropFirst().reduce(first) { $0.union($1) }
+            rects.append(CGRect(x: 0, y: union.minY - 4,
+                                width: lockBlurView.bounds.width,
+                                height: union.height + 8))
+        }
+        lockBlurView.setRegions(rects)
+    }
+
+    /// 上锁入口统一门：已上锁未揭示先验 Face ID，通过后泡沫逐行消散、
+    /// 卡片同步揭示终值，再执行动作（开灯箱／实况播放）；验失败不动。
+    /// 未上锁或已揭示直接执行。复用换篇后旧回调作废，防串篇。
+    func guardLockAccessThen(_ action: @escaping () -> Void) {
+        guard let entry = currentEntry else { return }
+        let wasFoamActive = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
+            guard granted, let self = self, self.currentEntry?.id == entry.id else { return }
+            guard wasFoamActive else {
+                action()
+                return
+            }
+            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
+                guard let self = self, self.currentEntry?.id == entry.id else { return }
+                self.applyLockAppearance(entry: entry)
+                action()
+            }
+        }
     }
 
     /// 皇冠显隐唯一入口：容器与皇冠同藏同显，容器留在栈内时不留 19pt 空位。

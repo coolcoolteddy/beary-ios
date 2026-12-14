@@ -802,6 +802,12 @@ class BearyDiaryCardCell: UITableViewCell {
         super.layoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
+        // 日记上锁泡沫：区域贴合随布局刷新（两模式都走，profile 不被
+        // 下方 feed 专属早退挡住）；••• 提到最前不被遮罩盖。
+        if !lockBlurView.isHidden {
+            updateLockFoamRegions()
+            contentView.bringSubviewToFront(moreButton)
+        }
         // 回应行高随 flow 实测走（两模式）；折叠判定以实测行宽为准，初次
         // configure 时 cell 宽可能尚未落位（用屏宽估算），布局落位后若溢出
         // 结论变了，在此纠正一次（结论稳定后不再变动，不会往复）。
@@ -844,7 +850,8 @@ class BearyDiaryCardCell: UITableViewCell {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
-        let visible = window != nil
+        // 上锁泡沫盖着时内联 GIF 不播（糊着动也漏轮廓），揭示后恢复。
+        let visible = window != nil && !isLockFoamActive
         bodyGIFOverlay.setVisible(visible)
         titleGIFOverlay.setVisible(visible)
         bodyMoodOverlay.setVisible(visible)

@@ -31,7 +31,8 @@ extension BearyDiaryCardCell {
 
     @objc func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
-        guard !imageCarousel.isActive else { return }
+        // 日记上锁泡沫盖着时不捏合（图在泡沫下变形漏轮廓）。
+        guard !imageCarousel.isActive, !isLockFoamActive else { return }
         stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
     }
 
@@ -43,10 +44,14 @@ extension BearyDiaryCardCell {
     /// 个人页走 onTapImages（下标与 keys 均与图片条同一口径，容器开灯箱）。
     func inlineGridCellTapped(index: Int, frame: CGRect?, thumbnail: UIImage?) {
         guard index >= 0, index < currentImageKeys.count else { return }
-        if cardMode == .feed {
-            onImageTapped?(index, frame, thumbnail)
-        } else {
-            onTapImages?(currentImageKeys, index, frame, thumbnail)
+        // 日记上锁：九宫格点格先验锁，泡沫消散后才开灯箱。
+        guardLockAccessThen { [weak self] in
+            guard let self = self else { return }
+            if self.cardMode == .feed {
+                self.onImageTapped?(index, frame, thumbnail)
+            } else {
+                self.onTapImages?(self.currentImageKeys, index, frame, thumbnail)
+            }
         }
     }
 
@@ -256,6 +261,14 @@ extension BearyDiaryCardCell {
     }
 
     @objc func liveLongPressed(_ sender: UILongPressGestureRecognizer) {
+        // 日记上锁：实况长按先验锁（泡沫下播放看不见也漏轮廓），
+        // 验过泡沫消散；长按手势此时多半已抬起，揭示后用户再长按即播。
+        guard !isLockFoamActive else {
+            if sender.state == .began {
+                guardLockAccessThen {}
+            }
+            return
+        }
         BearyLiveLongPress.handleLongPress(sender, liveViews: imageSlotLiveViews)
     }
 

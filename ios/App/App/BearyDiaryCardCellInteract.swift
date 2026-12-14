@@ -23,7 +23,12 @@ extension BearyDiaryCardCell {
             }
             let index = sender.view?.tag ?? 0
             if index < 0 || index >= currentImageKeys.count { return }
-            onImageTapped?(index, sender.view.map { $0.convert($0.bounds, to: nil) }, (sender.view as? UIImageView)?.image)
+            // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
+            let frame = sender.view.map { $0.convert($0.bounds, to: nil) }
+            let thumbnail = (sender.view as? UIImageView)?.image
+            guardLockAccessThen { [weak self] in
+                self?.onImageTapped?(index, frame, thumbnail)
+            }
             return
         }
         // N7 主页图片条点按：下标取自槽位 tag，keys 为 configure 存下的本条图 key；
@@ -31,7 +36,13 @@ extension BearyDiaryCardCell {
         // 卡片其他区域无手势，仍走 didSelectRowAt 进详情。
         let index = sender.view?.tag ?? 0
         guard index >= 0, index < currentImageKeys.count else { return }
-        onTapImages?(currentImageKeys, index, sender.view.map { $0.convert($0.bounds, to: nil) }, (sender.view as? UIImageView)?.image)
+        // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
+        let frame = sender.view.map { $0.convert($0.bounds, to: nil) }
+        let thumbnail = (sender.view as? UIImageView)?.image
+        guardLockAccessThen { [weak self] in
+            guard let self = self else { return }
+            self.onTapImages?(self.currentImageKeys, index, frame, thumbnail)
+        }
     }
 
 

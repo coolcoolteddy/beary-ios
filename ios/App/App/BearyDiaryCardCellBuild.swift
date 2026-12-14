@@ -232,5 +232,9 @@ extension BearyDiaryCardCell {
         ] + extraConstraints)
         // imagesScrollView 的高度只由 imageHeightConstraint 驱动（216 有图 / 0 无图）。
         imageHeight.isActive = true
+        // 揭示态退后台清账后在屏卡重新糊上（selector 观察者随 dealloc 自动摘）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(lockRevealCleared),
+            name: BearyDiaryLock.revealClearedNotification, object: nil)
     }
 }
