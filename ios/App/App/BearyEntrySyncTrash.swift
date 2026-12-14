@@ -41,7 +41,11 @@ extension BearyEntrySync {
                 case .success(let page):
                     // LAN piece 2：已调和过的 lan id 先改写成云端 id 再合并，
                     // 免得 peer 的陈旧 lan 副本与云端副本并存。
+                    // 彻底删除墓碑过滤：远端 trash 旧副本不进合并与
+                    // 收尾集合（否则 finalize 计数对不上或条目回桶）。
+                    let purgedIds = BearyTombstoneStore.ids(.purge, accountId: run.accountId)
                     let items = BearyLANIdMap.resolvedTrashItems(page.items, accountId: run.accountId)
+                        .filter { !purgedIds.contains($0.id) }
                     // 审计新一轮 #4：写盘代际守卫与读-改-写同锁——锁外的预检拦不住
                     // 检查与写盘之间的主线程删帖进桶（旧快照会覆盖刚进桶的条目），
                     // 故基线直接传进 store，锁内验代际：过期报 stale 按过期放弃，
@@ -122,8 +126,11 @@ extension BearyEntrySync {
                 // 里永远没有它：收尾前捞出、收尾后插回，免得
                 // finalize 把它当已恢复清掉（游客并入的回收站与
                 // localOrigin 篇删除进桶都靠这条保留）。
+                // 带完整快照的条目是本地先写的墓碑（删除先落本地、
+                // 传播未确认）：远端集合里还没有它不等于已恢复，
+                // 收尾保留，传播确认后远端版合并进来自然去快照。
                 let preservedDeviceOnlyTrashItems = (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? [])
-                    .filter { $0.isDeviceOnly || $0.isLocalOrigin }
+                    .filter { $0.isDeviceOnly || $0.isLocalOrigin || $0.entrySnapshot != nil }
                 // 5-26 提交守卫（与日记腿同款）：拉取开始后发生过回收站写盘
                 // （删帖进桶 prependDeleted、恢复/彻底删除、静默刷新对齐均经
                 // saveAll 记代际），旧快照已过期——跳过本次提交保旧盘

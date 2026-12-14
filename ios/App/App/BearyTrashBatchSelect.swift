@@ -118,66 +118,58 @@ extension BearyTrashViewController {
     }
 
     private func restoreTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
-        let accountId = SessionManager.shared.currentUser?.id
-        if item.isDeviceOnly || item.isLocalOrigin || accountId == nil {
-            let account = accountId ?? SessionManager.localAccountId
-            var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
-            entry.deviceOnly = item.isDeviceOnly ? true : nil
-            if item.isLocalOrigin { entry.localOrigin = true }
-            if item.isVaulted { entry.archived = 1 }
-            if item.isFaceLocked { entry.faceLocked = 1 }
-            entry.updatedAt = Date.nowMs
-            let entryToSave = entry
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: account, entry: entryToSave)
-                if ok { _ = BearyTrashSyncStore.removeItem(accountId: account, entryId: item.id) }
-                DispatchQueue.main.async { completion(ok) }
-            }
-            return
-        }
-        BearyAPI.shared.restoreTrashDetail(id: item.id) { result in
+        let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
+        entry.deviceOnly = item.isDeviceOnly ? true : nil
+        if item.isLocalOrigin { entry.localOrigin = true }
+        if item.isVaulted { entry.archived = 1 }
+        if item.isFaceLocked { entry.faceLocked = 1 }
+        entry.updatedAt = Date.nowMs
+        let entryToSave = entry
+        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+            let ok = BearyTombstonePropagation.writeRestore(accountId: account, entry: entryToSave)
             DispatchQueue.main.async {
-                if case .success = result { completion(true) } else { completion(false) }
+                if ok {
+                    BearyTombstonePropagation.noteRestored(entryId: item.id, accountId: account, propagate: propagate)
+                }
+                completion(ok)
             }
         }
     }
 
     private func deleteRestoredItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
-        if item.isDeviceOnly || item.isLocalOrigin || SessionManager.shared.currentUser == nil {
-            let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let removed = BearyEntrySyncStore.removeEntry(accountId: account, entryId: item.id)
-                var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
-                entry.deviceOnly = item.isDeviceOnly ? true : nil
-                if item.isLocalOrigin { entry.localOrigin = true }
-                let trashed = BearyTrashSyncStore.prependDeleted(
-                    accountId: account, entry: entry,
-                    retentionDays: BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser),
-                    createBucketIfMissing: true, forceLocalSnapshot: item.isDeviceOnly || item.isLocalOrigin)
-                DispatchQueue.main.async { completion(removed && trashed) }
-            }
-            return
-        }
-        BearyAPI.shared.deleteEntry(id: item.id) { result in
+        let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
+        entry.deviceOnly = item.isDeviceOnly ? true : nil
+        if item.isLocalOrigin { entry.localOrigin = true }
+        if item.isVaulted { entry.archived = 1 }
+        if item.isFaceLocked { entry.faceLocked = 1 }
+        let entryToSave = entry
+        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+            let ok = BearyTombstonePropagation.writeDeleteTombstone(
+                accountId: account, entry: entryToSave,
+                retentionDays: BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser))
             DispatchQueue.main.async {
-                if case .success = result { completion(true) } else { completion(false) }
+                if ok {
+                    BearyTombstonePropagation.noteDeleted(entryId: item.id, accountId: account, propagate: propagate)
+                }
+                completion(ok)
             }
         }
     }
 
     private func purgeTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
-        let accountId = SessionManager.shared.currentUser?.id
-        if item.isDeviceOnly || item.isLocalOrigin || accountId == nil {
-            let account = accountId ?? SessionManager.localAccountId
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let ok = BearyTrashSyncStore.removeItem(accountId: account, entryId: item.id)
-                DispatchQueue.main.async { completion(ok) }
-            }
-            return
-        }
-        BearyAPI.shared.purgeTrash(id: item.id) { result in
+        let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+            let ok = BearyTombstonePropagation.writePurge(accountId: account, entryId: item.id)
             DispatchQueue.main.async {
-                if case .success = result { completion(true) } else { completion(false) }
+                if ok {
+                    BearyTombstonePropagation.notePurged(entryId: item.id, accountId: account, propagate: propagate)
+                }
+                completion(ok)
             }
         }
     }

@@ -1021,6 +1021,12 @@ extension BearyCloudKitSync {
         for item in trash where mirrorRecord(for: item.id) != nil {
             enqueueDelete(entryId: item.id)
         }
+        // 彻底删除墓碑：回收站条目已删，靠 purge 记录继续删 zone
+        // 旧副本（每轮推阶段重试，删掉为止；记录本身不清）。
+        for entryId in BearyTombstoneStore.ids(.purge, accountId: accountId)
+        where mirrorRecord(for: entryId) != nil {
+            enqueueDelete(entryId: entryId)
+        }
         // 只留本机篇的 zone 副本待删：转换时没删掉的（离线等），同步
         // 轮次在这里兜底删。recordForPublish 只拦不推，旧记录不删就
         // 一直留在 iCloud、其他设备照常可见。

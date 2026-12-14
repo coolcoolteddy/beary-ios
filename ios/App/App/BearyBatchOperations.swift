@@ -1,13 +1,20 @@
 import UIKit
 
 // ===== 批量操作执行层（2026-12-13 批量多选）=====
-// 一批只执行一个操作；本地落盘整批成功或回滚，服务端逐篇调用、
-// 任一失败逆序回滚已成功篇。只留本机/本地独有/游客篇不发服务端。
+// 一批只执行一个操作；本地落盘整批成功或回滚，任一失败逆序
+// 回滚已成功篇。删除／恢复统一本地墓碑先行、传播走同步路
+// （批1止血支3），不发服务端。
 
 enum BearyBatchOperations {
 
     static var accountId: Int {
         SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+    }
+
+    /// 是否登记墓碑传播：只留本机／本地独有篇从未出境不传播；
+    /// 其余（含游客局域网篇）传播到各条同步路。
+    private static func needsPropagation(_ entry: Entry) -> Bool {
+        !entry.isDeviceOnly && !entry.isLocalOrigin
     }
 
     private static func needsServer(_ entry: Entry) -> Bool {
@@ -153,47 +160,32 @@ enum BearyBatchOperations {
     private static func deleteOne(_ entry: Entry, completion: @escaping (Bool) -> Void) {
         guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
         let account = accountId
-        let localPart: (Bool) -> Void = { serverOk in
-            guard serverOk else { completion(false); return }
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let removed = BearyEntrySyncStore.removeEntry(accountId: account, entryId: entryId)
-                let trashed = BearyTrashSyncStore.prependDeleted(
-                    accountId: account, entry: entry,
-                    retentionDays: BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser),
-                    createBucketIfMissing: true, forceLocalSnapshot: entry.isDeviceOnly || entry.isLocalOrigin)
-                DispatchQueue.main.async { completion(removed && trashed) }
-            }
-        }
-        if needsServer(entry) {
-            BearyAPI.shared.deleteEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    if case .success = result { localPart(true) } else { completion(false) }
+        let propagate = needsPropagation(entry)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+            let ok = BearyTombstonePropagation.writeDeleteTombstone(
+                accountId: account, entry: entry,
+                retentionDays: BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser))
+            DispatchQueue.main.async {
+                if ok {
+                    BearyTombstonePropagation.noteDeleted(entryId: entryId, accountId: account, propagate: propagate)
                 }
+                completion(ok)
             }
-        } else {
-            localPart(true)
         }
     }
 
     private static func restoreOne(_ entry: Entry, completion: @escaping (Bool) -> Void) {
         guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
         let account = accountId
-        let localPart: (Bool) -> Void = { serverOk in
-            guard serverOk else { completion(false); return }
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: account, entry: entry)
-                if ok { _ = BearyTrashSyncStore.removeItem(accountId: account, entryId: entryId) }
-                DispatchQueue.main.async { completion(ok) }
-            }
-        }
-        if needsServer(entry) {
-            BearyAPI.shared.restoreTrashDetail(id: entryId) { result in
-                DispatchQueue.main.async {
-                    if case .success = result { localPart(true) } else { completion(false) }
+        let propagate = needsPropagation(entry)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+            let ok = BearyTombstonePropagation.writeRestore(accountId: account, entry: entry)
+            DispatchQueue.main.async {
+                if ok {
+                    BearyTombstonePropagation.noteRestored(entryId: entryId, accountId: account, propagate: propagate)
                 }
+                completion(ok)
             }
-        } else {
-            localPart(true)
         }
     }
 

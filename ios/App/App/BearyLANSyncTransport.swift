@@ -167,6 +167,15 @@ extension BearyLANSync {
         }
     }
 
+    func restoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        sendRequest(op: Self.opRestoreTrash, payload: ["id": id]) { result in
+            switch result {
+            case .success: completion(.success(()))
+            case .failure(let error): completion(.failure(error))
+            }
+        }
+    }
+
 
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         guard let dicts = BearyLANJSON.array(from: local) else {

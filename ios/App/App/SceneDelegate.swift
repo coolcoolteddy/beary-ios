@@ -64,12 +64,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         if let chrome = window?.rootViewController as? BearyChromeViewController {
             BearyScreenshotSeed.applyIfNeeded(chrome: chrome)
         }
-        // 在途删除续传（数据同步审阅 #7）：上次确认删除后被杀／断网未落定
-        // 的，启动时重发 DELETE（404/409 算成功）；清理走 Chrome 的
-        // cleanupResumedDelete（本方法是 SceneDelegate 的，清理 helper
-        // 在 Chrome 上，须经 rootViewController 取）。
+        // 本地墓碑传播重试＋旧 PendingDelete 迁移（批1止血支3）：
+        // 迁移写完墓碑后的界面清理走 Chrome 的 cleanupResumedDelete
+        // （本方法是 SceneDelegate 的，清理 helper 在 Chrome 上，
+        // 须经 rootViewController 取）。保留天数门控在此注入
+        // （传播层编进单测 target、够不到 BearyPlusGate）。
+        BearyTombstonePropagation.trashRetentionDaysProvider = {
+            BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
+        }
         if let chrome = window?.rootViewController as? BearyChromeViewController {
-            BearyPendingDelete.resume(cleanup: { [weak chrome] entryId in
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            BearyTombstonePropagation.retryPending(accountId: accountId, cleanup: { [weak chrome] entryId in
                 guard let chrome = chrome else { return }
                 chrome.cleanupResumedDelete(entryId: entryId)
             })
@@ -274,10 +279,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 离线 outbox（审阅 #3）：回前台补发排队意图（在线变化已自动补发，
         // 这里兜底监控首报未到、或补发中途又断网的队）。
         BearyOfflineOutbox.flush()
-        // 在途删除续传（数据同步审阅 #7）：回前台再续一次未落定的删除
-        //（启动时会话未就绪会跳过；链内有在途守门，不会重发）。
+        // 本地墓碑传播重试（批1止血支3）：回前台再试一次未确认的
+        // 删除／恢复／彻底删除传播，并迁移旧 PendingDelete 遗留。
         if let chrome = window?.rootViewController as? BearyChromeViewController {
-            BearyPendingDelete.resume(cleanup: { [weak chrome] entryId in
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            BearyTombstonePropagation.retryPending(accountId: accountId, cleanup: { [weak chrome] entryId in
                 guard let chrome = chrome else { return }
                 chrome.cleanupResumedDelete(entryId: entryId)
             })

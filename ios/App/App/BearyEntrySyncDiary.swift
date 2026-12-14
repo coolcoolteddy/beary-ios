@@ -47,7 +47,17 @@ extension BearyEntrySync {
                         self.abandonDiaryRun(run, failed: true)
                         return
                     }
-                    let grouped = BearyEntrySyncStore.groupByDay(page)
+                    // 本地墓碑过滤（批1止血支3）：已删／已彻底删除的篇
+                    // 即便远端旧副本还在本页里，也不进合并与收尾集合
+                    // ——否则 finalize 会把拉回的旧副本当真相留住。
+                    // 分页游标仍按原页走（下方 page.count／page.last）。
+                    let tombstonedIds = Set((BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []).map { $0.id })
+                        .union(BearyTombstoneStore.ids(.purge, accountId: run.accountId))
+                    let livePage = tombstonedIds.isEmpty ? page : page.filter { entry in
+                        guard let id = entry.id else { return true }
+                        return !tombstonedIds.contains(id)
+                    }
+                    let grouped = BearyEntrySyncStore.groupByDay(livePage)
                     // 第四轮增量 04：有条目无法归日即终止本次同步——不做带删除
                     // 行为的收尾、不记已同步、记失败态；已落盘的页是有效服务端
                     // 数据的 additive 合并，保留。
@@ -67,7 +77,7 @@ extension BearyEntrySync {
                         return
                     }
                     run.pageCount += 1
-                    run.totalFetched += page.count
+                    run.totalFetched += livePage.count
                     for (dayKey, entries) in grouped.grouped {
                         run.seenDayKeys.insert(dayKey)
                         var ids = run.entryIdsByDay[dayKey] ?? Set<String>()
@@ -155,6 +165,9 @@ extension BearyEntrySync {
                         preservedIds.insert(id)
                     }
                 }
+                // 待确认恢复篇是保留篇：远端还没确认恢复（拉回集合
+                // 没有它）不等于已删，finalize 不许把本机恢复篇掉。
+                preservedIds.formUnion(BearyTombstoneStore.ids(.restore, accountId: run.accountId))
                 preservedIds.subtract(fetchedIds)
                 // 提交守卫：拉取开始后发生过本地写盘（发布/编辑/删帖/日加载写透），
                 // 旧快照已过期——跳过本次提交保旧盘（不丢新发布、不复活已删帖），
@@ -205,6 +218,11 @@ extension BearyEntrySync {
                 BearyEntrySyncStore.clearDiaryProgress(accountId: run.accountId)
                 if self.syncingAccountId == run.accountId { self.syncingAccountId = nil }
                 if ok {
+                    // 恢复传播确认：本轮拉回集合含该 id，远端已有活篇，
+                    // 待确认恢复记录清掉（之后按普通篇收尾）。
+                    for entryId in fetchedIds {
+                        BearyTombstoneStore.clear(.restore, entryId: entryId, accountId: run.accountId)
+                    }
                     self.diaryFailedAccountId = nil
                     self.syncedAccountIdThisLaunch = run.accountId
                     // 发布后补拉待办：本轮全量同步已拉回的篇不再待补拉——

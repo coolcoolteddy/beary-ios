@@ -231,6 +231,7 @@ enum BearySyncRouter {
                 // 对端刚连上：先把只留本机篇在对端留下的副本删掉
                 // （转换时对端离线没删成的），再跑同步轮次。
                 BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
+                BearyTombstonePropagation.retryPending(accountId: accountId)
                 BearyEntrySync.shared.kickForCurrentUser(preferLAN: true, force: true)
             }
         }
@@ -298,6 +299,7 @@ enum BearySyncRouter {
             guard available else { return }
             DispatchQueue.main.async {
                 BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
+                BearyTombstonePropagation.retryPending(accountId: accountId)
                 BearyEntrySync.shared.kickForCurrentUser()
             }
         }
@@ -589,6 +591,267 @@ enum BearyDeviceOnlyRemotePurge {
                 }
             case .failure:
                 completion(false)
+            }
+        }
+    }
+}
+
+// MARK: - 本地墓碑传播（批1止血支3）
+
+/// 删除／恢复／彻底删除统一本地先行：先写本地墓碑（回收站桶＋
+/// 日文件摘篇，恢复反之，彻底删除清桶＋purge 墓碑记录），本地
+/// 即唯一真相；传播随后——iCloud／WebDAV 靠同步轮次推阶段从
+/// 本地态重新导出（每轮重试、被杀不丢），局域网靠显式 op
+/// （对端离线时待办留表、连上重试）＋对端拉取 finalize。
+/// 服务端不再参与：旧 PendingDelete 续传已废，遗留记录启动时
+/// 迁移成本地墓碑（见 migrateLegacyPendingDeletes）。
+enum BearyTombstonePropagation {
+
+    /// 回收站保留天数口径（免费 30／Plus 90）：本文件编进单测
+    /// target、BearyPlusGate 不在该 target 里，门控判断由 App
+    /// 侧启动时注入（SceneDelegate）。未注入前旧记录迁移直接
+    /// 跳过（旧文件留着、注入后的下一次重试再迁），不按免费档
+    /// 猜天数——猜错会把 Plus 的 90 天快照写成 30 天且不可逆。
+    static var trashRetentionDaysProvider: (() -> Int)?
+
+    // MARK: 本地墓碑写（调用方投同步串行队列后同步执行）
+
+    /// 删除墓碑：先入回收站（带完整快照，恢复靠它还原全字段；
+    /// 入桶时日文件还在，prependDeleted 能读到本机真实标记），
+    /// 再摘日文件。任一步失败整笔回滚（篇回日文件、桶条目清掉），
+    /// 调用方据 false 回滚界面——界面与落盘永远一致。
+    static func writeDeleteTombstone(accountId: Int, entry: Entry, retentionDays: Int) -> Bool {
+        guard let entryId = entry.id, !entryId.isEmpty else { return false }
+        let trashed = BearyTrashSyncStore.prependDeleted(
+            accountId: accountId, entry: entry, retentionDays: retentionDays,
+            createBucketIfMissing: true, forceLocalSnapshot: true)
+        let removed = trashed && BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
+        guard trashed && removed else {
+            _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+            _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+            return false
+        }
+        return true
+    }
+
+    /// 恢复：先把篇写回日文件，再清回收站条目。清桶失败整笔
+    /// 回滚（摘篇、条目留桶），不留「活篇＋回收站条目」双份态。
+    static func writeRestore(accountId: Int, entry: Entry) -> Bool {
+        guard let entryId = entry.id, !entryId.isEmpty else { return false }
+        guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else { return false }
+        guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
+            _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
+            return false
+        }
+        return true
+    }
+
+    /// 彻底删除：先记 purge 墓碑（拦复活＋各路推阶段删远端副本），
+    /// 再清回收站条目。清桶失败回滚 purge 记录（条目还在桶里，
+    /// 用户可再点彻底删除），不留「条目在桶但被墓碑拦」的怪态。
+    static func writePurge(accountId: Int, entryId: String) -> Bool {
+        guard !entryId.isEmpty else { return false }
+        let prior = BearyTombstoneStore.records(accountId: accountId)[entryId]
+        BearyTombstoneStore.record(.purge, entryId: entryId, accountId: accountId)
+        guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
+            BearyTombstoneStore.remove(entryId: entryId, accountId: accountId)
+            if let prior, prior != .purge {
+                BearyTombstoneStore.record(prior, entryId: entryId, accountId: accountId)
+            }
+            return false
+        }
+        return true
+    }
+
+    // MARK: 意图登记＋传播触发
+
+    /// 删除落盘成功后登记传播。propagate 为 false（只留本机／
+    /// 本地独有篇从未出境）时只清旧待办、不触发同步轮次。
+    static func noteDeleted(entryId: String, accountId: Int, propagate: Bool) {
+        if propagate {
+            BearyTombstoneStore.record(.delete, entryId: entryId, accountId: accountId)
+            propagatePending(accountId: accountId)
+        } else {
+            BearyTombstoneStore.clear(.restore, entryId: entryId, accountId: accountId)
+        }
+    }
+
+    static func noteRestored(entryId: String, accountId: Int, propagate: Bool) {
+        if propagate {
+            BearyTombstoneStore.record(.restore, entryId: entryId, accountId: accountId)
+            propagatePending(accountId: accountId)
+        } else {
+            BearyTombstoneStore.clear(.delete, entryId: entryId, accountId: accountId)
+        }
+    }
+
+    static func notePurged(entryId: String, accountId: Int, propagate: Bool) {
+        if propagate {
+            propagatePending(accountId: accountId)
+        }
+    }
+
+    /// 传播一轮：强制同步轮次（iCloud／WebDAV 推阶段从本地墓碑
+    /// 导出待删／待推，失败下轮重试）＋局域网显式 op。只对当前
+    /// 账号触发轮次；旧账号待办留表，登录该账号时重试。
+    static func propagatePending(accountId: Int) {
+        let currentId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        guard accountId == currentId else { return }
+        BearyEntrySync.shared.kickForCurrentUser(force: true)
+        attemptLANPending(accountId: accountId)
+    }
+
+    /// 启动／回前台／对端连上／iCloud 变可用时重试全部待办，
+    /// 并迁移旧服务端 PendingDelete 遗留记录。
+    static func retryPending(accountId: Int, cleanup: ((String) -> Void)? = nil) {
+        migrateLegacyPendingDeletes(accountId: accountId, cleanup: cleanup)
+        propagatePending(accountId: accountId)
+    }
+
+    // MARK: 局域网显式 op
+
+    private static let flightLock = NSLock()
+    private static var lanInFlight: Set<Int> = []
+    /// purge 墓碑永久保留，局域网 op 确认成功后本启动不再重发
+    /// （对端副本已删，重复发只是浪费；对端拉取 finalize 兜底）；
+    /// 失败不记，下次触发继续重试。
+    private static var lanPurgeAttempted: Set<String> = []
+
+    private static func attemptLANPending(accountId: Int) {
+        let records = BearyTombstoneStore.records(accountId: accountId)
+        guard !records.isEmpty else { return }
+        // 无配对对端：delete 待办无处可发，清掉（回收站桶本身
+        // 仍是墓碑，日后配对新对端靠对端拉取传播）；restore／
+        // purge 记录保留（收尾保留与拦复活还要靠它们）。
+        guard !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty else {
+            for (entryId, kind) in records where kind == .delete {
+                BearyTombstoneStore.clear(.delete, entryId: entryId, accountId: accountId)
+            }
+            return
+        }
+        guard let transport = BearySyncRouter.lanTransport(for: accountId),
+              transport.isAvailable else { return }
+        flightLock.lock()
+        guard !lanInFlight.contains(accountId) else {
+            flightLock.unlock()
+            return
+        }
+        lanInFlight.insert(accountId)
+        flightLock.unlock()
+        let pending = records.filter { entryId, kind in
+            kind != .purge || !lanPurgeAttempted.contains("\(accountId)|\(entryId)")
+        }
+        attemptLANNext(Array(pending), accountId: accountId, transport: transport) {
+            flightLock.lock()
+            lanInFlight.remove(accountId)
+            flightLock.unlock()
+        }
+    }
+
+    private static func attemptLANNext(_ pending: [(String, BearyTombstoneStore.Kind)],
+                                       accountId: Int, transport: BearySyncTransport,
+                                       completion: @escaping () -> Void) {
+        guard let (entryId, kind) = pending.first else {
+            completion()
+            return
+        }
+        let rest = Array(pending.dropFirst())
+        let next: (Bool) -> Void = { confirmed in
+            if confirmed {
+                BearyTombstoneStore.clear(kind, entryId: entryId, accountId: accountId)
+            }
+            attemptLANNext(rest, accountId: accountId, transport: transport, completion: completion)
+        }
+        switch kind {
+        case .delete:
+            transport.deleteEntry(id: entryId) { result in
+                next(Self.isConfirmed(result))
+            }
+        case .restore:
+            transport.restoreTrash(id: entryId) { result in
+                next(Self.isConfirmed(result))
+            }
+        case .purge:
+            // 对端可能还留着活篇（删除没传播到就彻底删除了）：
+            // 先删活篇再清回收站，两步都确认才算完成；确认后才记
+            // 本启动已试（purge 记录不清、不记会每轮重发），失败
+            // 不记，下次回前台／对端连上继续重试。
+            transport.deleteEntry(id: entryId) { deleteResult in
+                guard Self.isConfirmed(deleteResult) else {
+                    next(false)
+                    return
+                }
+                transport.purgeTrash(id: entryId) { purgeResult in
+                    let confirmed = Self.isConfirmed(purgeResult)
+                    if confirmed {
+                        flightLock.lock()
+                        lanPurgeAttempted.insert("\(accountId)|\(entryId)")
+                        flightLock.unlock()
+                    }
+                    next(confirmed)
+                }
+            }
+        }
+    }
+
+    /// 成功或对端查无此篇（404）都算目标态达成。
+    private static func isConfirmed(_ result: Result<Void, APIError>) -> Bool {
+        switch result {
+        case .success, .failure(.notFound):
+            return true
+        case .failure:
+            return false
+        }
+    }
+
+    // MARK: 旧服务端 PendingDelete 迁移
+
+    private struct LegacyPendingDelete: Decodable {
+        var entryId: String
+        var accountId: Int
+    }
+
+    /// 旧版在途删除记录（beary_pending_delete_<账号>.json）迁移：
+    /// 删除意图不变——篇还在日文件里就补写本地墓碑（入桶＋摘篇），
+    /// 已在回收站就只登记传播；两处都没有记 purge 墓碑拦复活。
+    /// 迁移完删旧文件，之后再无服务端续传。
+    private static func migrateLegacyPendingDeletes(accountId: Int, cleanup: ((String) -> Void)?) {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let url = base.appendingPathComponent("beary_pending_delete_\(accountId).json")
+        guard let data = try? Data(contentsOf: url),
+              let records = try? JSONDecoder().decode([LegacyPendingDelete].self, from: data),
+              !records.isEmpty else { return }
+        guard let trashRetentionDaysProvider else { return }
+        let retentionDays = trashRetentionDaysProvider()
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            // 任一条没迁移成（墓碑写盘失败／账号对不上）就留旧
+            // 文件，下次启动／回前台再迁——删文件等于丢删除意图。
+            var allMigrated = true
+            for record in records {
+                guard record.accountId == accountId else {
+                    allMigrated = false
+                    continue
+                }
+                let entryId = record.entryId
+                if let entry = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+                    .first(where: { $0.id == entryId }) {
+                    guard writeDeleteTombstone(accountId: accountId, entry: entry, retentionDays: retentionDays) else {
+                        allMigrated = false
+                        continue
+                    }
+                    BearyTombstoneStore.record(.delete, entryId: entryId, accountId: accountId)
+                } else if (BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).contains(where: { $0.id == entryId }) {
+                    BearyTombstoneStore.record(.delete, entryId: entryId, accountId: accountId)
+                } else {
+                    BearyTombstoneStore.record(.purge, entryId: entryId, accountId: accountId)
+                }
+                DispatchQueue.main.async { cleanup?(entryId) }
+            }
+            if allMigrated {
+                try? FileManager.default.removeItem(at: url)
+            }
+            DispatchQueue.main.async {
+                propagatePending(accountId: accountId)
             }
         }
     }
