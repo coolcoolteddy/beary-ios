@@ -67,6 +67,25 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    /// 矩阵维度启动参数（截图测试 47–55）：-BearyScreenshotAppearance dark
+    /// 深色、-BearyScreenshotContentSize ax3 最大字号、
+    /// -BearyScreenshotForcedState empty|error 时间线强制空／失败态。
+    /// 只在 -BearyScreenshotPage 在位时解析（prepareIfNeeded／
+    /// applyIfNeeded 都先守 requestedPage），生产启动一字不动。
+    private static func argumentValue(_ flag: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
+        return args[idx + 1]
+    }
+
+    static var wantsDarkAppearance: Bool {
+        argumentValue("-BearyScreenshotAppearance") == "dark"
+    }
+
+    static var wantsAX3ContentSize: Bool {
+        argumentValue("-BearyScreenshotContentSize") == "ax3"
+    }
+
     /// 诊断：种子准备的结果（save／restore／currentUser），applyIfNeeded 时
     /// 写到 chrome 根 view 的 accessibilityIdentifier 上，测试失败时的层级
     /// 里能直接看到会话到底立没立起来（NSLog 进模拟器日志、CI 读不到）。
@@ -89,6 +108,14 @@ enum BearyScreenshotSeed {
         guard requestedPage != nil else { return }
         // 离线模拟：/me、列表、历史等全部请求直接失败、不发包；各页只读种子缓存。
         BearyDevPreviewState.networkSimulation = .offline
+        // 矩阵空／失败态（53／54）：借开发者模式强制态，须在容器
+        // viewDidLoad 首载之前置好——首载落表后 loadTimelineFirstPage
+        // 的种子分支按强制态置态（见 BearyTimelineFetch）。
+        switch argumentValue("-BearyScreenshotForcedState") {
+        case "empty": BearyDevPreviewState.forcedTimeline = .empty
+        case "error": BearyDevPreviewState.forcedTimeline = .error
+        default: break
+        }
         // 首次启动引导页不再挡路（种子态默认已看过）。
         UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
         if isSeedEnabled {
@@ -118,6 +145,20 @@ enum BearyScreenshotSeed {
     /// 导航到目标页；种子数据与会话已由 prepareIfNeeded 在建窗前备好。
     static func applyIfNeeded(chrome: BearyChromeViewController) {
         guard let page = requestedPage else { return }
+        // 矩阵深色／AX3（47–50）：深色压窗口（与主题存档同款
+        // overrideUserInterfaceStyle，呈现页同窗继承）；字号钉 AX3
+        // （accessibilityExtraLarge）——UIView.traitOverrides 是
+        // iOS 18 起，iOS 17 只有 UIViewController.traitOverrides，
+        // 两处都压，呈现页在新系统走窗口那份。只在截图参数下生效。
+        if wantsDarkAppearance {
+            chrome.view.window?.overrideUserInterfaceStyle = .dark
+        }
+        if wantsAX3ContentSize {
+            chrome.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            if #available(iOS 18.0, *) {
+                chrome.view.window?.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            }
+        }
         // 种子写盘是异步串行队列：留 1.5 秒让写盘落定，再导航；各页读缓存
         // 时写操作已入队在前，同队列 FIFO 保证读到种子。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak chrome] in

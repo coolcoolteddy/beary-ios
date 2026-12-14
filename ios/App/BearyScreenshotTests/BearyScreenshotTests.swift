@@ -1,19 +1,21 @@
+import UIKit
 import XCTest
 
 /// 截图测试（Li 2026-11-30 点头：CI 加截图测试，合入前先过一遍图）。
 ///
-/// 跑模拟器，依次打开全部页面并截图（r6：Li 2026-12-04 15:49 追加——
-/// 不只 7 个主页面，所有页都截；共 41 张：01–07 主页面、08–46 其余页
-/// （变基到 2026-12-07 main 时删 5 张：首页／消息／邀请／那年今日／主题设置
-/// 子页在 main 已删，见 SceneDelegate screenshotNavigate）。
-/// 数据来自 App 侧种子（-BearyScreenshotSeed），全程离线、不碰后端、
-/// 2026-12-08 变基到当前 main 再删 1 张：离线保存页已随本地版删除，
-/// test39 与导航 case 一并去掉（BearyOfflineSaveViewController 已无此类）。
-/// 截图写 PNG 到 SCREENSHOT_OUTPUT_DIR（best-effort：UI 测试跑在模拟器内
-/// 进程里，宿主机路径／环境变量透不进来，基本写不出去）并以 XCTAttachment
-/// 附在 xcresult 里；CI 产物真正靠 workflow 里 `xcrun xcresulttool export
-/// attachments` 从 xcresult 导出（见 ios.yml）。任一页规定时间内没渲染出种子
-/// 内容即失败，卡住 PR。
+/// 跑模拟器，依次打开各页面并截图。共 39 个测试：01–46 号段为各页单张
+/// （编号沿历史号段、删页后不补号，实有 30 个，其中 07 个人页跳过、
+/// 22 邮箱登录与 26 地图在模拟器上跳过）；47–55 为矩阵子集——深色
+/// （47 时间线／48 设置）、AX3 最大字号（49 时间线／50 设置英文）、
+/// 英文（50／51 设置／52 登录）、空态（53）与失败态（54）、iPad
+/// （55，仅 iPad 目的地跑，iPhone 上跳过）。CI 现行 workflow 只跑
+/// iPhone 模拟器，实际截 35 张；iPad 目的地要改 screenshots.yml
+/// （gh token 推不了 workflow 文件），55 先就位、目的地加上即跑。
+/// 数据来自 App 侧种子（-BearyScreenshotSeed），全程离线、不碰后端。
+/// 截图以 XCTAttachment 附在 xcresult 里；CI 产物靠 screenshots.yml
+/// 里 `xcrun xcresulttool export attachments` 从 xcresult 导出。
+/// 截图 workflow 每天定时跑最新 main＋手动触发，不卡 PR 合入；
+/// 任一页规定时间内没渲染出目标内容即失败。
 final class BearyScreenshotTests: XCTestCase {
 
     override func setUp() {
@@ -23,14 +25,20 @@ final class BearyScreenshotTests: XCTestCase {
 
     // MARK: - 启动与截图
 
-    private func launch(page: String, seeded: Bool) -> XCUIApplication {
+    /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
+    /// 都经启动参数传给 App 侧种子（BearyScreenshotSeed 解析），
+    /// 默认值即原口径（简中、浅色、默认字号、无强制态）。
+    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         var args = [
             "-BearyScreenshotPage", page,
-            "-AppleLanguages", "(zh-Hans)",
-            "-AppleLocale", "zh-Hans",
+            "-AppleLanguages", "(\(language))",
+            "-AppleLocale", language,
         ]
         if seeded { args.append("-BearyScreenshotSeed") }
+        if dark { args += ["-BearyScreenshotAppearance", "dark"] }
+        if ax3 { args += ["-BearyScreenshotContentSize", "ax3"] }
+        if let forcedState { args += ["-BearyScreenshotForcedState", forcedState] }
         app.launchArguments = args
         app.launch()
         return app
@@ -140,10 +148,9 @@ final class BearyScreenshotTests: XCTestCase {
         }
     }
 
-    // MARK: - 6 个主页面（各 1 张；私信列表＋聊天各 1 张，共 7 张）
-
-    // MARK: - r6 其余页（08–46；各 1 张；新页一律等标题／内容文案再截，
-    // 离线空态也算页到了——空态本身就是要看的面貌，失败只判页没打开）
+    // MARK: - 各页单张（01–46 号段，删页不补号；新页一律等标题／内容
+    // 文案再截，离线空态也算页到了——空态本身就是要看的面貌，
+    // 失败只判页没打开）
 
 
 
@@ -419,6 +426,78 @@ final class BearyScreenshotTests: XCTestCase {
         // 出文案的随机漫步模块每次随机抽一篇，三篇里只中一篇，等它等于抽奖。
         // 模拟器／真机都不跑：等 test07 按新个人页重写（改等模块标题）再恢复。
         throw XCTSkip("个人页已无日记列表，等它的种子日记文案无固定落点，需按新个人页重写")
+    }
+
+    // MARK: - 矩阵子集（47–55：深色／AX3／英文／空态／失败态／iPad）
+
+    func test47TimelineDark() {
+        let app = launch(page: "timeline", seeded: true, dark: true)
+        waitFor(app, textContaining(app, "截图测试·时间线"), name: "47-timeline-dark", timeout: 60)
+        capture(app, name: "47-timeline-dark")
+    }
+
+    func test48SettingsDark() {
+        let app = launch(page: "settings", seeded: true, dark: true)
+        waitFor(app, textContaining(app, "设置"), name: "48-settings-dark", timeout: 60)
+        capture(app, name: "48-settings-dark")
+    }
+
+    func test49TimelineAX3() {
+        let app = launch(page: "timeline", seeded: true, ax3: true)
+        waitFor(app, textContaining(app, "截图测试·时间线"), name: "49-timeline-ax3", timeout: 60)
+        capture(app, name: "49-timeline-ax3")
+    }
+
+    /// 英文＋AX3 叠加：英文长文在最大字号下最容易截断，设置页行
+    /// 标签最密，拿它当英文截断验收面。
+    func test50SettingsEnglishAX3() {
+        let app = launch(page: "settings", seeded: true, language: "en", ax3: true)
+        waitFor(app, textContaining(app, "Settings"), name: "50-settings-en-ax3", timeout: 60)
+        capture(app, name: "50-settings-en-ax3")
+    }
+
+    func test51SettingsEnglish() {
+        let app = launch(page: "settings", seeded: true, language: "en")
+        waitFor(app, textContaining(app, "Settings"), name: "51-settings-en", timeout: 60)
+        capture(app, name: "51-settings-en")
+    }
+
+    /// 英文登录页：同 test02 路径（顶栏 Sign in → 登录页），
+    /// 等英文主按钮可点再截。
+    func test52LoginEnglish() {
+        let app = launch(page: "login", seeded: false, language: "en")
+        let loginButton = app.buttons["Sign in"]
+        waitForHittable(app, loginButton, name: "52-login-en-button")
+        loginButton.tap()
+        waitFor(app, app.otherElements["screenshot.login"], name: "52-login-en")
+        waitForHittable(app, app.buttons["Continue with email"], name: "52-login-en")
+        capture(app, name: "52-login-en")
+    }
+
+    /// 时间线空态：种子在位但强制空态（开发者模式同款 forcedTimeline），
+    /// 等空态标题「把日子留在这里」出现再截。
+    func test53TimelineEmpty() {
+        let app = launch(page: "timeline", seeded: true, forcedState: "empty")
+        waitFor(app, textContaining(app, "把日子留在这里"), name: "53-timeline-empty", timeout: 60)
+        capture(app, name: "53-timeline-empty")
+    }
+
+    /// 时间线失败态：强制失败态，等「加载失败」出现再截。
+    /// 同步失败的横幅／重试条不在本子集内（种子全程离线、无同步队列）。
+    func test54TimelineFailed() {
+        let app = launch(page: "timeline", seeded: true, forcedState: "error")
+        waitFor(app, textContaining(app, "加载失败"), name: "54-timeline-failed", timeout: 60)
+        capture(app, name: "54-timeline-failed")
+    }
+
+    /// iPad 时间线：现行 workflow 只跑 iPhone 目的地，本测试在 iPhone
+    /// 上跳过；screenshots.yml 加上 iPad 目的地后自动真跑（宽屏
+    /// 600 居中列是 iPad 独有面貌，iPhone 截图验不到）。
+    func test55TimelineIPad() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad 目的地未进 workflow，iPhone 上跳过")
+        let app = launch(page: "timeline", seeded: true)
+        waitFor(app, textContaining(app, "截图测试·时间线"), name: "55-timeline-ipad", timeout: 60)
+        capture(app, name: "55-timeline-ipad")
     }
 
     /// 失联诊断：应用已退出（state=notRunning）时，XCUIScreen 截全屏
