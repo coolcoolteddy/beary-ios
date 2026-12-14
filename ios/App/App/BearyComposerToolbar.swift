@@ -604,7 +604,7 @@ extension BearyComposerViewController {
             DispatchQueue.main.async {
                 guard let self = self, self.weatherFetchGeneration == generation else { return }
                 switch locationResult {
-                case .coordinate(let latitude, let longitude):
+                case .coordinate(let latitude, let longitude, _):
                     self.fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
                 case .denied, .unavailable:
                     self.fetchWeatherWith(latitude: nil, longitude: nil, generation: generation)
@@ -629,8 +629,8 @@ extension BearyComposerViewController {
                 guard let self = self else { return }
                 self.autoLocationFillInFlight = false
                 switch locationResult {
-                case .coordinate(let latitude, let longitude):
-                    self.reverseGeocodeAndSetCurrentLocation(latitude: latitude, longitude: longitude)
+                case .coordinate(let latitude, let longitude, let accuracy):
+                    self.reverseGeocodeAndSetCurrentLocation(latitude: latitude, longitude: longitude, accuracy: accuracy)
                 case .denied, .unavailable:
                     // 失败静默：用户其间没选位置、天气也没落数时，天气直接走 IP
                     // 回落，不再另起一路 GPS（刚失败过）；其间已选位置或已有天气
@@ -645,9 +645,10 @@ extension BearyComposerViewController {
 
     /// 当前坐标逆地理编码后落定为已选位置（与选择器当前位置卡片同款派生）；
     /// 解不出地名时不留空位置，天气仍按坐标取。
-    func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double) {
-        // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）。
-        BearyCurrentPlaceResolver.resolve(latitude: latitude, longitude: longitude) { [weak self] place in
+    func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double, accuracy: Double) {
+        // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）；
+        // 误差 >50 米解析器只给区级，不出街道（2026-12-14 修）。
+        BearyCurrentPlaceResolver.resolve(latitude: latitude, longitude: longitude, accuracy: accuracy) { [weak self] place in
             DispatchQueue.main.async {
                 guard let self = self, self.selectedLocation == nil else { return }
                 guard let place else {

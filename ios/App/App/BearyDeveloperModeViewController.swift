@@ -128,6 +128,14 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
+        // 定位诊断（2026-12-14 街道不准修）：最近一次定位的模式/结算路径/误差。
+        let locationLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        locationLabel.text = BearyLocationDiagnostics.lastSummary
+            ?? NSLocalizedString("devmode.location_none", comment: "")
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.location_section", comment: ""), rows: [
+            locationLabel,
+        ]))
+
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.list_scrolling_section", comment: ""), rows: [
             switchRow(title: NSLocalizedString("devmode.fake_entries", comment: ""), detail: NSLocalizedString("devmode.fake_entries.detail", comment: ""), isOn: BearyDevPreviewState.fakeEntriesEnabled) { isOn in
                 BearyDevPreviewState.fakeEntriesEnabled = isOn

@@ -283,7 +283,7 @@ extension BearyDiaryMapViewController {
         let regionAtRequest = mapView.region
         BearyOneShotLocation.request { [weak self] result in
             guard let self = self, self.view.window != nil else { return }
-            guard case let .coordinate(latitude, longitude) = result else { return }
+            guard case let .coordinate(latitude, longitude, _) = result else { return }
             guard self.locatedCoordinates.isEmpty, !self.didInitialGeocode else { return }
             guard self.regionsEqual(regionAtRequest, self.mapView.region) else { return }
             let region = MKCoordinateRegion(

@@ -46,6 +46,8 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 用户当前坐标（一次定位取到后才有；无权限/失败时为 nil，附近列表与
     /// 距离都按无坐标处理，不编假数据）。
     private var userCoordinate: CLLocationCoordinate2D?
+    /// 当前坐标的定位误差（米）：>50 米当前位置卡只给区级（2026-12-14 修）。
+    private var userCoordinateAccuracy: Double?
     /// 逆地理编码出的当前位置（无已选地点时卡片显示它）；取不到时卡片隐藏。
     private var gpsPlace: DiaryLocation?
     /// 附近地点（MKLocalPointsOfInterestRequest 拉回，按距离排序，取前 10）。
@@ -323,9 +325,10 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
-                case .coordinate(let latitude, let longitude):
+                case .coordinate(let latitude, let longitude, let accuracy):
                     let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
                     self.userCoordinate = coordinate
+                    self.userCoordinateAccuracy = accuracy
                     self.locationDenied = false
                     self.completer.region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 5000, longitudinalMeters: 5000)
                     self.reverseGeocodeCurrentPlace()
@@ -352,7 +355,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             showNotice(text: NSLocalizedString("location.approximate_notice", comment: ""), spinning: false)
         }
         // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）。
-        BearyCurrentPlaceResolver.resolve(latitude: coordinate.latitude, longitude: coordinate.longitude) { [weak self] place in
+        BearyCurrentPlaceResolver.resolve(latitude: coordinate.latitude, longitude: coordinate.longitude, accuracy: userCoordinateAccuracy ?? -1) { [weak self] place in
             DispatchQueue.main.async {
                 guard let self = self, let place else { return }
                 self.gpsPlace = place
