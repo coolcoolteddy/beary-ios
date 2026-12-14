@@ -285,7 +285,9 @@ final class BearyCloudKitSyncTests: XCTestCase {
             }
             done.fulfill()
         }
-        wait(for: [done], timeout: 10)
+        // 3MB 本机流式落盘正常毫秒级；30s 给满载 CI runner 留
+        // 余量（同文件 full-kick 测试同口径），真卡死仍会红。
+        wait(for: [done], timeout: 30)
     }
 
     // MARK: - Sync-loop wiring (stub transport, real BearyEntrySync loop)
