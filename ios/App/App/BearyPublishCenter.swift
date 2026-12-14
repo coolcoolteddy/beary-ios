@@ -1610,6 +1610,11 @@ final class BearyPublishCenter {
     /// 待同步发布，不再回落服务器（.cloud 永不选）。
     static func selectTransport(accountId: Int?) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
         if let accountId = accountId,
+           let dropbox = BearySyncRouter.dropboxTransport(for: accountId),
+           dropbox.isAvailable {
+            return (.dropbox, dropbox)
+        }
+        if let accountId = accountId,
            let webdav = BearySyncRouter.webdavTransport(for: accountId),
            webdav.isAvailable {
             return (.webdav, webdav)

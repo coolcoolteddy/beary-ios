@@ -151,6 +151,14 @@ extension BearyEntrySync {
                 store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
             }
         }
+        // 同步日志＋上次同步时间：只认 syncing→synced/failed 的
+        // 真跑完跳变（去重没跑的 kick 不记），任一路都记。
+        if lastCombinedSyncState == .syncing, state == .synced || state == .failed {
+            BearySyncLog.record(road: roadKind(for: accountId), succeeded: state == .synced)
+            if state == .synced {
+                BearySyncPreferences.noteSyncCompleted()
+            }
+        }
         let previousCombinedSyncState = lastCombinedSyncState
         lastCombinedSyncState = state
         // LAN piece 2: a manual round finished — complete its background

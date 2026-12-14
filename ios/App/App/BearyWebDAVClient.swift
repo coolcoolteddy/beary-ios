@@ -53,7 +53,22 @@ private final class BearyWebDAVProgressDelegate: NSObject, URLSessionTaskDelegat
     }
 }
 
-final class BearyWebDAVClient {
+/// 文件型网盘客户端口：WebDAV 与 Dropbox 共用同一套同步引擎
+/// （BearyWebDAVSync），引擎只认这组动词。propfind 列目录拿
+/// etag/Last-Modified（path 是文件时回单条，验存在用）；put/putFile
+/// 回新 etag（服务器不给即 nil）；delete/mkcol 幂等（目标态已达成
+/// 算成功）。
+protocol BearyRemoteFileClient: AnyObject {
+    func propfind(path: String, completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void)
+    func get(path: String, completion: @escaping (Result<Data, APIError>) -> Void)
+    func download(path: String, completion: @escaping (Result<URL, APIError>) -> Void)
+    func put(path: String, data: Data, mimeType: String, progress: ((Int64, Int64) -> Void)?, completion: @escaping (Result<String?, APIError>) -> Void)
+    func putFile(path: String, fileURL: URL, mimeType: String, progress: ((Int64, Int64) -> Void)?, completion: @escaping (Result<String?, APIError>) -> Void)
+    func delete(path: String, completion: @escaping (Result<Void, APIError>) -> Void)
+    func mkcol(path: String, completion: @escaping (Result<Void, APIError>) -> Void)
+}
+
+final class BearyWebDAVClient: BearyRemoteFileClient {
 
     let baseURL: URL
     private let username: String

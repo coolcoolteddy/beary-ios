@@ -15,7 +15,19 @@ extension BearyEntrySync {
     ///       BearyEntrySync.shared.kickForCurrentUser()
     ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
     /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
-    func kickForCurrentUser(preferLAN: Bool = false, force: Bool = false) {
+    /// 自动轮次触发原因（同步设置开关按它分流；手动立即同步走
+    /// syncNow，不受启动/保存/仅 WiFi 开关限制）。
+    enum KickReason {
+        case launch
+        case save
+        case other
+    }
+
+    func kickForCurrentUser(preferLAN: Bool = false, force: Bool = false, reason: KickReason = .other) {
+        // 同步设置（榴莲式）：启动同步关了，回前台不自动跑；
+        // 保存同步关了，编辑保存后不自动跑。手动/其他触发不受限。
+        if reason == .launch, !BearySyncPreferences.launchSync { return }
+        if reason == .save, !BearySyncPreferences.saveSync { return }
         // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
         // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
@@ -35,7 +47,7 @@ extension BearyEntrySync {
     /// itself always starts immediately in the foreground — the task is only
     /// a keep-alive, never the trigger.
     /// Must be called on the main thread (currentUser read + background task).
-    func syncNow() {
+    func syncNow(preferLAN: Bool = true) {
         // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         // Manual sync bypasses the first-sync gate: check availability on
@@ -58,7 +70,8 @@ extension BearyEntrySync {
         }
         // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
         // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
-        kickIfNeeded(userId: uid, force: true, preferLAN: true)
+        // Dropbox／WebDAV 页的手动同步传 preferLAN=false，走云路。
+        kickIfNeeded(userId: uid, force: true, preferLAN: preferLAN)
     }
 
     /// Attaches a continued task to the in-flight manual round (called from
@@ -139,6 +152,9 @@ extension BearyEntrySync {
     }
 
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {
+        // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
+        // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
+        if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             // LAN piece 2: the road is resolved ONCE per kick and both legs

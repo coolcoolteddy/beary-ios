@@ -269,7 +269,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 遮罩回前台无验证直接撤掉（回前台不锁的口径不变）。
         BearyAppLockManager.shared.removeShield()
         // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
-        BearyEntrySync.shared.kickForCurrentUser()
+        BearyEntrySync.shared.kickForCurrentUser(reason: .launch)
         // 草稿同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。
         BearyDraftSync.shared.kickForCurrentUser()
         // 日记本同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。

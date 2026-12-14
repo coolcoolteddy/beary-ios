@@ -345,12 +345,18 @@
 		5512330E6BC946FF95DCE3DA /* BearyWebDAVSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89693DE3F2B04577BEAA3FC8 /* BearyWebDAVSettings.swift */; };
 		A3B11D6229F248ABA07E1430 /* BearyWebDAVIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02F2C1F54464EE2B549CAFD /* BearyWebDAVIdMap.swift */; };
 		DDB832686DC8441F9CFF359B /* BearyWebDAVSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EF97D1AF984829A9072EF4 /* BearyWebDAVSync.swift */; };
+		9C8F81BDFAE1C2D0FDA38904 /* BearySyncPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 716F517DD8B7800693FB4E89 /* BearySyncPreferences.swift */; };
+		2AC48607A5396234D8354C2C /* BearyDropboxSyncViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81DE347B6E834468C6EFDBDB /* BearyDropboxSyncViewController.swift */; };
+		84996D39C3A7C9F40B93B13A /* BearyDropboxClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C623600DD1D08B502802A9F /* BearyDropboxClient.swift */; };
 		803022E86EF249F58CF42AEE /* BearyWebDAVSyncViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 952740A906194DAFA93312B4 /* BearyWebDAVSyncViewController.swift */; };
 		B44DC9F4C99141CAB8E25B7B /* BearyWebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A7E0261065A4AD9B2C1A85C /* BearyWebDAVClient.swift */; };
 		DC7757250AA24B9B9F5817C4 /* BearyWebDAVSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89693DE3F2B04577BEAA3FC8 /* BearyWebDAVSettings.swift */; };
 		F7F9DF4F13594EA5BF506008 /* BearyWebDAVIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02F2C1F54464EE2B549CAFD /* BearyWebDAVIdMap.swift */; };
 		8365094A9F2C4339BA682B99 /* BearyWebDAVSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EF97D1AF984829A9072EF4 /* BearyWebDAVSync.swift */; };
 		9384CDEDD70E4BCEBE189F44 /* BearyWebDAVTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882A9C051D5844C9B72663CF /* BearyWebDAVTests.swift */; };
+		80B46F61FBFE2906222CBBC9 /* BearyDropboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5599F666170B96A2F749FFC1 /* BearyDropboxTests.swift */; };
+		CCAC2B920CD5588B2C3E8EA0 /* BearySyncPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 716F517DD8B7800693FB4E89 /* BearySyncPreferences.swift */; };
+		AEE2D0FD8BFCF7DD6FA37167 /* BearyDropboxClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C623600DD1D08B502802A9F /* BearyDropboxClient.swift */; };
 		B448177CB1834F02BE24580B /* BearyDynamicType.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9DC0708952A4FAAA2FC5BA4 /* BearyDynamicType.swift */; };
 		B11D916B64910434D4D41429 /* BearyFormField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776164AD82D7173F271BD4B8 /* BearyFormField.swift */; };
 		F69CC632FC3065F79C9B7E2A /* BearyLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16DC0C4C6653B57C7C1D435 /* BearyLocation.swift */; };
@@ -1487,6 +1493,10 @@
 		89693DE3F2B04577BEAA3FC8 /* BearyWebDAVSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebDAVSettings.swift; sourceTree = "<group>"; };
 		A02F2C1F54464EE2B549CAFD /* BearyWebDAVIdMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebDAVIdMap.swift; sourceTree = "<group>"; };
 		26EF97D1AF984829A9072EF4 /* BearyWebDAVSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebDAVSync.swift; sourceTree = "<group>"; };
+		5599F666170B96A2F749FFC1 /* BearyDropboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDropboxTests.swift; sourceTree = "<group>"; };
+		716F517DD8B7800693FB4E89 /* BearySyncPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncPreferences.swift; sourceTree = "<group>"; };
+		81DE347B6E834468C6EFDBDB /* BearyDropboxSyncViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDropboxSyncViewController.swift; sourceTree = "<group>"; };
+		9C623600DD1D08B502802A9F /* BearyDropboxClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDropboxClient.swift; sourceTree = "<group>"; };
 		952740A906194DAFA93312B4 /* BearyWebDAVSyncViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebDAVSyncViewController.swift; sourceTree = "<group>"; };
 		1C92BFA881904A9EB9F849B3 /* BearyJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyJSON.swift; sourceTree = "<group>"; };
 		12F817BD777C96A660F91A83 /* BearySettingsSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSubpages.swift; sourceTree = "<group>"; };
@@ -2561,6 +2571,9 @@
 				89693DE3F2B04577BEAA3FC8 /* BearyWebDAVSettings.swift */,
 				A02F2C1F54464EE2B549CAFD /* BearyWebDAVIdMap.swift */,
 				26EF97D1AF984829A9072EF4 /* BearyWebDAVSync.swift */,
+				716F517DD8B7800693FB4E89 /* BearySyncPreferences.swift */,
+				81DE347B6E834468C6EFDBDB /* BearyDropboxSyncViewController.swift */,
+				9C623600DD1D08B502802A9F /* BearyDropboxClient.swift */,
 				952740A906194DAFA93312B4 /* BearyWebDAVSyncViewController.swift */,
 				1C92BFA881904A9EB9F849B3 /* BearyJSON.swift */,
 				12F817BD777C96A660F91A83 /* BearySettingsSubpages.swift */,
@@ -3307,6 +3320,7 @@
 				34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */,
 				70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */,
 				882A9C051D5844C9B72663CF /* BearyWebDAVTests.swift */,
+				5599F666170B96A2F749FFC1 /* BearyDropboxTests.swift */,
 				3685384B94402654774FE50D /* BearyLANRoutingTests.swift */,
 				AC362EF5430A7555167D3FD7 /* BearyCloudKitMappingTests.swift */,
 				C3EF7E14BE4644C3AB6C2D4C /* BearyCloudKitSyncTests.swift */,
@@ -4352,6 +4366,9 @@
 				5512330E6BC946FF95DCE3DA /* BearyWebDAVSettings.swift in Sources */,
 				A3B11D6229F248ABA07E1430 /* BearyWebDAVIdMap.swift in Sources */,
 				DDB832686DC8441F9CFF359B /* BearyWebDAVSync.swift in Sources */,
+				9C8F81BDFAE1C2D0FDA38904 /* BearySyncPreferences.swift in Sources */,
+				2AC48607A5396234D8354C2C /* BearyDropboxSyncViewController.swift in Sources */,
+				84996D39C3A7C9F40B93B13A /* BearyDropboxClient.swift in Sources */,
 				803022E86EF249F58CF42AEE /* BearyWebDAVSyncViewController.swift in Sources */,
 				F59BF4871A27474CAF030E8E /* BearyJSON.swift in Sources */,
 				8ABB5DF4B35DF3B59999D3A2 /* BearySettingsSubpages.swift in Sources */,
@@ -4618,6 +4635,9 @@
 				F7F9DF4F13594EA5BF506008 /* BearyWebDAVIdMap.swift in Sources */,
 				8365094A9F2C4339BA682B99 /* BearyWebDAVSync.swift in Sources */,
 				9384CDEDD70E4BCEBE189F44 /* BearyWebDAVTests.swift in Sources */,
+				80B46F61FBFE2906222CBBC9 /* BearyDropboxTests.swift in Sources */,
+				CCAC2B920CD5588B2C3E8EA0 /* BearySyncPreferences.swift in Sources */,
+				AEE2D0FD8BFCF7DD6FA37167 /* BearyDropboxClient.swift in Sources */,
 				DC7BE8206E57285079F2CB54 /* BearyLANBackgroundSync.swift in Sources */,
 				98A429A0DC9A7E667D8B5FCA /* BearyLANRoutingTests.swift in Sources */,
 				3CB3364B092279D3363ECB1D /* BearyCloudKitMappingTests.swift in Sources */,
