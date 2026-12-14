@@ -16,9 +16,12 @@ import UIKit
 // 缩 0.92（只压暗）；面板底色实色 surface3、不透底（2026-11-30 Li 定，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
-// Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——root view
-// mask 裁到左右下留边 8 的卡片轮廓（上 28／下跟屏幕角同心），留边透明、
-// 阴影背板贴在 container 里跟随 sheet frame；不包容器 VC，内容约束／
+// Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——卡片轮廓
+// 按 container 坐标算总留边 8（上 28／下跟屏幕角同心），内容 mask／
+// 系统底板 mask／阴影背板三者同框同 path；系统宿主本身已内缩时不再
+// 二次内缩（2026-12-14 真机：双重内缩使内容留边 16、mask 弧被系统
+// 轮廓盖掉、阴影背板漏宿主偏移落在屏顶成暗带，见 FloatingShadowHandler）；
+// 不包容器 VC，内容约束／
 // 量高／抓手／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
 // iPad 宽屏 600 居中靠 widthFollowsPreferredContentSizeWhenEdgeAttached 保证。
@@ -153,7 +156,10 @@ enum BearySystemSheet {
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
-        spc.preferredCornerRadius = BearySheetChrome.topCornerRadius
+        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取下角值，免系统
+        // 宿主/底板轮廓把 mask 的下角裁小（2026-12-14 真机下角只剩约
+        // 20）；实际轮廓由内容/底板同款 mask 定上 28／下同心。
+        spc.preferredCornerRadius = BearySheetChrome.bottomCornerRadius
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
@@ -250,11 +256,15 @@ enum BearySystemSheet {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let sheet = sheet, let containerView = gesture.view, let presentedView = sheet.view else { return }
             let point = gesture.location(in: containerView)
-            // 悬浮留边（左右下 8pt 透明带）算卡片外，点之关闭；
-            // 卡片框内点按仍忽略，按钮／滚动照常。
-            let cardRect = BearySheetChrome.floatingCardRect(in: presentedView.bounds)
-            let cardFrame = cardRect.offsetBy(dx: presentedView.frame.minX, dy: presentedView.frame.minY)
-            guard !cardFrame.contains(point) else { return }
+            // 悬浮留边（左右下总留边 8pt 透明带）算卡片外，点之关闭；
+            // 卡片框内点按仍忽略，按钮／滚动照常。卡框走 container
+            // 坐标（presentedView.frame 是宿主内坐标，漏宿主偏移会错位，
+            // 与阴影背板暗带同根，2026-12-14 真机）。
+            let cardFrame = BearySystemSheet.floatingCardFrame(
+                sheetView: presentedView, containerView: containerView
+            )
+            // 按轮廓判内外：圆角镂空区算卡外，点之关闭。
+            guard !BearySheetChrome.floatingCardPath(cardRect: cardFrame).contains(point) else { return }
             // 登录页等自定义关闭路径：先问 presentationController delegate；
             // delegate 拦下（shouldDismiss=false）时由它自己走取消路径并关闭。
             // shouldDismiss 是 optional 方法：未实现时可选链回 nil、不拦下，直接 dismiss。
@@ -271,6 +281,27 @@ enum BearySystemSheet {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true
         }
+    }
+
+    /// 悬浮卡片在 container 坐标系下的框（内容 mask／底板 mask／阴影
+    /// 背板／点外关闭共用唯一口径）：总留边 floatingMargin，系统宿主
+    /// 已内缩的部分不再二次内缩——宿主贴边时内缩满 8，宿主已留边 8
+    /// 时内缩 0（2026-12-14 真机内容留边 16 即双重内缩）；iPad 居中
+    /// 宿主离边远，内缩 0、卡框不扩张；键盘顶升宿主离底远，底内缩 0
+    /// 卡底贴宿主底；下滑拖动宿主越过容器底，底内缩封顶 8 卡随宿主走。
+    fileprivate static func floatingCardFrame(sheetView: UIView, containerView: UIView) -> CGRect {
+        let rootFrame = sheetView.convert(sheetView.bounds, to: containerView)
+        let margin = BearySheetChrome.floatingMargin
+        let containerBounds = containerView.bounds
+        let leftInset = min(margin, max(0, margin - (rootFrame.minX - containerBounds.minX)))
+        let rightInset = min(margin, max(0, margin - (containerBounds.maxX - rootFrame.maxX)))
+        let bottomInset = min(margin, max(0, margin - (containerBounds.maxY - rootFrame.maxY)))
+        return CGRect(
+            x: rootFrame.minX + leftInset,
+            y: rootFrame.minY,
+            width: max(rootFrame.width - leftInset - rightInset, 0),
+            height: max(rootFrame.height - bottomInset, 0)
+        )
     }
 
     /// 悬浮卡片阴影背板（2026-12-13）：root view 的 mask 会把自身阴影
@@ -303,10 +334,24 @@ enum BearySystemSheet {
         objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private final class FloatingShadowHandler {
+    private final class FloatingShadowHandler: NSObject {
         private weak var sheet: UIViewController?
         private weak var containerView: UIView?
         private let shadowView = UIView()
+        /// 内容层同款悬浮 mask：configure 时装的 mask 在系统呈现层
+        /// 接管后未见生效（2026-12-14 真机可见弧线是系统底板单值
+        /// 圆角与内容直边的交集，上约 16／下约 20，非定版上 28／
+        /// 下同心），故呈现后由本 handler 按 container 卡框重申，
+        /// 与底板 mask、阴影背板同框同 path。
+        private let contentMask = CAShapeLayer()
+        private var lastCardInRoot: CGRect?
+        private var lastShadowSize: CGSize?
+        private var lastPlateCardRect: CGRect?
+        /// 跟随宿主 presentation 位置：呈现/退场动画与下滑拖动动的是
+        /// 系统宿主，sheetView 在宿主内的 frame 不变，KVO center 跟不
+        /// 到；displayLink 采样宿主 presentation frame 的偏移，阴影
+        /// 背板全程贴卡。只在弹窗存续期跑，remove 时停。
+        private var displayLink: CADisplayLink?
         /// 自有压暗遮罩（系统 dimming 已在 configure 关掉）：全屏
         /// scrimColor，alpha 由转场 alongside 动画驱动——出现淡入、
         /// 消失淡出、交互下滑拖动同步变淡、取消回滚恢复；不监听
@@ -328,6 +373,7 @@ enum BearySystemSheet {
         init(sheet: UIViewController, containerView: UIView) {
             self.sheet = sheet
             self.containerView = containerView
+            super.init()
             // 背板本身透明、只出 shadowPath 的阴影：实色底会把卡片
             // 圆角外的方角填上 surface3，悬浮轮廓就没了。
             shadowView.backgroundColor = .clear
@@ -348,6 +394,20 @@ enum BearySystemSheet {
                 sheet.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.update() },
                 sheet.view.observe(\.alpha, options: [.new]) { [weak self] _, _ in self?.update() },
             ]
+            let link = CADisplayLink(target: self, selector: #selector(displayLinkTick))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            update()
+        }
+
+        @objc private func displayLinkTick() {
+            // sheet 已释放而 remove 未被调到时自停，免 displayLink
+            // 强持有 handler 空转。
+            guard sheet != nil, shadowView.superview != nil else {
+                displayLink?.invalidate()
+                displayLink = nil
+                return
+            }
             update()
         }
 
@@ -380,18 +440,60 @@ enum BearySystemSheet {
         }
 
         func update() {
-            guard let sheetView = sheet?.view else { return }
-            let cardRect = BearySheetChrome.floatingCardRect(in: sheetView.bounds)
-            shadowView.frame = cardRect.offsetBy(dx: sheetView.frame.minX, dy: sheetView.frame.minY)
+            guard let sheetView = sheet?.view, let containerView = containerView,
+                  sheetView.superview != nil else { return }
+            // 卡框一律 container 坐标：旧写法拿 sheetView.frame（宿主
+            // 内坐标，原点约 0）偏移背板，漏宿主顶偏移，透明背板的
+            // shadowPath 内侧透影在屏顶成一整块暗带（2026-12-14 真机
+            // 暗区高与弹窗卡同高、暗度与 shadowOpacity 一致）。
+            let cardFrame = BearySystemSheet.floatingCardFrame(
+                sheetView: sheetView, containerView: containerView
+            )
+            // 呈现/退场动画中宿主 model frame 已是终值、presentation
+            // 还在路上：背板按两者偏移跟随视觉位置，下滑拖动同理。
+            var host = sheetView
+            while let superview = host.superview, superview !== containerView {
+                host = superview
+            }
+            var presentationOffset = CGPoint.zero
+            if host.superview === containerView,
+               let presentationFrame = host.layer.presentation()?.frame {
+                presentationOffset = CGPoint(
+                    x: presentationFrame.minX - host.frame.minX,
+                    y: presentationFrame.minY - host.frame.minY
+                )
+            }
+            let shadowFrame = cardFrame.offsetBy(
+                dx: presentationOffset.x, dy: presentationOffset.y
+            )
+            if shadowView.frame != shadowFrame {
+                shadowView.frame = shadowFrame
+            }
             // shadow alpha 由 animateScrim 与遮罩同进度驱动，不在此
             // 跟 sheet alpha（KVO 终值会把淡入打回全亮、生硬突现）。
-            if let containerView = containerView {
+            if scrimView.frame != containerView.bounds {
                 scrimView.frame = containerView.bounds
             }
-            shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
-                cardRect: CGRect(origin: .zero, size: cardRect.size)
-            ).cgPath
-            maskSystemBackground(sheetView: sheetView, cardRect: cardRect)
+            if lastShadowSize != cardFrame.size {
+                lastShadowSize = cardFrame.size
+                shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
+                    cardRect: CGRect(origin: .zero, size: cardFrame.size)
+                ).cgPath
+            }
+            // 内容 mask 按同一卡框重申（见 contentMask 注释）：只在
+            // 卡框变化或 mask 被系统换掉时写，displayLink 空转不重设。
+            let cardInRoot = containerView.convert(cardFrame, to: sheetView)
+            if sheetView.layer.mask !== contentMask || lastCardInRoot != cardInRoot {
+                lastCardInRoot = cardInRoot
+                contentMask.frame = sheetView.bounds
+                contentMask.path = BearySheetChrome.floatingCardPath(
+                    cardRect: cardInRoot
+                ).cgPath
+                if sheetView.layer.mask !== contentMask {
+                    sheetView.layer.mask = contentMask
+                }
+            }
+            maskSystemBackground(sheetView: sheetView, cardFrame: cardFrame)
         }
 
         /// 找 container 里系统 sheet 的背景底板并裁到悬浮轮廓。
@@ -401,7 +503,7 @@ enum BearySystemSheet {
         /// 只作辅助防系统改名。全屏 dimming 尺寸对不上自然排除。
         /// 每次 update 重扫：detent 动画／系统重设圆角可能换底板
         /// 或清 mask，KVO 跟随 frame 变化时一并重设。
-        private func maskSystemBackground(sheetView: UIView, cardRect: CGRect) {
+        private func maskSystemBackground(sheetView: UIView, cardFrame: CGRect) {
             guard let containerView = containerView else { return }
             var host = sheetView
             while let superview = host.superview, superview !== containerView {
@@ -422,26 +524,38 @@ enum BearySystemSheet {
                     old.layer.mask = nil
                 }
                 maskedBackground = background
+                lastPlateCardRect = nil
             }
-            // 卡片框换算到 container 坐标，再落到底板自身坐标系。
-            let cardInContainer = sheetView.convert(cardRect, to: containerView)
-            let cardInBackground = cardInContainer.offsetBy(
-                dx: -background.frame.minX, dy: -background.frame.minY
+            // 卡框已是 container 坐标，落到底板自身坐标系；只在卡框
+            // 变化或 mask 被系统换掉时写，displayLink 空转不重设。
+            let cardInBackground = cardFrame.offsetBy(
+                dx: background.bounds.minX - background.frame.minX,
+                dy: background.bounds.minY - background.frame.minY
             )
-            backgroundMask.frame = background.bounds
-            backgroundMask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
-            if background.layer.mask !== backgroundMask {
-                background.layer.mask = backgroundMask
+            if background.layer.mask !== backgroundMask || lastPlateCardRect != cardInBackground {
+                lastPlateCardRect = cardInBackground
+                backgroundMask.frame = background.bounds
+                backgroundMask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
+                if background.layer.mask !== backgroundMask {
+                    background.layer.mask = backgroundMask
+                }
             }
         }
 
         func remove() {
+            displayLink?.invalidate()
+            displayLink = nil
             observations.forEach { $0.invalidate() }
             observations = []
             if let maskedBackground = maskedBackground, maskedBackground.layer.mask === backgroundMask {
                 maskedBackground.layer.mask = nil
             }
             maskedBackground = nil
+            // 内容 mask 是本 handler 按呈现期卡框装的，摘掉免同一 VC
+            // 复用再呈现时残留旧框（configure 会重装悬浮裁剪）。
+            if let sheetView = sheet?.view, sheetView.layer.mask === contentMask {
+                sheetView.layer.mask = nil
+            }
             shadowView.removeFromSuperview()
             scrimView.removeFromSuperview()
         }
