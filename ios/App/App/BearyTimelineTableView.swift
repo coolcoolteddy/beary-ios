@@ -294,6 +294,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// 左滑只剩删除（公开／私密均可，容器确认流程不变）。
     /// 右滑无动作（2026-12-13 Li 定删右滑编辑与引用，编辑走 ••• 菜单）。
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        // 多选态禁左滑删除：滑动中误触发整卡左移截断（2026-12-14 真机）。
+        if batchSelect?.isActive == true { return nil }
         let sections = currentSections()
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
