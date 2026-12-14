@@ -27,8 +27,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // Local-first: everything stored locally is mine, so the scope does
         // not filter here; the sync loop pages with the same cursor it uses
         // against the cloud (created_at DESC, id DESC).
+        // 失败闭口：loadAllEntries 回 nil 是存档读不出（无标记／损坏／
+        // 总数对不上），不是「本地无日记」——真空是标记总数 0 时的空
+        // 数组。回空成功会被请求方当成对端已清空，收尾清掉它已有的
+        // 篇；回错误则请求方中止本轮、不清盘，下次 kick 重试。
         guard var entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else {
-            completion(.success(EntryList(entries: [], mailboxCount: nil, trashCount: nil, tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 2, userInfo: [NSLocalizedDescriptionKey: "local diary archive is unreadable"]))))
             return
         }
         entries.sort {
@@ -71,12 +75,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
+        // 失败闭口（同 serveFetchEntries）：loadAll 回 nil 是回收站桶
+        // 缺失／损坏，真空是空数组文件。回空成功会被请求方当成回收站
+        // 已空、收尾清空它自己的桶；回错误则中止本轮、不清桶。
         guard var items = BearyTrashSyncStore.loadAll(accountId: accountId) else {
-            guard let page = BearyLANJSON.decode(TrashPage.self, from: ["items": [[String: Any]](), "has_more": false]) else {
-                completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "empty trash page does not decode")))))
-                return
-            }
-            completion(.success(page))
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
             return
         }
         // 只留本机条目不下发：整条过滤，连存在与日期都不露（正文更不
@@ -203,12 +206,30 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.notFound))
             return
         }
+        // 回收站桶读不出时先失败闭口、不删篇：loadAll 回 nil 且主备
+        // 文件任一存在 = 桶损坏，此时按空桶整桶覆盖会抹掉可恢复的
+        // 回收站记录；主备都不存在才是桶从未建，空桶起步合理。
+        var trash: [TrashItem]
+        if let loaded = BearyTrashSyncStore.loadAll(accountId: accountId) {
+            trash = loaded
+        } else {
+            let trashFileExists = [BearyTrashSyncStore.fileURL(accountId: accountId),
+                                   BearyTrashSyncStore.backupFileURL(accountId: accountId)]
+                .contains { url in
+                    guard let url else { return false }
+                    return FileManager.default.fileExists(atPath: url.path)
+                }
+            guard !trashFileExists else {
+                completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
+                return
+            }
+            trash = []
+        }
         dayEntries.removeAll { $0.id == id }
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else {
             completion(.failure(.network(URLError(.cannotWriteToFile))))
             return
         }
-        var trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         trash.removeAll { $0.id == id }
         trash.append(TrashItem(
             id: id, content: entry.content, createdAt: entry.createdAt,
