@@ -538,6 +538,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                 switch road {
                 case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
                 case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
+                case .dropbox: return NSLocalizedString("settings.sync_status.road_dropbox", comment: "")
                 case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
                 case .server: return NSLocalizedString("vault.device_only.road_server", comment: "")
                 }

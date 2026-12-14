@@ -81,14 +81,46 @@ import Foundation
 
 final class BearyWebDAVSync: BearySyncTransport {
 
+    /// 文件型网盘后端：WebDAV 与 Dropbox 共用本引擎，只换客户端与
+    /// 根目录。WebDAV 根 /Beary/（旧小写 /beary/ 整目录迁移，见 ensureFolders）；
+    /// Dropbox 根 /Beary/（首字母大写，Li 2026-12-15 定，落在
+    /// /Apps/Beary Diary/Beary/）。
+    enum Backend {
+        case webdav
+        case dropbox
+
+        var rootPath: String {
+            switch self {
+            case .webdav: return "/Beary"
+            case .dropbox: return "/Beary"
+            }
+        }
+
+        var roadName: String {
+            switch self {
+            case .webdav: return "webdav"
+            case .dropbox: return "dropbox"
+            }
+        }
+
+        var stateFileName: String {
+            switch self {
+            case .webdav: return "webdav_state.json"
+            case .dropbox: return "dropbox_state.json"
+            }
+        }
+    }
+
+    let backend: Backend
+
     // MARK: - 常量
 
-    private static let rootPath = "/Beary"
-    private static let entriesPath = "/Beary/entries"
-    private static let trashPath = "/Beary/trash"
-    private static let mediaPath = "/Beary/media"
+    private var rootPath: String { backend.rootPath }
+    private var entriesPath: String { "\(backend.rootPath)/entries" }
+    private var trashPath: String { "\(backend.rootPath)/trash" }
+    private var mediaPath: String { "\(backend.rootPath)/media" }
     /// profile-assets 全集单文件（头像／表情／评论记录，字节在 media/<sha>）。
-    private static let profileAssetsPath = "/Beary/profile-assets.json"
+    private var profileAssetsPath: String { "\(backend.rootPath)/profile-assets.json" }
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限（原始资源数）：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -141,12 +173,12 @@ final class BearyWebDAVSync: BearySyncTransport {
         init(state: SyncState) { self.state = state }
     }
 
-    private static let stateFileName = "webdav_state.json"
+    private var stateFileName: String { backend.stateFileName }
     private let stateLock = NSLock()
 
     private func stateFileURL() -> URL? {
         guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return nil }
-        return dir.appendingPathComponent(Self.stateFileName)
+        return dir.appendingPathComponent(stateFileName)
     }
 
     private func loadState() -> SyncState {
@@ -173,13 +205,18 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     let accountId: Int
 
-    var transportKind: BearySyncTransportKind { .webdav }
+    var transportKind: BearySyncTransportKind { backend == .dropbox ? .dropbox : .webdav }
 
     /// 可用 = 开关开着且配好了（地址／账号／密码齐全）。不做网络探针：
     /// 开着但服务器挂了时，轮次应 visibly 失败，而不是静默 fallback
     /// 到 iCloud 把数据写到另一条路上去。
     var isAvailable: Bool {
-        BearyWebDAVEnabled.isEnabled && BearyWebDAVSettings.load() != nil
+        switch backend {
+        case .webdav:
+            return BearyWebDAVEnabled.isEnabled && BearyWebDAVSettings.load() != nil
+        case .dropbox:
+            return BearyDropboxEnabled.isEnabled && BearyDropboxAccount.isConnected
+        }
     }
 
     /// 测试注入：非 nil 时建客户端用它（URLProtocol stub 用）；生产恒为 nil。
@@ -189,6 +226,10 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// CI 测试宿主无签名、钥匙串拒写（LAN 测试同款实证），传输测试不能
     /// 依赖真钥匙串，否则 makeClient 恒 nil、全部误报 unauthorized。
     var testPasswordStore: BearyWebDAVPasswordStore?
+
+    /// 测试注入：Dropbox token 存取与固定 access token（URLProtocol stub 用）。
+    var testDropboxTokenStore: BearyDropboxTokenStore?
+    var testDropboxAccessToken: String?
 
     /// 串行工作队列（与 LAN 的 serial queue 同款）：一轮内各步按序跑，
     /// 完成回调也在本队列上，调用方自己跳线程。
@@ -210,39 +251,54 @@ final class BearyWebDAVSync: BearySyncTransport {
         return decoder
     }()
 
-    init(accountId: Int) {
+    init(accountId: Int, backend: Backend = .webdav) {
         self.accountId = accountId
+        self.backend = backend
     }
 
-    private func makeClient() -> BearyWebDAVClient? {
-        if let testPasswordStore {
-            return BearyWebDAVSettings.client(session: testSession, passwordStore: testPasswordStore)
+    private func makeClient() -> BearyRemoteFileClient? {
+        switch backend {
+        case .webdav:
+            if let testPasswordStore {
+                return BearyWebDAVSettings.client(session: testSession, passwordStore: testPasswordStore)
+            }
+            return BearyWebDAVSettings.client(session: testSession)
+        case .dropbox:
+            if let testDropboxTokenStore {
+                return BearyDropboxClient(session: testSession, tokenStore: testDropboxTokenStore,
+                                          fixedAccessToken: testDropboxAccessToken)
+            }
+            guard BearyDropboxAccount.isConnected else { return nil }
+            return BearyDropboxClient(session: testSession)
         }
-        return BearyWebDAVSettings.client(session: testSession)
     }
 
     // MARK: - 目录
 
     /// 先把旧小写 /beary 整目录迁移成 /Beary（已有数据不丢），
     /// 再建 /Beary/entries、trash、media（顺序建，父目录先行；405 即已存在）。
-    private func ensureFolders(client: BearyWebDAVClient, completion: @escaping (Result<Void, APIError>) -> Void) {
+    private func ensureFolders(client: BearyRemoteFileClient, completion: @escaping (Result<Void, APIError>) -> Void) {
         if foldersEnsured {
             completion(.success(()))
             return
         }
-        BearyWebDAVSettings.migrateLegacyRootIfNeeded(client: client) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success:
-                let paths = [Self.rootPath, Self.entriesPath, Self.trashPath, Self.mediaPath]
-                self.ensureNext(client: client, paths: paths, index: 0, completion: completion)
-            case .failure(let error):
-                completion(.failure(error))
+        let paths = [rootPath, entriesPath, trashPath, mediaPath]
+        if backend == .webdav, let davClient = client as? BearyWebDAVClient {
+            BearyWebDAVSettings.migrateLegacyRootIfNeeded(client: davClient) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.ensureNext(client: client, paths: paths, index: 0, completion: completion)
+                case .failure(let error):
+                    completion(.failure(error))
+                }
             }
+        } else {
+            ensureNext(client: client, paths: paths, index: 0, completion: completion)
         }
     }
 
-    private func ensureNext(client: BearyWebDAVClient, paths: [String], index: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
+    private func ensureNext(client: BearyRemoteFileClient, paths: [String], index: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
         guard index < paths.count else {
             foldersEnsured = true
             completion(.success(()))
@@ -361,7 +417,7 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     /// 列一个腿目录的全部落点：先 PROPFIND 根（扁平旧文件＋分片子目录），
     /// 再逐个 PROPFIND 年月分片合并。每一步都按原始资源数判 750／700。
-    private func listRemote(client: BearyWebDAVClient, base: String,
+    private func listRemote(client: BearyRemoteFileClient, base: String,
                             completion: @escaping (Result<RemoteListing, APIError>) -> Void) {
         client.propfind(path: base) { [weak self] result in
             guard let self else { return }
@@ -387,7 +443,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
     }
 
-    private func listShards(client: BearyWebDAVClient, base: String, shards: [String],
+    private func listShards(client: BearyRemoteFileClient, base: String, shards: [String],
                             listing: RemoteListing,
                             completion: @escaping (Result<RemoteListing, APIError>) -> Void) {
         guard let shard = shards.first else {
@@ -416,7 +472,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     /// PUT 前确保父目录（分片）在：MKCOL 405 即已存在算成功。
-    private func putEnsuringParent(client: BearyWebDAVClient, path: String, data: Data,
+    private func putEnsuringParent(client: BearyRemoteFileClient, path: String, data: Data,
                                    completion: @escaping (Result<String?, APIError>) -> Void) {
         let parent = (path as NSString).deletingLastPathComponent
         client.mkcol(path: parent) { result in
@@ -424,13 +480,13 @@ final class BearyWebDAVSync: BearySyncTransport {
             case .failure(let error):
                 completion(.failure(error))
             case .success:
-                client.put(path: path, data: data, mimeType: "application/json", completion: completion)
+                client.put(path: path, data: data, mimeType: "application/json", progress: nil, completion: completion)
             }
         }
     }
 
     /// 删一个 id 的全部落点（扁平＋分片并存时一并删；404 幂等成功）。
-    private func deletePaths(client: BearyWebDAVClient, paths: [String],
+    private func deletePaths(client: BearyRemoteFileClient, paths: [String],
                              completion: @escaping (Result<Void, APIError>) -> Void) {
         guard let path = paths.first else {
             completion(.success(()))
@@ -479,16 +535,16 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 先推后拉（见文件头核心不变量）：拉清单 -> 拉变了的文件 ->
     /// 推本机新／更新的篇 -> 删远端已删的篇 -> 内存分页返回。
     private func refreshEntries(
-        client: BearyWebDAVClient, limit: Int, before: Int?, beforeId: String?,
+        client: BearyRemoteFileClient, limit: Int, before: Int?, beforeId: String?,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
-        listRemote(client: client, base: Self.entriesPath) { [weak self] entriesResult in
+        listRemote(client: client, base: entriesPath) { [weak self] entriesResult in
             guard let self else { return }
             switch entriesResult {
             case .failure(let error):
                 completion(.failure(error))
             case .success(let entryFiles):
-                self.listRemote(client: client, base: Self.trashPath) { trashResult in
+                self.listRemote(client: client, base: trashPath) { trashResult in
                     switch trashResult {
                     case .failure(let error):
                         completion(.failure(error))
@@ -520,7 +576,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 根本没有该篇时，仍 GET（fail-open 到远端，不丢篇）。
     /// 索引里有、清单里没了的文件清掉索引。返回远端全集。
     private func pullEntries(
-        client: BearyWebDAVClient, entryFiles: RemoteListing,
+        client: BearyRemoteFileClient, entryFiles: RemoteListing,
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         for id in box.state.entries.keys where entryFiles.files[id] == nil {
@@ -548,14 +604,14 @@ final class BearyWebDAVSync: BearySyncTransport {
             }
         }
         saveState(box.state)
-        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "webdav", leg: "diary",
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: backend.roadName, leg: "diary",
                                         liveIds: Set(entryFiles.files.keys))
         pullNextEntry(client: client, ids: toFetch, files: entryFiles, localById: localById,
                       box: box, completion: completion)
     }
 
     private func pullNextEntry(
-        client: BearyWebDAVClient, ids: [String], files: RemoteListing,
+        client: BearyRemoteFileClient, ids: [String], files: RemoteListing,
         localById: [String: Entry],
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -565,14 +621,14 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = ids
         rest.removeFirst()
-        client.get(path: files.primaryPath(for: id) ?? Self.flatPath(base: Self.entriesPath, id: id)) { [weak self] result in
+        client.get(path: files.primaryPath(for: id) ?? Self.flatPath(base: entriesPath, id: id)) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
                 // 文件在清单里却 GET 不到（对端刚删）：当它已删，跳过不报错。
                 if case .notFound = error {
                     box.state.entries.removeValue(forKey: id)
-                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: backend.roadName,
                                                     leg: "diary", id: id)
                     self.saveState(box.state)
                     self.pullNextEntry(client: client, ids: rest, files: files, localById: localById,
@@ -591,11 +647,11 @@ final class BearyWebDAVSync: BearySyncTransport {
                         ?? resource?.lastModified.map { String(Int($0.timeIntervalSince1970 * 1000)) }
                         ?? ""
                     let quarantined = BearySyncDecodeQuarantine.recordFailure(
-                        accountId: self.accountId, road: "webdav", leg: "diary",
+                        accountId: self.accountId, road: backend.roadName, leg: "diary",
                         id: id, fingerprint: fingerprint)
                     guard quarantined else {
                         completion(.failure(BearySyncDecodeQuarantine.decodingError(
-                            road: "webdav", leg: "diary", id: id)))
+                            road: backend.roadName, leg: "diary", id: id)))
                         return
                     }
                     BearyLog.debug(tag: "BearyWebDAVSync", "diary item %@ undecodable, quarantined; local copy preserved", id)
@@ -606,7 +662,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                                        box: box, completion: completion)
                     return
                 }
-                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: backend.roadName,
                                                 leg: "diary", id: id)
                 box.remote[id] = entry
                 let resource = files.files[id]
@@ -625,7 +681,7 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     /// 推：本机新／更新的篇 PUT；对端已删的不重传；本机删了的篇删远端文件。
     private func pushEntries(
-        client: BearyWebDAVClient, box: EntryRoundBox,
+        client: BearyRemoteFileClient, box: EntryRoundBox,
         entryFiles: RemoteListing, trashFiles: RemoteListing,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -683,7 +739,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pushNextEntry(
-        client: BearyWebDAVClient, entries: [Entry], listing: RemoteListing,
+        client: BearyRemoteFileClient, entries: [Entry], listing: RemoteListing,
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let entry = entries.first, let id = entry.id, !id.isEmpty else {
@@ -718,13 +774,13 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     /// 推单篇条目 JSON 本体（媒体补传成功后）。
     private func putPushedEntry(
-        client: BearyWebDAVClient, entry: Entry, id: String, data: Data,
+        client: BearyRemoteFileClient, entry: Entry, id: String, data: Data,
         rest: [Entry], listing: RemoteListing, box: EntryRoundBox,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         // 已有落点原地更新（旧扁平不搬家）；新篇进 createdAt 年月分片。
         let path = listing.primaryPath(for: id)
-            ?? Self.shardPath(base: Self.entriesPath, id: id,
+            ?? Self.shardPath(base: entriesPath, id: id,
                               ms: entry.createdAt ?? Int(Date().timeIntervalSince1970 * 1000))
         putEnsuringParent(client: client, path: path, data: data) { [weak self] result in
             guard let self else { return }
@@ -749,7 +805,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 顺序逐件，任一失败即整轮失败）。旧 server key 不在
     /// 此列（显示走服务端 CDN，历史副本迁移归后续片）。
     private func pushEntryMedia(
-        client: BearyWebDAVClient, entry: Entry,
+        client: BearyRemoteFileClient, entry: Entry,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         var keys: [String] = []
@@ -767,7 +823,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pushNextMedia(
-        client: BearyWebDAVClient, keys: [String],
+        client: BearyRemoteFileClient, keys: [String],
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let key = keys.first else {
@@ -792,7 +848,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func deleteNextEntry(
-        client: BearyWebDAVClient, ids: [String], listing: RemoteListing, trashById: [String: TrashItem],
+        client: BearyRemoteFileClient, ids: [String], listing: RemoteListing, trashById: [String: TrashItem],
         deviceOnlyIds: Set<String> = [],
         purgedIds: Set<String> = [],
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
@@ -806,7 +862,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         // 删帖传播：远端文件 mtime 须不晚于本机删帖时间（否则是对端
         // 刚恢复／刚改过的篇，不删，等拉取后合并定胜负）。
         let deletedAtMs = trashById[id]?.deletedAt ?? 0
-        client.propfind(path: listing.primaryPath(for: id) ?? Self.flatPath(base: Self.entriesPath, id: id)) { [weak self] result in
+        client.propfind(path: listing.primaryPath(for: id) ?? Self.flatPath(base: entriesPath, id: id)) { [weak self] result in
             guard let self else { return }
             let remoteLastModifiedMs: Int? = {
                 guard case .success(let resources) = result,
@@ -828,7 +884,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 self.deleteNextEntry(client: client, ids: rest, listing: listing, trashById: trashById, deviceOnlyIds: deviceOnlyIds, purgedIds: purgedIds, box: box, completion: completion)
                 return
             }
-            self.deletePaths(client: client, paths: listing.paths[id] ?? [Self.flatPath(base: Self.entriesPath, id: id)]) { deleteResult in
+            self.deletePaths(client: client, paths: listing.paths[id] ?? [Self.flatPath(base: entriesPath, id: id)]) { deleteResult in
                 switch deleteResult {
                 case .failure(let error):
                     completion(.failure(error))
@@ -880,7 +936,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 case .failure(let error):
                     completion(.failure(error))
                 case .success:
-                    self.listRemote(client: client, base: Self.entriesPath) { listResult in
+                    self.listRemote(client: client, base: self.entriesPath) { listResult in
                         switch listResult {
                         case .failure(let error):
                             completion(.failure(error))
@@ -911,7 +967,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                             guard let entry = try? self.decoder.decode(Entry.self, from: data),
                                   entry.id == id else {
                                 completion(.failure(BearySyncDecodeQuarantine.decodingError(
-                                    road: "webdav", leg: "diary", id: id)))
+                                    road: self.backend.roadName, leg: "diary", id: id)))
                                 return
                             }
                             guard !entry.isDeviceOnly else {
@@ -954,16 +1010,16 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 先后跑，删帖的 entries/ 文件删除与 trash/ 文件上传之间隔一轮
     /// 也能收敛（本机回收站是真相源，下一轮重推）。
     private func refreshTrash(
-        client: BearyWebDAVClient, before: String?, beforeId: String?,
+        client: BearyRemoteFileClient, before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
-        listRemote(client: client, base: Self.trashPath) { [weak self] trashResult in
+        listRemote(client: client, base: trashPath) { [weak self] trashResult in
             guard let self else { return }
             switch trashResult {
             case .failure(let error):
                 completion(.failure(error))
             case .success(let trashFiles):
-                self.listRemote(client: client, base: Self.entriesPath) { entriesResult in
+                self.listRemote(client: client, base: entriesPath) { entriesResult in
                     switch entriesResult {
                     case .failure(let error):
                         completion(.failure(error))
@@ -991,7 +1047,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pullTrash(
-        client: BearyWebDAVClient, trashFiles: RemoteListing,
+        client: BearyRemoteFileClient, trashFiles: RemoteListing,
         box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         for id in box.state.trash.keys where trashFiles.files[id] == nil {
@@ -1001,13 +1057,13 @@ final class BearyWebDAVSync: BearySyncTransport {
             box.state.trash[id]?.etag != resource.etag
         }
         saveState(box.state)
-        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "webdav", leg: "trash",
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: backend.roadName, leg: "trash",
                                         liveIds: Set(trashFiles.files.keys))
         pullNextTrash(client: client, ids: Array(changed.keys), files: trashFiles, box: box, completion: completion)
     }
 
     private func pullNextTrash(
-        client: BearyWebDAVClient, ids: [String], files: RemoteListing,
+        client: BearyRemoteFileClient, ids: [String], files: RemoteListing,
         box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let id = ids.first else {
@@ -1016,13 +1072,13 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = ids
         rest.removeFirst()
-        client.get(path: files.primaryPath(for: id) ?? Self.flatPath(base: Self.trashPath, id: id)) { [weak self] result in
+        client.get(path: files.primaryPath(for: id) ?? Self.flatPath(base: trashPath, id: id)) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
                 if case .notFound = error {
                     box.state.trash.removeValue(forKey: id)
-                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: backend.roadName,
                                                     leg: "trash", id: id)
                     self.saveState(box.state)
                     self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
@@ -1039,11 +1095,11 @@ final class BearyWebDAVSync: BearySyncTransport {
                         ?? resource?.lastModified.map { String(Int($0.timeIntervalSince1970 * 1000)) }
                         ?? ""
                     let quarantined = BearySyncDecodeQuarantine.recordFailure(
-                        accountId: self.accountId, road: "webdav", leg: "trash",
+                        accountId: self.accountId, road: backend.roadName, leg: "trash",
                         id: id, fingerprint: fingerprint)
                     guard quarantined else {
                         completion(.failure(BearySyncDecodeQuarantine.decodingError(
-                            road: "webdav", leg: "trash", id: id)))
+                            road: backend.roadName, leg: "trash", id: id)))
                         return
                     }
                     BearyLog.debug(tag: "BearyWebDAVSync", "trash item %@ undecodable, quarantined; local copy preserved", id)
@@ -1054,7 +1110,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                     self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
                     return
                 }
-                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: backend.roadName,
                                                 leg: "trash", id: id)
                 box.remote[id] = item
                 let resource = files.files[id]
@@ -1071,7 +1127,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pushTrash(
-        client: BearyWebDAVClient, box: TrashRoundBox,
+        client: BearyRemoteFileClient, box: TrashRoundBox,
         trashFiles: RemoteListing, entryFiles: RemoteListing,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -1136,7 +1192,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func fetchUnchangedTrash(
-        client: BearyWebDAVClient, ids: [String], listing: RemoteListing,
+        client: BearyRemoteFileClient, ids: [String], listing: RemoteListing,
         box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let id = ids.first else {
@@ -1145,7 +1201,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = ids
         rest.removeFirst()
-        client.get(path: listing.primaryPath(for: id) ?? Self.flatPath(base: Self.trashPath, id: id)) { [weak self] result in
+        client.get(path: listing.primaryPath(for: id) ?? Self.flatPath(base: trashPath, id: id)) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
@@ -1160,11 +1216,11 @@ final class BearyWebDAVSync: BearySyncTransport {
                 guard let item = try? self.decoder.decode(TrashItem.self, from: data),
                       item.id == id else {
                     let quarantined = BearySyncDecodeQuarantine.recordFailure(
-                        accountId: self.accountId, road: "webdav", leg: "trash",
+                        accountId: self.accountId, road: backend.roadName, leg: "trash",
                         id: id, fingerprint: box.state.trash[id]?.etag ?? "")
                     guard quarantined else {
                         completion(.failure(BearySyncDecodeQuarantine.decodingError(
-                            road: "webdav", leg: "trash", id: id)))
+                            road: backend.roadName, leg: "trash", id: id)))
                         return
                     }
                     BearyLog.debug(tag: "BearyWebDAVSync", "trash item %@ undecodable, quarantined; local copy preserved", id)
@@ -1175,7 +1231,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                     self.fetchUnchangedTrash(client: client, ids: rest, listing: listing, box: box, completion: completion)
                     return
                 }
-                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: backend.roadName,
                                                 leg: "trash", id: id)
                 box.remote[id] = item
                 self.fetchUnchangedTrash(client: client, ids: rest, listing: listing, box: box, completion: completion)
@@ -1184,7 +1240,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pushNextTrash(
-        client: BearyWebDAVClient, items: [TrashItem], listing: RemoteListing,
+        client: BearyRemoteFileClient, items: [TrashItem], listing: RemoteListing,
         box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let item = items.first else {
@@ -1204,7 +1260,7 @@ final class BearyWebDAVSync: BearySyncTransport {
             return
         }
         let path = listing.primaryPath(for: item.id)
-            ?? Self.shardPath(base: Self.trashPath, id: item.id,
+            ?? Self.shardPath(base: trashPath, id: item.id,
                               ms: item.deletedAt ?? item.createdAt ?? Int(Date().timeIntervalSince1970 * 1000))
         putEnsuringParent(client: client, path: path, data: data) { [weak self] result in
             guard let self else { return }
@@ -1226,7 +1282,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func deleteNextTrash(
-        client: BearyWebDAVClient, ids: [String], listing: RemoteListing,
+        client: BearyRemoteFileClient, ids: [String], listing: RemoteListing,
         box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let id = ids.first else {
@@ -1235,7 +1291,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = ids
         rest.removeFirst()
-        deletePaths(client: client, paths: listing.paths[id] ?? [Self.flatPath(base: Self.trashPath, id: id)]) { [weak self] result in
+        deletePaths(client: client, paths: listing.paths[id] ?? [Self.flatPath(base: trashPath, id: id)]) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
@@ -1341,8 +1397,8 @@ final class BearyWebDAVSync: BearySyncTransport {
                 case .failure(let error):
                     completion(.failure(error))
                 case .success:
-                    let shard = Self.shardPath(base: Self.entriesPath, id: entryId, ms: createdAt)
-                    let flat = Self.flatPath(base: Self.entriesPath, id: entryId)
+                    let shard = Self.shardPath(base: entriesPath, id: entryId, ms: createdAt)
+                    let flat = Self.flatPath(base: entriesPath, id: entryId)
                     client.get(path: shard) { [weak self] shardResult in
                         guard let self else { return }
                         switch shardResult {
@@ -1380,7 +1436,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         return false
     }
 
-    private func putPublished(client: BearyWebDAVClient, path: String, entryId: String,
+    private func putPublished(client: BearyRemoteFileClient, path: String, entryId: String,
                               clientReq: String, createdAt: Int, data: Data, existed: Bool,
                               completion: @escaping (Result<BearyPublishResult, APIError>) -> Void) {
         putEnsuringParent(client: client, path: path, data: data) { [weak self] putResult in
@@ -1442,7 +1498,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 self.applyUpdate(client: client, entry: localEntry, id: id, content: content, images: images, weather: weather, quoteId: quoteId, title: title, mentionedUserId: mentionedUserId, clearMentioned: clearMentioned, locationName: locationName, locationDistrict: locationDistrict, clearLocationName: clearLocationName, clearLocationDistrict: clearLocationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, clearLocationCoords: clearLocationCoords, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, clearLocationDetail: clearLocationDetail, temperature: temperature, liveVideos: liveVideos, tags: tags, baselineUpdatedAt: baselineUpdatedAt, force: force, silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo, completion: completion)
                 return
             }
-            self.listRemote(client: client, base: Self.entriesPath) { [weak self] listResult in
+            self.listRemote(client: client, base: entriesPath) { [weak self] listResult in
                 guard let self else { return }
                 switch listResult {
                 case .failure(let error):
@@ -1472,7 +1528,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func applyUpdate(
-        client: BearyWebDAVClient, entry: Entry, id: String,
+        client: BearyRemoteFileClient, entry: Entry, id: String,
         content: String, images: [String], weather: String?,
         quoteId: String?, title: String?, mentionedUserId: Int?,
         clearMentioned: Bool, locationName: String?, locationDistrict: String?,
@@ -1542,7 +1598,7 @@ final class BearyWebDAVSync: BearySyncTransport {
             case .failure(let error):
                 completion(.failure(error))
             case .success:
-                self.listRemote(client: client, base: Self.entriesPath) { [weak self] listResult in
+                self.listRemote(client: client, base: entriesPath) { [weak self] listResult in
                     guard let self else { return }
                     let existing: String?
                     switch listResult {
@@ -1555,7 +1611,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                         return
                     }
                     let path = existing ?? Self.shardPath(
-                        base: Self.entriesPath, id: id,
+                        base: entriesPath, id: id,
                         ms: updated.createdAt ?? Int(Date().timeIntervalSince1970 * 1000))
                     self.putEnsuringParent(client: client, path: path, data: data) { [weak self] result in
                         guard let self else { return }
@@ -1598,7 +1654,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 case .failure(let error):
                     completion(.failure(error))
                 case .success:
-                    self.listRemote(client: client, base: Self.entriesPath) { [weak self] listResult in
+                    self.listRemote(client: client, base: entriesPath) { [weak self] listResult in
                         guard let self else { return }
                         switch listResult {
                         case .failure(let error) where Self.isNotFound(error):
@@ -1638,15 +1694,15 @@ final class BearyWebDAVSync: BearySyncTransport {
                                         return
                                     }
                                     // trash 落点：已有原地写，没有进 deletedAt 年月分片。
-                                    self.listRemote(client: client, base: Self.trashPath) { [weak self] trashList in
+                                    self.listRemote(client: client, base: trashPath) { [weak self] trashList in
                                         guard let self else { return }
                                         let trashPath: String
                                         switch trashList {
                                         case .success(let trashListing):
                                             trashPath = trashListing.primaryPath(for: id)
-                                                ?? Self.shardPath(base: Self.trashPath, id: id, ms: nowMs)
+                                                ?? Self.shardPath(base: self.trashPath, id: id, ms: nowMs)
                                         case .failure(let error) where Self.isNotFound(error):
-                                            trashPath = Self.shardPath(base: Self.trashPath, id: id, ms: nowMs)
+                                            trashPath = Self.shardPath(base: self.trashPath, id: id, ms: nowMs)
                                         case .failure(let error):
                                             completion(.failure(error))
                                             return
@@ -1699,7 +1755,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 completion(.failure(.unauthorized))
                 return
             }
-            self.listRemote(client: client, base: Self.trashPath) { [weak self] listResult in
+            self.listRemote(client: client, base: trashPath) { [weak self] listResult in
                 guard let self else { return }
                 switch listResult {
                 case .failure(let error) where Self.isNotFound(error):
@@ -1746,7 +1802,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 case .failure(let error):
                     completion(.failure(error))
                 case .success:
-                    client.get(path: Self.profileAssetsPath) { [weak self] getResult in
+                    client.get(path: self.profileAssetsPath) { [weak self] getResult in
                         guard let self else { return }
                         let remote: BearyProfileAssetsSet
                         switch getResult {
@@ -1792,7 +1848,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 字节的不推——记录照走，等有字节的设备补。串行推（表情
     /// 上限 100 份、评论图随评论数，存在跳过只剩一次 PROPFIND）。
     private func pushProfileAssetsMedia(
-        client: BearyWebDAVClient, set: BearyProfileAssetsSet,
+        client: BearyRemoteFileClient, set: BearyProfileAssetsSet,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         let hashes = Array(Set(set.referencedHashes)).sorted()
@@ -1800,7 +1856,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pushProfileAssetsMedia(
-        client: BearyWebDAVClient, hashes: [String], index: Int,
+        client: BearyRemoteFileClient, hashes: [String], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard index < hashes.count else {
@@ -1826,7 +1882,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func putProfileAssetsIfChanged(
-        client: BearyWebDAVClient, merged: BearyProfileAssetsSet, remote: BearyProfileAssetsSet,
+        client: BearyRemoteFileClient, merged: BearyProfileAssetsSet, remote: BearyProfileAssetsSet,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard merged != remote else {
@@ -1838,7 +1894,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 DecodingError.Context(codingPath: [], debugDescription: "webdav profile-assets set does not encode")))))
             return
         }
-        client.put(path: Self.profileAssetsPath, data: data, mimeType: "application/json") { result in
+        client.put(path: profileAssetsPath, data: data, mimeType: "application/json", progress: nil) { result in
             switch result {
             case .success:
                 completion(.success(()))
@@ -1852,7 +1908,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// 目录；拉不到／对不上都静默继续下一份（best-effort，与媒体
     /// 预热同口径），记录照常合并、显示走占位等下轮补。
     private func pullProfileAssetsMedia(
-        client: BearyWebDAVClient, set: BearyProfileAssetsSet,
+        client: BearyRemoteFileClient, set: BearyProfileAssetsSet,
         completion: @escaping () -> Void
     ) {
         let missing = Array(Set(set.referencedHashes))
@@ -1862,7 +1918,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func pullProfileAssetsMedia(
-        client: BearyWebDAVClient, hashes: [String], index: Int,
+        client: BearyRemoteFileClient, hashes: [String], index: Int,
         completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {
@@ -1870,7 +1926,7 @@ final class BearyWebDAVSync: BearySyncTransport {
             return
         }
         let hash = hashes[index]
-        client.get(path: "\(Self.mediaPath)/\(hash)") { [weak self] result in
+        client.get(path: "\(mediaPath)/\(hash)") { [weak self] result in
             if case .success(let data) = result {
                 _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
             }
@@ -1958,18 +2014,18 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     /// 已在云端的文件跳过不重传（PROPFIND media/<sha> 验存在）。
     private func putMediaIfMissing(
-        client: BearyWebDAVClient, key: String, data: Data, mimeType: String,
+        client: BearyRemoteFileClient, key: String, data: Data, mimeType: String,
         progress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
-        client.propfind(path: "\(Self.mediaPath)/\(key)") { [weak self] result in
+        client.propfind(path: "\(mediaPath)/\(key)") { [weak self] result in
             guard let self else { return }
             switch result {
             case .success:
                 progress?(Int64(data.count), Int64(data.count))
                 completion(.success(()))
             case .failure(.notFound):
-                client.put(path: "\(Self.mediaPath)/\(key)", data: data, mimeType: mimeType, progress: progress) { putResult in
+                client.put(path: "\(mediaPath)/\(key)", data: data, mimeType: mimeType, progress: progress) { putResult in
                     switch putResult {
                     case .failure(let error):
                         completion(.failure(error))
@@ -2046,17 +2102,17 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     /// 视频文件已在云端即跳过；否则从磁盘流式 PUT（整文件不进内存）。
     private func putMediaFileIfMissing(
-        client: BearyWebDAVClient, key: String, fileURL: URL, mimeType: String,
+        client: BearyRemoteFileClient, key: String, fileURL: URL, mimeType: String,
         progress: @escaping (_ sentBytes: Int64, _ totalBytes: Int64) -> Void,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
-        client.propfind(path: "\(Self.mediaPath)/\(key)") { [weak self] result in
+        client.propfind(path: "\(mediaPath)/\(key)") { [weak self] result in
             guard let self else { return }
             switch result {
             case .success:
                 completion(.success(()))
             case .failure(.notFound):
-                client.putFile(path: "\(Self.mediaPath)/\(key)", fileURL: fileURL, mimeType: mimeType, progress: progress) { putResult in
+                client.putFile(path: "\(mediaPath)/\(key)", fileURL: fileURL, mimeType: mimeType, progress: progress) { putResult in
                     switch putResult {
                     case .failure(let error):
                         completion(.failure(error))
@@ -2119,10 +2175,10 @@ final class BearyWebDAVSync: BearySyncTransport {
     /// GET media/<sha> 到临时文件，流式进本机内容缓存；哈希对不上
     /// 即当失败（缓存里那份按真哈希存着，无害）。全程 best-effort。
     private func downloadMedia(
-        client: BearyWebDAVClient, key: String, maxBytes: Int64?,
+        client: BearyRemoteFileClient, key: String, maxBytes: Int64?,
         done: @escaping () -> Void
     ) {
-        client.download(path: "\(Self.mediaPath)/\(key)") { result in
+        client.download(path: "\(mediaPath)/\(key)") { result in
             defer { done() }
             guard case .success(let tempURL) = result else { return }
             defer { try? FileManager.default.removeItem(at: tempURL) }

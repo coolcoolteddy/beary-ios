@@ -472,6 +472,7 @@ extension BearySettingsViewController {
             let roadName: String? = {
                 switch road {
                 case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
+                case .dropbox: return NSLocalizedString("settings.sync_status.road_dropbox", comment: "")
                 case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
                 case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
                 default: return nil
