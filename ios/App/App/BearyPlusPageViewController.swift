@@ -898,10 +898,17 @@ final class BearyPlusPageViewController: UIViewController {
         return separator
     }()
 
-    /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，三段各自可点；
-    /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页。
-    /// 顺序按截图版：隐私政策 · 服务条款 · 恢复购买；已开通时恢复与
-    /// 其前一个分隔符一并隐藏。
+    private let restoreManageSeparator: UILabel = {
+        let separator = BearySettingsUI.makeLegalSeparator()
+        separator.isAccessibilityElement = false
+        return separator
+    }()
+
+    /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，各段可点；
+    /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页，
+    /// 管理订阅→苹果订阅管理页（常显，已开通时靠它取消/改档）。
+    /// 顺序：隐私政策 · 服务条款 · 恢复购买 · 管理订阅；已开通时恢复与
+    /// 其前一个分隔符一并隐藏，管理订阅与其前分隔符保留。
     private lazy var legalTermsButton = BearySettingsUI.makeLegalLinkButton(
         title: NSLocalizedString("plus.paywall.terms", comment: ""),
         target: self, action: #selector(legalTermsTapped))
@@ -910,8 +917,12 @@ final class BearyPlusPageViewController: UIViewController {
         title: NSLocalizedString("plus.legal_privacy", comment: ""),
         target: self, action: #selector(legalPrivacyTapped))
 
+    private lazy var manageSubscriptionButton = BearySettingsUI.makeLegalLinkButton(
+        title: NSLocalizedString("plus.manage_subscription", comment: ""),
+        target: self, action: #selector(manageSubscriptionTapped))
+
     private lazy var legalLinksRow: UIStackView = {
-        let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton])
+        let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton, restoreManageSeparator, manageSubscriptionButton])
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.alignment = .center
@@ -951,8 +962,9 @@ final class BearyPlusPageViewController: UIViewController {
             legalPrivacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            manageSubscriptionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        for button in [legalPrivacyButton, legalTermsButton, restoreButton] {
+        for button in [legalPrivacyButton, legalTermsButton, restoreButton, manageSubscriptionButton] {
             button.titleLabel?.font = BearyDynamicType.secondaryFont()
             button.titleLabel?.numberOfLines = 0
             button.titleLabel?.lineBreakMode = .byWordWrapping
@@ -968,6 +980,8 @@ final class BearyPlusPageViewController: UIViewController {
         mainButton.alpha = busy ? 0.6 : 1
         restoreButton.alpha = busy ? 0.6 : 1
         restoreButton.isEnabled = !busy
+        manageSubscriptionButton.alpha = busy ? 0.6 : 1
+        manageSubscriptionButton.isEnabled = !busy
         topRestoreButton?.alpha = busy ? 0.6 : 1
         topRestoreButton?.isEnabled = !busy
         closeButton?.alpha = busy ? 0.6 : 1
@@ -1161,6 +1175,12 @@ final class BearyPlusPageViewController: UIViewController {
     /// 外跳做法同 BearyForceUpdate／BearyLocalNotifications）。
     @objc private func legalTermsTapped() {
         guard let url = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/") else { return }
+        UIApplication.shared.open(url)
+    }
+
+    /// 管理订阅：外跳苹果订阅管理页（取消/改档都在系统侧，App 内不做）。
+    @objc private func manageSubscriptionTapped() {
+        guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else { return }
         UIApplication.shared.open(url)
     }
 
