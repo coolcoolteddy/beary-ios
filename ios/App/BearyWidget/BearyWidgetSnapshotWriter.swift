@@ -106,7 +106,8 @@ enum BearyWidgetSnapshotWriter {
         var monthCount = 0
         var yearCount = 0
         var weekCount = 0
-        let mondayNumber: Int? = BearyBeijingDay.mondayOf(year: year, month: month, day: day)
+        // 本周计数按 locale 周首日（美区周日、欧区/大陆周一），不写死周一。
+        let weekStartNumber: Int? = BearyBeijingDay.weekStartOf(year: year, month: month, day: day)
             .flatMap { BearyBeijingDay.dayNumber(year: $0.year, month: $0.month, day: $0.day) }
         for entry in visible {
             guard let createdAt = entry.createdAt else { continue }
@@ -121,7 +122,7 @@ enum BearyWidgetSnapshotWriter {
                 yearCount += 1
                 if entryMonth == month { monthCount += 1 }
             }
-            if let mondayNumber = mondayNumber, number >= mondayNumber, number <= mondayNumber + 6 {
+            if let weekStartNumber = weekStartNumber, number >= weekStartNumber, number <= weekStartNumber + 6 {
                 weekCount += 1
             }
         }

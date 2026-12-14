@@ -78,12 +78,23 @@ final class BearyI18nCatalogTests: XCTestCase {
         for (key, entry) in strings {
             guard let entry = entry as? [String: Any],
                   let localizations = entry["localizations"] as? [String: Any],
-                  let enUnit = (localizations["en"] as? [String: Any])?["stringUnit"] as? [String: Any],
-                  let en = enUnit["value"] as? String else {
+                  let enLocalization = localizations["en"] as? [String: Any] else {
                 XCTFail("缺 en 翻译：\(key)")
                 continue
             }
-            XCTAssertFalse(en.isEmpty, "en 值为空：\(key)")
+            // 英文计数串可走 plural variation（one/other），无 stringUnit；
+            // 两种形态都要求值存在且非空，variation 须 one 与 other 齐全。
+            if let enUnit = enLocalization["stringUnit"] as? [String: Any],
+               let en = enUnit["value"] as? String {
+                XCTAssertFalse(en.isEmpty, "en 值为空：\(key)")
+            } else if let plural = (enLocalization["variations"] as? [String: Any])?["plural"] as? [String: Any] {
+                for form in ["one", "other"] {
+                    let value = ((plural[form] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+                    XCTAssertFalse(value?.isEmpty ?? true, "en 复数变体 \(form) 为空：\(key)")
+                }
+            } else {
+                XCTFail("缺 en 翻译：\(key)")
+            }
         }
     }
 }

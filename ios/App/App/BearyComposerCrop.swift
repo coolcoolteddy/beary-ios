@@ -942,7 +942,7 @@ extension BearyComposerViewController {
             applyUploadMode(BearyUploadQuality.modeForNewImage, for: undecided)
         }
         if oversizeCount > 0 {
-            showToast(message: String(format: NSLocalizedString("composer.oversize_fallback", comment: ""), oversizeCount))
+            showToast(message: NSString.localizedStringWithFormat(NSLocalizedString("composer.oversize_fallback", comment: "") as NSString, oversizeCount) as String)
         }
     }
 
