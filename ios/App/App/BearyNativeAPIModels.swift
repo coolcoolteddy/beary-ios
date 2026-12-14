@@ -709,7 +709,7 @@ extension BearyAPI {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 20
+        req.timeoutInterval = 8 // 2026-12-14 缩短：弱网不干等 20s（重试一次最坏约 16s）
         URLSession.shared.dataTask(with: req) { data, response, error in
             func fail(_ err: Error) {
                 if !retried {

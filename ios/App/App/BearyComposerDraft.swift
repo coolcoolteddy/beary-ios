@@ -21,8 +21,7 @@ extension BearyComposerViewController {
     /// 不计入该一次），已删引用（gone 只有 id、无正文）补拉后仍无正文时不再反复请求。
     func setupEditContent() {
         guard let entry = editingEntry else { return }
-        // 面板现为通顶底 sheet（标题在 sheet 里），回填直接写编辑器标题。
-        titleLabel.text = NSLocalizedString("composer.edit_title", comment: "")
+        // 面板现为通顶底 sheet，回填直接写编辑器（顶栏无标题，2026-12-14 删）。
         // 正文/标题/心情/天气只首次回填：补拉二次调用 setupEditContent 时用户可能已在
         // 加载期间改过，补拉在途输入未冻结（见 refreshPublishingInputFreeze），无条件重填
         // 会把手改静默盖回服务端旧值；与气温/位置/@ 的 editQuoteFetchAttempted 守卫同款口径。
@@ -176,7 +175,6 @@ extension BearyComposerViewController {
     /// editQuoteFetchAttempted：已删引用补拉后仍无正文时走正常回填，不再自动重拉。
     func fetchEditEntryForMissingQuote(entryId: String) {
         editQuoteFetchInFlight = true
-        titleLabel.text = NSLocalizedString("composer.loading_entry", comment: "")
         refreshQuoteSection()
         refreshToolStrip()
         updatePublishState()
@@ -192,7 +190,6 @@ extension BearyComposerViewController {
                     self.setupEditContent()
                 case .failure:
                     self.editQuoteFetchFailed = true
-                    self.titleLabel.text = NSLocalizedString("composer.edit_title", comment: "")
                     self.refreshQuoteSection()
                     self.updatePublishState()
                     self.showToast(message: NSLocalizedString("composer.quote.load_failed_retry", comment: ""))

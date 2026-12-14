@@ -240,29 +240,9 @@ extension BearyComposerViewController {
         cancelButton.contentEdgeInsets = .zero
         cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
         cancelButton.bearyAddPressFeedback()
-        titleLabel.text = isEditMode ? NSLocalizedString("composer.edit_title", comment: "") : NSLocalizedString("composer.new_title", comment: "")
-        // 审计-编辑器详情：顶栏标题走 Dynamic Type（正文标题输入框此前已
-        // 走 scaledFont，此处补顶栏标题一处；窄屏压缩优先级 749 不动）。
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        // 返回按钮统一（第 3 组）：标题居中——钉顶栏中心线（defaultHigh，见下方
-        // 约束注释：新建态右组宽、撞上时左移避让），左右各留 8pt 不等式不与
-        // 左右钮重叠；窄屏先截断标题，抗压 749 不动。
-        titleLabel.textAlignment = .center
-        // L10：标题允许截断（单行尾部省略），不与左右钮重叠见下方不等式。
-        titleLabel.numberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingTail
-        // 窄屏 5 项之 2：顶栏标题是明确的压缩项（749，低于按钮组）。
-        // 旧口径把标题抗压钉死 required：320pt 下标题＋固定宽按钮组＋发布显式宽
-        // 已超宽，required 对 required 成约束冲突、系统任意破一条，按钮会被
-        // 截断或横向跳动。标题降到 749 后窄屏只压标题（单行尾截断、不断到
-        // 看不见），草稿 pill（required）与发布显式宽全数保全；
-        // 常态宽度够用时标题完整显示，布局语义不变。
-        titleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         // 保存：「保存」文字套液态玻璃胶囊（Li 2026-12-13 定，覆盖
         // 2026-12-12 裸文字版；本地版没东西可“发布”，文字仍是保存）。
-        // 44 高与左上返回圆、右上草稿/日记本玻璃圆同高同基线；
+        // 44 高与左上返回圆同高同基线，草稿/日记本裸图标同为 44 框；
         // 着色/置灰走 refreshPublishAppearance，形态两态不变。
         publishButton.setTitle(NSLocalizedString("books.save", comment: ""), for: .normal)
         publishButton.setImage(nil, for: .normal)
@@ -287,12 +267,12 @@ extension BearyComposerViewController {
             publishRingView.widthAnchor.constraint(equalToConstant: 18),
             publishRingView.heightAnchor.constraint(equalToConstant: 18),
         ])
-        for v in [cancelButton, titleLabel, publishButton, topSeparator] {
+        for v in [cancelButton, publishButton, topSeparator] {
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
         }
         // v6-3：草稿 pill 文字 → 纯图标：官方 icon_tray 托盘形 24pt 墨色（深色反白），
-        // 2026-12-13 起套玻璃圆与保存胶囊同组，
+        // 2026-12-14 Li 定去玻璃圆底裸图标（玻璃只留返回/保存），
         // 无文字、无数量角标、44pt 热区，位置仍在发布钮左边；行为全保留（点开草稿箱、
         // 编辑态点它 toast 拦截、引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，
         // 见 didTapDraftBox 与 setQuotePanelOpen）；数量只在草稿箱内可见，不再画在钮上。
@@ -319,27 +299,11 @@ extension BearyComposerViewController {
         bookButton.translatesAutoresizingMaskIntoConstraints = false
         bookButton.isHidden = isEditMode
         topBar.addSubview(bookButton)
-        // 主标题垂直居中约束单独存。
-        let titleCenterY = titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
-        titleCenterY.isActive = true
-        titleLabelCenterYConstraint = titleCenterY
-        // 返回按钮统一（第 3 组）：标题按顶栏中心线居中，左右不等式防重叠、
-        // 窄屏先截断标题；副标题与主标题同居中。
-        // 几何注：新建态右组（草稿 44＋发布约 100，含间距约 160）
-        // 远宽于左侧返回钮 44，标题真居中会压住草稿钮；故居中约束只取
-        // defaultHigh——能居中时居中（编辑态完全居中），撞上时
-        // 左移避让、不重叠、不断约束；两侧不等式仍为 required。
-        // （本文件不用 withPriority：那是新手引导页的 private 扩展。）
-        let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
-        titleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
             cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
             cancelButton.heightAnchor.constraint(equalToConstant: 44),
-            titleCenterX,
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
             // 顶栏右上角三钮间距：钮框间 gap 统一 8（草稿—日记本、
             // 日记本—保存、编辑态草稿—保存同口径）；三钮均为 44 高玻璃
             // 形态（圆/圆/胶囊），框间等距即视觉等距——旧裸文字保存钮
@@ -354,7 +318,7 @@ extension BearyComposerViewController {
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             publishButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            // 玻璃胶囊高 44，与返回圆/草稿圆/日记本圆同高同基线。
+            // 玻璃胶囊高 44，与返回圆同高同基线。
             publishButton.heightAnchor.constraint(equalToConstant: 44),
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),

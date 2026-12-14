@@ -398,8 +398,8 @@ extension BearyComposerViewController {
         // 底部元信息行定位钮同理补齐（其 handler 本就有 isPublishing 第二道守卫，此处是第一道禁用）。
         headlineClearButton.isEnabled = !frozen
         headlineClearHitButton.isEnabled = !frozen
-        locationToolButton.isEnabled = !frozen
         locationMetaButton.isEnabled = !frozen
+        tagMetaButton.isEnabled = !frozen
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen
         templateToolButton.isEnabled = !frozen
