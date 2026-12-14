@@ -852,6 +852,14 @@ extension BearyComposerViewController {
                 self.endWeatherPlaceholder()
                 switch result {
                 case .success(let fetched):
+                    // 本地化批4支21：缓存天气只在 TTL 内算当前，过期
+                    // 绝不写进日记冒充此刻天气（取数层已拦，此处再核）。
+                    if fetched.fromCache,
+                       Date().timeIntervalSince(fetched.fetchedAt) > BearyAPI.weatherRecentCacheTTL {
+                        self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude,
+                                                    error: NSError(domain: "BearyWeather", code: -4, userInfo: nil))
+                        return
+                    }
                     self.weatherRetryAvailable = false
                     self.weatherRetryCoordinates = nil
                     guard let key = fetched.weatherKey else {

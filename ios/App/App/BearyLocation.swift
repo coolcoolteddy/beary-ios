@@ -277,9 +277,68 @@ enum BearyLocationDisplay {
 /// 地名派生与写路径同口径（placemark.name + district(from:)），只差语言是当前的；
 /// 可见性脱敏与同步 display 完全一致（公开→精度封顶后的地域文本、私密→精度封顶、他人→地域文本）。
 enum BearyLocationDisplayNames {
-    /// 坐标＋语言 → 解析出的（精确名，区级，国家，省/州，城市，街道）。只活在内存里，随进程销毁；
-    /// 切语言后键里的语言变了，旧缓存自然不再命中。失败不缓存，下次渲染再试。
+    /// 坐标＋语言 → 解析出的（精确名，区级，国家，省/州，城市，街道）。
+    /// 本地化批4支21：内存缓存落盘到按账号分桶的文件（冷启动／离线
+    /// 直接命中、不再每次渲染都逆地理编码）；切语言后键里的语言变了，
+    /// 旧缓存自然不再命中。失败不缓存，下次渲染再试。上限 500 条，
+    /// 超了删最旧（按落盘时间）。
     private static var cache: [String: (name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)] = [:]
+    private static var loadedAccountId: Int?
+    private static var savedAtByKey: [String: TimeInterval] = [:]
+
+    private struct DiskEntry: Codable {
+        var name: String?
+        var district: String?
+        var country: String?
+        var region: String?
+        var city: String?
+        var street: String?
+        var savedAt: TimeInterval
+    }
+
+    private static func diskURL(accountId: Int) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("beary_geocode_cache_\(accountId).json")
+    }
+
+    /// 按当前账号桶载入落盘缓存（调用方须在主线程，与本枚举既有口径
+    /// 一致）：切号后旧号条目整表换掉，不跨号读地名。
+    private static func loadDiskCacheIfNeeded() {
+        // 未登录走 -1 游客桶（与日记桶同口径），不与登录账号混读。
+        let accountId = BearyDraftStore.currentAccountId ?? -1
+        guard loadedAccountId != accountId else { return }
+        loadedAccountId = accountId
+        cache = [:]
+        savedAtByKey = [:]
+        guard let url = diskURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: DiskEntry].self, from: data) else { return }
+        for (key, entry) in decoded {
+            cache[key] = (entry.name, entry.district, entry.country, entry.region, entry.city, entry.street)
+            savedAtByKey[key] = entry.savedAt
+        }
+    }
+
+    private static func saveDiskCache() {
+        guard let accountId = loadedAccountId, let url = diskURL(accountId: accountId) else { return }
+        if cache.count > 500 {
+            let overflow = cache.count - 500
+            let oldest = savedAtByKey.sorted { $0.value < $1.value }.prefix(overflow).map { $0.key }
+            for key in oldest {
+                cache[key] = nil
+                savedAtByKey[key] = nil
+            }
+        }
+        var disk: [String: DiskEntry] = [:]
+        for (key, names) in cache {
+            disk[key] = DiskEntry(name: names.name, district: names.district, country: names.country,
+                                  region: names.region, city: names.city, street: names.street,
+                                  savedAt: savedAtByKey[key] ?? Date().timeIntervalSince1970)
+        }
+        if let data = try? JSONEncoder().encode(disk) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
     /// 在途解析的回调表：同坐标同语言只发一次请求，多处共用回包。
     private static var pending: [String: [((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void]] = [:]
 
@@ -305,6 +364,7 @@ enum BearyLocationDisplayNames {
             DispatchQueue.main.async { completion(nil) }
             return
         }
+        loadDiskCacheIfNeeded()
         let key = cacheKey(latitude: lat, longitude: lng)
         if let cached = cache[key] {
             DispatchQueue.main.async { completion(cached) }
@@ -336,7 +396,10 @@ enum BearyLocationDisplayNames {
                     return
                 }
                 let names = (name, district, placemark.country, placemark.administrativeArea, placemark.locality, placemark.thoroughfare)
+                loadDiskCacheIfNeeded()
                 cache[key] = names
+                savedAtByKey[key] = Date().timeIntervalSince1970
+                saveDiskCache()
                 callbacks.forEach { $0(names) }
             }
         }
@@ -363,6 +426,7 @@ enum BearyLocationDisplayNames {
     /// 只读缓存，不触发解析；切语言后键里的语言变了，旧缓存自然不再命中。
     /// 调用方须在主线程调用。
     static func cachedDisplayLine(for entry: Entry) -> String? {
+        loadDiskCacheIfNeeded()
         guard let lat = entry.locationLatitude, let lng = entry.locationLongitude,
               (-90...90).contains(lat), (-180...180).contains(lng), (lat != 0 || lng != 0) else { return nil }
         guard let names = cache[cacheKey(latitude: lat, longitude: lng)] else { return nil }

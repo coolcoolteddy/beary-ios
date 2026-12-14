@@ -19,6 +19,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 本地化批4支21：先画本账号上次的 key 元数据缓存，后台刷新
+        // 回填（viewWillAppear 的 refreshKeys）；完整 key 不在缓存里。
+        if keys == nil {
+            keys = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId)
+        }
         render()
     }
 
@@ -173,6 +178,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 case .success(let resp):
                     if resp.ok == true, let key = resp.key, !key.isEmpty {
                         // 完整 key 只在内存里留着、当页展示，不写盘、不记日志。
+                        BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
                         self.freshKey = key
                         self.render()
                         self.refreshKeys()
@@ -205,6 +211,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         switch result {
                         case .success(let resp):
                             if resp.ok == true {
+                                BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
                                 self.refreshKeys()
                             } else {

@@ -694,11 +694,50 @@ extension BearyAPI {
     /// 取不到（网络错、非 200、字段缺失）即走 failure，调用方如实提示、不填假数据。
     /// 失败只重试一次（与全站 GET 网络错重试 1 次同口径，见 BearyAPI.request；
     /// 天气走 URLSession.shared 直连、无 request 的重试，之前失败即静默留空）。
-    func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?), Error>) -> Void) {
+    /// 天气最近缓存（本地化批4支21）：同粗化坐标格（0.1 度约 11 公里，
+    /// 只存粗格不存精确坐标）15 分钟内重复取数直接回最近一次成功结果，
+    /// 带 fetchedAt 与 fromCache 标记；过期绝不回、网络失败也不拿过期
+    /// 缓存冒充当前天气。无坐标的 IP 回落单格同口径。城市名不进缓存。
+    static var weatherRecentCacheTTL: TimeInterval { 15 * 60 }
+
+    private static func weatherCacheCell(latitude: Double?, longitude: Double?) -> String {
+        guard let latitude = latitude, let longitude = longitude,
+              latitude.isFinite, longitude.isFinite else { return "ip" }
+        let latCell = (latitude * 10).rounded() / 10
+        let lonCell = (longitude * 10).rounded() / 10
+        return "\(latCell),\(lonCell)"
+    }
+
+    private static func cachedRecentWeather(latitude: Double?, longitude: Double?) -> (weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool)? {
+        let defaults = UserDefaults.standard
+        let cell = weatherCacheCell(latitude: latitude, longitude: longitude)
+        guard defaults.string(forKey: "beary.weather.recent.cell") == cell,
+              let fetchedAt = defaults.object(forKey: "beary.weather.recent.fetchedAt") as? Date,
+              Date().timeIntervalSince(fetchedAt) <= weatherRecentCacheTTL,
+              defaults.object(forKey: "beary.weather.recent.temperature") != nil else { return nil }
+        let key = defaults.string(forKey: "beary.weather.recent.key")
+        return (weatherKey: (key?.isEmpty == false) ? key : nil,
+                temperature: defaults.integer(forKey: "beary.weather.recent.temperature"),
+                city: nil, fetchedAt: fetchedAt, fromCache: true)
+    }
+
+    private static func storeRecentWeather(latitude: Double?, longitude: Double?, weatherKey: String?, temperature: Int) {
+        let defaults = UserDefaults.standard
+        defaults.set(weatherCacheCell(latitude: latitude, longitude: longitude), forKey: "beary.weather.recent.cell")
+        defaults.set(weatherKey ?? "", forKey: "beary.weather.recent.key")
+        defaults.set(temperature, forKey: "beary.weather.recent.temperature")
+        defaults.set(Date(), forKey: "beary.weather.recent.fetchedAt")
+    }
+
+    func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
+        if let cached = Self.cachedRecentWeather(latitude: latitude, longitude: longitude) {
+            completion(.success(cached))
+            return
+        }
         fetchLocalWeather(latitude: latitude, longitude: longitude, retried: false, completion: completion)
     }
 
-    private func fetchLocalWeather(latitude: Double?, longitude: Double?, retried: Bool, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?), Error>) -> Void) {
+    private func fetchLocalWeather(latitude: Double?, longitude: Double?, retried: Bool, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
         var urlString = "https://api.teddyhn.com/api/weather"
         if let lat = latitude, let lon = longitude, lat.isFinite, lon.isFinite {
             urlString += "?lat=\(lat)&lon=\(lon)"
@@ -742,7 +781,8 @@ extension BearyAPI {
             }
             let code = json["code"] as? Int
             let key = code.flatMap { Self.weatherKey(forWMOCode: $0) }
-            completion(.success((weatherKey: key, temperature: temp, city: json["city"] as? String)))
+            Self.storeRecentWeather(latitude: latitude, longitude: longitude, weatherKey: key, temperature: temp)
+            completion(.success((weatherKey: key, temperature: temp, city: json["city"] as? String, fetchedAt: Date(), fromCache: false)))
         }.resume()
     }
 
