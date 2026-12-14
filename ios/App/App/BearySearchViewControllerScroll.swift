@@ -6,7 +6,6 @@ extension BearySearchViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === self.scrollView else { return }
-        updateStickyBoxPosition()
         // 内联 GIF 可见性：滚动露出新行时开播、滚出时停播；偏移不足一行
         // 不重测（同 72pt 步长）；停稳时见下方两个回调强制重测。
         if !entryGIFRows.isEmpty {
