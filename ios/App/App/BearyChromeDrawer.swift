@@ -19,13 +19,12 @@ private enum BearyChromeDrawerMetrics {
     static let edgeShadowRadius: CGFloat = 18
     /// 交界柔影全开时不透明度（随进度乘 alpha）。
     static let edgeShadowAlpha: Float = 0.16
-    /// 深色下抽屉全开时首页提亮层 alpha（Li 2026-12-13 定：负一屏与首页
-    /// 同为 #0B0B0D 融在一起，打开时首页搞浅一点；2026-12-14 真机嫌
-    /// 0.11 太白洗淡，改 0.05）。白层 0.05 盖在 #0B0B0D 上约得
-    /// #171719；卡片 surface1 同步抬到约 #232326、仍比底亮一档，
-    /// 层级不塌；交界柔影与曲边描线补轮廓。浅色提亮层为 clear，
-    /// 不生效。
-    static let homeLightenAlpha: CGFloat = 0.05
+    /// 抽屉全开时首页罩层 alpha（Li 2026-12-14 定 v6）：深色白层
+    /// 0.05 提亮（旧 0.11 太白洗淡，底 #0B0B0D 约抬到 #171719、
+    /// 卡片约 #232326，与负一屏仍差一档）；浅色黑层 0.10 压暗，
+    /// 首页退后、负一屏浮前。alpha 随进度乘，深浅互斥。
+    static let homeLightenAlphaDark: CGFloat = 0.05
+    static let homeDimAlphaLight: CGFloat = 0.10
     /// 交界曲边描线宽（pt）：浅色抽屉与首页同为白底，圆角切口露出的
     /// 仍是同色，只靠裁切看不见曲线（Li 2026-12-13 真机「圆角还是
     /// 没有」）；沿首页左缘弯角描一根 line 色细线，深浅色都显形。
@@ -73,10 +72,14 @@ extension BearyChromeViewController {
         composeFabButton?.transform = bottomTransform
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerEdgeShadowView?.alpha = drawerSlideProgress
-        // 深色提亮层随内容右移（左缘贴内容左缘，不盖抽屉）、alpha 绑进度：
-        // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 即恢复。
+        // 罩层随内容右移（左缘贴内容左缘，不盖抽屉）、alpha 绑进度：
+        // 深色白提亮 0.05、浅色黑压暗 0.10（Li 2026-12-14 定 v6）；
+        // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 恢复。
         drawerHomeLightenView?.transform = CGAffineTransform(translationX: dx, y: 0)
-        drawerHomeLightenView?.alpha = drawerSlideProgress * BearyChromeDrawerMetrics.homeLightenAlpha
+        let veilAlpha = traitCollection.userInterfaceStyle == .dark
+            ? BearyChromeDrawerMetrics.homeLightenAlphaDark
+            : BearyChromeDrawerMetrics.homeDimAlphaLight
+        drawerHomeLightenView?.alpha = drawerSlideProgress * veilAlpha
         // 曲边描线随内容同位移、alpha 绑进度；恒置最前（提亮层之上，
         // 免得深色提亮把线洗淡），关着 alpha 0 不显形。
         if let stroke = drawerEdgeStrokeView {
@@ -173,10 +176,11 @@ extension BearyChromeViewController {
             shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerEdgeShadowView = shadow
-        // 深色首页提亮层：全屏盖在内容（页＋顶/底栏＋FAB）之上，
+        // 首页罩层（深色提亮／浅色压暗）：全屏盖在内容（页＋顶/底栏＋FAB）之上，
         // 打开时兼作右侧拦截层挡内容触摸（见 applyChromeContentTransforms），
-        // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色 clear，深浅切换
-        // 自动跟随、无需 trait 回调。层序由 bringChromeToFront 恒置最前
+        // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色黑，深浅切换
+        // 颜色自动跟随（alpha 档位在 applyChromeContentTransforms 按
+        // trait 取，切换后下一次进度／布局即对齐）。层序恒置最前
         // （veil 在其后添加、仍盖它）。alpha 由 applyChromeContentTransforms
         // 按进度设，关着时 0。
         let lighten = UIView()
@@ -184,7 +188,7 @@ extension BearyChromeViewController {
         lighten.isUserInteractionEnabled = false
         lighten.alpha = 0
         lighten.backgroundColor = UIColor { t in
-            t.userInterfaceStyle == .dark ? .white : .clear
+            t.userInterfaceStyle == .dark ? .white : .black
         }
         view.addSubview(lighten)
         NSLayoutConstraint.activate([
