@@ -442,9 +442,14 @@ extension BearyChromeViewController {
             // 下次同步/切日刷新纠正）；内存日缓存由切日静默刷新接管，不在此处碰。
             // 本地通知：落盘完成后重算（当天已写则取消今晚提醒）；回前台刷新是兜底。
             if let uid = SessionManager.shared.currentUser?.id {
-                BearyEntrySync.shared.upsertPublished(entryId: entryId, accountId: uid) {
+                BearyEntrySync.shared.upsertPublished(entryId: entryId, accountId: uid) { [weak self] in
                     BearyLocalNotifications.shared.refreshAll(force: true)
                     BearyWidgetSnapshotWriter.refresh()
+                    // 新照片进墙修复：发布此前只刷时间线，回顾页语料
+                    // 不刷新、新篇（尤其带图）不进照片墙，要等冷启动
+                    // 或连点刷新。等本地落盘完成再刷回顾页，语料并集
+                    // 读到的即含新篇的本地哈希媒体版。
+                    DispatchQueue.main.async { self?.profileVC?.reloadProfile() }
                 }
                 // 本地通知：服务端已确认落库，发布成功即撤当晚提醒，不等本地补拉；
                 // 补拉落盘成功时再撤一次、落盘完成即重算校正全量排程，闭合补拉竞态。
@@ -459,6 +464,11 @@ extension BearyChromeViewController {
             // 小组件快照随发布刷新（游客本地篇已落盘、登录篇 upsert
             // 完成回调里再刷一次，内容比对防无谓 reload）。
             BearyWidgetSnapshotWriter.refresh()
+            // 游客本地篇已落盘：立即刷回顾页语料，新照片当场进墙
+            // （登录态在上面 upsert 完成回调里刷，不重复）。
+            if SessionManager.shared.currentUser?.id == nil {
+                profileVC?.reloadProfile()
+            }
             guard token == self.latestPublishToken, self.presentedViewController == nil else { return }
             self.dismiss(animated: BearyMotion.animated(true)) {
                 // 发帖落点是原生时间线。

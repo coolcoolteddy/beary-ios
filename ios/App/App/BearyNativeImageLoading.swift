@@ -1240,6 +1240,17 @@ final class BearyImageLoader {
 
     /// URL 在原始字节层共享（见 loadRawData），各尺寸只各自解码、各自
     /// 按尺寸键存内存；磁盘文件本身早已按 URL 共享。
+    /// 缩略图 URL 对应的原图 URL：本站日记图路径且末段带 _t 后缀、
+    /// 且不是内容哈希引用（哈希图 thumb／原图都读同一份本地字节，
+    /// 回退无意义）时剥掉 _t；其余 nil。
+    private static func fullImageURLIfThumb(_ url: URL) -> URL? {
+        guard url.path.contains("/beary/api/images/"),
+              BearyCloudKitSync.contentHashKey(forImageURL: url) == nil else { return nil }
+        let last = url.lastPathComponent
+        guard last.hasSuffix("_t"), last.count > 2 else { return nil }
+        return url.deletingLastPathComponent().appendingPathComponent(String(last.dropLast(2)))
+    }
+
     @discardableResult
     func loadDetailed(url: URL, downsampleToWidth: CGFloat? = nil, completion: @escaping (Result<UIImage, BearyImageLoadError>) -> Void) -> URLSessionDataTask? {
         // 第七轮 #6：入口只读一次账号快照，整条链路（键生成、内存读、
@@ -1296,8 +1307,8 @@ final class BearyImageLoader {
         // 取消不重试，第二次失败即按现有失败态交付——离线时两次失败即停。
         // 重试复用同一在途记录与订阅表，调用方只收到一次最终回调；
         // entry.finishing 在失败分支复位，否则重试回包会被 live 门拦住。
-        func startRawLoad(attempt: Int) {
-            let (rawKey, rawId) = loadRawData(for: url, bucket: bucket) { [weak self, weak entry] result in
+        func startRawLoad(attempt: Int, loadURL: URL? = nil) {
+            let (rawKey, rawId) = loadRawData(for: loadURL ?? url, bucket: bucket) { [weak self, weak entry] result in
                 guard let self = self, let entry = entry else { return }
                 self.inFlightLock.lock()
                 let live = self.inFlight[key] === entry && !entry.subscribers.isEmpty && !entry.finishing
@@ -1319,7 +1330,12 @@ final class BearyImageLoader {
                             self.inFlightLock.lock()
                             entry.finishing = false
                             self.inFlightLock.unlock()
-                            startRawLoad(attempt: 1)
+                            // 旧图修复：缩略图（_t）失败时静默重试改走
+                            // 原图——历史服务端 key 的缩略图可能不存在
+                            // （媒体迁移删副本／从未生成），照片墙／搜索
+                            // 首图／年报等只认缩略图处会整格失败，时间线
+                            // 走原图却正常。非缩略图仍同 URL 重试一次。
+                            startRawLoad(attempt: 1, loadURL: Self.fullImageURLIfThumb(url) ?? url)
                         }
                     } else {
                         self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration, expiresAt: nil, result: .failure(err))
