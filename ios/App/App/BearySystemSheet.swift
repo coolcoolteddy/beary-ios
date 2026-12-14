@@ -239,13 +239,20 @@ enum BearySystemSheet {
     private static func installOutsideTapDismiss(for sheet: UIViewController) {
         guard let containerView = sheet.sheetPresentationController?.containerView else { return }
         let handler = OutsideTapDismissHandler(sheet: sheet)
+        // 手势的 target 与 delegate 都是弱引用，不强持有 handler：
+        // 只靠局部变量时装完即释放，点外手势永远没人接（2026-12-14
+        // Li 真机：所有弹窗点外部不能取消）。挂 associated object
+        // 到 sheet 上强持有，随 sheet 释放；同一 sheet 再呈现时
+        // 新 handler 覆盖旧的，旧手势在旧 container 上一并失效。
+        objc_setAssociatedObject(sheet, &outsideTapHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let tap = UITapGestureRecognizer(target: handler, action: #selector(OutsideTapDismissHandler.handleTap(_:)))
         tap.cancelsTouchesInView = false
         tap.delegate = handler
         containerView.addGestureRecognizer(tap)
     }
 
-    /// 点外手势的 target／delegate：由手势强持有，随 containerView 释放；sheet 只弱引用。
+    /// 点外手势的 target／delegate：由 sheet 的 associated object
+    /// 强持有（见 installOutsideTapDismiss）；sheet 只弱引用。
     private final class OutsideTapDismissHandler: NSObject, UIGestureRecognizerDelegate {
         private weak var sheet: UIViewController?
 
@@ -563,6 +570,7 @@ enum BearySystemSheet {
 }
 
 private var floatingShadowHandlerKey: UInt8 = 0
+private var outsideTapHandlerKey: UInt8 = 0
 
 /// 审查批2-41 的焦点移交子 VC（见 installAccessibilityFocusHandoff）。
 private final class SheetAccessibilityFocusViewController: UIViewController {
