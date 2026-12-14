@@ -1090,11 +1090,13 @@ final class BearyPublishCenter {
         }
     }
 
-    /// 失败（带原始错误）：网络给明确文案，401 走登录入口，
-    /// 其余走 message(forPublishError:)。
+    /// 失败（带原始错误）：网络先尝试回落本地待同步篇（见
+    /// fallbackToLocalPublish），回落不了才给离线文案留草稿；
+    /// 401 走登录入口，其余走 message(forPublishError:)。
     private func fail(_ runningJob: RunningJob, error: APIError) {
         dispatchPrecondition(condition: .onQueue(.main))
         if case .network = error {
+            if fallbackToLocalPublish(runningJob) { return }
             // 草稿交接前已确认落盘成功，故直接称已保存（旧口径按落盘成败分文案，
             // 本处落盘已是交接前提，不再分支）。
             fail(runningJob, message: NSLocalizedString("publish.offline_saved_draft", comment: ""))
@@ -1116,6 +1118,48 @@ final class BearyPublishCenter {
             return
         }
         fail(runningJob, message: Self.message(forPublishError: error))
+    }
+
+    /// 断网回落本地待同步篇（本地化批2支6）：配了同步路但
+    /// 上传／发布撞 .network（断网、对端不可达、iCloud 不
+    /// 可用）时，不再只留草稿——同一快照、同一 clientReq 改走
+    /// publishLocalOnly 落本地篇（deviceOnly 不置位，同步路
+    /// 恢复后由同步轮次带走，与无路待同步同口径）。草稿与
+    /// 本地篇二选一：本地落盘成功走 succeed 删草稿；本地组装
+    /// ／写盘失败走 fail 保留草稿且不留本地篇（upsert 失败
+    /// 不假成功，见 publishLocalOnly）。已上传成功的图片 key
+    /// 不进本地条目——buildLocalOnlyEntry 按本地文件进内容
+    /// 缓存，旧 server key 排删，同无路待同步口径。
+    /// 回 true = 已接管终态（本地任务已起跑）；回 false = 不
+    /// 符合回落条件，调用方按旧失败口径留草稿。同一任务只
+    /// 回落一次（didFallbackToLocal 防本地路再撞网络取字节
+    /// 时循环回落）。
+    private func fallbackToLocalPublish(_ runningJob: RunningJob) -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !runningJob.finished, !runningJob.didFallbackToLocal else { return false }
+        let snapshot = runningJob.job.snapshot
+        guard BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true,
+            deviceOnly: snapshot.deviceOnly,
+            localBucket: snapshot.localBucket,
+            hasTransport: runningJob.transport != nil,
+            accountId: snapshot.accountId) else { return false }
+        runningJob.didFallbackToLocal = true
+        runningJob.finished = true
+        running.removeValue(forKey: runningJob.key)
+        // 两阶段上传暂存原图：本地组装直接读草稿 .orig 进内容
+        // 缓存，暂存副本不再需要，清掉不留残留。
+        Self.deleteStagedOriginals(runningJob.pendingOriginals)
+        // 旧 pill 撤掉，本地任务起跑时挂自己的 pill（同 key
+        // 任务已摘除，publishLocalOnly 不会被在途守卫拒收）。
+        if runningJob.pill === currentPill {
+            runningJob.pill?.dismiss()
+            currentPill = nil
+        }
+        // onStarted 会再调一次（本地任务起跑口径）：速写器等
+        // 交接方的发布中标记本就未摘，重复置位无副作用；终态
+        // 仍只走 onPublished／onFailed 之一。
+        return publishLocalOnly(job: runningJob.job)
     }
 
     // MARK: - 失败可见与一键重试
@@ -1500,6 +1544,9 @@ final class BearyPublishCenter {
         /// 第 25 轮 18 项：本次失败是否走“打开草稿重试”入口（实况回包缺
         /// live_key 时置位，见 uploadNext；fail() 据此改走带入口的 toast）。
         var openDraftOnFailure = false
+        /// 是否已断网回落过本地待同步篇（本地化批2支6）：同一
+        /// 任务只回落一次，防本地组装再撞网络取字节时循环。
+        var didFallbackToLocal = false
         /// 两阶段上传：原图档的图在发布时先发了压缩版，暂存的原图文件按下标
         /// 记在这里；succeed 后后台补传、换 key（见 startOriginalSwap）。
         /// 失败终态时暂存由 fail() 清掉。
