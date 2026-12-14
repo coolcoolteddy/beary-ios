@@ -276,10 +276,16 @@ enum BearyEntrySyncStore {
     /// 经 loadDay 的回落口径一致；readableDataSummary 只读活盘，供
     /// markDiaryPartial 的状态计数用，不复用）。
     /// 同步读盘，调用方须在后台队列调。
-    static func loadReadableEntries(accountId: Int) -> [Entry]? {
-        guard let marker = loadCompletion(accountId: accountId),
-              marker.accountId == accountId,
-              let dir = accountDir(accountId: accountId) else { return nil }
+    /// requireCompletionMarker=false 只供只读投影（搜索/修复重建）显式
+    /// opt-in：标记缺失/账号不符时仍读本账号目录的可读日（目录本身按
+    /// accountId 分，不串号），调用方必须按部分归档呈现、不得据此写
+    /// 标记或当全量用。默认 true，存量调用方语义不变。
+    static func loadReadableEntries(accountId: Int, requireCompletionMarker: Bool = true) -> [Entry]? {
+        if requireCompletionMarker {
+            guard let marker = loadCompletion(accountId: accountId),
+                  marker.accountId == accountId else { return nil }
+        }
+        guard let dir = accountDir(accountId: accountId) else { return nil }
         var merged: [Entry] = []
         var anyReadable = false
         for dayKey in dayKeys(in: dir) {
