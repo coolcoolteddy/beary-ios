@@ -19,10 +19,13 @@ import Foundation
 // 没推过的本机日记当已删处理（见 BearyEntrySync.finishDiaryRun 的
 // “拉取集合即全集”语义），所以推是必需的、不是优化。
 //
-// 引擎状态（CKSyncEngine.StateSerialization）P1 不落盘：每次启动以
-// nil 建引擎、全量拉一次重建镜像；待发改动不落盘，靠推阶段从本地
-// store 重新推导。镜像只活在内存里，进程死即丢，不存在“旧镜像＋新
-// token”的错位。
+// 引擎状态（CKSyncEngine.StateSerialization）仍不落盘：每次启动以
+// nil 建引擎、全量拉一次重建镜像。待发改动自本地化批2支5 起登记
+// 持久 outbox 脏表（BearySyncOutbox）：enqueueSave／enqueueDelete
+// 同步落盘，引擎新建时按表恢复待发集（save 从本地条目重建
+// record、delete 直接入队），发送成功摘表、失败记 attempts 与
+// 退避时刻；推阶段的现场重算保留作播种兜底。镜像只活在内存里，
+// 进程死即丢，不存在“旧镜像＋新 token”的错位。
 //
 // 媒体内容寻址：Application Support/icloud-media/<sha256>（持久目录，
 // 旧 Caches 存量校验迁入，见媒体存储段），图片／实况视频／视频／
@@ -135,6 +138,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.pendingSaves = [:]
             self.pendingDeletes = []
             self.lastSendErrors = [:]
+            self.outboxRestoredForEngine = false
             return engine
         }
         if let engine {
@@ -628,6 +632,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
+    /// 本引擎是否已按 outbox 恢复过待发集（引擎新建后只恢复
+    /// 一次；stop 后复位，下个引擎重新恢复）。stateLock 保护。
+    private var outboxRestoredForEngine = false
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
 
     /// uploadMedia / uploadMediaFile 记下的图宽高（key -> [w, h]）：
@@ -682,6 +689,46 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 BearyLog.debug(tag: "BearyCloudKitSync", "create zone failed: %@", error.localizedDescription)
             }
         }
+        restorePendingFromOutbox()
+    }
+
+    /// 按持久 outbox 恢复待发集（本地化批2支5，重启恢复）：
+    /// delete 项直接入待删集；save 项从本地条目重建 record 入
+    /// 待发集（条目已转只留本机则改记 delete、条目已不在本地
+    /// 且不在回收站则摘表——无物可推，残留登记只会空转退避）。
+    /// 每引擎只跑一次；恢复走 enqueueSave／enqueueDelete 同路，
+    /// 登记的 attempts／退避时刻不被恢复动作清掉。
+    private func restorePendingFromOutbox() {
+        let shouldRestore = stateLock.withLock { () -> Bool in
+            if outboxRestoredForEngine { return false }
+            outboxRestoredForEngine = true
+            return true
+        }
+        guard shouldRestore else { return }
+        let items = BearySyncOutbox.load(accountId: accountId)
+        guard !items.isEmpty else { return }
+        let saveIds = Set(items.filter { $0.op == .save }.map { $0.entryId })
+        let localById = Dictionary(
+            (BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: saveIds) ?? [])
+                .compactMap { entry in entry.id.map { ($0, entry) } },
+            uniquingKeysWith: { first, _ in first })
+        let trashIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
+        for item in items {
+            switch item.op {
+            case .delete:
+                enqueueDelete(entryId: item.entryId)
+            case .save:
+                if let entry = localById[item.entryId], let record = recordForPublish(entry: entry) {
+                    enqueueSave(record)
+                } else if localById[item.entryId] != nil || trashIds.contains(item.entryId) {
+                    // 已转只留本机（recordForPublish 拦推）或已进
+                    // 回收站：意图已变删除，对端副本待删。
+                    enqueueDelete(entryId: item.entryId)
+                } else {
+                    _ = BearySyncOutbox.clear(accountId: accountId, entryIds: [item.entryId], op: .save)
+                }
+            }
+        }
     }
 
     /// 待发集重报给新引擎（引擎每次启动都是新的，state 不落盘）。
@@ -701,6 +748,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             pendingSaves[record.recordID] = record
             engine?.state.add(pendingRecordZoneChanges: [.saveRecord(record.recordID)])
         }
+        // outbox 登记（本地化批2支5）：只登记日记条目，收藏／
+        // profile-assets 记录不进脏表（各自腿整批重算）。登记在
+        // stateLock 外做，锁序不与 outbox 锁嵌套。
+        if let entryId = entryId(from: record.recordID) {
+            BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .save,
+                                   nowMs: Int(Date().timeIntervalSince1970 * 1000))
+        }
     }
 
     private func enqueueDelete(entryId: String) {
@@ -710,6 +764,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             pendingDeletes.insert(id)
             engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
         }
+        BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .delete,
+                               nowMs: Int(Date().timeIntervalSince1970 * 1000))
     }
 
     private func hasPendingChanges() -> Bool {
@@ -1688,6 +1744,13 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 }
             }
         case .sentRecordZoneChanges(let sent):
+            // outbox 结算集（本地化批2支5）：锁内只收集 id，锁外
+            // 再摘表／记失败，锁序不嵌套。
+            var settledSaveIds = Set<String>()
+            var settledDeleteIds = Set<String>()
+            var failedSaveIds = Set<String>()
+            var failedDeleteIds = Set<String>()
+            var firstFailure: Error?
             stateLock.withLock {
                 for record in sent.savedRecords {
                     if let entryId = entryId(from: record.recordID) {
@@ -1698,6 +1761,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         profileAssetsMirror = record
                     }
                     pendingSaves.removeValue(forKey: record.recordID)
+                    if let entryId = entryId(from: record.recordID) { settledSaveIds.insert(entryId) }
                 }
                 for recordID in sent.deletedRecordIDs {
                     if let entryId = entryId(from: recordID) {
@@ -1708,16 +1772,33 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         profileAssetsMirror = nil
                     }
                     pendingDeletes.remove(recordID)
+                    if let entryId = entryId(from: recordID) { settledDeleteIds.insert(entryId) }
                 }
                 for failed in sent.failedRecordSaves {
                     pendingSaves.removeValue(forKey: failed.record.recordID)
                     lastSendErrors[failed.record.recordID] = failed.error
+                    if let entryId = entryId(from: failed.record.recordID) { failedSaveIds.insert(entryId) }
+                    if firstFailure == nil { firstFailure = failed.error }
                 }
                 // failedRecordDeletes 是 [CKRecord.ID: CKError] 字典，不是结构体数组。
                 for (recordID, error) in sent.failedRecordDeletes {
                     pendingDeletes.remove(recordID)
                     lastSendErrors[recordID] = error
+                    if let entryId = entryId(from: recordID) { failedDeleteIds.insert(entryId) }
+                    if firstFailure == nil { firstFailure = error }
                 }
+            }
+            // 发送成功摘表、失败记 attempts＋退避（重启后按表
+            // 恢复待发集并继续退避，不再只靠内存 pending）。
+            _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledSaveIds, op: .save)
+            _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledDeleteIds, op: .delete)
+            let failedIds = failedSaveIds.union(failedDeleteIds)
+            if !failedIds.isEmpty {
+                _ = BearySyncOutbox.markFailure(
+                    accountId: accountId, entryIds: failedIds,
+                    error: firstFailure?.localizedDescription ?? "icloud send failed",
+                    nowMs: Int(Date().timeIntervalSince1970 * 1000),
+                    jitterUnit: Double.random(in: 0...1))
             }
         case .accountChange:
             // Apple ID 变了：本 transport 的引擎与镜像全部作废；路由层丢弃
@@ -1729,7 +1810,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         case .stateUpdate, .fetchedDatabaseChanges, .sentDatabaseChanges,
              .willFetchChanges, .didFetchChanges, .willSendChanges, .didSendChanges,
              .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
-            // stateSerialization P1 不落盘；单 zone，无数据库级变化要处理。
+            // stateSerialization 不落盘（待发集靠 outbox 恢复）；
+            // 单 zone，无数据库级变化要处理。
             break
         }
     }

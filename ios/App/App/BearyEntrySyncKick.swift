@@ -174,8 +174,34 @@ extension BearyEntrySync {
             if road.kind == .iCloud {
                 self.trashFailedAccountId = nil
             }
-            // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复）。
+            // outbox 播种与退避门（本地化批2支5）：日记腿开跑前按
+            // 现场重算集合播种持久脏表（localOrigin 非只留本机 =
+            // 待推、回收站＋只留本机 = 待删对端副本）；非手动
+            // kick 且全表都在退避未到期时本轮不跑日记腿，记失败
+            // 态、设定时器到期再 kick——断网时不再靠回前台／下拉
+            // 反复撞对端。手动立即同步（force）是用户意图，绕过
+            // 退避门照常跑；新脏篇（attempts 为 0）也不被旧退避
+            // 拖住（见 BearySyncOutbox.backoffUntilMs）。
+            var diaryBackoffGated = false
             if road.kind != .local && self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
+                let localOnly = BearyEntrySyncStore.localOnlyEntries(accountId: userId)
+                var saves = Set<String>()
+                var deletes = Set((BearyTrashSyncStore.loadAll(accountId: userId) ?? []).map { $0.id })
+                for entry in localOnly {
+                    guard let entryId = entry.id, !entryId.isEmpty else { continue }
+                    if entry.isDeviceOnly { deletes.insert(entryId) } else { saves.insert(entryId) }
+                }
+                let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                let items = BearySyncOutbox.reconcile(accountId: userId, saves: saves, deletes: deletes, nowMs: nowMs)
+                if !force, let retryAtMs = BearySyncOutbox.backoffUntilMs(items: items, nowMs: nowMs) {
+                    diaryBackoffGated = true
+                    self.diaryFailedAccountId = userId
+                    self.scheduleOutboxRetry(accountId: userId, atMs: retryAtMs)
+                }
+            }
+            // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复；
+            // 另加 outbox 退避门，见上）。
+            if !diaryBackoffGated && road.kind != .local && self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
                 self.syncingAccountId = userId
                 // 重跑清掉上次的失败态，状态行先显“正在同步”。
                 self.diaryFailedAccountId = nil
@@ -276,6 +302,28 @@ extension BearyEntrySync {
         }
     }
 
+    /// outbox 退避定时器（本地化批2支5）：到期在同步队列上再
+    /// kick 该账号（非 force，退避门会复核——期间有新脏篇到期
+    /// 也一并带走）。调用方须在同步串行队列上；同账号只留一支，
+    /// 重设先取消旧的。触发时复核当前账号：切号后旧账号的定时
+    /// 器不替旧号发同步（其脏表留待下次登录该号时恢复）。
+    func scheduleOutboxRetry(accountId: Int, atMs: Int) {
+        outboxRetryWorkItems[accountId]?.cancel()
+        let delay = max(0.1, Double(atMs - Int(Date().timeIntervalSince1970 * 1000)) / 1000)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.queue.async { [weak self] in
+                guard let self = self else { return }
+                self.outboxRetryWorkItems[accountId] = nil
+                let current = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+                guard current == accountId else { return }
+                self.kickIfNeeded(userId: accountId)
+            }
+        }
+        outboxRetryWorkItems[accountId] = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
     func noteLoggedOut() {
         // LAN piece 2：登出即失效在途 LAN 轮次——必须在调用时立刻做，
         // 不能排进同步队列等排空：队列里若还积压着上一轮的活，bump 会
@@ -315,6 +363,10 @@ extension BearyEntrySync {
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
             // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
             self.refetchDrainingAccountIds.removeAll()
+            // outbox 退避定时器：登出全取消，不替旧账号在后台重试
+            // （脏表本身保留，下次登录 kick 按表恢复退避判定）。
+            for work in self.outboxRetryWorkItems.values { work.cancel() }
+            self.outboxRetryWorkItems.removeAll()
             DispatchQueue.main.async {
                 self.currentFailedLegTitles = []
                 self.pendingRefetchAccountId = nil

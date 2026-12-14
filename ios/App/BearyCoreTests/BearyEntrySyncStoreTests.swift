@@ -22,11 +22,13 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.setUp()
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         BearyTombstoneStore.clearAll(accountId: testAccountId)
+        BearySyncOutbox.purge(accountId: testAccountId)
     }
 
     override func tearDown() {
         BearyTombstoneStore.clearAll(accountId: testAccountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        BearySyncOutbox.purge(accountId: testAccountId)
         super.tearDown()
     }
 
@@ -1023,4 +1025,70 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.count ?? 0, 0)
     }
 
+
+    // MARK: - outbox 持久脏表（本地化批2支5）
+
+    func testOutboxUpsertPersistsAndPreservesAttemptsOnReseed() {
+        XCTAssertTrue(BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000))
+        _ = BearySyncOutbox.markFailure(accountId: testAccountId, error: "boom", nowMs: 2000, jitterUnit: 0.5)
+        // 重读即重启恢复口径：attempts／退避时刻／lastError 都在。
+        var items = BearySyncOutbox.load(accountId: testAccountId)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.attempts, 1)
+        XCTAssertEqual(items.first?.nextRetryAtMs, 2000 + 30_000)
+        XCTAssertEqual(items.first?.lastError, "boom")
+        // 同 op 重复播种不清失败计数。
+        _ = BearySyncOutbox.reconcile(accountId: testAccountId, saves: ["e1"], deletes: [], nowMs: 3000)
+        items = BearySyncOutbox.load(accountId: testAccountId)
+        XCTAssertEqual(items.first?.attempts, 1)
+        XCTAssertEqual(items.first?.nextRetryAtMs, 32_000)
+    }
+
+    func testOutboxOpFlipResetsAndDeleteWinsReconcile() {
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
+        _ = BearySyncOutbox.markFailure(accountId: testAccountId, error: "boom", nowMs: 2000, jitterUnit: 0.5)
+        // 同 id 同时在 saves 与 deletes：delete 胜且是新意图，清零立即可试。
+        let items = BearySyncOutbox.reconcile(accountId: testAccountId, saves: ["e1"], deletes: ["e1"], nowMs: 5000)
+        XCTAssertEqual(items.first?.op, .delete)
+        XCTAssertEqual(items.first?.attempts, 0)
+        XCTAssertEqual(items.first?.nextRetryAtMs, 5000)
+        XCTAssertNil(items.first?.lastError)
+    }
+
+    func testOutboxBackoffExponentialJitterAndCap() {
+        // jitterUnit 0.5 即倍率 1.0：30→60→120 秒指数翻倍。
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 1, jitterUnit: 0.5), 30)
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 2, jitterUnit: 0.5), 60)
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 3, jitterUnit: 0.5), 120)
+        // jitter 两端 0.8／1.2 倍，封顶 30 分钟不被 jitter 顶破。
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 1, jitterUnit: 0), 24, accuracy: 0.001)
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 1, jitterUnit: 1), 36, accuracy: 0.001)
+        XCTAssertEqual(BearySyncOutbox.backoffSeconds(attempts: 20, jitterUnit: 1), 30 * 60)
+    }
+
+    func testOutboxBackoffGateOnlyWhenAllItemsBackingOff() {
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
+        // 新登记未失败：到期可跑，门不拦。
+        XCTAssertNil(BearySyncOutbox.backoffUntilMs(items: BearySyncOutbox.load(accountId: testAccountId), nowMs: 1000))
+        _ = BearySyncOutbox.markFailure(accountId: testAccountId, error: "boom", nowMs: 1000, jitterUnit: 0.5)
+        XCTAssertEqual(BearySyncOutbox.backoffUntilMs(items: BearySyncOutbox.load(accountId: testAccountId), nowMs: 2000), 31_000)
+        // 到期后门开。
+        XCTAssertNil(BearySyncOutbox.backoffUntilMs(items: BearySyncOutbox.load(accountId: testAccountId), nowMs: 31_000))
+        // 退避中来新脏篇：新篇到期，整轮不被旧退避拖住。
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e2", op: .save, nowMs: 2000)
+        XCTAssertNil(BearySyncOutbox.backoffUntilMs(items: BearySyncOutbox.load(accountId: testAccountId), nowMs: 2000))
+    }
+
+    func testOutboxClearMatchesOpAndPurgeRemovesFile() {
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e2", op: .delete, nowMs: 1000)
+        // op 对不上不摘（save 成功不摘同 id 的 delete 登记）。
+        XCTAssertFalse(BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e2"], op: .save))
+        XCTAssertEqual(BearySyncOutbox.load(accountId: testAccountId).count, 2)
+        XCTAssertFalse(BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e1"], op: .save))
+        XCTAssertTrue(BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e2"], op: .delete))
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e3", op: .save, nowMs: 1000)
+        BearySyncOutbox.purge(accountId: testAccountId)
+        XCTAssertTrue(BearySyncOutbox.load(accountId: testAccountId).isEmpty)
+    }
 }

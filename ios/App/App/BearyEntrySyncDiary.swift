@@ -228,6 +228,20 @@ extension BearyEntrySync {
                     }
                     self.diaryFailedAccountId = nil
                     self.syncedAccountIdThisLaunch = run.accountId
+                    // outbox 成功摘表（本地化批2支5）：本轮拉回集合
+                    // 里的 save 项已确认在对端，摘掉；delete 项只摘
+                    // 已不在回收站的（回收站里还有的删除传播归
+                    // 回收站腿／下轮播种，不凭日记腿成功提前摘、
+                    // 清掉它的失败计数）。摘空即取消退避定时器。
+                    _ = BearySyncOutbox.clear(accountId: run.accountId, entryIds: fetchedIds, op: .save)
+                    let trashIds = Set((BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []).map { $0.id })
+                    let settledDeletes = Set(BearySyncOutbox.load(accountId: run.accountId)
+                        .filter { $0.op == .delete && !trashIds.contains($0.entryId) }
+                        .map { $0.entryId })
+                    if BearySyncOutbox.clear(accountId: run.accountId, entryIds: settledDeletes, op: .delete) {
+                        self.outboxRetryWorkItems[run.accountId]?.cancel()
+                        self.outboxRetryWorkItems[run.accountId] = nil
+                    }
                     // 发布后补拉待办：本轮全量同步已拉回的篇不再待补拉——
                     // 把已在拉到集合里的待办摘掉（“同步中”后缀随之清掉，
                     // 不等下次 kick 的重拉）；本轮没拉到的待办留待重拉。
@@ -280,6 +294,16 @@ extension BearyEntrySync {
             diaryFailedAccountId = run.accountId
             // r17-C2：分页/写盘中断记 partial（盘上是上一份完整版本，仍可读）。
             self.markDiaryPartial(accountId: run.accountId)
+            // outbox 失败记账＋退避定时器（本地化批2支5）：全表
+            // attempts+1、排下次重试时刻并落盘，到期自动再 kick，
+            // 不再只等回前台／下拉。表空（纯拉取失败、无脏篇）不
+            // 设定时器，维持 kick 驱动的旧口径。
+            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            if let retryAtMs = BearySyncOutbox.markFailure(
+                accountId: run.accountId, error: "diary sync round failed",
+                nowMs: nowMs, jitterUnit: Double.random(in: 0...1)) {
+                scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+            }
         }
         publishCombinedSyncState(for: run.accountId)
     }
