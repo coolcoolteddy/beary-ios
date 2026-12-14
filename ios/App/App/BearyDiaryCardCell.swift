@@ -1062,7 +1062,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 卡正文字号 17pt（2026-11-29 Li 定 16pt；2026-12-08 Li 改 17pt；短句 19／长文 16.5 已作废）。
     /// 仅表情放大（2026-11-18 Li 定）叠加其上：1–3 个纯表情时基准字号 ×2，
-    /// 显示与量算都走此处，行间距（lineHeight×0.36）跟字号走。
+    /// 显示与量算都走此处，行间距按字号×1.41 口径跟字号走。
     var currentBodyFontSize: CGFloat {
         guard let entry = currentEntry else { return 17 }
         let base: CGFloat = 17
@@ -1134,7 +1134,7 @@ extension BearyDiaryCardCell {
 
     /// 正文纯文本高度：与 attributedBody 同款字体 + 行高倍数，只量文字本身，
     /// 不含心情缀尾附件（附件只占末行尾部，可忽略）。
-    /// font 为 nil 时按 diaryBodyFont（17）量；时间线行走下面 lineSpacing 口径变体（与 1.36 倍同值）。
+    /// font 为 nil 时按 diaryBodyFont（17）量；时间线行走下面 lineSpacing 口径变体（与正文统一口径同 pitch）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineHeightMultiple: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
         let paragraph = NSMutableParagraphStyle()
@@ -1155,7 +1155,7 @@ extension BearyDiaryCardCell {
 
     /// 正文纯文本高度（lineSpacing 口径）：与上面 lineHeightMultiple 版同款，
     /// 只把行高倍数换成行间距离，供时间线行高估算与 configure 内正文段落同口径
-    /// （行距 pitch 与 1.36 倍同值，首行顶不垫空白）。
+    /// （行距 pitch 与正文统一口径同值，首行顶不垫空白）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineSpacing: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
         let paragraph = NSMutableParagraphStyle()
@@ -1194,7 +1194,7 @@ extension BearyDiaryCardCell {
 
     /// 单行高（lineSpacing 口径）：与上面 lineHeightMultiple 版同款，
     /// 只把行高倍数换成行间距离，供 estimatedCardHeight 与显示同口径
-    /// （单行不含行间距离，行 pitch 与 1.36 倍同值，首行顶不垫空白）。
+    /// （单行不含行间距离，行 pitch 与正文统一口径同值，首行顶不垫空白）。
     static func estimatedSingleLineHeight(lineSpacing: CGFloat, font: UIFont? = nil) -> CGFloat {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
@@ -1223,8 +1223,8 @@ extension BearyDiaryCardCell {
         // 与显示（currentBodyFontSize 同口径）同字号量。
         var bodyFont = BearyDynamicType.diaryBodyFont()
         if BearyText.isEmojiOnlyBodyText(text) { bodyFont = bodyFont.withSize(bodyFont.pointSize * BearyText.emojiOnlyFontScale) }
-        // 行距与显示同口径：lineSpacing = bodyFont.lineHeight × 0.36，行 pitch 与 1.36 倍同值。
-        let lineSpacing = bodyFont.lineHeight * 0.26
+        // 行距与显示同口径：bodyLineSpacing，行 pitch = 字号×1.41。
+        let lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         let fullHeight = estimatedTextHeight(text, width: contentWidth, lineSpacing: lineSpacing, font: bodyFont)
         let singleHeight = estimatedSingleLineHeight(lineSpacing: lineSpacing, font: bodyFont)
         // lineSpacing 口径：单行高不含间距，行数须按 (full + spacing) / (single + spacing) 计；

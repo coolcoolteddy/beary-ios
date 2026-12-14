@@ -23,7 +23,7 @@ extension BearyProfileViewController {
         let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return NSAttributedString(string: "") }
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.36
+        paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         let rendered = BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         guard rendered.string.count > limit else { return rendered }
         let prefixLength = rendered.string.prefix(limit).utf16.count

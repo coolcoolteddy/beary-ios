@@ -455,10 +455,11 @@ extension BearyComposerViewController {
             headlineClearHitButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         // 2026-11-22 纵向位置修（问题 A）：标题字顶离顶栏分隔线约 19pt，
-        // 正文首行字顶离标题分隔线也应约 19pt 才平均；1.7 倍行高使正文首行字顶
-        // 本就比标题多低约 13pt（首行基线在片段顶 + ascender×1.7），故标题后
-        // 间距取 6（6 + 13 ≈ 19），原 10 会让正文再低 4pt。
-        contentStack.setCustomSpacing(6, after: headlineWrap)
+        // 正文首行字顶离标题分隔线也应约 19pt 才平均。2026-12-14 正文行距
+        // 收紧到字号×1.41 后首行行片段变矮、字顶上移，标题后间距按旧
+        // 1.7 倍与新 pitch 差的一半补回，视觉空距与收紧前一致。
+        let headlineBodySpacing = 6 + max(0, (bodyFont.lineHeight * 1.7 - bodyFont.pointSize * BearyDynamicType.bodyLineHeightRatio) / 2)
+        contentStack.setCustomSpacing(headlineBodySpacing, after: headlineWrap)
     }
 
     @objc func clearHeadline() {
@@ -540,12 +541,12 @@ extension BearyComposerViewController {
         // 无框正文：透明底。正式修法（2026-10-26，微信输入法×编辑器隔离结论）：
         // 根因是正文区自身滚动关闭——isScrollEnabled=false 时微信输入法打不上字，
         // 改 true 后真机已证实能打，故自身滚动保持开启，绝不能改回去。
-        // typingAttributes 恢复段落样式 lineHeightMultiple=1.7（网页版行高）：
+        // typingAttributes 恢复段落样式（正文统一行距，字号×1.41）：
         // 之前去掉段落样式只证明了它单独不是根因；段落样式×可滚动这个组合此前
         // 从未在真机验过，组合待真机复验。
-        // 已填入的正文行高仍由 applyBodyLineHeight() 套 1.7（见 setupEditContent/restoreDraft）。
+        // 已填入的正文行高仍由 applyBodyLineHeight() 套统一口径（见 setupEditContent/restoreDraft）。
         // 编辑器批：倍数抽成局部量，placeholder 基线偏移与 caret 锚定同用它（见下）。
-        let bodyLineMultiple: CGFloat = 1.7
+        let bodyLineMultiple = BearyDynamicType.bodyLineHeightMultiple
         let bodyParagraph = NSMutableParagraphStyle()
         bodyParagraph.lineHeightMultiple = bodyLineMultiple
         textView.typingAttributes = [.font: bodyFont, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraph]
@@ -576,7 +577,7 @@ extension BearyComposerViewController {
             // 自身滚动开启后 textView 无内在高度：先给下限 140（正式修法前原值），
             // 实际高度由 updateTextViewHeight() 随 contentSize 动态更新（下限 140、上限按 sheet 封顶算）。
             textHeightConstraint,
-            // 编辑器批同款（基线对齐）：1.7 倍行高把首行基线推到片段顶 + ascender × 倍数，
+            // 编辑器批同款（基线对齐）：行高倍数把首行基线推到片段顶 + ascender × 倍数，
             // 占位 label 若贴顶 0，其基线会比打出来的字高 ascender × (倍数 − 1)，
             // 空态占位与落字位置对不上；占位顶下移该量，让两者基线重合。
             placeholderTop,
@@ -653,15 +654,15 @@ extension BearyComposerViewController {
         heightConstraint.constant = target
     }
 
-    /// 已填入的正文套 1.7 行高（只换呈现属性，不改文字与光标语义；空文本只留 typingAttributes）。
+    /// 已填入的正文套统一行高（字号×1.41）（只换呈现属性，不改文字与光标语义；空文本只留 typingAttributes）。
     func applyBodyLineHeight() {
         let current = textView.attributedText ?? NSAttributedString()
         guard current.length > 0 else { return }
         let savedRange = textView.selectedRange
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.7
+        paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         // 只换呈现属性：附件格原样保留（熊脸图与内联 GIF 不被纯文本重建吃掉），
-        // 文字格换正文字体 + 墨色 + 1.7 行高。
+        // 文字格换正文字体 + 墨色 + 统一行高。
         let styled = NSMutableAttributedString()
         let fullString = current.string as NSString
         current.enumerateAttributes(in: NSRange(location: 0, length: current.length), options: []) { attrs, range, _ in

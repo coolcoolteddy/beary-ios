@@ -41,9 +41,9 @@ extension BearyDiaryCardCell {
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
-    /// F2：正文 17pt（首页）、行距 lineHeight×0.36（段落样式实现，非默认行高；行 pitch 与 1.36 倍同值）。
+    /// F2：正文 17pt（首页）、行距 pitch = 字号×1.41（段落样式实现，非默认行高）。
     /// 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，
-    /// 显示与量算（折叠判断、行高估算）都走 currentBodyFontSize，行间距（lineHeight×0.36）跟字号走。
+    /// 显示与量算（折叠判断、行高估算）都走 currentBodyFontSize，行间距按统一口径跟字号走。
     func attributedBody(_ text: String, fontSize: CGFloat) -> NSAttributedString {
         // C8 + R8 卡片内部分：正文字号一律走 scaledFont（两模式统一
         // diaryBodyFont 17，默认档点数不变）；contentLabel 侧
@@ -52,11 +52,11 @@ extension BearyDiaryCardCell {
         // configure 同样按新档重解）；装饰性小字不动。
         let bodyFont = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize))
         let paragraph = NSMutableParagraphStyle()
-        // lineSpacing 代替 lineHeightMultiple：行 pitch 与 1.36 倍同值
-        // （19.1pt 行高＋6.9pt 行距＝26.0pt 行 pitch），但只加行间距离、
+        // lineSpacing 代替 lineHeightMultiple：行 pitch = 字号×1.41
+        // （17pt 约 24pt），但只加行间距离、
         // 不垫首行顶——倍数会把首行字形顶下去约 15pt，是作者行到正文
         // 空一截的根因；纯表情 ×2 时 bodyFont 已含放大，行距跟着走。
-        paragraph.lineSpacing = bodyFont.lineHeight * 0.26
+        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
         paragraph.lineBreakMode = .byCharWrapping
         // 2026-12-05 三套审查 L-02：标点避头尾——段落样式会覆盖 label 的

@@ -59,6 +59,24 @@ enum BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 17), textStyle: .body)
     }
 
+    /// 正文行距统一口径（2026-12-14 Li 定收紧）：行 pitch = 字号 × 1.41
+    /// （17pt 正文 pitch 约 24pt，旧约 26pt；编辑器旧 1.7 倍行高一并收）。
+    /// 全 App 日记正文／摘要／引用／评论／编辑器同走本口径，标题行距不动。
+    /// Dynamic Type 按比例走：pitch 随缩放后字号等比，不写固定 pt。
+    static let bodyLineHeightRatio: CGFloat = 1.41
+
+    /// lineSpacing 口径（只加行间距离、首行顶不垫空白）：pitch 减字体自然行高。
+    static func bodyLineSpacing(for font: UIFont) -> CGFloat {
+        max(0, font.pointSize * bodyLineHeightRatio - font.lineHeight)
+    }
+
+    /// lineHeightMultiple 口径（倍数乘自然行高）：与上面同 pitch。
+    /// 倍数只取决于字体度量比，取正文字体算一份全 App 共用。
+    static var bodyLineHeightMultiple: CGFloat {
+        let font = diaryBodyFont()
+        return font.pointSize * bodyLineHeightRatio / font.lineHeight
+    }
+
     /// 日记标题 18pt 粗体（卡片／详情日记标题；其余页面的名字行亦用本入口；2026-12-10 Li 定：标题须比正文 17pt 大）。
     static func cardTitleFont() -> UIFont {
         scaledFont(for: UIFont.boldSystemFont(ofSize: 18))

@@ -214,10 +214,10 @@ extension BearyComposerViewController {
     }
 
     /// 正文回填统一入口：记号转回熊脸附件（与标题 setHeadlineText 同款中间层），
-    /// typingAttributes 复位为正文字体 + 1.7 行高，免得附件后打字跟错样式。
+    /// typingAttributes 复位为正文字体 + 统一行高（字号×1.41），免得附件后打字跟错样式。
     func bodyParagraphStyle() -> NSMutableParagraphStyle {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.7
+        paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
         return paragraph
     }

@@ -255,7 +255,15 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         summaryLabel.adjustsFontForContentSizeCategory = true
         summaryLabel.textColor = BearyColors.ink
         summaryLabel.lineBreakMode = .byCharWrapping
-        summaryLabel.text = conflictSummary(snapshot)
+        // 摘要是日记正文，行距走全 App 正文统一口径（字号×1.41）。
+        let summaryStyle = NSMutableParagraphStyle()
+        summaryStyle.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
+        summaryStyle.lineBreakMode = .byCharWrapping
+        summaryLabel.attributedText = NSAttributedString(string: conflictSummary(snapshot), attributes: [
+            .font: BearyDynamicType.diaryBodyFont(),
+            .foregroundColor: BearyColors.ink,
+            .paragraphStyle: summaryStyle,
+        ])
         summaryLabel.isAccessibilityElement = false
 
         let metaLabel = UILabel()

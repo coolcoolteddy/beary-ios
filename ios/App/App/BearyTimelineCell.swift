@@ -990,13 +990,13 @@ final class BearyTimelineCell: UITableViewCell {
         // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
         // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
         metaStack.addArrangedSubview(moreButton)
-        // 2026-12-10 Li 定：正文行距 pitch 约 26pt（19.1×1.36），标题→正文
+        // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
         // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
         // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.26
+        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: entry.content ?? ""))
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
