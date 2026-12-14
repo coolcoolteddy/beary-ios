@@ -21,15 +21,19 @@ final class BearyDeveloperMode {
     private static let enabledKey = "beary_developer_mode_enabled"
 
     /// 开发者模式总开关（持久化；模拟态本身不持久，重启即清）。
-    /// Release 隔离：正式包恒为关——DEBUG 包开过再覆盖装正式包时，
-    /// 持久开关直接失效，横幅、设置行、Plus 本机解锁全不生效
-    /// （连点入口本就只在 DEBUG 构建里存在）。
-    var isEnabled: Bool {
+    /// 可用范围：DEBUG 与测试版（TF）可用，商店版恒关——开过再覆盖装
+    /// 商店版时持久开关直接失效，横幅、设置行、Plus 本机解锁全不生效。
+    /// TF 是 Release 构建，只认 DEBUG 会让连点入口在 TF 里不存在。
+    static var isAvailable: Bool {
         #if DEBUG
-        return UserDefaults.standard.bool(forKey: Self.enabledKey)
+        return true
         #else
-        return false
+        return BearyPlusGate.isTestFlight
         #endif
+    }
+
+    var isEnabled: Bool {
+        Self.isAvailable && UserDefaults.standard.bool(forKey: Self.enabledKey)
     }
 
     private static let plusOverrideKey = "beary_developer_mode_plus_override"
@@ -38,11 +42,7 @@ final class BearyDeveloperMode {
     /// 不动服务端、不影响真实 Plus 状态；关掉即恢复真实状态）。
     /// 退出开发者模式后不生效（见 effectivePlus），重进开发者模式恢复。
     var plusOverride: Bool {
-        #if DEBUG
-        return UserDefaults.standard.bool(forKey: Self.plusOverrideKey)
-        #else
-        return false
-        #endif
+        Self.isAvailable && UserDefaults.standard.bool(forKey: Self.plusOverrideKey)
     }
 
     func setPlusOverride(_ enabled: Bool) {

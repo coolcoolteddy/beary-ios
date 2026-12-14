@@ -259,12 +259,12 @@ extension BearySettingsViewController {
         versionFooterWrap.addSubview(label)
         // 开发者模式入口（2026-11-08 新增）：版本号连点 5 次进入，平时完全看不见；
         // 手势挂在版本行 label 上（不挂整条 wrap，避免点隐私／协议链接也计入连点）。
-        // 上架合规审计 H3：仅 DEBUG 构建保留该入口，生产构建里彻底不存在。
-        #if DEBUG
-        let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
-        label.isUserInteractionEnabled = true
-        label.addGestureRecognizer(devTap)
-        #endif
+        // 上架合规审计 H3：仅 DEBUG／测试版保留该入口，商店版恒不存在。
+        if BearyDeveloperMode.isAvailable {
+            let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
+            label.isUserInteractionEnabled = true
+            label.addGestureRecognizer(devTap)
+        }
         let privacyButton = UIButton(type: .system)
         privacyButton.translatesAutoresizingMaskIntoConstraints = false
         privacyButton.setTitle(NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), for: .normal)

@@ -379,8 +379,7 @@ final class BearySettingsViewController: UIViewController {
 
     // 开发者模式入口：版本号 2 秒窗内连点 5 次进入（并打开总开关）；
     // 已开启时连点只打开页面。平时设置页里没有任何入口行。
-    // 上架合规审计 H3：仅 DEBUG 构建保留该入口，生产构建里彻底不存在。
-    #if DEBUG
+    // 上架合规审计 H3：仅 DEBUG／测试版保留该入口，商店版恒不存在。
     var versionTapCount = 0
     var versionTapWindowStart: Date?
 
@@ -400,7 +399,6 @@ final class BearySettingsViewController: UIViewController {
         refreshDeveloperModeRow()
         openDeveloperModePage()
     }
-    #endif
 
     // 开发者模式行（仅开启时可见）：开着时在「反馈与建议」组内出现，点按进开发者模式页。
     var developerModeRow: UIView?
