@@ -12,7 +12,7 @@ import XCTest
 
 // MARK: - 内存网盘 stub
 
-/// path -> 文件（只认 /dav 前缀下的路径，如 /beary/entries/x.json）。
+/// path -> 文件（只认 /dav 前缀下的路径，如 /Beary/entries/x.json）。
 final class BearyWebDAVStubURLProtocol: URLProtocol {
 
     struct StubFile {
@@ -22,7 +22,9 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
     }
 
     static var files: [String: StubFile] = [:]
-    /// "METHOD /beary/..." -> 调用次数。
+    /// 已建目录（带尾斜杠；MKCOL 建、MOVE 改名，PROPFIND 不存在的目录回 404）。
+    static var dirs: Set<String> = ["/"]
+    /// "METHOD /Beary/..." -> 调用次数。
     static var counts: [String: Int] = [:]
     /// 期望的 Authorization 头（nil 即不校验）。
     static var expectedAuth: String?
@@ -33,6 +35,7 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
 
     static func reset() {
         files = [:]
+        dirs = ["/"]
         counts = [:]
         expectedAuth = "Basic " + Data("testuser:testpass".utf8).base64EncodedString()
         mkcolStatus = nil
@@ -135,13 +138,49 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
             Self.files[path] = StubFile(data: data, etag: etag, lastModified: Date())
             respond(status: 201, headers: ["ETag": "\"\(etag)\""])
         case "DELETE":
-            if Self.files.removeValue(forKey: path) != nil {
+            let dir = path.hasSuffix("/") ? path : path + "/"
+            if Self.files.removeValue(forKey: path) != nil || Self.dirs.remove(dir) != nil {
                 respond(status: 204)
             } else {
                 respond(status: 404)
             }
         case "MKCOL":
-            respond(status: Self.mkcolStatus ?? 201)
+            let dir = path.hasSuffix("/") ? path : path + "/"
+            if let status = Self.mkcolStatus {
+                if status == 201 { Self.dirs.insert(dir) }
+                respond(status: status)
+            } else if Self.dirs.contains(dir) {
+                respond(status: 405)
+            } else {
+                Self.dirs.insert(dir)
+                respond(status: 201)
+            }
+        case "MOVE":
+            // Destination 是绝对 URL；目标已存在（Overwrite: F）回 412。
+            guard let destination = request.value(forHTTPHeaderField: "Destination"),
+                  let destURL = URL(string: destination) else {
+                respond(status: 400)
+                return
+            }
+            let dest = Self.stubPath(for: destURL)
+            let moving = Self.files.keys.filter { $0 == path || $0.hasPrefix(path + "/") }
+            let movingDirs = Self.dirs.filter { $0 == path + "/" || $0.hasPrefix(path + "/") }
+            let destExists = Self.files.keys.contains { $0 == dest || $0.hasPrefix(dest + "/") }
+                || Self.dirs.contains(dest + "/")
+            if moving.isEmpty && movingDirs.isEmpty {
+                respond(status: 404)
+            } else if destExists {
+                respond(status: 412)
+            } else {
+                for key in moving {
+                    Self.files[dest + String(key.dropFirst(path.count))] = Self.files.removeValue(forKey: key)
+                }
+                for dir in movingDirs {
+                    Self.dirs.remove(dir)
+                    Self.dirs.insert(dest + String(dir.dropFirst(path.count)))
+                }
+                respond(status: 201)
+            }
         default:
             respond(status: 405)
         }
@@ -158,9 +197,8 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
         // 不存在的非目录路径：真实 WebDAV 回 404（不能当空目录回 207，
         // 否则媒体上传会误判文件已在云端、跳过 PUT）。
         let dir = path.isEmpty ? "/" : (path.hasSuffix("/") ? path : path + "/")
-        let knownDirs: Set<String> = ["/", "/beary/", "/beary/entries/", "/beary/trash/", "/beary/media/"]
         let hasChildren = Self.files.keys.contains { $0.hasPrefix(dir) }
-        if !knownDirs.contains(dir) && !hasChildren {
+        if !Self.dirs.contains(dir) && !hasChildren {
             respond(status: 404)
             return
         }
@@ -178,11 +216,12 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
                 children.append((href: "/dav\(filePath)", etag: file.etag, lastModified: file.lastModified, isCollection: false))
             }
         }
-        // /beary 下三个子目录是虚拟的（没文件也存在）。
-        if dir == "/beary/" {
-            subdirs.formUnion(["entries", "trash", "media"])
-        } else if dir == "/" {
-            subdirs.insert("beary")
+        // 已建的直属子目录（MKCOL 建的，没文件也存在）。
+        for known in Self.dirs where known != dir && known.hasPrefix(dir) {
+            let rest = String(known.dropFirst(dir.count)).dropLast()
+            if !rest.isEmpty && !rest.contains("/") {
+                subdirs.insert(String(rest))
+            }
         }
         for sub in subdirs.sorted() {
             children.append((href: "/dav\(dir)\(sub)", etag: nil, lastModified: nil, isCollection: true))
@@ -303,11 +342,11 @@ final class BearyWebDAVTests: XCTestCase {
             <?xml version="1.0" encoding="utf-8" ?>
             <D:multistatus xmlns:D="DAV:">
               <D:response>
-                <D:href>/dav/beary/entries/</D:href>
+                <D:href>/dav/Beary/entries/</D:href>
                 <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
               </D:response>
               <D:response>
-                <D:href>/dav/beary/entries/dav-abc%201.json</D:href>
+                <D:href>/dav/Beary/entries/dav-abc%201.json</D:href>
                 <D:propstat><D:prop>
                   <D:getetag>W/"v3"</D:getetag>
                   <D:getlastmodified>Wed, 09 Dec 2026 12:00:00 GMT</D:getlastmodified>
@@ -319,16 +358,16 @@ final class BearyWebDAVTests: XCTestCase {
         let resources = BearyWebDAVClient.parseMultistatus(Data(xml.utf8))
         XCTAssertEqual(resources.count, 2)
         XCTAssertTrue(resources[0].isCollection)
-        XCTAssertEqual(resources[0].href, "/dav/beary/entries/")
+        XCTAssertEqual(resources[0].href, "/dav/Beary/entries/")
         XCTAssertFalse(resources[1].isCollection)
-        XCTAssertEqual(resources[1].href, "/dav/beary/entries/dav-abc 1.json")
+        XCTAssertEqual(resources[1].href, "/dav/Beary/entries/dav-abc 1.json")
         XCTAssertEqual(resources[1].etag, "v3")
         XCTAssertNotNil(resources[1].lastModified)
     }
 
     func testBasicAuthHeaderSent() {
         _ = awaitResult { completion in
-            client.propfind(path: "/beary", completion: completion)
+            client.propfind(path: "/Beary", completion: completion)
         }
         XCTAssertEqual(
             BearyWebDAVStubURLProtocol.lastAuthHeader,
@@ -339,7 +378,7 @@ final class BearyWebDAVTests: XCTestCase {
     func testUnauthorizedMapsToAuthFailed() {
         BearyWebDAVStubURLProtocol.expectedAuth = "Basic " + Data("testuser:wrong".utf8).base64EncodedString()
         let result = awaitResult { completion in
-            client.propfind(path: "/beary", completion: completion)
+            client.propfind(path: "/Beary", completion: completion)
         }
         guard case .failure(let error) = result else {
             return XCTFail("expected failure, got \(result)")
@@ -351,7 +390,7 @@ final class BearyWebDAVTests: XCTestCase {
     func testMkcol405IsSuccess() {
         BearyWebDAVStubURLProtocol.mkcolStatus = 405
         let result = awaitResult { completion in
-            client.mkcol(path: "/beary", completion: completion)
+            client.mkcol(path: "/Beary", completion: completion)
         }
         guard case .success = result else {
             return XCTFail("MKCOL 405 should succeed, got \(result)")
@@ -360,7 +399,7 @@ final class BearyWebDAVTests: XCTestCase {
 
     func testDeleteMissingFileIsSuccess() {
         let result = awaitResult { completion in
-            client.delete(path: "/beary/entries/no-such.json", completion: completion)
+            client.delete(path: "/Beary/entries/no-such.json", completion: completion)
         }
         guard case .success = result else {
             return XCTFail("DELETE 404 should succeed, got \(result)")
@@ -394,6 +433,45 @@ final class BearyWebDAVTests: XCTestCase {
         XCTAssertEqual(second.id, id)
     }
 
+    /// 旧版小写 /beary/ 里已有数据：首轮同步整目录迁移到 /Beary/，
+    /// 日记照常拉到，旧路径不再留文件。
+    func testLegacyLowercaseRootMigrates() {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let legacy = BearySyncTestHelpers.makeEntry(id: "legacy-1", createdAtMs: now, content: "legacy diary")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"] =
+            .init(data: try! encoder.encode(legacy), etag: "l1", lastModified: Date())
+
+        let fetched = fetchEntries()
+        guard case .success(let list) = fetched else {
+            return XCTFail("fetch failed: \(fetched)")
+        }
+        XCTAssertEqual(list.entries?.first?.id, "legacy-1")
+        XCTAssertEqual(list.entries?.first?.content, "legacy diary")
+        XCTAssertNotNil(BearyWebDAVStubURLProtocol.files["/Beary/entries/legacy-1.json"])
+        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"])
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["MOVE /beary"] ?? 0, 1)
+    }
+
+    /// 新旧两目录并存且旧目录还有数据：整轮失败停下，不静默
+    /// 只读新目录把旧数据搁置。
+    func testLegacyAndNewRootCoexistWithDataFails() {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let legacy = BearySyncTestHelpers.makeEntry(id: "legacy-1", createdAtMs: now, content: "legacy diary")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"] =
+            .init(data: try! encoder.encode(legacy), etag: "l1", lastModified: Date())
+        BearyWebDAVStubURLProtocol.dirs.insert("/Beary/")
+        BearyWebDAVStubURLProtocol.dirs.insert("/Beary/entries/")
+
+        guard case .failure = fetchEntries() else {
+            return XCTFail("coexisting roots with legacy data should fail")
+        }
+        XCTAssertNotNil(BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"])
+    }
+
     func testEtagSkipsRefetch() {
         let published = publishEntry(clientReq: "req-1", content: "hello webdav")
         guard case .success(let result) = published, result.id != nil else {
@@ -401,7 +479,7 @@ final class BearyWebDAVTests: XCTestCase {
         }
         // GET 计数按基线相对断言：发布流程本身可能已 GET 过正文，
         // 不假设首拉前计数为 0。
-        let entryPath = "/beary/entries/\(result.id!).json"
+        let entryPath = "/Beary/entries/\(result.id!).json"
         let getBaseline = BearyWebDAVStubURLProtocol.counts["GET \(entryPath)"] ?? 0
         let first = fetchEntries()
         guard case .success(let list) = first, let entry = list.entries?.first else {
@@ -465,7 +543,7 @@ final class BearyWebDAVTests: XCTestCase {
             return XCTFail("fetchTrash failed: \(trashAfter)")
         }
         XCTAssertEqual(pageAfter.items.count, 0)
-        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/beary/trash/\(id).json"])
+        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/Beary/trash/\(id).json"])
     }
 
     // MARK: - 媒体
@@ -485,9 +563,9 @@ final class BearyWebDAVTests: XCTestCase {
             return XCTFail("uploadMedia failed: \(uploaded)")
         }
         XCTAssertEqual(result.key, expectedKey)
-        XCTAssertNotNil(BearyWebDAVStubURLProtocol.files["/beary/media/\(expectedKey)"])
+        XCTAssertNotNil(BearyWebDAVStubURLProtocol.files["/Beary/media/\(expectedKey)"])
         // 再传一次同一份：PROPFIND 见已在云端，不重传。
-        let putCountBefore = BearyWebDAVStubURLProtocol.counts["PUT /beary/media/\(expectedKey)"] ?? 0
+        let putCountBefore = BearyWebDAVStubURLProtocol.counts["PUT /Beary/media/\(expectedKey)"] ?? 0
         _ = awaitResult { completion in
             sync.uploadMedia(
                 data: data, mimeType: "image/jpeg", width: 100, height: 100,
@@ -495,7 +573,7 @@ final class BearyWebDAVTests: XCTestCase {
                 progress: nil, completion: completion
             )
         }
-        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["PUT /beary/media/\(expectedKey)"] ?? 0, putCountBefore)
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["PUT /Beary/media/\(expectedKey)"] ?? 0, putCountBefore)
     }
 
     // MARK: - id 映射
@@ -532,9 +610,9 @@ final class BearyWebDAVTests: XCTestCase {
         XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: accountId, entryCount: 2))
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        BearyWebDAVStubURLProtocol.files["/beary/entries/good-1.json"] =
+        BearyWebDAVStubURLProtocol.files["/Beary/entries/good-1.json"] =
             .init(data: try! encoder.encode(good), etag: "g1", lastModified: Date())
-        BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"] =
+        BearyWebDAVStubURLProtocol.files["/Beary/entries/bad-1.json"] =
             .init(data: Data("not json".utf8), etag: "bad1", lastModified: Date())
 
         for round in 1...3 {
@@ -544,7 +622,7 @@ final class BearyWebDAVTests: XCTestCase {
             let localIds = Set((BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
                 .compactMap { $0.id })
             XCTAssertEqual(localIds, ["good-1", "bad-1"], "round \(round) must not finalize-delete local")
-            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"]?.data,
+            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/Beary/entries/bad-1.json"]?.data,
                            Data("not json".utf8))
         }
 
@@ -554,12 +632,12 @@ final class BearyWebDAVTests: XCTestCase {
         let byId = Dictionary(uniqueKeysWithValues: (list.entries ?? []).map { ($0.id ?? "", $0) })
         XCTAssertEqual(byId["good-1"]?.content, "good remote")
         XCTAssertEqual(byId["bad-1"]?.content, "local bad copy")
-        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"]?.data,
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/Beary/entries/bad-1.json"]?.data,
                        Data("not json".utf8))
 
         // 远端修好（新 etag＋合法 JSON）即自动解除隔离、返回新版。
         let fixed = BearySyncTestHelpers.makeEntry(id: "bad-1", createdAtMs: now - 1000, content: "fixed remote")
-        BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"] =
+        BearyWebDAVStubURLProtocol.files["/Beary/entries/bad-1.json"] =
             .init(data: try! encoder.encode(fixed), etag: "bad2", lastModified: Date())
         guard case .success(let healed) = fetchEntries() else {
             return XCTFail("healed fetch should succeed")
@@ -576,9 +654,9 @@ final class BearyWebDAVTests: XCTestCase {
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [good, badLocal]))
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        BearyWebDAVStubURLProtocol.files["/beary/trash/trash-good.json"] =
+        BearyWebDAVStubURLProtocol.files["/Beary/trash/trash-good.json"] =
             .init(data: try! encoder.encode(good), etag: "tg1", lastModified: Date())
-        BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"] =
+        BearyWebDAVStubURLProtocol.files["/Beary/trash/trash-bad.json"] =
             .init(data: Data("{broken".utf8), etag: "tb1", lastModified: Date())
 
         for round in 1...3 {
@@ -587,7 +665,7 @@ final class BearyWebDAVTests: XCTestCase {
             }
             let localIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
             XCTAssertEqual(localIds, ["trash-good", "trash-bad"])
-            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"]?.data,
+            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/Beary/trash/trash-bad.json"]?.data,
                            Data("{broken".utf8))
         }
 
@@ -595,7 +673,7 @@ final class BearyWebDAVTests: XCTestCase {
             return XCTFail("4th round should quarantine and succeed")
         }
         XCTAssertEqual(Set(page.items.map { $0.id }), ["trash-good", "trash-bad"])
-        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"]?.data,
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/Beary/trash/trash-bad.json"]?.data,
                        Data("{broken".utf8))
     }
 
