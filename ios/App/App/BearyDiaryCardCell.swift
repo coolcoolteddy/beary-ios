@@ -1238,7 +1238,7 @@ extension BearyDiaryCardCell {
         let hasTags = !(entry.tags ?? []).isEmpty
 
         var height: CGFloat = (mode == .profile && firstRow) ? 30 : 16  // 顶距（个人页首卡 30）
-        if mode == .profile && entry.isPinned { height += 25 }          // 置顶行 15 + 间距 10
+        if mode == .profile && entry.isPinned { height += BearyDynamicType.captionSemiboldFont().lineHeight + 10 } // 置顶行行高 + 间距 10
         // 2026-12-10 昵称行清理：feed 无头像昵称行，头行只剩时间行
         // （secondaryFont 单行）；profile 仍为头像 40。
         height += isFeed ? BearyDynamicType.secondaryFont().lineHeight : 40

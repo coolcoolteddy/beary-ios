@@ -572,7 +572,7 @@ enum BearySheetChrome {
     /// 全站一档 17 semibold（headline 曲线缩放，不小于正文 17），墨色与
     /// 跟随系统字号统一；行数／对齐／文案仍归各页。顶距统一 titleTopInset。
     static func configureTitle(_ label: UILabel) {
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold), textStyle: .headline) // beary-lint: allow（sheet 标题定档 17 semibold，无现成语义入口）
+        label.font = BearyDynamicType.sheetTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
     }

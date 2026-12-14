@@ -656,7 +656,7 @@ final class BearyWelcomeViewController: UIViewController {
         legalLabel.textContainerInset = UIEdgeInsets.zero
         legalLabel.textContainer.lineFragmentPadding = 0
         legalLabel.textAlignment = .center
-        legalLabel.font = BearyDynamicType.captionFont()
+        legalLabel.font = BearyDynamicType.welcomeLegalFont()
         legalLabel.adjustsFontForContentSizeCategory = true
         legalLabel.textColor = BearyColors.gray
         // 协议链接灰色无下划线（token :142；预览 v3 法律行纯文本无下划线）。
@@ -665,7 +665,7 @@ final class BearyWelcomeViewController: UIViewController {
         ]
         let fullText = NSLocalizedString("login.welcome.legal", comment: "")
         let attributed = NSMutableAttributedString(string: fullText, attributes: [
-            .font: BearyDynamicType.captionFont(),
+            .font: BearyDynamicType.welcomeLegalFont(),
             .foregroundColor: BearyColors.gray,
         ])
         let paragraph = NSMutableParagraphStyle()

@@ -2309,7 +2309,7 @@ private extension BearyAnnualReportViewController {
     func noteLabel(_ text: String, color: UIColor = AnnualReportPalette.gray) -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.secondaryFont()
+        label.font = BearyDynamicType.annualPaperSecondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = color
         label.numberOfLines = 0
@@ -2329,7 +2329,7 @@ private extension BearyAnnualReportViewController {
         let text = NSMutableAttributedString()
         for (string, bold) in parts {
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: bold ? BearyDynamicType.annualReportNoteBoldFont() : BearyDynamicType.secondaryFont(),
+                .font: bold ? BearyDynamicType.annualReportNoteBoldFont() : BearyDynamicType.annualPaperSecondaryFont(),
                 .foregroundColor: bold ? AnnualReportPalette.orangeText : AnnualReportPalette.gray,
                 .paragraphStyle: style,
             ]
@@ -2647,12 +2647,12 @@ private extension BearyAnnualReportViewController {
         sub.spacing = AnnualReportMetrics.miniYearSubGap
         let subPrefix = UILabel()
         subPrefix.translatesAutoresizingMaskIntoConstraints = false
-        subPrefix.font = BearyDynamicType.secondaryFont()
+        subPrefix.font = BearyDynamicType.annualPaperSecondaryFont()
         subPrefix.adjustsFontForContentSizeCategory = true
         subPrefix.textColor = AnnualReportPalette.gray
         subPrefix.text = String(format: NSLocalizedString("annual_report.cover_sub_prefix", comment: ""), data.total)
         sub.addArrangedSubview(subPrefix)
-        sub.addArrangedSubview(MiniYearView(year: data.year, font: BearyDynamicType.secondaryFont(), textColor: AnnualReportPalette.gray))
+        sub.addArrangedSubview(MiniYearView(year: data.year, font: BearyDynamicType.annualPaperSecondaryFont(), textColor: AnnualReportPalette.gray))
         inner.addArrangedSubview(sub)
         inner.setCustomSpacing(AnnualReportMetrics.coverSubTop, after: title)
         // 出发钮（底 72，墨底纸字，17 bold，内边距 15/62，胶囊，投影）。
@@ -2878,7 +2878,7 @@ private extension BearyAnnualReportViewController {
         bandStack.addArrangedSubview(bandNum)
         let bandSub = UILabel()
         bandSub.translatesAutoresizingMaskIntoConstraints = false
-        bandSub.font = BearyDynamicType.secondaryFont()
+        bandSub.font = BearyDynamicType.annualPaperSecondaryFont()
         bandSub.adjustsFontForContentSizeCategory = true
         bandSub.textColor = AnnualReportPalette.bandSub
         bandSub.text = String(format: NSLocalizedString("annual_report.band_sub", comment: ""), data.total, data.averageDaysPerEntry)
@@ -3429,7 +3429,7 @@ private extension BearyAnnualReportViewController {
         row.addArrangedSubview(wordLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.secondaryFont()
+        countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), docCount)
@@ -3483,7 +3483,7 @@ private extension BearyAnnualReportViewController {
         row.addArrangedSubview(tagLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.secondaryFont()
+        countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), tag.count)
@@ -4117,7 +4117,7 @@ private extension BearyAnnualReportViewController {
         }
         let metaLabel = UILabel()
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.font = BearyDynamicType.captionFont()
+        metaLabel.font = BearyDynamicType.annualPaperCaptionFont()
         metaLabel.adjustsFontForContentSizeCategory = true
         metaLabel.textColor = AnnualReportPalette.gray
         metaLabel.text = meta
@@ -4365,7 +4365,7 @@ private extension BearyAnnualReportViewController {
                 legendText.append(NSAttributedString(attachment: attachment))
                 legendText.append(NSAttributedString(string: " "))
                 legendText.append(NSAttributedString(string: BearyText.weatherNames[weather.key] ?? weather.key, attributes: [
-                    .font: BearyDynamicType.captionFont(),
+                    .font: BearyDynamicType.annualPaperCaptionFont(),
                     .foregroundColor: AnnualReportPalette.gray,
                 ]))
                 legendText.append(NSAttributedString(string: " "))
@@ -4481,10 +4481,10 @@ private extension BearyAnnualReportViewController {
         foot.axis = .horizontal
         foot.alignment = .center
         foot.spacing = AnnualReportMetrics.footerYearGap
-        foot.addArrangedSubview(MiniYearView(year: data.year, font: BearyDynamicType.secondaryFont(), textColor: AnnualReportPalette.gray))
+        foot.addArrangedSubview(MiniYearView(year: data.year, font: BearyDynamicType.annualPaperSecondaryFont(), textColor: AnnualReportPalette.gray))
         let footSuffix = UILabel()
         footSuffix.translatesAutoresizingMaskIntoConstraints = false
-        footSuffix.font = BearyDynamicType.secondaryFont()
+        footSuffix.font = BearyDynamicType.annualPaperSecondaryFont()
         footSuffix.adjustsFontForContentSizeCategory = true
         footSuffix.textColor = AnnualReportPalette.gray
         let footText = NSMutableAttributedString(string: NSLocalizedString("annual_report.final_foot_suffix", comment: ""))
