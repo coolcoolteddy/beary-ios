@@ -4,10 +4,6 @@ import UIKit
 enum BearyChromeMetrics {
     static let bottomBarWidth: CGFloat = 192
     static let bottomBarHeight: CGFloat = 58
-    static let bottomBarCornerRadius: CGFloat = bottomBarHeight / 2
-    static let bottomSegmentWidth: CGFloat = bottomBarWidth / 2
-    static let capsuleHalfWidth: CGFloat = 46.5
-    static let capsuleInset: CGFloat = 1.5
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
     static let topIconButtonSize: CGFloat = 40
@@ -253,67 +249,20 @@ extension BearyChromeViewController {
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topStack.heightAnchor.constraint(equalToConstant: 60),
         ])
-        // ---- 底栏：官方分段选择器（Li 2026-10-26 纠正：55 包的自绘 pill 不是官方分段器）----
-        // 时间线筛选条已在复刻批拆除，线上已无可抄的筛选条配置；本控件口径：
-        // 系统默认外观（iOS 27 自绘玻璃与选中 pill，不设背景色/选中色；
-        // Li 2026-10-26 定底栏也加 52 tint：分段器本身无整条玻璃 tint 槽，
-        // tint 落在它后面的模糊衬底 contentView 上，与顶栏同值统一颜色）；
-        // BearyHit44SegmentedControl 是筛选条用过的同款热区扩类（仅扩触摸帧）；
-        // 两段等宽（apportionsSegmentWidthsByContent=false），图标与旧钮同源、
-        // 统一缩到 24pt；布局常量：宽 192（两段×96）、高 58、底距安全区 12。
-        // 模糊衬底（Li 2026-10-26：分段器太透）：systemMaterial 随深浅自适应；
-        // 与分段器同尺寸（192×58、圆角 29）：加 52 tint 后大一圈的光晕显形，
-        // 故衬底不再比控件大，只盖住分段器本身；
-        // 永不拦截触摸，藏显与位移只跟 setBarsVisible；层级在分段器之下
-        // （bringChromeToFront 里 blur 先于分段器提至最前，防后挂页盖住它）。
-        // 底座官方交互玻璃（Li 2026-12-13 定）：interactive 开，触点附近
-        // 高光／折射由系统玻璃响应；整条底座随手拉伸另由 tracking 驱动
-        // 小幅形变补（见 bottomBaseTrackingChanged），选中胶囊不动。
-        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint, interactive: true, capsule: true)
-        blur.layer.cornerRadius = BearyChromeMetrics.bottomBarCornerRadius
-        blur.clipsToBounds = true
-        blur.isUserInteractionEnabled = false
-        // Li 2026-10-26 定：底栏也加 52 tint，与顶栏统一颜色。
-        // 67 包反馈修：底栏衬底改走与顶栏同一只 makeGlassView（真液态玻璃 + bg 52%），
-        // 之前是 systemMaterial 旧模糊 + contentView 平铺 0.60/0.18 近似色，两层叠出来发灰，
-        // 加上分段器自身默认底色透出来，选中格就比顶栏灰一截；玻璃 tint 由 effect 自带，
-        // contentView 不再另铺色。选中格见下方 selectedSegmentTintColor（深色 bg 52%、浅色墨 12%）。
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(blur)
-        bottomBlurView = blur
-        setupBottomBaseHighlight()
-        blur.alpha = 0
-        NSLayoutConstraint.activate([
-            blur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            blur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            blur.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
-            blur.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
-        ])
-        // 渐进模糊（规范 §6，2026-11-05 Li 定：自屏幕底缘向上渐弱）：全宽毛玻璃带，
-        // 底缘贴 view 底边（屏幕底缘，不走安全区）、顶缘在衬底顶沿上方 12pt；
-        // 渐变仍 .up（底强顶弱）；垫片在衬底之下（见 bringChromeToFront），分段器本身不动。
-        // 垫片为衬底的兄弟视图，显隐与衬底同进退（见 setBarsVisible）。
-        let bottomPad = BearyProgressiveBlur.pad(fade: .up)
-        bottomPad.translatesAutoresizingMaskIntoConstraints = false
-        bottomPad.alpha = 0
-        view.addSubview(bottomPad)
-        bottomFadePad = bottomPad
-        NSLayoutConstraint.activate([
-            bottomPad.topAnchor.constraint(equalTo: blur.topAnchor, constant: -BearyProgressiveBlur.band),
-            bottomPad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomPad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomPad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        // ---- 底栏：官方分段选择器，只留本体（Li 2026-12-14 定 B 方案）----
+        // 玻璃衬底＋高光拉伸、水珠跟手填色覆盖层、渐进模糊垫三层自绘
+        // 全部拆除：iOS 26 分段器自带液态玻璃与选中 pill，低版本靠系统
+        // 自带轨道底色保可读性，不再 clear 透出衬底。BearyHit44SegmentedControl
+        // 仅扩热区至 44pt；两段等宽、纯图标 24pt；宽 192、高 58、
+        // 底距安全区 6。选中填色静态换图，见 refreshBottomSegmentIcons。
         // 消息页（Li 2026-11-03 定）：底栏第 3 段由“好友”改叫“消息”、图标换气泡
         //（icon_comment）。底栏顺序（第十轮审计 VI，规范第 157 行）：
         // 时间线、首页、消息、我的。
         // 好友列表页仍保留，由消息页顶栏用户列表钮进入。
         let seg = BearyHit44SegmentedControl(items: tabOutlineIcons.map { segmentIcon(named: $0.0, officialFallback: $0.1) })
         seg.apportionsSegmentWidthsByContent = false
-        // 67 包反馈修：分段器自身底色显式 clear——之前没设，系统默认灰底透出来，
-        // 选中格 bg 52% 盖在灰底上就是截图里那截灰；clear 后选中格直接落在玻璃衬底上，
-        // 与顶栏同一块玻璃，颜色一致。
-        seg.backgroundColor = .clear
+        // 不设 backgroundColor：系统轨道底色即底栏底（iOS 26 玻璃、
+        // 低版本系统灰轨），拆衬底后靠它保可读性。
         // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
         seg.tintColor = BearyColors.gray
         // 选中格：深色保持 bg 52% 不动；浅色改墨 12%——原 bg 52% 在浅色下近白、选中态看不清。
@@ -339,8 +288,6 @@ extension BearyChromeViewController {
         // 初始 alpha 0（栏藏起），元素同步隐藏，随 setBarsVisible 翻转。
         seg.accessibilityElementsHidden = true
         seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
-        // 填色跟手指：手指拖动时分段器实时上报 x，填色遮罩跟着手指走（见 bottomSegmentTrackingChanged）。
-        seg.trackingXChanged = { [weak self] x in self?.bottomSegmentTrackingChanged(x) }
         // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
         //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
         // UITapGestureRecognizer + .touchDown 快照在真机上从不触发，见该类注释。
@@ -348,9 +295,8 @@ extension BearyChromeViewController {
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
-        setupBottomFillOverlays()
+        refreshBottomSegmentIcons()
         seg.alpha = 0
-        syncBottomFillOverlaysWithSegmented()
         seg.isUserInteractionEnabled = false
         NSLayoutConstraint.activate([
             seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -561,17 +507,11 @@ extension BearyChromeViewController {
 
 
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
-    /// 顺序须为：页 < 顶栏 < 底部渐变垫片 < 模糊衬底 < 底栏分段器。
-    /// 垫片在衬底之下，防双重模糊（2026-11-05 底部渐变改全宽后）。
+    /// 顺序须为：页 < 顶栏 < 底栏分段器 < FAB < 提亮层。
     func bringChromeToFront() {
         if let top = topGlass { view.bringSubviewToFront(top) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
-        if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
-        if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
-        // 填色层与分段器同级、恒排在分段器之后（压系统选中 pill，见
-        // setupBottomFillOverlays），提亮层之前。
-        for overlay in bottomFillOverlays { view.bringSubviewToFront(overlay) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
         if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
@@ -670,7 +610,7 @@ extension BearyChromeViewController {
         return CGAffineTransform(translationX: drawerSlideOffsetX, y: headerVisible ? 0 : -hideOffset)
     }
 
-    /// 底栏组（分段器＋模糊衬底＋淡出垫＋悬浮 +）最终 transform：抽屉
+    /// 底栏组（分段器＋悬浮 +）最终 transform：抽屉
     /// 滑出的 X 位移（与首页同进度同位移，Li 2026-12-13 定：负一屏打开
     /// 时底栏跟首页一起移动，不留在原地）＋收起的 Y 下移，两者叠加；
     /// setBarsVisible 与抽屉进度都走这里拼，免得各自直写互相盖掉。
@@ -751,12 +691,7 @@ extension BearyChromeViewController {
                 seg.alpha = visible ? 1 : 0
                 seg.accessibilityElementsHidden = !visible
                 seg.transform = self.chromeBottomBarTransform()
-                self.syncBottomFillOverlaysWithSegmented()
             }
-            self.bottomBlurView?.alpha = visible ? 1 : 0
-            self.bottomBlurView?.transform = self.chromeBottomBaseTransform()
-            self.bottomFadePad?.alpha = visible ? 1 : 0
-            self.bottomFadePad?.transform = self.chromeBottomBarTransform()
             // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
             self.composeFabButton?.alpha = visible ? 1 : 0
             self.composeFabButton?.transform = self.chromeBottomBarTransform()
@@ -768,8 +703,6 @@ extension BearyChromeViewController {
         }
         bottomSegmented?.isUserInteractionEnabled = visible
         composeFabButton?.isUserInteractionEnabled = visible
-        // 模糊衬底永不参与触摸（isUserInteractionEnabled 恒 false），不在此同步，
-        // 否则衬底会在显示时吞掉下方内容的触摸。
     }
 
 
@@ -810,7 +743,7 @@ extension BearyChromeViewController {
         // 切段 selection（Li 2026-12-13 22:26 振动再多来点）：只在真切换
         // 时触发；重拍已选段走 retapBottomSegment 的 press，不叠震。
         if selected == 0 || selected == 1 { BearyHaptics.selection() }
-        animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
+        refreshBottomSegmentIcons()
         switch selected {
         case 0: didTapTimeline()
         case 1: didTapMe()

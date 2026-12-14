@@ -51,13 +51,6 @@ extension BearyChromeViewController {
         if let bottom = bottomSegmented {
             applyDrawerContentCorner(bottom, corners: [.layerMinXMaxYCorner])
         }
-        if let blur = bottomBlurView {
-            applyDrawerContentCorner(blur, corners: [.layerMinXMaxYCorner])
-        }
-        // 底部渐进模糊垫全宽贴底，漏裁会填平首页左下弯角一截，同口径补裁。
-        if let pad = bottomFadePad {
-            applyDrawerContentCorner(pad, corners: [.layerMinXMaxYCorner])
-        }
         if let lighten = drawerHomeLightenView {
             applyDrawerContentCorner(lighten, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
@@ -65,9 +58,6 @@ extension BearyChromeViewController {
         // chromeBottomBarTransform 里叠加。
         let bottomTransform = chromeBottomBarTransform()
         bottomSegmented?.transform = bottomTransform
-        syncBottomFillOverlaysWithSegmented()
-        bottomBlurView?.transform = chromeBottomBaseTransform()
-        bottomFadePad?.transform = bottomTransform
         composeFabButton?.transform = bottomTransform
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerEdgeShadowView?.alpha = drawerSlideProgress

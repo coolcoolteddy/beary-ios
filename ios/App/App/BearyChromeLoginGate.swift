@@ -23,8 +23,7 @@ extension BearyChromeViewController {
     /// 的 parent 链到不了 Chrome，走 -32 回落，不读这里。
     func toastObstructionTop(in container: UIView) -> CGFloat? {
         guard let chromeWindow = view.window, container.window === chromeWindow else { return nil }
-        let barView: UIView? = bottomSegmented
-        let candidates: [UIView?] = [barView, bottomBlurView]
+        let candidates: [UIView?] = [bottomSegmented]
         for candidate in candidates {
             guard let chromeView = candidate,
                   chromeView.isUserInteractionEnabled,
