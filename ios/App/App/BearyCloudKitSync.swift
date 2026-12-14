@@ -24,7 +24,8 @@ import Foundation
 // store 重新推导。镜像只活在内存里，进程死即丢，不存在“旧镜像＋新
 // token”的错位。
 //
-// 媒体内容寻址：Caches/icloud-media/<sha256>，图片／实况视频／视频／
+// 媒体内容寻址：Application Support/icloud-media/<sha256>（持久目录，
+// 旧 Caches 存量校验迁入，见媒体存储段），图片／实况视频／视频／
 // 海报一律按字节 SHA-256 存取；record 上只挂 asset，keys 恒在（见
 // BearyCloudKitMapping）。下载先查本地缓存去重；旧服务端 key 的图
 // 没有本地字节，keys 照走、显示走服务端 CDN。
@@ -133,7 +134,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
-    // MARK: - 媒体缓存（内容寻址）
+    // MARK: - 媒体存储（内容寻址，持久目录）
 
     /// 内容哈希判定：64 位十六进制即 iCloud 内容寻址 key；服务端 key
     /// （beary/... 路径）一律不是。
@@ -142,21 +143,38 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return key.allSatisfy { $0.isHexDigit }
     }
 
+    /// 媒体字节的持久目录：Application Support/icloud-media。
+    /// 本地唯一媒体字节（发布后草稿原文件即删、条目只剩哈希引用）
+    /// 绝不能只躺在 Caches——系统随时回收、设置页清缓存也会清，
+    /// 清掉即原图真丢（本地优先 P0-1）。旧版 Caches/icloud-media
+    /// 与保全区 media-rescue 的存量由 migrateLegacyMedia 校验后
+    /// 迁入本目录，迁完才清旧文件；迁移失败的旧文件双读兜底。
     static func mediaCacheDirectory() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    /// 内容 key 对应的本地缓存文件（不存在即 nil；只认内容哈希）。
-    /// 媒体缓存没有时回落小资产持久目录（头像等 profile-assets 字节
-    /// 的唯一副本在那里，Caches 被清后加载器仍能按哈希读到）。
-    /// 孤儿字节保全区（142 旧图找回）：媒体缓存是 Caches，系统可
-    /// 随时回收——历史迁移的字节若只剩孤儿形态躺在 Caches 里，被清
-    /// 即真丢。迁移扫把缓存哈希文件复制一份到 Application Support
-    /// 保全区（不删缓存原件），加载器按哈希读时保全区兜底。
+    /// 旧版媒体目录（Caches/icloud-media）：只读迁移源，不再写入。
+    static func legacyMediaCacheDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
+    }
+
+    /// 旧版局域网媒体目录（Caches/lan-media）：组装完成的哈希文件
+    /// 同样是本地唯一字节，迁移源之一；会话分片目录不动。
+    static func legacyLANMediaDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("lan-media", isDirectory: true)
+    }
+
+    /// 孤儿字节保全区（142 旧图找回）：旧版迁移扫把 Caches 哈希
+    /// 文件复制到这里防回收。现为迁移源之一，校验迁入持久目录
+    /// 后清掉保全副本；迁移失败时仍双读兜底。
     static func mediaRescueDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -165,18 +183,225 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return dir
     }
 
+    /// 媒体文件落盘互斥：迁移的复制／替换／删旧与注销整清逐文件
+    /// 串行，防迁移把已清目录的字节又拷回来。读路径不取锁。
+    private static let mediaFileLock = NSLock()
+
+    private static func mediaFileSize(of url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+    }
+
+    /// 流式 SHA-256（大视频不进内存）；读失败回 nil。
+    private static func mediaFileHash(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        do {
+            while let chunk = try handle.read(upToCount: 1 * 1024 * 1024), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            return nil
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 文件字节与期望哈希是否一致（大小先行、再流式哈希）。
+    /// 哈希即文件名，校验通过才允许删旧副本／草稿原文件。
+    static func verifyMediaFile(at url: URL, expectedHash: String, expectedSize: Int64? = nil) -> Bool {
+        guard isContentHash(expectedHash),
+              let size = mediaFileSize(of: url),
+              expectedSize == nil || size == expectedSize else { return false }
+        return mediaFileHash(of: url) == expectedHash.lowercased()
+    }
+
+    /// 把一份已验哈希的源文件装进持久目录：先复制到同目录临时
+    /// 文件、校验大小＋哈希，再替换目标并复验；任一步失败目标
+    /// 不留坏文件、源文件不动。调用方须持 mediaFileLock。
+    @discardableResult
+    private static func installMediaFileLocked(
+        from source: URL, hash: String, to destination: URL? = nil
+    ) -> Bool {
+        let destDir = destination ?? mediaCacheDirectory()
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let dest = destDir.appendingPathComponent(hash)
+        if verifyMediaFile(at: dest, expectedHash: hash) { return true }
+        guard let sourceSize = mediaFileSize(of: source),
+              verifyMediaFile(at: source, expectedHash: hash, expectedSize: sourceSize) else {
+            return false
+        }
+        let temp = destDir.appendingPathComponent(UUID().uuidString + ".tmp")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        do {
+            try FileManager.default.copyItem(at: source, to: temp)
+        } catch {
+            return false
+        }
+        guard verifyMediaFile(at: temp, expectedHash: hash, expectedSize: sourceSize) else {
+            return false
+        }
+        // 目标是坏文件才走到这里（好文件已在上面返回）；源文件
+        // 仍在，替换窗口崩溃也能从源文件重迁，不丢字节。
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: temp, to: dest)
+        } catch {
+            return false
+        }
+        return verifyMediaFile(at: dest, expectedHash: hash, expectedSize: sourceSize)
+    }
+
+    /// 单个旧文件迁入持久目录：持久副本校验通过后才删旧文件；
+    /// 源文件哈希对不上（已损坏）或任一步失败都保留旧文件双读。
+    /// 返回 true = 持久副本已就绪（旧文件已清或本就不存在）。
+    @discardableResult
+    static func migrateLegacyMediaFile(at source: URL, to destination: URL? = nil) -> Bool {
+        let hash = source.lastPathComponent
+        guard isContentHash(hash) else { return false }
+        return mediaFileLock.withLock {
+            let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
+            if source.path == dest.path {
+                return verifyMediaFile(at: dest, expectedHash: hash)
+            }
+            guard FileManager.default.fileExists(atPath: source.path) else {
+                return verifyMediaFile(at: dest, expectedHash: hash)
+            }
+            guard installMediaFileLocked(from: source, hash: hash, to: destination) else { return false }
+            try? FileManager.default.removeItem(at: source)
+            return true
+        }
+    }
+
+    /// 存量迁移：旧 Caches 两目录＋保全区的哈希文件逐个校验迁入
+    /// 持久目录，迁好才清旧；失败的留原地双读、下次启动重试。
+    /// 非哈希文件名（临时文件、LAN 会话目录）不动。同步执行，
+    /// 调用方须在后台队列调。返回 (迁好数, 保留旧文件数)。
+    @discardableResult
+    static func migrateLegacyMedia(
+        from sources: [URL]? = nil, to destination: URL? = nil
+    ) -> (migrated: Int, kept: Int) {
+        let sourceDirs = sources ?? [
+            legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory(),
+        ]
+        var migrated = 0
+        var kept = 0
+        // 崩溃残留的落盘临时文件顺手清（只清一天前的，在途写入
+        // 的临时文件 mtime 随写更新，不会被误删）。
+        if destination == nil {
+            let mediaDir = mediaCacheDirectory()
+            let cutoff = Date().addingTimeInterval(-24 * 3600)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: mediaDir.path)) ?? []
+            where name.hasSuffix(".tmp") {
+                let temp = mediaDir.appendingPathComponent(name)
+                if let modified = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.modificationDate] as? Date,
+                   modified < cutoff {
+                    try? FileManager.default.removeItem(at: temp)
+                }
+            }
+        }
+        for dir in sourceDirs {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names where isContentHash(name) {
+                let source = dir.appendingPathComponent(name)
+                var isDirectory: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDirectory),
+                      !isDirectory.boolValue else { continue }
+                let ok = migrateLegacyMediaFile(at: source, to: destination)
+                if ok { migrated += 1 } else { kept += 1 }
+            }
+        }
+        return (migrated, kept)
+    }
+
+    /// 启动时后台迁存量（不分登录／游客，游客本地桶字节同覆盖）：
+    /// 每进程一次，失败的旧文件双读兜底、下次启动再迁。
+    private static var legacyMigrationStarted = false
+
+    static func migrateLegacyMediaInBackground() {
+        let shouldRun = mediaFileLock.withLock { () -> Bool in
+            if legacyMigrationStarted { return false }
+            legacyMigrationStarted = true
+            return true
+        }
+        guard shouldRun else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let result = migrateLegacyMedia()
+            if result.migrated > 0 || result.kept > 0 {
+                BearyLog.debug(
+                    tag: "BearyCloudKitSync",
+                    "legacy media migration migrated=%d kept=%d",
+                    result.migrated, result.kept)
+            }
+        }
+    }
+
+    /// 哈希引用是否已有校验通过的持久副本；只有旧目录副本时
+    /// 同步迁入再判。发布删草稿原文件前、条目落盘前用本判定
+    /// 把关：false 即整单失败保留草稿，绝不先删原文件。
+    static func ensurePersistentMedia(forKey key: String) -> Bool {
+        guard isContentHash(key) else { return false }
+        let dest = mediaCacheDirectory().appendingPathComponent(key)
+        if verifyMediaFile(at: dest, expectedHash: key) { return true }
+        for dir in [legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory()] {
+            let source = dir.appendingPathComponent(key)
+            if FileManager.default.fileExists(atPath: source.path),
+               migrateLegacyMediaFile(at: source) {
+                return true
+            }
+        }
+        return verifyMediaFile(at: dest, expectedHash: key)
+    }
+
+    /// 外部文件（iCloud asset／LAN 组装）校验装入持久目录：
+    /// 期望哈希对不上不装、源文件不动。返回是否已就绪。
+    @discardableResult
+    static func installMediaFile(from source: URL, expectedHash: String) -> Bool {
+        guard isContentHash(expectedHash) else { return false }
+        return mediaFileLock.withLock {
+            installMediaFileLocked(from: source, hash: expectedHash)
+        }
+    }
+
+    /// 内容 key 对应的本地媒体文件（不存在即 nil；只认内容哈希）。
+    /// 持久目录优先；只有旧目录／保全区副本时先回旧 URL 双读、
+    /// 后台迁入持久目录（读路径不阻塞做大文件复制校验）；
+    /// 最后回落小资产持久目录（头像等 profile-assets 字节）。
     static func localMediaFileURL(forKey key: String) -> URL? {
         guard isContentHash(key) else { return nil }
         let url = mediaCacheDirectory().appendingPathComponent(key)
-        if FileManager.default.fileExists(atPath: url.path) { return url }
-        let rescued = mediaRescueDirectory().appendingPathComponent(key)
-        if FileManager.default.fileExists(atPath: rescued.path) { return rescued }
+        if FileManager.default.fileExists(atPath: url.path) {
+            // 持久副本已损坏时旧副本还在：后台迁移会校验并替换
+            // 坏副本，读路径不阻塞等它（下次读即好）。
+            for dir in [legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory()] {
+                let legacy = dir.appendingPathComponent(key)
+                if FileManager.default.fileExists(atPath: legacy.path) {
+                    DispatchQueue.global(qos: .utility).async {
+                        _ = migrateLegacyMediaFile(at: legacy)
+                    }
+                    break
+                }
+            }
+            return url
+        }
+        for dir in [legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory()] {
+            let legacy = dir.appendingPathComponent(key)
+            if FileManager.default.fileExists(atPath: legacy.path) {
+                DispatchQueue.global(qos: .utility).async {
+                    _ = migrateLegacyMediaFile(at: legacy)
+                }
+                return legacy
+            }
+        }
         return BearyProfileAssetsStore.persistentFileURL(forHash: key)
     }
 
     static func localMediaData(forKey key: String) -> Data? {
         guard let url = localMediaFileURL(forKey: key) else { return nil }
-        return try? Data(contentsOf: url)
+        if let data = try? Data(contentsOf: url) { return data }
+        // 旧目录 URL 与后台迁移删旧竞态：读失败重解析一次，
+        // 此时持久副本已就绪，改读持久目录不假报缺字节。
+        guard let retryURL = localMediaFileURL(forKey: key), retryURL != url else { return nil }
+        return try? Data(contentsOf: retryURL)
     }
 
     /// 图片 URL 里的内容哈希 key：teddyhn.com/beary/api/images/<64-hex>
@@ -199,28 +424,45 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return localMediaData(forKey: key)
     }
 
-    /// 字节写入内容缓存（已存在即去重），返回内容哈希 key。
+    /// 字节写入持久媒体目录（已存在且校验通过即去重），返回内容
+    /// 哈希 key。写后回读校验大小＋哈希；失败删掉目标坏文件，
+    /// 调用方凭 localMediaFileURL／ensurePersistentMedia 存在性
+    /// 判定把关、保留草稿原文件，不假成功。
     @discardableResult
     static func cacheMediaData(_ data: Data) -> String {
         let hash = BearyCrypto.sha256Hex(data)
-        let url = mediaCacheDirectory().appendingPathComponent(hash)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? data.write(to: url, options: [.atomic])
+        // 与迁移／注销整清同锁：同哈希并发写、删坏文件不与迁移
+        // 的替换／删旧交错，避免误删刚迁好的持久副本。
+        return mediaFileLock.withLock {
+            let url = mediaCacheDirectory().appendingPathComponent(hash)
+            if verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
+                return hash
+            }
+            do {
+                try data.write(to: url, options: [.atomic])
+            } catch {
+                return hash
+            }
+            if !verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return hash
         }
-        return hash
     }
 
-    /// 文件流式进缓存：边读边算 SHA-256、边写临时文件，哈希出来后按哈希
-    /// 落盘（已存在即删临时文件去重）；整文件永不进内存。取消即删临时
-    /// 文件、报 .cancelled。
+    /// 文件流式进持久媒体目录：边读边算 SHA-256、边写临时文件，
+    /// 哈希出来后按哈希落盘；目标已存在先校验大小＋哈希，好文件
+    /// 去重、坏文件用临时文件替换；落盘后复验大小。整文件永不
+    /// 进内存。取消／校验失败即删临时文件并抛错，调用方保留
+    /// 草稿原文件。
     static func cacheMediaFile(
         at url: URL,
         totalBytes: Int64,
         progress: ((Int64, Int64) -> Void)?,
         isCancelled: () -> Bool
     ) throws -> String {
-        let cacheDir = mediaCacheDirectory()
-        let tempURL = cacheDir.appendingPathComponent(UUID().uuidString + ".tmp")
+        let mediaDir = mediaCacheDirectory()
+        let tempURL = mediaDir.appendingPathComponent(UUID().uuidString + ".tmp")
         FileManager.default.createFile(atPath: tempURL.path, contents: nil)
         let readHandle = try FileHandle(forReadingFrom: url)
         defer { try? readHandle.close() }
@@ -239,14 +481,48 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             read += Int64(chunk.count)
             progress?(read, totalBytes)
         }
+        try? writeHandle.close()
         let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        let dest = cacheDir.appendingPathComponent(hash)
-        if FileManager.default.fileExists(atPath: dest.path) {
+        let dest = mediaDir.appendingPathComponent(hash)
+        // 临时文件大小须与读入字节一致（短写／截断在此拦下）。
+        guard mediaFileSize(of: tempURL) == read else {
             try? FileManager.default.removeItem(at: tempURL)
-        } else {
-            try FileManager.default.moveItem(at: tempURL, to: dest)
+            throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
         }
-        return hash
+        // 落盘替换与迁移／注销整清同锁（流式复制在锁外）。
+        return try mediaFileLock.withLock {
+            if verifyMediaFile(at: dest, expectedHash: hash, expectedSize: read) {
+                try? FileManager.default.removeItem(at: tempURL)
+                return hash
+            }
+            // 目标缺失或已损坏：临时文件替换上去，复验大小＋哈希。
+            try? FileManager.default.removeItem(at: dest)
+            do {
+                try FileManager.default.moveItem(at: tempURL, to: dest)
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw error
+            }
+            guard verifyMediaFile(at: dest, expectedHash: hash, expectedSize: read) else {
+                try? FileManager.default.removeItem(at: dest)
+                throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
+            }
+            return hash
+        }
+    }
+
+    /// 注销清本机数据：媒体共享目录整清（持久目录＋保全区＋旧
+    /// Caches 两目录，无账号维度可分）。与迁移逐文件互斥，迁移
+    /// 不会把已清字节拷回来；清后访问按需重建空目录。
+    static func purgeAllMediaStores() {
+        mediaFileLock.withLock {
+            for dir in [
+                legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
+                mediaCacheDirectory(), mediaRescueDirectory(),
+            ] {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
     }
 
     // MARK: - dataUrl 解码（uploadImage 的云端 base64 契约）
@@ -432,8 +708,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                   let asset = record[assetField] as? CKAsset,
                   let fileURL = asset.fileURL,
                   Self.localMediaFileURL(forKey: key) == nil else { return }
-            let dest = Self.mediaCacheDirectory().appendingPathComponent(key)
-            try? FileManager.default.copyItem(at: fileURL, to: dest)
+            // 校验装入持久目录：asset 字节哈希对不上不落盘，
+            // 本机缺字节时下轮拉取重试，不留坏文件占位。
+            _ = Self.installMediaFile(from: fileURL, expectedHash: key)
         }
         if let images = entry.images {
             for (index, key) in images.enumerated() {
@@ -1002,6 +1279,15 @@ extension BearyCloudKitSync {
         if let liveVideoData {
             liveKey = Self.cacheMediaData(liveVideoData)
         }
+        // 落盘校验后才报成功：字节没进持久目录就 success，发布
+        // 终态会删草稿原文件、条目只剩指向缺字节的哈希引用。
+        guard Self.ensurePersistentMedia(forKey: key),
+              liveKey.map({ Self.ensurePersistentMedia(forKey: $0) }) ?? true else {
+            completion(.failure(.network(NSError(
+                domain: "BearyMediaStore", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "media verification failed"]))))
+            return
+        }
         stateLock.withLock { mediaDimsByHash[key] = [width, height] }
         progress?(Int64(data.count), Int64(data.count))
         completion(.success(BearyUploadResult(key: key, liveKey: liveKey, libraryFull: nil, duplicate: nil)))
@@ -1030,6 +1316,11 @@ extension BearyCloudKitSync {
                 let key = try Self.cacheMediaFile(at: fileURL, totalBytes: Int64(fileSize),
                                                   progress: progress, isCancelled: isCancelled)
                 let posterKey = Self.cacheMediaData(posterData)
+                guard Self.ensurePersistentMedia(forKey: key),
+                      Self.ensurePersistentMedia(forKey: posterKey) else {
+                    throw NSError(domain: "BearyMediaStore", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
+                }
                 self.stateLock.withLock { self.mediaDimsByHash[key] = [width, height] }
                 onResumeState(BearyMediaResumeState(uploadId: key, partSize: fileSize,
                                                      totalParts: 1, nextPartIndex: 1, etags: [1: key]))

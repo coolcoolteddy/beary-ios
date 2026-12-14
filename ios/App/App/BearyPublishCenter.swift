@@ -1813,6 +1813,17 @@ extension BearyPublishCenter {
            videoDuration == nil || videoPosterKey == nil {
             return nil
         }
+        // 删草稿原文件前的最后一道校验：所有哈希引用须已有校验
+        // 通过的持久副本（只有旧 Caches 副本的同步迁入再判）。
+        // 缺一整单失败保留草稿——succeed 会删草稿图片／视频原
+        // 文件，条目只剩哈希引用，字节不在持久目录即原图真丢。
+        // 非哈希 key（游客 server key／内联 GIF）不经本判定。
+        var hashKeys = imageKeys + Array(liveVideos.values)
+        if let videoKey { hashKeys.append(videoKey) }
+        if let videoPosterKey { hashKeys.append(videoPosterKey) }
+        for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
+            guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
+        }
         let createdAt = Self.localOnlyCreatedAtMs(snapshot: snapshot)
         var dict: [String: Any] = [
             "id": snapshot.clientReq, "content": snapshot.content, "images": imageKeys,

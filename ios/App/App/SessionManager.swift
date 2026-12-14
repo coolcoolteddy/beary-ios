@@ -474,12 +474,12 @@ final class SessionManager {
     /// （活盘/staging/.bak/同步状态）、草稿与草稿图、日记本与封面、
     /// 冲突快照、收藏标记、详情/搜索/个人页磁盘缓存（正文快照，
     /// 走各自 purge 的代次屏障，排队中的写不会把已清缓存写回来）、
-    /// 该账号图片/实况磁盘缓存桶，以及不分账号的共享媒体缓存
-    /// （Caches/icloud-media 内容寻址照片副本、Caches/lan-media
-    /// 局域网媒体副本——无账号维度可分，整清）。
+    /// 该账号图片/实况磁盘缓存桶，以及不分账号的共享媒体存储
+    /// （持久目录 icloud-media 内容寻址媒体、保全区与旧 Caches
+    /// 两目录——无账号维度可分，整清）。
     /// 只走注销路径；退出登录不清日记、不清缓存的口径不变
-    /// （signOutLocally 不调本函数）。清的都是 Caches 副本，应用支持
-    /// 目录里的本地原图/日记库不在此列（该账号的已按上方名单删）；
+    /// （signOutLocally 不调本函数）。应用支持目录里的日记库
+    /// 不在此列（该账号的已按上方名单删）；
     /// 用户自己 iCloud 里的数据不在此清，注销 toast 文案已按此收口，
     /// 不再说全部删除。
     func clearLocalDataForDeletedAccount(accountId: Int) {
@@ -489,10 +489,9 @@ final class SessionManager {
         // 整目录删除，后续访问按需重建空目录。
         BearyImageLoader.shared.purgeAccount(accountId)
         BearyLivePhotoLoader.shared.purgeAccount(accountId)
-        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            try? FileManager.default.removeItem(at: caches.appendingPathComponent(BearyCloudKitSync.mediaCacheFolder, isDirectory: true))
-            try? FileManager.default.removeItem(at: caches.appendingPathComponent("lan-media", isDirectory: true))
-        }
+        // 共享媒体存储整清（持久目录＋保全区＋旧 Caches 两目录，
+        // 与存量迁移互斥，迁移不会把已清字节拷回来）。
+        BearyCloudKitSync.purgeAllMediaStores()
         guard let base = FileManager.appSupportDirectory else { return }
         let names = [
             "beary_entry_sync_\(accountId)",

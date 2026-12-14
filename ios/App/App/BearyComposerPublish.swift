@@ -1542,6 +1542,15 @@ extension BearyComposerViewController {
             }
             guard let videoKey = videoKey, !videoKey.isEmpty else { return nil }
         }
+        // 哈希引用须已有校验通过的持久副本（旧 Caches 副本同步
+        // 迁入再判）：编辑保存后草稿原文件会被清，字节只在
+        // Caches 即原图真丢；缺一整单失败保留编辑器与检查点。
+        var hashKeys = images + Array(liveVideos.values)
+        if let videoKey { hashKeys.append(videoKey) }
+        if let videoPosterKey { hashKeys.append(videoPosterKey) }
+        for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
+            guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
+        }
         return EditMediaAssembly(
             images: images, liveVideos: liveVideos, imgDims: imgDims,
             videoKey: videoKey, videoPosterKey: videoPosterKey,
