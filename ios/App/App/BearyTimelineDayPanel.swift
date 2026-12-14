@@ -374,6 +374,21 @@ extension BearyTimelineViewController {
             refreshHeaderHeight()
             return
         }
+        // MCP 收编退役（本地化批4支20）：当日面板读本地日文件，
+        // 不发服务器当日列表请求（游客本地分支同款）。
+        if let uid = SessionManager.shared.currentUser?.id,
+           BearyMCPInboxSync.isServerListRetired(userId: uid) {
+            let local = (BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key) ?? [])
+                .filter { !$0.isArchived }
+            dayEntries = local
+            dayEntriesKey = key
+            dayEntriesCache[key] = local
+            dayState = .loaded
+            tableView.reloadData()
+            updateChrome()
+            refreshHeaderHeight()
+            return
+        }
         dayKeyForLoad = key
         dayState = .loading
         if clear {
