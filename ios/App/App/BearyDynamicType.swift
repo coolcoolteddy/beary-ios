@@ -138,11 +138,11 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
-    /// 语义：日组头（时间线分区头／当日面板头／吸顶日头）。定版值：13 bold，scaled
+    /// 语义：日组头（时间线分区头／当日面板头／吸顶日头）。定版值：15 bold，scaled（2026-12-14 字阶残留升 13→15，与 secondary 同档）
     /// （2026-12-06 时间线两处修：当日面板头与分区头同一套字，此前分区头与
     /// 吸顶头 inline 写 bold 13、面板头 inline 写 bold 15＋caption 12，收进本入口）。
     static func daySectionHeaderFont() -> UIFont {
-        scaledFont(for: UIFont.boldSystemFont(ofSize: 13))
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
     }
 
     /// 语义：辅助/时间/提示。定版值：13 regular，scaled（2026-12-14 字阶整档升 12→13）。
@@ -178,9 +178,9 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight))
     }
 
-    /// 语义：数值（行内计数）。定版值：12 semibold，scaled（规范第 11 节）。
+    /// 语义：数值（行内计数）。定版值：13 semibold（2026-12-14 字阶残留升 12→13，与 caption 同档），scaled（规范第 11 节）。
     static func numberFont() -> UIFont {
-        tabularDigitsFont(ofSize: 12, weight: .semibold)
+        tabularDigitsFont(ofSize: 13, weight: .semibold)
     }
 
     /// 语义：小号粗体操作（登录钮、复制钮、账号行头像字）。定版值：15 bold，scaled（规范第 11 节，2026-11-04 Li 定）。
@@ -503,9 +503,9 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
-    /// 语义：小节标题。定版值：14 bold，scaled（规范第 11 节，2026-11-11 审计第二轮 ①-1 新增；词汇详情「月份分布」标题）。
+    /// 语义：小节标题。定版值：15 bold（2026-12-14 字阶残留升 14→15，与 secondary 同档），scaled（规范第 11 节，2026-11-11 审计第二轮 ①-1 新增；词汇详情「月份分布」标题）。
     static func sectionTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold))
+        scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
     }
 
     /// 语义：实况角标（照片上「实况」小标签）。定版值：11 bold，scaled（规范第 11 节，2026-11-08 Li 定，T3-D2；与网页版 liveBadgeHtml 同款 11pt）。
