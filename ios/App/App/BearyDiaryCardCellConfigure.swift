@@ -276,6 +276,42 @@ extension BearyDiaryCardCell {
         foldButton.isUserInteractionEnabled = !locked
         entryTitleLabel.accessibilityElementsHidden = locked
         bodyStack.accessibilityElementsHidden = locked
+        // VoiceOver 合并（与时间线卡同口径）：时间＋天气＋标题＋正文合成
+        // 一个停靠，不再一段一停；名字、⋯、图片、标签、位置、回应仍是
+        // 各自的停靠。上锁时清掉合并文案（标题／正文已随上面隐藏，
+        // 不漏读），时间／天气恢复各自停靠（露在泡沫外，与视觉一致）。
+        if locked {
+            entryTitleLabel.accessibilityLabel = nil
+            contentLabel.accessibilityLabel = nil
+            timeLabel.accessibilityLabel = nil
+            timeLabel.accessibilityElementsHidden = false
+            weatherNameLabel.accessibilityElementsHidden = false
+            weatherTempLabel.accessibilityElementsHidden = false
+        } else {
+            let titleText = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let bodyText = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var parts: [String] = []
+            if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
+            if !weatherNameLabel.isHidden, let weatherText = weatherNameLabel.text, !weatherText.isEmpty {
+                parts.append(weatherText)
+            }
+            if !weatherTempLabel.isHidden, let tempText = weatherTempLabel.text, !tempText.isEmpty {
+                parts.append(tempText)
+            }
+            if !titleText.isEmpty { parts.append(titleText) }
+            if !bodyText.isEmpty { parts.append(bodyText) }
+            let combined = parts.joined(separator: "，")
+            // 宿主选可见的正文／标题；纯图篇两者皆空时落时间（恒可见），
+            // 不把合并文案挂到隐藏 label 上（隐藏视图 VoiceOver 不停靠）。
+            let host = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? entryTitleLabel : timeLabel)
+            for label in [contentLabel, entryTitleLabel, timeLabel] {
+                label.isAccessibilityElement = true
+                label.accessibilityLabel = label === host && !combined.isEmpty ? combined : nil
+                label.accessibilityElementsHidden = label !== host
+            }
+            weatherNameLabel.accessibilityElementsHidden = true
+            weatherTempLabel.accessibilityElementsHidden = true
+        }
     }
 
     /// 泡沫区域贴合（2026-12-14 Li 定）：文字块（标题＋正文）／图片区

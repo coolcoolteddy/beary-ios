@@ -872,8 +872,12 @@ class BearyDiaryCardCell: UITableViewCell {
         // attributed 字号不随 adjustsFont 自动跟随，旧口径要等下次 configure
         // 才重解，字号切换当下卡片停留在旧字号。纯文本 label 靠 adjustsFont
         // 自动跟随，不在此重设。previous 为 nil 时不是一次变化（首现），不触发。
+        // 系统“粗体文本”开关同走本路径：legibilityWeight 变化时富文本里
+        // 的字重同样不随 adjustsFont 自动重解（scaledFont 在建字时读
+        // isBoldTextEnabled），不重建则开关切换当下卡片停留在旧字重。
         if previousTraitCollection != nil,
-           previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory,
+           previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+               || previousTraitCollection?.legibilityWeight != traitCollection.legibilityWeight,
            let e = currentEntry {
             updateEntryTitle(e.title)
             if cardMode == .feed {
@@ -891,9 +895,11 @@ class BearyDiaryCardCell: UITableViewCell {
             // 复用或又变档时凭 entryId + 档位复核，过期通知丢弃。
             let entryIdValue = cellEntryId
             let categoryValue = traitCollection.preferredContentSizeCategory
+            let legibilityValue = traitCollection.legibilityWeight
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.cellEntryId == entryIdValue, self.currentEntry != nil,
-                      self.traitCollection.preferredContentSizeCategory == categoryValue else { return }
+                      self.traitCollection.preferredContentSizeCategory == categoryValue,
+                      self.traitCollection.legibilityWeight == legibilityValue else { return }
                 self.onNeedsRowReload?()
             }
         }
@@ -930,6 +936,15 @@ class BearyDiaryCardCell: UITableViewCell {
         lockIconView.isHidden = true
         entryTitleLabel.accessibilityElementsHidden = false
         bodyStack.accessibilityElementsHidden = false
+        // VoiceOver 合并文案与隐藏态复位，防上一行合并串到下一行
+        // （configure 的 applyLockAppearance 按新篇重设）。
+        entryTitleLabel.accessibilityLabel = nil
+        contentLabel.accessibilityLabel = nil
+        contentLabel.accessibilityElementsHidden = false
+        timeLabel.accessibilityLabel = nil
+        timeLabel.accessibilityElementsHidden = false
+        weatherNameLabel.accessibilityElementsHidden = false
+        weatherTempLabel.accessibilityElementsHidden = false
         // 批 E：位置行复位，防上一行位置串位到下一行。
         locationStack.isHidden = true
         locationLabel.text = nil
