@@ -11,6 +11,9 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
     /// fadeRise、无左边缘右滑）。
     private var subpageEdgeDismiss: BearyEdgeDismissController?
+    /// 已同步行尾文案缓存（状态＋上次同步时间），按展示账号记；
+    /// 账号或状态变了即失效，避免异步回包反复 render。
+    private var syncedDetailCache: (accountId: Int?, text: String)?
 
     init() { super.init(title: NSLocalizedString("settings.sync.title", comment: "")) }
 
@@ -21,6 +24,12 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         NotificationCenter.default.addObserver(
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidChange, object: nil
+        )
+        // 游客轮次不发 bearySyncStateDidChange（发布 guard 只给登录账号），
+        // 组合态发布广播带账号，游客态变迁靠它刷新本页。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStateChanged),
+            name: .bearySyncStateDidPublish, object: nil
         )
         NotificationCenter.default.addObserver(
             self, selector: #selector(syncStateChanged),
@@ -59,7 +68,24 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let syncStatusRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.sync_status.title", comment: ""), detail: BearyEntrySync.shared.currentSyncState.displayText), accessibilityLabel: NSLocalizedString("settings.sync_status.title", comment: ""), accessibilityValue: BearyEntrySync.shared.currentSyncState.displayText, target: self, action: #selector(syncStatusRowTapped), pressStyle: .buttonAlpha)
+        let sync = BearyEntrySync.shared
+        let state = sync.displaySyncState
+        let displayAccountId = sync.displayAccountId
+        if state != .synced { syncedDetailCache = nil }
+        let detailText = (state == .synced && syncedDetailCache?.accountId == displayAccountId)
+            ? (syncedDetailCache?.text ?? state.displayText) : state.displayText
+        let syncStatusRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.sync_status.title", comment: ""), detail: detailText), accessibilityLabel: NSLocalizedString("settings.sync_status.title", comment: ""), accessibilityValue: detailText, target: self, action: #selector(syncStatusRowTapped), pressStyle: .buttonAlpha)
+        // 已同步时行尾补上次同步时间，与设置页同步行同口径（复用既有
+        // key）；回包时账号或状态已变即丢弃，不把旧时间写到新态上。
+        if state == .synced && syncedDetailCache?.accountId != displayAccountId {
+            sync.lastCombinedSyncDate { [weak self] lastSync in
+                guard let self = self, let lastSync = lastSync else { return }
+                guard BearyEntrySync.shared.displayAccountId == displayAccountId,
+                      BearyEntrySync.shared.displaySyncState == .synced else { return }
+                self.syncedDetailCache = (displayAccountId, String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, BearyText.monthDayHourMinuteFormatter.string(from: lastSync)))
+                self.render()
+            }
+        }
         let (iCloudRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.icloud_sync.title", comment: ""),
             detail: iCloudDetail(),

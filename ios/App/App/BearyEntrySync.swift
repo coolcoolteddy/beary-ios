@@ -176,9 +176,35 @@ final class BearyEntrySync {
     /// 可能已断开，届时现读 connectedPeerDeviceId 会读空、记不上。
     var lanPeerIdByAccount: [Int: String] = [:]
 
-    /// 当前账号最近一轮的路（设置页状态行读；未登录时 .local）。
+    /// 展示用有效账号：已登录取账号 id；已确认游客取本地桶 -1；
+    /// 身份未确认（冷启动未回包／authUnknown 且无旧用户）回 nil，
+    /// 不拿游客桶冒充当前身份。authUnknown 且有旧用户时 currentUser
+    /// 保持旧值，与顶栏保持旧态同口径。
+    var displayAccountId: Int? {
+        if let accountId = SessionManager.shared.currentUser?.id { return accountId }
+        guard SessionManager.shared.identityResolved else { return nil }
+        return SessionManager.localAccountId
+    }
+
+    /// 展示用组合态：已登录走 currentSyncState（发布 guard 口径不变）；
+    /// 已确认游客读 publishedSyncStates[-1]（游客轮次只发布到这里，
+    /// 此前设置行恒显「使用本地内容」）；身份未确认回 .usingLocal。
+    var displaySyncState: BearySyncState {
+        guard let accountId = displayAccountId else { return .usingLocal }
+        if accountId != SessionManager.localAccountId { return currentSyncState }
+        return publishedSyncStates[accountId] ?? .usingLocal
+    }
+
+    /// 展示用失败腿标题，与 displaySyncState 同口径。
+    var displayFailedLegTitles: [String] {
+        guard let accountId = displayAccountId else { return [] }
+        if accountId != SessionManager.localAccountId { return currentFailedLegTitles }
+        return publishedFailedLegTitles[accountId] ?? []
+    }
+
+    /// 当前展示账号最近一轮的路（设置页状态行读；身份未确认时 .local）。
     var currentRoadKind: BearySyncTransportKind {
-        guard let accountId = SessionManager.shared.currentUser?.id else { return .local }
+        guard let accountId = displayAccountId else { return .local }
         return roadKind(for: accountId)
     }
 
