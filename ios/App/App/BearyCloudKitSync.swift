@@ -183,9 +183,30 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return dir
     }
 
-    /// 媒体文件落盘互斥：迁移的复制／替换／删旧与注销整清逐文件
-    /// 串行，防迁移把已清目录的字节又拷回来。读路径不取锁。
+    /// 媒体文件落盘互斥：只串行最后的替换／删旧／整清，复制与
+    /// 哈希校验都在锁外做——大视频的整文件哈希若占着锁，发布
+    /// 上传会在锁后排队到超时（2026-12-14 main CI 实证）。
+    /// 读路径不取锁。
     private static let mediaFileLock = NSLock()
+
+    /// 注销整清代次：整清在锁内递增。迁移／装入在锁外复制校验
+    /// 前记下代次、锁内提交前复核，代次变了即放弃提交，防迁移
+    /// 把已清目录的字节又拷回来。须持 mediaFileLock 读写。
+    private static var mediaPurgeGeneration = 0
+
+    private static func currentMediaPurgeGeneration() -> Int {
+        mediaFileLock.withLock { mediaPurgeGeneration }
+    }
+
+    /// 锁内把已校验的临时文件换到目标位（目标存在走原子替换，
+    /// 读路径不见缺文件窗口）。调用方须持 mediaFileLock。
+    private static func replaceMediaFile(at dest: URL, with temp: URL) throws {
+        if FileManager.default.fileExists(atPath: dest.path) {
+            _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
+        } else {
+            try FileManager.default.moveItem(at: temp, to: dest)
+        }
+    }
 
     private static func mediaFileSize(of url: URL) -> Int64? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
@@ -215,40 +236,65 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return mediaFileHash(of: url) == expectedHash.lowercased()
     }
 
-    /// 把一份已验哈希的源文件装进持久目录：先复制到同目录临时
-    /// 文件、校验大小＋哈希，再替换目标并复验；任一步失败目标
-    /// 不留坏文件、源文件不动。调用方须持 mediaFileLock。
-    @discardableResult
-    private static func installMediaFileLocked(
+    /// 锁外准备装入：目标已校验通过回 .alreadyGood；否则源文件
+    /// 校验后复制到同目录临时文件再校验，回 .temp 待锁内提交。
+    /// 任一步失败回 nil，目标不留坏文件、源文件不动。
+    private enum MediaInstallPreparation {
+        case alreadyGood
+        case temp(URL)
+    }
+
+    private static func prepareMediaInstall(
         from source: URL, hash: String, to destination: URL? = nil
-    ) -> Bool {
+    ) -> MediaInstallPreparation? {
         let destDir = destination ?? mediaCacheDirectory()
         try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
         let dest = destDir.appendingPathComponent(hash)
-        if verifyMediaFile(at: dest, expectedHash: hash) { return true }
+        if verifyMediaFile(at: dest, expectedHash: hash) { return .alreadyGood }
         guard let sourceSize = mediaFileSize(of: source),
               verifyMediaFile(at: source, expectedHash: hash, expectedSize: sourceSize) else {
-            return false
+            return nil
         }
         let temp = destDir.appendingPathComponent(UUID().uuidString + ".tmp")
-        defer { try? FileManager.default.removeItem(at: temp) }
         do {
             try FileManager.default.copyItem(at: source, to: temp)
         } catch {
-            return false
+            try? FileManager.default.removeItem(at: temp)
+            return nil
         }
         guard verifyMediaFile(at: temp, expectedHash: hash, expectedSize: sourceSize) else {
+            try? FileManager.default.removeItem(at: temp)
+            return nil
+        }
+        return .temp(temp)
+    }
+
+    /// 锁内提交准备好的装入：整清代次变了放弃（临时文件清掉、
+    /// 源文件保留，下次启动再迁）；提交只做替换，不再哈希。
+    /// 调用方须持 mediaFileLock。
+    private static func commitMediaInstall(
+        _ preparation: MediaInstallPreparation, hash: String,
+        to destination: URL? = nil, generation: Int
+    ) -> Bool {
+        guard generation == mediaPurgeGeneration else {
+            if case .temp(let temp) = preparation {
+                try? FileManager.default.removeItem(at: temp)
+            }
             return false
         }
-        // 目标是坏文件才走到这里（好文件已在上面返回）；源文件
-        // 仍在，替换窗口崩溃也能从源文件重迁，不丢字节。
-        try? FileManager.default.removeItem(at: dest)
-        do {
-            try FileManager.default.moveItem(at: temp, to: dest)
-        } catch {
-            return false
+        switch preparation {
+        case .alreadyGood:
+            return true
+        case .temp(let temp):
+            let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
+            do {
+                try replaceMediaFile(at: dest, with: temp)
+                return true
+            } catch {
+                try? FileManager.default.removeItem(at: temp)
+                return false
+            }
         }
-        return verifyMediaFile(at: dest, expectedHash: hash, expectedSize: sourceSize)
     }
 
     /// 单个旧文件迁入持久目录：持久副本校验通过后才删旧文件；
@@ -258,15 +304,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     static func migrateLegacyMediaFile(at source: URL, to destination: URL? = nil) -> Bool {
         let hash = source.lastPathComponent
         guard isContentHash(hash) else { return false }
+        let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
+        if source.path == dest.path {
+            return verifyMediaFile(at: dest, expectedHash: hash)
+        }
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            return verifyMediaFile(at: dest, expectedHash: hash)
+        }
+        let generation = currentMediaPurgeGeneration()
+        guard let preparation = prepareMediaInstall(from: source, hash: hash, to: destination) else {
+            return false
+        }
         return mediaFileLock.withLock {
-            let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
-            if source.path == dest.path {
-                return verifyMediaFile(at: dest, expectedHash: hash)
+            guard commitMediaInstall(preparation, hash: hash, to: destination, generation: generation) else {
+                return false
             }
-            guard FileManager.default.fileExists(atPath: source.path) else {
-                return verifyMediaFile(at: dest, expectedHash: hash)
-            }
-            guard installMediaFileLocked(from: source, hash: hash, to: destination) else { return false }
             try? FileManager.default.removeItem(at: source)
             return true
         }
@@ -357,8 +409,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     @discardableResult
     static func installMediaFile(from source: URL, expectedHash: String) -> Bool {
         guard isContentHash(expectedHash) else { return false }
+        let generation = currentMediaPurgeGeneration()
+        guard let preparation = prepareMediaInstall(from: source, hash: expectedHash) else {
+            return false
+        }
         return mediaFileLock.withLock {
-            installMediaFileLocked(from: source, hash: expectedHash)
+            commitMediaInstall(preparation, hash: expectedHash, generation: generation)
         }
     }
 
@@ -430,24 +486,35 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 判定把关、保留草稿原文件，不假成功。
     @discardableResult
     static func cacheMediaData(_ data: Data) -> String {
+        let generation = currentMediaPurgeGeneration()
         let hash = BearyCrypto.sha256Hex(data)
-        // 与迁移／注销整清同锁：同哈希并发写、删坏文件不与迁移
-        // 的替换／删旧交错，避免误删刚迁好的持久副本。
-        return mediaFileLock.withLock {
-            let url = mediaCacheDirectory().appendingPathComponent(hash)
-            if verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
-                return hash
-            }
-            do {
-                try data.write(to: url, options: [.atomic])
-            } catch {
-                return hash
-            }
-            if !verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
-                try? FileManager.default.removeItem(at: url)
-            }
+        let dir = mediaCacheDirectory()
+        let url = dir.appendingPathComponent(hash)
+        if verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
             return hash
         }
+        // 写临时文件＋回读校验在锁外，锁内只替换：同哈希并发写
+        // 字节相同，串行替换不丢；注销整清与替换同锁，不交错。
+        let temp = dir.appendingPathComponent(UUID().uuidString + ".tmp")
+        do {
+            try data.write(to: temp, options: [.atomic])
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            return hash
+        }
+        guard verifyMediaFile(at: temp, expectedHash: hash, expectedSize: Int64(data.count)) else {
+            try? FileManager.default.removeItem(at: temp)
+            return hash
+        }
+        mediaFileLock.withLock {
+            // 整清跨过本次写入即放弃提交，不把已清字节写回来；
+            // 调用方 ensurePersistentMedia 校验不过、保留草稿。
+            if generation == mediaPurgeGeneration {
+                try? replaceMediaFile(at: url, with: temp)
+            }
+            try? FileManager.default.removeItem(at: temp)
+        }
+        return hash
     }
 
     /// 文件流式进持久媒体目录：边读边算 SHA-256、边写临时文件，
@@ -461,6 +528,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         progress: ((Int64, Int64) -> Void)?,
         isCancelled: () -> Bool
     ) throws -> String {
+        let generation = currentMediaPurgeGeneration()
         let mediaDir = mediaCacheDirectory()
         let tempURL = mediaDir.appendingPathComponent(UUID().uuidString + ".tmp")
         FileManager.default.createFile(atPath: tempURL.path, contents: nil)
@@ -489,23 +557,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             try? FileManager.default.removeItem(at: tempURL)
             throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
         }
-        // 落盘替换与迁移／注销整清同锁（流式复制在锁外）。
+        // 落盘替换与迁移／注销整清同锁（流式复制在锁外）。临时
+        // 文件字节即流式哈希的字节、大小已核，锁内只替换不复验
+        // ——目标已有同哈希好文件时换上同字节无损，坏文件被换掉；
+        // 整文件哈希占锁会让并发上传排队超时。落盘后调用方
+        // ensurePersistentMedia 再校验把关。
         return try mediaFileLock.withLock {
-            if verifyMediaFile(at: dest, expectedHash: hash, expectedSize: read) {
+            guard generation == mediaPurgeGeneration else {
                 try? FileManager.default.removeItem(at: tempURL)
-                return hash
+                throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
             }
-            // 目标缺失或已损坏：临时文件替换上去，复验大小＋哈希。
-            try? FileManager.default.removeItem(at: dest)
             do {
-                try FileManager.default.moveItem(at: tempURL, to: dest)
+                try replaceMediaFile(at: dest, with: tempURL)
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
                 throw error
-            }
-            guard verifyMediaFile(at: dest, expectedHash: hash, expectedSize: read) else {
-                try? FileManager.default.removeItem(at: dest)
-                throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
             }
             return hash
         }
@@ -516,6 +582,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 不会把已清字节拷回来；清后访问按需重建空目录。
     static func purgeAllMediaStores() {
         mediaFileLock.withLock {
+            mediaPurgeGeneration += 1
             for dir in [
                 legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
                 mediaCacheDirectory(), mediaRescueDirectory(),
@@ -1306,7 +1373,9 @@ extension BearyCloudKitSync {
         _ = mimeType
         _ = duration
         _ = resume
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        // 发布流在等这个回调，属用户发起的活，不走 utility——
+        // utility 在 CI／忙碌真机上会被后台迁移饿到超时。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
                 if isCancelled() {
