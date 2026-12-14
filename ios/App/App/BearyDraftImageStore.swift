@@ -193,8 +193,13 @@ enum BearyDraftImageStore {
     /// 原图原始字节落盘（不转码；原子写；失败返回 nil，调用方按无原图降级，
     /// 不静默谎称已存）。文件名由静图名派生，与静图一一对应。
     static func saveOriginal(data: Data, forStill fullName: String) -> String? {
+        saveOriginal(data: data, forStill: fullName, accountId: BearyDraftStore.currentAccountId)
+    }
+
+    /// 捕获账号版（裁剪后台落盘专用）：.orig 与静图落进同一账号桶。
+    static func saveOriginal(data: Data, forStill fullName: String, accountId: Int?) -> String? {
         let name = originalFileName(for: fullName)
-        guard let url = fileURL(for: name) else { return nil }
+        guard let url = fileURL(for: name, accountId: accountId) else { return nil }
         do {
             try data.write(to: url, options: .atomic)
             return name

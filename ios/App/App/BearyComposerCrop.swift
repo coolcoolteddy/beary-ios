@@ -17,7 +17,16 @@ extension BearyComposerViewController {
         // Mantis 裁剪（3.1.1）：自由比例、可拖动，比例钮由库自带（原图／1:1／
         // 3:2／4:3／16:9 等）；确认先退场再回调；回调体（applyCroppedImage）未动。
         // 新写与编辑日记同走本入口（isEditMode 只区分标题与发布文案），一次改完。
-        let cropVC = BearyMantisCrop.makeFreeCropViewController(image: source)
+        // 裁剪保原图（原画质定版）：有 .orig 时以原图字节全分辨率
+        // 进裁剪器，不拿 1600px 预览图裁——裁完仍是原像素口径。
+        // 原图读不出才用调用方给的预览图（旧草稿无 .orig 时）。
+        var cropSource = source
+        if let originalFile = item.originalFile,
+           let originalData = BearyDraftImageStore.originalData(for: originalFile),
+           let originalImage = UIImage(data: originalData) {
+            cropSource = originalImage
+        }
+        let cropVC = BearyMantisCrop.makeFreeCropViewController(image: cropSource)
         let handler = BearyMantisCropHandler(onCrop: { [weak self, weak item] cropped in
             guard let self = self, let item = item else { return }
             self.applyCroppedImage(cropped, to: item)
@@ -46,14 +55,30 @@ extension BearyComposerViewController {
         let pickAccountId = BearyDraftStore.currentAccountId
         let pickDraftId = currentDraftId
         imagePrepQueue.async { [weak self, weak item] in
-            guard let full = BearyImagePrep.jpegData(cropped, maxSide: 1600, quality: 0.92),
+            // 裁剪保原图：原图档裁剪产物按原像素无损 PNG 落盘
+            // （不缩边、不 JPEG 二次压缩），同一份字节既作本地
+            // 静图也作 .orig；用户主动选省空间档时按压缩口径
+            // 编码、不存 .orig。缩略图仍可降（480px）。
+            let cropWantsOriginal = BearyUploadQuality.current == .original
+            let croppedFullData: Data? = cropWantsOriginal
+                ? cropped.pngData()
+                : BearyImagePrep.jpegData(cropped, maxSide: 1600, quality: 0.92)?.data
+            guard let fullData = croppedFullData,
                   let thumb = BearyImagePrep.thumbData(cropped, maxSide: 480) else {
                 DispatchQueue.main.async {
                     self?.showToast(message: NSLocalizedString("composer.crop_save_failed", comment: ""))
                 }
                 return
             }
-            let saved = BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+            let saved = BearyDraftImageStore.save(fullData: fullData, thumbData: thumb, forAccount: pickAccountId)
+            // .orig 与静图同字节同账号桶；写失败则整次裁剪按失败
+            // 处理（下方 savedOriginal 为 nil 时不替换旧图）。
+            let savedOriginal = cropWantsOriginal
+                ? saved.flatMap { BearyDraftImageStore.saveOriginal(data: fullData, forStill: $0, accountId: pickAccountId) }
+                : nil
+            if cropWantsOriginal, savedOriginal == nil, let saved = saved {
+                BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+            }
             DispatchQueue.main.async {
                 guard let self = self, let item = item else {
                     // 项已不在：本次落盘的临时文件清掉，不留孤文件。
@@ -74,7 +99,7 @@ extension BearyComposerViewController {
                     }
                     return
                 }
-                if let saved = saved {
+                if let saved = saved, !cropWantsOriginal || savedOriginal != nil {
                     // A6：回填只认裁剪时固定的身份——切号/切篇后不把新图引用写进别的草稿，
                     // 本次临时文件直接清理（旧图、旧 key、旧预览一律不动）。
                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
@@ -95,11 +120,11 @@ extension BearyComposerViewController {
                     item.liveVideoMissing = false
                     item.failed = false
                     item.localFile = saved
-                    // 裁剪出的是新渲染图，无原图可保——方式定为压缩，
-                    // 清原图引用，随后仍按现有路立即压缩上传。
-                    item.uploadMode = .compressed
-                    item.originalFile = nil
-                    item.originalBytes = nil
+                    // 裁剪产物即新原图（全像素 PNG，见上）：方式定
+                    // 原图、原图引用指向新 .orig，发布原样发这份。
+                    item.uploadMode = cropWantsOriginal ? .original : .compressed
+                    item.originalFile = savedOriginal
+                    item.originalBytes = cropWantsOriginal ? fullData.count : nil
                     item.originalOversize = false
                     item.fellBackFromOriginal = false
                     if let oldName = oldName, oldName != saved {
@@ -406,10 +431,12 @@ extension BearyComposerViewController {
                                                     // 本次临时文件直接清理。
                                                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
                                                         BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-                                                        // 身份已变：本项只剩预览图可传，按压缩计。
-                                                        item.uploadMode = .compressed
+                                                        // 身份已变：原图无处落盘，暂存失败态待重选，
+                                                        // 不拿预览图压缩顶替（原画质定版）。
+                                                        item.uploadMode = BearyUploadQuality.modeForNewImage
                                                         // 已定项也清占位上传态，否则批收尾跳过它、圈永久转。
                                                         self.markUploadIdle(item)
+                                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                                         self.notePickPrepFinished(item)
                                                         return
                                                     }
@@ -420,18 +447,21 @@ extension BearyComposerViewController {
                                                         self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
                                                     } else if fetchedOversize {
                                                         item.originalOversize = true
-                                                        item.uploadMode = .compressed
-                                                        item.fellBackFromOriginal = true
+                                                        item.uploadMode = BearyUploadQuality.modeForNewImage
+                                                        item.fellBackFromOriginal = false
                                                         finishPrep()
+                                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                                     } else {
-                                                        item.uploadMode = .compressed
+                                                        // 原图取不到：暂存失败态待重试／重选，不回落压缩。
+                                                        item.uploadMode = BearyUploadQuality.modeForNewImage
                                                         finishPrep()
+                                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                                     }
                                                 } else {
-                                                    // 压缩落盘失败：无本地文件即无原图可存，按压缩计；
-                                                    // 上传时走 startUpload 的重编兜底（见上传入口）。
-                                                    item.uploadMode = .compressed
+                                                    // 预览落盘失败：暂存失败态待重试，不重编压缩顶替。
+                                                    item.uploadMode = BearyUploadQuality.modeForNewImage
                                                     finishPrep()
+                                                    if BearyUploadQuality.current == .original { self.markFailed(item) }
                                                 }
 
                                             }
@@ -548,10 +578,12 @@ extension BearyComposerViewController {
                                     // 本次临时文件直接清理。
                                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
                                         BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-                                        // 身份已变：本项只剩预览图可传，按压缩计。
-                                        item.uploadMode = .compressed
+                                        // 身份已变：原图无处落盘，暂存失败态待重选，
+                                        // 不拿预览图压缩顶替（原画质定版）。
+                                        item.uploadMode = BearyUploadQuality.modeForNewImage
                                         // 已定项也清占位上传态，否则批收尾跳过它、圈永久转。
                                         self.markUploadIdle(item)
+                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                         self.notePickPrepFinished(item)
                                         return
                                     }
@@ -562,18 +594,21 @@ extension BearyComposerViewController {
                                         self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
                                     } else if fetchedOversize {
                                         item.originalOversize = true
-                                        item.uploadMode = .compressed
-                                        item.fellBackFromOriginal = true
+                                        item.uploadMode = BearyUploadQuality.modeForNewImage
+                                        item.fellBackFromOriginal = false
                                         finishPrep()
+                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                     } else {
-                                        item.uploadMode = .compressed
+                                        // 原图取不到：暂存失败态待重试／重选，不回落压缩。
+                                        item.uploadMode = BearyUploadQuality.modeForNewImage
                                         finishPrep()
+                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
                                     }
                                 } else {
-                                    // 压缩落盘失败：无本地文件即无原图可存，按压缩计；
-                                    // 上传时走 startUpload 的重编兜底（见上传入口）。
-                                    item.uploadMode = .compressed
+                                    // 预览落盘失败：暂存失败态待重试，不重编压缩顶替。
+                                    item.uploadMode = BearyUploadQuality.modeForNewImage
                                     finishPrep()
+                                    if BearyUploadQuality.current == .original { self.markFailed(item) }
                                 }
 
                             }
@@ -607,6 +642,9 @@ extension BearyComposerViewController {
         // 上传画质：原图档的项走原图路（读 .orig、剥 GPS、按实测格式发）；
         // 压缩项走下文现有路（复用已落盘 JPEG 或重编）。原图人人可用
         //（2026-12-08 Li 定去掉 Plus 门），不再按 Plus 静默降级。
+        if item.uploadMode == nil {
+            item.uploadMode = BearyUploadQuality.modeForNewImage
+        }
         if item.uploadMode == .original {
             startOriginalUpload(for: item)
             return
@@ -628,7 +666,9 @@ extension BearyComposerViewController {
                 self?.uploadPrepared(for: item, token: token, full: prepared.full, thumbData: prepared.thumb, image: image, liveVideoData: item?.liveVideoData)
                 return
             }
-            // 旧草稿缺文件/读不出时走现有编码兜底。
+            // 本分支只在用户主动选省空间（压缩）档时走到：本地
+            // 文件缺失时按压缩口径重编兜底；原图档走上方
+            // startOriginalUpload，失败暂存重试、绝不进这里降质。
             guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
                   let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
                 DispatchQueue.main.async {
@@ -639,8 +679,6 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            // 重试/续传：实况项带上内存里的 liveVideoData 一起重传；静态项
-            // liveVideoData 为 nil，uploadPrepared 内不附带视频，路径不动。
             self?.uploadPrepared(for: item, token: token, full: full, thumbData: thumb, image: image, liveVideoData: item?.liveVideoData)
         }
     }
@@ -881,7 +919,7 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 批内全部准备完成后的收尾：先起传本批已定项（准备中已回落压缩的项）；
+    /// 批内全部准备完成后的收尾：先起传本批已定项；
     /// 未定方式的项按设置里的上传画质定方式并起传；有超限项时 toast 一句。
     /// 计数只算仍在条里的项（准备中被删的项已不在 imageItems，不计入总数）。
     func finishPickBatchUploads() {
@@ -924,10 +962,10 @@ extension BearyComposerViewController {
         updatePublishState()
     }
 
-    /// 原图起传：读 .orig、剥 GPS、按实测格式发；任一步失败 → 回落压缩并提示，
-    /// 绝不发带 GPS 或格式不明的原图。可发格式见
-    /// BearyImagePrep.originalUploadMimeTypes（含 DNG）；
-    /// 其余 RAW（TIFF/CR2/NEF/ARW）mimeType 认不出，仍回落压缩并提示。
+    /// 原图起传：读 .orig、剥 GPS、按实测格式发；任一步失败 →
+    /// 暂存失败态待重试，绝不回落压缩、绝不发带 GPS 原图。
+    /// 可发格式见 BearyImagePrep.originalUploadMimeTypes
+    /// （含 DNG 与 TIFF 系 RAW）；认不出的格式 .orig 原样暂存。
     /// 读盘／剥 GPS／缩略图／base64 全走 imagePrepQueue（见 uploadPrepared），
     /// 主线程只读预览图、置上传态、发令牌；令牌先发（与压缩路 startUpload
     /// 同款）：准备期间删图／裁剪推高代次，后台完成后的 uploadPrepared 凭
@@ -972,26 +1010,23 @@ extension BearyComposerViewController {
             if thumbData == nil, let previewImage = previewImage {
                 thumbData = BearyImagePrep.thumbData(previewImage, maxSide: 480)
             }
-            // 回落压缩（主线程：UI 写 + 起传入口都在主线程）。DNG tmp
-            // 写盘失败也走这里，与校验失败同一口径。
-            let fallBackToCompressed: () -> Void = {
+            // 原图不可用（读盘／剥 GPS／格式／尺寸任一失败）：暂存
+            // 失败态待重试，绝不回落压缩（原画质定版）；.orig 字节
+            // 原样留在盘上，用户重试或重选，不静默降质发布。
+            let failOriginal: () -> Void = {
                 DispatchQueue.main.async { [weak self, weak item] in
                     guard let self = self, let item = item else { return }
-                    item.uploadMode = .compressed
-                    item.fellBackFromOriginal = true
+                    item.uploadMode = .original
+                    item.fellBackFromOriginal = false
                     self.showToast(message: NSLocalizedString("composer.video.original_failed", comment: ""))
-                    if let image = item.imageView.image {
-                        self.startUpload(for: item, image: image)
-                    } else {
-                        self.markFailed(item)
-                        self.saveDraftNow()
-                        self.updatePublishState()
-                    }
+                    self.markFailed(item)
+                    self.saveDraftNow()
+                    self.updatePublishState()
                 }
             }
             guard let strippedData = stripped, let mimeType = mime, let pixelSize = size,
                   let thumb = thumbData, let previewImage = previewImage else {
-                fallBackToCompressed()
+                failOriginal()
                 return
             }
             // DNG 与其余原图同路：本地／transport，不再走服务器分片（片5）。
@@ -1071,21 +1106,26 @@ extension BearyComposerViewController {
 
     /// 原图落点判定（媒体迁移片5：原图不限大小，含 DNG；截图也要原图，
     /// 任何格式都可存 .orig）。原图最终走本地／transport（见发布中心
-    /// 补传与本地组装），格式不在原图集内时回落压缩版。
-    /// orig 落盘失败 → 按压缩计，不卡住。
+    /// 组装）；格式认不出仍原样存 .orig，发布时停单暂存重试。
+    /// orig 落盘失败 → 原图档暂存失败态，省空间档按压缩计。
     /// .orig 写盘走 imagePrepQueue，落点回主线程
     /// 写回 item；调用方在 completion（主线程）里继续收尾。
     func applyOriginalData(_ data: Data, for item: ComposerImageItem, stillName: String, completion: @escaping () -> Void) {
-        imagePrepQueue.async {
+        imagePrepQueue.async { [weak self] in
             let savedOriginal = BearyDraftImageStore.saveOriginal(data: data, forStill: stillName)
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 if let originalFile = savedOriginal {
                     item.originalFile = originalFile
                     item.originalBytes = data.count
                 } else {
-                    item.uploadMode = .compressed
+                    // 原图落盘失败：暂存失败态待重试，不按压缩计。
+                    item.uploadMode = BearyUploadQuality.modeForNewImage
                 }
                 completion()
+                if savedOriginal == nil, BearyUploadQuality.current == .original {
+                    self?.markFailed(item)
+                    self?.saveDraftNow()
+                }
             }
         }
     }

@@ -891,11 +891,10 @@ extension BearyComposerViewController {
                     item.originalOversize = img.originalOversize
                     if item.uploadMode == .original, let originalFile = item.originalFile,
                        !BearyDraftImageStore.originalExists(originalFile) {
-                        item.uploadMode = .compressed
-                        item.originalFile = nil
-                        item.originalBytes = nil
-                        item.originalOversize = false
-                        item.fellBackFromOriginal = true
+                        // 原图文件已不在：保持原图档＋失败态暂存待
+                        // 重选，绝不静默回落压缩发布（原画质定版）。
+                        if item.key == nil { item.failed = true }
+                        item.fellBackFromOriginal = false
                     } else if item.uploadMode == nil, item.originalFile == nil {
                         item.uploadMode = .compressed
                     } else if item.uploadMode == nil {
@@ -1396,11 +1395,8 @@ extension BearyComposerViewController {
             item.originalOversize = img.originalOversize
             if item.uploadMode == .original, let originalFile = item.originalFile,
                !BearyDraftImageStore.originalExists(originalFile) {
-                item.uploadMode = .compressed
-                item.originalFile = nil
-                item.originalBytes = nil
-                item.originalOversize = false
-                item.fellBackFromOriginal = true
+                if item.key == nil { item.failed = true }
+                item.fellBackFromOriginal = false
             } else if item.uploadMode == nil, item.originalFile == nil {
                 item.uploadMode = .compressed
             } else if item.uploadMode == nil {

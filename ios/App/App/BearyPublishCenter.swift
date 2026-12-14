@@ -100,7 +100,7 @@ struct BearyPublishImage {
     let liveVideoFile: String?
     let liveVideoData: Data?
     /// 原图上传方式（#46）：编辑器交接时传入；.original 且 .orig 在盘时
-    /// 中心按原图上传，否则回落压缩。默认 nil＝压缩（旧调用方兼容，
+    /// 中心直接按原图上传，失败整单暂存重试。默认 nil＝存量口径（旧调用方兼容，
     /// 默认值在下方显式 init 参数上；let 属性带默认值时 init 内再赋值
     /// 会报 may only be initialized once，故此处不写 = nil）。
     let uploadMode: BearyUploadMode?
@@ -446,28 +446,34 @@ final class BearyPublishCenter {
                 }
                 return
             }
-            // 两阶段上传（2026-11-29 Li 定）：原图档的图先发压缩版、发布立刻
-            // 成功，原图在发布成功后后台补传、换 key（见 succeed 后的
-            // startOriginalSwap）。模式为原图且 .orig 可用（在盘、格式在集内、
-            // 有尺寸；2026-12-11 Li 定：原图不限大小）时先把它暂存一份到 tmp
-            //（succeed 的清稿会删原 .orig），记入本张的待补传；任一步失败
-            // 沿用旧回落：只发压缩，不补传。DNG（ProRAW）这里只验格式不剥
-            // GPS（剥 GPS 留到补传时做，见 uploadStagedOriginal）；其余格式
-            // 这里先剥 GPS 验一次（剥失败不暂存、只发压缩）。
-            if image.uploadMode == .original, let originalFile = image.originalFile,
-               let rawData = BearyDraftImageStore.originalData(for: originalFile),
-               let detectedMime = BearyImagePrep.mimeType(of: rawData),
-               BearyImagePrep.originalUploadMimeTypes.contains(detectedMime),
-               (detectedMime == "image/dng" || BearyImagePrep.strippedGPSData(rawData) != nil),
-               let pixelSize = BearyImagePrep.pixelSize(of: rawData),
-               pixelSize.width > 0, pixelSize.height > 0,
-               let stagedURL = Self.stageOriginalFile(originalFile: originalFile) {
-                runningJob.pendingOriginals[index] = StagedOriginal(url: stagedURL, thumbData: prepared.thumb)
+            // 原画质定版（2026-12-14 Li 定）：原图档直接发原图字节
+            // （剥 GPS、按实测格式），不再先发压缩版再后台补传换
+            // key；原图不可用（缺文件／格式认不出／剥 GPS 失败／
+            // 无尺寸）整单失败、草稿暂存待重试，绝不回落压缩。
+            // 存量压缩草稿（uploadMode 非原图）发存量本地字节原样，
+            // 不再二次编码。
+            var fullData = prepared.full.data
+            var fullWidth = prepared.full.w
+            var fullHeight = prepared.full.h
+            var fullMimeType = "image/jpeg"
+            if image.uploadMode == .original {
+                guard let originalFile = image.originalFile,
+                      let rawData = BearyDraftImageStore.originalData(for: originalFile),
+                      let stripped = BearyImagePrep.strippedGPSData(rawData),
+                      let mime = BearyImagePrep.mimeType(of: stripped),
+                      BearyImagePrep.originalUploadMimeTypes.contains(mime),
+                      let pixelSize = BearyImagePrep.pixelSize(of: stripped),
+                      pixelSize.width > 0, pixelSize.height > 0 else {
+                    DispatchQueue.main.async {
+                        self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
+                    }
+                    return
+                }
+                fullData = stripped
+                fullWidth = pixelSize.width
+                fullHeight = pixelSize.height
+                fullMimeType = mime
             }
-            let fullData = prepared.full.data
-            let fullWidth = prepared.full.w
-            let fullHeight = prepared.full.h
-            let fullMimeType = "image/jpeg"
             var videoData = image.liveVideoData
             if videoData == nil, let videoFile = image.liveVideoFile {
                 videoData = BearyDraftImageStore.videoData(for: videoFile)
@@ -1650,19 +1656,29 @@ extension BearyPublishCenter {
         var keysToDelete: [String] = []
         for img in images {
             var imageKey: String?
-            // 原图档（片5）：本地／待同步／只留本机／游客篇直接以
-            // 剥 GPS 的原图字节（含 DNG、不限大小）进内容缓存作
-            // 条目引用，不先发压缩版再补传；原图不可用（格式不在
-            // 集内／剥 GPS 失败／无尺寸）才回落下方压缩本地文件。
+            // 原图档：本地／待同步／只留本机／游客篇直接以剥 GPS
+            // 的原图字节（含 DNG、不限大小）进内容缓存作条目引用。
+            // 原画质定版：原图不可用且无既有 server key 时整单
+            // 失败、草稿暂存待重试，绝不回落压缩本地文件；已有
+            // server key 的存量图走下方既有引用，不拿本地预览顶替。
+            var originalStripped: Data?
+            var originalPixelSize: (width: Int, height: Int)?
             if img.uploadMode == .original, let originalFile = img.originalFile,
                let rawData = BearyDraftImageStore.originalData(for: originalFile),
                let stripped = BearyImagePrep.strippedGPSData(rawData),
                let mime = BearyImagePrep.mimeType(of: stripped),
                BearyImagePrep.originalUploadMimeTypes.contains(mime),
                let pixelSize = BearyImagePrep.pixelSize(of: stripped),
-               pixelSize.width > 0, pixelSize.height > 0,
+               pixelSize.width > 0, pixelSize.height > 0 {
+                originalStripped = stripped
+                originalPixelSize = pixelSize
+            }
+            if img.uploadMode == .original, img.serverKey == nil, originalStripped == nil {
+                return nil
+            }
+            if let stripped = originalStripped, let pixelSize = originalPixelSize,
                // 验落盘才接受哈希引用：cacheMediaData 无失败返回，
-               // 写盘失败时回落下方压缩本地文件，不排删旧 key。
+               // 写盘失败时整单失败暂存，不回落压缩、不排删旧 key。
                BearyCloudKitSync.localMediaFileURL(forKey: BearyCloudKitSync.cacheMediaData(stripped)) != nil {
                 let hashKey = BearyCloudKitSync.cacheMediaData(stripped)
                 if let oldKey = img.serverKey, !BearyCloudKitSync.isContentHash(oldKey) {
@@ -1670,7 +1686,10 @@ extension BearyPublishCenter {
                 }
                 imageKey = hashKey
                 imgDims[hashKey] = [pixelSize.width, pixelSize.height]
-            } else if let localFile = img.localFile {
+            } else if img.uploadMode == .original, img.serverKey == nil {
+                // 原图进不了内容缓存：整单失败暂存，不发压缩版。
+                return nil
+            } else if let localFile = img.localFile, !(img.uploadMode == .original && img.serverKey != nil) {
                 // 本地文件在：必须进内容缓存才算全本地；进不了
                 // （文件已丢／读盘失败）整单失败保留草稿，不拿
                 // server key 兜底后删本地文件。
