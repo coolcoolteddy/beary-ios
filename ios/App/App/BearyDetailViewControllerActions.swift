@@ -213,7 +213,10 @@ extension BearyDetailViewController {
         guard entry.id?.isEmpty == false else { return }
         // 日记上锁（2026-12-11）：已上锁的篇看快照先过 Face ID（2026-12-10 暗格
         // 同款：已有快照不删，看之前过 Face ID）；取消／失败不打开。
-        if entry.isFaceLocked {
+        // 锁态查本机日文件最新值（批3支11 快照缓存先画后更不能吃过期
+        // flag：别处刚上锁、详情副本还没刷新时，缓存正文不许先露）。
+        // 暗格篇的门仍在打开日记那一步（2026-12-10 定版，不二次拦）。
+        if BearyDiaryLock.isLocked(entry: entry) {
             BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
                 guard let self = self else { return }
                 guard granted else { return }
