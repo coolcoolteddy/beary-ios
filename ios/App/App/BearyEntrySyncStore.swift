@@ -1854,13 +1854,31 @@ enum BearyEntrySyncStore {
 /// 目录：Application Support / beary_sync_conflict_snapshots_<uid>/<safeEntryId>.json，
 /// 每篇一个文件、数组按 created_at 倒序；只在冲突时写，纯快进不写。
 /// 保留口径：每篇最多保留 maxSnapshotsPerEntry 条（超了丢最旧的），不按 7 天清——
-/// 它是本机未提交编辑的唯一持久副本，清掉即丢；用户在快照列表点清空时，列表层
-/// 须随服务端快照同清本地快照（后续接线，见 PR 说明），退出登录清整桶（见 SessionManager）。
+/// 它是本机未提交编辑的唯一持久副本，清掉即丢；可见箱在整理负一屏「冲突副本」
+/// （BearyConflictSnapshotsViewController 读 loadAllConflictSnapshots，可打开／
+/// 恢复／删单条），退出登录清整桶（见 SessionManager）。
 enum BearySyncConflictSnapshotStore {
     static let directoryPrefix = "beary_sync_conflict_snapshots"
 
     /// 每篇最多保留的冲突快照条数：只防单篇无限攒，不按天清（见本 enum 头注）。
     private static let maxSnapshotsPerEntry = 10
+
+    /// 全部读写走同一串行队列：后台同步 save／clear 与可见箱 delete 并发时
+    /// 读改写不互相覆盖、不复活已删文件（Muse 核对 P0-4）。
+    private static let queue = DispatchQueue(label: "beary.sync.conflict-snapshots")
+
+    /// 容错解码：单个元素损坏只丢该条，不整文件作废（入口不因坏元素误藏）。
+    private struct FailableSnapshot: Decodable {
+        let value: BearyEntrySnapshot?
+        init(from decoder: Decoder) throws {
+            value = try? BearyEntrySnapshot(from: decoder)
+        }
+    }
+
+    private static func decodeSnapshots(_ data: Data) -> [BearyEntrySnapshot] {
+        guard let wrapped = try? BearyJSON.decoder.decode([FailableSnapshot].self, from: data) else { return [] }
+        return wrapped.compactMap { $0.value }
+    }
 
     private static func directoryURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
@@ -1888,8 +1906,12 @@ enum BearySyncConflictSnapshotStore {
     /// （重复合并同一页幂等）；超上限丢最旧；写盘失败返 false。
     @discardableResult
     static func saveConflictSnapshot(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
+        queue.sync { saveConflictSnapshotLocked(accountId: accountId, entryId: entryId, content: content, title: title) }
+    }
+
+    private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
-        var snapshots = loadConflictSnapshots(accountId: accountId, entryId: entryId)
+        var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
         if let newest = snapshots.first, newest.content == content && newest.title == title { return true }
         let snapshot = BearyEntrySnapshot(id: nil, entryId: entryId, content: content, title: title,
                                           createdAt: Date.nowMs, starred: 0)
@@ -1909,15 +1931,63 @@ enum BearySyncConflictSnapshotStore {
 
     /// 读某篇的冲突快照（created_at 倒序，与服务端列表同序）；无文件/损坏返空数组。
     static func loadConflictSnapshots(accountId: Int, entryId: String) -> [BearyEntrySnapshot] {
+        queue.sync { loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId) }
+    }
+
+    private static func loadConflictSnapshotsLocked(accountId: Int, entryId: String) -> [BearyEntrySnapshot] {
         guard let url = fileURL(accountId: accountId, entryId: entryId),
-              let data = try? Data(contentsOf: url),
-              let snapshots = try? BearyJSON.decoder.decode([BearyEntrySnapshot].self, from: data) else { return [] }
-        return snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+              let data = try? Data(contentsOf: url) else { return [] }
+        return decodeSnapshots(data).sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    /// 读该账号全部冲突副本（枚举目录每篇一文件，合并后 created_at 倒序；
+    /// 可见箱列表与负一屏入口计数共用）。目录不存在／文件损坏返空／跳过该文件。
+    static func loadAllConflictSnapshots(accountId: Int) -> [BearyEntrySnapshot] {
+        queue.sync {
+            guard let dir = directoryURL(accountId: accountId),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+            var all: [BearyEntrySnapshot] = []
+            for name in names where name.hasSuffix(".json") {
+                guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { continue }
+                all.append(contentsOf: decodeSnapshots(data))
+            }
+            return all.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        }
+    }
+
+    /// 删单条冲突副本（entryId＋createdAt＋content＋title 精确匹配、只删首条；
+    /// 删空删文件）。找不到该条也算成功（已不在），写盘失败返 false。
+    @discardableResult
+    static func deleteConflictSnapshot(accountId: Int, snapshot: BearyEntrySnapshot) -> Bool {
+        queue.sync {
+            guard let entryId = snapshot.entryId, !entryId.isEmpty,
+                  let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
+            var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
+            guard let index = snapshots.firstIndex(where: {
+                $0.createdAt == snapshot.createdAt && $0.content == snapshot.content && $0.title == snapshot.title
+            }) else { return true }
+            snapshots.remove(at: index)
+            do {
+                if snapshots.isEmpty {
+                    try FileManager.default.removeItem(at: url)
+                } else {
+                    let data = try BearyJSON.encoder.encode(snapshots)
+                    try data.write(to: url, options: .atomic)
+                }
+                return true
+            } catch {
+                return false
+            }
+        }
     }
 
     /// 清掉某篇的全部冲突快照（文件不存在也算成功；与列表层“清空快照”同清）。
     @discardableResult
     static func clearConflictSnapshots(accountId: Int, entryId: String) -> Bool {
+        queue.sync { clearConflictSnapshotsLocked(accountId: accountId, entryId: entryId) }
+    }
+
+    private static func clearConflictSnapshotsLocked(accountId: Int, entryId: String) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
         guard FileManager.default.fileExists(atPath: url.path) else { return true }
         do {
@@ -1930,8 +2000,10 @@ enum BearySyncConflictSnapshotStore {
 
     /// 清整桶（退出登录／单测 setUp-tearDown；与 BearyEntrySyncStore.purgeAccount 同款 void 口径）。
     static func purgeAccount(accountId: Int) {
-        if let dir = directoryURL(accountId: accountId) {
-            try? FileManager.default.removeItem(at: dir)
+        queue.sync {
+            if let dir = directoryURL(accountId: accountId) {
+                try? FileManager.default.removeItem(at: dir)
+            }
         }
     }
 }

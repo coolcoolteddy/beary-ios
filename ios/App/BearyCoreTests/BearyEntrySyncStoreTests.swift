@@ -373,6 +373,31 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "c3").isEmpty)
     }
 
+    func testConflictSnapshotsLoadAllAndDeleteSingle() {
+        // 可见箱读全部（P0-4）：多篇合并倒序、单删只删首条、删空删文件。
+        purgeLocalBucketAndSidecars()
+        defer { purgeLocalBucketAndSidecars() }
+        XCTAssertTrue(BearySyncConflictSnapshotStore.saveConflictSnapshot(
+            accountId: testAccountId, entryId: "v1", content: "first", title: nil))
+        XCTAssertTrue(BearySyncConflictSnapshotStore.saveConflictSnapshot(
+            accountId: testAccountId, entryId: "v2", content: "second", title: "t2"))
+        let all = BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId)
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(Set(all.compactMap({ $0.entryId })), ["v1", "v2"])
+        // 倒序：createdAt 非递增。
+        XCTAssertGreaterThanOrEqual(all[0].createdAt ?? 0, all[1].createdAt ?? 0)
+        // 删 v1 那条：只剩 v2，单篇读 v1 为空（文件已删）。
+        let v1 = all.first(where: { $0.entryId == "v1" })!
+        XCTAssertTrue(BearySyncConflictSnapshotStore.deleteConflictSnapshot(accountId: testAccountId, snapshot: v1))
+        XCTAssertEqual(BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId).map({ $0.entryId }), ["v2"])
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "v1").isEmpty)
+        // 重删同一条幂等成功；删最后一条后全部为空。
+        XCTAssertTrue(BearySyncConflictSnapshotStore.deleteConflictSnapshot(accountId: testAccountId, snapshot: v1))
+        let v2 = BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId)[0]
+        XCTAssertTrue(BearySyncConflictSnapshotStore.deleteConflictSnapshot(accountId: testAccountId, snapshot: v2))
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId).isEmpty)
+    }
+
     func testMergeLocalBucketBadDayRetainedOthersMerge() {
         purgeLocalBucketAndSidecars()
         defer { purgeLocalBucketAndSidecars() }
