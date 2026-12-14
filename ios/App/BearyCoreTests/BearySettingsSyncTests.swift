@@ -107,4 +107,54 @@ final class BearySettingsSyncTests: XCTestCase {
         XCTAssertTrue(plan.toApply.isEmpty)
         XCTAssertTrue(plan.toUpload.isEmpty)
     }
+
+    // 本地化批4支18：主题与回收站到期提醒入分桶记账，服务端白名单
+    // 未同批前不参与合并（不上传不应用，不先行被服务端过滤）。
+    func testAwaitingServerWhitelistKeysBucketedButNotSyncable() {
+        for key in [BearySettingsSyncKeys.themeKey, BearySettingsSyncKeys.trashExpiryKey] {
+            XCTAssertTrue(BearySettingsSyncKeys.isBucketed(key), key)
+            XCTAssertFalse(BearySettingsSyncKeys.isSyncable(key), key)
+            let plan = BearySettingsSyncMerge.plan(
+                local: [entry(key, "dark", 500)],
+                remote: [entry(key, "light", 900)])
+            XCTAssertTrue(plan.toApply.isEmpty, key)
+            XCTAssertTrue(plan.toUpload.isEmpty, key)
+        }
+    }
+
+    func testBucketPlanAlreadyLoaded() {
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: 7, target: 7, targetBucketExists: false, guestId: -1),
+            .alreadyLoaded)
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: -1, target: -1, targetBucketExists: true, guestId: -1),
+            .alreadyLoaded)
+    }
+
+    func testBucketPlanLegacyAdoption() {
+        // 升级前遗留全局值：首个真账号认领，游客不认领不重置。
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: nil, target: 7, targetBucketExists: false, guestId: -1),
+            .adoptLegacy)
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: nil, target: -1, targetBucketExists: false, guestId: -1),
+            .stayLegacyGuest)
+    }
+
+    func testBucketPlanSwitchLoadsOrResets() {
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: 7, target: 8, targetBucketExists: true, guestId: -1),
+            .loadBucket)
+        // 新账号本机无桶：重置默认值，不带上一账号的值。
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: 7, target: 8, targetBucketExists: false, guestId: -1),
+            .resetToDefaults)
+        // 退出登录切游客桶同口径。
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: 7, target: -1, targetBucketExists: true, guestId: -1),
+            .loadBucket)
+        XCTAssertEqual(
+            BearySettingsBucketPlan.decide(owner: 7, target: -1, targetBucketExists: false, guestId: -1),
+            .resetToDefaults)
+    }
 }
