@@ -156,10 +156,12 @@ enum BearySystemSheet {
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
-        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取下角值，免系统
-        // 宿主/底板轮廓把 mask 的下角裁小（2026-12-14 真机下角只剩约
-        // 20）；实际轮廓由内容/底板同款 mask 定上 28／下同心。
-        spc.preferredCornerRadius = BearySheetChrome.bottomCornerRadius
+        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取上角值保底
+        // （2026-12-14 真机取下角 54 时宿主全角裁剪把上角也裁成约 54，
+        // 内容 mask 的上 28 完全被盖）；下角 54 靠呈现后 handler 清掉
+        // 宿主祖先层的系统圆角裁剪、由内容/底板同款 mask 定轮廓，
+        // 清不掉时退化为上下同 28，不再上角过大。
+        spc.preferredCornerRadius = BearySheetChrome.topCornerRadius
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
@@ -500,7 +502,27 @@ enum BearySystemSheet {
                     sheetView.layer.mask = contentMask
                 }
             }
+            clearHostCornerClipping(sheetView: sheetView, containerView: containerView)
             maskSystemBackground(sheetView: sheetView, cardFrame: cardFrame)
+        }
+
+        /// 清系统宿主的单值圆角裁剪：preferredCornerRadius 会落到
+        /// sheet view 的祖先宿主层上全角裁剪，与内容 mask 取交集——
+        /// 取下角 54 时上角被裁成 54（2026-12-14 Li 真机量测上下
+        /// 轮廓一致约 54），取上角 28 时下角又被裁小。祖先层圆角
+        /// 清零后，轮廓只由内容/底板同款 mask 定（上 28／下同心
+        /// 54）；masksToBounds 不动，仍按宿主矩形裁溢出。系统在
+        /// detent 动画／布局时可能重设圆角，displayLink 每帧重申。
+        /// 底板自身的系统圆角不影响轮廓：底板在内容下层且已被
+        /// 同款 mask 裁到卡框，露边处本就透明。
+        private func clearHostCornerClipping(sheetView: UIView, containerView: UIView) {
+            var node = sheetView.superview
+            while let ancestor = node, ancestor !== containerView {
+                if ancestor.layer.cornerRadius != 0 {
+                    ancestor.layer.cornerRadius = 0
+                }
+                node = ancestor.superview
+            }
         }
 
         /// 找 container 里系统 sheet 的背景底板并裁到悬浮轮廓。

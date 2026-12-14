@@ -234,6 +234,11 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         ])
 
         refreshSelectedCount()
+        // 空态初始可见，区高须一开始就按空态排：此前只在回包后
+        // refreshTagList，加载期间区高停在初始一行 44，空态（图标
+        // 56＋间距＋标题）居中溢出、上沿压住输入框底边黏在一起
+        // （2026-12-14 Li 真机）。先按当前空列排一次，回包再刷新。
+        refreshTagList()
         loadMyTags()
 
         // 停靠键盘顶升按钮组（只跟停靠键盘，浮动/分屏不动；顶升量＝键盘盖住安全区底边的部分）。
@@ -316,8 +321,18 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         tagsTableView.isHidden = count == 0
         tagsTableView.isScrollEnabled = count > Self.maxVisibleRows
         if count == 0 && !loadFailed {
-            // 空态 StateView（图标＋标题）比一行高，区高单独放。
-            tagsAreaHeightConstraint?.constant = 116
+            // 空态 StateView（图标＋标题）比一行高，区高单独放；
+            // 大字号标题变高/换行时按空态实际 fitting 高放，免居中
+            // 溢出再压输入框。116 为默认字号下空态高＋上下留白。
+            let areaWidth = tagsAreaView.bounds.width > 0
+                ? tagsAreaView.bounds.width
+                : max(bearyFallbackWidth(for: view) - BearySpace.xxxl, 0)
+            let emptyHeight = emptyStateView.systemLayoutSizeFitting(
+                CGSize(width: areaWidth, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            tagsAreaHeightConstraint?.constant = max(116, ceil(emptyHeight) + BearySpace.lg)
         } else {
             let listRows = count == 0 ? 1 : min(count, Self.maxVisibleRows)
             tagsAreaHeightConstraint?.constant = CGFloat(listRows + (loadFailed && count != 0 ? 1 : 0)) * Self.rowHeight
