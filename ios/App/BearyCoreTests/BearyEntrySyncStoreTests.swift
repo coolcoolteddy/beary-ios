@@ -1179,4 +1179,30 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(page?.entries.map({ $0.id }), ["p1"])
         XCTAssertEqual(page?.exhaustedArchive, false)
     }
+
+    // MARK: - 本地化批3支10：地图登录账号存档与游客桶合并
+
+    func testMergingArchiveEntriesGuestLeftover() {
+        let accountNew = BearySyncTestHelpers.makeEntry(id: "a2", createdAtMs: 3000, content: "account")
+        let accountOld = BearySyncTestHelpers.makeEntry(id: "a1", createdAtMs: 1000)
+        // -1 残留：同 id 旧版（账号版胜）、缺席篇（并入并按序排）、
+        // 示例篇（不并）、无 id 篇（不并）。
+        let guestDuplicate = BearySyncTestHelpers.makeEntry(id: "a2", createdAtMs: 3000, content: "guest")
+        let guestLeftover = BearySyncTestHelpers.makeEntry(id: "g1", createdAtMs: 2000)
+        let sample = BearySyncTestHelpers.makeEntry(id: "sample-2", createdAtMs: 4000)
+        var noId = BearySyncTestHelpers.makeEntry(id: "x", createdAtMs: 5000)
+        noId.id = nil
+        let merged = BearyEntrySyncStore.mergingArchiveEntries(
+            into: [accountNew, accountOld],
+            guest: [sample, noId, guestDuplicate, guestLeftover])
+        XCTAssertEqual(merged.map({ $0.id }), ["a2", "g1", "a1"])
+        XCTAssertEqual(merged.first?.content, "account")
+        // 无可并篇时原样返回（顺序不动）；空 primary 只收残留篇。
+        let unchanged = BearyEntrySyncStore.mergingArchiveEntries(
+            into: [accountNew, accountOld], guest: [guestDuplicate, sample])
+        XCTAssertEqual(unchanged.map({ $0.id }), ["a2", "a1"])
+        let guestOnly = BearyEntrySyncStore.mergingArchiveEntries(
+            into: [], guest: [guestLeftover, sample])
+        XCTAssertEqual(guestOnly.map({ $0.id }), ["g1"])
+    }
 }
