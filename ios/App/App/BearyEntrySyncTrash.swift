@@ -118,10 +118,12 @@ extension BearyEntrySync {
                 let preservedLanTrashItems = run.transportKind != .lan
                     ? (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []).filter { BearyLANIdMap.isLanId($0.id) }
                     : []
-                // 只留本机回收站条目不进同步腿，拉回集合里永远没有它：
-                // 收尾前捞出、收尾后插回，免得 finalize 把它当已恢复清掉。
+                // 只留本机／本地独有回收站条目服务端没有，拉回集合
+                // 里永远没有它：收尾前捞出、收尾后插回，免得
+                // finalize 把它当已恢复清掉（游客并入的回收站与
+                // localOrigin 篇删除进桶都靠这条保留）。
                 let preservedDeviceOnlyTrashItems = (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? [])
-                    .filter { $0.isDeviceOnly }
+                    .filter { $0.isDeviceOnly || $0.isLocalOrigin }
                 // 5-26 提交守卫（与日记腿同款）：拉取开始后发生过回收站写盘
                 // （删帖进桶 prependDeleted、恢复/彻底删除、静默刷新对齐均经
                 // saveAll 记代际），旧快照已过期——跳过本次提交保旧盘

@@ -18,7 +18,7 @@ extension BearyEntrySync {
             abandonProfileAssetsLeg(accountId: accountId)
             return
         }
-        // 游客头像／表情并入账号桶（账号无记录时）、游客评论按
+        // 游客头像（LWW）／表情（并集）／评论按
         // uuid 并集并入：在交换前做，本轮即把并入的记录带给
         // 对端，不等下一轮。外发集滤掉只留本机篇评论（syncSet）。
         _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)

@@ -294,21 +294,21 @@ enum BearyProfileAssetsStore {
         postChanged()
     }
 
-    /// 游客头像并入账号桶：账号记录仍是远古空、游客桶有真头像时，
-    /// 把游客记录原样并入（updatedAt／deviceId 不变，LWW 语义不被
-    /// 并入动作本身改写）；账号已有真记录或墓碑时不动（登录用户的
-    /// 既有头像／移除意图优先）。与日记本地桶并入同口径。
+    /// 游客头像并入账号桶：按头像 LWW 恒并（updatedAt 新者胜，
+    /// 与集合 merge 同裁决）——旧口径账号已有记录就整条漏并，
+    /// 游客期新设的头像登录后消失。账号墓碑更新时仍压过游客
+    /// 旧头像，移除意图不被复活。游客原件保留，再登录去重。
     @discardableResult
     static func adoptGuestAvatarIfNeeded(accountId: Int) -> Bool {
         mutationLock.lock()
         defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
         let account = set(accountId: accountId)
-        guard account.avatar.isEmpty else { return false }
         let guest = set(accountId: -1)
-        guard guest.avatar.hash != nil else { return false }
+        guard !guest.avatar.isEmpty else { return false }
         var merged = account
-        merged.avatar = guest.avatar
+        merged.avatar = BearyAvatarSyncRecord.merge(account.avatar, guest.avatar)
+        guard merged != account else { return false }
         save(merged, accountId: accountId)
         postChanged()
         return true
@@ -378,20 +378,26 @@ enum BearyProfileAssetsStore {
         postChanged()
     }
 
-    /// 游客表情并入账号桶（仿 adoptGuestAvatarIfNeeded）：账号桶尚无
-    /// 任何表情记录（活／墓碑皆无）且游客桶有记录时整集并入；
-    /// 账号已有记录时不动（登录用户的既有库／删除意图优先）。
+    /// 游客表情并入账号桶：按哈希并集恒并（墓碑恒胜、100 上限
+    /// 截断与集合 merge 同口径）——旧口径账号已有任一记录就
+    /// 整集漏并，游客期收藏的表情登录后消失。游客原件保留，
+    /// 再登录并集去重。
     @discardableResult
     static func adoptGuestEmojisIfNeeded(accountId: Int) -> Bool {
         mutationLock.lock()
         defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
-        let account = set(accountId: accountId)
-        guard account.emojis.isEmpty else { return false }
         let guest = set(accountId: -1)
         guard !guest.emojis.isEmpty else { return false }
-        var merged = account
-        merged.emojis = guest.emojis
+        let account = set(accountId: accountId)
+        var guestSet = BearyProfileAssetsSet.empty
+        guestSet.emojis = guest.emojis
+        // 只并表情子集：头像走 adoptGuestAvatarIfNeeded 的 LWW，
+        // 评论走 adoptGuestCommentsIfNeeded，不在此顺带改动。
+        var merged = BearyProfileAssetsSet.merge(local: account, remote: guestSet)
+        merged.avatar = account.avatar
+        merged.comments = account.comments
+        guard merged != account else { return false }
         save(merged, accountId: accountId)
         postChanged()
         return true

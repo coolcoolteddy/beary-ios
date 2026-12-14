@@ -264,6 +264,24 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         BearyDiaryBookStore.clearLocalBucketSource()
         BearyDiaryAttachmentStore.clearLocalBucketSource()
         BearySyncConflictSnapshotStore.purgeAccount(accountId: testAccountId)
+        BearySyncConflictSnapshotStore.purgeAccount(accountId: localBucketId)
+        BearyTrashSyncStore.purgeAccount(accountId: testAccountId)
+        BearyTrashSyncStore.purgeAccount(accountId: localBucketId)
+        for accountId in [testAccountId, localBucketId] {
+            UserDefaults.standard.removeObject(
+                forKey: BearyBookmarkSyncStore.key(accountId: accountId))
+            UserDefaults.standard.removeObject(
+                forKey: BearyBookmarkSyncStore.removedKey(accountId: accountId))
+            if let url = BearyDiaryTemplateStore.fileURL(accountId: accountId) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        if let base = BearyEntrySyncStore.accountDir(accountId: localBucketId)?.deletingLastPathComponent(),
+           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in names where name.hasPrefix("beary_edit_checkpoint_") {
+                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            }
+        }
         if let url = BearyDiaryBookStore.fileURL(accountId: testAccountId) {
             try? FileManager.default.removeItem(at: url)
         }
@@ -476,6 +494,94 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearyDiaryBookStore.loadStateStrict(accountId: localBucketId)?.books.first)
         XCTAssertFalse(FileManager.default.fileExists(atPath: voiceDir.appendingPathComponent("g1.m4a").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: entryDir.path))
+    }
+
+    func testMergeLocalBucketBookmarksTrashTemplatesCheckpointsSnapshots() throws {
+        purgeLocalBucketAndSidecars()
+        defer { purgeLocalBucketAndSidecars() }
+        // 账号已有收藏与回收站条目；游客收藏（活＋墓碑）与
+        // 回收站（新条目＋同 id 更新冲突）待并。
+        UserDefaults.standard.set(
+            ["keep": 100, "clash": 100],
+            forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
+        UserDefaults.standard.set(
+            ["keep": 100, "clash": 200, "guest-only": 300],
+            forKey: BearyBookmarkSyncStore.key(accountId: localBucketId))
+        UserDefaults.standard.set(
+            ["removed-guest": 400],
+            forKey: BearyBookmarkSyncStore.removedKey(accountId: localBucketId))
+        let accountTrash = TrashItem(
+            id: "t-clash", content: "account trash", createdAt: 1000,
+            publishAt: nil, deletedAt: 2000, daysLeft: 30)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [accountTrash]))
+        let guestTrash = TrashItem(
+            id: "t-guest", content: "guest trash", createdAt: 1000,
+            publishAt: nil, deletedAt: 3000, daysLeft: 30)
+        let guestClash = TrashItem(
+            id: "t-clash", content: "guest trash newer", createdAt: 1000,
+            publishAt: nil, deletedAt: 4000, daysLeft: 30)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(
+            accountId: localBucketId, items: [guestTrash, guestClash]))
+        // 游客模板与编辑检查点与冲突快照。
+        XCTAssertTrue(BearyDiaryTemplateStore.saveState(
+            accountId: localBucketId,
+            state: .init(templates: [BearyDiaryTemplate(
+                id: "guest-template", name: "Guest", body: "body",
+                createdAt: 1000, updatedAt: 1000)])))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "g1", accountId: localBucketId, content: "checkpoint text",
+            title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil,
+            locationStreet: nil, images: [], updatedAt: 5000)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: localBucketId))
+        XCTAssertTrue(BearySyncConflictSnapshotStore.saveConflictSnapshot(
+            accountId: localBucketId, entryId: "g1", content: "guest snapshot", title: nil))
+
+        let outcome = BearyEntrySyncStore.mergeLocalBucket(
+            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
+        XCTAssertTrue(outcome.fullySucceeded)
+        // 收藏并集 LWW：clash 取游客新时间，墓碑一并并入，源清。
+        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: testAccountId),
+                       ["keep": 100, "clash": 200, "guest-only": 300])
+        XCTAssertEqual(BearyBookmarkSyncStore.removedTable(accountId: testAccountId),
+                       ["removed-guest": 400])
+        XCTAssertTrue(BearyBookmarkSyncStore.allRecords(accountId: localBucketId).isEmpty)
+        // 回收站并集：游客条目打 localOrigin，同 id 新者胜，
+        // 输家存冲突快照，源清。
+        let trash = BearyTrashSyncStore.loadAll(accountId: testAccountId) ?? []
+        XCTAssertEqual(Set(trash.map { $0.id }), ["t-guest", "t-clash"])
+        XCTAssertEqual(trash.first(where: { $0.id == "t-guest" })?.isLocalOrigin, true)
+        XCTAssertEqual(trash.first(where: { $0.id == "t-clash" })?.content, "guest trash newer")
+        XCTAssertEqual(
+            BearySyncConflictSnapshotStore.loadConflictSnapshots(
+                accountId: testAccountId, entryId: "t-clash").first?.content,
+            "account trash")
+        XCTAssertNil(BearyTrashSyncStore.loadAll(accountId: localBucketId))
+        // 模板／检查点／快照并入，源清。
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).count, 1)
+        XCTAssertTrue(BearyDiaryTemplateStore.loadTemplates(accountId: localBucketId).isEmpty)
+        XCTAssertEqual(
+            BearyDraftStore.loadEditCheckpoint(entryId: "g1", forAccount: testAccountId)?.content,
+            "checkpoint text")
+        XCTAssertNil(BearyDraftStore.loadEditCheckpoint(entryId: "g1", forAccount: localBucketId))
+        XCTAssertEqual(
+            BearySyncConflictSnapshotStore.loadConflictSnapshots(
+                accountId: testAccountId, entryId: "g1").first?.content,
+            "guest snapshot")
+    }
+
+    func testMergeLocalBucketOnlyBookmarksStillMerges() {
+        purgeLocalBucketAndSidecars()
+        defer { purgeLocalBucketAndSidecars() }
+        // 只有收藏、没有任何条目文件时也不能早退漏并。
+        UserDefaults.standard.set(
+            ["only": 123],
+            forKey: BearyBookmarkSyncStore.key(accountId: localBucketId))
+        let outcome = BearyEntrySyncStore.mergeLocalBucket(
+            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
+        XCTAssertTrue(outcome.fullySucceeded)
+        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: testAccountId), ["only": 123])
     }
 
     func testLocalOriginSaveDayNilKeepsAndExplicitFalseClears() {

@@ -131,7 +131,7 @@ final class BearyProfileAssetsSyncTests: XCTestCase {
         XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "aaa")
     }
 
-    func testAdoptGuestAvatarOnlyIntoEmptyAccount() {
+    func testAdoptGuestAvatarLWWUnion() {
         let accountId = 987_002
         let keys = [BearyProfileAssetsStore.key(accountId: accountId),
                     BearyProfileAssetsStore.key(accountId: -1)]
@@ -152,10 +152,15 @@ final class BearyProfileAssetsSyncTests: XCTestCase {
         XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "guesthash")
         XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.updatedAt, 1000)
 
-        // 账号已有墓碑时不再并入。
+        // 账号墓碑更新时压过游客旧头像，移除意图不复活。
         BearyProfileAssetsStore.removeAvatar(accountId: accountId, nowMs: 2000)
         XCTAssertFalse(BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId))
         XCTAssertNil(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash)
+
+        // 游客头像更新时胜出（旧口径账号已有记录就整条漏并）。
+        BearyProfileAssetsStore.setAvatar(hash: "guestnewer", accountId: -1, nowMs: 3000)
+        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId))
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "guestnewer")
     }
 
     func testStoreAssetDataVerifiesHashAndLandsInPersistentDirectory() {
@@ -268,7 +273,7 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "overflow", accountId: accountId), .added)
     }
 
-    func testAdoptGuestEmojisOnlyIntoEmptyAccount() {
+    func testAdoptGuestEmojisUnionIntoNonEmptyAccount() {
         let accountId = 987_103
         let keys = [BearyProfileAssetsStore.key(accountId: accountId),
                     BearyProfileAssetsStore.key(accountId: -1)]
@@ -284,10 +289,13 @@ extension BearyProfileAssetsSyncTests {
         UserDefaults.standard.removeObject(forKey: keys[0])
         UserDefaults.standard.removeObject(forKey: keys[1])
 
+        _ = BearyProfileAssetsStore.addEmoji(hash: "account1", accountId: accountId, nowMs: 5)
         _ = BearyProfileAssetsStore.addEmoji(hash: "guest1", accountId: -1, nowMs: 10)
+        // 账号已有记录也并集（旧口径整集漏并）。
         XCTAssertTrue(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
-        XCTAssertEqual(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId), ["guest1"])
-        // 账号已有记录后不再并入。
+        XCTAssertEqual(Set(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId)),
+                       ["account1", "guest1"])
+        // 重复并入无变化。
         XCTAssertFalse(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
     }
 

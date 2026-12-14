@@ -24,8 +24,11 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
     }
 
     private func purgeTemplatesFile() {
-        guard let url = BearyDiaryTemplateStore.fileURL(accountId: testAccountId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        for accountId in [testAccountId, -1] {
+            if let url = BearyDiaryTemplateStore.fileURL(accountId: accountId) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     // MARK: - 存／改名／删
@@ -85,5 +88,34 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryTemplateStore.previewSubtitle(for: template), "One · Two · Three")
         let single = BearyDiaryTemplate(id: "t", name: "N", body: "Only", createdAt: 0)
         XCTAssertEqual(BearyDiaryTemplateStore.previewSubtitle(for: single), "Only")
+    }
+
+    // MARK: - 游客模板并入
+
+    func testMergeGuestTemplatesUnionAndConflictCopy() throws {
+        let shared = BearyDiaryTemplate(
+            id: "shared", name: "Shared", body: "account body",
+            createdAt: 1000, updatedAt: 1000)
+        XCTAssertTrue(BearyDiaryTemplateStore.saveState(
+            accountId: testAccountId, state: .init(templates: [shared])))
+        var guestShared = shared
+        guestShared.body = "guest newer body"
+        guestShared.updatedAt = 2000
+        let guestOnly = BearyDiaryTemplate(
+            id: "guest-only", name: "Guest", body: "guest body",
+            createdAt: 1500, updatedAt: 1500)
+        XCTAssertTrue(BearyDiaryTemplateStore.saveState(
+            accountId: -1, state: .init(templates: [guestShared, guestOnly])))
+
+        XCTAssertTrue(BearyDiaryTemplateStore.mergeGuestTemplates(into: testAccountId))
+        let loaded = BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId)
+        XCTAssertEqual(loaded.count, 3)
+        XCTAssertEqual(loaded.first(where: { $0.id == "shared" })?.body, "guest newer body")
+        XCTAssertTrue(loaded.contains(where: { $0.body == "account body" && $0.id != "shared" }))
+        XCTAssertTrue(loaded.contains(where: { $0.id == "guest-only" }))
+        // 源已清，重复并入为空操作。
+        XCTAssertTrue(BearyDiaryTemplateStore.loadTemplates(accountId: -1).isEmpty)
+        XCTAssertTrue(BearyDiaryTemplateStore.mergeGuestTemplates(into: testAccountId))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).count, 3)
     }
 }
