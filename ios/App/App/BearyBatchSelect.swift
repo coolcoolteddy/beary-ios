@@ -49,7 +49,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private let actionBar = UIView()
     private var actionButtons: [UIButton] = []
     private var checkViews: [String: UIView] = [:]
-    private var refreshTimer: Timer?
+    private var refreshLink: CADisplayLink?
+    /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
+    private final class RefreshTarget {
+        weak var owner: BearyBatchSelectController?
+        @objc func tick() { owner?.layoutChecks() }
+    }
+    private let refreshTarget = RefreshTarget()
     private var entryGesture: UILongPressGestureRecognizer?
     private var panGesture: UIPanGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
@@ -59,10 +65,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 操作条／计数胶囊固定高，L1 影形圆角取各自半高。
     private let actionBarHeight: CGFloat = 60
     private let countPillHeight: CGFloat = 28
-    /// L1 影跟随缓存：layoutChecks 定时跑，只在尺寸／深浅真变时重算，
-    /// 不每 0.12s 重建 shadowPath。
+    /// L1 影跟随缓存：layoutChecks 逐帧跑，只在尺寸／深浅真变时重算，
+    /// 不逐帧重建 shadowPath。
     private var shadowedActionBarSize: CGSize = .zero
-    private var shadowedCountPillSize: CGSize = .zero
     private var shadowedStyle: UIUserInterfaceStyle = .unspecified
     private let shiftedViews = NSHashTable<UIView>.weakObjects()
 
@@ -70,6 +75,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         self.host = host
         self.config = config
         super.init()
+        refreshTarget.owner = self
     }
 
     /// 长按入口（2026-12-13 Li 定 v3）：默认无「选择」按钮，
@@ -95,7 +101,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     deinit {
         accessibilityTimer?.invalidate()
-        refreshTimer?.invalidate()
+        refreshLink?.invalidate()
     }
 
     private func refreshAccessibilityEntry() {
@@ -137,9 +143,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         buildOverlay(in: host.view)
         installGestures(in: host.view)
         applyRowShift(animated: true)
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-            self?.layoutChecks()
-        }
+        // 逐帧同步（2026-12-14 真机：原 0.12s Timer 在 .default 模式，
+        // 滚动 tracking 中停摆，勾选圈冻结压错行、复用 cell 带旧右移
+        // 漂移）；CADisplayLink .common 模式滚动中也跑，逐帧纠正右移。
+        let link = CADisplayLink(target: refreshTarget, selector: #selector(RefreshTarget.tick))
+        link.add(to: .main, forMode: .common)
+        refreshLink = link
         updateChrome()
         // 多选操作条与容器底栏同占底部（Li 2026-12-13 真机：底栏挡住
         // 底部选择区域）：容器直属页（时间线/搜索）进多选先藏顶栏、
@@ -157,8 +166,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         isActive = false
         selected.removeAll()
         orderedSelection.removeAll()
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        refreshLink?.invalidate()
+        refreshLink = nil
         if let panGesture = panGesture { host?.view.removeGestureRecognizer(panGesture) }
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         panGesture = nil
@@ -194,14 +203,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
         countPill.font = BearyDynamicType.captionSemiboldFont()
         countPill.textColor = BearyColors.bg
-        countPill.backgroundColor = BearyColors.ink
         countPill.textAlignment = .center
-        countPill.layer.cornerRadius = 999
-        countPill.layer.masksToBounds = true
         countPill.translatesAutoresizingMaskIntoConstraints = false
         countPillHost.translatesAutoresizingMaskIntoConstraints = false
-        // L1 三层影挂透明宿主容器（label 本体接影子层会压字，见声明处）。
-        BearyShadow.applyL1(to: countPillHost, cornerRadius: countPillHeight / 2)
+        // 胶囊本体色落宿主（2026-12-14 真机：只剩一团灰影、计数不可见，
+        // label 本体底色没落出来）；宿主实色圆角裁剪，不再挂 L1 影子层。
+        countPillHost.backgroundColor = BearyColors.ink
+        countPillHost.layer.cornerRadius = countPillHeight / 2
+        countPillHost.layer.masksToBounds = true
         topBar.addSubview(countPillHost)
         countPillHost.addSubview(countPill)
         NSLayoutConstraint.activate([
@@ -375,8 +384,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         guard isActive else { return false }
         if gestureRecognizer === panGesture {
-            // 勾选轨：左侧 64pt 内起手才涂抹，不抢列表滚动。
-            return point.x < 64 && rowId(at: point) != nil
+            // 勾选轨：左侧 40pt 内起手才涂抹（勾选圈 8..32；64 太宽
+            // 覆盖正文左列，从左侧起手滑动会被涂抹接管而不是滚动）。
+            return point.x < 40 && !topBar.frame.contains(point)
+                && !actionBar.frame.contains(point) && rowId(at: point) != nil
         }
         if gestureRecognizer === tapGesture {
             // 顶栏与操作条区域的点按交给按钮。
@@ -452,7 +463,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     /// 选中卡右移露勾、未选卡不动（Li 2026-12-13 纠正：长按一卡
     /// 其余没选也右移很混乱，要右滑编辑那种选中那块区域右移）。
-    /// 新滚入/复用的行由 layoutChecks 定时补位（不动画，动画中途不打断）。
+    /// 新滚入/复用的行由 layoutChecks 逐帧补位（不动画，动画中途不打断）。
     private func applyRowShift(animated: Bool) {
         for (entryId, _, rowView) in config.visibleRows() {
             guard let rowView = rowView else { continue }
@@ -494,7 +505,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: - 勾选圈与计数
 
-    private func layoutChecks(animatedShift: Bool = false) {
+    func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
         refreshFloatingShadows()
         applyRowShift(animated: animatedShift)
@@ -505,52 +516,56 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             view.removeFromSuperview()
             checkViews.removeValue(forKey: entryId)
         }
-        for (entryId, frame, _) in rows where selected.contains(entryId) {
+        for (entryId, _, rowView) in rows where selected.contains(entryId) {
+            guard let rowView = rowView else { continue }
             let view = checkViews[entryId] ?? makeCheckView()
-            if view.superview == nil {
-                host.view.addSubview(view)
+            // 勾选圈挂进行 view 本体随滚动同帧移动（2026-12-14 真机：
+            // 挂 host 覆盖层靠定时器追赶，滚动 tracking 中 Timer 停摆，
+            // 圈冻结在旧坐标压错行、还透过半透明顶栏压日历/sticky 头；
+            // 挂行内后由列表自身裁剪与层级管辖）。本地 x 取负让位量
+            // + 左边距，行右移后圈落在屏幕左侧留白区垂直居中。
+            if view.superview !== rowView {
+                rowView.addSubview(view)
                 checkViews[entryId] = view
             }
-            // 选中图标露在右移卡左侧空出的区域、垂直居中。
-            view.frame = CGRect(x: frame.minX - rowShift + BearySpace.sm,
-                                y: frame.midY - 12, width: 24, height: 24)
-            host.view.bringSubviewToFront(view)
+            view.frame = CGRect(x: BearySpace.sm - rowShift,
+                                y: rowView.bounds.midY - 12, width: 24, height: 24)
         }
         host.view.bringSubviewToFront(topBar)
         host.view.bringSubviewToFront(actionBar)
     }
 
-    /// 操作条／计数胶囊 L1 影跟随：深浅变了重 apply 换档（深色单层
-    /// 黑影＋悬浮边），尺寸变了只跟 shadowPath。layoutChecks 定时调用，
+    /// 操作条 L1 影跟随：深浅变了重 apply 换档（深色单层
+    /// 黑影＋悬浮边），尺寸变了只跟 shadowPath。layoutChecks 逐帧调用，
     /// 值不变即空转。
     private func refreshFloatingShadows() {
         let style = actionBar.traitCollection.userInterfaceStyle
         if style != shadowedStyle {
             shadowedStyle = style
             BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarHeight / 2)
-            BearyShadow.applyL1(to: countPillHost, cornerRadius: countPillHeight / 2)
             shadowedActionBarSize = actionBar.bounds.size
-            shadowedCountPillSize = countPillHost.bounds.size
             return
         }
         if actionBar.bounds.size != shadowedActionBarSize {
             shadowedActionBarSize = actionBar.bounds.size
             BearyShadow.updateLayeredShadow(on: actionBar)
         }
-        if countPillHost.bounds.size != shadowedCountPillSize {
-            shadowedCountPillSize = countPillHost.bounds.size
-            BearyShadow.updateLayeredShadow(on: countPillHost)
-        }
     }
 
     /// 选中图标用资产库 icon_check_circle（Li 2026-12-13：选中图标
     /// 今天新做了），橙色手绘圈勾，不再自绘圆底+白勾。
     private func makeCheckView() -> UIView {
-        let view = UIImageView(
-            image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
-        view.tintColor = BearyColors.orange
-        view.contentMode = .scaleAspectFit
+        // 实色圆底垫在图标下：勾选圈压时间线竖线时遮住线段，不穿线。
+        let view = UIView()
+        view.backgroundColor = BearyColors.bg
+        view.layer.cornerRadius = BearyCorners.single
         view.isUserInteractionEnabled = false
+        let icon = UIImageView(
+            image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
+        icon.tintColor = BearyColors.orange
+        icon.contentMode = .scaleAspectFit
+        icon.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
+        view.addSubview(icon)
         return view
     }
 
