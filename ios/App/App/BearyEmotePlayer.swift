@@ -100,7 +100,7 @@ public final class BearyEmoteView: UIView {
     /// 缓存只省解析，每次调用仍新建 LottieAnimationView＋渲染位图＋扫
     /// alpha；心情静态图在时间线／详情反复出现时同一 key＋尺寸会被反复
     /// 渲染。key＝模型 key＋深浅＋尺寸（pt 取整，同屏 scale 相同即同像素）。
-    /// 只在主线程读写（renderedStaticImage 本身只允许主线程调用），与模型
+    /// 读写均持 cacheLock（后台线程可查命中，真渲染仍只在主线程），与模型
     /// 缓存共用 cacheLock；内存警告时随模型缓存一起清；渲染失败不缓存，
     /// 离窗渲染失败下次调用可重试。
     private static var staticImageCache: [String: UIImage] = [:]
@@ -1056,16 +1056,20 @@ public final class BearyEmoteView: UIView {
     /// 取循环段末帧（与减动效静态帧同一落点 staticFrame），渲染进指定尺寸位图。
     /// 渲染结果按模型＋深浅＋尺寸进位图缓存，命中直接取位图，不再重复建视图、
     /// 渲染与扫 alpha（第 18 轮审计 34 项）。
-    /// 只能在主线程调用（建 LottieAnimationView 并渲染图层）。
+    /// 真渲染只能在主线程（建 LottieAnimationView 并渲染图层）；缓存命中
+    /// 任意线程可取（分享图后台渲染靠主线程预渲染进缓存）。
     /// 空白兜底：离窗渲染失败时 layer.render 可能产出全透明图，而
     /// UIGraphicsImageRenderer 恒返回非 nil 图、调用方无法分辨——全透明即判
     /// 渲染失败、回 nil，走调用方既有的记号文字兜底（inlineAttachment 回 nil
     /// 后正文显示 [mood:key] 原文），不让正文里留一段看不见的空白附件。
     public static func renderedStaticImage(for key: String, dark: Bool, size: CGSize) -> UIImage? {
-        guard Thread.isMainThread else { return nil }
         guard size.width > 0, size.height > 0 else { return nil }
         let bitmapKey = staticImageCacheKey(for: key, dark: dark, size: size)
+        // 缓存命中不限线程（hit/store 均持 cacheLock）：分享图在后台队列
+        // 渲染，靠主线程预渲染进缓存后在这里取图；只有真渲染 Lottie
+        // （建视图＋渲图层）才要求主线程，未命中且不在主线程回 nil。
         if let hit = staticImageCacheHit(for: bitmapKey) { return hit }
+        guard Thread.isMainThread else { return nil }
         guard let cached = cachedEmoteEntry(for: key, dark: dark) else { return nil }
         let view = LottieAnimationView(animation: cached.animation)
         view.contentMode = .scaleAspectFit
