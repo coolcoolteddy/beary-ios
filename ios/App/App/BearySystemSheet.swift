@@ -12,8 +12,10 @@ import UIKit
 // 键盘：输入型 sheet（输入框／标签／地点）的停靠键盘顶升由各页内
 // BearySheetKeyboardAvoidance 做（只跟停靠键盘，浮动/分屏不动，旧口径）；
 // 登录页自带 inset 处理，不动。
-// 系统 sheet 做不到旧容器那套，迁移带来的变化（见 PR 正文）：背后页面不再
-// 缩 0.92（只压暗）；面板底色实色 surface3、不透底（2026-11-30 Li 定，
+// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复）：弹窗高超过容器
+// 一半才把背景缩到 0.92 带圆角，半屏及更矮只压暗；减动效不缩。
+// 系统 sheet 无此能力，由 FloatingShadowHandler 逐帧驱动背景 transform。
+// 面板底色实色 surface3、不透底（2026-11-30 Li 定，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
 // Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——卡片轮廓
@@ -378,6 +380,27 @@ enum BearySystemSheet {
         private let backgroundMask = CAShapeLayer()
         private weak var maskedBackground: UIView?
         private var observations: [NSKeyValueObservation] = []
+        /// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复）：高弹窗
+        /// （卡高 > 容器高一半）背景缩到 0.92 带圆角，矮弹窗只压暗。
+        /// 背景视图取 presenting VC 沿 parent 爬到顶的 view（整屏
+        /// chrome／modal 页本身，连顶底栏一起缩）；原 transform／
+        /// 圆角／裁剪捕获后在 remove 时完整恢复。缩放露出的边缘
+        /// 垫纯黑 backdrop（懒插入，矮弹窗不插、不闪黑）。
+        private weak var backgroundView: UIView?
+        private let backdropView = UIView()
+        private var baseTransform: CGAffineTransform = .identity
+        private var baseCornerRadius: CGFloat = 0
+        private var baseClipsToBounds = false
+        private var baseMasksToBounds = false
+        private var currentBackgroundScale: CGFloat = 1
+        private var lastScaleTimestamp: CFTimeInterval = 0
+        private var wasTallSheet = false
+        /// 当前持有背景缩放的 handler（连弹防竞写）：新弹窗捕获同一
+        /// 背景时沿用旧 handler 捕获的原值并接管，旧 handler 的
+        /// update／restore 变无操作，免把 0.92 采成原值或互相覆盖。
+        private static weak var activeBackgroundHandler: FloatingShadowHandler?
+        private static let backgroundMinScale: CGFloat = 0.92
+        private static let backgroundCornerRadius: CGFloat = 36 // beary-lint: allow（背景缩小卡片圆角，2026-12-14 恢复定版）
 
         init(sheet: UIViewController, containerView: UIView) {
             self.sheet = sheet
@@ -398,6 +421,12 @@ enum BearySystemSheet {
             scrimView.accessibilityViewIsModal = true
             containerView.insertSubview(shadowView, belowSubview: sheet.view)
             containerView.insertSubview(scrimView, belowSubview: shadowView)
+            captureBackground(for: sheet)
+            backdropView.backgroundColor = .black
+            backdropView.isUserInteractionEnabled = false
+            backdropView.isAccessibilityElement = false
+            backdropView.alpha = 0
+            backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             observations = [
                 sheet.view.observe(\.center, options: [.new]) { [weak self] _, _ in self?.update() },
                 sheet.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.update() },
@@ -413,6 +442,8 @@ enum BearySystemSheet {
             // sheet 已释放而 remove 未被调到时自停，免 displayLink
             // 强持有 handler 空转。
             guard sheet != nil, shadowView.superview != nil else {
+                // remove 没被调到就自停时也恢复背景，免 transform 残留。
+                restoreBackground()
                 displayLink?.invalidate()
                 displayLink = nil
                 return
@@ -478,6 +509,11 @@ enum BearySystemSheet {
             if shadowView.frame != shadowFrame {
                 shadowView.frame = shadowFrame
             }
+            updateBackgroundScale(
+                cardFrame: cardFrame,
+                presentationOffsetY: presentationOffset.y,
+                containerView: containerView
+            )
             // shadow alpha 由 animateScrim 与遮罩同进度驱动，不在此
             // 跟 sheet alpha（KVO 终值会把淡入打回全亮、生硬突现）。
             if scrimView.frame != containerView.bounds {
@@ -571,9 +607,145 @@ enum BearySystemSheet {
             }
         }
 
+        /// 捕获背景视图与原状态（见 backgroundView 注释）。presenting
+        /// VC 沿 parent 爬到顶：页面子 VC 的 view 只含内容、顶底栏
+        /// 在 chrome 层，缩它会栏不动页动；爬到顶整屏一起缩。
+        /// 背景就是 sheet 本身／无 superview 时不缩（只压暗）。
+        private func captureBackground(for sheet: UIViewController) {
+            var background = sheet.presentingViewController
+            while let parent = background?.parent {
+                background = parent
+            }
+            guard let backgroundView = background?.view,
+                  backgroundView !== sheet.view,
+                  backgroundView.superview != nil else { return }
+            self.backgroundView = backgroundView
+            if let active = Self.activeBackgroundHandler,
+               active !== self, active.backgroundView === backgroundView {
+                baseTransform = active.baseTransform
+                baseCornerRadius = active.baseCornerRadius
+                baseClipsToBounds = active.baseClipsToBounds
+                baseMasksToBounds = active.baseMasksToBounds
+                currentBackgroundScale = active.currentBackgroundScale
+            } else {
+                baseTransform = backgroundView.transform
+                baseCornerRadius = backgroundView.layer.cornerRadius
+                baseClipsToBounds = backgroundView.clipsToBounds
+                baseMasksToBounds = backgroundView.layer.masksToBounds
+            }
+            Self.activeBackgroundHandler = self
+        }
+
+        /// 逐帧驱动背景缩放：目标缩放由可见卡高占比定——呈现动画
+        /// 中 presentation 偏移收敛、progress 0→1 背景同步缩；
+        /// 下滑拖动偏移增大、progress 减小背景同步放大，取消回滚
+        /// 跟回；点外／程序 dismiss 走退场动画同理。键盘顶升宿主
+        /// 上移、可见卡高钳满，背景保持缩不回弹。当前缩放向目标
+        /// 按帧间隔 lerp：呈现首帧 presentation 可能已是终值、
+        /// detent 内容高跨过半屏阈值，目标会跳变，lerp 把跳变
+        /// 抹成平滑过渡；拖动时只落后约两帧，手感仍跟手。
+        private func updateBackgroundScale(cardFrame: CGRect, presentationOffsetY: CGFloat, containerView: UIView) {
+            guard Self.activeBackgroundHandler === self,
+                  let backgroundView = backgroundView,
+                  let superview = backgroundView.superview else { return }
+            let containerHeight = containerView.bounds.height
+            // 半屏阈值带迟滞：内容高在半屏附近微调时不反复翻转。
+            if cardFrame.height > containerHeight / 2 {
+                wasTallSheet = true
+            } else if cardFrame.height < containerHeight * 0.48 {
+                wasTallSheet = false
+            }
+            let isTallSheet = wasTallSheet
+            let targetScale: CGFloat
+            if !isTallSheet
+                || backgroundView.traitCollection.userInterfaceIdiom == .pad
+                || UIAccessibility.isReduceMotionEnabled {
+                // 矮弹窗只压暗（2026-11-18 Li 定）；iPad sheet 本就
+                // 是居中浮卡，背景不缩（按 idiom 判，不按宽度，
+                // 分屏／横屏不误判）；减动效只压暗。
+                targetScale = 1
+            } else {
+                let visibleHeight = min(
+                    max(containerView.bounds.maxY - (cardFrame.minY + presentationOffsetY), 0),
+                    cardFrame.height
+                )
+                let progress = cardFrame.height > 0 ? visibleHeight / cardFrame.height : 0
+                targetScale = 1 - (1 - Self.backgroundMinScale) * progress
+            }
+            let now = CACurrentMediaTime()
+            let delta = lastScaleTimestamp > 0 ? now - lastScaleTimestamp : 0
+            lastScaleTimestamp = now
+            // 首帧／长间隔也只走一步 lerp，不直达目标（呈现首帧
+            // presentation 已是终值时背景先缩满再弹的跳变由此抹掉）。
+            let factor = delta > 0 && delta < 0.1 ? min(1, CGFloat(delta) * 18) : 0.3
+            currentBackgroundScale += (targetScale - currentBackgroundScale) * factor
+            if abs(currentBackgroundScale - targetScale) < 0.001 {
+                currentBackgroundScale = targetScale
+            }
+            applyBackgroundScale(currentBackgroundScale, backgroundView: backgroundView, superview: superview)
+        }
+
+        private func applyBackgroundScale(_ scale: CGFloat, backgroundView: UIView, superview: UIView) {
+            if scale >= 0.999 {
+                // 近 1 只还原外观、不注销 handler：矮弹窗首帧／下滑
+                // 回滚触及 1 后弹窗还在，后续变高／回弹还要继续
+                // 缩放，注销了 update 入口 active===self 过不了，
+                // 背景就再也不缩（2026-12-14 Muse 补核）。注销只
+                // 在 remove／自停的最终关闭时做。
+                restoreBackgroundAppearance()
+                return
+            }
+            if backdropView.superview !== superview {
+                backdropView.frame = superview.bounds
+                superview.insertSubview(backdropView, belowSubview: backgroundView)
+            }
+            let shrink = (1 - scale) / (1 - Self.backgroundMinScale)
+            backdropView.alpha = shrink
+            // 先缩放再叠原 transform（抽屉右移等原位移保留）。
+            backgroundView.transform = CGAffineTransform(scaleX: scale, y: scale)
+                .concatenating(baseTransform)
+            // 圆角量化到 2pt 步进再写，免全屏视图逐帧改圆角
+            // 反复离屏合成；transform 逐帧改只是合成层变换。
+            let radius = baseCornerRadius
+                + (Self.backgroundCornerRadius - baseCornerRadius) * shrink
+            let quantizedRadius = (radius / 2).rounded() * 2
+            if backgroundView.layer.cornerRadius != quantizedRadius {
+                backgroundView.layer.cornerRadius = quantizedRadius
+            }
+            backgroundView.clipsToBounds = true
+            backgroundView.layer.masksToBounds = true
+        }
+
+        /// 背景外观恢复原 transform／圆角／裁剪，摘 backdrop，
+        /// 但不注销 handler（见 applyBackgroundScale 近 1 分支）。
+        /// 已被新弹窗接管时不恢复，免把新弹窗的缩放打回原值；
+        /// 重复调用无副作用。
+        private func restoreBackgroundAppearance() {
+            backdropView.removeFromSuperview()
+            guard Self.activeBackgroundHandler === self
+                    || Self.activeBackgroundHandler == nil else { return }
+            guard let backgroundView = backgroundView else { return }
+            backgroundView.transform = baseTransform
+            backgroundView.layer.cornerRadius = baseCornerRadius
+            backgroundView.clipsToBounds = baseClipsToBounds
+            backgroundView.layer.masksToBounds = baseMasksToBounds
+            currentBackgroundScale = 1
+        }
+
+        /// 最终关闭（remove／displayLink 自停）：还原外观并注销
+        /// handler，后续弹窗重新捕获。已被接管时只摘自己的
+        /// backdrop，不动新 handler 的登记与缩放。
+        private func restoreBackground() {
+            restoreBackgroundAppearance()
+            if Self.activeBackgroundHandler === self {
+                Self.activeBackgroundHandler = nil
+            }
+        }
+
         func remove() {
             displayLink?.invalidate()
             displayLink = nil
+            restoreBackground()
             observations.forEach { $0.invalidate() }
             observations = []
             if let maskedBackground = maskedBackground, maskedBackground.layer.mask === backgroundMask {
