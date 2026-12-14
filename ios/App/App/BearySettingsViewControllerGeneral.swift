@@ -83,12 +83,134 @@ extension BearySettingsViewController {
         let imageLayoutContent = makeRow(title: NSLocalizedString("settings.image_layout.title", comment: ""), detailLabel: imageLayoutDetail, iconName: "icon_grid", showChevron: true)
         let imageLayoutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.image_layout.title", comment: ""), accessibilityValue: imageLayoutDetail.text, target: self, action: #selector(imageLayoutRowTapped))
         imageLayoutRowButton = imageLayoutButton
-        let rows: [UIView] = [
+        var rows: [UIView] = [
             makeSettingsTappableRow(content: themeContent, button: themeButton),
             makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),
         ]
+        // 自定义图标（2026-12-14 Li 定）：个性化卡内横排左右滑，默认第一、
+        // 风格名，点击就换（无确认行）；不支持换图标的设备不显示这一行。
+        if UIApplication.shared.supportsAlternateIcons {
+            rows.append(makeAppIconRow())
+        }
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
         personalizeWrap.addArrangedSubview(group.card)
+    }
+
+    /// 自定义图标款式表：alternateName 为 nil 即默认官方图标；
+    /// previewName 是设置页预览图（appiconset 本身读不回 UIImage）；
+    /// 默认与蜡笔水粉免费，其余 Plus（名称后带 · Plus，点按进 Plus 页）。
+    private var appIconOptions: [(alternateName: String?, previewName: String, titleKey: String, isPlus: Bool)] {
+        [
+            (nil, "app_icon_preview_default", "settings.app_icon.default", false),
+            ("AppIconCrayon", "app_icon_preview_crayon", "settings.app_icon.crayon", false),
+            ("AppIconBlueprint", "app_icon_preview_blueprint", "settings.app_icon.blueprint", true),
+            ("AppIconPixel", "app_icon_preview_pixel", "settings.app_icon.pixel", true),
+            ("AppIconDoodle", "app_icon_preview_doodle", "settings.app_icon.doodle", true),
+            ("AppIconKids", "app_icon_preview_kids", "settings.app_icon.kids", true),
+            ("AppIconSticker", "app_icon_preview_sticker", "settings.app_icon.sticker", true),
+        ]
+    }
+
+    /// 自定义图标行：标题＋横向滚动一排（图标 60、名称在下，选中橙描边）。
+    /// 点击就换：直接 setAlternateIconName，系统自带确认弹窗删不掉；
+    /// 成功才移描边，失败保持原选中态。
+    func makeAppIconRow() -> UIView {
+        let title = BearySettingsUI.makeLabel(font: BearyDynamicType.secondarySemiboldFont(), color: BearyColors.ink)
+        title.text = NSLocalizedString("settings.app_icon.title", comment: "")
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = BearySpace.md
+        stack.alignment = .top
+        let current = UIApplication.shared.alternateIconName
+        for (index, option) in appIconOptions.enumerated() {
+            stack.addArrangedSubview(makeAppIconItem(option, index: index, isCurrent: option.alternateName == current))
+        }
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+        let row = UIStackView(arrangedSubviews: [title, scroll])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .vertical
+        row.spacing = BearySpace.md
+        row.alignment = .fill
+        return row
+    }
+
+    private func makeAppIconItem(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool), index: Int, isCurrent: Bool) -> UIButton {
+        let name = NSLocalizedString(option.titleKey, comment: "")
+        let imageView = UIImageView(image: UIImage(named: option.previewName))
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.layer.cornerRadius = BearyCorners.single
+        imageView.layer.borderWidth = 2
+        imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+        imageView.isAccessibilityElement = false
+        let label = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .center)
+        label.text = option.isPlus ? "\(name) · Plus" : name
+        let content = UIStackView(arrangedSubviews: [imageView, label])
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.axis = .vertical
+        content.spacing = BearySpace.sm
+        content.alignment = .center
+        content.isUserInteractionEnabled = false
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.tag = index
+        button.accessibilityLabel = label.text
+        if isCurrent { button.accessibilityTraits.insert(.selected) }
+        button.addSubview(content)
+        button.addTarget(self, action: #selector(appIconItemTapped(_:)), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        NSLayoutConstraint.activate([
+            imageView.widthAnchor.constraint(equalToConstant: 60),
+            imageView.heightAnchor.constraint(equalToConstant: 60),
+            content.topAnchor.constraint(equalTo: button.topAnchor),
+            content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            button.widthAnchor.constraint(equalToConstant: 76),
+        ])
+        return button
+    }
+
+    @objc func appIconItemTapped(_ sender: UIButton) {
+        let option = appIconOptions[sender.tag]
+        if option.isPlus, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            openPlusPage()
+            return
+        }
+        guard option.alternateName != UIApplication.shared.alternateIconName else { return }
+        UIApplication.shared.setAlternateIconName(option.alternateName) { [weak self, weak sender] error in
+            guard error == nil, let self, let sender else { return }
+            self.refreshAppIconSelection(from: sender)
+        }
+    }
+
+    /// 换图标成功后把橙描边与选中无障碍态移到当前款（同排按钮逐个刷）。
+    private func refreshAppIconSelection(from tapped: UIButton) {
+        guard let stack = tapped.superview as? UIStackView else { return }
+        let current = UIApplication.shared.alternateIconName
+        for case let button as UIButton in stack.arrangedSubviews {
+            let isCurrent = appIconOptions[button.tag].alternateName == current
+            if let imageView = (button.subviews.first as? UIStackView)?.arrangedSubviews.first as? UIImageView {
+                imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+            }
+            if isCurrent {
+                button.accessibilityTraits.insert(.selected)
+            } else {
+                button.accessibilityTraits.remove(.selected)
+            }
+        }
     }
 
     /// 主题行图标名（随档位：跟随系统 theme_auto／浅色 sun／深色 moon）。
