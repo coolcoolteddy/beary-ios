@@ -58,6 +58,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     var listSheetViewController: DiaryMapListSheetViewController?
     /// 地图上重开列表的入口（sheet 收起后才显，sheet 在时隐藏）。
     let listEntryButton = BearyHit44Button(type: .system)
+    private var listEntryShadowApplied = false
     /// 首帧自动弹出过列表 sheet（失败页在位时不弹，失败恢复后补弹）。
     var hasAutoPresentedListSheet = false
     /// 进详情前 sheet 是否开着：开着则详情返回时重新弹出。
@@ -269,10 +270,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             return attributes
         }
         listEntryButton.configuration = listEntryConfig
-        listEntryButton.layer.shadowColor = UIColor.black.cgColor
-        listEntryButton.layer.shadowOpacity = 0.25
-        listEntryButton.layer.shadowRadius = BearySpace.sm
-        listEntryButton.layer.shadowOffset = CGSize(width: 0, height: 2)
+        // 地图上悬浮胶囊钮走 L1 三层暖灰影（2026-12-14 统一口径，旧
+        // 单层黑影 .25 作废）；影形圆角取半高，首次布局时 apply
+        // （此处 bounds 为零），深浅换档在 traitCollectionDidChange。
         listEntryButton.accessibilityLabel = NSLocalizedString("map.list", comment: "")
         listEntryButton.addTarget(self, action: #selector(didTapListEntry), for: .touchUpInside)
         listEntryButton.bearyAddPressFeedback()
@@ -330,6 +330,22 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
             applyMapConfiguration()
+            if listEntryButton.bounds.height > 0 {
+                BearyShadow.applyL1(to: listEntryButton, cornerRadius: listEntryButton.bounds.height / 2)
+            }
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 首次布局 bounds 落定才 apply L1（影形圆角取半高），
+        // 之后只跟 shadowPath；深浅换档走 traitCollectionDidChange。
+        guard listEntryButton.bounds.height > 0 else { return }
+        if listEntryShadowApplied {
+            BearyShadow.updateLayeredShadow(on: listEntryButton)
+        } else {
+            listEntryShadowApplied = true
+            BearyShadow.applyL1(to: listEntryButton, cornerRadius: listEntryButton.bounds.height / 2)
         }
     }
 

@@ -37,6 +37,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private let topBar = UIView()
     private let cancelButton = UIButton(type: .system)
     private let countPill = UILabel()
+    /// 计数胶囊影宿主：label 本体不接影子层（文字在 layer contents、
+    /// 影子层在其上会压字），影挂透明容器、label 钉满容器。
+    private let countPillHost = UIView()
     private let selectAllButton = UIButton(type: .system)
     private let selectAllIcon = UIView()
     private let selectAllLines = UIImageView()
@@ -53,6 +56,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var paintTargetSelected: Bool?
     /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
     private let rowShift: CGFloat = 42
+    /// 操作条／计数胶囊固定高，L1 影形圆角取各自半高。
+    private let actionBarHeight: CGFloat = 60
+    private let countPillHeight: CGFloat = 28
+    /// L1 影跟随缓存：layoutChecks 定时跑，只在尺寸／深浅真变时重算，
+    /// 不每 0.12s 重建 shadowPath。
+    private var shadowedActionBarSize: CGSize = .zero
+    private var shadowedCountPillSize: CGSize = .zero
+    private var shadowedStyle: UIUserInterfaceStyle = .unspecified
     private let shiftedViews = NSHashTable<UIView>.weakObjects()
 
     init(host: UIViewController, config: Config) {
@@ -188,7 +199,17 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         countPill.layer.cornerRadius = 999
         countPill.layer.masksToBounds = true
         countPill.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(countPill)
+        countPillHost.translatesAutoresizingMaskIntoConstraints = false
+        // L1 三层影挂透明宿主容器（label 本体接影子层会压字，见声明处）。
+        BearyShadow.applyL1(to: countPillHost, cornerRadius: countPillHeight / 2)
+        topBar.addSubview(countPillHost)
+        countPillHost.addSubview(countPill)
+        NSLayoutConstraint.activate([
+            countPill.leadingAnchor.constraint(equalTo: countPillHost.leadingAnchor),
+            countPill.trailingAnchor.constraint(equalTo: countPillHost.trailingAnchor),
+            countPill.topAnchor.constraint(equalTo: countPillHost.topAnchor),
+            countPill.bottomAnchor.constraint(equalTo: countPillHost.bottomAnchor),
+        ])
 
         // 全选图标两态（2026-12-13 Li 定，显示当前状态）：未全选=三行线+淡灰空框，
         // 已全选=三行线+每行橙勾。分层资产叠放，切换时橙勾依次缩放淡入/收起。
@@ -233,10 +254,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 52),
-            countPill.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
-            countPill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            countPill.heightAnchor.constraint(equalToConstant: 28),
-            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+            countPillHost.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
+            countPillHost.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            countPillHost.heightAnchor.constraint(equalToConstant: countPillHeight),
+            countPillHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
             cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -249,10 +270,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
         actionBar.backgroundColor = BearyColors.surface1
         actionBar.layer.cornerRadius = 999
-        actionBar.layer.shadowColor = UIColor.black.cgColor
-        actionBar.layer.shadowOpacity = 0.12
-        actionBar.layer.shadowRadius = 12
-        actionBar.layer.shadowOffset = CGSize(width: 0, height: 4)
+        // 悬浮操作条走 L1 三层暖灰影（2026-12-14 统一口径，旧单层黑影
+        // .12/12/4 作废）；影形圆角取半高。尺寸／深浅跟随
+        // 在 layoutChecks 里按变化重算（本控制器无 layoutSubviews）。
+        BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarHeight / 2)
         actionBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(actionBar)
 
@@ -283,7 +304,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             actionBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
             actionBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
             actionBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.md),
-            actionBar.heightAnchor.constraint(equalToConstant: 60),
+            actionBar.heightAnchor.constraint(equalToConstant: actionBarHeight),
             stack.topAnchor.constraint(equalTo: actionBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: BearySpace.sm),
@@ -475,6 +496,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     private func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
+        refreshFloatingShadows()
         applyRowShift(animated: animatedShift)
         let rows = config.visibleRows()
         let visibleIds = Set(rows.map { $0.0 })
@@ -496,6 +518,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         host.view.bringSubviewToFront(topBar)
         host.view.bringSubviewToFront(actionBar)
+    }
+
+    /// 操作条／计数胶囊 L1 影跟随：深浅变了重 apply 换档（深色单层
+    /// 黑影＋悬浮边），尺寸变了只跟 shadowPath。layoutChecks 定时调用，
+    /// 值不变即空转。
+    private func refreshFloatingShadows() {
+        let style = actionBar.traitCollection.userInterfaceStyle
+        if style != shadowedStyle {
+            shadowedStyle = style
+            BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarHeight / 2)
+            BearyShadow.applyL1(to: countPillHost, cornerRadius: countPillHeight / 2)
+            shadowedActionBarSize = actionBar.bounds.size
+            shadowedCountPillSize = countPillHost.bounds.size
+            return
+        }
+        if actionBar.bounds.size != shadowedActionBarSize {
+            shadowedActionBarSize = actionBar.bounds.size
+            BearyShadow.updateLayeredShadow(on: actionBar)
+        }
+        if countPillHost.bounds.size != shadowedCountPillSize {
+            shadowedCountPillSize = countPillHost.bounds.size
+            BearyShadow.updateLayeredShadow(on: countPillHost)
+        }
     }
 
     /// 选中图标用资产库 icon_check_circle（Li 2026-12-13：选中图标

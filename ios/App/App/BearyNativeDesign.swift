@@ -100,8 +100,11 @@ enum BearyShadow {
     ///   调用方在 layoutSubviews 里调 updateLayeredShadow(on:) 跟随
     ///   （滚动列表 cell 禁用本档，三子层＋path 重算滚动时太贵，列表走旧单层档）。
     /// - 深浅按 apply 时 traitCollection 判定：深色只建单层黑影 opacity .24
-    ///   （取中层几何）；深浅切换后须重新 apply（traitCollectionDidChange 里调），
-    ///   updateLayeredShadow 只跟 frame、不换档。
+    ///   （取中层几何）＋悬浮边 0.5pt 白 8%（统一口径，面阶梯靠调用方
+    ///   surface 档）；浅色无边。深浅切换后须重新 apply
+    ///   （traitCollectionDidChange 里调），updateLayeredShadow 只跟 frame、不换档。
+    /// - apply 同步把宿主 layer.cornerRadius 设为传入值（边框与背景圆角
+    ///   与影形一致；调用方原先写 999 全圆的，半高数值视觉等价）。
     /// - 重复 apply 先清旧子层再建，不叠加；不用时 removeLayeredShadow(from:)。
     static func applyL1(to view: UIView, cornerRadius: CGFloat) {
         applyLayered(specs: l1Specs, to: view, cornerRadius: cornerRadius)
@@ -117,7 +120,14 @@ enum BearyShadow {
         // 宿主自身影清零：三层全走子层，免旧单层影叠加。
         view.layer.shadowOpacity = 0
         view.layer.shadowPath = nil
+        view.layer.cornerRadius = cornerRadius
         let isDark = view.traitCollection.userInterfaceStyle == .dark
+        // 深色悬浮边（统一口径 0.5pt 白 8%）：深色不叠多层，边界靠
+        // 面阶梯＋本边＋单层黑影；浅色边宽清零，边界靠三层暖灰影。
+        // 边色走 bearyDynamicBorderColor 集中重刷，深浅切换重 apply 时
+        // 与边宽一并按新 trait 落值。
+        view.layer.borderWidth = isDark ? 0.5 : 0
+        view.layer.bearyDynamicBorderColor = UIColor(white: 1, alpha: 0.08)
         // 深色单层黑 .24：取中层（specs[1]）的 offset／blur／spread 几何。
         let effective: [(spec: LayerSpec, color: CGColor, opacity: Float)] = isDark
             ? [(specs[1], UIColor.black.cgColor, Float(0.24))]

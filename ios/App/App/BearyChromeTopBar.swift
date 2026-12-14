@@ -370,6 +370,10 @@ extension BearyChromeViewController {
         fab.addTarget(self, action: #selector(didTapCompose), for: .touchUpInside)
         fab.bearyAddPressFeedback()
         fab.layer.cornerRadius = BearyChromeMetrics.fabSize / 2
+        // 自绘悬浮 + 走 L1 三层暖灰影（2026-12-14 统一口径点名加号）；
+        // 尺寸跟随在 viewDidLayoutSubviews、深浅换档在
+        // traitCollectionDidChange（SceneDelegate）。
+        BearyShadow.applyL1(to: fab, cornerRadius: BearyChromeMetrics.fabSize / 2)
         fab.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(fab)
         composeFabButton = fab

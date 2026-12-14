@@ -824,7 +824,9 @@ final class BearyEmoteCapsuleBarView: UIView, UIGestureRecognizerDelegate {
         backgroundColor = BearyColors.surface2
         layer.cornerRadius = Self.capsuleHeight / 2
         layer.masksToBounds = false
-        BearyShadow.applyRaised(to: layer)
+        // 底部悬浮胶囊条走 L1 三层暖灰影（2026-12-14 统一口径，旧
+        // raised 单层作废）；影形圆角取胶囊半高。
+        BearyShadow.applyL1(to: self, cornerRadius: Self.capsuleHeight / 2)
         itemScrollView.translatesAutoresizingMaskIntoConstraints = false
         itemScrollView.showsHorizontalScrollIndicator = false
         itemScrollView.showsVerticalScrollIndicator = false
@@ -866,6 +868,13 @@ final class BearyEmoteCapsuleBarView: UIView, UIGestureRecognizerDelegate {
         barPan.delegate = self
         barPan.cancelsTouchesInView = true
         addGestureRecognizer(barPan)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            BearyShadow.applyL1(to: self, cornerRadius: Self.capsuleHeight / 2)
+        }
     }
 
     override func didMoveToWindow() {
@@ -913,6 +922,7 @@ final class BearyEmoteCapsuleBarView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        BearyShadow.updateLayeredShadow(on: self)
         // sheet pan 可能晚于 didMoveToWindow 才挂上，布局时再补一次
         // require（重复 require 无害），保证横拖不被 sheet 抢。
         if window != nil {
