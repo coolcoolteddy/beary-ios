@@ -12,9 +12,9 @@ import SQLite3
 /// - 本地归档三态（离线搜索完整性门控）：完整时正常搜；部分归档
 ///   （标记在且账号相符、但全量读盘失败且至少一日可读）只对可读日
 ///   建／查索引，坏日排除在索引外、不参与计数，调用方在断网只渲本
-///   地组时亮「仅搜索已下载的部分日记」；无标记／账号不符／无可读
-///   日时返回空数组，调用方仍用服务端「我的」组兜底，不出现搜索
-///   结果断档的窗口；归档损坏（无可读日）维持 fail-closed。
+///   地组时亮「仅搜索已下载的部分日记」；无标记／账号不符时同样只
+///   搜可读日（2026-12-14：搜索已无服务端兜底，标记作硬门会恒空）；
+///   无可读日时返回空并清旧索引防幽灵命中。
 /// - 实现用系统 SQLite FTS5（`import SQLite3`，无需新依赖）；中文按 trigram
 ///   分词（建 3 字子串索引，子串可搜；2 字及以下查询没有 trigram 可匹配，
 ///   走 LIKE 兜底查 title/body），与服务端 LIKE“整串子串匹配”的口径对齐。
@@ -24,7 +24,7 @@ import SQLite3
 ///   不变时不读全量、不算指纹，只查 FTS + 按 id 取命中；变了才读全量、
 ///   算指纹（FNV-1a，覆盖 id／created_at／标题／正文）重建。
 /// - 同步调用，调用方须在后台队列调（搜索回包线程即可）；内部串行队列
-///   串起全部 SQLite 访问。FTS5 不可用或打开失败时返回 []，服务端兜底。
+///   串起全部 SQLite 访问。FTS5 不可用或打开失败时返回 []。
 final class BearyMineSearchIndex {
     static let shared = BearyMineSearchIndex()
 
@@ -51,7 +51,7 @@ final class BearyMineSearchIndex {
     /// FTS 不可用时返回空结果。
     /// 三态：完整归档正常搜；部分归档（标记在且账号相符、但全量读盘失败
     /// 且至少一日可读）只搜可读日，partialArchive 置 true；无标记／账号
-    /// 不符／无可读日时返回空结果（fail-closed，调用方用服务端兜底）。
+    /// 不符同样只搜可读日记部分态，无可读日才返回空结果。
     /// offset：跳过前面多少条有效命中再取一页（pageSize 条）——离线翻页用；
     /// 缺省 0 即首批。过期过滤放截取之前，offset 只计有效命中。
     /// - Returns: entries＝命中；partialArchive＝本次结果是否只来自部分归档
@@ -63,7 +63,7 @@ final class BearyMineSearchIndex {
     /// 「修复数据」第二步：无条件重建本人日记索引（设置页存储与数据组）。
     /// 与搜索路径的区别：不看修订号/指纹快查，清掉已存指纹后按当前
     /// 本地归档快照全量重建（完整归档优先，部分归档只索引可读日，
-    /// 暗格/上锁篇同搜索口径不进索引）。归档读不出（无标记/无可读日）
+    /// 暗格/上锁篇同搜索口径不进索引）。归档读不出（无可读日）
     /// 时不清空旧索引、不记修订号，返回 false——下次搜索仍会重试
     /// 重建，不把「没建」误报成「已重建」。同步调用，调用方须在
     /// 后台队列调；内部串行队列与搜索共用，不与搜索并发写库。
@@ -71,13 +71,16 @@ final class BearyMineSearchIndex {
         queue.sync {
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             guard openIfNeeded(accountId: accountId) else { return false }
-            guard BearyEntrySyncStore.isArchiveComplete(accountId: accountId) else { return false }
+            // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
+            // 不再写标记，标记一旦没了旧口径连修复都救不回来。无标记只
+            // 索引可读日并记部分态，不写标记、不把半截盘认完整。
             let loaded: [Entry]?
             let partial: Bool
-            if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+            if BearyEntrySyncStore.isArchiveComplete(accountId: accountId),
+               let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
                 loaded = entries
                 partial = false
-            } else if let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
+            } else if let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
                 loaded = entries
                 partial = true
             } else {
@@ -100,12 +103,15 @@ final class BearyMineSearchIndex {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         guard let phrase = ftsPhraseQuery(query) else { return ([], false) }
         guard openIfNeeded(accountId: accountId) else { return ([], false) }
-        // 修订号快查：无标记／账号不符时返回空结果（调用方用服务端兜底）；
-        // 修订号与上次见到的不一致时才读全量、算指纹重建，否则跳过
-        // 全量读盘与全量指纹，只查 FTS + 按 id 取命中。
+        // 修订号快查：修订号与上次见到的不一致时才读全量、算指纹重建，
+        // 否则跳过全量读盘与全量指纹，只查 FTS + 按 id 取命中。
+        // 标记不再作硬门（2026-12-14 搜索恒空）：搜索已无服务端兜底，
+        // 本地优先后整批同步不再写标记，标记缺失/账号不符时旧口径恒
+        // 返回空且无恢复路径。无标记改读本账号目录可读日建部分索引
+        // （partialArchive=true 亮横幅），不写标记、不认完整。
         // 注意 isArchiveComplete 只认标记：标记在但全量读盘失败（任一日
-        // 不可恢复／总数对不上）同样是部分态，判定在下面读盘处做，不只在门控处。
-        guard BearyEntrySyncStore.isArchiveComplete(accountId: accountId) else { return ([], false) }
+        // 不可恢复／总数对不上）同样是部分态，判定在下面读盘处做。
+        let markerComplete = BearyEntrySyncStore.isArchiveComplete(accountId: accountId)
         let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
         var loadedEntries: [Entry]? = nil
         // 本次结果是否只来自部分归档：读盘时定；修订号未变时读上次建索引
@@ -114,8 +120,11 @@ final class BearyMineSearchIndex {
         var partialArchive = storedPartialArchive() ?? false
         // 指纹缺失＝索引表已被删空重建（如分词方案升级）却还没回填：
         // 修订号相等也不能跳过，否则查空表恒无结果（142 搜索罢工）。
-        if storedRevision() != revision || storedFingerprint() == nil {
-            if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+        // 标记刚丢（上次索引是完整态、本次标记不完整）修订号可能没变，
+        // 也须重读降级为部分态，否则横幅与索引口径对不上。
+        let markerJustLost = !markerComplete && storedPartialArchive() != true && storedFingerprint() != nil
+        if storedRevision() != revision || storedFingerprint() == nil || markerJustLost {
+            if markerComplete, let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
@@ -126,7 +135,7 @@ final class BearyMineSearchIndex {
                     partialArchive = false
                 }
                 loadedEntries = visibleEntries
-            } else if let partialEntries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
+            } else if let partialEntries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
                 // 部分归档：全量读盘失败，但标记账号相符且至少一日可读——
                 // 只对可读日建索引（坏日排除在索引外、不参与计数），不复用
                 // loadAllEntries「总数对不上即整体 nil」的口径；归档损坏
@@ -142,7 +151,17 @@ final class BearyMineSearchIndex {
                 }
                 loadedEntries = visiblePartialEntries
             } else {
-                return ([], false)
+                // 无可读日：清掉旧索引防幽灵命中（归档已空/全坏时旧行
+                // 不得再露摘要），记部分态与当前修订号，下次修订号变了
+                // 再重读。真空归档（标记在、总数 0）走上面 loadAll 空
+                // 数组路径，不进这里。
+                if rebuildIfNeeded(entries: []) {
+                    // 不记修订号：读失败可能是暂时的，删掉存量修订号让
+                    // 下次搜索重试重读，不把空索引毒化成永久搜不到。
+                    sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'revision'", nil, nil, nil)
+                    storePartialArchive(true)
+                }
+                return ([], true)
             }
         }
         // 只搜已索引列（title/body）；entry_id 与 created_at 为 UNINDEXED 存量列，

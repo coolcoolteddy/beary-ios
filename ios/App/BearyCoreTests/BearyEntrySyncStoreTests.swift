@@ -151,6 +151,9 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertFalse(BearyEntrySyncStore.isArchiveComplete(accountId: testAccountId))
         XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId))
         XCTAssertNil(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId))
+        // 只读投影显式 opt-in（搜索/修复重建）：无标记仍读本账号目录
+        // 可读日，调用方按部分归档呈现；默认口径不变（上一行）。
+        XCTAssertEqual(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId, requireCompletionMarker: false)?.map({ $0.id }), ["e1"])
     }
 
     func testLocalBucketSaveDayHealsCompletionMarker() {
