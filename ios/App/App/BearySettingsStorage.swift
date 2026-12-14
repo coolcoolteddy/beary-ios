@@ -73,12 +73,20 @@ enum BearyStorageMeter {
     static func clearAllCaches(completion: @escaping (Measurement) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let fileManager = FileManager.default
+            // 本地优先 P0-1：旧媒体目录里可能是本地唯一字节（发布
+            // 后草稿原文件已删），清缓存绝不能删。先校验迁入持久
+            // 目录，再清其余缓存；迁移失败的旧文件留原地双读，
+            // 两目录一律排除在本清除之外。
+            _ = BearyCloudKitSync.migrateLegacyMedia()
             if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
                 try? fileManager.removeItem(at: caches.appendingPathComponent("BearyImageCache"))
                 try? fileManager.removeItem(at: caches.appendingPathComponent("BearyLiveCache"))
-                // 其他：Caches 里剩下的顶层内容一并清掉（已删的两目录不在其中）。
+                // 其他：Caches 里剩下的顶层内容一并清掉（媒体旧目录除外）。
+                let protectedNames: Set<String> = [
+                    BearyCloudKitSync.mediaCacheFolder, "lan-media",
+                ]
                 if let contents = try? fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
-                    for item in contents {
+                    for item in contents where !protectedNames.contains(item.lastPathComponent) {
                         try? fileManager.removeItem(at: item)
                     }
                 }

@@ -17,6 +17,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // LAN piece 2：注册手动 LAN 同步的 BGContinuedProcessingTask
         // （probe：须真机验证，见 BearyLANBackgroundSync 头注释）。
         BearyLANBackgroundSync.register()
+        // 本地优先 P0-1：旧 Caches 媒体字节后台校验迁入持久目录
+        // （不分登录／游客），游客本地桶孤儿字节一并保全挂回；
+        // 迁移失败的旧文件双读兜底、下次启动重试。
+        BearyCloudKitSync.migrateLegacyMediaInBackground()
+        BearyHistoricalMediaMigration.run(accountId: -1)
         // 媒体迁移片6：历史服务端图后台迁本地（登录态 kick 时扫，
         // 每轮上限＋本进程不重试，见 BearyHistoricalMediaMigration）。
         BearyEntrySync.onKickForLoggedInUser = { accountId in

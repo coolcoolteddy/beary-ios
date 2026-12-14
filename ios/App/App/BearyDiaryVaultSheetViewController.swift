@@ -750,8 +750,12 @@ struct BearyDeviceOnlyConverter {
 /// 落地后再议。扫前先跑 .bak 哈希版恢复（recoverHashMediaFromBackup），
 /// 把已被盖回的篇先救回来。
 /// 每轮上限 30 篇，本进程试过的篇不重试（离线失败下次启动再扫）；
-/// 只留本机篇已转过、游客无服务端副本，均不扫。触发口在
-/// BearyEntrySync.onKickForLoggedInUser（AppDelegate 接线）。
+/// 只留本机篇已转过，不扫。游客（-1 本地桶）无服务端副本可转，
+/// 但孤儿字节保全与挂回同样覆盖（本地优先 P0-1：游客字节
+/// 曾只在 Caches 且无保全扫，系统回收即真丢），游客轮只做
+/// 恢复＋保全＋挂回、跳过服务端 key 转换。触发口在
+/// BearyEntrySync.onKickForLoggedInUser（AppDelegate 接线）与
+/// AppDelegate 启动（游客轮）。
 enum BearyHistoricalMediaMigration {
     private static let queue = DispatchQueue(label: "com.beary.historical-media-migration", qos: .utility)
     private static let lock = NSLock()
@@ -760,23 +764,21 @@ enum BearyHistoricalMediaMigration {
     private static let maxEntriesPerRound = 30
 
     static func run(accountId: Int) {
-        guard accountId > 0 else { return }
+        // 登录账号与游客本地桶（-1）都扫；其余负数不是真桶。
+        guard accountId > 0 || accountId == BearyEntrySyncStore.localBucketAccountId else { return }
         queue.async { sweep(accountId: accountId) }
     }
 
-    /// 扫媒体缓存哈希文件：复制到保全区（已有跳过、不删原件），
-    /// 返回 hash -> [宽, 高]（读不出尺寸的跳过，如视频字节）。
+    /// 先把旧 Caches／保全区字节校验迁入持久目录（迁好才清旧、
+    /// 失败留原地双读），再扫持久目录哈希文件尺寸，返回
+    /// hash -> [宽, 高]（读不出尺寸的跳过，如视频字节）。
     private static func preserveAndScanMediaCache() -> [String: [Int]] {
-        let cacheDir = BearyCloudKitSync.mediaCacheDirectory()
-        let rescueDir = BearyCloudKitSync.mediaRescueDirectory()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        _ = BearyCloudKitSync.migrateLegacyMedia()
+        let mediaDir = BearyCloudKitSync.mediaCacheDirectory()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: mediaDir.path)) ?? []
         var dims: [String: [Int]] = [:]
         for name in names where BearyCloudKitSync.isContentHash(name) {
-            let source = cacheDir.appendingPathComponent(name)
-            let preserved = rescueDir.appendingPathComponent(name)
-            if !FileManager.default.fileExists(atPath: preserved.path) {
-                try? FileManager.default.copyItem(at: source, to: preserved)
-            }
+            let source = mediaDir.appendingPathComponent(name)
             guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
                   let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -841,6 +843,16 @@ enum BearyHistoricalMediaMigration {
                 tag: "BearyHistoricalMediaMigration",
                 "orphan rescue broken=%d orphans=%d reattached=%d",
                 rescue.broken, rescue.orphans, rescue.reattached)
+        }
+        // 游客轮到此为止：无服务端副本可转，恢复＋保全＋挂回
+        // 已覆盖；历史服务端 key 转换只给登录账号。
+        guard accountId > 0 else {
+            if recoveredCount > 0 {
+                DispatchQueue.main.async {
+                    BearyEntrySync.shared.kickForCurrentUser()
+                }
+            }
+            return
         }
         // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
         // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。

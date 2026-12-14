@@ -176,6 +176,12 @@ final class BearyLANMediaStore {
         } catch {
             return nil
         }
+        // 本地优先 P0-1：组装字节校验装入持久媒体目录——
+        // lan-media 在 Caches，系统回收即本地唯一字节真丢。
+        // 装入失败回 nil 让对端重试（会话分片保留不删）。
+        guard BearyCloudKitSync.installMediaFile(from: storedURL, expectedHash: totalHash) else {
+            return nil
+        }
         if let expected = session.profileAssetHash, expected == totalHash,
            let data = try? Data(contentsOf: storedURL) {
             _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: expected)
@@ -186,7 +192,11 @@ final class BearyLANMediaStore {
             let previewHash = BearyCrypto.sha256Hex(previewData)
             let previewURL = directory.appendingPathComponent(previewHash)
             try? previewData.write(to: previewURL, options: .atomic)
-            result["previewKey"] = previewHash
+            _ = BearyCloudKitSync.cacheMediaData(previewData)
+            // 持久副本校验通过才回 previewKey，不回悬空哈希。
+            if BearyCloudKitSync.ensurePersistentMedia(forKey: previewHash) {
+                result["previewKey"] = previewHash
+            }
         }
         lock.lock()
         sessions.removeValue(forKey: uploadId)

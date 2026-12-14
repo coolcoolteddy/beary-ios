@@ -124,6 +124,100 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertNil(BearyCloudKitSync.localMediaFileURL(forKey: "beary/img1.jpg"))
     }
 
+    // MARK: - Media persistence (P0-1: persistent dir + verified migration)
+
+    private func makeMediaTempDir() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beary-media-migration-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testMediaCacheDirectoryIsPersistentNotCaches() {
+        let dir = BearyCloudKitSync.mediaCacheDirectory()
+        XCTAssertTrue(dir.path.contains("Application Support"), dir.path)
+        XCTAssertFalse(dir.path.contains("/Caches/"), dir.path)
+        let data = Data("beary-persistent-media-test".utf8)
+        let key = BearyCloudKitSync.cacheMediaData(data)
+        let url = BearyCloudKitSync.localMediaFileURL(forKey: key)
+        XCTAssertEqual(url?.deletingLastPathComponent().path, dir.path)
+        XCTAssertTrue(BearyCloudKitSync.ensurePersistentMedia(forKey: key))
+        XCTAssertTrue(BearyCloudKitSync.verifyMediaFile(
+            at: url!, expectedHash: key, expectedSize: Int64(data.count)))
+    }
+
+    func testLegacyMigrationMovesVerifiedFileAndDeletesOld() {
+        let source = makeMediaTempDir()
+        let dest = makeMediaTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: dest)
+        }
+        let data = Data("beary-legacy-media-bytes".utf8)
+        let hash = BearyCrypto.sha256Hex(data)
+        try! data.write(to: source.appendingPathComponent(hash))
+        // Non-hash files are not media and must be left alone.
+        try! Data("tmp".utf8).write(to: source.appendingPathComponent("leftover.tmp"))
+        let result = BearyCloudKitSync.migrateLegacyMedia(from: [source], to: dest)
+        XCTAssertEqual(result.migrated, 1)
+        XCTAssertEqual(result.kept, 0)
+        XCTAssertEqual(try! Data(contentsOf: dest.appendingPathComponent(hash)), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.appendingPathComponent(hash).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("leftover.tmp").path))
+    }
+
+    func testLegacyMigrationKeepsCorruptSource() {
+        let source = makeMediaTempDir()
+        let dest = makeMediaTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: dest)
+        }
+        // Filename claims a hash the bytes do not match: never install,
+        // never delete the only copy.
+        let hash = BearyCrypto.sha256Hex(Data("expected".utf8))
+        try! Data("corrupt".utf8).write(to: source.appendingPathComponent(hash))
+        let result = BearyCloudKitSync.migrateLegacyMedia(from: [source], to: dest)
+        XCTAssertEqual(result.migrated, 0)
+        XCTAssertEqual(result.kept, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent(hash).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.appendingPathComponent(hash).path))
+    }
+
+    func testLegacyMigrationReplacesCorruptDestination() {
+        let source = makeMediaTempDir()
+        let dest = makeMediaTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: dest)
+        }
+        let data = Data("beary-good-legacy-bytes".utf8)
+        let hash = BearyCrypto.sha256Hex(data)
+        try! data.write(to: source.appendingPathComponent(hash))
+        try! Data("bad".utf8).write(to: dest.appendingPathComponent(hash))
+        let result = BearyCloudKitSync.migrateLegacyMedia(from: [source], to: dest)
+        XCTAssertEqual(result.migrated, 1)
+        XCTAssertEqual(try! Data(contentsOf: dest.appendingPathComponent(hash)), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.appendingPathComponent(hash).path))
+    }
+
+    func testLegacyMigrationDeletesOldWhenDestinationAlreadyGood() {
+        let source = makeMediaTempDir()
+        let dest = makeMediaTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: dest)
+        }
+        let data = Data("beary-already-persistent".utf8)
+        let hash = BearyCrypto.sha256Hex(data)
+        try! data.write(to: source.appendingPathComponent(hash))
+        try! data.write(to: dest.appendingPathComponent(hash))
+        let result = BearyCloudKitSync.migrateLegacyMedia(from: [source], to: dest)
+        XCTAssertEqual(result.migrated, 1)
+        XCTAssertEqual(try! Data(contentsOf: dest.appendingPathComponent(hash)), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.appendingPathComponent(hash).path))
+    }
+
     func testLocalMediaLookupForImageURL() {
         let data = Data("beary-icloud-image-url-test".utf8)
         let key = BearyCloudKitSync.cacheMediaData(data)
