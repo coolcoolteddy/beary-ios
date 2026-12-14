@@ -38,6 +38,10 @@ protocol BearySystemSheetSizing: AnyObject {
 enum BearySystemSheet {
 
     private static let customDetentIdentifier = UISheetPresentationController.Detent.Identifier("bearySystemSheetContent")
+    /// 键盘升档 detent（2026-12-14 Li 定：带输入框弹窗键盘弹起
+    /// 升大档、收键盘回原档；放大贴边保留）。只在停靠键盘期间
+    /// 挂进 detents，收键盘摘掉，无键盘时不可上滑扩档（旧口径）。
+    private static let keyboardDetentIdentifier = UISheetPresentationController.Detent.Identifier("bearySystemSheetKeyboardLarge")
     /// 底 sheet 高封顶（旧容器口径：min(内容高, 88% 容器高)）。
     private static let maxHeightRatio: CGFloat = 0.88
     /// 系统 sheet 内容底边距（Li 2026-11-27 定：16→8）。
@@ -220,13 +224,43 @@ enum BearySystemSheet {
         guard vc.isViewLoaded, vc.view.window != nil else { return }
         guard let spc = vc.sheetPresentationController else { return }
         guard spc.detents.contains(where: { $0.identifier == customDetentIdentifier }) else { return }
+        // 键盘升档期间内容高变化（如选封面刷新）不把大档刷掉。
+        let raised = spc.selectedDetentIdentifier == keyboardDetentIdentifier
         spc.animateChanges {
-            spc.detents = detents(for: vc)
+            spc.detents = detents(for: vc, keyboardRaised: raised)
         }
     }
 
-    private static func detents(for sheet: UIViewController) -> [UISheetPresentationController.Detent] {
-        [customDetent(for: sheet)]
+    private static func detents(for sheet: UIViewController, keyboardRaised: Bool = false) -> [UISheetPresentationController.Detent] {
+        guard keyboardRaised else { return [customDetent(for: sheet)] }
+        return [customDetent(for: sheet), keyboardDetent()]
+    }
+
+    /// 键盘大档：占满键盘上方可用高（不再封顶 88%），贴边放大
+    /// 是 Li 2026-12-14 定版保留的形态，两侧垫色由 handler 的
+    /// padView 与卡面同色补齐。
+    private static func keyboardDetent() -> UISheetPresentationController.Detent {
+        UISheetPresentationController.Detent.custom(identifier: keyboardDetentIdentifier) { context in
+            context.maximumDetentValue
+        }
+    }
+
+    /// 键盘升／降档（FloatingShadowHandler 键盘监听调）：升档挂
+    /// 大档并选中，降档先选回内容档再摘大档，同 animateChanges
+    /// 一次完成，收键盘动画与 detent 回落同帧。
+    fileprivate static func setKeyboardRaised(_ raised: Bool, for sheet: UIViewController) {
+        guard let spc = sheet.sheetPresentationController else { return }
+        let isRaised = spc.selectedDetentIdentifier == keyboardDetentIdentifier
+        guard raised != isRaised else { return }
+        spc.animateChanges {
+            if raised {
+                spc.detents = detents(for: sheet, keyboardRaised: true)
+                spc.selectedDetentIdentifier = keyboardDetentIdentifier
+            } else {
+                spc.selectedDetentIdentifier = customDetentIdentifier
+                spc.detents = detents(for: sheet)
+            }
+        }
     }
 
     private static func customDetent(for sheet: UIViewController) -> UISheetPresentationController.Detent {
@@ -379,6 +413,13 @@ enum BearySystemSheet {
         /// 底板子树里）。抓手在顶部中央、落在裁切轮廓内，不受影响。
         private let backgroundMask = CAShapeLayer()
         private weak var maskedBackground: UIView?
+        /// 键盘升档两侧垫色（2026-12-14 Li 定）：放大贴边后卡左右
+        /// 留边 8 露系统底板色、与卡面不一致；pad 垫满宿主框、
+        /// 色取 sheet 底色，上圆角同卡顶，键盘态显示、收起隐藏，
+        /// 两侧条与卡面同色读作整块放大弹窗。
+        private let padView = UIView()
+        private var isKeyboardRaised = false
+        private var keyboardTokens: [NSObjectProtocol] = []
         private var observations: [NSKeyValueObservation] = []
         /// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复）：高弹窗
         /// （卡高 > 容器高一半）背景缩到 0.92 带圆角，矮弹窗只压暗。
@@ -419,8 +460,16 @@ enum BearySystemSheet {
             scrimView.alpha = 0
             scrimView.isAccessibilityElement = false
             scrimView.accessibilityViewIsModal = true
+            padView.isUserInteractionEnabled = false
+            padView.isAccessibilityElement = false
+            padView.alpha = 0
+            padView.clipsToBounds = true
+            padView.layer.cornerRadius = BearySheetChrome.topCornerRadius
+            padView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             containerView.insertSubview(shadowView, belowSubview: sheet.view)
-            containerView.insertSubview(scrimView, belowSubview: shadowView)
+            containerView.insertSubview(padView, belowSubview: shadowView)
+            containerView.insertSubview(scrimView, belowSubview: padView)
+            installKeyboardObserver()
             captureBackground(for: sheet)
             backdropView.backgroundColor = .black
             backdropView.isUserInteractionEnabled = false
@@ -514,6 +563,17 @@ enum BearySystemSheet {
                 presentationOffsetY: presentationOffset.y,
                 containerView: containerView
             )
+            // pad 垫满宿主框（贴边放大形态），色随 sheet 底色
+            // （分组弹窗 willAppear 覆盖底色也在此跟随）。
+            let padFrame = host.frame.offsetBy(
+                dx: presentationOffset.x, dy: presentationOffset.y
+            )
+            if padView.frame != padFrame {
+                padView.frame = padFrame
+            }
+            if padView.backgroundColor != sheetView.backgroundColor {
+                padView.backgroundColor = sheetView.backgroundColor
+            }
             // shadow alpha 由 animateScrim 与遮罩同进度驱动，不在此
             // 跟 sheet alpha（KVO 终值会把淡入打回全亮、生硬突现）。
             if scrimView.frame != containerView.bounds {
@@ -742,7 +802,68 @@ enum BearySystemSheet {
             }
         }
 
+        /// 带输入框弹窗键盘升档（2026-12-14 Li 定，统一呈现层）：
+        /// 停靠键盘弹起升大档＋pad 垫色，收键盘回原档＋pad 隐藏。
+        /// 输入框在键盘通知时现扫子树（晚建的输入框也覆盖）；
+        /// 登录页自带 inset 处理不升（旧口径）；iPad 宽屏不升
+        /// （居中卡形态不变）；浮动/分屏键盘不贴底不升。
+        private func installKeyboardObserver() {
+            let center = NotificationCenter.default
+            keyboardTokens.append(center.addObserver(
+                forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+            ) { [weak self] note in self?.keyboardChanged(note) })
+            keyboardTokens.append(center.addObserver(
+                forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+            ) { [weak self] note in self?.keyboardChanged(note) })
+            keyboardTokens.append(center.addObserver(
+                forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
+            ) { [weak self] note in self?.setRaised(false, note: note) })
+        }
+
+        private func keyboardChanged(_ note: Notification) {
+            guard let sheet = sheet, let containerView = containerView,
+                  containerView.bounds.width < 821,
+                  !Self.isLoginSheet(sheet),
+                  let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue
+            else { return }
+            let frame = containerView.convert(value.cgRectValue, from: nil)
+            let docked = frame.minY < containerView.bounds.maxY - 1
+                && frame.maxY >= containerView.bounds.maxY - 1
+                && frame.intersects(containerView.bounds)
+            setRaised(docked && Self.hasFirstResponderTextInput(sheet.view), note: note)
+        }
+
+        /// 只认卡内正在编辑的输入框：子树里有隐藏字段、或键盘
+        /// 来自背后页面时不误升（Muse 核对指摘）。
+        private static func hasFirstResponderTextInput(_ view: UIView) -> Bool {
+            if (view is UITextField || view is UITextView) && view.isFirstResponder { return true }
+            return view.subviews.contains { hasFirstResponderTextInput($0) }
+        }
+
+        /// 登录页可能嵌在导航容器里，沿子 VC 递归判。
+        private static func isLoginSheet(_ vc: UIViewController) -> Bool {
+            if String(describing: type(of: vc)).contains("Login") { return true }
+            return vc.children.contains { isLoginSheet($0) }
+        }
+
+        private func setRaised(_ raised: Bool, note: Notification) {
+            guard raised != isKeyboardRaised, let sheet = sheet else { return }
+            isKeyboardRaised = raised
+            BearySystemSheet.setKeyboardRaised(raised, for: sheet)
+            let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+            if UIAccessibility.isReduceMotionEnabled {
+                padView.alpha = raised ? 1 : 0
+            } else {
+                UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState]) { [weak self] in
+                    self?.padView.alpha = raised ? 1 : 0
+                }
+            }
+            update()
+        }
+
         func remove() {
+            keyboardTokens.forEach { NotificationCenter.default.removeObserver($0) }
+            keyboardTokens = []
             displayLink?.invalidate()
             displayLink = nil
             restoreBackground()
@@ -758,6 +879,7 @@ enum BearySystemSheet {
                 sheetView.layer.mask = nil
             }
             shadowView.removeFromSuperview()
+            padView.removeFromSuperview()
             scrimView.removeFromSuperview()
         }
     }
