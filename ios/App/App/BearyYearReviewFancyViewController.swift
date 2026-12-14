@@ -207,7 +207,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         button.glassInteractive = true
         button.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
         button.accessibilityLabel = NSLocalizedString("annual_report.card_title", comment: "")
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.bearyAddPressFeedback()
@@ -428,8 +428,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         // polish-p3-22：禁用箭头除换灰外再降透明，不像可点（禁用 trait
         // 由 isEnabled=false 自动带；宽 32 的热区由 BearyHit44Button 扩到 44，
         // 两箭头间隔着年份标签，扩区不互叠）。
-        prevYearButton.alpha = prevYearButton.isEnabled ? 1 : 0.35
-        nextYearButton.alpha = nextYearButton.isEnabled ? 1 : 0.35
+        prevYearButton.alpha = prevYearButton.isEnabled ? 1 : 0.55
+        nextYearButton.alpha = nextYearButton.isEnabled ? 1 : 0.55
 
         lastRenderedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         let data = FancyYearData(entries: filteredEntries, year: selectedYear)
@@ -590,14 +590,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                     arranged.removeFromSuperview()
                 }
                 var hasWord = false
-                for (index, season) in Season.allCases.enumerated() {
-                    if index > 0 {
-                        let divider = UIView()
-                        divider.translatesAutoresizingMaskIntoConstraints = false
-                        divider.backgroundColor = FancyV12.divider
-                        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-                        rowsStack.addArrangedSubview(divider)
-                    }
+                for season in Season.allCases {
                     let column = self.seasonColumn(season: season, word: self.seasonWords[season])
                     if self.seasonWords[season] != nil { hasWord = true }
                     rowsStack.addArrangedSubview(column)
@@ -770,6 +763,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
         sectionTitleView(text: String(format: NSLocalizedString(formatKey, comment: ""), arg))
     }
 
+    /// %ld 格式串专用：计数必须以 Int 传入，传 String 会把指针当整数
+    /// 显示成巨大负数（城市数 bug）。
+    private func sectionTitle(formatKey: String, int arg: Int) -> UIView {
+        sectionTitleView(text: String(format: NSLocalizedString(formatKey, comment: ""), arg))
+    }
+
     private func sectionTitleView(text: String) -> UIView {
         let dot = UIView()
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -782,6 +781,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         label.font = BearyDynamicType.sectionTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
+        label.numberOfLines = 0
         label.text = text
         let row = UIStackView(arrangedSubviews: [dot, label])
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -1156,7 +1156,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         )
         // v12：时间右侧月亮＋小星（手绘包 icon_moon 染橙 34pt，右上 10pt 四角星）。
         let moon = moonDecoration()
-        let timeRow = UIStackView(arrangedSubviews: [bigLine, moon])
+        bigLine.setContentHuggingPriority(.required, for: .horizontal)
+        bigLine.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        moon.setContentHuggingPriority(.required, for: .horizontal)
+        moon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let timeSpacer = UIView()
+        timeSpacer.translatesAutoresizingMaskIntoConstraints = false
+        timeSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let timeRow = UIStackView(arrangedSubviews: [bigLine, moon, timeSpacer])
         timeRow.translatesAutoresizingMaskIntoConstraints = false
         timeRow.axis = .horizontal
         timeRow.alignment = .center
@@ -1205,7 +1212,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     private func buildCharsSection(data: FancyYearData) -> UIView {
-        let title = sectionTitle(formatKey: "year_review.fancy.chars_title", decimalString(data.totalChars))
+        let title = sectionTitle("year_review.fancy.chars_section_title")
         let row = statsRow(columns: [
             statColumn(number: decimalString(data.totalChars), unitKey: "year_review.fancy.unit_chars", label: String(
                 format: NSLocalizedString("year_review.fancy.chars_avg_label", comment: ""),
@@ -1239,7 +1246,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let rowsStack = UIStackView()
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
         rowsStack.axis = .horizontal
-        rowsStack.distribution = .fill
+        rowsStack.distribution = .fillEqually
+        rowsStack.spacing = BearySpace.md
         seasonsRowsStack = rowsStack
         let statusRow = wordprintStatusRow(label: &seasonsStatusLabel, retryButton: &seasonsRetryButton)
         seasonsStatusRow = statusRow
@@ -1264,14 +1272,26 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let stack = UIStackView(arrangedSubviews: [seasonLabel])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.alignment = .center
+        stack.alignment = .fill
+        if word == nil {
+            let placeholder = UILabel()
+            placeholder.translatesAutoresizingMaskIntoConstraints = false
+            placeholder.font = BearyDynamicType.heroNameFont()
+            placeholder.adjustsFontForContentSizeCategory = true
+            placeholder.textColor = FancyV12.divider
+            placeholder.textAlignment = .center
+            placeholder.text = "—"
+            stack.addArrangedSubview(placeholder)
+            stack.setCustomSpacing(10, after: seasonLabel)
+        }
         if let word = word {
             let wordLabel = UILabel()
             wordLabel.translatesAutoresizingMaskIntoConstraints = false
             wordLabel.font = BearyDynamicType.heroNameFont()
             wordLabel.adjustsFontForContentSizeCategory = true
             wordLabel.adjustsFontSizeToFitWidth = true
-            wordLabel.minimumScaleFactor = 0.7
+            wordLabel.numberOfLines = 1
+            wordLabel.minimumScaleFactor = 0.5
             // v12：四季各一色——春粉、夏橙、秋金、冬蓝。
             wordLabel.textColor = seasonWordColor(season)
             wordLabel.textAlignment = .center
@@ -1330,7 +1350,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             fill.layer.cornerRadius = 4 // beary-lint: allow
             fill.clipsToBounds = true
             track.addSubview(fill)
-            let fillWidth = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: CGFloat(tag.count) / CGFloat(maxCount))
+            let fillWidth = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: CGFloat(tag.count) / CGFloat(max(maxCount, 3)))
             fillWidth.priority = .defaultHigh
             fillWidth.isActive = true
             fill.widthAnchor.constraint(greaterThanOrEqualToConstant: 4).isActive = true
@@ -1360,7 +1380,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     private func buildCitiesSection(data: FancyYearData) -> UIView? {
         guard let topCity = data.cities.first else { return nil }
-        let title = sectionTitle(formatKey: "year_review.fancy.cities_title", "\(data.cities.count)")
+        let title = sectionTitle(formatKey: "year_review.fancy.cities_title", int: data.cities.count)
         // 大数字行是“城市名 · N 篇”：statColumn 的单位位放不下这句，直接拼富文本。
         let cityNumberLabel = UILabel()
         cityNumberLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1372,12 +1392,16 @@ final class BearyYearReviewFancyViewController: UIViewController {
             string: " · " + String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(topCity.count)"),
             attributes: [.font: BearyDynamicType.smallSemiboldFont()]
         ))
+        cityNumberLabel.numberOfLines = 0
+        cityNumberLabel.adjustsFontSizeToFitWidth = true
+        cityNumberLabel.minimumScaleFactor = 0.7
         cityNumberLabel.attributedText = cityText
         let cityLabel = UILabel()
         cityLabel.translatesAutoresizingMaskIntoConstraints = false
         cityLabel.font = BearyDynamicType.annualPaperCaptionFont()
         cityLabel.adjustsFontForContentSizeCategory = true
         cityLabel.textColor = BearyColors.gray
+        cityLabel.numberOfLines = 0
         cityLabel.text = String(format: NSLocalizedString("year_review.fancy.top_city_label", comment: ""), topCity.name)
         let cityColumn = UIStackView(arrangedSubviews: [cityNumberLabel, cityLabel])
         cityColumn.translatesAutoresizingMaskIntoConstraints = false
@@ -1762,7 +1786,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 hours[entry.diaryCalendar.component(.hour, from: date)] += 1
             }
             hourCounts = hours
-            bestHour = hours.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset })
+            bestHour = (hours.max() ?? 0) > 0 ? hours.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset }) : nil
 
             // 平均每 N 天写一篇：当年天数 / 篇数。
             let daysInYear: Int
@@ -1843,7 +1867,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var tagFirstSeen: [String: Int] = [:]
             var tagOrder = 0
             for entry in yearEntries {
-                for tag in entry.tags ?? [] {
+                var seenTags = Set<String>()
+                for tag in entry.tags ?? [] where seenTags.insert(tag).inserted {
                     tagOrder += 1
                     if tagFirstSeen[tag] == nil { tagFirstSeen[tag] = tagOrder }
                     tagCounts[tag, default: 0] += 1
@@ -1854,14 +1879,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 return (tagFirstSeen[$0.name] ?? 0) < (tagFirstSeen[$1.name] ?? 0)
             }.prefix(3).map { $0 }
 
-            // 城市：locationCity 为主、locationName 兜底（地名为主，经纬度只有 1 篇有，
-            // “最远的地方”算不出，不做）；平手按先出现。
+            // 城市：只认市级归一结果，精确地点名不进城市榜；平手按先出现。
             var cityCounts: [String: Int] = [:]
             var cityFirstSeen: [String: Int] = [:]
             var cityOrder = 0
             for entry in yearEntries {
-                let rawCity = entry.locationCity ?? entry.locationName
-                guard let city = rawCity?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty else { continue }
+                guard let city = BearyLocationDisplay.normalizedCityName(city: entry.locationCity, name: entry.locationName) else { continue }
                 cityOrder += 1
                 if cityFirstSeen[city] == nil { cityFirstSeen[city] = cityOrder }
                 cityCounts[city, default: 0] += 1
