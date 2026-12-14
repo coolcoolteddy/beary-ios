@@ -40,6 +40,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private let noteLabel = UILabel()
     private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
+    private var confirmColumnWidth: NSLayoutConstraint?
     private var rowViews: [Role: (container: UIView, valueLabel: UILabel, sampleLabel: UILabel)] = [:]
 
     init(
@@ -85,6 +86,9 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         if contentColumnWidth?.constant != target {
             contentColumnWidth?.constant = target
         }
+        if confirmColumnWidth?.constant != target {
+            confirmColumnWidth?.constant = target
+        }
     }
 
     private func buildLayout() {
@@ -114,22 +118,19 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             noteLabel.text = NSLocalizedString(noteKey, comment: "")
         }
 
-        let rolesCard = BearySettingsUI.makeCardView()
-        let rolesStack = UIStackView()
-        rolesStack.translatesAutoresizingMaskIntoConstraints = false
-        rolesStack.axis = .vertical
-        rolesStack.spacing = BearySpace.md
-        rolesStack.alignment = .fill
-        for role in Role.allCases {
-            rolesStack.addArrangedSubview(makeRow(for: role))
+        // 分组卡：行间分隔线＋统一内边距，卡高贴内容（五行紧凑排列）。
+        let grouped = BearySettingsUI.makeGroupCard(
+            title: nil,
+            rows: Role.allCases.map { makeRow(for: $0) },
+            repinCoverButtons: false
+        )
+        let rolesCard = grouped.card
+        // 点按挂整行 wrap（含上下内边距，命中高约 54pt，满足 44 热区）。
+        for (index, wrap) in grouped.wrappers.enumerated() {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
+            wrap.addGestureRecognizer(tap)
+            wrap.tag = index
         }
-        rolesCard.addSubview(rolesStack)
-        NSLayoutConstraint.activate([
-            rolesStack.topAnchor.constraint(equalTo: rolesCard.topAnchor, constant: 16),
-            rolesStack.leadingAnchor.constraint(equalTo: rolesCard.leadingAnchor, constant: 16),
-            rolesStack.trailingAnchor.constraint(equalTo: rolesCard.trailingAnchor, constant: -16),
-            rolesStack.bottomAnchor.constraint(equalTo: rolesCard.bottomAnchor, constant: -16),
-        ])
 
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
         confirmButton.setTitle(NSLocalizedString("settings.import.manual_next", comment: ""), for: .normal)
@@ -141,13 +142,15 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
 
         view.addSubview(topBar)
         view.addSubview(scrollView)
+        // 确认钮吸底（与导入预览页同口径）：不在滚动区内，
+        // 内容短时卡片贴内容高，不被最小高撑满整屏。
+        view.addSubview(confirmButton)
         scrollView.addSubview(contentStack)
         contentStack.addArrangedSubview(hintLabel)
         if noteKey != nil {
             contentStack.addArrangedSubview(noteLabel)
         }
         contentStack.addArrangedSubview(rolesCard)
-        contentStack.addArrangedSubview(confirmButton)
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -156,18 +159,24 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            // 内容栈钉 contentLayoutGuide（钉 scrollView 本体会把内容压进一屏高、滚不动）；
-            // 最小高 = 框架高 -24，短内容时与旧版同高，长样例/大字号时内容长高可滚。
+            scrollView.bottomAnchor.constraint(equalTo: confirmButton.topAnchor, constant: -12),
+            confirmButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            confirmButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            confirmButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            confirmButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            // 内容栈钉 contentLayoutGuide（钉 scrollView 本体会把内容压进一屏高、滚不动）。
+            // 不设最小高：旧版最小高 = 框架高 -24 把短内容撑满整屏，
+            // 多余高度被字段卡吞掉、行距失控（2026-12-14 真机实证）。
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),
-            contentStack.heightAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.heightAnchor, constant: -24),
         ])
         contentColumnWidth = contentStack.widthAnchor.constraint(equalToConstant: 0)
         contentColumnWidth?.isActive = true
+        confirmColumnWidth = confirmButton.widthAnchor.constraint(equalToConstant: 0)
+        confirmColumnWidth?.isActive = true
         updateColumnWidth()
     }
 
@@ -175,9 +184,6 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         let (container, valueLabel, sampleLabel) = BearySettingsUI.makeTitleValueSubtitleRow(
             title: NSLocalizedString(role.localizationKey, comment: "")
         )
-        let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
-        container.addGestureRecognizer(tap)
-        container.tag = Role.allCases.firstIndex(of: role) ?? 0
         rowViews[role] = (container, valueLabel, sampleLabel)
         return container
     }
