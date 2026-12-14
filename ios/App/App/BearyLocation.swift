@@ -7,8 +7,9 @@ import MapKit
 // 口径（预览 v2 + v3，方案 A；经纬度口径 2026-11-14 Li 改版，见下）：
 // - 日记行存两段文本＋经纬度：location_name（精确地点文本）、location_district（区级文本）、
 //   location_lat / location_lng（2026-11-14 Li 定，推翻方案 A“只存地点文字、不存经纬度”口径）。
-// - 显示层按当前系统语言逆地理编码取地名（见 BearyLocationDisplayNames），切语言后地名跟着变；
-//   逆地理编码失败／离线回退显示原存地名；无经纬度的旧日记只显示原存地名，不动。
+// - 显示层以入库地名为准，不再二次逆地理编码覆盖（2026-12-14 定位街道不准修：
+//   二次反解会把入库时选对的地名改成隔壁街）；只有坐标、无地名文本的篇
+//   才在显示层反解补名（见 BearyLocationDisplayNames）。
 // - 地图渲染时优先用存量经纬度直接落钉；无坐标的旧日记仍按文本现场地理编码
 //   （见 BearyDiaryMapViewController，缓存只在内存、随页销毁）。
 // - 展示口径（2026-12-09 Li 定删精度设置）：定位一律最细，不再按精度截断入库；
@@ -258,6 +259,13 @@ enum BearyLocationDisplayNames {
     /// 回调总在主线程、总异步投递（缓存命中也不例外，调用方在 cellForRow 内调也安全）；
     /// 同一行重复渲染共用一次在途请求。调用方须在主线程调用。
     static func resolvedNames(for entry: Entry, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
+        // 入库已有地名文本即以入库为准，不二次反解覆盖（2026-12-14 修：
+        // 入库时选对的街道会被显示层重新反解成隔壁街；手动选定的地点
+        // 更不许覆盖）。只有坐标、无文本的篇才反解补名。
+        guard DiaryLocation(entry: entry).isEmpty else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
         guard let lat = entry.locationLatitude, let lng = entry.locationLongitude,
               (-90...90).contains(lat), (-180...180).contains(lng), (lat != 0 || lng != 0) else {
             DispatchQueue.main.async { completion(nil) }
@@ -281,7 +289,7 @@ enum BearyLocationDisplayNames {
                     callbacks.forEach { $0(nil) }
                     return
                 }
-                // 显示重取地名同当前位置口径：街道优先，不拿附近 POI 名盖存好的地点。
+                // 只有坐标无文本时才走到这里补名：同当前位置口径取最细可得。
                 let name = BearyLocationDisplay.nameForCurrentLocation(from: placemark)
                 let district = BearyLocationDisplay.district(from: placemark)
                 // 精度分级字段随同一份 placemark 一起取（显示按入库值原样，
@@ -358,7 +366,9 @@ enum BearyBottomRow {
         guard let line = BearyLocationDisplay.display(entry: entry) else {
             locationLabel.text = nil
             updateVisibility()
-            return false
+            // 只有坐标、无地名文本：仍走异步反解补名（2026-12-14 修，
+            // 此前直接返回 false，坐标篇永远补不上地名）。
+            return DiaryLocation(entry: entry).hasCoordinates
         }
         locationLabel.text = line
         updateVisibility()
@@ -482,26 +492,34 @@ enum BearyLocationIcon {
 /// 未回先按 placemark 结算，不阻塞。粗定位权限下不采纳店名/门牌，
 /// 只给区级（坐标是公里级，细名必错）。
 enum BearyCurrentPlaceResolver {
-    static func resolve(latitude: Double, longitude: Double,
+    /// accuracy 为定位结算时的 horizontalAccuracy（米）：误差 >50 米
+    /// 不产出街道级地名（name/street 置空、只给区级，POI 也不采纳——
+    /// 距离印证用的同一粗坐标，印证不了），不拿粗坐标冒充街道
+    /// （2026-12-14 Li 真机报编辑器自动填街道不对）。accuracy 必传
+    /// （防漏传误放行）；负数视为无效误差，同样只给区级。
+    static func resolve(latitude: Double, longitude: Double, accuracy: Double,
                         completion: @escaping (DiaryLocation?) -> Void) {
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         let reduced = CLLocationManager().accuracyAuthorization == .reducedAccuracy
+        let streetLevelAllowed = !reduced && accuracy >= 0 && accuracy <= 50
         var placemark: CLPlacemark?
         var geocodeDone = false
         var poiName: String?
-        var poiDone = reduced
+        var poiDone = !streetLevelAllowed
         var finished = false
         func finishIfReady() {
             guard !finished, geocodeDone, poiDone else { return }
             finished = true
             guard let placemark else { completion(nil); return }
             let district = BearyLocationDisplay.district(from: placemark)
-            let name = reduced ? nil
-                : (poiName ?? BearyLocationDisplay.nameForCurrentLocation(from: placemark))
+            let name = streetLevelAllowed
+                ? (poiName ?? BearyLocationDisplay.nameForCurrentLocation(from: placemark))
+                : nil
             let place = DiaryLocation(
                 name: name, district: district, latitude: latitude, longitude: longitude,
                 country: placemark.country, region: placemark.administrativeArea,
-                city: placemark.locality, street: placemark.thoroughfare)
+                city: placemark.locality,
+                street: streetLevelAllowed ? placemark.thoroughfare : nil)
             completion(place.isEmpty ? nil : place)
         }
         CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)) { placemarks, _ in
@@ -511,7 +529,7 @@ enum BearyCurrentPlaceResolver {
                 finishIfReady()
             }
         }
-        guard !reduced else { return }
+        guard streetLevelAllowed else { return }
         let region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 150, longitudinalMeters: 150)
         let search = MKLocalSearch(request: MKLocalPointsOfInterestRequest(coordinateRegion: region))
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
@@ -549,9 +567,24 @@ enum BearyCurrentPlaceResolver {
 /// 一次定位结果：只给调用方经纬度数值，不暴露 CLLocation 类型；
 /// denied = 用户拒绝/受限（不再弹系统框）；unavailable = 定位失败/超时。
 enum BearyOneShotLocationResult {
-    case coordinate(latitude: Double, longitude: Double)
+    /// accuracy 为结算 fix 的 horizontalAccuracy（米），供地名解析
+    /// 判断能不能出街道级地名（见 BearyCurrentPlaceResolver）。
+    case coordinate(latitude: Double, longitude: Double, accuracy: Double)
     case denied
     case unavailable
+}
+
+/// 定位诊断（2026-12-14 街道不准修）：最近一次一次定位的模式、结算
+/// 路径与误差，只活在内存，开发者模式页读它显示，方便真机对。
+enum BearyLocationDiagnostics {
+    private(set) static var lastSummary: String?
+
+    static func record(mode: BearyOneShotLocationMode, path: String, accuracy: Double?) {
+        let modeText = mode == .precise ? "precise" : "fast"
+        let accuracyText = accuracy.map { String(format: "%.0fm", $0) } ?? "-"
+        let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        lastSummary = "\(time) · \(modeText) · \(path) · \(accuracyText)"
+    }
 }
 
 /// 一次定位用途（2026-12-11 定位不准修）：天气/地图居中只要大概位置，
@@ -560,7 +593,8 @@ enum BearyOneShotLocationMode {
     /// 百米级、误差 ≤200 米即结算、10 秒超时 ≤1000 米兜底（现行口径）。
     case fast
     /// GPS 级、误差 ≤30 米即结算；最多等约 6 秒用最好位置结算，
-    /// 误差 >200 米判失败（不拿粗位置冒充精确地点，让用户手动搜）。
+    /// 误差 >200 米判失败；50–200 米兜底结算只给区级地名
+    /// （解析器按 accuracy 降级，不出街道，2026-12-14 修）。
     case precise
 }
 
@@ -638,9 +672,9 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         case .authorizedWhenInUse, .authorizedAlways:
             beginLocationPhase()
         case .denied, .restricted:
-            finish(with: .denied)
+            finish(with: .denied, path: "denied")
         @unknown default:
-            finish(with: .unavailable)
+            finish(with: .unavailable, path: "unavailable")
         }
     }
 
@@ -657,7 +691,7 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         // 也算「够准」），其余新鲜缓存只作初始最好 fix，等新 fix 收敛。
         if let cached = manager.location, Self.isUsable(cached, accuracyLimit: goodAccuracy) {
             if mode == .fast || (-cached.timestamp.timeIntervalSinceNow <= 10 && cached.horizontalAccuracy <= 15) {
-                finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude))
+                finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude, accuracy: cached.horizontalAccuracy), path: "cache")
                 return
             }
             bestLocation = cached
@@ -680,15 +714,20 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     private func finishByTimeout() {
         guard !finished else { return }
         if let best = bestLocation, Self.isUsable(best, accuracyLimit: fallbackAccuracy) {
-            finish(with: .coordinate(latitude: best.coordinate.latitude, longitude: best.coordinate.longitude))
+            finish(with: .coordinate(latitude: best.coordinate.latitude, longitude: best.coordinate.longitude, accuracy: best.horizontalAccuracy), path: "timeout-fallback")
         } else {
-            finish(with: .unavailable)
+            finish(with: .unavailable, path: "timeout-unavailable")
         }
     }
 
-    private func finish(with result: BearyOneShotLocationResult) {
+    private func finish(with result: BearyOneShotLocationResult, path: String) {
         guard !finished else { return }
         finished = true
+        if case let .coordinate(_, _, accuracy) = result {
+            BearyLocationDiagnostics.record(mode: mode, path: path, accuracy: accuracy)
+        } else {
+            BearyLocationDiagnostics.record(mode: mode, path: path, accuracy: nil)
+        }
         manager.delegate = nil
         manager.stopUpdatingLocation()
         Self.active.removeAll { $0 === self }
@@ -702,7 +741,7 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         case .authorizedWhenInUse, .authorizedAlways:
             beginLocationPhase()
         case .denied, .restricted:
-            finish(with: .denied)
+            finish(with: .denied, path: "denied")
         default:
             break
         }
@@ -724,7 +763,7 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
             // 提示一次（见 onReducedAccuracy）：位置是大概的，精确位置须在设置里开。
             if manager.accuracyAuthorization == .reducedAccuracy {
                 DispatchQueue.main.async { Self.onReducedAccuracy?() }
-                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude, accuracy: location.horizontalAccuracy), path: "reduced")
                 return
             }
             if location.horizontalAccuracy <= goodAccuracy {
@@ -736,14 +775,15 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                         guard let self = self, !self.finished, let best = self.bestLocation else { return }
                         self.finish(with: .coordinate(latitude: best.coordinate.latitude,
-                                                      longitude: best.coordinate.longitude))
+                                                      longitude: best.coordinate.longitude,
+                                                      accuracy: best.horizontalAccuracy), path: "grace-window")
                     }
                     return
                 }
                 if mode == .precise, location.horizontalAccuracy > 10, graceStarted {
                     return
                 }
-                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude, accuracy: location.horizontalAccuracy), path: "accurate")
                 return
             }
         }
@@ -754,7 +794,7 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         // 拒绝即结算；冷启动瞬时 kCLErrorLocationUnknown 不判失败，等超时结算
         // （见 #1671：先报错后出位置是常见形态）。
         if let clError = error as? CLError, clError.code == .denied {
-            finish(with: .denied)
+            finish(with: .denied, path: "denied")
         }
     }
 }
