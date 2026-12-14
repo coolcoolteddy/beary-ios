@@ -38,6 +38,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private let contentStack = UIStackView()
     private let hintLabel = UILabel()
     private let noteLabel = UILabel()
+    /// AI 识别失败重试钮（仅字段映射模式 + AI 不可用/限流提示时出现；
+    /// 纯文本切篇模式重试要重走脱敏切篇，不在本页盲目重跑映射）。
+    private let aiRetryButton = BearyHit44Button(type: .system)
+    private var isRetryingAI = false
     private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
     private var confirmColumnWidth: NSLayoutConstraint?
@@ -118,6 +122,18 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             noteLabel.text = NSLocalizedString(noteKey, comment: "")
         }
 
+        aiRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_retry", comment: ""), for: .normal)
+        aiRetryButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        aiRetryButton.setTitleColor(BearyColors.gray, for: .disabled)
+        aiRetryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        aiRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        aiRetryButton.contentHorizontalAlignment = .leading
+        aiRetryButton.accessibilityLabel = NSLocalizedString("settings.import.ai_retry", comment: "")
+        aiRetryButton.addTarget(self, action: #selector(aiRetryButtonTapped), for: .touchUpInside)
+        aiRetryButton.bearyAddPressFeedback()
+        aiRetryButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
         // 分组卡：行间分隔线＋统一内边距，卡高贴内容（五行紧凑排列）。
         let grouped = BearySettingsUI.makeGroupCard(
             title: nil,
@@ -149,6 +165,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         contentStack.addArrangedSubview(hintLabel)
         if noteKey != nil {
             contentStack.addArrangedSubview(noteLabel)
+        }
+        if (noteKey == "settings.import.ai_unavailable" || noteKey == "settings.import.ai_rate_limited"),
+           structure.textLines == nil {
+            contentStack.addArrangedSubview(aiRetryButton)
         }
         contentStack.addArrangedSubview(rolesCard)
         NSLayoutConstraint.activate([
@@ -241,6 +261,54 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             popover.sourceRect = sourceView.bounds
         }
         present(sheet, animated: BearyMotion.animated(true))
+    }
+
+    /// AI 识别重试：同结构同脱敏样本重跑映射；成功且可用就预填
+    /// （只填用户还没选的行，不盖手动选择），失败 toast 说清，
+    /// 不许点了没反应。重试中按钮禁用防连点双发。
+    @objc private func aiRetryButtonTapped() {
+        guard !isRetryingAI else { return }
+        isRetryingAI = true
+        aiRetryButton.isEnabled = false
+        aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_analyzing", comment: ""), for: .normal)
+        BearyDiaryImportAnalyze.analyze(
+            fileKind: structure.fileKind,
+            structure: structure.aiStructure,
+            samples: structure.aiSamples
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isRetryingAI = false
+                self.aiRetryButton.isEnabled = true
+                self.aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_retry", comment: ""), for: .normal)
+                switch result {
+                case .success(let mapping)
+                    where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
+                    let suggestion = mapping.fieldMapping
+                    let fields = Set(self.structure.fields)
+                    if self.selections[.date] == nil, let value = suggestion.dateField, fields.contains(value) { self.selections[.date] = value }
+                    if self.selections[.title] == nil, let value = suggestion.titleField, fields.contains(value) { self.selections[.title] = value }
+                    if self.selections[.body] == nil, let value = suggestion.bodyField, fields.contains(value) { self.selections[.body] = value }
+                    if self.selections[.tags] == nil, let value = suggestion.tagsField, fields.contains(value) { self.selections[.tags] = value }
+                    if self.selections[.location] == nil, let value = suggestion.locationField, fields.contains(value) { self.selections[.location] = value }
+                    self.noteLabel.text = NSLocalizedString("settings.import.ai_suggestion", comment: "")
+                    self.refreshRows()
+                    self.showToast(message: NSLocalizedString("settings.import.ai_suggestion", comment: ""))
+                case .success:
+                    self.showToast(message: NSLocalizedString("settings.import.ai_unavailable", comment: ""))
+                case .failure(let failure):
+                    let key: String
+                    switch failure {
+                    case .rateLimited:
+                        key = "settings.import.ai_rate_limited"
+                    default:
+                        key = "settings.import.ai_unavailable"
+                    }
+                    self.noteLabel.text = NSLocalizedString(key, comment: "")
+                    self.showToast(message: NSLocalizedString(key, comment: ""))
+                }
+            }
+        }
     }
 
     @objc private func closeButtonTapped() {
