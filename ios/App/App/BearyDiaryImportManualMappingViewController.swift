@@ -255,7 +255,6 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             self?.selections[role] = nil
             self?.refreshRows()
         })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = sourceView
             popover.sourceRect = sourceView.bounds

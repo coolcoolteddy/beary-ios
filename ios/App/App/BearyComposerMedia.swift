@@ -737,7 +737,6 @@ extension BearyComposerViewController {
         sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.voice.import", comment: ""), style: .default) { [weak self] _ in
             self?.presentVoiceImportPicker()
         })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = voiceToolButton
             popover.sourceRect = voiceToolButton.bounds
