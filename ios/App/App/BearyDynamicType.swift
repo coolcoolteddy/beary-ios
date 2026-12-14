@@ -120,6 +120,17 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .bold), textStyle: .headline)
     }
 
+    /// 语义：回顾页大标题「回顾」。定版值：28 bold，scaled（2026-12-14 Li 定：
+    /// 页标题档 18 太小，放大到展示档；.largeTitle 曲线跟随 Dynamic Type）。
+    static func reviewTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .bold), textStyle: .largeTitle)
+    }
+
+    /// 语义：写作统计数值。定版值：20 semibold，scaled（2026-12-14 统计卡统一升档）。
+    static func statValueFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .semibold))
+    }
+
     /// 语义：底部 sheet 标题。定版值：18 semibold，scaled（2026-12-14 字阶整档升
     /// 17→18 并 token 化，原内联在 BearyNativeDesign.configureTitle）。
     /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 同档不同字重。

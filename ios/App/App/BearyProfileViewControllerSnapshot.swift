@@ -56,7 +56,7 @@ extension BearyProfileViewController {
         randomCard.isHidden = true
         pastSelfDeliveryCard.isHidden = true
         modulesRetryRow.isHidden = true
-        let anyVisible = [statsCard, thisDayCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [heatmapView, statsCard, thisDayCard, yearCard].contains { !$0.isHidden }
         let modulesWasHidden = modulesContainer.isHidden
         modulesContainer.isHidden = !anyVisible
         modulesHeightConstraint.isActive = !anyVisible
@@ -82,7 +82,6 @@ extension BearyProfileViewController {
     func renderStatsFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
         guard snap.total > 0 else {
             statsCard.isHidden = true
-            statsWordprintYear = nil
             return
         }
         let stats = BearyProfilePersonalLogic.WritingStats(
@@ -90,13 +89,13 @@ extension BearyProfileViewController {
             totalChars: snap.totalChars,
             bestSlotStartHour: snap.bestSlotStartHour,
             longestStreakDays: snap.longestStreakDays,
+            currentStreakDays: snap.currentStreakDays,
+            thisMonthCount: snap.thisMonthCount,
             rhythmDaysPerWeek: snap.rhythmDaysPerWeek,
             topMoodKey: snap.topMoodKey,
             topWeatherKey: snap.topWeatherKey
         )
         applyStatsLabels(stats)
-        statsWordprintView.isHidden = true
-        statsWordprintYear = nil
     }
 
     /// 快照渲染年度回顾入口（今年篇数取年度分组，与 renderYear 同源）。
@@ -155,6 +154,8 @@ extension BearyProfileViewController {
             bestSlotStartHour: stats.bestSlotStartHour,
             longestStreakDays: stats.longestStreakDays,
             rhythmDaysPerWeek: stats.rhythmDaysPerWeek,
+            currentStreakDays: stats.currentStreakDays,
+            thisMonthCount: stats.thisMonthCount,
             topMoodKey: stats.topMoodKey,
             topWeatherKey: stats.topWeatherKey,
             yearCounts: yearCounts,

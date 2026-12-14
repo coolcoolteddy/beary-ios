@@ -128,6 +128,8 @@ extension BearyProfileViewController {
             thisDayMetaLabel.isHidden = true
             thisDayTitleLabel.isHidden = true
             thisDayBodyLabel.isHidden = false
+            thisDayThumbView.isHidden = true
+            thisDayThumbView.bearySetImage(url: nil)
             // 空态无主显篇：内容栈不是按钮，只报空态文案。
             thisDayContentStack.accessibilityTraits = .staticText
             thisDayBodyLabel.textAlignment = .center
@@ -181,6 +183,14 @@ extension BearyProfileViewController {
         thisDayContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.this_day.accessibility_label", comment: ""), [meta, thisDayTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         thisDayBodyLabel.isHidden = body.length == 0
         thisDayBodyGIFOverlay.attach(to: thisDayBodyLabel, gifKeys: main.images ?? [])
+        // 右侧 72×72 缩略图（与记忆回访同款）：首图，无图隐藏不占位。
+        if let firstKey = main.images?.first, !firstKey.isEmpty {
+            thisDayThumbView.isHidden = false
+            thisDayThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+        } else {
+            thisDayThumbView.isHidden = true
+            thisDayThumbView.bearySetImage(url: nil)
+        }
         refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: main.tags)
         // 展开态按年列出：有记录的年份先标年份、其下再列当年篇；无记录的
         // 年份单行说明——语料到齐标「这一年没有」，未到齐标「尚未检查完」。

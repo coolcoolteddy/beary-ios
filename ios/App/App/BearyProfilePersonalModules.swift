@@ -89,6 +89,11 @@ enum BearyProfilePersonalLogic {
         var bestSlotStartHour: Int?
         /// 写得最久的一段（天数）：全部可见篇里的最长连续写作天数，不算当前连续。
         var longestStreakDays: Int
+        /// 当前连续天数：今天写了从今天往回数，今天没写但昨天写了从昨天往回数，
+        /// 都没写为 0（年度回顾只有最长连续，无当前连续，2026-12-14 加）。
+        var currentStreakDays: Int
+        /// 本月篇数（传入 calendar 的当前年月；年度回顾只有写得最多月，无本月实时数）。
+        var thisMonthCount: Int
         /// 最近四周的节奏：近 28 天内写过的天数 ÷ 4（平均每周写几天）。
         var rhythmDaysPerWeek: Double
         var topMoodKey: String?
@@ -137,6 +142,8 @@ enum BearyProfilePersonalLogic {
             totalChars: totalChars,
             bestSlotStartHour: bestSlot,
             longestStreakDays: longestStreak(writtenDays: writtenDays, calendar: calendar),
+            currentStreakDays: currentStreak(writtenDays: writtenDays, now: now, calendar: calendar),
+            thisMonthCount: thisMonthCount(entries: entries, now: now, calendar: calendar),
             rhythmDaysPerWeek: rhythmDaysPerWeek(writtenDays: writtenDays, now: now, calendar: calendar),
             // 2026-11-21 最常心情改从正文 [mood:] 记号里算：每篇取正文首枚
             // 白名单内记号算一票（BearyText.firstMoodKey），不再依赖 entry.mood。
@@ -189,6 +196,38 @@ enum BearyProfilePersonalLogic {
         return best
     }
 
+    /// 当前连续天数：锚点取今天（写了）或昨天（今天没写、昨天写了），
+    /// 从锚点逐日往回数到断档为止；两天都没写为 0。
+    static func currentStreak(writtenDays: Set<Date>, now: Date, calendar: Calendar) -> Int {
+        let today = calendar.startOfDay(for: now)
+        var cursor: Date
+        if writtenDays.contains(today) {
+            cursor = today
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+                  writtenDays.contains(yesterday) {
+            cursor = yesterday
+        } else {
+            return 0
+        }
+        var streak = 0
+        while writtenDays.contains(cursor) {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = previous
+        }
+        return streak
+    }
+
+    /// 本月篇数：按传入 calendar 的当前年月数 createdAt 落在本月的篇。
+    static func thisMonthCount(entries: [Entry], now: Date, calendar: Calendar) -> Int {
+        let nowParts = calendar.dateComponents([.year, .month], from: now)
+        return entries.filter { entry in
+            guard let createdAt = entry.createdAt else { return false }
+            let parts = calendar.dateComponents([.year, .month], from: Date(millisecondsSince1970: createdAt))
+            return parts.year == nowParts.year && parts.month == nowParts.month
+        }.count
+    }
+
     // MARK: - 那年今日
 
     struct ThisDayHistory {
@@ -231,11 +270,14 @@ enum BearyProfilePersonalLogic {
         }
     }
 
-    // MARK: - 随机漫步
+    // MARK: - 记忆回访（原随机漫步，2026-12-14 Li 定改）
 
-    /// 均匀抽取；excludingId 指定的上一篇排除在外。候选为空时返回 nil，
-    /// 调用方保留当前卡片（单篇池里「换一篇」换不出新篇，不是错误，不崩、不跳空卡）。
-    static func randomEntry(pool: [Entry], excludingId: String?) -> Entry? {
+    /// 按日记年龄加权抽旧篇：权重 sqrt(min(年龄天数, 1095))，越久没翻
+    /// 越容易被抽到，sqrt 压住最老篇霸榜；近 30 天的篇先排除（刚写的
+    /// 不算回访），池里全是近篇时放宽到全池，不藏卡。excludingId 指定的
+    /// 上一篇排除在外。不新增任何记录（无抽取历史落盘）。
+    /// 候选为空时返回 nil，调用方保留当前卡片。
+    static func memoryEntry(pool: [Entry], excludingId: String?, now: Date = Date()) -> Entry? {
         let candidates: [Entry]
         if let excluding = excludingId, !excluding.isEmpty {
             candidates = pool.filter { $0.id != excluding }
@@ -243,7 +285,21 @@ enum BearyProfilePersonalLogic {
             candidates = pool
         }
         guard !candidates.isEmpty else { return nil }
-        return candidates[Int.random(in: 0..<candidates.count)]
+        func ageDays(_ entry: Entry) -> Double {
+            guard let createdAt = entry.createdAt else { return 0 }
+            return now.timeIntervalSince(Date(millisecondsSince1970: createdAt)) / 86400 // beary-lint: allow —— 年龄权重换算，非日界判定
+        }
+        let old = candidates.filter { ageDays($0) >= 30 }
+        let weighted = old.isEmpty ? candidates : old
+        let weights = weighted.map { sqrt(max(min(ageDays($0), 1095), 1)) }
+        let totalWeight = weights.reduce(0, +)
+        guard totalWeight > 0 else { return weighted.first }
+        var roll = Double.random(in: 0..<totalWeight)
+        for (entry, weight) in zip(weighted, weights) {
+            roll -= weight
+            if roll < 0 { return entry }
+        }
+        return weighted.last
     }
 
     // MARK: - 年度回顾
@@ -1406,14 +1462,14 @@ final class BearyProfilePersonalModulesCard: UIView {
 
     // 04：四工厂全部改走 Dynamic Type 入口。
     // 12 / 15 有现成同值语义入口（captionFont / smallBodyFont）；statValue
-    // 16 bold 无同值语义入口，沿用卡片标题同款 scaledFont 保字号不变。
+    // 20 semibold（2026-12-14 统计卡统一升档，原 16 bold），scaledFont 跟随字号档。
     // entryTitleLabel 是日记标题（那年今日／随机回顾卡），走 cardTitleFont，
     // 与卡片／详情标题同款 18pt 粗体（2026-12-10 Li 定：标题须比正文 17pt 大）。
     // label 侧一律配 adjustsFontForContentSizeCategory，字号档变化时自动跟随。
     static func statValueLabel() -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+        label.font = BearyDynamicType.statValueFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         return label

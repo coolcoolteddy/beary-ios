@@ -292,7 +292,7 @@ final class BearyWordprintView: UIView {
         let fillAlpha: CGFloat = 0.35 + 0.65 * ratio
         let barFill = UIView()
         barFill.translatesAutoresizingMaskIntoConstraints = false
-        barFill.backgroundColor = BearyColors.orange.withAlphaComponent(fillAlpha)
+        barFill.backgroundColor = BearyColors.alpha(BearyColors.ink, fillAlpha)
         barBackground.addSubview(barFill)
         let barHeight: CGFloat = 3
         if ratio > 0 {
@@ -475,7 +475,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             barBackground.clipsToBounds = true
             let barFill = UIView()
             barFill.translatesAutoresizingMaskIntoConstraints = false
-            barFill.backgroundColor = BearyColors.orange
+            barFill.backgroundColor = BearyColors.alpha(BearyColors.ink, 0.75)
             barBackground.addSubview(barFill)
             if maxMonthCount > 0, monthCount > 0 {
                 NSLayoutConstraint.activate([

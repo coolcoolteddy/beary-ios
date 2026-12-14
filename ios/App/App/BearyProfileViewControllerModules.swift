@@ -27,11 +27,15 @@ extension BearyProfileViewController {
     // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
 
     func buildPersonalModuleCards() {
-        // —— 写作统计：2×2 数字 + 最近四周的节奏行 + 最常用心情 / 天气行
-        // （数字直接排在卡底，横竖各一根 0.5pt 细线隔开，不再用 surface2 小方块）。
+        // —— 写作统计（2026-12-14 Li 定删减+加项）：2×2 surface2 小块
+        // （总篇数／总字数／本月篇数／当前连续）+ 最近四周节奏行；
+        // 词汇指纹／最常写时段／最久一段／心情天气行已删。
         func makeStatTile(valueLabel: UILabel, keyText: String) -> UIView {
             let tile = UIView()
             tile.translatesAutoresizingMaskIntoConstraints = false
+            tile.backgroundColor = BearyColors.surface2
+            tile.layer.cornerRadius = BearyCorners.single
+            tile.clipsToBounds = true
             let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.axis = .vertical
@@ -51,52 +55,23 @@ extension BearyProfileViewController {
         ])
         statsRowTop.axis = .horizontal
         statsRowTop.distribution = .fillEqually
-        statsRowTop.spacing = 10 // beary-lint: allow
+        statsRowTop.spacing = BearySpace.sm
         statsGridRowTop = statsRowTop
         let statsRowBottom = UIStackView(arrangedSubviews: [
-            makeStatTile(valueLabel: statsSlotValueLabel, keyText: NSLocalizedString("profile.stats.most_common_time", comment: "")),
-            makeStatTile(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.longest_streak", comment: "")),
+            makeStatTile(valueLabel: statsMonthValueLabel, keyText: NSLocalizedString("profile.stats.this_month", comment: "")),
+            makeStatTile(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.current_streak", comment: "")),
         ])
         statsRowBottom.axis = .horizontal
         statsRowBottom.distribution = .fillEqually
-        statsRowBottom.spacing = 10 // beary-lint: allow
+        statsRowBottom.spacing = BearySpace.sm
         statsGridRowBottom = statsRowBottom
-        // 网格分隔线：横线夹在两行之间、竖线居中纵贯整格，均为 0.5pt 细线
-        //（BearyColors.line，系统设置式）；数字直接排在卡底（surface1）上。
-        let statsHorizontalDivider = UIView()
-        statsHorizontalDivider.translatesAutoresizingMaskIntoConstraints = false
-        statsHorizontalDivider.backgroundColor = BearyColors.line
-        statsHorizontalDivider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        statsGridHorizontalDivider = statsHorizontalDivider
-        let statsVerticalDivider = UIView()
-        statsVerticalDivider.translatesAutoresizingMaskIntoConstraints = false
-        statsVerticalDivider.backgroundColor = BearyColors.line
-        statsGridVerticalDivider = statsVerticalDivider
-        let statsGridStack = UIStackView(arrangedSubviews: [statsRowTop, statsHorizontalDivider, statsRowBottom])
+        let statsGridStack = UIStackView(arrangedSubviews: [statsRowTop, statsRowBottom])
         statsGridStack.axis = .vertical
-        statsGridStack.spacing = 0
+        statsGridStack.spacing = BearySpace.sm
         statsGridStack.translatesAutoresizingMaskIntoConstraints = false
-        let statsGridContainer = UIView()
-        statsGridContainer.translatesAutoresizingMaskIntoConstraints = false
-        statsGridContainer.addSubview(statsGridStack)
-        statsGridContainer.addSubview(statsVerticalDivider)
-        NSLayoutConstraint.activate([
-            statsGridStack.topAnchor.constraint(equalTo: statsGridContainer.topAnchor),
-            statsGridStack.leadingAnchor.constraint(equalTo: statsGridContainer.leadingAnchor),
-            statsGridStack.trailingAnchor.constraint(equalTo: statsGridContainer.trailingAnchor),
-            statsGridStack.bottomAnchor.constraint(equalTo: statsGridContainer.bottomAnchor),
-            statsVerticalDivider.topAnchor.constraint(equalTo: statsGridContainer.topAnchor),
-            statsVerticalDivider.bottomAnchor.constraint(equalTo: statsGridContainer.bottomAnchor),
-            statsVerticalDivider.centerXAnchor.constraint(equalTo: statsGridContainer.centerXAnchor),
-            statsVerticalDivider.widthAnchor.constraint(equalToConstant: 0.5),
-        ])
-        statsCard.contentStack.addArrangedSubview(statsGridContainer)
-        // —— 最近四周的节奏：网格下方单独一行（标签左、数值右），与 2×2 网格
-        // 以一根横线隔开；超大字号下仍保持横向（标签可换行，数值不换行）。
-        let statsRhythmDivider = UIView()
-        statsRhythmDivider.translatesAutoresizingMaskIntoConstraints = false
-        statsRhythmDivider.backgroundColor = BearyColors.line
-        statsRhythmDivider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        statsCard.contentStack.addArrangedSubview(statsGridStack)
+        // —— 最近四周的节奏：网格下方单独一行（标签左、数值右）；
+        // 超大字号下仍保持横向（标签可换行，数值不换行）。
         let statsRhythmKeyLabel = BearyProfilePersonalModulesCard.statKeyLabel(text: NSLocalizedString("profile.stats.rhythm", comment: ""))
         statsRhythmKeyLabel.numberOfLines = 0
         statsRhythmKeyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -104,10 +79,7 @@ extension BearyProfileViewController {
         let statsRhythmRow = UIStackView(arrangedSubviews: [statsRhythmKeyLabel, statsRhythmValueLabel])
         statsRhythmRow.axis = .horizontal
         statsRhythmRow.spacing = BearySpace.sm
-        statsCard.contentStack.addArrangedSubview(statsRhythmDivider)
         statsCard.contentStack.addArrangedSubview(statsRhythmRow)
-        statsCard.contentStack.addArrangedSubview(statsMoodWeatherLabel)
-        statsCard.contentStack.addArrangedSubview(statsWordprintView)
         updateStatsGridLayout()
 
         // —— 写作热力图：格子 + 月份名/星期名/图例/提示都在视图内；点某天走 onOpenTimelineDay 到时间线该日。
@@ -130,7 +102,18 @@ extension BearyProfileViewController {
             return true
         }
         thisDayContentStack.bearyAddRowPressFeedback()
-        thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
+        let thisDayRow = UIStackView(arrangedSubviews: [thisDayContentStack, thisDayThumbView])
+        thisDayRow.axis = .horizontal
+        thisDayRow.spacing = BearySpace.md
+        thisDayRow.alignment = .top
+        NSLayoutConstraint.activate([
+            thisDayThumbView.widthAnchor.constraint(equalToConstant: 72),
+            thisDayThumbView.heightAnchor.constraint(equalToConstant: 72),
+        ])
+        let thisDayThumbTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
+        thisDayThumbView.isUserInteractionEnabled = true
+        thisDayThumbView.addGestureRecognizer(thisDayThumbTap)
+        thisDayCard.contentStack.addArrangedSubview(thisDayRow)
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
@@ -170,7 +153,7 @@ extension BearyProfileViewController {
             thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
         ])
 
-        // —— 随机漫步：内容栈（点按进抽到的篇）+ 换一篇按钮（只换卡片不跳转）。
+        // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
         randomContentStack.addArrangedSubview(randomMetaLabel)
         randomContentStack.addArrangedSubview(randomTitleLabel)
         randomContentStack.addArrangedSubview(randomBodyLabel)
@@ -186,7 +169,18 @@ extension BearyProfileViewController {
             return true
         }
         randomContentStack.bearyAddRowPressFeedback()
-        randomCard.contentStack.addArrangedSubview(randomContentStack)
+        let randomRow = UIStackView(arrangedSubviews: [randomContentStack, randomThumbView])
+        randomRow.axis = .horizontal
+        randomRow.spacing = BearySpace.md
+        randomRow.alignment = .top
+        NSLayoutConstraint.activate([
+            randomThumbView.widthAnchor.constraint(equalToConstant: 72),
+            randomThumbView.heightAnchor.constraint(equalToConstant: 72),
+        ])
+        let randomThumbTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
+        randomThumbView.isUserInteractionEnabled = true
+        randomThumbView.addGestureRecognizer(randomThumbTap)
+        randomCard.contentStack.addArrangedSubview(randomRow)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
         randomCard.contentStack.addArrangedSubview(randomShuffleButton)
         NSLayoutConstraint.activate([
@@ -211,9 +205,8 @@ extension BearyProfileViewController {
 
     /// 超大字号单列：辅助功能字号档（accessibility sizes）下 2×2 网格改单列，
     /// 每格全宽、上下排布；常规字号档恢复两行 fillEqually。信息顺序（总篇数／
-    /// 总字符数／最常写时段／写得最久的一段）一字不动；单列时竖分隔线隐藏、横线
-    /// 仍隔开上下两组。节奏行恒横向（标签左、数值右），不参与单列切换。
-    /// 本函数只改两行 stack 的 axis / distribution 与分隔线显隐。
+    /// 总字符数／本月篇数／当前连续）一字不动。节奏行恒横向（标签左、数值右），
+    /// 不参与单列切换。本函数只改两行 stack 的 axis / distribution。
     /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
     func updateStatsGridLayout() {
         guard let top = statsGridRowTop, let bottom = statsGridRowBottom else { return }
@@ -224,8 +217,6 @@ extension BearyProfileViewController {
             row.distribution = singleColumn ? .fill : .fillEqually
         }
         // 单列时竖线无意义（格子上下排布），隐藏；横线仍隔开上下两组。
-        statsGridVerticalDivider?.isHidden = singleColumn
-        statsGridHorizontalDivider?.isHidden = false
     }
 
     /// r17-C7：北京时间日期串（yyyy-MM-dd）——快照存它，跨日失效凭它比对。

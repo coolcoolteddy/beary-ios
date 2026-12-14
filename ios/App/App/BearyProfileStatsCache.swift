@@ -32,6 +32,9 @@ enum BearyProfileStatsCache {
         var longestStreakDays: Int = 0
         /// 最近四周的节奏（平均每周写几天）；旧快照无此字段时为 0。
         var rhythmDaysPerWeek: Double = 0
+        /// 当前连续天数与本月篇数（2026-12-14 统计卡加项）；旧快照无此字段时为 0。
+        var currentStreakDays: Int = 0
+        var thisMonthCount: Int = 0
         var topMoodKey: String?
         var topWeatherKey: String?
         /// 年度分组：年份 → 当年篇数。
