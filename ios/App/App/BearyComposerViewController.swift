@@ -463,6 +463,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var weatherRetryAvailable = false
     /// 重试用的坐标（已选地点，或逆地理编码失败后的 GPS 坐标）。
     var weatherRetryCoordinates: (latitude: Double, longitude: Double)?
+    /// 天气取数中占位 chip 是否显示（2026-12-14 天气三态：取数中弱占位、
+    /// 约 3 秒未回收起，见 beginWeatherPlaceholder）。
+    var weatherPlaceholderVisible = false
+    /// 占位收起的延迟任务（代次守卫防串代，见 beginWeatherPlaceholder）。
+    var weatherPlaceholderWorkItem: DispatchWorkItem?
+    /// 天气代码认不出时只展示的气温（不写 selectedWeather/selectedTemperature，
+    /// 防旧类型配新气温存进草稿；保存后不落库，重进按已存天气走）。
+    var weatherDisplayOnlyTemperature: Int?
     /// 大致位置提示每编辑器只弹一次（见 viewDidLoad 挂的 onReducedAccuracy）。
     var didShowReducedAccuracyNotice = false
     /// 批 E 编辑器位置：已确认的位置（两段文本＋经纬度，2026-11-14 Li 定改存经纬度）。
@@ -933,9 +941,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     let topBar = UIView()
     let cancelButton = BearyGlassButton.navCircle(type: .system)
-    let titleLabel = UILabel()
-    /// 顶栏主标题垂直居中约束。
-    var titleLabelCenterYConstraint: NSLayoutConstraint?
+    // 顶栏无标题（2026-12-14 Li 定删「新日记」：右组宽时标题被挤成
+    // 省略号像裸三点，信息量为零；返回玻璃圆与保存胶囊保留）。
     // 2026-12-13 Li 定：保存钮是「保存」文字套液态玻璃胶囊（iOS 26 玻璃
     // 工具栏按钮那种），不是裸文字、也不是对勾圆钮；可保存态橙玻璃着色、
     // 不可保存态中性玻璃置灰，形态不变。配置见 buildTopBar。
@@ -1114,8 +1121,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑态附件是否已回填（setupEditContent 可能二次调用，回填只跑一次，
     /// 否则删掉的附件会被 meta.json 重新加回来）。
     var editAttachmentsBackfilled = false
-    /// 批 E 定位钮：工具栏左组第 2 位（图片右边、表情之前，预览 v2 定版；v1 的心情/天气并列位置已作废）。
-    let locationToolButton = BearyComposerToolButton(type: .system)
     let emoteToolButton = BearyComposerToolButton(type: .system)
     /// 表情入口钮（点开统一表情选择器，见 presentEmotePickerSheet）。
     /// 2026-11-20 Li 定：工具栏“自定义”钮换成表情钮，选择器里内置表情
@@ -1123,14 +1128,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// BearyMoodPickerSheet 不再从这里打开。
     weak var emotePickerSheet: BearyEmotePickerSheetViewController?
     let quoteToolButton = BearyComposerToolButton(type: .system)
-    /// 标签完整版（2026-11-18）：工具栏 # 钮（文字 #，无官方 hashtag 图标资产）；
-    /// 点按弹标签选择器（见 didTapTagTool）。
-    let tagToolButton = BearyComposerToolButton(type: .system)
-    /// 草稿钮：与返回圆同款玻璃圆（顶栏右上三钮同高同形态、等距 8，
-    /// 2026-12-13 Li 定保存玻璃胶囊后一并统一，裸图标与胶囊混排间距读不齐）。
-    let draftPillButton = BearyGlassButton.navCircle(type: .custom)
+    /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
+    /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
+    let draftPillButton = BearyHit44Button(type: .custom)
     /// 日记本钮：写日记时选本（系统 UIMenu 直选）；编辑模式隐藏（编辑不改归属）。
-    let bookButton = BearyGlassButton.navCircle(type: .custom)
+    /// 同草稿钮裸图标去玻璃圆底。
+    let bookButton = BearyHit44Button(type: .custom)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
     var selectedBookId: String?
     /// 底部元信息行（2026-11-18 定位重做，预览 v2）：引用卡下方、@ chips 行与
@@ -1154,6 +1157,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// Chip 行首行（只剩写给一枚；天气已移到底部元信息行）。
     let selectedChipsFirstRow = UIStackView()
     let weatherChipButton = BearyHit44Button(type: .system)
+    /// 元信息行标签 chip（2026-12-14：标签工具移出工具栏进元信息行，
+    /// 无标签显「添加标签」、有标签显首枚 +N，点按弹标签选择器）。
+    let tagMetaButton = BearyHit44Button(type: .system)
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     let imageUndoLabel = UILabel()

@@ -15,8 +15,8 @@ extension BearyComposerViewController {
     // 容器贴键盘上方、不在内容栈里，见 buildLayout；本函数只布容器内部，
     // 分隔线 + 工具行约束不变，工具行左右仍与内容栈边距同宽 16）
 
-    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），8 钮共用；
-    /// 图标由调用方按各自取图口径解好传入（定位钮走 BearyLocationIcon，其余走 BearyIconImages）。
+    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），6 钮共用；
+    /// 图标由调用方传入（均走 BearyIconImages）。
     func configureToolButton(button: UIButton, icon: UIImage?, label: String, action: Selector) {
         button.setImage(icon, for: .normal)
         button.accessibilityLabel = label
@@ -29,7 +29,7 @@ extension BearyComposerViewController {
         toolbarSeparator.backgroundColor = BearyColors.line
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
-        // 第 7 轮属实项 4：八个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
+        // 第 7 轮属实项 4：六个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
         // 工具间中心距须 ≥44 才零重叠。原间距 16 → 中心距 24+16=40、重叠 44+44−40=4pt，
         // 重叠带按 hitTest 顺序归后一个钮。现间距 20 → 中心距 24+20=44、重叠 44+44−44=0。
         // 只动本行间距：视觉仍 24、Hit44 定义不动、不改全局样式 token、不收进菜单。
@@ -50,15 +50,17 @@ extension BearyComposerViewController {
         // 文件附件：语音钮后第 3 位（icon_attachment 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
-        // 左组顺序：模板 → 图片 → 语音 → 文件 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
-        configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
+        // 六工具常驻顺序（2026-12-14 Li 定精简+重排，与 Muse 讨论定序）：
+        // 模板 → 图片 → 表情 → 语音 → 引用 → 文件。模板落笔前锚点、图片最高频
+        // 前两位不动保肌肉记忆；表情频率第二提前到图片后；语音/引用中频居中；
+        // 文件最低频放末位。定位/标签移出工具栏进底部元信息行（地址/天气/标签
+        // 同行，回显即入口），天气自动显示在元信息行。
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
-        configureToolButton(button: tagToolButton, icon: BearyIconImages.image(named: "icon_tag", pointSize: 24), label: NSLocalizedString("timeline.composer.add_tag", comment: ""), action: #selector(didTapTagTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
+        for button in [templateToolButton, imageToolButton, emoteToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -105,12 +107,10 @@ extension BearyComposerViewController {
         toolbarContainer.addSubview(toolRow)
         toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
-        toolRow.addArrangedSubview(voiceToolButton)
-        toolRow.addArrangedSubview(fileToolButton)
-        toolRow.addArrangedSubview(quoteToolButton)
-        toolRow.addArrangedSubview(locationToolButton)
-        toolRow.addArrangedSubview(tagToolButton)
         toolRow.addArrangedSubview(emoteToolButton)
+        toolRow.addArrangedSubview(voiceToolButton)
+        toolRow.addArrangedSubview(quoteToolButton)
+        toolRow.addArrangedSubview(fileToolButton)
         // v6-6：正文区草稿保存文案组（draftStatusGroup，图标＋文案＋级别逻辑全在 buildStatusRow/
         // updateDraftStatusLabel）挪到工具栏右端（spacer 之后）；109：已保存态文案优先保全、
         // 320 宽兜底只留对勾（见 applyDraftStatusToolbarFit），不再先截断。组本身在 buildStatusRow
@@ -124,11 +124,11 @@ extension BearyComposerViewController {
         draftStatusGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
-        // 表情钮后自定义间距 8（emote→spacer），不占 toolRow.spacing 的 20。
-        toolRow.setCustomSpacing(8, after: emoteToolButton)
+        // 末钮（文件）后自定义间距 8（file→spacer），不占 toolRow.spacing 的 20。
+        toolRow.setCustomSpacing(8, after: fileToolButton)
         toolRow.setCustomSpacing(0, after: spacer)
         toolbarToolRow = toolRow
-        // U3：初始间距 20 同步七钮横向热区 cap（= 间距 / 2 = 10，相邻热区相接不叠）。
+        // U3：初始间距 20 同步五钮横向热区 cap（= 间距 / 2 = 10，相邻热区相接不叠）。
         setToolbarToolRowSpacing(toolRow.spacing, in: toolRow)
         // 窄屏 5 项之 3：工具行顶锚两档——独立行隐藏时锚分隔线（原 12 间距），
         // 独立行显示时锚独立行底（8 间距）；两档互斥切换，见
@@ -186,8 +186,8 @@ extension BearyComposerViewController {
         setQuotePanelOpen(!quotePanelOpen)
     }
 
-    /// 标签完整版（2026-11-18）：工具栏 # 钮——弹标签选择器（可挑旧标签、可新建）；
-    /// 确定后把选中列记进 selectedTags 并刷新标签 chips 行。
+    /// 标签入口（2026-12-14 移到元信息行标签 chip）：弹标签选择器
+    /// （可挑旧标签、可新建）；确定后记进 selectedTags 并刷新元信息行。
     @objc func didTapTagTool() {
         BearyTagPicker.show(from: self, selected: selectedTags) { [weak self] tags in
             guard let self = self else { return }
@@ -293,56 +293,13 @@ extension BearyComposerViewController {
         })
     }
 
-    /// 标签完整版（2026-11-18）：标签 chips 行刷新。无标签时整行隐藏、不占位；
-    /// 有标签时每枚 chip 显示“#标签 ×”，点按移除该标签（不弹选择器）。
+    /// 标签刷新（2026-12-14：标签进元信息行，旧 chips 横滚行退役隐藏；
+    /// 无标签 meta chip 显「添加标签」，有标签显首枚 +N，点 chip 进选择器
+    /// 改/删，不再有 × 逐枚移除行）。保留本函数名，全部调用点不变。
     func refreshTagsRow() {
-        for view in tagsStackView.arrangedSubviews {
-            tagsStackView.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        guard !selectedTags.isEmpty else {
-            tagsScrollView.isHidden = true
-            contentStack.setCustomSpacing(0, after: tagsScrollView)
-            // 标签行塌掉改内容栈高，正文高滞留则底部留空（同 refreshQuoteSection）。
-            updateTextViewHeight()
-            updatePreferredContentSize()
-            return
-        }
-        for (index, tag) in selectedTags.enumerated() {
-            let chip = BearyTagChip.make(
-                tag: tag,
-                cornerRadius: 999,
-                contentInsets: BearySpacing.chipInsets,
-                titleSuffix: " ×",
-                target: self,
-                action: #selector(didTapTagChip(_:)),
-                makeButton: { BearyHit44Button(type: .system) }
-            )
-            chip.titleLabel?.numberOfLines = 1
-            // 展示审计 G5-16：单个标签不截断——本行横向滚动、chip 按内容宽，
-            // 不设尾部截断模式（原 byTruncatingTail 是留后患的口径，与规范不一致）。
-            chip.titleLabel?.adjustsFontSizeToFitWidth = false
-            chip.layer.masksToBounds = true
-            chip.tag = index
-            chip.bearyAddPressFeedback()
-            chip.accessibilityLabel = String(format: NSLocalizedString("composer.remove_tag_accessibility", comment: ""), tag)
-            tagsStackView.addArrangedSubview(chip)
-        }
-        tagsScrollView.isHidden = false
-        // 标签行现为内容栈最末一行（2026-11-27 @ 与标签行挪到底部），
-        // 有标签时也不留 after 间距，不在滚动区底留尾巴空白。
+        tagsScrollView.isHidden = true
         contentStack.setCustomSpacing(0, after: tagsScrollView)
-        // 标签行出现改内容栈高，正文高滞留则底部留空（同 refreshQuoteSection）。
-        updateTextViewHeight()
-        updatePreferredContentSize()
-    }
-
-    /// 标签 chip 点按：按下标移除该标签（标题含 × 后缀，不从标题反解析原文）。
-    @objc func didTapTagChip(_ sender: UIButton) {
-        guard sender.tag < selectedTags.count else { return }
-        selectedTags.remove(at: sender.tag)
-        refreshTagsRow()
-        updatePublishState()
+        refreshMetaRow()
     }
 
     // MARK: - C1 选择条与已选 Chip 行（替代旧附加选项栏）
@@ -421,11 +378,22 @@ extension BearyComposerViewController {
         weatherChipButton.translatesAutoresizingMaskIntoConstraints = false
         weatherChipButton.setContentHuggingPriority(.required, for: .horizontal)
         weatherChipButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 标签 chip：与天气 chip 同款 pill（surface2 底、全圆），图标 icon_tag；
+        // 内容由 refreshMetaRow 按 selectedTags 刷（添加标签／首枚 +N）。
+        BearyPillButton.configureDisplay(tagMetaButton)
+        tagMetaButton.addTarget(self, action: #selector(didTapTagTool), for: .touchUpInside)
+        tagMetaButton.bearyAddPressFeedback()
+        tagMetaButton.translatesAutoresizingMaskIntoConstraints = false
+        tagMetaButton.setContentHuggingPriority(.required, for: .horizontal)
+        // 窄屏让步顺序：地址先换行（251），标签 chip 次之可截尾（750），
+        // 天气 chip required 保全（Muse 讨论：标签先折叠、天气保图标+温度）。
+        tagMetaButton.setContentCompressionResistancePriority(UILayoutPriority(750), for: .horizontal)
         metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
         metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metaRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metaRowStack.addArrangedSubview(locationMetaButton)
         metaRowStack.addArrangedSubview(weatherChipButton)
+        metaRowStack.addArrangedSubview(tagMetaButton)
         metaRowStack.addArrangedSubview(metaRowSpacer)
         contentStack.addArrangedSubview(metaRowStack)
         contentStack.setCustomSpacing(0, after: metaRowStack)
@@ -444,7 +412,8 @@ extension BearyComposerViewController {
     /// 展示审计 G5-07：天气 chip 只留静态图标＋气温，不再叠加动态 Lottie
     /// 表情（引用面板行的天气 Lottie 不动）；定位切换时的位移保留。
     func refreshMetaRow(animated: Bool = false) {
-        // 天气 chip 内容（原 refreshSelectedChips 的天气段，整段移入此处）。
+        // 天气 chip 三态（2026-12-14）：有天气显图标+名+气温；代码认不出
+        // 只显气温；取数中弱占位；网络失败显重试；其余隐藏。
         if let weather = selectedWeather, let name = BearyText.weatherNames[BearyText.weatherStaticKey(for: weather)] {
             weatherChipButton.isHidden = false
             let weatherTitle = selectedTemperature != nil ? "\(name) \(selectedTemperature!)°" : name
@@ -459,9 +428,17 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), name, selectedTemperature!) : String(format: NSLocalizedString("composer.weather_accessibility", comment: ""), name)
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
+        } else if let displayTemp = weatherDisplayOnlyTemperature {
+            // 代码认不出、气温有效：只显气温，不给重试（重试回来同一代码）。
+            weatherChipButton.isHidden = false
+            weatherChipButton.setTitle(String(format: NSLocalizedString("composer.weather_temp_only", comment: ""), displayTemp), for: .normal)
+            weatherChipButton.setImage(nil, for: .normal)
+            weatherChipButton.titleEdgeInsets = .zero
+            weatherChipButton.tintColor = BearyColors.ink
+            weatherChipButton.accessibilityLabel = String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), "", displayTemp)
+            weatherChipButton.accessibilityTraits = .staticText
+            weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
-            // 取数失败重试态：只有“重试”两字、无图标，点按按已选地点坐标重取
-            // （见 didTapWeatherChip）；无坐标的失败不亮此态，见 noteWeatherFetchFailed。
             weatherChipButton.isHidden = false
             weatherChipButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
@@ -469,64 +446,92 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
             weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
+        } else if weatherPlaceholderVisible {
+            // 取数中弱占位：固定高 pill（与天气 chip 同高不跳行），灰字省略号；
+            // 约 3 秒未回收起（beginWeatherPlaceholder），不延迟弹出。
+            weatherChipButton.isHidden = false
+            weatherChipButton.setTitle("···", for: .normal)
+            weatherChipButton.setImage(nil, for: .normal)
+            weatherChipButton.titleEdgeInsets = .zero
+            weatherChipButton.tintColor = BearyColors.gray
+            weatherChipButton.accessibilityLabel = nil
+            weatherChipButton.accessibilityTraits = .staticText
+            weatherChipButton.isUserInteractionEnabled = false
         } else {
             weatherChipButton.isHidden = true
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.isUserInteractionEnabled = false
         }
-        let hasLocation: Bool
-        let locationName: String?
-        if let location = selectedLocation, !location.isEmpty {
-            hasLocation = true
-            locationName = BearyLocationDisplay.dedupedAddressName(location.name ?? location.district ?? "")
-        } else {
-            hasLocation = false
-            locationName = nil
-        }
-        // 动画只在定位显隐变化且天气 chip 可见时做：先记 chip 旧帧（未布局时
-        // 帧为零，直接跳过位移、只落终态）。
-        let hadLocation = !locationMetaButton.isHidden
-        let chipFrameBefore = weatherChipButton.frame
-        if hasLocation, let name = locationName {
-            locationMetaButton.isHidden = false
+        // 地址：有地点显地名，无地点显「添加位置」（整行永远可点不空白，
+        // 2026-12-14 Li 定）；点按重开选地点面板手动选。
+        let locationName = selectedLocation.map { BearyLocationDisplay.dedupedAddressName($0.name ?? $0.district ?? "") } ?? ""
+        if let location = selectedLocation, !location.isEmpty, !locationName.isEmpty {
+            let name = locationName
             locationMetaLabel.text = name
+            locationMetaLabel.textColor = BearyColors.gray
             locationMetaButton.accessibilityLabel = String(format: NSLocalizedString("composer.location_accessibility", comment: ""), name)
         } else {
-            locationMetaButton.isHidden = true
-            locationMetaLabel.text = nil
+            locationMetaLabel.text = NSLocalizedString("timeline.composer.add_location", comment: "")
+            locationMetaLabel.textColor = BearyColors.gray
+            locationMetaButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_location", comment: "")
         }
-        metaRowStack.isHidden = locationMetaButton.isHidden && weatherChipButton.isHidden
+        locationMetaButton.isHidden = false
+        // 标签 chip：无标签「添加标签」，有标签首枚 +N（多枚折叠，点开选择器看全）。
+        if let first = selectedTags.first {
+            tagMetaButton.setTitle(selectedTags.count > 1 ? "#\(first) +\(selectedTags.count - 1)" : "#\(first)", for: .normal)
+            tagMetaButton.accessibilityLabel = selectedTags.joined(separator: "、")
+        } else {
+            tagMetaButton.setTitle(NSLocalizedString("timeline.composer.add_tag", comment: ""), for: .normal)
+            tagMetaButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_tag", comment: "")
+        }
+        tagMetaButton.setImage(BearyIconImages.image(named: "icon_tag", pointSize: 15), for: .normal)
+        tagMetaButton.tintColor = BearyColors.ink
+        tagMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
+        // 元信息行常驻（地址/标签入口永在），不再整行隐藏。
+        metaRowStack.isHidden = false
         updatePreferredContentSize()
-        // 元信息行在内容栈最底部、其高度计入 updateTextViewHeight 的 othersHeight：
-        // 定位选定/清除、天气自动填回都会改它（显隐或 chip 高），却只调本函数、
-        // 从不重算正文高，正文高滞留旧值、编辑器底部多一段死空白（定位后打字即见）。
-        // 在此统一重算（恢复/重置流程已有各自的重算，本处再算一次只走 0.5pt 防抖门限）。
         updateTextViewHeight()
-        guard animated, !UIAccessibility.isReduceMotionEnabled, view.window != nil,
-              !weatherChipButton.isHidden, hadLocation != hasLocation,
-              chipFrameBefore.width > 0 else {
-            locationMetaButton.alpha = 1
-            locationMetaButton.transform = .identity
-            weatherChipButton.transform = .identity
-            return
-        }
-        // FLIP：chip 从旧帧滑到新帧；定位钮出现时淡入（消失时已直接隐藏，不淡出）。
-        view.layoutIfNeeded()
-        let deltaX = chipFrameBefore.minX - weatherChipButton.frame.minX
-        if deltaX != 0 {
-            weatherChipButton.transform = CGAffineTransform(translationX: deltaX, y: 0)
-        }
-        if hasLocation {
-            locationMetaButton.alpha = 0
-        }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
-            self.weatherChipButton.transform = .identity
-            self.locationMetaButton.alpha = 1
-        })
+        // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
+        // 消失由 stack 布局直接落位，不再反向位移（animated 参数保留兼容调用点）。
+        _ = animated
+        locationMetaButton.alpha = 1
+        locationMetaButton.transform = .identity
+        weatherChipButton.transform = .identity
     }
 
-    /// 点底部位置行重开选地点面板（重选或清除，与工具栏定位钮同款入口）。
+    /// 天气取数开始：亮弱占位 chip，约 3 秒未回收起（慢网不长期占位、
+    /// 结果回来直接显真 chip）。代次守卫：新一轮取数/落数后旧任务不误收。
+    func beginWeatherPlaceholder(generation: Int) {
+        weatherPlaceholderWorkItem?.cancel()
+        guard selectedWeather == nil, weatherDisplayOnlyTemperature == nil, !weatherRetryAvailable else { return }
+        weatherPlaceholderVisible = true
+        refreshMetaRow()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.weatherFetchGeneration == generation else { return }
+            self.weatherPlaceholderVisible = false
+            self.refreshMetaRow()
+        }
+        weatherPlaceholderWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    /// 天气取数落定（成功/失败/认不出）：收占位、取消延迟收起任务。
+    func endWeatherPlaceholder() {
+        weatherPlaceholderWorkItem?.cancel()
+        weatherPlaceholderWorkItem = nil
+        weatherPlaceholderVisible = false
+    }
+
+    /// 点底部地址行重开选地点面板（重选/清除/手动添加，元信息行即入口）。
     @objc func didTapMetaLocationRow() {
+        if quotePanelOpen {
+            showToast(message: NSLocalizedString("composer.close_quote_panel_first", comment: ""))
+            return
+        }
+        if isPublishing {
+            showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
+            return
+        }
         presentLocationPickerSheet()
     }
 
@@ -558,19 +563,6 @@ extension BearyComposerViewController {
             self.refreshMetaRow(animated: true)
             self.scheduleDraftSave()
         }
-    }
-
-    @objc func didTapLocationTool() {
-        // 同一时刻只开一个选择器：引用面板开着时不抢（与旧气泡同款守卫）。
-        if quotePanelOpen {
-            showToast(message: NSLocalizedString("composer.close_quote_panel_first", comment: ""))
-            return
-        }
-        if isPublishing {
-            showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
-            return
-        }
-        presentLocationPickerSheet()
     }
 
     /// 天气自动显示（2026-11-18 定位重做）：进编辑器即自动取当地天气，不再手动设。
@@ -766,8 +758,7 @@ extension BearyComposerViewController {
     }
 
     func refreshSelectedChips() {
-        let anyChipVisible = !selectedTags.isEmpty
-        contentStack.setCustomSpacing(anyChipVisible ? 8 : 0, after: selectedChipsRow)
+        contentStack.setCustomSpacing(0, after: selectedChipsRow)
         // chip 行显隐改内容栈高，正文高滞留则底部留空（同 refreshQuoteSection）。
         updateTextViewHeight()
     }
@@ -853,34 +844,42 @@ extension BearyComposerViewController {
     /// 元信息行并保存草稿；失败静默——不再有手动选天气的入口，失败只留空、
     /// 不 toast、不编假数据。weatherKey 为 nil 时整组不写（旧类型配新气温会存进草稿）。
     func fetchWeatherWith(latitude: Double?, longitude: Double?, generation: Int) {
+        beginWeatherPlaceholder(generation: generation)
         BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.weatherFetchGeneration == generation else { return }
                 self.pickedLocationWeatherFetchInFlight = false
+                self.endWeatherPlaceholder()
                 switch result {
                 case .success(let fetched):
-                    // 审计 26-14：自动填充是一组更新——天气代码认不出（weatherKey
-                    // 为 nil）时不只写新气温：旧类型配新气温会存进草稿。整组不写、不保存。
-                    // 重试也救不了（同一代码还会回来），不亮重试态。
-                    guard let key = fetched.weatherKey else { return }
                     self.weatherRetryAvailable = false
                     self.weatherRetryCoordinates = nil
+                    guard let key = fetched.weatherKey else {
+                        // 代码认不出、气温有效：只展示气温（display-only，不写
+                        // selectedWeather 防旧类型配新气温存草稿），不给重试。
+                        self.weatherDisplayOnlyTemperature = fetched.temperature
+                        self.refreshMetaRow()
+                        return
+                    }
+                    self.weatherDisplayOnlyTemperature = nil
                     self.selectedWeather = key
                     self.selectedTemperature = fetched.temperature
                     self.refreshMetaRow()
                     self.scheduleDraftSave()
                     self.updatePublishState()
-                case .failure:
-                    self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude)
+                case .failure(let error):
+                    self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude, error: error)
                 }
             }
         }
     }
 
-    /// 天气取数失败：有坐标可重试时亮重试 chip（点按按该坐标重取）；无坐标
-    /// 的 IP 回落失败保持静默（无处可重试，不留行、不 toast）。
-    func noteWeatherFetchFailed(latitude: Double?, longitude: Double?) {
-        if let latitude = latitude, let longitude = longitude {
+    /// 天气取数失败：仅网络失败（URLError，取消类除外）且有坐标时亮重试
+    /// chip；非 200/字段缺失等非网络失败静默（重试结果一样，不留死路入口）；
+    /// 无坐标的 IP 回落失败保持静默。
+    func noteWeatherFetchFailed(latitude: Double?, longitude: Double?, error: Error) {
+        let isNetworkFailure = (error as? URLError).map { $0.code != .cancelled } ?? false
+        if isNetworkFailure, let latitude = latitude, let longitude = longitude {
             weatherRetryCoordinates = (latitude: latitude, longitude: longitude)
             weatherRetryAvailable = true
         } else {
@@ -1059,14 +1058,14 @@ extension BearyComposerViewController {
         saveDraftNow()
     }
 
-    /// D4：工具行间距自适应。fixedWidth 是工具行里除 7 段工具间距外的固定总宽
-    /// （8×24 图标 + 表情后间距 8 + 尾部草稿组）；containerWidth 是容器宽。
+    /// D4：工具行间距自适应。fixedWidth 是工具行里除 5 段工具间距外的固定总宽
+    /// （6×24 图标 + 末钮后间距 8 + 尾部草稿组）；containerWidth 是容器宽。
     /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12。
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
-        guard available < 7 * 20 else { return 20 }
-        return max(12, available / 7)
+        guard available < 5 * 20 else { return 20 }
+        return max(12, available / 5)
     }
 
     /// 草稿状态文案实测宽：按当前字体量文字本身，不读
@@ -1094,8 +1093,8 @@ extension BearyComposerViewController {
     func setToolbarToolRowSpacing(_ spacing: CGFloat, in toolRow: UIStackView) {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
-        // 热区 cap 只给除末钮外的 7 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [templateToolButton, imageToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton] {
+        // 热区 cap 只给除末钮外的 5 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
+        for button in [templateToolButton, imageToolButton, emoteToolButton, voiceToolButton, quoteToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -1137,7 +1136,7 @@ extension BearyComposerViewController {
         // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -1148,7 +1147,7 @@ extension BearyComposerViewController {
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabelTextWidth()
             // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情后间距 8。
-            let withoutLabel: CGFloat = 8 * 24 + 7 * 20 + 8
+            let withoutLabel: CGFloat = 6 * 24 + 5 * 20 + 8
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
             draftStatusBannerLabel.isHidden = labelFits
@@ -1157,7 +1156,7 @@ extension BearyComposerViewController {
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
@@ -1165,21 +1164,21 @@ extension BearyComposerViewController {
         let labelWidth = draftStatusLabelTextWidth()
         // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情后间距 8
         // + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
-        let withoutLabel: CGFloat = 8 * 24 + 7 * 12 + 8 + 15
+        let withoutLabel: CGFloat = 6 * 24 + 5 * 12 + 8 + 15
         if width >= withoutLabel + 5 + labelWidth {
             // 文案在最小间距下装得下：独立行收起，工具行组恢复显示、文案显示，
             // 间距按自适应口径（12…20）收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + 15, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + 15, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
@@ -1187,7 +1186,7 @@ extension BearyComposerViewController {
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { draftStatusGroup.isHidden = true }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8, containerWidth: width), in: toolRow)
         }
     }
 }
