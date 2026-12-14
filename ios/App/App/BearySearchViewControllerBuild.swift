@@ -29,41 +29,26 @@ extension BearySearchViewController {
         contentStack.layoutMargins = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         columnWrap.addSubview(contentStack)
 
-        // 页顶返回行（流内，随内容滚出；框体 sticky 后它已滚出视野）。
-        backRowView.translatesAutoresizingMaskIntoConstraints = false
-        contentStack.addArrangedSubview(backRowView)
-
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
-        backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        backButton.bearyAddPressFeedback()
-        backRowView.addSubview(backButton)
-
-        backTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        backTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.boldSystemFont(ofSize: 16)) // beary-lint: allow
-        backTitleLabel.adjustsFontForContentSizeCategory = true
-        backTitleLabel.textColor = BearyColors.ink
-        backTitleLabel.text = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
-        backRowView.addSubview(backTitleLabel)
-
-        // 搜索框占位（流内 50 高）。返回行与搜索框留 12 间距，
-        // 玻璃圆底边不再贴着搜索框顶边（2026-12-13 Li 截图）；
-        // sticky 位移按占位位置推导，间距自动算进去。
+        // 顶栏占位（流内 60 高，与固定顶栏同高，内容不跳动）。
         boxPlaceholderView.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(boxPlaceholderView)
-        contentStack.setCustomSpacing(BearySpace.md, after: backRowView)
 
-        // 搜索框：view 级视图（sticky 用，见 updateStickyBoxPosition），
-        // 后于 scrollView 加入视图层级，滚动内容从它下方滑过时被盖住。
+        // 顶栏 backdrop＋共享顶栏：后于 scrollView 加入，滚动内容从其下穿过；
+        // backdrop 底色与页面同色，盖住安全区段，内容不露进状态栏区。
+        headerBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        headerBackdropView.backgroundColor = BearyColors.bg
+        view.addSubview(headerBackdropView)
+        topBar.titleLabel.isHidden = true
+        view.addSubview(topBar)
+
+        // 搜索框：顶栏内视图，返回钮右侧占满（见 buildConstraints）。
         searchBoxView.translatesAutoresizingMaskIntoConstraints = false
         searchBoxView.backgroundColor = BearyColors.surface2
         searchBoxView.layer.borderWidth = 0
         searchBoxView.layer.cornerRadius = 25 // beary-lint: allow
         // 阴影须画出框外，masksToBounds 必须关；框内元素均有内边距，不会溢出圆角。
         searchBoxView.layer.masksToBounds = false
-        view.addSubview(searchBoxView)
+        topBar.addSubview(searchBoxView)
 
         searchIconView.translatesAutoresizingMaskIntoConstraints = false
         searchIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 21)
@@ -280,24 +265,26 @@ extension BearySearchViewController {
             contentStack.centerXAnchor.constraint(equalTo: columnWrap.centerXAnchor),
             contentStack.bottomAnchor.constraint(equalTo: columnWrap.bottomAnchor),
 
-            // 页顶返回行：按钮 44 + gap 10 + 标题，上下 padding 0（行高仍 44，图标 24 居中，视觉不变）。
-            backButton.leadingAnchor.constraint(equalTo: backRowView.leadingAnchor),
-            backButton.topAnchor.constraint(equalTo: backRowView.topAnchor, constant: 0),
-            backButton.bottomAnchor.constraint(equalTo: backRowView.bottomAnchor, constant: 0),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-            backTitleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 10),
-            backTitleLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-            backTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: backRowView.trailingAnchor),
+            boxPlaceholderView.heightAnchor.constraint(equalToConstant: BearyTopBar.defaultHeight),
 
-            boxPlaceholderView.heightAnchor.constraint(equalToConstant: 50),
+            // 顶栏：安全区顶起 60 高，宽随内容列（≤600 居中、窄屏满宽，
+            // 满宽走下方 defaultHigh 等宽约束，600 上限 required 时自然胜出）。
+            headerBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            headerBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerBackdropView.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            topBar.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
+            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
 
-
-            // sticky 框体：与列内容同宽（16 边距 + ≤568 居中），顶距固定 48、吸顶位移走 transform。
+            // 搜索框：返回钮（44 命中）右侧占满，右距 16、垂直居中于 60 顶栏；
+            // 大字号走 capped 16 占位不撑高顶栏，框高恒 50。
             searchBoxView.heightAnchor.constraint(equalToConstant: 50),
-            searchBoxView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            searchBoxView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-            searchBoxView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            searchBoxView.leadingAnchor.constraint(equalTo: topBar.backButton.trailingAnchor, constant: BearySpace.sm),
+            searchBoxView.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
+            searchBoxView.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             searchIconView.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 16),
             searchIconView.centerYAnchor.constraint(equalTo: searchBoxView.centerYAnchor),
@@ -348,13 +335,9 @@ extension BearySearchViewController {
         contentStackWidthCap?.isActive = true
         contentStackFullWidth = contentStack.widthAnchor.constraint(equalTo: columnWrap.widthAnchor)
         contentStackFullWidth?.isActive = false
-        searchBoxWidthCap = searchBoxView.widthAnchor.constraint(lessThanOrEqualToConstant: 568)
-        searchBoxWidthCap?.isActive = true
-        searchBoxFullWidth = searchBoxView.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32)
-        searchBoxFullWidth?.isActive = false
-        // sticky 框体顶距固定 48（1-4：栈顶 4 + 返回行 44）；吸顶位移走 transform，约束此后不再改动。
-        boxTopConstraint = searchBoxView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48)
-        boxTopConstraint?.isActive = true
+        let topBarFullWidth = topBar.widthAnchor.constraint(equalTo: view.widthAnchor)
+        topBarFullWidth.priority = .defaultHigh
+        topBarFullWidth.isActive = true
         // 输入框右缘：清空钮显示时贴清空钮、无清空钮时贴框右 16（两条约束互斥切换）。
         searchFieldToBoxTrailing = searchField.trailingAnchor.constraint(equalTo: searchBoxView.trailingAnchor, constant: -16)
         // 112：输入框右缘到清空钮视觉圆左缘仍留 8pt。钮帧已扩到 44，

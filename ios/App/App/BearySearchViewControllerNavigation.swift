@@ -1,20 +1,8 @@
 import UIKit
 
-// O-2 拆分：吸顶盒＋返回＋边缘滑动＋离场停转（自 BearySearchViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：返回＋边缘滑动＋离场停转（自 BearySearchViewController.swift 纯搬移；2026-12-14 并一行后顶栏固定、无吸顶位移）
 
 extension BearySearchViewController {
-
-    /// sticky 框体吸顶（6-2）：顶约束固定 48（栈顶 4 + 返回行 44，见 1-4），
-    /// 吸顶位移只走 transform，滚动回调不再改约束：占位在视野内时框体跟随占位，
-    /// 占位滚出后框体贴安全区顶 6px（网页 top:6px）。占位高度 50 不变。
-    /// 框体无 transform 时顶在安全区顶 +48 处，故 transform.y = 目标顶距 - 48：
-    /// 占位可见时 >= 0（跟随占位），滚出后 -42（贴顶 6）。
-    func updateStickyBoxPosition() {
-        let safeTop = view.safeAreaLayoutGuide.layoutFrame.minY
-        let placeholderTop = boxPlaceholderView.convert(CGPoint.zero, to: view).y
-        let target = max(6, placeholderTop - safeTop)
-        searchBoxView.transform = CGAffineTransform(translationX: 0, y: target - 48)
-    }
 
     @objc func backTapped() {
         onBack?()
