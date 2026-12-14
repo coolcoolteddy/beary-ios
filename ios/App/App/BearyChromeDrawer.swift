@@ -68,6 +68,7 @@ extension BearyChromeViewController {
         // 底栏组跟首页同进度同位移（Li 2026-12-13 定），收起下移在
         // chromeBottomBarTransform 里叠加。
         let bottomTransform = chromeBottomBarTransform()
+        bottomBlurPad?.transform = bottomTransform
         bottomSegmented?.transform = bottomTransform
         composeFabButton?.transform = bottomTransform
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)

@@ -250,8 +250,8 @@ extension BearyChromeViewController {
             topStack.heightAnchor.constraint(equalToConstant: 60),
         ])
         // ---- 底栏：官方分段选择器，只留本体（Li 2026-12-14 定 B 方案）----
-        // 玻璃衬底＋高光拉伸、水珠跟手填色覆盖层、渐进模糊垫三层自绘
-        // 全部拆除：iOS 26 分段器自带液态玻璃与选中 pill，低版本靠系统
+        // 玻璃衬底＋高光拉伸、水珠跟手填色覆盖层三层自绘拆除，
+        // 渐变模糊垫按 v2 收窄保留（见下方 blurPad）：iOS 26 分段器自带液态玻璃与选中 pill，低版本靠系统
         // 自带轨道底色保可读性，不再 clear 透出衬底。BearyHit44SegmentedControl
         // 仅扩热区至 44pt；两段等宽、纯图标 24pt；宽 192、高 58、
         // 底距安全区 6。选中填色静态换图，见 refreshBottomSegmentIcons。
@@ -292,6 +292,23 @@ extension BearyChromeViewController {
         //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
         // UITapGestureRecognizer + .touchDown 快照在真机上从不触发，见该类注释。
         seg.onRetapCurrentSegment = { [weak self] index in self?.retapBottomSegment(index) }
+        // 渐变模糊垫 v2（Li 2026-12-14 19:16 要保留渐变模糊、19:20 定
+        // 底边最强向上渐弱）：先于分段器入层级（垫在胶囊后方、页内容
+        // 上方）；宽＝胶囊宽＋两侧羽化，高 padHeight 贴屏幕底边；
+        // 初始 alpha 0 随 setBarsVisible 翻转，不拦截触摸。
+        let blurPad = BearyProgressiveBlur.pad(fade: .up)
+        blurPad.alpha = 0
+        blurPad.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(blurPad)
+        bottomBlurPad = blurPad
+        NSLayoutConstraint.activate([
+            blurPad.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            blurPad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            blurPad.widthAnchor.constraint(
+                equalToConstant: BearyChromeMetrics.bottomBarWidth
+                    + BearyProgressiveBlur.featherWidth * 2),
+            blurPad.heightAnchor.constraint(equalToConstant: BearyProgressiveBlur.padHeight),
+        ])
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
@@ -507,10 +524,11 @@ extension BearyChromeViewController {
 
 
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
-    /// 顺序须为：页 < 顶栏 < 底栏分段器 < FAB < 提亮层。
+    /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏分段器 < FAB < 提亮层。
     func bringChromeToFront() {
         if let top = topGlass { view.bringSubviewToFront(top) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
+        if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
@@ -692,6 +710,9 @@ extension BearyChromeViewController {
                 seg.accessibilityElementsHidden = !visible
                 seg.transform = self.chromeBottomBarTransform()
             }
+            // 渐变模糊垫随栏同显隐、同位移（与分段器同口径）。
+            self.bottomBlurPad?.alpha = visible ? 1 : 0
+            self.bottomBlurPad?.transform = self.chromeBottomBarTransform()
             // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
             self.composeFabButton?.alpha = visible ? 1 : 0
             self.composeFabButton?.transform = self.chromeBottomBarTransform()
