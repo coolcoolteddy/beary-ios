@@ -14,6 +14,9 @@ import UIKit
 
 final class BearySnapshotPreviewViewController: UIViewController, BearySystemSheetSizing {
     var onStarChanged: ((Int, Bool) -> Void)?
+    /// 离线待同步账（批3支11）：离线失败传目标态记账，成功／非离线
+    /// 失败回滚传 nil 销账；列表页落盘，下次对账重放。
+    var onStarPending: ((Int, Bool?) -> Void)?
     var onRestoreToEditor: ((BearyEntrySnapshot) -> Void)?
 
     private let entryId: String
@@ -253,15 +256,24 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
                     self.snapshot.starred = starred ? 1 : 0
                     self.refreshStarButton()
                     self.onStarChanged?(snapshotId, starred)
+                    self.onStarPending?(snapshotId, nil)
                     self.starRequestInFlight = false
                 case .failure(let error):
                     if retriesLeft > 0 && self.isRetryableStarError(error) {
                         self.requestStarToggle(snapshotId: snapshotId, previousStarred: previousStarred, retriesLeft: retriesLeft - 1)
                         return
                     }
+                    if error.isOffline {
+                        // 离线不回滚：星标先本地生效、记待同步账，
+                        // 下次拉到服务端列表时对账重放（批3支11）。
+                        self.onStarPending?(snapshotId, !previousStarred)
+                        self.starRequestInFlight = false
+                        return
+                    }
                     self.snapshot.starred = previousStarred ? 1 : 0
                     self.refreshStarButton()
                     self.onStarChanged?(snapshotId, previousStarred)
+                    self.onStarPending?(snapshotId, nil)
                     self.starRequestInFlight = false
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
                 }
@@ -292,9 +304,10 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 // MARK: - 弹出（公告底 sheet 同款容器口径）
 
 extension BearySnapshotPreviewViewController {
-    static func show(from presenter: UIViewController, entryId: String, snapshot: BearyEntrySnapshot, onStarChanged: ((Int, Bool) -> Void)?, onRestoreToEditor: ((BearyEntrySnapshot) -> Void)?) {
+    static func show(from presenter: UIViewController, entryId: String, snapshot: BearyEntrySnapshot, onStarChanged: ((Int, Bool) -> Void)?, onStarPending: ((Int, Bool?) -> Void)? = nil, onRestoreToEditor: ((BearyEntrySnapshot) -> Void)?) {
         let sheet = BearySnapshotPreviewViewController(entryId: entryId, snapshot: snapshot)
         sheet.onStarChanged = onStarChanged
+        sheet.onStarPending = onStarPending
         sheet.onRestoreToEditor = onRestoreToEditor
         BearySystemSheet.present(sheet, from: presenter)
     }

@@ -577,6 +577,8 @@ final class SessionManager {
         // 「本机日记已删除」的提示不符（C8-5 残留）。
         BearyDetailCache.purge(bucket: "\(accountId)")
         BearySearchCache.purge(bucket: "\(accountId)")
+        // 快照列表缓存（批3支11）同为正文副本，按账号桶整清。
+        BearySnapshotCache.purge(accountId: accountId)
         BearyProfileCache.purge(bucket: "\(accountId)")
         BearyProfileCache.purgeViewerBuckets(viewerId: accountId)
     }

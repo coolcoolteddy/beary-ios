@@ -16,6 +16,26 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let entry: Entry
     private var snapshots: [BearyEntrySnapshot] = []
     private var loadFailed = false
+    /// 本地缓存先画（批3支11）：进页先显 BearySnapshotCache 里按账号桶
+    /// + entryId 落盘的列表，后台拉服务端回填；拉不到继续显缓存。
+    /// accountId 在每次 load 时捕获，回包先核账号没换、代次没过期，
+    /// 防换号后旧回包把上一个号的快照正文画到新号页面／写进新号桶。
+    private var accountId: Int?
+    private var loadSeq = 0
+    /// 本地缓存已载入的代次：服务端回包必须等本代次缓存（含离线
+    /// 待同步账）载入后才回填对账，fetch 先回时先扣住（见
+    /// heldServerResult），不许拿未载入的空账回填并落盘覆盖账本、
+    /// 把已离线清空的列表画回来。
+    private var cacheLoadedSeq = 0
+    private var heldServerResult: (seq: Int, result: Result<[BearyEntrySnapshot], APIError>)?
+    private var hasCache = false
+    /// 离线待同步（随缓存记录落盘）：星标目标态与待清空，下次拉到
+    /// 服务端列表时对账重放（见 reconcile）。
+    private var pendingStarred: [Int: Bool] = [:]
+    private var pendingClear = false
+    /// 本轮加载期间用户在预览层改过的星标：服务端列表可能是改星标
+    /// 之前拉的，回填时不许把刚改的星标盖回旧值。
+    private var localStarredOverrides: [Int: Bool] = [:]
 
     private let titleLabel = UILabel()
     private let clearButton = BearyButton.destructiveInline(title: NSLocalizedString("snapshot.clear_all", comment: ""), iconName: "icon_trash")
@@ -178,29 +198,203 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     private func loadSnapshots() {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        isLoading = true
+        loadSeq += 1
+        localStarredOverrides = [:]
+        let seq = loadSeq
+        let capturedAccountId = SessionManager.shared.currentUser?.id
+        accountId = capturedAccountId
+        // 已有内容（缓存先画／重试）时不转圈盖住列表，只在空手时显加载态。
+        isLoading = snapshots.isEmpty && !hasCache
         loadFailed = false
-        loadingIndicator.startAnimating()
+        if isLoading { loadingIndicator.startAnimating() }
         refreshEmptyState()
+        heldServerResult = nil
+        // 先画本地：缓存与 fetch 并发发起，但回填对账必须等缓存
+        // （含待同步账）载入——fetch 先回先扣住，缓存回包载入账、
+        // 画完缓存再消费扣住的结果；缓存先回则 fetch 回来直接回填。
+        if let capturedAccountId = capturedAccountId {
+            BearySnapshotCache.load(accountId: capturedAccountId, entryId: entryId) { [weak self] record in
+                guard let self = self, self.loadSeq == seq,
+                      SessionManager.shared.currentUser?.id == capturedAccountId else { return }
+                self.cacheLoadedSeq = seq
+                if let record = record {
+                    self.hasCache = true
+                    self.pendingClear = record.pendingClear == true
+                    // 合并待同步账：磁盘账为底，本轮加载期间用户已
+                    // 动过的星标以内存现值为准（含已销账的缺席），
+                    // 缓存回包不把刚改的星标账盖回旧值。
+                    var mergedPending = Dictionary(uniqueKeysWithValues: (record.pendingStarred ?? [:]).compactMap { key, value in
+                        Int(key).map { ($0, value) }
+                    })
+                    for snapshotId in self.localStarredOverrides.keys {
+                        mergedPending[snapshotId] = self.pendingStarred[snapshotId]
+                    }
+                    self.pendingStarred = mergedPending
+                    var cached = record.snapshots
+                    for (snapshotId, starred) in self.localStarredOverrides {
+                        if let row = cached.firstIndex(where: { $0.id == snapshotId }) {
+                            cached[row].starred = starred ? 1 : 0
+                        }
+                    }
+                    self.snapshots = cached
+                    self.isLoading = false
+                    self.loadingIndicator.stopAnimating()
+                    self.loadFailed = false
+                    self.refreshEmptyState()
+                    self.updateTableHeight()
+                    self.tableView.reloadData()
+                }
+                if let held = self.heldServerResult, held.seq == seq {
+                    self.heldServerResult = nil
+                    self.handleServerResult(held.result, entryId: entryId, seq: seq, capturedAccountId: capturedAccountId)
+                }
+            }
+        } else {
+            cacheLoadedSeq = seq
+        }
         BearyAPI.shared.fetchSnapshots(entryId: entryId) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isLoading = false
-                self.loadingIndicator.stopAnimating()
-                switch result {
-                case .success(let snapshots):
-                    self.loadFailed = false
-                    self.snapshots = snapshots
-                case .failure:
-                    // 失败只留内联空态＋重试钮（polish-p4-29）：不再叠 toast 双报。
-                    self.loadFailed = true
-                    self.snapshots = []
+                guard let self = self, self.loadSeq == seq,
+                      SessionManager.shared.currentUser?.id == capturedAccountId else { return }
+                // 缓存还没载入：扣住服务端结果，等缓存回包载入
+                // 待同步账后再对账回填，不拿空账覆盖账本。
+                guard self.cacheLoadedSeq >= seq else {
+                    self.heldServerResult = (seq: seq, result: result)
+                    return
                 }
-                self.refreshEmptyState()
-                self.updateTableHeight()
-                self.tableView.reloadData()
+                self.handleServerResult(result, entryId: entryId, seq: seq, capturedAccountId: capturedAccountId)
             }
         }
+    }
+
+    /// 服务端列表结果处理（缓存载入后才调，见 loadSnapshots）：
+    /// 成功走 reconcile 对账回填；失败有缓存继续显缓存。
+    private func handleServerResult(_ result: Result<[BearyEntrySnapshot], APIError>, entryId: String, seq: Int, capturedAccountId: Int?) {
+        guard loadSeq == seq, SessionManager.shared.currentUser?.id == capturedAccountId else { return }
+        isLoading = false
+        loadingIndicator.stopAnimating()
+        switch result {
+        case .success(let serverSnapshots):
+            loadFailed = false
+            reconcile(serverSnapshots: serverSnapshots, entryId: entryId, seq: seq)
+        case .failure:
+            // 有缓存继续显缓存（离线先画），失败空态只留给
+            // 从没拉到过、本地也没有的篇。
+            if hasCache {
+                loadFailed = false
+                // 加载期间改过的星标账在此统一落盘（缓存载入前
+                // saveCache 被守卫跳过，见 saveCache）。
+                saveCache(entryId: entryId)
+            } else {
+                loadFailed = true
+                snapshots = []
+            }
+            refreshEmptyState()
+            updateTableHeight()
+            tableView.reloadData()
+        }
+    }
+
+    /// 服务端列表回填 + 离线待同步对账：待清空先重放 DELETE（成功才
+    /// 显空、离线失败继续藏列表等下次、非离线失败销账显服务端列表）；
+    /// 待星标逐条比对——服务端已是目标态直接销账（不重复取反），
+    /// 不是才调取反接口，离线失败留账、其余失败销账回服务端值。
+    private func reconcile(serverSnapshots: [BearyEntrySnapshot], entryId: String, seq: Int) {
+        if pendingClear {
+            snapshots = []
+            refreshEmptyState()
+            updateTableHeight()
+            tableView.reloadData()
+            BearyAPI.shared.clearSnapshots(entryId: entryId) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.loadSeq == seq else { return }
+                    switch result {
+                    case .success:
+                        self.pendingClear = false
+                        self.pendingStarred = [:]
+                        self.saveCache(entryId: entryId)
+                    case .failure(let error) where error.isOffline:
+                        self.saveCache(entryId: entryId)
+                    case .failure:
+                        self.pendingClear = false
+                        self.snapshots = serverSnapshots
+                        self.refreshEmptyState()
+                        self.updateTableHeight()
+                        self.tableView.reloadData()
+                        self.saveCache(entryId: entryId)
+                    }
+                }
+            }
+            return
+        }
+        var merged = serverSnapshots
+        var replay: [(snapshotId: Int, target: Bool, serverValue: Bool)] = []
+        for (snapshotId, target) in Array(pendingStarred) {
+            guard let row = merged.firstIndex(where: { $0.id == snapshotId }) else {
+                // 服务端已无这条（过期清理／别端清空）：待同步无对象，销账。
+                pendingStarred.removeValue(forKey: snapshotId)
+                continue
+            }
+            if merged[row].isStarred == target {
+                pendingStarred.removeValue(forKey: snapshotId)
+            } else {
+                replay.append((snapshotId, target, merged[row].isStarred))
+                merged[row].starred = target ? 1 : 0
+            }
+        }
+        for (snapshotId, starred) in localStarredOverrides {
+            if let row = merged.firstIndex(where: { $0.id == snapshotId }) {
+                merged[row].starred = starred ? 1 : 0
+            }
+        }
+        snapshots = merged
+        refreshEmptyState()
+        updateTableHeight()
+        tableView.reloadData()
+        saveCache(entryId: entryId)
+        for item in replay {
+            BearyAPI.shared.toggleSnapshotStar(entryId: entryId, snapshotId: item.snapshotId) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.loadSeq == seq else { return }
+                    switch result {
+                    case .success(let resp):
+                        let starred = (resp.starred ?? 0) == 1
+                        self.pendingStarred.removeValue(forKey: item.snapshotId)
+                        if let row = self.snapshots.firstIndex(where: { $0.id == item.snapshotId }) {
+                            self.snapshots[row].starred = starred ? 1 : 0
+                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                        }
+                        self.saveCache(entryId: entryId)
+                    case .failure(let error) where error.isOffline:
+                        // 留账等下次对账，界面保持目标态。
+                        self.saveCache(entryId: entryId)
+                    case .failure:
+                        self.pendingStarred.removeValue(forKey: item.snapshotId)
+                        if let row = self.snapshots.firstIndex(where: { $0.id == item.snapshotId }) {
+                            self.snapshots[row].starred = item.serverValue ? 1 : 0
+                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                        }
+                        self.saveCache(entryId: entryId)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 当前列表 + 待同步账落盘（账号桶隔离；无登录账号不写）。
+    private func saveCache(entryId: String) {
+        guard let accountId = accountId else { return }
+        // 本轮缓存还没载入时内存账不全（磁盘账未读入），此时落盘
+        // 会把磁盘上的离线星标/清空账覆盖掉；等缓存载入、回填或
+        // 失败处理时再统一落盘。
+        guard cacheLoadedSeq >= loadSeq else { return }
+        hasCache = true
+        BearySnapshotCache.save(accountId: accountId, entryId: entryId, record: BearySnapshotCache.Record(
+            savedAt: Date().timeIntervalSince1970,
+            snapshots: snapshots,
+            pendingStarred: Dictionary(uniqueKeysWithValues: pendingStarred.map { (String($0.key), $0.value) }),
+            pendingClear: pendingClear
+        ))
     }
 
     /// 清空钮只在有快照且不在途时可用：空态／加载／失败隐藏，
@@ -267,6 +461,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     private func clearSnapshots() {
         guard let entryId = entry.id, !entryId.isEmpty, !isClearing else { return }
+        // 作废在途的列表加载：清空前拉的服务端列表晚到不许把已清
+        // 的快照画回来（缓存先画后清空可在刷新完成前点）。
+        loadSeq += 1
+        // 清空作废在途加载后缓存状态以当前内存为准，清空自己的
+        // 落盘不被 saveCache 的未载入守卫挡下；扣住的服务端结果
+        // 一并作废。
+        cacheLoadedSeq = loadSeq
+        heldServerResult = nil
         isClearing = true
         refreshClearButton()
         BearyAPI.shared.clearSnapshots(entryId: entryId) { [weak self] result in
@@ -277,6 +479,20 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                 case .success:
                     self.loadFailed = false
                     self.snapshots = []
+                    self.pendingClear = false
+                    self.pendingStarred = [:]
+                    self.saveCache(entryId: entryId)
+                    self.refreshEmptyState()
+                    self.updateTableHeight()
+                    self.tableView.reloadData()
+                case .failure(let error) where error.isOffline:
+                    // 离线清空先本地生效、记待同步账，下次拉到服务端
+                    // 列表时重放 DELETE（见 reconcile）。
+                    self.loadFailed = false
+                    self.snapshots = []
+                    self.pendingClear = true
+                    self.pendingStarred = [:]
+                    self.saveCache(entryId: entryId)
                     self.refreshEmptyState()
                     self.updateTableHeight()
                     self.tableView.reloadData()
@@ -408,10 +624,23 @@ extension BearySnapshotListViewController: UITableViewDataSource, UITableViewDel
             snapshot: snapshot,
             onStarChanged: { [weak self] snapshotId, starred in
                 guard let self = self else { return }
+                self.localStarredOverrides[snapshotId] = starred
                 if let row = self.snapshots.firstIndex(where: { $0.id == snapshotId }) {
                     self.snapshots[row].starred = starred ? 1 : 0
                     self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
                 }
+                // 星标变化（含乐观翻转／回滚／服务端确认）同步进缓存，
+                // 离线重开列表星标不丢；待同步账由 onStarPending 单记。
+                if let entryId = self.entry.id { self.saveCache(entryId: entryId) }
+            },
+            onStarPending: { [weak self] snapshotId, target in
+                guard let self = self else { return }
+                if let target = target {
+                    self.pendingStarred[snapshotId] = target
+                } else {
+                    self.pendingStarred.removeValue(forKey: snapshotId)
+                }
+                if let entryId = self.entry.id { self.saveCache(entryId: entryId) }
             },
             onRestoreToEditor: { [weak self] snapshot in
                 self?.onRestoreSnapshotToEditor?(snapshot)
