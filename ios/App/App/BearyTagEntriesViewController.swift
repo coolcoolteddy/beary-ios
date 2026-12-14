@@ -162,7 +162,7 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private func installBatchSelect() {
         var actions = BearyBatchOperations.standardActions()
-        actions[2] = BearyBatchAction(key: "untag",
+        actions[1] = BearyBatchAction(key: "untag",
                                       title: NSLocalizedString("batch.untag", comment: ""),
                                       iconName: "icon_tag")
         let controller = BearyBatchOperations.makeController(

@@ -394,11 +394,17 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.surface3
         buildViews()
         buildConstraints()
         loadAvatarImage()
         refreshPreview()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 微明度分组底（2026-12-14 首期）：present 在 viewDidLoad 后写
+        // surface3，故在 willAppear 覆盖为灰底衬白/亮开关卡。
+        view.backgroundColor = BearyColors.groupedSheetBackground
     }
 
     override func viewDidLayoutSubviews() {
@@ -447,15 +453,15 @@ final class BearyShareImageOptionsViewController: UIViewController {
         titleLabel.text = NSLocalizedString("diary.save_image", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
 
-        cardView.backgroundColor = BearyColors.surface1
-        cardView.layer.cornerRadius = BearyCorners.single
+        cardView.backgroundColor = BearyColors.groupedSheetCard
+        cardView.layer.cornerRadius = BearyCorners.groupedCard
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = BearySpace.md
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
         // 审查批3-27：开关行走 BearySheetCardView.makeSwitchRow 构造器
-        // （原手工拼法原样收口）；卡底色改 sheetCard 待预览，不在此支。
+        // （原手工拼法原样收口）；卡底色 2026-12-14 改 groupedSheetCard。
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
             titleLabel: authorTitleLabel,
             toggle: authorSwitch,

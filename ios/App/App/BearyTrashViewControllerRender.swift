@@ -395,21 +395,21 @@ extension BearyTrashViewController {
         // 回收站操作菜单改走共享确认底 sheet（原 UIAlertController
         // .actionSheet，标题/选项文案与回调一字不动；iPad popover 锚点
         // 随容器走，不再单独设；rowView 参数保留以免改动调用方）。
-        BearyConfirmSheet.show(
+        BearyConfirmSheet.showGrouped(
             from: self,
             title: "",
             message: nil,
-            actions: [
+            groups: [[
                 BearyConfirmSheet.Action(title: NSLocalizedString("trash.recheck.restore", comment: ""), style: .default) { [weak self] in
                     guard let self = self,
                           let button = self.restoreEntries.button(forID: identifier) else { return }
                     self.restoreTapped(button)
-                },
-                BearyConfirmSheet.Action(title: NSLocalizedString("trash.delete_permanently", comment: ""), style: .destructive) { [weak self] in
+                }],
+                [BearyConfirmSheet.Action(title: NSLocalizedString("trash.delete_permanently", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self,
                           let button = self.purgeEntries.button(forID: identifier) else { return }
                     self.purgeTapped(button)
-                },
+                }],
             ]
         )
     }

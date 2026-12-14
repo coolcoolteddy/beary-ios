@@ -3,7 +3,8 @@ import UIKit
 // ===== 日记 ••• 菜单共用 builder（2026-12-11 Li 定）=====
 // 时间线卡片 ••• 与详情页 ••• 是同一份菜单：两边行数内容完全一样，
 // 都调 BearyDiaryMoreMenu.actions，不按页面开关行。
-// 8 行（固定顺序）：置顶／收藏／编辑内容／快照／暗格／上锁／保存为图片／删除。
+// 8 行 5 组（2026-12-14 Li 定语义版）：[编辑内容]／[置顶、收藏]／
+// [保存为图片、快照]／[暗格、上锁]／[删除]，危险单独最后。
 // 各行回调由调用方给；回调为 nil 的行不显示（上锁两边都没接线、行开关
 // 留着等上锁支；保存为图片详情页已接（#3213 已合入 main），时间线未接）。
 // 暗格行按状态写移入／移出暗格（2026-12-13 Li 定，不再叫隐私）：
@@ -51,32 +52,43 @@ enum BearyDiaryMoreMenu {
         var onDelete: (() -> Void)?
     }
 
-    /// 按 Config 拼出 ••• 菜单 action 列表（8 行固定顺序，见文件头注释）。
+    /// 按 Config 拼出 ••• 菜单分组（2026-12-14 Li 定 5 组语义版）：
+    /// [编辑内容]／[置顶、收藏]／[保存为图片、快照]／[移入暗格、上锁]／
+    /// [删除]，危险单独最后；回调为 nil 的行不显示、空组滤掉。
     /// 收藏行直接复用 BearyBookmarkStore.menuAction（两页早已共用同一份）。
-    static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
-        var actions: [BearyConfirmSheet.Action] = []
-        if let onPinToggle = config.onPinToggle {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
-        }
-        actions.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
+    static func groupedActions(for entry: Entry, in viewController: UIViewController, config: Config) -> [[BearyConfirmSheet.Action]] {
+        var editGroup: [BearyConfirmSheet.Action] = []
         if let onEdit = config.onEdit {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.edit_content", comment: ""), style: .default, handler: onEdit, iconName: "icon_edit"))
+            editGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.edit_content", comment: ""), style: .default, handler: onEdit, iconName: "icon_edit"))
+        }
+        var stateGroup: [BearyConfirmSheet.Action] = []
+        if let onPinToggle = config.onPinToggle {
+            stateGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
+        }
+        stateGroup.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
+        var exportGroup: [BearyConfirmSheet.Action] = []
+        if let onSaveAsImage = config.onSaveAsImage {
+            exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
         }
         if config.showSnapshot, let onSnapshot = config.onSnapshot {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_camera"))
+            exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_camera"))
         }
+        var privacyGroup: [BearyConfirmSheet.Action] = []
         if let onVaultSheet = config.onVaultSheet {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isArchived ? "vault.move_out" : "diary.archive", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_archive"))
+            privacyGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isArchived ? "vault.move_out" : "diary.archive", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_archive"))
         }
         if let onLockToggle = config.onLockToggle {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock" : "icon_lock_open"))
+            privacyGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock" : "icon_lock_open"))
         }
-        if let onSaveAsImage = config.onSaveAsImage {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
-        }
+        var deleteGroup: [BearyConfirmSheet.Action] = []
         if let onDelete = config.onDelete {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive, handler: onDelete, iconName: "icon_trash"))
+            deleteGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive, handler: onDelete, iconName: "icon_trash"))
         }
-        return actions
+        return [editGroup, stateGroup, exportGroup, privacyGroup, deleteGroup].filter { !$0.isEmpty }
+    }
+
+    /// 摊平版（兼容旧调用方；新调用走 groupedActions＋showGrouped）。
+    static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
+        groupedActions(for: entry, in: viewController, config: config).flatMap { $0 }
     }
 }

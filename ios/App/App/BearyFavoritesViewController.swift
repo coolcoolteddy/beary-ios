@@ -305,7 +305,7 @@ final class BearyFavoritesViewController: UIViewController {
 
     private func installBatchSelect() {
         var actions = BearyBatchOperations.standardActions()
-        actions[4] = BearyBatchAction(key: "unbookmark",
+        actions[2] = BearyBatchAction(key: "unbookmark",
                                       title: NSLocalizedString("timeline.foot.unbookmark", comment: ""),
                                       iconName: "icon_bookmark_fill")
         let controller = BearyBatchOperations.makeController(

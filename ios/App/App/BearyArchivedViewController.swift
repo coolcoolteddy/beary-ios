@@ -370,7 +370,7 @@ final class BearyArchivedViewController: UIViewController {
 
     func installBatchSelect() {
         var actions = BearyBatchOperations.standardActions()
-        actions[3] = BearyBatchAction(key: "unvault",
+        actions[4] = BearyBatchAction(key: "unvault",
                                       title: NSLocalizedString("batch.unvault", comment: ""),
                                       iconName: "icon_archive")
         let controller = BearyBatchOperations.makeController(

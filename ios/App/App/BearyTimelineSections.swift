@@ -490,7 +490,7 @@ extension BearyTimelineViewController {
     /// 同一份 8 行，行与图标见该文件；本函数只给回调，顺序/语义不动。
     /// 暗格行随本次统一成进隐私页（时间线原来的一键放进作废）。
     func presentTimelineMoreMenu(entry: Entry) {
-        let actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+        let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
             onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
             onEdit: { [weak self] in self?.onEditEntry?(entry) },
             showSnapshot: !entry.isArchived,
@@ -507,6 +507,6 @@ extension BearyTimelineViewController {
         ))
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。
         guard presentedViewController == nil else { return }
-        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
+        BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
     }
 }

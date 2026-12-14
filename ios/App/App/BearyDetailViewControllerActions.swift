@@ -35,9 +35,9 @@ extension BearyDetailViewController {
     /// 见 handlePinToggle）。保存为图片行接 builder 预留回调（#3213 已在
     /// main）；快照行暗格篇照常显示（2026-12-10 Li 定）。
     func presentDetailMoreMenu() {
-        var actions: [BearyConfirmSheet.Action] = []
+        var groups: [[BearyConfirmSheet.Action]] = []
         if isAuthor {
-            actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+            groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle() },
                 onEdit: { [weak self] in
                     guard let self = self else { return }
@@ -76,7 +76,7 @@ extension BearyDetailViewController {
         // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
         // 审计 2026-11-02 弹窗组：present 不写死 animated，走减动效口径
         // （BearyConfirmSheet.show 内部已走 BearyMotion.animated）。
-        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
+        BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
     }
 
     /// 菜单置顶入口（2026-12-11：详情页与时间线同一份菜单后新增；逻辑与
