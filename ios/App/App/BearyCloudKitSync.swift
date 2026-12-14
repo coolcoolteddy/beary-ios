@@ -589,17 +589,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
-    /// 注销清本机数据：媒体共享目录整清（持久目录＋保全区＋旧
-    /// Caches 两目录，无账号维度可分）。与迁移逐文件互斥，迁移
-    /// 不会把已清字节拷回来；清后访问按需重建空目录。
-    static func purgeAllMediaStores() {
+    /// 注销清共享媒体（本地化批4支14）：媒体目录内容寻址、无账号
+    /// 维度，整清会误伤游客桶与本机其他账号桶仍引用的原图（本地
+    /// 唯一字节，删了真丢）。改按归属选择性清：只删注销账号引用、
+    /// 且其他桶不再引用的哈希文件（四目录同删）；无人引用的孤儿
+    /// 字节保留（归属不明，不误伤优先）。与迁移逐文件互斥、代次
+    /// 递增防在途装入把已清字节写回来；目录本身不删。
+    static func purgeMediaFiles(hashes: Set<String>) {
+        let targets = hashes.filter { isContentHash($0) }
+        guard !targets.isEmpty else { return }
         mediaFileLock.withLock {
             mediaPurgeGeneration += 1
             for dir in [
                 legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
                 mediaCacheDirectory(), mediaRescueDirectory(),
             ] {
-                try? FileManager.default.removeItem(at: dir)
+                for hash in targets {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(hash))
+                }
             }
         }
     }

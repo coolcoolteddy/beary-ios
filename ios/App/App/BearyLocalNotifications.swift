@@ -385,6 +385,47 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
+    /// 注销清本地通知（本地化批4支14）：只撤 userInfo 归属注销
+    /// 账号的待发送与已送达（那年今日／留话正文含日记信息，账号
+    /// 没了不得再弹）；无归属的旧待发送一并撤（重算会按新身份
+    /// 重排），测试通知不碰。先推进代次作废在途重算提交，删除走
+    /// 串行提交队列；注销后 refreshAll 按游客重排同标识提醒时
+    /// userInfo 已是游客桶，不会被本清理误删（归属过滤）。
+    func purgeForDeletedAccount(accountId: Int) {
+        let gen = nextGeneration()
+        setLatestAccountId(nil)
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { [weak self] requests in
+            guard let self = self else { return }
+            let ids = requests.filter { request in
+                guard request.identifier.hasPrefix("beary.local."),
+                      !request.identifier.hasPrefix("beary.local.test-") else { return false }
+                let owner = request.content.userInfo["accountId"] as? Int
+                return owner == nil || owner == accountId
+            }.map(\.identifier)
+            guard !ids.isEmpty else { return }
+            self.commitQueue.async {
+                guard self.isCurrentGeneration(gen) else { return }
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+        }
+        center.getDeliveredNotifications { [weak self] notifications in
+            guard let self = self else { return }
+            let ids = notifications.filter { notification in
+                let request = notification.request
+                guard request.identifier.hasPrefix("beary.local."),
+                      !request.identifier.hasPrefix("beary.local.test-") else { return false }
+                let owner = request.content.userInfo["accountId"] as? Int
+                return owner == nil || owner == accountId
+            }.map { $0.request.identifier }
+            guard !ids.isEmpty else { return }
+            self.commitQueue.async {
+                guard self.isCurrentGeneration(gen) else { return }
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
+
     /// 发布成功即撤：收到服务端返回的日记编号时，按账号与发布日（本地日）
     /// 撤掉当晚 21:00 的提醒，不等本地补拉落盘。发布成功即服务端已落库，
     /// 当天算写完，提醒不该再弹；本地同步完成后的重算再校正全量排程。

@@ -486,29 +486,47 @@ final class SessionManager {
         syncRevenueCatIdentity()
     }
 
-    /// 注销成功后清本机该账号数据（流程断点审计 C8-5）：日记桶
-    /// （活盘/staging/.bak/同步状态）、草稿与草稿图、日记本与封面、
-    /// 冲突快照、收藏标记、详情/搜索/个人页磁盘缓存（正文快照，
-    /// 走各自 purge 的代次屏障，排队中的写不会把已清缓存写回来）、
-    /// 该账号图片/实况磁盘缓存桶，以及不分账号的共享媒体存储
-    /// （持久目录 icloud-media 内容寻址媒体、保全区与旧 Caches
-    /// 两目录——无账号维度可分，整清）。
+    /// 注销成功后清本机该账号数据（流程断点审计 C8-5＋本地化
+    /// 批4支14 逐项补齐）：日记桶（活盘/staging/.bak/同步状态）、
+    /// 草稿与草稿图、日记本与封面、冲突快照、收藏标记、语音与
+    /// 转录 sidecar（同在 beary_voice_<id>）、草稿／日记文件附件、
+    /// 本人搜索 FTS 索引、模板、日历快照、统计／照片索引缓存、
+    /// 编辑检查点、详情/搜索/个人页磁盘缓存（正文快照，走各自
+    /// purge 的代次屏障，排队中的写不会把已清缓存写回来）、该
+    /// 账号图片/实况磁盘缓存桶、小组件快照（归属该账号才擦）、
+    /// 本地通知（归属该账号的待发送与已送达）。
+    /// 共享媒体（icloud-media 内容寻址）按归属选择性清：只删该
+    /// 账号引用且其他桶不再引用的哈希，不整清误伤游客／其他
+    /// 账号的本地唯一字节；归属不明的孤儿字节保留。
     /// 只走注销路径；退出登录不清日记、不清缓存的口径不变
-    /// （signOutLocally 不调本函数）。应用支持目录里的日记库
-    /// 不在此列（该账号的已按上方名单删）；
+    /// （signOutLocally 不调本函数）。
     /// 用户自己 iCloud 里的数据不在此清，注销 toast 文案已按此收口，
     /// 不再说全部删除。
     func clearLocalDataForDeletedAccount(accountId: Int) {
-        // 媒体缓存先清且不依赖应用支持目录：取不到 base 时也不能
-        // 让照片副本残留。图片/实况走各自 purgeAccount 的代次屏障，
-        // 在途写入不会把已清的账号桶写回来；共享两目录无代次屏障，
-        // 整目录删除，后续访问按需重建空目录。
+        // 媒体引用集先扫（删桶前）：该账号名下 JSON 里引用的内容
+        // 哈希，减去其他桶 JSON 仍引用的，才是可删集。取不到
+        // base 时引用集为空、共享媒体不动（不误伤），图片/实况
+        // 账号桶照清。
+        let base = FileManager.appSupportDirectory
+        var mediaHashesToPurge: Set<String> = []
+        if let base = base {
+            mediaHashesToPurge = Self.deletedAccountMediaHashes(base: base, accountId: accountId)
+        }
+        // 图片/实况走各自 purgeAccount 的代次屏障，在途写入不会把
+        // 已清的账号桶写回来。
         BearyImageLoader.shared.purgeAccount(accountId)
         BearyLivePhotoLoader.shared.purgeAccount(accountId)
-        // 共享媒体存储整清（持久目录＋保全区＋旧 Caches 两目录，
-        // 与存量迁移互斥，迁移不会把已清字节拷回来）。
-        BearyCloudKitSync.purgeAllMediaStores()
-        guard let base = FileManager.appSupportDirectory else { return }
+        BearyCloudKitSync.purgeMediaFiles(hashes: mediaHashesToPurge)
+        // 搜索索引同步关库删文件；小组件／本地通知按归属清。
+        BearyMineSearchIndex.shared.purge(accountId: accountId)
+        BearyWidgetSnapshotWriter.purgeForDeletedAccount(accountId: accountId)
+        BearyLocalNotifications.shared.purgeForDeletedAccount(accountId: accountId)
+        // 日历／统计／照片缓存先走各自 purge 的代次屏障（弃写排队
+        // 中的写），文件本身再随下方名单同步删，不等异步队列。
+        BearyCalendarSnapshotStore.purge(accountId: accountId)
+        BearyProfileStatsCache.purge(bucket: "\(accountId)")
+        BearyProfilePhotosCache.purge(bucket: "\(accountId)")
+        guard let base = base else { return }
         let names = [
             "beary_entry_sync_\(accountId)",
             "beary_entry_sync_\(accountId).staging",
@@ -519,17 +537,41 @@ final class SessionManager {
             "beary_diary_books_\(accountId).json",
             "beary_diary_book_covers_\(accountId)",
             "beary_sync_conflict_snapshots_\(accountId)",
+            // 语音录音＋转录 sidecar 同桶；附件草稿桶与日记桶；
+            // 模板；搜索索引边车（主库已由索引 purge 关库后删，
+            // 此处兜底）；日历／统计／照片缓存文件。
+            "beary_voice_\(accountId)",
+            "beary_draft_attachments_\(accountId)",
+            "beary_entry_attachments_\(accountId)",
+            "beary_diary_templates_\(accountId).json",
+            "beary_mine_search_\(accountId).sqlite3",
+            "beary_mine_search_\(accountId).sqlite3-wal",
+            "beary_mine_search_\(accountId).sqlite3-shm",
+            "beary_mine_search_\(accountId).sqlite3-journal",
+            "beary_calendar_snapshot_\(accountId)",
+            "beary_profile_stats_cache_\(accountId).json",
+            "beary_profile_photos_cache_\(accountId).json",
         ]
         for name in names {
             try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
         }
-        // 草稿损坏备份（beary_draft_v3_<id>.json.corrupt-*.bak）同清。
-        let corruptPrefix = "beary_draft_v3_\(accountId).json.corrupt-"
+        // 前缀扫：草稿损坏备份、编辑检查点（含 .tmp 与损坏备份，
+        // 文件名 beary_edit_checkpoint_<id>_<entryId>.json*）。
+        let prefixes = [
+            "beary_draft_v3_\(accountId).json.corrupt-",
+            "beary_edit_checkpoint_\(accountId)_",
+        ]
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
-        for name in existing where name.hasPrefix(corruptPrefix) {
+        for name in existing where prefixes.contains(where: { name.hasPrefix($0) }) {
             try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
         }
         UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.\(accountId)")
+        // 转录同意与额度按账号记在 UserDefaults，同清。
+        UserDefaults.standard.removeObject(forKey: "beary_transcript_consent_v1_\(accountId)")
+        let remainingPrefix = "beary_transcript_remaining_\(accountId)_"
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(remainingPrefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         // 正文快照缓存按账号分桶（beary_detail_cache_<id>_*.json 等）：
         // 此前注销不清，详情/搜索快照里的日记正文留在本机，与
         // 「本机日记已删除」的提示不符（C8-5 残留）。
@@ -537,6 +579,94 @@ final class SessionManager {
         BearySearchCache.purge(bucket: "\(accountId)")
         BearyProfileCache.purge(bucket: "\(accountId)")
         BearyProfileCache.purgeViewerBuckets(viewerId: accountId)
+    }
+
+    /// 注销共享媒体可删集：扫 Application Support 顶层条目里的
+    /// JSON 文本抽 64 位内容哈希——顶层名带该账号 id 的算该账号
+    /// 引用，其余（游客桶、其他账号桶、无账号维度文件）算保护
+    /// 引用；可删 = 该账号引用 − 保护引用。媒体目录本身
+    /// （icloud-media／media-rescue，文件名即哈希）与二进制桶
+    /// （语音／附件／草稿图）不扫：前者扫了会把全部哈希算成
+    /// 保护引用、一个都删不掉，后者不含哈希引用文本。单文件
+    /// 超过上限跳过（宁可留孤儿，不卡注销主线程太久）。
+    private static func deletedAccountMediaHashes(base: URL, accountId: Int) -> Set<String> {
+        let fm = FileManager.default
+        let topLevel = (try? fm.contentsOfDirectory(atPath: base.path)) ?? []
+        var owned: Set<String> = []
+        var protectedHashes: Set<String> = []
+        let idToken = "_\(accountId)"
+        for name in topLevel {
+            if name == "icloud-media" || name == "media-rescue" { continue }
+            let url = base.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            // 该账号条目：名中带 _<id> 且其后不是数字（防 id 前缀
+            // 误伤更长 id 的桶，如注销 12 扫到 _123 的桶）。
+            let isOwned = Self.nameBelongsToAccount(name, idToken: idToken)
+            let scanned = Self.contentHashes(inJSONUnder: url, isDirectory: isDir.boolValue)
+            if isOwned {
+                owned.formUnion(scanned.hashes)
+            } else {
+                // 保护集扫不全（超限文件跳过）时宁可一个不删，
+                // 不拿半截保护集去删其他桶仍引用的字节。
+                guard scanned.complete else { return [] }
+                protectedHashes.formUnion(scanned.hashes)
+            }
+        }
+        return owned.subtracting(protectedHashes)
+    }
+
+    private static func nameBelongsToAccount(_ name: String, idToken: String) -> Bool {
+        var searchStart = name.startIndex
+        while let range = name.range(of: idToken, range: searchStart..<name.endIndex) {
+            let after = range.upperBound
+            if after == name.endIndex || !name[after].isNumber {
+                return true
+            }
+            searchStart = range.upperBound
+        }
+        return false
+    }
+
+    /// 递归抽 JSON 文件文本里的 64 位小写十六进制串（内容哈希
+    /// 引用形态）；只读 .json，非 JSON 与超限文件跳过。
+    private static func contentHashes(inJSONUnder url: URL, isDirectory: Bool) -> (hashes: Set<String>, complete: Bool) {
+        let fm = FileManager.default
+        var files: [URL] = []
+        if isDirectory {
+            if let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) {
+                for case let file as URL in enumerator where file.pathExtension == "json" {
+                    files.append(file)
+                }
+            }
+        } else if url.pathExtension == "json" {
+            files.append(url)
+        }
+        var hashes: Set<String> = []
+        var complete = true
+        let maxBytes = 32 * 1024 * 1024
+        for file in files {
+            let size = (try? fm.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
+            guard let size = size, size.intValue <= maxBytes,
+                  let data = try? Data(contentsOf: file) else {
+                complete = false
+                continue
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            var run = ""
+            for ch in text {
+                if ch.isHexDigit && !ch.isUppercase {
+                    run.append(ch)
+                } else {
+                    // 只认恰好 64 位的整串；更长的十六进制串不是
+                    // 内容哈希引用，不从中间截 64 位误认。
+                    if run.count == 64 { hashes.insert(run) }
+                    run = ""
+                }
+            }
+            if run.count == 64 { hashes.insert(run) }
+        }
+        return (hashes, complete)
     }
 
     /// 第七轮审计 03：登出回包是否仍属于当前账号。两条登出入口（设置页

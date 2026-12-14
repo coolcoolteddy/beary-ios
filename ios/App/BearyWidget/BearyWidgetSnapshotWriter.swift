@@ -44,6 +44,21 @@ enum BearyWidgetSnapshotWriter {
         }
     }
 
+    /// 注销清小组件快照（本地化批4支14）：快照归属注销账号才擦
+    /// （含缩略图）并刷新时间线；已是游客／其他账号快照不动。
+    /// 与 refresh 同队列串行：注销后 refresh 写游客态在前则本清
+    /// 看到游客快照跳过，在后则先擦旧再写新，两种序都不残留。
+    static func purgeForDeletedAccount(accountId: Int) {
+        queue.async {
+            let snapshot = lastWritten ?? BearyWidgetShared.readSnapshot()
+            guard let snapshot = snapshot, snapshot.accountId == accountId else { return }
+            BearyWidgetShared.wipeSnapshotAndThumbnails()
+            lastWritten = nil
+            thumbnailAttempts = []
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
     static func refresh() {
         queue.async {
             let user = SessionManager.shared.currentUser
