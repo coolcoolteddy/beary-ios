@@ -315,10 +315,9 @@ private final class BearyToastView: UIView {
     init(message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         super.init(frame: .zero)
         backgroundColor = BearyColors.surface3
-        // 2026-11-02 定版第 2 组：Toast 补 hairline 阴影（0.08 / 4 / (0, 1)）；
-        // 2026-11-07 微明度定版：1px line 描边已随分层改明度阶一并去掉，底改 surface3。
-        BearyShadow.applyHairline(to: layer)
-        layer.borderWidth = 0
+        // 悬浮 toast 走 L1 三层暖灰影（2026-12-14 统一口径，旧 hairline
+        // 单层作废）；圆角半高随 bounds，首次 layoutSubviews 时 apply
+        // （init 时 bounds 为零，影形算不出）。
         // U9：有动作入口时容器须接点按（仅钮本身可点）；无动作时保持旧版
         // 不参与触摸，瞬时提示不吞下方内容的点按。
         if let actionTitle = actionTitle, let action = action {
@@ -395,6 +394,28 @@ private final class BearyToastView: UIView {
         layer.cornerRadius = bounds.height / 2
         // 阴影在 bounds 外：clipsToBounds 会裁掉阴影，故不裁剪；label 内缩 18/10，无溢出。
         clipsToBounds = false
+        refreshLayeredShadow()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            shadowedHeight = 0
+            refreshLayeredShadow()
+        }
+    }
+
+    /// L1 影跟随：高变（多行／字号）时影形圆角随半高重 apply，
+    /// 宽变只跟 shadowPath；高不变不重建子层。
+    private var shadowedHeight: CGFloat = 0
+    private func refreshLayeredShadow() {
+        guard bounds.height > 0 else { return }
+        if bounds.height != shadowedHeight {
+            shadowedHeight = bounds.height
+            BearyShadow.applyL1(to: self, cornerRadius: bounds.height / 2)
+        } else {
+            BearyShadow.updateLayeredShadow(on: self)
+        }
     }
 }
 
@@ -403,7 +424,7 @@ private final class BearyToastView: UIView {
 /// 发布后台化底部 pill：底贴底栏顶沿之上 12pt（固定常数 -76，见 show；
 /// 栏藏起时 pill 仍悬在栏将回到的位置上方 12pt、不盖栏；找不到 Chrome
 /// 时回落安全区常数）、同 surface3 底、ink 字、14pt medium、10/18 内边距、
-/// 半高圆角、hairline 阴影；宽度按内容定（2026-11-17，见 init 内 stack 约束）。
+/// 半高圆角、L1 三层影；宽度按内容定（2026-11-17，见 init 内 stack 约束）。
 /// 结构：文案 label（进行中「正在发布…」）＋ 底部 2pt 进度条（track
 /// BearyColors.line、fill ink，内缩 14pt、底边之上 6pt，避开 pill 圆角）；
 /// 成功时 fill 走满、对勾 +「已发布」，2.0s 后淡出；失败时文案换调用方传的
@@ -481,8 +502,9 @@ final class BearyPublishPillView: UIView {
     init() {
         super.init(frame: .zero)
         backgroundColor = BearyColors.surface3
-        BearyShadow.applyHairline(to: layer)
-        layer.borderWidth = 0
+        // 悬浮发布 pill 走 L1 三层暖灰影（2026-12-14 统一口径，旧
+        // hairline 单层作废）；圆角半高随 bounds，首次 layoutSubviews
+        // 时 apply（init 时 bounds 为零）。
         isUserInteractionEnabled = false
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -548,6 +570,27 @@ final class BearyPublishPillView: UIView {
         fillView.layer.cornerRadius = 1
         clipsToBounds = false
         fillWidthConstraint?.constant = trackView.bounds.width * CGFloat(progress)
+        refreshLayeredShadow()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            shadowedHeight = 0
+            refreshLayeredShadow()
+        }
+    }
+
+    /// L1 影跟随：高变时影形圆角随半高重 apply，宽变只跟 shadowPath。
+    private var shadowedHeight: CGFloat = 0
+    private func refreshLayeredShadow() {
+        guard bounds.height > 0 else { return }
+        if bounds.height != shadowedHeight {
+            shadowedHeight = bounds.height
+            BearyShadow.applyL1(to: self, cornerRadius: bounds.height / 2)
+        } else {
+            BearyShadow.updateLayeredShadow(on: self)
+        }
     }
 
     /// 标题：单篇「正在发布…」，多篇「正在发布 N 篇」（发布中心在任务
@@ -677,7 +720,9 @@ final class BearyDeleteUndoBar: UIView {
         self.onUndo = onUndo
         super.init(frame: .zero)
         backgroundColor = BearyColors.surface3
-        layer.masksToBounds = true
+        // 悬浮撤销条走 L1 三层暖灰影（2026-12-14 统一口径）；影子层在
+        // bounds 外，masksToBounds 须关，文案／撤销钮内缩不溢出圆角。
+        layer.masksToBounds = false
         messageLabel.text = message
         messageLabel.font = BearyDynamicType.secondaryFont()
         messageLabel.textColor = BearyColors.ink
@@ -712,6 +757,27 @@ final class BearyDeleteUndoBar: UIView {
         super.layoutSubviews()
         // 多行时封顶圆角，避免整条变大胶囊；单行仍是半高药丸。
         layer.cornerRadius = min(bounds.height / 2, BearyCorners.single * 2)
+        refreshLayeredShadow()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            shadowedHeight = 0
+            refreshLayeredShadow()
+        }
+    }
+
+    /// L1 影跟随：高变时影形圆角随封顶半高重 apply，宽变只跟 shadowPath。
+    private var shadowedHeight: CGFloat = 0
+    private func refreshLayeredShadow() {
+        guard bounds.height > 0 else { return }
+        if bounds.height != shadowedHeight {
+            shadowedHeight = bounds.height
+            BearyShadow.applyL1(to: self, cornerRadius: min(bounds.height / 2, BearyCorners.single * 2))
+        } else {
+            BearyShadow.updateLayeredShadow(on: self)
+        }
     }
 
     /// 在容器底部弹出；同容器内旧的撤销条先撤掉（单槽）。
