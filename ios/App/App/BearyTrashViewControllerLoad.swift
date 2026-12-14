@@ -74,7 +74,8 @@ extension BearyTrashViewController {
         if let uid = bucketUid {
             let isGuestBucket = SessionManager.shared.currentUser == nil
             // 本地过期清理（阶段3对表第7项）：加载本地桶时按门控保留
-            // 天数（免费 30／Plus 90）清已超保留期的条目。游客桶本地即
+            // 天数（免费 30／Plus 90／已登录 Plus 态未知 fail-safe 90，
+            // 绝不按 30 真删）清已超保留期的条目。游客桶本地即
             // 权威、整桶清；登录桶只清只留本机条目，服务端条目不动
             // （真删归服务端，静默刷新随后对齐）。天数在主线程先取好
             // 再进后台队列，免得切号后按新账号门态清旧桶。

@@ -1,9 +1,9 @@
 import Foundation
 
 extension Notification.Name {
-    /// Plus 态翻转广播；userInfo["isPlus"] 为新值。refreshPlusStatus 在
-    /// /me 回包派生值与旧值不同时发；各页按需订阅（本批三页仍按各自
-    /// 出现／加载时机刷新，见 NOTES）。
+    /// Plus 态翻转广播；userInfo["isPlus"] 为新值。/me 回包落定
+    /// （applyRefreshMeResult）与 RevenueCat 权益缓存翻转时发；
+    /// 各页按需订阅（回收站到期通知订阅后强制重排）。
     static let bearyPlusStatusChanged = Notification.Name("bearyPlusStatusChanged")
 }
 
@@ -293,9 +293,10 @@ final class SessionManager {
     /// - user 原样透传：编辑资料页取 id；未登录（user 为 nil）时按非 Plus 计
     ///   （completion(false, nil)），与旧口径一致。
     func refreshPlusStatus(completion: @escaping (_ effectivePlus: Bool?, _ user: MeUser?) -> Void) {
-        // RevenueCat 权益与 /me 并行刷新：缓存翻转时广播 bearyPlusStatusChanged。
+        // RevenueCat 权益与 /me 并行刷新：翻转广播统一由
+        // applyRefreshMeResult（/me 落定）与 RevenueCat 缓存应用处发，
+        // 本处不再重复广播。
         BearyRevenueCat.shared.refreshEntitlement()
-        let previous = isPlus
         refreshMe { [weak self] result in
             guard let self else { completion(nil, nil); return }
             switch result {
@@ -314,9 +315,6 @@ final class SessionManager {
                     return
                 }
                 let plus = BearyPlusGate.isRealPlus(user: user)
-                if plus != previous {
-                    NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": plus])
-                }
                 completion(plus, user)
             case .failure:
                 completion(nil, nil)
@@ -330,6 +328,12 @@ final class SessionManager {
     private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?, completion: ((Result<MeUser?, APIError>) -> Void)?) {
         switch result {
         case .success(let user):
+            // Plus 翻转广播的旧值（本地化批1止血）：普通 refreshMe 此前
+            // 不广播翻转，回收站到期通知等订阅方只能等 refreshPlusStatus
+            // 或 RevenueCat 事件才重排；本处统一在 /me 落定后比对广播。
+            let previousPlus = self.isPlus
+            let revenueCatWasActive = BearyRevenueCat.shared.hasSyncedEntitlement
+                && BearyRevenueCat.shared.isPlusActive
             self.authUnknown = false
             self.identityResolved = true
             // 用户 id 变化即权威登录态变迁：先应用新态，再推代际，
@@ -353,6 +357,18 @@ final class SessionManager {
                 }
                 self.notifyUserChanged(user)
                 self.syncRevenueCatIdentity()
+                // 新态已确认（游客／三字段有结论／RevenueCat 有权益）且与
+                // 旧值不同才广播；三字段未知且无权益时不广播假的非 Plus，
+                // 等后续确认。切号清 RevenueCat 缓存时 syncIdentity 已
+                // 广播过 false（revenueCatWasActive 且新态非 Plus），不重发。
+                let newPlus = self.isPlus
+                let plusStateKnown = user == nil
+                    || BearyPlusGate.realPlusState(user: user) != nil
+                    || newPlus
+                if plusStateKnown, newPlus != previousPlus,
+                   !(revenueCatWasActive && !newPlus) {
+                    NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": newPlus])
+                }
                 completion?(.success(user))
             case .failure(let e):
                 switch e {
@@ -645,7 +661,18 @@ final class SessionManager {
         if needsCookieInstall {
             installSessionCookie(token: account.token, expiresDate: account.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
         }
-        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
+        // Plus 三字段从保管库快照回填（本地化批1止血）：冷启动 /me 回包前
+        // Plus 态不再恒未知，回收站保留期／到期通知按真实档位走。到期以
+        // plusUntil 为准：已过期（非永久阈值）时 plus／plusFree 一并按
+        // false 回填，不拿过期快照冒充 Plus；旧记录无快照时三字段仍 nil
+        // （未知），门控侧 fail-safe 按 90 天不真删，等 /me 确认。
+        var restoredPlus = account.plus
+        var restoredPlusFree = account.plusFree
+        if let until = account.plusUntil, until < BearyPlusGate.permanentPlusUntilMs, Double(until) <= nowMs {
+            restoredPlus = false
+            restoredPlusFree = false
+        }
+        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: restoredPlus, plusUntil: account.plusUntil, plusFree: restoredPlusFree, isAdmin: nil, serialId: nil)
         self.currentUser = user
         self.authUnknown = false
         self.api.setAuthAccountId(user.id)
