@@ -15,20 +15,21 @@ enum BearyBatchOperations {
     }
 
     /// 六件套（上下文变体由调用方替换收藏/暗格两项）。
+    /// 顺序 2026-12-14 Li 定：移动、标签、收藏、置顶、暗格、删除（危险最后）。
     static func standardActions() -> [BearyBatchAction] {
         [
-            BearyBatchAction(key: "delete", title: NSLocalizedString("diary.delete", comment: ""),
-                             iconName: "icon_trash", isDestructive: true),
             BearyBatchAction(key: "move", title: NSLocalizedString("batch.move", comment: ""),
                              iconName: "icon_folder"),
             BearyBatchAction(key: "tag", title: NSLocalizedString("batch.tag", comment: ""),
                              iconName: "icon_tag"),
-            BearyBatchAction(key: "vault", title: NSLocalizedString("batch.vault", comment: ""),
-                             iconName: "icon_archive"),
             BearyBatchAction(key: "bookmark", title: NSLocalizedString("timeline.foot.bookmark", comment: ""),
                              iconName: "icon_bookmark"),
             BearyBatchAction(key: "pin", title: NSLocalizedString("diary.pin", comment: ""),
                              iconName: "icon_pin"),
+            BearyBatchAction(key: "vault", title: NSLocalizedString("batch.vault", comment: ""),
+                             iconName: "icon_archive"),
+            BearyBatchAction(key: "delete", title: NSLocalizedString("diary.delete", comment: ""),
+                             iconName: "icon_trash", isDestructive: true),
         ]
     }
 
@@ -216,19 +217,18 @@ enum BearyBatchOperations {
                                  reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
         let account = accountId
         let books = BearyDiaryBookStore.loadBooks(accountId: account)
-        var actions: [BearyConfirmSheet.Action] = [
-            BearyConfirmSheet.Action(title: NSLocalizedString("batch.uncategorized", comment: ""),
+        // 未分类单独一组、各日记本一组（2026-12-14 分组口径），顺序不变。
+        let uncategorized = [BearyConfirmSheet.Action(title: NSLocalizedString("batch.uncategorized", comment: ""),
                                      handler: { assign(entries: entries, bookId: nil, host: host, reload: reload, done: done) },
-                                     iconName: "icon_folder_open"),
-        ]
-        for book in books {
-            actions.append(BearyConfirmSheet.Action(
+                                     iconName: "icon_folder_open")]
+        let bookActions = books.map { book in
+            BearyConfirmSheet.Action(
                 title: book.name,
                 handler: { assign(entries: entries, bookId: book.id, host: host, reload: reload, done: done) },
-                iconName: "icon_diary"))
+                iconName: "icon_diary")
         }
-        BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.move_title", comment: ""),
-                               message: nil, actions: actions,
+        BearyConfirmSheet.showGrouped(from: host, title: NSLocalizedString("batch.move_title", comment: ""),
+                               message: nil, groups: [uncategorized, bookActions],
                                onDismissWithoutAction: { done(false) })
     }
 

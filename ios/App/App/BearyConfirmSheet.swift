@@ -79,13 +79,32 @@ enum BearyConfirmSheet {
         let sheet = BearyConfirmSheetViewController(title: title, message: message, actions: actions, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
         BearySystemSheet.present(sheet, from: presenter)
     }
+
+    /// 分组版入口（2026-12-14 Li 定微明度分组）：同类操作一组、组间留空，
+    /// 危险组由调用方显式排最后；取消动作无论传在哪组都抽出垫底单独一组。
+    /// 空组自动滤掉。旧 actions: 入口保留兼容（非取消一组＋取消一组）。
+    static func showGrouped(from presenter: UIViewController, title: String, message: String?, groups: [[Action]], toggle: Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+        let presenter = BearyPlusGate.topPresenter(from: presenter)
+        guard presenter.presentedViewController == nil else {
+            presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+                showGrouped(from: presenter, title: title, message: message, groups: groups, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
+            }
+            return
+        }
+        let sheet = BearyConfirmSheetViewController(title: title, message: message, groups: groups, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
+        BearySystemSheet.present(sheet, from: presenter)
+    }
 }
 
 final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetSizing {
 
     private let sheetTitle: String
     private let sheetMessage: String?
-    private let sheetActions: [BearyConfirmSheet.Action]
+    /// 分组后的操作（取消已抽出垫底单独一组，空组已滤）。
+    private let sheetGroups: [[BearyConfirmSheet.Action]]
+    /// 分组入口恒走卡片行（只剩一行时也一样，如批量移动无日记本只剩
+    /// 未分类）；旧入口单操作保持主按钮口径。
+    private let forceGroupedCards: Bool
     private let sheetToggle: BearyConfirmSheet.Toggle?
     private let onDismissWithoutAction: (() -> Void)?
 
@@ -102,17 +121,27 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
 
-    /// 非取消在上、取消垫底（iOS 动作表口径；原 alert 的按钮文案与顺序语义不变）。
+    /// 全部操作摊平（tag 索引用；顺序即分组顺序，取消垫底）。
     private var orderedActions: [BearyConfirmSheet.Action] {
-        let nonCancel = sheetActions.filter { $0.style != .cancel }
-        let cancel = sheetActions.filter { $0.style == .cancel }
-        return nonCancel + cancel
+        sheetGroups.flatMap { $0 }
     }
 
-    init(title: String, message: String?, actions: [BearyConfirmSheet.Action], toggle: BearyConfirmSheet.Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+    /// 旧入口：非取消一组、取消单独一组垫底（确认弹窗两卡口径）。
+    convenience init(title: String, message: String?, actions: [BearyConfirmSheet.Action], toggle: BearyConfirmSheet.Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+        let nonCancel = actions.filter { $0.style != .cancel }
+        let cancel = actions.filter { $0.style == .cancel }
+        self.init(title: title, message: message, groups: [nonCancel, cancel], toggle: toggle, onDismissWithoutAction: onDismissWithoutAction, forceGroupedCards: false)
+    }
+
+    init(title: String, message: String?, groups: [[BearyConfirmSheet.Action]], toggle: BearyConfirmSheet.Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil, forceGroupedCards: Bool = true) {
         self.sheetTitle = title
         self.sheetMessage = message
-        self.sheetActions = actions
+        // 取消抽出垫底单独一组，其余组序原样；空组滤掉。
+        var cleaned = groups.map { $0.filter { $0.style != .cancel } }.filter { !$0.isEmpty }
+        let cancels = groups.flatMap { $0 }.filter { $0.style == .cancel }
+        if !cancels.isEmpty { cleaned.append(cancels) }
+        self.sheetGroups = cleaned
+        self.forceGroupedCards = forceGroupedCards
         self.sheetToggle = toggle
         self.onDismissWithoutAction = onDismissWithoutAction
         super.init(nibName: nil, bundle: nil)
@@ -125,6 +154,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     override func viewDidLoad() {
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
+        // 微明度分组底在 viewWillAppear 设（present 访问 view 触发
+        // viewDidLoad 后又写 surface3，viewDidLoad 里设会被覆盖）。
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delaysContentTouches = false
@@ -190,6 +221,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             row.isLayoutMarginsRelativeArrangement = true
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
             let card = BearySheetCardView()
+            card.backgroundColor = BearyColors.groupedSheetCard
+            card.layer.cornerRadius = BearyCorners.groupedCard
             card.addRow(row)
             toggleCard = card
         }
@@ -213,7 +246,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 带 1pt ink 25% 描边）；两个及以上时全部进一张分组卡，原顺序、原样式
         // 区分（default／取消 ink 字、destructive 红字、选中行加粗＋右侧 ✓ 图标，
         // 取消仍垫底）。
-        if orderedActions.count == 1, let only = orderedActions.first {
+        if !forceGroupedCards, orderedActions.count == 1, let only = orderedActions.first {
             let button: BearyButton
             switch only.style {
             case .default:
@@ -253,16 +286,24 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             buttonStack.addArrangedSubview(button)
             button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
         } else {
-            let card = BearySheetCardView()
-            for (index, action) in orderedActions.enumerated() {
-                let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
-                row.tag = index
-                row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
-                row.bearyAddPressFeedback()
-                card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+            // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
+            // buttonStack.spacing（BearySpace.lg＝16）；卡圆角 16、卡底
+            // groupedSheetCard，分隔线左缩 49 与文字对齐（16 边距＋
+            // 21 图标＋12 间距）。tag 仍是摊平后的下标，回调路子不变。
+            var flatIndex = 0
+            for group in sheetGroups {
+                let card = BearyGroupedSheetCardView()
+                for action in group {
+                    let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
+                    let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
+                    row.tag = flatIndex
+                    flatIndex += 1
+                    row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+                    row.bearyAddPressFeedback()
+                    card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+                }
+                buttonStack.addArrangedSubview(card)
             }
-            buttonStack.addArrangedSubview(card)
         }
         view.addSubview(buttonStack)
 
@@ -316,6 +357,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             // 多余高度只进滚动区，不再塞进按钮栈/分组卡末行。
             buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        view.backgroundColor = BearyColors.groupedSheetBackground
     }
 
     override func viewDidLayoutSubviews() {
@@ -380,5 +426,59 @@ extension UIViewController {
         BearyConfirmSheet.show(from: self, title: "", message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default),
         ])
+    }
+}
+
+/// 微明度分组卡（2026-12-14 Li 定）：与 BearySheetCardView 同构，
+/// 差三处——卡底 groupedSheetCard（浅白／深 surface3）、圆角 16、
+/// 分隔线左缩 49 与行文字对齐。单独成类不改 BearySheetCardView，
+/// 免得输入/网格等第二期页面被连带翻色。行高最小高口径同原卡。
+final class BearyGroupedSheetCardView: UIView {
+
+    private let stackView = UIStackView()
+    private var rowCount = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = BearyColors.groupedSheetCard
+        layer.cornerRadius = BearyCorners.groupedCard
+        clipsToBounds = true
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        stackView.axis = .vertical
+        stackView.spacing = 0
+        stackView.distribution = .fillEqually
+        addSubview(stackView)
+        NSLayoutConstraint.activate([
+            stackView.topAnchor.constraint(equalTo: topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func addRow(_ row: UIView, height: CGFloat? = nil) {
+        row.translatesAutoresizingMaskIntoConstraints = false
+        if rowCount > 0 {
+            let separator = UIView()
+            separator.translatesAutoresizingMaskIntoConstraints = false
+            separator.backgroundColor = BearyColors.line
+            row.addSubview(separator)
+            NSLayoutConstraint.activate([
+                separator.topAnchor.constraint(equalTo: row.topAnchor),
+                separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
+                separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+                separator.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+            ])
+        }
+        stackView.addArrangedSubview(row)
+        if let height {
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
+        }
+        rowCount += 1
     }
 }

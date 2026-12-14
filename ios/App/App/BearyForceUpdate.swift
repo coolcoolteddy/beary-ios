@@ -309,6 +309,13 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         // 宽屏（≥821）不另收窄：sheet 宽由 BearySystemSheet.present 按 600 居中定。
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 微明度分组只换色（2026-12-14 首期）：present 后写 surface3，
+        // 故灰底在 willAppear 覆盖。
+        view.backgroundColor = BearyColors.groupedSheetBackground
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePreferredContentSize()
@@ -392,6 +399,8 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         // 两行操作进一张分组卡（2026-11-30 Li 定）：立即更新在上、稍后在下，
         // 行间 1px 分隔线；字色都走 ink（稍后是取消等价项、垫底即可）。
         let card = BearySheetCardView()
+        card.backgroundColor = BearyColors.groupedSheetCard
+        card.layer.cornerRadius = BearyCorners.groupedCard
         let updateRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.update_now", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
         updateRow.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
         updateRow.bearyAddPressFeedback()
@@ -433,6 +442,13 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         } else {
             buttonStack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8).isActive = true
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 微明度分组只换色（2026-12-14 首期）：present 后写 surface3，
+        // 故灰底在 willAppear 覆盖。
+        view.backgroundColor = BearyColors.groupedSheetBackground
     }
 
     override func viewDidLayoutSubviews() {

@@ -131,6 +131,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         // 确定钮是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边）。
         if onClear != nil {
             let clearCard = BearySheetCardView()
+            clearCard.backgroundColor = BearyColors.groupedSheetCard
+            clearCard.layer.cornerRadius = BearyCorners.groupedCard
             let clearRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.clear", comment: ""), textColor: BearyColors.destructiveText, isSelected: false, isEnabled: true)
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
             clearRow.bearyAddPressFeedback()
@@ -199,6 +201,9 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // 微明度分组只换色（2026-12-14 首期）：灰底衬清除行白/亮卡；
+        // present 后写 surface3，故在 willAppear 覆盖。
+        view.backgroundColor = BearyColors.groupedSheetBackground
         // 键盘与面板同一次入场：进场即请求焦点，键盘通知先于进场动画落位；
         // 旧版在 viewDidAppear 才请求焦点，面板先落屏底、进场结束才被键盘
         // 抬上去，两步分开可见停顿。

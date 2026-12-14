@@ -150,6 +150,14 @@ enum BearyColors {
     static var sheetCard: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark ? BearyColors.surface2.resolvedColor(with: t) : BearyColors.surface1.resolvedColor(with: t)
     } }
+    /// 选项弹窗微明度分组专用底/卡（2026-12-14 Li 定，Threads 式灰底白卡）：
+    /// 弹窗底两档都走 surface1（浅 #F2F2F7／深 #17171B），分组卡浅纯白／
+    /// 深 surface3 #26262C（深色拉开两档，卡边才认得出）。不全局翻
+    /// surface3/sheetCard——输入/网格/公告等第二期再统一，过渡期两套底并存。
+    static var groupedSheetBackground: UIColor { BearyColors.surface1 }
+    static var groupedSheetCard: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? BearyColors.surface3.resolvedColor(with: t) : .white
+    } }
     /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
     /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
@@ -207,6 +215,8 @@ enum BearyCorners {
     /// 存量散写随各页批次收口，本支不逐处迁。
     static let small: CGFloat = 8
     static let single: CGFloat = 12
+    /// 选项弹窗微明度分组卡圆角（2026-12-14 Li 定）：16。
+    static let groupedCard: CGFloat = 16
     /// 大卡圆角（Plus 价格卡现行值）：20。权益小卡仍走 single，
     /// 两档是否并一档属可见改动，待预览定版后再动数值。
     static let cardLarge: CGFloat = 20
