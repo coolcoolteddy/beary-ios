@@ -37,6 +37,26 @@ final class BearyDiaryBookCoverView: UIView {
     /// 复用错位（旧本的图贴到新本上）直接丢弃。
     private var coverIdentity: String?
 
+    /// 宿主过渡期冻结景深/墙纸动效（抽屉揭露与关闭）：新建预览继承此态，
+    /// 落位后宿主解除。默认不冻结，选择页/本内页照常。
+    private(set) var isMotionSuspended = false
+    /// 墙纸款本次 configure 是否要求动画：冻结解除只恢复要求动画的，
+    /// 选择网格未选格的静态墙纸不被误开。
+    private var wallpaperAnimationWanted = false
+
+    func setMotionSuspended(_ suspended: Bool) {
+        isMotionSuspended = suspended
+        depthPreview?.isMotionSuspended = suspended
+        if let wallpaperPreview = wallpaperPreview as? BearyFestivalWallpaperView {
+            wallpaperPreview.isAnimationEnabled = wallpaperAnimationWanted && !suspended
+        }
+    }
+
+    /// 上次 configure(book:) 的完整签名：同本同封面重复 configure 直接
+    /// 返回，不拆掉已在播的景深预览重建（抽屉每次打开全量 reload、
+    /// 同步完成 reload 都走这里，重建即海报淡入＋neutral 重捕异动）。
+    private var lastBookSignature: String?
+
     /// 封面海报原图（只建对象不解码；52pt 级小图，解码量可忽略）。
     /// 有海报的 13 款走 <theme>-poster.png；默认／万圣节／春节无海报，返回 nil，
     /// 调用方按主题走纯底色占位或节日墙纸静态缩略图。
@@ -90,17 +110,20 @@ final class BearyDiaryBookCoverView: UIView {
     /// parallax 开时景深款嵌真 ProfileCoverView（共享陀螺仪驱动、减动效
     /// 自动静止、无陀螺仪降级静止），墙纸款开动画；关时只贴静态海报。
     func configure(theme: BearyProfileViewController.FestivalTheme, parallax: Bool = false) {
+        lastBookSignature = nil
         if parallax, let coverTheme = theme.coverTheme {
             if depthPreviewTheme == coverTheme, depthPreview != nil { return }
             clearDynamicPreview()
             imageView.image = nil
             let preview = ProfileCoverView(theme: coverTheme)
+            preview.isMotionSuspended = isMotionSuspended
             pinToEdges(preview)
             depthPreview = preview
             depthPreviewTheme = coverTheme
             return
         }
         clearDynamicPreview()
+        wallpaperAnimationWanted = parallax
         imageView.image = nil
         if let poster = Self.posterImage(for: theme) {
             imageView.image = poster
@@ -109,7 +132,7 @@ final class BearyDiaryBookCoverView: UIView {
         if let wallpaperTheme = theme.wallpaperTheme {
             // 节日墙纸款：与景深选择页缩略图同款；起不来时留纯底色占位，不拦点按。
             if let preview = try? BearyFestivalWallpaperView(theme: wallpaperTheme) {
-                preview.isAnimationEnabled = parallax
+                preview.isAnimationEnabled = parallax && !isMotionSuspended
                 pinToEdges(preview)
                 wallpaperPreview = preview
             }
@@ -121,6 +144,12 @@ final class BearyDiaryBookCoverView: UIView {
     /// 本地无图但有远端 key 时按 key 下载（走日记图现成加载器），成功落盘
     /// 成本地封面文件再显示；失败留纯色／主题占位，不亮失败态。
     func configure(book: BearyDiaryBook, accountId: Int) {
+        let signature = [String(accountId), book.id, book.coverTheme,
+                         book.customCoverColorHex ?? "",
+                         book.customCoverImageKey ?? "",
+                         book.customCoverImageFileName ?? ""].joined(separator: "|")
+        if signature == lastBookSignature { return }
+        lastBookSignature = signature
         clearDynamicPreview()
         imageView.image = nil
         backgroundColor = BearyColors.surface2
@@ -155,10 +184,12 @@ final class BearyDiaryBookCoverView: UIView {
             return
         }
         configure(theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none, parallax: true)
+        lastBookSignature = signature
     }
 
     /// 编辑页自定义图片格：直接贴待存图片（未落盘）。
     func configure(image: UIImage) {
+        lastBookSignature = nil
         clearDynamicPreview()
         backgroundColor = BearyColors.surface2
         imageView.image = image
@@ -166,6 +197,7 @@ final class BearyDiaryBookCoverView: UIView {
 
     /// 编辑页自定义纯色格：整格纯色。
     func configure(color: UIColor) {
+        lastBookSignature = nil
         clearDynamicPreview()
         imageView.image = nil
         backgroundColor = color

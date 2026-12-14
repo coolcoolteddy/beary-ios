@@ -44,6 +44,8 @@ private enum BearyTimelineDrawerMetrics {
     static let bookSpineAlpha: CGFloat = 0.14
     static let bookSpineLineWidth: CGFloat = 1
     static let bookSpineLineAlpha: CGFloat = 0.25
+    /// 复用封面认书脊子视图的 tag（防 reload 重复叠书脊）。
+    static let bookSpineTag = 7101
     static let createPlusSize: CGFloat = 24
     static let dashLineWidth: CGFloat = 1
     static let dashLineAlpha: CGFloat = 0.5
@@ -184,6 +186,19 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private let contentStack = UIStackView()
     private var accountId = -1
     private var books: [BearyDiaryBook] = []
+    /// 日记本封面按本 id 复用：reloadContent 全量重建格子时封面视图
+    /// 本体不重建，景深预览/neutral/海报淡入不重来（打开抽屉异动根因）。
+    private var coverViewCache: [String: BearyDiaryBookCoverView] = [:]
+    /// 封面动效冻结态：抽屉揭露/关闭过渡期冻结，落位打开后解除；
+    /// 初始关着即冻结，关着不空转陀螺仪。
+    private var coverMotionSuspended = true
+
+    private func setCoverMotionSuspended(_ suspended: Bool) {
+        coverMotionSuspended = suspended
+        for coverView in coverViewCache.values {
+            coverView.setMotionSuspended(suspended)
+        }
+    }
     private let settingsSeparatorView = UIView()
     private var panelWidthConstraint: NSLayoutConstraint!
 
@@ -340,6 +355,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
             workName: NSLocalizedString("books.default.work", comment: ""))
         let state = BearyDiaryBookStore.loadState(accountId: accountId)
         books = state.books
+        let liveBookIds = Set(books.map { $0.id })
+        coverViewCache = coverViewCache.filter { liveBookIds.contains($0.key) }
         // 当前本已被删（本机删或同步删）：范围重置回全部、已选标签一并重置，
         // 不留指向不存在本的标签范围。
         if let currentBookId = currentBookId, !books.contains(where: { $0.id == currentBookId }) {
@@ -453,7 +470,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
             },
             makeCloseAccessibilityAction(),
         ]
-        let coverView = BearyDiaryBookCoverView()
+        let coverView: BearyDiaryBookCoverView
+        if let cached = coverViewCache[book.id] {
+            coverView = cached
+        } else {
+            coverView = BearyDiaryBookCoverView()
+            coverViewCache[book.id] = coverView
+        }
+        coverView.setMotionSuspended(coverMotionSuspended)
         coverView.configure(book: book, accountId: accountId)
         let spine = UIView()
         spine.backgroundColor = BearyColors.alpha(BearyColors.ink, BearyTimelineDrawerMetrics.bookSpineAlpha)
@@ -461,9 +485,11 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let spineLine = UIView()
         spineLine.backgroundColor = BearyColors.alpha(BearyColors.bg, BearyTimelineDrawerMetrics.bookSpineLineAlpha)
         spineLine.translatesAutoresizingMaskIntoConstraints = false
-        coverView.addSubview(spine)
-        coverView.addSubview(spineLine)
-        NSLayoutConstraint.activate([
+        if coverView.viewWithTag(BearyTimelineDrawerMetrics.bookSpineTag) == nil {
+            spine.tag = BearyTimelineDrawerMetrics.bookSpineTag
+            coverView.addSubview(spine)
+            coverView.addSubview(spineLine)
+            NSLayoutConstraint.activate([
             spine.topAnchor.constraint(equalTo: coverView.topAnchor),
             spine.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
             spine.leadingAnchor.constraint(equalTo: coverView.leadingAnchor),
@@ -472,7 +498,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
             spineLine.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
             spineLine.leadingAnchor.constraint(equalTo: spine.trailingAnchor),
             spineLine.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookSpineLineWidth),
-        ])
+            ])
+        }
         let isCurrent = currentBookId == book.id
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(),
@@ -950,6 +977,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
         let wasOpen = isOpen
+        // 揭露过渡期冻结封面景深，落位完成才恢复（neutral 按落位姿态校准）。
+        setCoverMotionSuspended(true)
         if wasOpen == false { reloadContent() }
         isOpen = true
         view.isHidden = false
@@ -961,6 +990,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
                 BearyHaptics.selection()
             }
             self.onOpenStateChanged?(true)
+            if self.isOpen, self.progress >= BearyTimelineDrawerMetrics.progressOpen {
+                self.setCoverMotionSuspended(false)
+            }
             if wasOpen == false {
                 UIAccessibility.post(notification: .screenChanged, argument: self.titleLabel)
             }
@@ -971,6 +1003,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// hapticOnSettle 口径同 open：只给交互松手落位，落停真到位才震。
     func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
         if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
+        setCoverMotionSuspended(true)
         isOpen = false
         animateProgress(to: BearyTimelineDrawerMetrics.progressClosed, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
@@ -985,6 +1018,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互打开开始（宿主左边缘 pan .began）：记下起播进度、亮出视图。
     func beginInteractiveOpen() {
         guard !isOpen else { return }
+        setCoverMotionSuspended(true)
         reloadContent()
         interactiveStartProgress = progress
         view.isHidden = false
@@ -1013,6 +1047,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 交互关闭开始（面板左滑／内容左滑的 .began）：记下起播进度。
     func beginInteractiveClose() {
+        setCoverMotionSuspended(true)
         closePanStartProgress = progress
     }
 

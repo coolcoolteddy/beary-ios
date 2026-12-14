@@ -213,7 +213,9 @@ public final class BearyFestivalWallpaperView: UIView {
 
     fileprivate func freeze() {
         recenter()
-        draw(at: 0.45, tilt: .zero, still: true)
+        // 相位与静止帧对齐：恢复时从同一相位续播，不跳回暂停前的相位。
+        phase = 0.45
+        draw(at: phase, tilt: .zero, still: true)
     }
 
     fileprivate func step(gravity: CMAcceleration?, dt: Double) {
