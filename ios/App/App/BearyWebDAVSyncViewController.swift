@@ -477,6 +477,15 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         rows.append(renderSyncNowRow())
 
         let sync = BearyEntrySync.shared
+        // 700 预警行：某目录原始资源数接近坚果云 750 上限时才出现
+        // （标记由 BearyWebDAVSync.notePropfindCount 落盘）。
+        let warningAccountId = SessionManager.shared.currentUser?.id ?? -1
+        if UserDefaults.standard.string(
+            forKey: BearyWebDAVSync.propfindWarningKeyPrefix + String(warningAccountId)) != nil {
+            rows.append(BearySettingsUI.makeFullWidthRow(
+                text: NSLocalizedString("settings.webdav_sync.folder_near_limit", comment: "")
+            ))
+        }
         if sync.currentSyncState == .failed {
             rows.append(BearySettingsUI.makeFullWidthRow(
                 text: BearyLANSyncStatusText.failureHint(failedLegs: sync.currentFailedLegTitles)
