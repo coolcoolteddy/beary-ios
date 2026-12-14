@@ -15,7 +15,8 @@ import UIKit
 ///   1. 内存短缓存：60 秒内同一账号同一 scope 的完整网络结果，直接复用；
 ///   2. 按日存档：仅 timeline scope 时读盘；完整（完成标记＋篇数对上）
 ///      即直接回；半截盘先把可读日当部分结果画出来、后台再拉网络补全，
-///      不整单丢弃；无标记／无可读日才回落网络；
+///      不整单丢弃；无可读日才回落网络。游客读 -1 桶存档按完整结果回
+///      （不落网络）；登录账号存档/网络结果与 -1 桶残留篇合并；
 ///   3. 网络游标分页：limit 50、上限 10 页（与两页现行 cap 同值），在途的
 ///      同键请求挂到同一批回包上，不另发请求。
 /// 截断语义统一（落地前置）：地图此前截断直接成表无标记。
@@ -129,15 +130,39 @@ final class BearySharedEntryLoader {
         // 存档路：仅本人 timeline scope 时读盘。完整存档直接回；半截盘
         // （完成标记＋篇数对不上）不再整单丢弃——先把可读日画出来，
         // 再走网络补全（缓存优先：先画缓存、后台再刷新）。无可读日才走网络。
-        if case .timeline = scope, let uid = viewerId {
+        // 本地化批3支10：游客（从未登录）读 -1 桶存档，不再落网络 401
+        // 失败页；登录过又退出/身份未确认（hasPriorSession）不读 -1，
+        // 游客篇不串给旧账号态。登录账号存档与 -1 桶残留篇（登录并入
+        // 未完成保留的源篇）合并展示，网络终态同样并入、不被整批替换掉。
+        let archiveAccountId = viewerId
+            ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+        if case .timeline = scope, let archiveId = archiveAccountId {
             archiveQueue.async { [weak self] in
-                let complete = BearyEntrySyncStore.loadAllEntries(accountId: uid)
-                let readable = complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: uid)
+                let complete = BearyEntrySyncStore.loadAllEntries(accountId: archiveId)
+                let readable = complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: archiveId)
+                    ?? BearyEntrySyncStore.loadReadableEntries(accountId: archiveId, requireCompletionMarker: false)
+                // 登录态另读 -1 桶残留篇待合并；游客态主桶即 -1，不重复读。
+                let guestEntries: [Entry] = viewerId == nil ? [] : (
+                    BearyEntrySyncStore.loadReadableEntries(accountId: BearyEntrySyncStore.localBucketAccountId)
+                        ?? BearyEntrySyncStore.loadReadableEntries(
+                            accountId: BearyEntrySyncStore.localBucketAccountId,
+                            requireCompletionMarker: false)
+                        ?? [])
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
-                    if let entries = complete {
+                    if viewerId == nil {
+                        // 游客存档即全部真相（无服务端可补）：完整/可读/空
+                        // 都按完整结果回，不发网络、不亮失败态；暗格/上锁
+                        // 过滤仍归地图页 applySharedLoad。
                         let load = SharedEntryLoad(
-                            entries: entries, isCapped: false, isPartial: false,
+                            entries: readable ?? [], isCapped: false, isPartial: false,
+                            resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
+                        )
+                        self.finish(key: key, load: load, cache: false, loadId: loadId)
+                    } else if let entries = complete {
+                        let load = SharedEntryLoad(
+                            entries: BearyEntrySyncStore.mergingArchiveEntries(into: entries, guest: guestEntries),
+                            isCapped: false, isPartial: false,
                             resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
                         )
                         self.finish(key: key, load: load, cache: false, loadId: loadId)
@@ -145,13 +170,24 @@ final class BearySharedEntryLoader {
                         // 半截盘先画：只结算给在途等待者，不清在途表、不进
                         // 内存短缓存，随后网络补全再结算一次终态。
                         let partial = SharedEntryLoad(
-                            entries: entries, isCapped: false, isPartial: true,
+                            entries: BearyEntrySyncStore.mergingArchiveEntries(into: entries, guest: guestEntries),
+                            isCapped: false, isPartial: true,
                             resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
                         )
                         self.deliverKeepingFlight(key: key, load: partial, loadId: loadId)
-                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId)
+                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId, guestEntries: guestEntries)
+                    } else if !guestEntries.isEmpty {
+                        // 账号存档取不到、只有 -1 残留篇：先画残留篇，
+                        // 网络终态再并入同一批，不整批替换丢掉。
+                        let partial = SharedEntryLoad(
+                            entries: BearyEntrySyncStore.mergingArchiveEntries(into: [], guest: guestEntries),
+                            isCapped: false, isPartial: true,
+                            resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
+                        )
+                        self.deliverKeepingFlight(key: key, load: partial, loadId: loadId)
+                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId, guestEntries: guestEntries)
                     } else {
-                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId)
+                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId, guestEntries: guestEntries)
                     }
                 }
             }
@@ -214,10 +250,16 @@ final class BearySharedEntryLoader {
 
     // MARK: - 内部分页（与两页现行分页同口径）
 
-    private func startNetwork(key: RequestKey, scope: BearyAPI.Scope, fromPage: (before: Int, beforeId: String, number: Int)?, existing: [Entry], seenIds: Set<String>, loadId: UUID) {
+    private func startNetwork(key: RequestKey, scope: BearyAPI.Scope, fromPage: (before: Int, beforeId: String, number: Int)?, existing: [Entry], seenIds: Set<String>, loadId: UUID, guestEntries: [Entry] = []) {
         fetchNetworkPage(key: key, scope: scope, page: fromPage, collected: existing, seenIds: seenIds) { [weak self] load in
             guard let self = self else { return }
-            if let load = load {
+            if var load = load {
+                // -1 桶残留篇并入网络终态（完整/部分同口径）：服务端
+                // 列表没有这些本地篇，整批替换会把刚画出的残留篇丢掉；
+                // 同 id 以网络版为准，续拉游标仍是网络末页游标不动。
+                if !guestEntries.isEmpty {
+                    load.entries = BearyEntrySyncStore.mergingArchiveEntries(into: load.entries, guest: guestEntries)
+                }
                 self.finish(key: key, load: load, cache: !load.isPartial, loadId: loadId)
             } else {
                 self.finish(key: key, load: nil, cache: false, loadId: loadId)

@@ -1668,6 +1668,30 @@ enum BearyEntrySyncStore {
             exhaustedArchive: complete != nil && matching.count <= limit)
     }
 
+    /// 地图存档合并（本地化批3支10）：登录账号存档/网络结果与游客
+    /// -1 桶残留篇（登录并入未完成/失败保留的源篇）按 id 去重合并，
+    /// primary 同 id 胜（账号版已改归属/更新），guest 缺席篇并入，
+    /// 按 createdAt DESC、id DESC 重排。示例篇不并（登录并入同口径，
+    /// 示例只属于游客首开）；无 id 篇无法去重归属，不并。
+    /// 纯函数，不读盘不写盘。
+    static func mergingArchiveEntries(into primary: [Entry], guest: [Entry]) -> [Entry] {
+        var seenIds = Set(primary.compactMap { $0.id })
+        var merged = primary
+        for entry in guest {
+            guard let id = entry.id, !id.isEmpty,
+                  !sampleEntryIds.contains(id),
+                  !seenIds.contains(id) else { continue }
+            seenIds.insert(id)
+            merged.append(entry)
+        }
+        guard merged.count != primary.count else { return primary }
+        merged.sort { (a, b) in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return merged
+    }
+
     /// 时间线日缓存写盘专用入口：写盘前把盘上缺席于入盘集合的
     /// 本地独有篇并回再 saveDay，服务端旧列表整日替换不再删新篇；
     /// 同 id 按基线判定（mergingLocalOnlyEntries），真双改先把
