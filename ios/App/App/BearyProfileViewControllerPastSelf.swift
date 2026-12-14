@@ -631,7 +631,7 @@ extension BearyProfileViewController {
         originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [], onLongPressGIF: nil)
         let writtenDate = pastSelfDisplayDate(PastSelfLogic.localDateString(fromMs: latestDelivered.createdAtMs, calendar: Self.beijingCalendar))
         let deliveredParagraph = NSMutableParagraphStyle()
-        deliveredParagraph.lineHeightMultiple = 1.36
+        deliveredParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         sideRow.addArrangedSubview(pastSelfSideColumn(
             title: String(format: NSLocalizedString("pastself.reply_title", comment: ""), writtenDate), body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
         section.addArrangedSubview(sideRow)

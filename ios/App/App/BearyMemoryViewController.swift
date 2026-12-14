@@ -892,7 +892,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             let (title, excerpt) = Self.titleAndExcerpt(for: entry)
             titleLabel.attributedText = BearyText.inlineAttributedText(from: title, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: dark)
             let excerptParagraph = NSMutableParagraphStyle()
-            excerptParagraph.lineHeightMultiple = 1.36
+            excerptParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
             if let excerpt = excerpt {
                 excerptLabel.isHidden = false
                 excerptLabel.attributedText = BearyText.inlineAttributedText(from: excerpt, font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, paragraphStyle: excerptParagraph, dark: dark)

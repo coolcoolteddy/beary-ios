@@ -605,6 +605,10 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         textView.font = BearyDynamicType.diaryBodyFont()
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = BearyColors.ink
+        // 转录正文行距走全 App 正文统一口径（字号×1.41）。
+        let transcriptParagraph = NSMutableParagraphStyle()
+        transcriptParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
+        textView.typingAttributes = [.font: BearyDynamicType.diaryBodyFont(), .foregroundColor: BearyColors.ink, .paragraphStyle: transcriptParagraph]
         textView.backgroundColor = BearyColors.surface2
         textView.layer.cornerRadius = BearyCorners.single
         textView.textContainerInset = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.sm, bottom: BearySpace.sm, right: BearySpace.sm)

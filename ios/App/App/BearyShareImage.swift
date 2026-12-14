@@ -5,7 +5,7 @@ import UIKit
 // 点「分享图片」后离屏 3 倍渲染、走系统分享；免费，不走 Plus 门。
 // 版式见 ~/workspace/tmp-checks/share-image-v9/preview-v11.html（mock，只看版式与颜色）：
 // 简洁、无白卡片；颜色按 App 详情页 token（BearyColors.bg/ink/gray，深色跟系统走）；
-// 顶部头像＋昵称一行（首字母占位圆），下面日期、标题 18pt 粗体、正文 17pt／行距 26pt；
+// 顶部头像＋昵称一行（首字母占位圆），下面日期、标题 18pt 粗体、正文 17pt／行距 pitch 字号×1.41；
 // 有图的日记照片放标题下面；右下角官方大写 Beary logo；不加品牌句、不加互动按钮；
 // 图片合成不得非等比拉伸；画布高度跟内容走、卡片顶部对齐；长文出长图。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
@@ -120,10 +120,10 @@ enum BearyShareImageRenderer {
         let titleText: NSAttributedString? = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(
             from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images, gifFirstFrames: gifFirstFrames)
 
-        // 正文富文本（详情页同款：17pt，行 pitch 约 26pt，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
+        // 正文富文本（详情页同款：17pt，行 pitch 字号×1.41，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
         let bodyFont = BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "") // polish-p2-18
         let bodyParagraph = NSMutableParagraphStyle()
-        bodyParagraph.lineSpacing = bodyFont.lineHeight * 0.26
+        bodyParagraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         bodyParagraph.paragraphSpacing = BearyShareImageMetrics.bodyParagraphSpacing
         bodyParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
         let bodyContent = entry.content ?? ""

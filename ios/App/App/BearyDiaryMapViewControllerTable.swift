@@ -97,7 +97,7 @@ extension BearyDiaryMapViewController {
                     // 按字素簇取前 24 字再换算 UTF-16 长度：原生 Emoji（代理对、
                     // ZWJ 序列、旗帜、肤色修饰）按整个可见字符计，不会被切一半。
                     let bodyParagraph = NSMutableParagraphStyle()
-                    bodyParagraph.lineHeightMultiple = 1.36
+                    bodyParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
                     let rendered = BearyText.inlineAttributedText(from: body, font: config.textProperties.font, color: config.textProperties.color, paragraphStyle: bodyParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
                     let prefixLength = rendered.string.prefix(24).utf16.count
                     config.attributedText = rendered.attributedSubstring(from: NSRange(location: 0, length: prefixLength))
