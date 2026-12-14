@@ -482,6 +482,19 @@ final class BearyChromeViewController: UIViewController {
     /// 记 capsuleSliderX 与手指 x 之差，拖动中胶囊中心 = 手指 x + 偏移，
     /// 1:1 跟位移走，不因按下点偏离段中心而瞬间跳前／跳后；抬手清掉。
     var capsuleDragOffset: CGFloat?
+    /// 水珠左右边缘模型（Li 2026-12-14 定：水珠覆盖到的地方实时填色）：
+    /// 系统水珠拖动时前缘追手指、后缘滞后、整体拉伸，固定半宽的矩形
+    /// 对不上真实覆盖范围。左右边缘各走一根二阶弹簧追目标边缘
+    /// （中心±半宽），前缘快、后缘慢，静止收敛回 93 宽；填色遮罩
+    /// 按边缘矩形与图标求交，覆盖到哪填到哪。nil = 未初始化，
+    /// 首帧按当前中心±半宽落位。速度与上帧时刻供弹簧积分。
+    var capsuleEdgeLeft: CGFloat?
+    var capsuleEdgeRight: CGFloat?
+    var capsuleEdgeLeftVelocity: CGFloat = 0
+    var capsuleEdgeRightVelocity: CGFloat = 0
+    var capsuleEdgeLastTime: CFTimeInterval = 0
+    var capsuleEdgePrevCenterX: CGFloat?
+    var capsuleEdgeDisplayLink: CADisplayLink?
     /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，与分段器同级
     /// 挂在栏宿主、盖在各段描边图标正上方（随栏同显隐、同位移靠镜像同步，
     /// 不拦截触摸；不进分段器内部，免被系统选中 pill 压淡，见
