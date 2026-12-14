@@ -391,7 +391,7 @@ final class BearyPlusPageViewController: UIViewController {
         bubbleLabel.translatesAutoresizingMaskIntoConstraints = false
         bubbleLabel.text = NSLocalizedString("plus.paywall.bubble", comment: "")
         bubbleLabel.textColor = BearyColors.ink
-        bubbleLabel.font = BearyDynamicType.secondarySemiboldFont()
+        bubbleLabel.font = BearyDynamicType.plusTicketSecondarySemiboldFont()
         bubbleLabel.adjustsFontForContentSizeCategory = true
         bubble.addSubview(bubbleLabel)
         NSLayoutConstraint.activate([
@@ -487,7 +487,7 @@ final class BearyPlusPageViewController: UIViewController {
         perDayLabel.numberOfLines = 1
         let saveLabel = UILabel()
         saveLabel.translatesAutoresizingMaskIntoConstraints = false
-        saveLabel.font = BearyDynamicType.secondaryFont()
+        saveLabel.font = BearyDynamicType.plusTicketSecondaryFont()
         saveLabel.adjustsFontForContentSizeCategory = true
         saveLabel.textColor = BearyColors.gray
         saveLabel.numberOfLines = 1
@@ -504,14 +504,14 @@ final class BearyPlusPageViewController: UIViewController {
         renewColumn.alignment = .center
         let autoRenewLabel = UILabel()
         autoRenewLabel.translatesAutoresizingMaskIntoConstraints = false
-        autoRenewLabel.font = BearyDynamicType.secondarySemiboldFont()
+        autoRenewLabel.font = BearyDynamicType.plusTicketSecondarySemiboldFont()
         autoRenewLabel.adjustsFontForContentSizeCategory = true
         autoRenewLabel.textColor = BearyColors.ink
         autoRenewLabel.textAlignment = .center
         autoRenewLabel.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
         let cancelLabel = UILabel()
         cancelLabel.translatesAutoresizingMaskIntoConstraints = false
-        cancelLabel.font = BearyDynamicType.secondaryFont()
+        cancelLabel.font = BearyDynamicType.plusTicketSecondaryFont()
         cancelLabel.adjustsFontForContentSizeCategory = true
         cancelLabel.textColor = BearyColors.gray
         cancelLabel.textAlignment = .center
@@ -546,7 +546,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceRenewColumn = renewColumn
     }
 
-    /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 13 灰
+    /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 13 灰（票根例外字）
     /// （“/月”“/年”）；主价不带颜色属性，走 label 的墨色。
     private func planPriceAttributed(main: String, suffix: String) -> NSAttributedString {
         // 截图款：¥ 小一号、数字大价、后缀小灰字，基线对齐。
@@ -558,7 +558,7 @@ final class BearyPlusPageViewController: UIViewController {
             attributed.append(NSAttributedString(string: main, attributes: [.font: BearyDynamicType.plusPlanPriceFont()]))
         }
         if !suffix.isEmpty {
-            attributed.append(NSAttributedString(string: suffix, attributes: [.font: BearyDynamicType.secondaryFont(), .foregroundColor: BearyColors.gray]))
+            attributed.append(NSAttributedString(string: suffix, attributes: [.font: BearyDynamicType.plusTicketSecondaryFont(), .foregroundColor: BearyColors.gray]))
         }
         return attributed
     }

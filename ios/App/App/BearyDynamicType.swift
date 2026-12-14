@@ -94,12 +94,13 @@ enum BearyDynamicType {
 // 只新增转发入口，旧入口（diaryBodyFont / cardTitleFont / scaledFont /
 // cappedFont）全部保留不动，全仓调用点一处不改，故任何实际显示字号不变。
 // 每条新入口的底值均取自现行调用点已在用的内联写法，不是新定字号：
-// - pageTitleFont：顶栏标题 17 bold scaled（规范第 11 节子页标题；Composer / DMChat /
+// - pageTitleFont：顶栏标题 18 bold scaled（2026-12-14 字阶整档升 17→18；
+//   规范第 11 节子页标题；Composer / DMChat /
 //   DMConversations / Login 顶栏标题现行写法；固定高度容器内的 17 标题
 //   仍走原 cappedFont 调用点，本入口不覆盖那种情形）。
-// - secondaryFont：次要文本 13 regular scaled（DM snippet、AppLock 状态、
+// - secondaryFont：次要文本 15 regular scaled（2026-12-14 字阶整档升 13→15；DM snippet、AppLock 状态、
 //   Detail/卡片辅助行现行写法）。
-// - captionFont：辅助/时间/提示 12 regular scaled（BlindBox 副标题、DM 时间、
+// - captionFont：辅助/时间/提示 13 regular scaled（2026-12-14 字阶整档升 12→13；BlindBox 副标题、DM 时间、
 //   Composer results、Detail 辅助行现行写法）。
 // - buttonFont / buttonCompactFont：与 BearyButton.titleFont 现行值逐字一致
 //   （常规 16 semibold scaled 不封顶、紧凑 14 semibold scaled 不封顶）。
@@ -112,21 +113,29 @@ enum BearyDynamicType {
 // diaryBodyFont（正文）与 cardTitleFont（卡片标题）本身已是按角色命名，
 // 直接列入语义清单，不重复造入口。
 extension BearyDynamicType {
-    /// 语义：页面/顶栏标题。定版值：17 bold，scaled（规范第 11 节子页标题）。
-    /// L4：基值 17 bold 不变，缩放走 .headline 文本样式曲线。
+    /// 语义：页面/顶栏标题。定版值：18 bold，scaled（2026-12-14 字阶整档升
+    /// 17→18，字重保留现行 bold；统一方案写 18 semibold 与旧定版冲突，待 Li 裁决）。
+    /// L4：缩放走 .headline 文本样式曲线。
     static func pageTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold), textStyle: .headline)
+        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .bold), textStyle: .headline)
     }
 
-    /// 语义：次要文本。沿用值：13 regular，scaled。
+    /// 语义：底部 sheet 标题。定版值：18 semibold，scaled（2026-12-14 字阶整档升
+    /// 17→18 并 token 化，原内联在 BearyNativeDesign.configureTitle）。
+    /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 同档不同字重。
+    static func sheetTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold), textStyle: .headline)
+    }
+
+    /// 语义：次要文本。定版值：15 regular，scaled（2026-12-14 字阶整档升 13→15）。
     static func secondaryFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13))
+        scaledFont(for: UIFont.systemFont(ofSize: 15))
     }
 
-    /// 语义：次要半粗文本。定版值：13 semibold，scaled
-    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    /// 语义：次要半粗文本。定版值：15 semibold，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用；2026-12-14 字阶整档升 13→15）。
     static func secondarySemiboldFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
+        scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
     /// 语义：日组头（时间线分区头／当日面板头／吸顶日头）。定版值：13 bold，scaled
@@ -136,21 +145,21 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.boldSystemFont(ofSize: 13))
     }
 
-    /// 语义：辅助/时间/提示。沿用值：12 regular，scaled。
+    /// 语义：辅助/时间/提示。定版值：13 regular，scaled（2026-12-14 字阶整档升 12→13）。
     static func captionFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12))
+        scaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
-    /// 语义：小号半粗元信息（状态／置顶／重试 chip）。定版值：12 semibold，scaled
-    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    /// 语义：小号半粗元信息（状态／置顶／重试 chip）。定版值：13 semibold，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用；2026-12-14 字阶整档升 12→13）。
     static func captionSemiboldFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold))
+        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
     }
 
-    /// 语义：小号中等字重 chip（草稿箱“忽略丢失图片”）。定版值：12 medium，scaled
-    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    /// 语义：小号中等字重 chip（草稿箱“忽略丢失图片”）。定版值：13 medium，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用；2026-12-14 字阶整档升 12→13）。
     static func captionMediumFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .medium))
+        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .medium))
     }
 
     /// 语义：按钮（常规款）。沿用值：16 semibold，scaled 不封顶（与 BearyButton.titleFont 一致）。
@@ -235,6 +244,21 @@ extension BearyDynamicType {
     /// 2026-12-04 Li 定按 v11 做；衬线只走系统衬线栈，不另装字体）。
     static func yearReviewQuoteFont() -> UIFont {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 18)))
+    }
+
+    // MARK: - 年报纸面例外（2026-12-14 字阶整档升定版例外：纸面版式不动）
+
+    /// 语义：年报／年度回顾纸面次要字。定版值：13 regular，scaled
+    /// （整档升前 secondaryFont 的值；纸面固定构图不随 secondary 升 15，
+    /// 与 annualReportNoteBoldFont 13 bold 同行配对。页眉标题不走本入口）。
+    static func annualPaperSecondaryFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 13))
+    }
+
+    /// 语义：年报／年度回顾纸面元信息字。定版值：12 regular，scaled
+    /// （整档升前 captionFont 的值；纸面固定构图不随 caption 升 13）。
+    static func annualPaperCaptionFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 12))
     }
 
     // MARK: - 年度报告（2026-12-10 Li 定做；预览 v5 逐页对齐，字号全部走本入口）
@@ -444,6 +468,12 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .bold))
     }
 
+    /// 语义：欢迎页法律行。定版值：12 regular，scaled（2026-12-14 字阶整档升
+    /// 定版例外：欢迎／引导截图版式不动，不随 caption 升 13）。
+    static func welcomeLegalFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 12))
+    }
+
     /// 语义：登录流程内页标题（邮箱页／资料页）。定版值：25 bold，scaled；
     /// 预览 v3 实测 25px（欢迎页标语仍走 welcomeDisplayFont 28）。
     /// 新增：资料页按预览 v3 修对位（2026-11-27）。
@@ -539,6 +569,19 @@ extension BearyDynamicType {
     /// （胶囊高 22pt，AX5 最大字号档下也不溢出胶囊）。
     static func plusTagFont() -> UIFont {
         cappedFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold), maximumPointSize: 12)
+    }
+
+    /// 语义：Plus 票根卡次要字（省钱行／取消行／价后缀）。定版值：13 regular，
+    /// scaled（2026-12-14 字阶整档升定版例外：票根版式不动，不随 secondary 升 15；
+    /// 页尾 CTA／续费行／法律行在票根外，随整档升，不走本入口）。
+    static func plusTicketSecondaryFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 13))
+    }
+
+    /// 语义：Plus 票根卡次要半粗字（气泡／自动续费行）。定版值：13 semibold，
+    /// scaled（同 plusTicketSecondaryFont，票根版式例外）。
+    static func plusTicketSecondarySemiboldFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
     }
     /// 语义：粗体标题（页内标题／模块标题／通知标题）。定版值：16 bold，scaled。
     /// 本批新立：16 bold 此前无角色，标题类 14 处迁入；头像首字母、计数、

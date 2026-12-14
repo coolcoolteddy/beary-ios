@@ -514,7 +514,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let ending = UILabel()
         ending.translatesAutoresizingMaskIntoConstraints = false
-        ending.font = BearyDynamicType.captionFont()
+        ending.font = BearyDynamicType.annualPaperCaptionFont()
         ending.adjustsFontForContentSizeCategory = true
         ending.textColor = BearyColors.gray
         ending.textAlignment = .center
@@ -666,7 +666,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func wordprintStatusRow(label: inout UILabel?, retryButton: inout UIButton?) -> UIStackView {
         let statusLabel = UILabel()
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = BearyDynamicType.captionFont()
+        statusLabel.font = BearyDynamicType.annualPaperCaptionFont()
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = BearyColors.gray
         statusLabel.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
@@ -797,7 +797,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func highlightedCaption(formatKey: String, args: [String], highlighted: Set<Int>) -> NSAttributedString {
         let format = NSLocalizedString(formatKey, comment: "")
         let parts = format.components(separatedBy: "%@")
-        let base: [NSAttributedString.Key: Any] = [.font: BearyDynamicType.captionFont(), .foregroundColor: BearyColors.gray]
+        let base: [NSAttributedString.Key: Any] = [.font: BearyDynamicType.annualPaperCaptionFont(), .foregroundColor: BearyColors.gray]
         let highlight: [NSAttributedString.Key: Any] = [.font: boldCaptionFont(), .foregroundColor: FancyV12.orangeText]
         guard parts.count == args.count + 1 else {
             return NSAttributedString(string: String(format: format, arguments: args), attributes: base)
@@ -812,9 +812,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return result
     }
 
-    /// captionFont 的加粗版（Dynamic Type 缩放后的字号不变）。
+    /// annualPaperCaptionFont 的加粗版（Dynamic Type 缩放后的字号不变）。
     private func boldCaptionFont() -> UIFont {
-        let font = BearyDynamicType.captionFont()
+        let font = BearyDynamicType.annualPaperCaptionFont()
         guard let descriptor = font.fontDescriptor.withSymbolicTraits(.traitBold) else { return font }
         return UIFont(descriptor: descriptor, size: 0)
     }
@@ -823,7 +823,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func attributedCaptionLabel(_ attributed: NSAttributedString) -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.captionFont()
+        label.font = BearyDynamicType.annualPaperCaptionFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.attributedText = attributed
@@ -834,7 +834,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func captionLabel(_ text: String) -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.secondaryFont()
+        label.font = BearyDynamicType.annualPaperSecondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.text = text
@@ -855,7 +855,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let labelLabel = UILabel()
         labelLabel.translatesAutoresizingMaskIntoConstraints = false
-        labelLabel.font = BearyDynamicType.captionFont()
+        labelLabel.font = BearyDynamicType.annualPaperCaptionFont()
         labelLabel.adjustsFontForContentSizeCategory = true
         labelLabel.textColor = BearyColors.gray
         labelLabel.text = label
@@ -946,7 +946,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let sub = UILabel()
         sub.translatesAutoresizingMaskIntoConstraints = false
-        sub.font = BearyDynamicType.secondaryFont()
+        sub.font = BearyDynamicType.annualPaperSecondaryFont()
         sub.adjustsFontForContentSizeCategory = true
         sub.textColor = BearyColors.gray
         sub.textAlignment = .center
@@ -1083,7 +1083,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if let yoyAttributed {
             let label = UILabel()
             label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = BearyDynamicType.captionFont()
+            label.font = BearyDynamicType.annualPaperCaptionFont()
             label.adjustsFontForContentSizeCategory = true
             label.textColor = BearyColors.gray
             label.attributedText = yoyAttributed
@@ -1219,7 +1219,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if let longest = data.longestEntry {
             let line = UILabel()
             line.translatesAutoresizingMaskIntoConstraints = false
-            line.font = BearyDynamicType.captionFont()
+            line.font = BearyDynamicType.annualPaperCaptionFont()
             line.adjustsFontForContentSizeCategory = true
             line.textColor = BearyColors.gray
             line.text = String(
@@ -1255,7 +1255,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func seasonColumn(season: Season, word: String?) -> UIView {
         let seasonLabel = UILabel()
         seasonLabel.translatesAutoresizingMaskIntoConstraints = false
-        seasonLabel.font = BearyDynamicType.captionFont()
+        seasonLabel.font = BearyDynamicType.annualPaperCaptionFont()
         seasonLabel.adjustsFontForContentSizeCategory = true
         seasonLabel.textColor = BearyColors.gray
         seasonLabel.textAlignment = .center
@@ -1313,7 +1313,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
             let countLabel = UILabel()
             countLabel.translatesAutoresizingMaskIntoConstraints = false
-            countLabel.font = BearyDynamicType.secondaryFont()
+            countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
             countLabel.adjustsFontForContentSizeCategory = true
             countLabel.textColor = BearyColors.gray
             countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(tag.count)")
@@ -1375,7 +1375,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         cityNumberLabel.attributedText = cityText
         let cityLabel = UILabel()
         cityLabel.translatesAutoresizingMaskIntoConstraints = false
-        cityLabel.font = BearyDynamicType.captionFont()
+        cityLabel.font = BearyDynamicType.annualPaperCaptionFont()
         cityLabel.adjustsFontForContentSizeCategory = true
         cityLabel.textColor = BearyColors.gray
         cityLabel.text = String(format: NSLocalizedString("year_review.fancy.top_city_label", comment: ""), topCity.name)
@@ -1396,7 +1396,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let separator = NSLocalizedString("year_review.fancy.list_separator", comment: "")
             let line = UILabel()
             line.translatesAutoresizingMaskIntoConstraints = false
-            line.font = BearyDynamicType.captionFont()
+            line.font = BearyDynamicType.annualPaperCaptionFont()
             line.adjustsFontForContentSizeCategory = true
             line.textColor = BearyColors.gray
             line.text = String(
@@ -1477,7 +1477,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let monthLabel = UILabel()
         monthLabel.translatesAutoresizingMaskIntoConstraints = false
-        monthLabel.font = BearyDynamicType.captionFont()
+        monthLabel.font = BearyDynamicType.annualPaperCaptionFont()
         monthLabel.adjustsFontForContentSizeCategory = true
         monthLabel.adjustsFontSizeToFitWidth = true
         monthLabel.minimumScaleFactor = 0.75
@@ -1585,7 +1585,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let metaLabel = UILabel()
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.font = BearyDynamicType.captionFont()
+        metaLabel.font = BearyDynamicType.annualPaperCaptionFont()
         metaLabel.adjustsFontForContentSizeCategory = true
         metaLabel.textColor = BearyColors.gray
         metaLabel.text = meta
