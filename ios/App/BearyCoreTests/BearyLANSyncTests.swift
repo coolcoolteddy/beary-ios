@@ -484,6 +484,99 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(BearyLANInterface.kind(name: "pdp_ip0", type: .cellular), .other)
     }
 
+    // MARK: Local-store server fail-closed (unreadable archive != empty)
+
+    func testLocalStoreServerFailsClosedWhenArchiveUnreadable() {
+        // setUp purged the stores: no completion marker, no trash bucket.
+        // nil from loadAllEntries/loadAll means "unreadable", never "empty",
+        // so both serves must fail instead of returning an empty success
+        // the requester would finalize as "peer cleared everything".
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        var entriesResult: Result<EntryList, APIError>?
+        server.serveFetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil) {
+            entriesResult = $0
+        }
+        guard case .failure = entriesResult else {
+            XCTFail("unreadable diary archive must fail, not return empty success")
+            return
+        }
+        var trashResult: Result<TrashPage, APIError>?
+        server.serveFetchTrash(before: nil, beforeId: nil) {
+            trashResult = $0
+        }
+        guard case .failure = trashResult else {
+            XCTFail("missing trash bucket must fail, not return empty success")
+            return
+        }
+    }
+
+    func testLocalStoreServerServesGenuinelyEmptyArchive() {
+        // Marker count 0 + empty trash file is the real "synced, empty"
+        // state and must still succeed with empty pages.
+        XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: testAccountId, entryCount: 0))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: []))
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        var entriesResult: Result<EntryList, APIError>?
+        server.serveFetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil) {
+            entriesResult = $0
+        }
+        guard case .success(let list) = entriesResult else {
+            XCTFail("genuinely empty diary archive must succeed")
+            return
+        }
+        XCTAssertEqual(list.entries?.count, 0)
+        var trashResult: Result<TrashPage, APIError>?
+        server.serveFetchTrash(before: nil, beforeId: nil) {
+            trashResult = $0
+        }
+        guard case .success(let page) = trashResult else {
+            XCTFail("genuinely empty trash bucket must succeed")
+            return
+        }
+        XCTAssertEqual(page.items.count, 0)
+    }
+
+    func testLocalStoreServerDeleteFailsClosedWhenTrashBucketCorrupt() {
+        let dayMs = 1735660800000
+        let entry = BearySyncTestHelpers.makeEntry(id: "lan-del-1", createdAtMs: dayMs)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        // Corrupt trash bucket: file exists but does not decode (and no
+        // readable .bak). Deleting must fail before touching the entry,
+        // not overwrite the bucket as if it were empty.
+        guard let trashURL = BearyTrashSyncStore.fileURL(accountId: testAccountId) else {
+            XCTFail("trash file URL unavailable")
+            return
+        }
+        try? FileManager.default.createDirectory(at: trashURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("not-json".utf8).write(to: trashURL)
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        var deleteResult: Result<Void, APIError>?
+        server.serveDeleteEntry(id: "lan-del-1") {
+            deleteResult = $0
+        }
+        guard case .failure = deleteResult else {
+            XCTFail("corrupt trash bucket must fail the delete")
+            return
+        }
+        XCTAssertEqual(
+            BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id },
+            ["lan-del-1"])
+        // Bucket never created (no main, no .bak): delete proceeds and
+        // creates the bucket with the deleted entry.
+        try? FileManager.default.removeItem(at: trashURL)
+        if let backupURL = BearyTrashSyncStore.backupFileURL(accountId: testAccountId) {
+            try? FileManager.default.removeItem(at: backupURL)
+        }
+        server.serveDeleteEntry(id: "lan-del-1") {
+            deleteResult = $0
+        }
+        guard case .success = deleteResult else {
+            XCTFail("delete with no trash bucket yet must succeed")
+            return
+        }
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.map { $0.id }, ["lan-del-1"])
+    }
+
     // MARK: Loopback sync round-trip
 
     func testLoopbackFetchEntriesIntoRealMergePath() {
