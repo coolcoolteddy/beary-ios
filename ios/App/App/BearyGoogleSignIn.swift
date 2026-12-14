@@ -7,9 +7,9 @@ import UIKit
 // 验签建会话（发与验码同一套 30 天 session）。只申请 openid/email/profile
 // 三个 scope（SDK 默认即这三个，不另加）。
 // 按钮用官方 GIDSignInButton（Google 品牌规范要求，不自由改样式）。
-// 占位：OAuth 客户端 ID 还没建（Li 在 Google Cloud 建项目后补）；未配置前
-// 入口不触发 SDK，只提示尚未开通。真实值填进 Info.plist 的 GIDClientID /
-// GIDServerClientID 与反向 client ID 的 URL scheme，见 PR 正文。
+// OAuth 客户端 ID 已建并填入 Info.plist 的 GIDClientID / GIDServerClientID
+// 与反向 client ID 的 URL scheme（2026-11-22 建，2026-12-14 核实在位）；
+// 后端 google-login 端点同日上线。isConfigured 占位判断保留作兜底。
 enum BearyGoogleSignIn {
 
     /// Info.plist 里 GIDClientID / GIDServerClientID 的占位值（不是真实 client ID）。
