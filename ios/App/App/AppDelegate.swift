@@ -39,6 +39,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 审计四轮 16：启动时清掉过期导出临时文件（只认 teddyhn-data-
         // 前缀、只清超过 24 小时的，中途退出残留兜底；分享收起即删仍是主路径）。
         BearySettingsViewController.BearyExportTempFileCleanup.cleanStaleExportFiles()
+        // 本地化批4支16：启动扫孤儿录音（语音库引用 sidecar＋旧
+        // tmp 残留），未被草稿引用的有效录音恢复成草稿。
+        BearyVoiceRecovery.runInBackground()
         return true
     }
 

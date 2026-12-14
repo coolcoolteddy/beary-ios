@@ -94,6 +94,7 @@ enum BearyCloudKitRecord {
                     "locationCountry", "locationRegion", "locationCity", "locationStreet",
                     "quoteId", "tzName", "images", "imageDims", "liveVideos",
                     "videoKey", "videoPosterHash", "videoDuration",
+                    "voiceKey", "voiceDuration", "voiceFileExtension",
                     "archived", "archivedAt", "faceLocked", "faceLockedAt", "originalPending"] {
             record[key] = nil
         }
@@ -103,6 +104,7 @@ enum BearyCloudKitRecord {
         }
         record["video0"] = nil
         record["poster0"] = nil
+        record["voice0"] = nil
         writeEntryFields(entry, into: record)
     }
 
@@ -145,6 +147,9 @@ enum BearyCloudKitRecord {
         // BearyCloudKitSync），真哈希与 key 是同一个值，不再另存。
         if let videoPosterKey = entry.videoPosterKey { record["videoPosterHash"] = videoPosterKey as CKRecordValue }
         if let videoDuration = entry.videoDuration { record["videoDuration"] = Int64(videoDuration) as CKRecordValue }
+        if let voiceKey = entry.voiceKey { record["voiceKey"] = voiceKey as CKRecordValue }
+        if let voiceDuration = entry.voiceDuration { record["voiceDuration"] = Int64(voiceDuration) as CKRecordValue }
+        if let voiceFileExtension = entry.voiceFileExtension { record["voiceFileExtension"] = voiceFileExtension as CKRecordValue }
         // 暗格标记：archived=1 的篇照常同步（Li 2026-12-09 20:55 定）。
         if let archived = entry.archived, archived != 0 { record["archived"] = Int64(1) as CKRecordValue }
         if let archivedAt = entry.archivedAt { record["archivedAt"] = Int64(archivedAt) as CKRecordValue }
@@ -191,6 +196,9 @@ enum BearyCloudKitRecord {
         if let videoKey = string(record, "videoKey") { dict["videoKey"] = videoKey }
         if let videoPosterHash = string(record, "videoPosterHash") { dict["videoPosterKey"] = videoPosterHash }
         if let videoDuration = int64(record, "videoDuration") { dict["videoDuration"] = videoDuration }
+        if let voiceKey = string(record, "voiceKey") { dict["voiceKey"] = voiceKey }
+        if let voiceDuration = int64(record, "voiceDuration") { dict["voiceDuration"] = voiceDuration }
+        if let voiceFileExtension = string(record, "voiceFileExtension") { dict["voiceFileExtension"] = voiceFileExtension }
         if let archived = int64(record, "archived") { dict["archived"] = archived }
         if let archivedAt = int64(record, "archivedAt") { dict["archivedAt"] = archivedAt }
         if let faceLocked = int64(record, "faceLocked") { dict["faceLocked"] = faceLocked }

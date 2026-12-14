@@ -832,6 +832,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             video: uploadedVideo(),
             videoLocalFiles: videoLocalFiles(),
             attachments: attachmentItems,
+            voice: voiceItem.map {
+                BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
+                                    fileExtension: $0.fileExtension)
+            },
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: videoItem?.duration,

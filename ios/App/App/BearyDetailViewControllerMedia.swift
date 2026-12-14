@@ -51,7 +51,7 @@ extension BearyDetailViewController {
     /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
     func renderVoice() {
         guard let entryId = entry.id, !entryId.isEmpty,
-              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: BearyDraftStore.currentAccountId),
+              let url = BearyVoiceStore.audioURL(for: entry, accountId: BearyDraftStore.currentAccountId),
               voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
             voicePlayerView.clear()
             transcriptRowView.clear()
