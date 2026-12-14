@@ -89,19 +89,12 @@ extension BearyDetailViewController {
 
     // MARK: - 渲染
 
-    /// 审计 2026-11-02 第十节：占位文案按回包 visibility 区分——private 显私密句；
-    /// 无字段（nil）时显通用占位“该日记不可见”，不误标为私密。
-    /// 2026-12-06 本地优先收窄：拉黑双向提示分支整段删掉（举报／拉黑已删）。
-    func showPlaceholder(visibility: String? = "private") {
-        // 私密占位：仅一句文案，不带标题／封面／时间／作者名；内容栈整藏。
-        // 文案每次显式配齐：同一视图多态共用，配齐防串味。
-        // 副文案灰色多行居中（原 16pt 灰字 → 组件 12.5pt 灰色副文案，统一组件口径）；
-        // 无插图、无动作钮（关闭重进即重试的约定不变）。
-        let subtitle: String
-        switch visibility {
-        case nil: subtitle = NSLocalizedString("detail.entry_not_visible", comment: "")
-        default: subtitle = NSLocalizedString("composer.quote.private_entry", comment: "")
-        }
+    /// 本地优先收窄：社交可见性已删，占位不再按 visibility 分私密／公开，
+    /// 一律通用句「这篇日记找不到了」；参数保留只为调用方签名不变。
+    func showPlaceholder(visibility: String? = nil) {
+        // 占位仅一句文案，不带标题／封面／时间／作者名；内容栈整藏。
+        // 文案每次显式配齐：同一视图多态共用，配齐防串味；无插图、无动作钮。
+        let subtitle = NSLocalizedString("detail.entry_not_visible", comment: "")
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: subtitle, iconName: nil, actionTitle: nil)
         setContentVisible(false)
         placeholderStateView.isHidden = false
@@ -252,7 +245,7 @@ extension BearyDetailViewController {
     }
 
     /// B1：回包/失败已明确本篇不可见（无权限/找不到）时撤下全文：
-    /// 模型立占位旗、内容栈整藏、显过渡占位“这篇日记现在看不到了”。
+    /// 模型立占位旗、内容栈整藏、显过渡占位“这篇日记找不到了”。
     /// 弱网失败不走这里（见 showFetchFailed，保留旧内容）。
     func showBecameInvisible() {
         // 本地有权威绝不撤全文：服务端 404／无权限只说明服务端没有

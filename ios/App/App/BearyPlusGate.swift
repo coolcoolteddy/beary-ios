@@ -31,9 +31,9 @@ enum BearyPlusGate {
 
     /// 1.0 功能全开（2026-12-10 Li 定：先让大家用，不管 Plus；测试过的人
     /// 后续送会员）。开（true）时 `canUsePlusFeature` 一律回 true——原图
-    /// 上传、原图视频、小组件内容等功能门全开；`hidePlusForLaunch` 仍藏着
-    /// 展示面（皇冠、设置 Plus 入口、Plus 页），不跟着打开。
-    /// 恢复方法：收 Plus 时只改这一处为 false，门恢复真实 Plus 判断；
+    /// 上传、原图视频、小组件内容等功能门全开。现行两开关均为 false：
+    /// Plus 展示面已上线、功能门走真实 Plus 判断（2026-12-11 起）。
+    /// 再开全开期时只改这一处为 true；关回 false 即恢复真实判断，
     /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
     static let openAllFeaturesForLaunch = false
 
@@ -78,8 +78,8 @@ enum BearyPlusGate {
         return BearyDeveloperMode.effectivePlus(revenueCatPlus || serverPlus)
     }
 
-    /// 功能门唯一入口：1.0 全开期（2026-12-10 Li 定）`openAllFeaturesForLaunch`
-    /// 开着时恒回 true，人人能用；收 Plus 后改回 false，走真实 Plus 判断
+    /// 功能门唯一入口：`openAllFeaturesForLaunch` 开着时恒回 true、
+    /// 人人能用；现行 false，走真实 Plus 判断
     /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期）。未取到
     /// /me（`user` 为 nil）时按非 Plus 计。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
@@ -156,11 +156,9 @@ enum BearyPlusGate {
 
     /// Plus 门统一入口（2026-12-06 Li 定）：返回 true 表示可用，调用方放行；
     /// 返回 false 表示已锁住，调用方直接 return，不做其他事。
-    /// 被锁住时的反馈：`hidePlusForLaunch` 开着（1.0 上线藏 Plus 期）只弹
-    /// toast「小熊正在准备这个功能」；开关关闭后（Plus 已上线）走调用方
-    /// 传入的 `fallback`（进 Plus 页或原拒绝文案）。
-    /// 恢复方法：收 Plus 时只把 `openAllFeaturesForLaunch` 改回 false，各调用点
-    /// 传入的 fallback 自动生效，不用改调用点。
+    /// 被锁住时的反馈：`hidePlusForLaunch` 开着时只弹 toast「小熊正在
+    /// 准备这个功能」；现行开关关闭（Plus 已上线），走调用方传入的
+    /// `fallback`（进 Plus 页或原拒绝文案），不用改调用点。
     /// 本函数只弹 toast、不震动：九宫格的拒绝震动留在各调用点的 fallback 里，
     /// 不得与 helper 叠加（见下方“Plus 门收口”注释）。
     @discardableResult

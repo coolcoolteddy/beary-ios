@@ -14,7 +14,7 @@ import UIKit
 // 购买与恢复走 RevenueCat 默认 Offering；拉不到时回落到按商品 ID 拉
 // （loadProducts）。价格取自 StoreKit 商品，未拉到时先显示 Li 定价
 // （月 ¥6／年 ¥25／永久 ¥68）作兜底，不留空。
-// 1.0 藏 Plus：本页只做页面与接线，不加任何可见入口。
+// 入口：设置页顶部 Plus 行与各功能门撞门直跳（hidePlusForLaunch 已关）。
 // 解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕），锚点改到价格卡皇冠图。
 
 final class BearyPlusPageViewController: UIViewController {
@@ -1143,7 +1143,7 @@ final class BearyPlusPageViewController: UIViewController {
                 case .network:
                     self.showPurchaseToast(key: "plus.purchase.network_retry")
                 case .unknown:
-                    self.showPurchaseToast(key: "plus.purchase.verify_failed")
+                    self.showPurchaseToast(key: "plus.purchase.failed")
                 }
             }
         }

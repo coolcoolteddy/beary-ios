@@ -4,8 +4,8 @@
 //
 //  Plus 权益唯一来源：RevenueCat（2026-12-11 Li 定全替，取代自搭
 //  StoreKit 2 购买／服务端 JWS 验单；BearyPlusStore.swift 已删）。
-//  1.0 藏 Plus 期：只接线——configure＋登录绑定＋权益读取，不加任何
-//  购买入口、Offering、Paywall 界面。购买／恢复入口在 Plus 页（已藏）。
+//  Plus 已上线（hidePlusForLaunch 已关）：configure＋登录绑定＋权益读取，
+//  购买／恢复／管理订阅入口在 Plus 页，Offering 与商品拉取见下。
 //
 //  公开 API key 可进代码（RevenueCat 公开 key 只标识应用，不可写操作）；
 //  密钥与商品出处见 ~/workspace/tmp-checks/revenuecat/SETUP.md。
@@ -72,7 +72,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// Plus 权益 identifier（RevenueCat 后台 Entitlements → plus）。
     static let plusEntitlementID = "plus"
     /// 早鸟免费永久档商品（RevenueCat 后台未挂权益，只作商品拉取用；
-    /// 1.0 藏 Plus 期不展示，保留以备 Plus 上线后恢复）。
+    /// Plus 页三档不展示它，保留供商品拉取与早鸟发放核对）。
     static let freeLifetimeProductID = "plus_lifetime_free"
 
     static var productIDs: [String] { BearyPlusProduct.allCases.map { $0.productID } }
@@ -242,7 +242,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
-    // MARK: - 商品与购买（Plus 页用；1.0 已藏）
+    // MARK: - 商品与购买（Plus 页用）
 
     /// 默认 Offering（Plus 页用）：取 offerings.current 的三档包，按
     /// packageType 映射到 BearyPlusProduct；包内商品一并写进缓存，
