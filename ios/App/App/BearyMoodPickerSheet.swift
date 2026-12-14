@@ -482,13 +482,13 @@ final class BearyMoodPickerCell: UICollectionViewCell {
         nameLabel.text = ""
         isAccessibilityElement = true
         if let gifIndex = gifIndex {
-            accessibilityLabel = "我的 GIF，第 \(gifIndex) 张"
+            accessibilityLabel = String(format: NSLocalizedString("emote_picker.my_gif_indexed_accessibility", comment: ""), gifIndex)
         } else {
-            accessibilityLabel = "我的 GIF"
+            accessibilityLabel = NSLocalizedString("emote_picker.my_gif_accessibility", comment: "")
         }
         accessibilityTraits = [.button]
-        accessibilityHint = "点按插入到日记"
-        accessibilityCustomActions = [UIAccessibilityCustomAction(name: "删除 GIF", target: self, selector: #selector(deleteGIFFromAccessibility))]
+        accessibilityHint = NSLocalizedString("emote_picker.insert_hint", comment: "")
+        accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("emote_picker.delete_gif", comment: ""), target: self, selector: #selector(deleteGIFFromAccessibility))]
         gifGeneration += 1
         let generation = gifGeneration
         gifFirstFrame = nil

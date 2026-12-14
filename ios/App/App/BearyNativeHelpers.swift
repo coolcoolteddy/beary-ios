@@ -334,10 +334,10 @@ extension BearyQuoteGate {
     /// 只给主句“该日记已设为私密”、不加“已转”提醒句，绝不编造已转事实。
     static func placeholderText(publishedAt: Int?, locked: Bool) -> (main: String, detail: String?) {
         if publishedAt != nil {
-            return ("该日记已设为私密", "原日记已转私密，引用内容已隐藏")
+            return (NSLocalizedString("composer.quote.private_entry", comment: ""), NSLocalizedString("diary_card.quote_now_private", comment: ""))
         }
         if locked {
-            return ("该日记未公开", nil)
+            return (NSLocalizedString("diary_card.quote_not_public", comment: ""), nil)
         }
         return (NSLocalizedString("composer.quote.private_entry", comment: ""), nil)
     }

@@ -244,7 +244,7 @@ extension BearyTrashViewController {
         // B-G14: button fixed height 44 (was >= 44).
         restoreButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         restoreButton.addTarget(self, action: #selector(restoreTapped(_:)), for: .touchUpInside)
-        restoreButton.accessibilityLabel = "恢复，\(trashRowTitle(trashValue))"
+        restoreButton.accessibilityLabel = String(format: NSLocalizedString("trash.restore_accessibility", comment: ""), trashRowTitle(trashValue))
         restoreButton.bearyAddPressFeedback()
         // P2-4：照抄点赞钮修法——显式给足实测字宽，否则标题被裁：图宽 + titleEdgeInsets 左 5
         // + 实测标题宽 + contentEdgeInsets 左右各 14；取闲/忙两文案之宽的最大值，两态均不裁。
@@ -282,7 +282,7 @@ extension BearyTrashViewController {
         // B-G14: button fixed height 44 (was >= 44).
         purgeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         purgeButton.addTarget(self, action: #selector(purgeTapped(_:)), for: .touchUpInside)
-        purgeButton.accessibilityLabel = "彻底删除，\(trashRowTitle(trashValue))"
+        purgeButton.accessibilityLabel = String(format: NSLocalizedString("trash.purge_accessibility", comment: ""), trashRowTitle(trashValue))
         purgeButton.bearyAddPressFeedback()
         // P2-4：同恢复钮修法——图宽 + titleEdgeInsets 左 5 + 实测标题宽 + contentEdgeInsets 左右各 14，
         // 取闲/忙两文案之宽的最大值，两态均不裁。
@@ -444,7 +444,7 @@ extension BearyTrashViewController {
         if !title.isEmpty { return title }
         let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !body.isEmpty { return body }
-        if let count = trashValue.imageKeys?.count, count > 0 { return "（\(count) 张图片）" }
+        if let count = trashValue.imageKeys?.count, count > 0 { return String(format: NSLocalizedString("trash.image_count_suffix", comment: ""), count) }
         return NSLocalizedString("diary.no_text", comment: "")
     }
 

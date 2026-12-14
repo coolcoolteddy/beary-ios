@@ -13,7 +13,7 @@ extension BearyProfileViewController {
         }
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
         guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
-        return "\(year) 年 \(month) 月 \(day) 日"
+        return String(format: NSLocalizedString("date.year_month_day_int", comment: ""), year, month, day)
     }
 
     /// 正文摘要的 attributed 版：先全文渲染成 attributed（记号变单个附件格），

@@ -132,13 +132,13 @@ extension BearyProfileViewController {
             thisDayContentStack.accessibilityTraits = .staticText
             thisDayBodyLabel.textAlignment = .center
             thisDayBodyLabel.textColor = BearyColors.gray
-            thisDayBodyLabel.text = "往年今天还没有日记。"
+            thisDayBodyLabel.text = NSLocalizedString("profile.this_day.empty", comment: "")
             thisDayContentStack.accessibilityLabel = thisDayBodyLabel.text
             // 空态无主显篇：标签行藏起，不留旧篇标签。
             refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: nil)
             // 语料到齐：展开态列出已检查过的往年，各标「这一年没有」。
             if !yearsToShow.isEmpty {
-                thisDayExpandCollapsedTitle = "查看各年"
+                thisDayExpandCollapsedTitle = NSLocalizedString("profile.this_day.view_years", comment: "")
                 thisDayExpandButton.isHidden = false
                 thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
                 thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
@@ -188,7 +188,7 @@ extension BearyProfileViewController {
         let totalCount = grouped.reduce(0) { $0 + $1.entries.count }
         let hasYearNotes = yearsToShow.contains { groupedByYear[$0] == nil }
         if totalCount > 1 || hasYearNotes {
-            thisDayExpandCollapsedTitle = totalCount > 1 ? "展开各年 \(totalCount) 篇" : "查看各年"
+            thisDayExpandCollapsedTitle = totalCount > 1 ? String(format: NSLocalizedString("profile.this_day.expand_years", comment: ""), totalCount) : NSLocalizedString("profile.this_day.view_years", comment: "")
             thisDayExpandButton.isHidden = false
             thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
             thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
@@ -238,7 +238,7 @@ extension BearyProfileViewController {
     func thisDayYearRowLabel(year: Int, hasEntries: Bool) -> UILabel {
         let label = BearyProfilePersonalModulesCard.metaLabel()
         if hasEntries {
-            label.text = "\(year) 年"
+            label.text = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
         } else {
             label.text = modulesCorpusComplete ? String(format: NSLocalizedString("pastself.year_empty_format", comment: ""), year) : String(format: NSLocalizedString("pastself.year_not_loaded_format", comment: ""), year)
         }

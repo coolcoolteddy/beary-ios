@@ -93,7 +93,7 @@ extension BearyComposerViewController {
         draftStatusRetryButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         draftStatusRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         draftStatusRetryButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10) // beary-lint: allow
-        draftStatusRetryButton.accessibilityLabel = "重试保存草稿"
+        draftStatusRetryButton.accessibilityLabel = NSLocalizedString("composer.draft_save_retry_accessibility", comment: "")
         draftStatusRetryButton.addTarget(self, action: #selector(didTapDraftStatusRetry), for: .touchUpInside)
         draftStatusRetryButton.bearyAddPressFeedback()
         draftStatusRetryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -325,7 +325,7 @@ extension BearyComposerViewController {
             chip.layer.masksToBounds = true
             chip.tag = index
             chip.bearyAddPressFeedback()
-            chip.accessibilityLabel = "移除标签 " + tag
+            chip.accessibilityLabel = String(format: NSLocalizedString("composer.remove_tag_accessibility", comment: ""), tag)
             tagsStackView.addArrangedSubview(chip)
         }
         tagsScrollView.isHidden = false
@@ -456,7 +456,7 @@ extension BearyComposerViewController {
             weatherChipButton.setImage(icon, for: .normal)
             weatherChipButton.tintColor = BearyColors.ink
             weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0) // beary-lint: allow
-            weatherChipButton.accessibilityLabel = selectedTemperature != nil ? "天气：\(name) \(selectedTemperature!)°" : "天气：" + name
+            weatherChipButton.accessibilityLabel = selectedTemperature != nil ? String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), name, selectedTemperature!) : String(format: NSLocalizedString("composer.weather_accessibility", comment: ""), name)
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
@@ -490,7 +490,7 @@ extension BearyComposerViewController {
         if hasLocation, let name = locationName {
             locationMetaButton.isHidden = false
             locationMetaLabel.text = name
-            locationMetaButton.accessibilityLabel = "位置：\(name)，点按可重新选择"
+            locationMetaButton.accessibilityLabel = String(format: NSLocalizedString("composer.location_accessibility", comment: ""), name)
         } else {
             locationMetaButton.isHidden = true
             locationMetaLabel.text = nil
@@ -563,7 +563,7 @@ extension BearyComposerViewController {
     @objc func didTapLocationTool() {
         // 同一时刻只开一个选择器：引用面板开着时不抢（与旧气泡同款守卫）。
         if quotePanelOpen {
-            showToast(message: "请先关闭引用面板")
+            showToast(message: NSLocalizedString("composer.close_quote_panel_first", comment: ""))
             return
         }
         if isPublishing {
@@ -813,7 +813,7 @@ extension BearyComposerViewController {
         imageUndoBar.backgroundColor = BearyColors.surface2
         imageUndoBar.layer.cornerRadius = 12 // beary-lint: allow
         imageUndoBar.layer.masksToBounds = true
-        imageUndoLabel.text = "图片已删除"
+        imageUndoLabel.text = NSLocalizedString("composer.image_deleted", comment: "")
         imageUndoLabel.font = BearyDynamicType.secondaryFont()
         imageUndoLabel.adjustsFontForContentSizeCategory = true
         imageUndoLabel.textColor = BearyColors.ink
@@ -997,11 +997,11 @@ extension BearyComposerViewController {
             draftStatusLabel.textColor = BearyColors.blue
             draftStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         } else if level == 1 {
-            draftStatusLabel.text = "已保存，图片还没上传完"
+            draftStatusLabel.text = NSLocalizedString("composer.draft_saved_image_uploading", comment: "")
             draftStatusLabel.textColor = BearyColors.blue
             draftStatusLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         } else {
-            draftStatusLabel.text = "草稿保存失败"
+            draftStatusLabel.text = NSLocalizedString("composer.draft_save_failed", comment: "")
             draftStatusLabel.textColor = BearyColors.destructiveText
             draftStatusLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         }

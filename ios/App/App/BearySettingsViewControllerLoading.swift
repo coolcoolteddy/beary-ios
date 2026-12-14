@@ -241,9 +241,9 @@ extension BearySettingsViewController {
         // 入口行尾与当前状态同源：永久→永久有效、有期→到期日、无期→未开通。
         let plusEntryText: String
         if permanent {
-            plusEntryText = "永久有效"
+            plusEntryText = NSLocalizedString("settings.plus.permanent", comment: "")
         } else if effective > now {
-            plusEntryText = "至 " + BearyAccountText.dateString(ms: effective)
+            plusEntryText = String(format: NSLocalizedString("settings.plus.valid_until_format", comment: ""), BearyAccountText.dateString(ms: effective))
         } else if BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) {
             // RC 已确认/限免期内功能已解锁，设置不显未开通（opt-B11）。
             plusEntryText = NSLocalizedString("plus.cta.subscribed", comment: "")

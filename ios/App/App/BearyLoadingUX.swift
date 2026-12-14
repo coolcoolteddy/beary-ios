@@ -531,7 +531,7 @@ final class BearyLoadMoreFooterView: UIView {
         dotsStack.alignment = .center
         dotsStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dotsStack)
-        endLabel.text = "没有更多了"
+        endLabel.text = NSLocalizedString("common.no_more", comment: "")
         endLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
         endLabel.adjustsFontForContentSizeCategory = true
         endLabel.textColor = BearyColors.gray

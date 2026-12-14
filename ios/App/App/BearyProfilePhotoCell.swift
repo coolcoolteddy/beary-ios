@@ -146,13 +146,13 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
             return
         }
         if isFailed {
-            accessibilityLabel = "第\(photoIndex)张照片，加载失败"
+            accessibilityLabel = String(format: NSLocalizedString("profile.photo_indexed_load_failed_accessibility", comment: ""), photoIndex)
             accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_retry", comment: "")
         } else if photoImageView.image != nil {
-            accessibilityLabel = "第\(photoIndex)张照片"
+            accessibilityLabel = String(format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), photoIndex)
             accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
         } else {
-            accessibilityLabel = "第\(photoIndex)张照片，正在加载"
+            accessibilityLabel = String(format: NSLocalizedString("profile.photo_indexed_loading_accessibility", comment: ""), photoIndex)
             accessibilityHint = nil
         }
     }

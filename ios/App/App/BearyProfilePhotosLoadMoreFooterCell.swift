@@ -20,7 +20,7 @@ final class BearyProfilePhotosLoadMoreFooterCell: UICollectionViewCell {
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         buttonValue.titleLabel?.font = BearyDynamicType.smallBodyFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.accessibilityLabel = "更多照片加载失败，点按重试"
+        buttonValue.accessibilityLabel = NSLocalizedString("profile.more_photos_load_failed_accessibility", comment: "")
         buttonValue.addTarget(self, action: #selector(retryButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue

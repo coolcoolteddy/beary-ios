@@ -14,7 +14,7 @@ final class BearyPlaceholderViewController: UIViewController {
     private let message: String
     private var centerYConstraint: NSLayoutConstraint?
 
-    init(title: String, message: String = "正在做原生版") {
+    init(title: String, message: String = NSLocalizedString("common.native_version_in_progress", comment: "")) {
         self.titleText = title
         self.message = message
         super.init(nibName: nil, bundle: nil)

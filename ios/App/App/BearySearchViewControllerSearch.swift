@@ -122,7 +122,7 @@ extension BearySearchViewController {
         // 网页 init 态：放大镜圆 + 仅登录态一句“你的私密日记只有你自己能搜到”。
         let sub: String?
         if SessionManager.shared.isLoggedIn {
-            sub = "你的私密日记只有你自己能搜到"
+            sub = NSLocalizedString("search.private_only_you", comment: "")
         } else {
             sub = nil
         }

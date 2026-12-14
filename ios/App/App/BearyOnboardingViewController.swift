@@ -231,7 +231,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = "返回上一页"
+        backButton.accessibilityLabel = NSLocalizedString("onboarding.back_accessibility", comment: "")
         backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
         backButton.bearyAddPressFeedback()
 
@@ -250,7 +250,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }
 
         skipButton.translatesAutoresizingMaskIntoConstraints = false
-        skipButton.setTitle("跳过", for: .normal)
+        skipButton.setTitle(NSLocalizedString("onboarding.skip", comment: ""), for: .normal)
         skipButton.setTitleColor(BearyColors.gray, for: .normal)
         skipButton.setTitleColor(BearyColors.gray, for: .highlighted)
         skipButton.contentHorizontalAlignment = .right
@@ -492,9 +492,9 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         let month = calendar.component(.month, from: now)
         let day = calendar.component(.day, from: now)
         let weekday = calendar.component(.weekday, from: now)
-        let weekdayNames = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
+        let weekdayNames = [NSLocalizedString("date.weekday.sunday", comment: ""), NSLocalizedString("date.weekday.monday", comment: ""), NSLocalizedString("date.weekday.tuesday", comment: ""), NSLocalizedString("date.weekday.wednesday", comment: ""), NSLocalizedString("date.weekday.thursday", comment: ""), NSLocalizedString("date.weekday.friday", comment: ""), NSLocalizedString("date.weekday.saturday", comment: "")]
         let weekdayName = weekdayNames[(weekday - 1 + weekdayNames.count) % weekdayNames.count]
-        return "\(month)月\(day)日 · \(weekdayName)"
+        return String(format: NSLocalizedString("onboarding.date_weekday", comment: ""), month, day, weekdayName)
     }
 
     // MARK: - 第 1 页
@@ -538,7 +538,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         // 卡内提示（20 semibold 衬线，预览同款；规范衬线 11 处只含页标题，此处跟预览走）。
         let prompt = makeLabel(size: 20, weight: .semibold, color: BearyColors.ink)
         prompt.font = serifFont(size: 20, weight: .semibold)
-        prompt.text = "今天，想记住什么？"
+        prompt.text = NSLocalizedString("onboarding.today_prompt", comment: "")
         content.addArrangedSubview(prompt)
         let line1 = makePlaceholderLine(fraction: 1.0)
         let line2 = makePlaceholderLine(fraction: 0.75)
@@ -733,7 +733,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     private func pageSecondaryTitle() -> String {
-        return "先逛逛"
+        return NSLocalizedString("onboarding.browse_first", comment: "")
     }
 
     // MARK: - 顶栏与标题区刷新

@@ -469,11 +469,11 @@ final class BearyQuoteCardView: UIView {
     /// 不再拼进文案（与 lite 卡 authorName/authorAvatar 参数同款口径）。
     private static func sourceRowText(handle: String?, dateMs: Int?, deleted: Bool, timeZone: TimeZone? = nil) -> String? {
         if deleted {
-            return "引用自已删除的日记"
+            return NSLocalizedString("diary_card.quote_deleted_source", comment: "")
         }
         let dateText = (dateMs ?? 0) > 0 ? (BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: dateMs, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: dateMs!, timeZone: timeZone)) : nil
         if let dateText = dateText {
-            return "引用自 \(dateText)"
+            return String(format: NSLocalizedString("diary_card.quote_from_date", comment: ""), dateText)
         }
         return nil
     }
@@ -517,34 +517,34 @@ final class BearyQuoteCardView: UIView {
     /// 直接返回）；只写 label 与操作，不碰 traits／isAccessibilityElement（configure 已置）。
     private func refreshQuoteAccessibility() {
         guard isGoneState == false, isLoadFailedState == false else { return }
-        var parts: [String] = ["引用日记"]
+        var parts: [String] = [NSLocalizedString("diary_card.quote_accessibility", comment: "")]
         if quoteAuthorText.isEmpty == false {
             parts.append(quoteAuthorText)
         }
         if let text = contentLabel.text, text.isEmpty == false {
             if quoteExpanded {
                 // A3：已展开时放全文——折叠态的 100 字摘要（#1474）读不到 100 字后的正文。
-                parts.append("正文：" + text)
+                parts.append(String(format: NSLocalizedString("diary_card.quote_body_prefix", comment: ""), text))
             } else {
-                parts.append("正文：" + String(text.prefix(100)) + (text.count > 100 ? "…" : ""))
+                parts.append(String(format: NSLocalizedString("diary_card.quote_body_prefix", comment: ""), String(text.prefix(100))) + (text.count > 100 ? "…" : ""))
             }
         }
         if quoteImageCount > 0 {
-            parts.append("\(quoteImageCount) 张图片")
+            parts.append(String(format: NSLocalizedString("diary_card.quote_image_count", comment: ""), quoteImageCount))
         }
         if quoteExpanded {
             parts.append(NSLocalizedString("settings.faq.expanded", comment: ""))
         } else if quoteOverflowsThreeLines {
-            parts.append("可展开")
+            parts.append(NSLocalizedString("diary_card.quote_expandable", comment: ""))
         }
-        parts.append("双击查看原文")
+        parts.append(NSLocalizedString("diary_card.quote_view_original_hint", comment: ""))
         let label = parts.joined(separator: "，")
         if accessibilityLabel != label {
             accessibilityLabel = label
         }
         if quoteExpanded == false, quoteOverflowsThreeLines {
             if accessibilityCustomActions == nil {
-                accessibilityCustomActions = [UIAccessibilityCustomAction(name: "展开引用正文", target: self, selector: #selector(expandFromAccessibility))]
+                accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("diary_card.quote_expand_action", comment: ""), target: self, selector: #selector(expandFromAccessibility))]
             }
         } else if accessibilityCustomActions != nil {
             accessibilityCustomActions = nil
@@ -634,7 +634,7 @@ final class BearyQuoteCardView: UIView {
             goneRowStack.isHidden = true
             rowStack.isHidden = true
             // 审计-广场：已删除占位只剩来源行，VoiceOver 读来源行文案，不可激活。
-            setQuoteAccessibility(label: "引用自已删除的日记", isButton: false)
+            setQuoteAccessibility(label: NSLocalizedString("diary_card.quote_deleted_source", comment: ""), isButton: false)
             return
         }
         if let detail = detail, !detail.isEmpty {
@@ -670,7 +670,7 @@ final class BearyQuoteCardView: UIView {
         rowStack.isHidden = true
         isLoadFailedState = true
         // 审计-广场：加载失败可重试，VoiceOver 仍为 button（与点按重试同路）。
-        setQuoteAccessibility(label: "引用加载失败，点按重试", isButton: true)
+        setQuoteAccessibility(label: NSLocalizedString("diary_card.quote_load_failed_tap_retry", comment: ""), isButton: true)
     }
 
     // D8c：网页 .quote-thumbs 口径为固定 42x42（不按 stripW 算宽），故 strip 宽函数已删；

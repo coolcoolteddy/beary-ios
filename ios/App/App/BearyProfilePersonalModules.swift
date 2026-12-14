@@ -925,7 +925,7 @@ final class BearyYearReviewViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setImage(BearyIconImages.image(named: "icon_arrow_left", pointSize: 16), for: .normal)
         buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "前一年"
+        buttonValue.accessibilityLabel = NSLocalizedString("profile.year_review.previous_year_accessibility", comment: "")
         buttonValue.addTarget(self, action: #selector(prevYearTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -936,7 +936,7 @@ final class BearyYearReviewViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setImage(BearyIconImages.image(named: "icon_arrow_right", pointSize: 16), for: .normal)
         buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "后一年"
+        buttonValue.accessibilityLabel = NSLocalizedString("profile.year_review.next_year_accessibility", comment: "")
         buttonValue.addTarget(self, action: #selector(nextYearTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -1115,8 +1115,8 @@ final class BearyYearReviewViewController: UIViewController {
         wordprintRequest += 1
         let request = wordprintRequest
         yearRestoreAppliedOffset = nil
-        titleLabel.text = "\(selectedYear) 年度回顾"
-        yearLabel.text = "\(selectedYear) 年"
+        titleLabel.text = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), selectedYear)
+        yearLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""), selectedYear)
         // 只有一年时整行选择器隐藏（年份已在标题里）；多年前后箭头按年份数组
         // 下标走，不按 year ± 1 算——缺少年份时 ± 1 会指到空年。
         pickerRow.isHidden = availableYearValues.count <= 1
@@ -1146,7 +1146,7 @@ final class BearyYearReviewViewController: UIViewController {
             emptyLabel.font = BearyDynamicType.smallBodyFont()
             emptyLabel.adjustsFontForContentSizeCategory = true
             emptyLabel.textColor = BearyColors.gray
-            emptyLabel.text = "这一年还没有日记"
+            emptyLabel.text = NSLocalizedString("profile.year_review.empty_year", comment: "")
             dynamicStack.addArrangedSubview(emptyLabel)
             // 空年同样恢复该年上次的位置（无聚合结果可缓存，只恢复偏移）。
             restoreYearScrollOffset()

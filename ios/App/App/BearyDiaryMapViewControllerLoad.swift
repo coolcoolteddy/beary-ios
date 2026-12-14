@@ -156,7 +156,7 @@ extension BearyDiaryMapViewController {
             if trySilentRetry(isPartial: false) { return }
             if allEntries.isEmpty {
                 showFailureState()
-                setStatusTextFaded("日记加载失败")
+                setStatusTextFaded(NSLocalizedString("map.diary_load_failed", comment: ""))
                 // 骨架已清旗，列表须重刷清掉骨架行（失败页在上层，
                 // 骨架行不可继续留在它后面）。
                 tableView.reloadData()
@@ -190,7 +190,7 @@ extension BearyDiaryMapViewController {
                 regroupAndGeocode()
                 if groups.isEmpty {
                     showFailureState()
-                    setStatusTextFaded("日记加载失败")
+                    setStatusTextFaded(NSLocalizedString("map.diary_load_failed", comment: ""))
                 } else {
                     fetchFailedWithData = true
                     setStatusTextFaded(NSLocalizedString("map.status.partial", comment: ""))

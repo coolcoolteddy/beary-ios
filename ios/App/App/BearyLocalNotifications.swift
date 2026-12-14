@@ -26,11 +26,10 @@ final class BearyLocalNotifications: NSObject {
         /// 设置页与开发者模式测试用的显示名。
         var title: String {
             switch self {
-            case .dailyReminder: return "写日记提醒"
+            case .dailyReminder: return NSLocalizedString("local_notifications.daily_reminder.title", comment: "")
             case .pastDay: return NSLocalizedString("widget.history.title", comment: "")
             case .pastSelfDelivery: return NSLocalizedString("local_notifications.past_self.title", comment: "")
-            // 新增种类的标题走 catalog（i18n-guard 拦新增行裸中文）；
-            // 旧三项的硬编码标题是 guard 之前留下的，不在本支里动。
+            // 种类标题一律走 catalog（i18n-guard 拦新增行裸中文）。
             case .trashExpiry: return NSLocalizedString("local_notifications.trash_expiry.title", comment: "")
             }
         }
@@ -495,7 +494,7 @@ final class BearyLocalNotifications: NSObject {
                 let morningParts = localCalendar.dateComponents([.year, .month, .day], from: morning)
                 guard let year = morningParts.year, let month = morningParts.month, let day = morningParts.day else { continue }
                 let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-                desired.append(DesiredRequest(identifier: Self.pastDayIdentifier + "-" + dayKey, fireDate: morning, body: "往年今天，你写过日记，打开看看吧。", kind: .pastDay, userInfo: ["kind": Kind.pastDay.rawValue, "accountId": accountId, "dayKey": dayKey]))
+                desired.append(DesiredRequest(identifier: Self.pastDayIdentifier + "-" + dayKey, fireDate: morning, body: NSLocalizedString("local_notifications.past_day.body", comment: ""), kind: .pastDay, userInfo: ["kind": Kind.pastDay.rawValue, "accountId": accountId, "dayKey": dayKey]))
             }
         }
 

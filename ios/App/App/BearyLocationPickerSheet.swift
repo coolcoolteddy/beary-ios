@@ -190,7 +190,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         currentCard.addSubview(currentSublineLabel)
         // 卡上 × 是全面板唯一的取消入口（编辑器底部位置行上没有 ×）：
         // 只在已有选地点时显，点按即清除已选地点并收起面板。
-        currentClearButton.accessibilityLabel = "清除位置"
+        currentClearButton.accessibilityLabel = NSLocalizedString("location_picker.clear_accessibility", comment: "")
         currentClearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         currentCard.addSubview(currentClearButton)
 
@@ -452,7 +452,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private func currentSubline(for location: DiaryLocation, isCurrentPosition: Bool) -> String? {
         var parts: [String] = []
         if isCurrentPosition {
-            parts.append("当前位置")
+            parts.append(NSLocalizedString("location_picker.current_location", comment: ""))
         } else if let latitude = location.latitude, let longitude = location.longitude,
                   let user = userCoordinate {
             let distance = CLLocation(latitude: user.latitude, longitude: user.longitude).distance(from: CLLocation(latitude: latitude, longitude: longitude))
@@ -467,9 +467,9 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 距离文案：1 公里内按米取整，之外按公里保留 1 位小数。
     private func formattedDistance(_ distance: CLLocationDistance) -> String {
         if distance < 1000 {
-            return "\(Int(distance)) 米"
+            return String(format: NSLocalizedString("location_picker.distance_meters", comment: ""), Int(distance))
         }
-        return String(format: "%.1f 公里", distance / 1000)
+        return String(format: NSLocalizedString("location_picker.distance_kilometers", comment: ""), distance / 1000)
     }
 
     /// 列表刷新：搜索态为手输行＋建议行（手输行恒在首位，搜不到也能按手输
@@ -486,7 +486,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
                 emptyLabel.isHidden = false
                 listTableView.isHidden = true
                 if nearbyLoading {
-                    emptyLabel.text = "正在查找附近地点…"
+                    emptyLabel.text = NSLocalizedString("location_picker.searching_nearby", comment: "")
                 } else if locationDenied {
                     emptyLabel.text = NSLocalizedString("location_picker.empty.no_permission", comment: "")
                 } else {
@@ -682,9 +682,9 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         let row = rows[indexPath.row]
         switch row {
         case .manual(let query):
-            cell.textLabel?.text = "使用「\(query)」作为地点"
+            cell.textLabel?.text = String(format: NSLocalizedString("location_picker.use_query_as_place", comment: ""), query)
             cell.detailTextLabel?.text = nil
-            cell.accessibilityLabel = "使用「\(query)」作为地点"
+            cell.accessibilityLabel = String(format: NSLocalizedString("location_picker.use_query_as_place", comment: ""), query)
         case .completion(let completion):
             cell.textLabel?.text = completion.title
             cell.detailTextLabel?.text = completion.subtitle.isEmpty ? nil : completion.subtitle

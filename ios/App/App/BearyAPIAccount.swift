@@ -26,7 +26,7 @@ extension BearyAPI {
     func sendCode(email: String, completion: @escaping (Result<Void, APIError>) -> Void) -> URLSessionDataTask? {
         return perform("/api/account/send-code", method: "POST", jsonBody: ["email": email]) { [weak self] data, status, error in
             guard let self = self else { return }
-            if let apiErr = self.accountActionError(status, data: data, error: error, fallback: "发送失败") {
+            if let apiErr = self.accountActionError(status, data: data, error: error, fallback: NSLocalizedString("account.send_failed", comment: "")) {
                 completion(.failure(apiErr))
                 return
             }
@@ -85,7 +85,7 @@ extension BearyAPI {
             }
             if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
                 if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? "验证失败"
+                let message = resp.message ?? resp.error ?? NSLocalizedString("account.verify_failed", comment: "")
                 completion(.failure(.server(message, nil)))
                 return
             }

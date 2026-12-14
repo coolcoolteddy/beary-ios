@@ -99,7 +99,7 @@ extension BearyDetailViewController {
         // 无插图、无动作钮（关闭重进即重试的约定不变）。
         let subtitle: String
         switch visibility {
-        case nil: subtitle = "该日记不可见"
+        case nil: subtitle = NSLocalizedString("detail.entry_not_visible", comment: "")
         default: subtitle = NSLocalizedString("composer.quote.private_entry", comment: "")
         }
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: subtitle, iconName: nil, actionTitle: nil)
@@ -259,7 +259,7 @@ extension BearyDetailViewController {
         // 这篇（本地独有／同步篇），不说明日记被删（2026-12-13）。
         if restoreLocalContentIfAvailable() { return }
         entry.placeholder = true
-        placeholderStateView.configure(kind: .empty, title: nil, subtitle: "这篇日记现在看不到了", iconName: nil, actionTitle: nil)
+        placeholderStateView.configure(kind: .empty, title: nil, subtitle: NSLocalizedString("detail.entry_unavailable", comment: ""), iconName: nil, actionTitle: nil)
         setContentVisible(false)
         placeholderStateView.isHidden = false
     }

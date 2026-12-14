@@ -84,7 +84,7 @@ extension BearyDraftBoxViewController {
         ])
         contentStack.addArrangedSubview(subWrap)
 
-        newButton.setTitle("新建日记", for: .normal)
+        newButton.setTitle(NSLocalizedString("draftbox.new_diary", comment: ""), for: .normal)
         newButton.setTitleColor(BearyColors.gray, for: .normal)
         newButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         newButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -113,7 +113,7 @@ extension BearyDraftBoxViewController {
         undoBar.layer.cornerRadius = BearyCorners.single
         undoBar.layer.masksToBounds = true
         undoBar.translatesAutoresizingMaskIntoConstraints = false
-        undoLabel.text = "草稿已删除"
+        undoLabel.text = NSLocalizedString("draftbox.deleted", comment: "")
         undoLabel.font = BearyDynamicType.secondaryFont()
         undoLabel.adjustsFontForContentSizeCategory = true
         undoLabel.textColor = BearyColors.ink

@@ -80,6 +80,6 @@ final class BearyMantisCropHandler: NSObject, CropViewControllerDelegate {
     }
 
     func cropViewControllerDidFailToCrop(_ cropViewController: Mantis.CropViewController, original: UIImage) {
-        BearyToast.show(in: cropViewController.view, message: "裁剪失败，请重试")
+        BearyToast.show(in: cropViewController.view, message: NSLocalizedString("composer.crop_failed_retry", comment: ""))
     }
 }

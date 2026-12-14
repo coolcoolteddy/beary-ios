@@ -38,7 +38,7 @@ extension BearyProfileViewController {
            let date = BearyLocalizedDate.dateFromComponents(year: year, month: month, day: day) {
             return BearyLocalizedDate.yearMonthDayString(from: date)
         }
-        return "\(parts[0]) 年 \(month) 月 \(day) 日"
+        return String(format: NSLocalizedString("date.year_month_day", comment: ""), String(parts[0]), month, day)
     }
 
     func pastSelfDisplayMonthDay(_ yyyyMMdd: String) -> String {
@@ -49,13 +49,13 @@ extension BearyProfileViewController {
            let date = BearyLocalizedDate.dateFromComponents(year: year, month: month, day: day) {
             return BearyLocalizedDate.monthDayString(from: date)
         }
-        return "\(month) 月 \(day) 日"
+        return String(format: NSLocalizedString("date.month_day", comment: ""), month, day)
     }
 
     func pastSelfYearWord(for yyyyMMdd: String) -> String {
         // 等待态年份口径（第 25 轮 45）：目标年与当年比较，跨年后自动变“今年”。
-        guard let year = Int(yyyyMMdd.prefix(4)) else { return "明年" }
-        return year <= Calendar.current.component(.year, from: Date()) ? "今年" : "明年"
+        guard let year = Int(yyyyMMdd.prefix(4)) else { return NSLocalizedString("pastself.next_year_word", comment: "") }
+        return year <= Calendar.current.component(.year, from: Date()) ? NSLocalizedString("pastself.this_year_word", comment: "") : NSLocalizedString("pastself.next_year_word", comment: "")
     }
 
     func pastSelfRefreshLayout() {
@@ -140,7 +140,7 @@ extension BearyProfileViewController {
                 if pastSelfComposeView.text != pastSelfThisDayDraft {
                     pastSelfComposeView.text = pastSelfThisDayDraft
                 }
-                pastSelfComposeHintLabel.text = "明年同一天（\(pastSelfDisplayDate(pastSelfThisDayDeliverOn))，北京时间）会和这篇日记一起送达。在此之前仅你可见。"
+                pastSelfComposeHintLabel.text = String(format: NSLocalizedString("pastself.compose_hint", comment: ""), pastSelfDisplayDate(pastSelfThisDayDeliverOn))
             } else {
                 pastSelfEntryRow.isHidden = false
             }
@@ -149,7 +149,7 @@ extension BearyProfileViewController {
             // r25-48：未同步（localOnly）时标明仅保存在本机；服务端创建回包一到
             // 即去 localOnly 化，重渲染后该后缀自动消失。提交 toast 文案不动。
             // 年份词走 main 的 pastSelfYearWord（#1648 动态今年/明年），不写死“明年”。
-            pastSelfWaitingStatusLabel.text = "已留话 · \(pastSelfYearWord(for: message.deliverOn)) \(pastSelfDisplayMonthDay(message.deliverOn))见" + (message.localOnly ? " · 仅保存在本机，等待同步" : "")
+            pastSelfWaitingStatusLabel.text = String(format: NSLocalizedString("pastself.waiting_status", comment: ""), pastSelfYearWord(for: message.deliverOn), pastSelfDisplayMonthDay(message.deliverOn)) + (message.localOnly ? NSLocalizedString("pastself.local_only_suffix", comment: "") : "")
             pastSelfWaitingBodyLabel.text = message.body
             // 等待态按 localOnly 区分：仅本设备行显「仅保存在本设备，等待同步」，
             // 已同步行只留原句（原句即已同步态，不另加字样）；网络/5xx 创建
@@ -198,7 +198,7 @@ extension BearyProfileViewController {
             renderPastSelf(visible: pastSelfVisibleEntries())
             return
         }
-        BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("pastself.discard_title", comment: ""), message: NSLocalizedString("pastself.discard_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
                 guard let strongSelf = self else { return }
                 strongSelf.pastSelfComposingThisDay = false
@@ -213,20 +213,20 @@ extension BearyProfileViewController {
         guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
         // 开发者模式假篇（dev- 前缀）：纵深防御，留话不写真实存储。
         guard !mainId.hasPrefix("dev-") else {
-            BearyToast.show(in: view, message: "预览数据，不能留话")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.preview_cannot_leave", comment: ""))
             return
         }
         let text = pastSelfComposeView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(pastSelfComposeSubmitButton)
-            BearyToast.show(in: view, message: "先写一句话")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.write_first", comment: ""))
             return
         }
         guard text.count <= PastSelfLogic.maxBodyLength else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(pastSelfComposeSubmitButton)
-            BearyToast.show(in: view, message: "一句话最多 \(PastSelfLogic.maxBodyLength) 字")
+            BearyToast.show(in: view, message: String(format: NSLocalizedString("pastself.max_length", comment: ""), PastSelfLogic.maxBodyLength))
             return
         }
         guard let message = store.add(originEntryId: mainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
@@ -235,12 +235,12 @@ extension BearyProfileViewController {
             // 审计登录杂项：等待中超限时拒绝新留话并行内提示（不关编辑器、不清草稿，
             // 用户撤回一句或等送达后可再写）；其余拒绝（该链已有等待中）沿用旧文案。
             if store.lastRejection == .waitingCapped {
-                BearyToast.show(in: view, message: "留话已满 200 条，等待中的留话不能丢，撤回一句或等送达后再写")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.full_200", comment: ""))
                 return
             }
             // 审计新一轮 05：本地存储读不出来，旧留话还保留着，先别写新的。
             if store.lastRejection == .storeCorrupt {
-                BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.unreadable", comment: ""))
                 return
             }
             pastSelfComposingThisDay = false
@@ -257,7 +257,7 @@ extension BearyProfileViewController {
         pastSelfPushCreate(message)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
-            BearyToast.show(in: view, message: "已保留最近 200 条，旧留话仍在服务端，换设备登录可恢复")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))
         } else {
         }
         // 本地通知：新留话排一条送达日早上 9:00 的提醒。
@@ -278,7 +278,7 @@ extension BearyProfileViewController {
                 // 先记待撤回；创建回包一到即按服务端 id 补发（见 pastSelfPushCreate）。
                 // 界面先收起留话（见下 render），只提示正在同步，不谎称已撤回。
                 pastSelfPendingRevokeLocalIds.insert(waiting.id)
-                BearyToast.show(in: view, message: "正在同步撤回")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.withdrawing_sync", comment: ""))
             } else {
                 // 服务端已知行：先记待确认，撤回确认回包到了才提示「已撤回」，
                 // 不在发请求前谎称已撤回；失败在 pastSelfPushRevoke 里明示。
@@ -286,12 +286,12 @@ extension BearyProfileViewController {
                 // （与待确认集机制重复弹「已撤回」）；直接点按仍报“正在同步撤回”。
                 pastSelfPendingRevokeLocalIds.insert(waiting.id)
                 pastSelfPushRevoke(waiting.id)
-                BearyToast.show(in: view, message: "正在同步撤回")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.withdrawing_sync", comment: ""))
             }
             // 本地通知：撤回即取消该留话的送达提醒。
             BearyLocalNotifications.shared.refreshAll(force: true)
         } else {
-            BearyToast.show(in: view, message: "这句话已送达，撤回不了了")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.already_delivered", comment: ""))
         }
         renderPastSelf(visible: pastSelfVisibleEntries())
     }
@@ -563,7 +563,7 @@ extension BearyProfileViewController {
         headerRow.alignment = .center
         headerRow.addArrangedSubview(PastSelfIconView(imagesetName: "icon_compare", pointSize: 20))
         let headerLabel = pastSelfMetaLabel()
-        headerLabel.text = "\(pastSelfDisplayDate(latestDelivered.deliverOn)) · 一年前的对话回来了"
+        headerLabel.text = String(format: NSLocalizedString("pastself.delivered_header", comment: ""), pastSelfDisplayDate(latestDelivered.deliverOn))
         headerRow.addArrangedSubview(headerLabel)
         section.addArrangedSubview(headerRow)
         // 原篇已删：整节只留占位，不渲染原篇正文与留话内容（存储行保留，
@@ -583,11 +583,11 @@ extension BearyProfileViewController {
             deletedLabel.font = BearyDynamicType.sectionTitleFont()
             deletedLabel.adjustsFontForContentSizeCategory = true
             deletedLabel.textColor = BearyColors.ink
-            deletedLabel.text = "原篇已删除"
+            deletedLabel.text = NSLocalizedString("pastself.origin_deleted", comment: "")
             deletedRow.addArrangedSubview(deletedLabel)
             section.addArrangedSubview(deletedRow)
             let deletedNote = pastSelfMetaLabel()
-            deletedNote.text = "对话已隐藏，隐藏期间不展示正文。恢复日记后，对话会再次出现。"
+            deletedNote.text = NSLocalizedString("pastself.conversation_hidden_note", comment: "")
             section.addArrangedSubview(deletedNote)
             return section
         }
@@ -603,7 +603,7 @@ extension BearyProfileViewController {
             eyeView.tintColor = BearyColors.gray
             privateRow.addArrangedSubview(eyeView)
             let privateLabel = pastSelfMetaLabel()
-            privateLabel.text = "原篇已设为私密，仅你可见"
+            privateLabel.text = NSLocalizedString("pastself.origin_private", comment: "")
             privateRow.addArrangedSubview(privateLabel)
             section.addArrangedSubview(privateRow)
         }
@@ -620,7 +620,7 @@ extension BearyProfileViewController {
         // 外层括号只为让标题行与原行逐字节一致：存量文案不动，
         // i18n-guard 只扫新增行，右栏「今年留话」行同款未动。
         let originColumn = (pastSelfSideColumnWithBodyLabel(
-            title: "去年原篇 · \(originDate ?? "")", body: originText, barColor: BearyColors.gray))
+            title: String(format: NSLocalizedString("pastself.origin_title", comment: ""), originDate ?? ""), body: originText, barColor: BearyColors.gray))
         sideRow.addArrangedSubview(originColumn.view)
         // 去年原篇栏的 [gif:] 动图：UILabel 附件只剩首帧，覆盖层逐帧播；
         // 右栏今年留话没有图片 key，不配。单节重建（回前台复核原位换节）
@@ -633,16 +633,16 @@ extension BearyProfileViewController {
         let deliveredParagraph = NSMutableParagraphStyle()
         deliveredParagraph.lineHeightMultiple = 1.36
         sideRow.addArrangedSubview(pastSelfSideColumn(
-            title: "今年留话 · 写于 \(writtenDate)", body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
+            title: String(format: NSLocalizedString("pastself.reply_title", comment: ""), writtenDate), body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
         section.addArrangedSubview(sideRow)
         // 年份链：原篇年 + 每条留话的送达年（已撤回行已在 liveChainMessages 里排除）。
         var chainParts: [String] = []
         if let createdAt = origin?.createdAt {
             let year = Self.beijingCalendar.component(.year, from: Date(millisecondsSince1970: createdAt))
-            chainParts.append("\(year) 原篇")
+            chainParts.append(String(format: NSLocalizedString("pastself.chain_origin", comment: ""), year))
         }
         for message in messages {
-            chainParts.append("\(message.deliverOn.prefix(4)) 留话")
+            chainParts.append(String(format: NSLocalizedString("pastself.chain_message", comment: ""), String(message.deliverOn.prefix(4))))
         }
         if !chainParts.isEmpty {
             let chainLabel = pastSelfMetaLabel()
@@ -664,7 +664,7 @@ extension BearyProfileViewController {
             if let cached = pastSelfReplyComposeViews[chainId] {
                 compose = cached
             } else {
-                compose = PastSelfComposeView(placeholder: "再回一句，给明年的自己…")
+                compose = PastSelfComposeView(placeholder: NSLocalizedString("pastself.reply_placeholder", comment: ""))
                 pastSelfReplyComposeViews[chainId] = compose
             }
             compose.accessibilityIdentifier = chainId
@@ -680,7 +680,7 @@ extension BearyProfileViewController {
             buttonsRow.translatesAutoresizingMaskIntoConstraints = false
             buttonsRow.axis = .horizontal
             buttonsRow.spacing = 10 // beary-lint: allow
-            let submitButton = BearyButton.make(style: .primaryPill(.ink), title: "再回一句")
+            let submitButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("pastself.reply_button", comment: ""))
             submitButton.translatesAutoresizingMaskIntoConstraints = false
             submitButton.accessibilityIdentifier = chainId
             submitButton.addTarget(self, action: #selector(pastSelfReplySubmitTapped(_:)), for: .touchUpInside)
@@ -698,7 +698,7 @@ extension BearyProfileViewController {
             ])
             section.addArrangedSubview(buttonsRow)
         } else {
-            let replyButton = BearyButton.make(style: .primaryPill(.ink), title: "再回一句")
+            let replyButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("pastself.reply_button", comment: ""))
             replyButton.translatesAutoresizingMaskIntoConstraints = false
             replyButton.accessibilityIdentifier = chainId
             replyButton.addTarget(self, action: #selector(pastSelfReplyTapped(_:)), for: .touchUpInside)
@@ -731,7 +731,7 @@ extension BearyProfileViewController {
             renderPastSelf(visible: pastSelfVisibleEntries())
             return
         }
-        BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("pastself.discard_title", comment: ""), message: NSLocalizedString("pastself.discard_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
                 guard let strongSelf = self else { return }
                 strongSelf.pastSelfReplyDrafts[chainId] = nil
@@ -749,20 +749,20 @@ extension BearyProfileViewController {
         if BearyDevPreviewState.pastSelfDeliveryPreview,
            let fakeChainId = BearyDevPreviewState.fakePastSelfChainId,
            chainId == fakeChainId {
-            BearyToast.show(in: view, message: "预览数据，不能回复")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.preview_cannot_reply", comment: ""))
             return
         }
         let text = (pastSelfReplyDrafts[chainId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(sender)
-            BearyToast.show(in: view, message: "先写一句话")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.write_first", comment: ""))
             return
         }
         guard text.count <= PastSelfLogic.maxBodyLength else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(sender)
-            BearyToast.show(in: view, message: "一句话最多 \(PastSelfLogic.maxBodyLength) 字")
+            BearyToast.show(in: view, message: String(format: NSLocalizedString("pastself.max_length", comment: ""), PastSelfLogic.maxBodyLength))
             return
         }
         guard let message = store.add(originEntryId: chainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
@@ -770,12 +770,12 @@ extension BearyProfileViewController {
             pastSelfDenyShake(sender)
             // 审计登录杂项：同上，等待中超限时只提示、不清回复态与草稿。
             if store.lastRejection == .waitingCapped {
-                BearyToast.show(in: view, message: "留话已满 200 条，等待中的留话不能丢，撤回一句或等送达后再写")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.full_200", comment: ""))
                 return
             }
             // 审计新一轮 05：本地存储读不出来，旧留话还保留着，先别写新的。
             if store.lastRejection == .storeCorrupt {
-                BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
+                BearyToast.show(in: view, message: NSLocalizedString("pastself.unreadable", comment: ""))
                 return
             }
             pastSelfReplyingChainId = nil
@@ -791,7 +791,7 @@ extension BearyProfileViewController {
         pastSelfPushCreate(message)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
-            BearyToast.show(in: view, message: "已保留最近 200 条，旧留话仍在服务端，换设备登录可恢复")
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))
         } else {
         }
         // 本地通知：续一年留话排一条新送达日早上 9:00 的提醒。

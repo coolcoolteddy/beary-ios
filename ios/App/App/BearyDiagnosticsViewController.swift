@@ -156,7 +156,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         DiagFile.linesAsync { [weak self] lines in
             guard let self = self else { return }
             if lines.isEmpty {
-                self.textView.text = "暂无诊断日志"
+                self.textView.text = NSLocalizedString("settings.diagnostics.empty", comment: "")
                 self.textView.textColor = BearyColors.gray
                 // 第十轮审计文案 g：无日志时隐藏「复制全部」钮（规范 §12），
                 // 空态说明只由正文区「暂无诊断日志」承担，不把说明文字塞进操作按钮。
@@ -189,7 +189,7 @@ final class BearyDiagnosticsViewController: UIViewController {
 
     @objc private func clearTapped() {
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案与清空流程不变）。
-        BearyConfirmSheet.show(from: self, title: "确定清空诊断日志？", message: "清空后无法恢复。", actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.diagnostics.clear_confirm_title", comment: ""), message: NSLocalizedString("settings.diagnostics.clear_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("snapshot.clear", comment: ""), style: .destructive, handler: { [weak self] in
                 DiagFile.clear()
                 self?.reloadLog()

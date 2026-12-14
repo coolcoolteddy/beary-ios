@@ -73,7 +73,7 @@ extension BearyEntryImageViewerViewController {
         // 无障碍：计数视觉文案是“1 / 9”，VoiceOver 直接读会含糊；补一句
         // 完整读法“第 1 张，共 9 张”，切图时 updateCounter 重算，焦点停在
         // 计数上即可读到当前页；底部圆点是纯装饰 UIView，不另做无障碍元素。
-        counterLabel.accessibilityLabel = "第 \(currentIndex + 1) 张，共 \(totalCount) 张"
+        counterLabel.accessibilityLabel = String(format: NSLocalizedString("detail.image_counter_accessibility", comment: ""), currentIndex + 1, totalCount)
         for (dotIndex, dot) in dotViews.enumerated() {
             dot.backgroundColor = (dotIndex == currentIndex) ? .white : UIColor(white: 1, alpha: 0.35)
         }

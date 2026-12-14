@@ -628,7 +628,7 @@ final class BearyPublishPillView: UIView {
             .max()
         if let milestone = crossedMilestone {
             lastAnnouncedMilestone = milestone
-            UIAccessibility.post(notification: .announcement, argument: "正在发布，已完成 \(milestone)%")
+            UIAccessibility.post(notification: .announcement, argument: String(format: NSLocalizedString("publish.progress_announcement", comment: ""), milestone))
         }
         if animated, !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal) {

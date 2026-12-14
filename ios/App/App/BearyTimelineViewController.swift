@@ -503,7 +503,7 @@ class BearyTimelineViewController: UIViewController {
     /// 已有内容刷新失败条（RefreshFailedBanner，四页共用）：已有内容时首拉失败不 toast、
     /// 不清列表，内容顶下方出“未能刷新 · 重试”常驻条；成功或下次刷新时收起。
     /// 显隐只切换表顶约束，不碰 contentOffset、不清列表。
-    let refreshFailedBanner = RefreshFailedBanner(retryAccessibilityHint: "重新拉取时间线列表，不改变当前列表位置")
+    let refreshFailedBanner = RefreshFailedBanner(retryAccessibilityHint: NSLocalizedString("timeline.refresh_retry_hint", comment: ""))
     var refreshFailedBannerTopConstraint: NSLayoutConstraint?
     var tableViewTopToViewTopConstraint: NSLayoutConstraint?
     var tableViewTopToBannerConstraint: NSLayoutConstraint?

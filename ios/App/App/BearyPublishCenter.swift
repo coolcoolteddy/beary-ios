@@ -1069,7 +1069,7 @@ final class BearyPublishCenter {
                 runningJob.pill?.dismiss()
                 currentPill = nil
             }
-            BearyToast.show(in: container, message: message, actionTitle: "打开草稿", action: openDraft)
+            BearyToast.show(in: container, message: message, actionTitle: NSLocalizedString("publish.open_draft_action", comment: ""), action: openDraft)
             return
         }
         if let pill = runningJob.pill, pill === currentPill {
@@ -1091,7 +1091,7 @@ final class BearyPublishCenter {
         if case .network = error {
             // 草稿交接前已确认落盘成功，故直接称已保存（旧口径按落盘成败分文案，
             // 本处落盘已是交接前提，不再分支）。
-            fail(runningJob, message: "网络不可用，已保存为草稿，联网后可重试")
+            fail(runningJob, message: NSLocalizedString("publish.offline_saved_draft", comment: ""))
             return
         }
         if case .unauthorized = error {
@@ -1264,7 +1264,7 @@ final class BearyPublishCenter {
             self.retryPublish(draftId: key) { [weak self] result in
                 guard let self = self, result == .needsEditor,
                       let fallbackContainer = self.currentPill?.superview ?? Self.keyWindowRootView() else { return }
-                BearyToast.show(in: fallbackContainer, message: "请从草稿箱打开这篇再发布")
+                BearyToast.show(in: fallbackContainer, message: NSLocalizedString("publish.open_from_draftbox", comment: ""))
             }
         }
     }
@@ -1274,7 +1274,7 @@ final class BearyPublishCenter {
     private func refreshPillTitle() {
         guard let pill = currentPill else { return }
         let count = running.count
-        pill.setTitle(count > 1 ? "正在发布 \(count) 篇" : "正在发布…")
+        pill.setTitle(count > 1 ? String(format: NSLocalizedString("publish.publishing_count", comment: ""), count) : NSLocalizedString("publish.publishing", comment: ""))
     }
 
     /// 胶囊点按：列出各篇状态（在途＋最近失败），失败项各带重试入口。
@@ -1310,10 +1310,10 @@ final class BearyPublishCenter {
             guard !runningList.isEmpty || !failedList.isEmpty else { return }
             var lines: [String] = []
             for job in runningList {
-                lines.append("“\(Self.previewText(for: job.job.snapshot))” 发布中 \(Int((job.lastProgress * 100).rounded()))%")
+                lines.append(String(format: NSLocalizedString("publish.progress_line", comment: ""), Self.previewText(for: job.job.snapshot), Int((job.lastProgress * 100).rounded())))
             }
             for record in failedList {
-                lines.append("“\(Self.previewText(for: record.job.snapshot))” 发布失败：\(record.message)")
+                lines.append(String(format: NSLocalizedString("publish.failed_line", comment: ""), Self.previewText(for: record.job.snapshot), record.message))
             }
             // 发布状态走共享确认底 sheet（全仓其余确认弹窗同款入口）：
             // 重试标题与 retryPublish 回调原样传入，「关闭」走 cancel 样式；
@@ -1321,14 +1321,14 @@ final class BearyPublishCenter {
             var actions: [BearyConfirmSheet.Action] = []
             for record in failedList {
                 let preview = Self.previewText(for: record.job.snapshot)
-                let title = record.sourcePublished ? "只重试新篇“\(preview)”" : "重试“\(preview)”"
+                let title = record.sourcePublished ? String(format: NSLocalizedString("publish.retry_new_only_named", comment: ""), preview) : String(format: NSLocalizedString("publish.retry_named", comment: ""), preview)
                 let key = record.job.snapshot.draftId ?? record.job.snapshot.clientReq
                 actions.append(BearyConfirmSheet.Action(title: title, style: .default) { [weak self] in
                     guard let self = self else { return }
                     self.retryPublish(draftId: key) { [weak self] result in
                         guard let self = self, result == .needsEditor,
                               let fallbackContainer = self.currentPill?.superview ?? Self.keyWindowRootView() else { return }
-                        BearyToast.show(in: fallbackContainer, message: "请从草稿箱打开这篇再发布")
+                        BearyToast.show(in: fallbackContainer, message: NSLocalizedString("publish.open_from_draftbox", comment: ""))
                     }
                 })
             }
@@ -1384,13 +1384,13 @@ final class BearyPublishCenter {
             }
             switch code {
             case "create_gap":
-                return "发布太频繁，请稍后再试"
+                return NSLocalizedString("publish.too_frequent", comment: "")
             case "create_day_limit":
-                return "今日发布次数已达上限，请明天再试"
+                return NSLocalizedString("publish.daily_limit", comment: "")
             case "create_dup":
-                return "这篇和你写过的一篇一模一样"
+                return NSLocalizedString("publish.duplicate", comment: "")
             case "recipient_invalid", "mentioned_user_invalid":
-                return "无法提到这位用户，请重新选择"
+                return NSLocalizedString("publish.mention_unavailable", comment: "")
             default:
                 return NSLocalizedString("publish.failed_retry", comment: "")
             }

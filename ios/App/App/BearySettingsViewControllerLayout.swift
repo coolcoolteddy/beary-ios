@@ -375,7 +375,7 @@ extension BearySettingsViewController {
         repairContent.alignment = .center
         repairDataButton.accessibilityLabel = NSLocalizedString("settings.repair.title", comment: "")
         repairDataButton.addTarget(self, action: #selector(openRepairDataPage), for: .touchUpInside)
-        let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.storage_group", comment: ""), rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
@@ -509,7 +509,7 @@ extension BearySettingsViewController {
         let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.privacy.title", comment: ""), target: self, action: #selector(openPrivacySettingsPage))
         let securityContent = makeRow(title: NSLocalizedString("settings.security.title", comment: ""), iconName: "icon_key", showChevron: true)
         let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.title", comment: ""), target: self, action: #selector(openSecuritySettingsPage))
-        let group = BearySettingsUI.makeGroupCard(title: "隐私与安全", rows: [
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.privacy_security_group", comment: ""), rows: [
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
         ])

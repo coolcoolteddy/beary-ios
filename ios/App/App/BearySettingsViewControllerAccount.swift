@@ -141,7 +141,7 @@ extension BearySettingsViewController {
         logoutStandaloneButton.setTitle(NSLocalizedString("settings.logout_confirm_title", comment: ""), for: .normal)
         logoutStandaloneButton.addTarget(self, action: #selector(logoutButtonTapped), for: .touchUpInside)
         deleteRowButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteRowButton.setTitle("注销账户", for: .normal)
+        deleteRowButton.setTitle(NSLocalizedString("settings.account.delete_account", comment: ""), for: .normal)
         deleteRowButton.setTitleColor(BearyColors.gray, for: .normal)
         deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -219,7 +219,7 @@ extension BearySettingsViewController {
         // 视觉批：账号披露组——导出数据＋注销，体内排布为
         // [分隔线，导出行包容器，分隔线，注销行包容器]。
         let disclosureRows: [UIView] = [exportRowWrap, deleteRow]
-        let accountDisclosureValue = makeDisclosureCard(title: "账号更多", rows: disclosureRows)
+        let accountDisclosureValue = makeDisclosureCard(title: NSLocalizedString("settings.account.more_title", comment: ""), rows: disclosureRows)
         accountDisclosureValue.headerButton.addTarget(self, action: #selector(accountDisclosureTapped), for: .touchUpInside)
         accountDisclosure = accountDisclosureValue
         accountDisclosureValue.card.translatesAutoresizingMaskIntoConstraints = false
@@ -255,7 +255,7 @@ extension BearySettingsViewController {
         label.textAlignment = .center
         let versionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         let versionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
-        label.text = "版本 \(versionShort)（构建号 \(versionBuild)）"
+        label.text = String(format: NSLocalizedString("settings.version_format", comment: ""), versionShort, versionBuild)
         versionFooterWrap.addSubview(label)
         // 开发者模式入口（2026-11-08 新增）：版本号连点 5 次进入，平时完全看不见；
         // 手势挂在版本行 label 上（不挂整条 wrap，避免点隐私／协议链接也计入连点）。

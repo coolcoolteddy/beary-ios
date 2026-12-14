@@ -38,7 +38,7 @@ extension BearyDraftBoxViewController {
                     // A1：部分恢复写实际结果——好草稿已回写、坏的只留备份时，
                     // 报实际找回数，不报“全部找回”也不报“全部丢失”。
                     if let recovered = BearyDraftStore.lastPartialRecovery, recovered.skipped > 0 {
-                        strongSelf.showDraftToast(message: "找回了 \(recovered.kept) 份，还有 \(recovered.skipped) 份没读出来")
+                        strongSelf.showDraftToast(message: String(format: NSLocalizedString("draftbox.recovered_partial", comment: ""), recovered.kept, recovered.skipped))
                     }
                 case .failure(let err):
                     if case .partialSaveFailed(let recovered, let kept, let skipped, _) = err {
@@ -47,7 +47,7 @@ extension BearyDraftBoxViewController {
                         strongSelf.drafts = recovered
                         strongSelf.draftsLoadFailed = false
                         strongSelf.draftsLoadCorrupt = false
-                        strongSelf.showDraftToast(message: "找回了 \(kept) 份，还有 \(skipped) 份没读出来")
+                        strongSelf.showDraftToast(message: String(format: NSLocalizedString("draftbox.recovered_partial", comment: ""), kept, skipped))
                     } else {
                         strongSelf.drafts = []
                         strongSelf.draftsLoadFailed = true
@@ -103,7 +103,7 @@ extension BearyDraftBoxViewController {
         let message = backupKept
             ? NSLocalizedString("draftbox.corrupt_subtitle_with_backup", comment: "")
             : NSLocalizedString("draftbox.corrupt_subtitle_no_backup", comment: "")
-        BearyConfirmSheet.show(from: self, title: "清除无法读取的草稿？", message: message, actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("draftbox.clear_unreadable_title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive) { [weak self] in
                 BearyDraftStore.clearCorruptStoreAsync { [weak self] ok in
                     guard let self = self else { return }
@@ -185,7 +185,7 @@ extension BearyDraftBoxViewController {
             subWrap.isHidden = false
             // Q10：App 草稿只存本机，副文案改“仅保存在本设备”
             //（原网页口径“仅保存在当前浏览器”不适用于 App 本机存储）。
-            setSubLabelCountText("共 \(drafts.count) 份 · 仅保存在本设备")
+            setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
             for draftValue in drafts {
                 let card = makeCard(for: draftValue)
                 cardEntries.append((button: card, draftValue: draftValue))
@@ -270,8 +270,8 @@ extension BearyDraftBoxViewController {
         // 无标题草稿用时间文案兜底，不读出空名；删除行为本身不动。
         let draftName = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         deleteButton.accessibilityLabel = draftName.isEmpty
-            ? "删除草稿，\(draftTimeText(updatedAtSeconds: draftValue.updatedAt))"
-            : "删除草稿，\(draftName)"
+            ? String(format: NSLocalizedString("draftbox.delete_accessibility_dated", comment: ""), draftTimeText(updatedAtSeconds: draftValue.updatedAt))
+            : String(format: NSLocalizedString("draftbox.delete_accessibility_named", comment: ""), draftName)
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
         // U19：删除钮触摸区域扩到 44×44（图标 8-12 改为 21pt 档，视觉随档变大）。
         NSLayoutConstraint.activate([
@@ -337,7 +337,7 @@ extension BearyDraftBoxViewController {
         // #399 的 editorWordCount 是落盘串原串 count，含记号的草稿会把
         // "[mood:happy]" 这类记号原串全算进去，与圆环对不上，故此处不用它；
         // 去组词串一节已由落盘 committedContent 保证，不在此重复。
-        wordLabel.text = "\(BearyText.inlineVisibleCount(of: draftValue.content)) 字"
+        wordLabel.text = String(format: NSLocalizedString("draftbox.word_count", comment: ""), BearyText.inlineVisibleCount(of: draftValue.content))
         wordLabel.font = BearyDynamicType.numberFont()
         wordLabel.textColor = BearyColors.gray
         wordLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -359,7 +359,7 @@ extension BearyDraftBoxViewController {
         // DF-1 正在写标记：编辑器当前正在写的那篇（currentDraftId 由容器设置）。
         if let current = currentDraftId, current == draftValue.draftId {
             let writingLabel = UILabel()
-            writingLabel.text = "正在写"
+            writingLabel.text = NSLocalizedString("draftbox.writing", comment: "")
             writingLabel.font = BearyDynamicType.captionFont()
             writingLabel.adjustsFontForContentSizeCategory = true
             writingLabel.textColor = BearyColors.gray
@@ -393,7 +393,7 @@ extension BearyDraftBoxViewController {
         if hasUnrecoverableImage(for: draftValue) {
             // D-G13：网页 .df-chip.df-lost 为 faint 底 + 灰字 + 500 字重；
             // 原 App 红底红字 semibold 改齐。
-            let lostButton = makeDraftPillButton(title: "忽略丢失图片", titleColor: BearyColors.gray, font: BearyDynamicType.captionMediumFont(), accessibilityLabel: "移除无法恢复的图片记录", action: #selector(clearLostTapped(_:)))
+            let lostButton = makeDraftPillButton(title: NSLocalizedString("draftbox.ignore_lost_images", comment: ""), titleColor: BearyColors.gray, font: BearyDynamicType.captionMediumFont(), accessibilityLabel: NSLocalizedString("draftbox.remove_unrecoverable_images_accessibility", comment: ""), action: #selector(clearLostTapped(_:)))
             statusRow.addArrangedSubview(lostButton)
             lostEntries.append(button: lostButton, value: draftValue)
         }
@@ -409,7 +409,7 @@ extension BearyDraftBoxViewController {
             // spacer 与钮贴紧度并列 250 时剩余宽度会被两者均分，pill 被拉宽；
             // 钮贴紧后剩余宽度全进 spacer，pill 只取内容宽。状态文案抗压仍
             // 是 defaultHigh（可截断），与本行不冲突。
-            let retryButton = makeDraftPillButton(title: draftValue.sourcePublished ? "只重试新篇" : "重试", titleColor: BearyColors.ink, font: BearyDynamicType.captionSemiboldFont(), accessibilityLabel: draftValue.sourcePublished ? "只重试新篇，不再公开原日记" : "重试发布这篇草稿", action: #selector(retryPublishTapped(_:)), huggingRequired: true)
+            let retryButton = makeDraftPillButton(title: draftValue.sourcePublished ? NSLocalizedString("publish.retry_new_only", comment: "") : NSLocalizedString("common.retry", comment: ""), titleColor: BearyColors.ink, font: BearyDynamicType.captionSemiboldFont(), accessibilityLabel: draftValue.sourcePublished ? NSLocalizedString("draftbox.retry_new_only_accessibility", comment: "") : NSLocalizedString("draftbox.retry_publish_accessibility", comment: ""), action: #selector(retryPublishTapped(_:)), huggingRequired: true)
             statusRow.addArrangedSubview(retryButton)
             retryEntries.append(button: retryButton, value: draftValue)
         }
@@ -669,12 +669,12 @@ extension BearyDraftBoxViewController {
             let district = (draftValue.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let place = district.isEmpty ? (draftValue.locationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : district
             if place.isEmpty {
-                return "（\(draftValue.images.count) 张图片）"
+                return String(format: NSLocalizedString("draftbox.summary_images", comment: ""), draftValue.images.count)
             }
-            return "（\(draftValue.images.count) 张图片 · \(place)）"
+            return String(format: NSLocalizedString("draftbox.summary_images_place", comment: ""), draftValue.images.count, place)
         }
         if draftValue.quoteId != nil {
-            return "（只有引用）"
+            return NSLocalizedString("draftbox.summary_quote_only", comment: "")
         }
         // G19：recipientName 口径收紧为非空（空字符串不再触发“还没写字”兜底，
         // 与存储层 hasContent 的 recipientName 非空判定一致）。
@@ -682,9 +682,9 @@ extension BearyDraftBoxViewController {
         // 摘要不谎称“（空白草稿）”。
         if draftValue.weather != nil || draftValue.recipientId != nil || !(draftValue.recipientName ?? "").isEmpty
             || !(draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "（还没写字）"
+            return NSLocalizedString("draftbox.summary_no_text", comment: "")
         }
-        return "（空白草稿）"
+        return NSLocalizedString("draftbox.summary_blank", comment: "")
     }
 
     enum DraftSaveStatus {
@@ -736,10 +736,10 @@ extension BearyDraftBoxViewController {
     /// 保存状态文案（状态行与卡片读屏名同款，不另起第二套说法）。
     private func saveStatusText(_ status: DraftSaveStatus) -> String {
         switch status {
-        case .saved: return "草稿已保存"
-        case .partial: return "图片已存本机，待上传"
-        case .unreadable: return "有图片无法恢复，请重新选择"
-        case .failed: return "草稿保存失败，请重试"
+        case .saved: return NSLocalizedString("draftbox.state_saved", comment: "")
+        case .partial: return NSLocalizedString("draftbox.state_partial", comment: "")
+        case .unreadable: return NSLocalizedString("draftbox.state_unreadable", comment: "")
+        case .failed: return NSLocalizedString("draftbox.state_failed", comment: "")
         }
     }
 

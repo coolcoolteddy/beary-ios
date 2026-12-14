@@ -35,7 +35,7 @@ extension BearyProfilePhotosViewController {
     /// ＋空态重试按钮；确认取尽（无更多页）才显“还没有照片”。
     /// 失败分支也要调本函数，不能只往隐藏的网格里插重试节。
     func updateTitleAndEmpty() {
-        setTitleTextFaded("照片 · \(photosValue.count) 张")
+        setTitleTextFaded(String(format: NSLocalizedString("profile.photos.count_title", comment: ""), photosValue.count))
         // 月份节一变即重算跳转条（本函数是各路数据写回后的公共出口）。
         updateMonthJumpStrip()
         guard photosValue.isEmpty else {
@@ -68,7 +68,7 @@ extension BearyProfilePhotosViewController {
             photosLoadingPlaceholderView.isHidden = true
             emptyStateView.configure(
                 kind: .empty,
-                title: "还没有照片",
+                title: NSLocalizedString("profile.photos.empty_title", comment: ""),
                 subtitle: nil,
                 iconName: "icon_image",
                 actionTitle: nil
@@ -107,7 +107,7 @@ extension BearyProfilePhotosViewController {
             chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
             chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
             chip.tag = index
-            chip.accessibilityLabel = "跳转到\(section.title)"
+            chip.accessibilityLabel = String(format: NSLocalizedString("profile.photos.jump_to_accessibility", comment: ""), section.title)
             chip.addTarget(self, action: #selector(monthJumpChipTapped(_:)), for: .touchUpInside)
             chip.bearyAddPressFeedback()
             monthJumpStackView.addArrangedSubview(chip)

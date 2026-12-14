@@ -766,10 +766,10 @@ final class BearyLivePhotoView: UIView {
     private func updateAccessibility() {
         if loadFailed {
             badgeLabel.text = NSLocalizedString("live_photo.badge_load_failed", comment: "")
-            badgeLabel.accessibilityLabel = "实况照片，加载失败"
-            badgeLabel.accessibilityHint = "实况加载失败，长按重试"
+            badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.load_failed_accessibility", comment: "")
+            badgeLabel.accessibilityHint = NSLocalizedString("live_photo.load_failed_hint", comment: "")
             badgeLabel.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "重试实况") { [weak self] _ in
+                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.retry_action", comment: "")) { [weak self] _ in
                     return self?.startPlayback() ?? false
                 }
             ]
@@ -779,14 +779,14 @@ final class BearyLivePhotoView: UIView {
             // 审查批2-31：就绪态补长按提示（自定义 action「播放实况」已有）。
             badgeLabel.accessibilityHint = NSLocalizedString("live_photo.hint_play", comment: "")
             badgeLabel.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "播放实况") { [weak self] _ in
+                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.play_action", comment: "")) { [weak self] _ in
                     return self?.startPlayback() ?? false
                 }
             ]
         } else {
             badgeLabel.text = NSLocalizedString("live_photo.badge", comment: "")
             badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.badge", comment: "")
-            badgeLabel.accessibilityHint = isLoading ? "正在加载实况" : nil
+            badgeLabel.accessibilityHint = isLoading ? NSLocalizedString("live_photo.loading_hint", comment: "") : nil
             badgeLabel.accessibilityCustomActions = nil
         }
     }

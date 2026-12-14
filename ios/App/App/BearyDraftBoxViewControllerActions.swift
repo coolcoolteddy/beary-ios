@@ -346,7 +346,7 @@ extension BearyDraftBoxViewController {
             cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
             deleteEntries.removeAll(id: draftValue.draftId)
             lostEntries.removeAll(id: draftValue.draftId)
-            setSubLabelCountText("共 \(drafts.count) 份 · 仅保存在本设备")
+            setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
         }
         // 本笔在队列里且计时未起时出条并起 6 秒计时；其余笔的计时互不干扰。
         if let idx = pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }),
@@ -418,7 +418,7 @@ extension BearyDraftBoxViewController {
                 renderDrafts()
                 return
             }
-            subLabel.text = "共 \(drafts.count) 份 · 仅保存在本设备"
+            subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
             return
         }
         guard !cardEntries.isEmpty else {
@@ -440,7 +440,7 @@ extension BearyDraftBoxViewController {
         cardEntries.insert((button: card, draftValue: draftValue), at: clamped)
         listStack.insertArrangedSubview(card, at: min(clamped, listStack.arrangedSubviews.count))
         subWrap.isHidden = false
-        subLabel.text = "共 \(drafts.count) 份 · 仅保存在本设备"
+        subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
         restoreVisibleCardAnchor(anchor, restoredCard: card)
     }
 
@@ -511,7 +511,7 @@ extension BearyDraftBoxViewController {
         cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
         deleteEntries.removeAll(id: draftValue.draftId)
         lostEntries.removeAll(id: draftValue.draftId)
-        subLabel.text = "共 \(drafts.count) 份 · 仅保存在本设备"
+        subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
     }
 
     /// 撤销条刷新：队列空→藏条；非空→显条并写份数（多笔时“N 份草稿已删除”），
@@ -525,7 +525,7 @@ extension BearyDraftBoxViewController {
             let short = summaryText(for: only.draft)
             // 撤销条文案走转换器：先全文渲染再取前 20 字，记号变单个附件格。
             let rendered = BearyText.inlineAttributedText(from: short, font: undoLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: only.draft.images.compactMap { $0.serverKey })
-            let result = NSMutableAttributedString(string: "已删除草稿“", attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink])
+            let result = NSMutableAttributedString(string: NSLocalizedString("draftbox.deleted_prefix", comment: ""), attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink])
             if rendered.string.count > 20 {
                 let prefixLength = rendered.string.prefix(20).utf16.count
                 result.append(rendered.attributedSubstring(from: NSRange(location: 0, length: prefixLength)))
@@ -545,7 +545,7 @@ extension BearyDraftBoxViewController {
         } else {
             // 多笔是纯文本：上一笔的覆盖图若还在，先摘掉，别残留在条上。
             undoGIFOverlay.clear()
-            undoLabel.text = "\(pendingUndos.count) 份草稿已删除"
+            undoLabel.text = String(format: NSLocalizedString("draftbox.deleted_count", comment: ""), pendingUndos.count)
         }
         if undoWrap.isHidden {
             showUndoAnimated()
