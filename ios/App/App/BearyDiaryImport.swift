@@ -26,6 +26,32 @@ enum BearyDiaryImport {
         case durian
     }
 
+    /// 待导入照片的来源：ZIP 包内照片只记临时文件路径，导入时逐张读入，
+    /// 解析／预览阶段不把整包照片字节驻留内存（大包防内存爆）；单文件
+    /// 来源没有临时文件时才直接带字节。
+    struct PhotoSource {
+        private var data: Data?
+        private var fileURL: URL?
+
+        init(data: Data) {
+            self.data = data
+            self.fileURL = nil
+        }
+
+        init(fileURL: URL) {
+            self.data = nil
+            self.fileURL = fileURL
+        }
+
+        /// 逐张读入（映射读，不整份拷贝进堆）；读不到回 nil，调用方计
+        /// photosSkipped 且不占去重键，重导可补。
+        func loadData() -> Data? {
+            if let data = data { return data }
+            guard let fileURL = fileURL else { return nil }
+            return try? Data(contentsOf: fileURL, options: [.mappedIfSafe])
+        }
+    }
+
     /// 解析出的一篇待导入日记（中间格式，与来源无关）。
     struct ImportEntry {
         var createdAtMs: Int
@@ -39,8 +65,8 @@ enum BearyDiaryImport {
         var locationCountry: String?
         var latitude: Double?
         var longitude: Double?
-        /// 原始图片字节（按正文出现顺序，最多 9 张）。
-        var photos: [Data]
+        /// 原始图片来源（按正文出现顺序，最多 9 张；字节导入时逐张读）。
+        var photos: [PhotoSource]
         /// 本篇解析时未导的媒体数（音频／视频／PDF、超 9 张的照片、超长标签、缺图）。
         var skippedMedia: Int
     }
@@ -52,6 +78,14 @@ enum BearyDiaryImport {
         var skippedEntries: Int
         /// 解析时未导的媒体总数。
         var skippedMedia: Int
+        /// ZIP 流式解压的临时目录（照片与文本都在里面，entries 只记
+        /// 路径）；导入完成／取消预览后调用方 cleanupTempFiles 删掉。
+        var tempDirectory: URL? = nil
+
+        func cleanupTempFiles() {
+            guard let tempDirectory = tempDirectory else { return }
+            try? FileManager.default.removeItem(at: tempDirectory)
+        }
     }
 
     struct Outcome {
@@ -84,6 +118,10 @@ enum BearyDiaryImport {
     static let maxZipEntries = 50000
     static let maxZipFileBytes = 256 * 1024 * 1024
     static let maxZipTotalBytes = 1024 * 1024 * 1024
+    /// 非 ZIP 单文件（.md／.json／.csv 等文本）整份读入的上限：超过
+    /// 不自动识别也不进手动／AI 兜底，避免整份驻留内存；ZIP 不受此限，
+    /// 走流式解压到临时文件。
+    static let maxTextFileBytes = 64 * 1024 * 1024
 
     /// 包内认作图片的扩展名（不限路径）：Day One 的 photos/<md5>.<type>、
     /// Markdown 的 images/... 都在里面；Apple 导出包的照片常在 Entries/ 或
@@ -105,6 +143,28 @@ enum BearyDiaryImport {
             return String(data: data, encoding: .utf16)
         }
         return nil
+    }
+
+    /// 按文件 URL 解析：ZIP 走 FileHandle 流式解压到临时文件，全程不把
+    /// 整包读进内存；其余格式先看大小，超 maxTextFileBytes 不读。
+    /// 调用方（文件选择器 asCopy 的本地副本）直接传 URL，不要先
+    /// Data(contentsOf:) 整份读入再调 parse(data:)。
+    static func parse(url: URL, fileName: String) -> ParseResult? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        let head = handle.readData(ofLength: 16)
+        try? handle.close()
+        if head.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+            return parseZip(url: url)
+        }
+        let lower = fileName.lowercased()
+        if lower.hasSuffix(".db") || lower.hasSuffix(".sqlite") {
+            guard head.starts(with: Array("SQLite format 3\0".utf8)) else { return nil }
+            return parseDurian(files: [ZipReader.FileEntry(name: "app_database.db", data: Data(), fileURL: url)])
+        }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+        guard size <= maxTextFileBytes,
+              let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
+        return parse(data: data, fileName: fileName)
     }
 
     /// 按文件类型分流：zip 走包内识别；单个 .md／.csv／.json 走通用猜；
@@ -139,19 +199,41 @@ enum BearyDiaryImport {
         return nil
     }
 
-    /// ZIP 内按顺序试：榴莲日记 → Day One → Markdown → 通用猜（CSV／JSON），命中即停。
     static func parseZip(data: Data) -> ParseResult? {
-        guard let files = ZipReader.read(data: data) else { return nil }
-        var imageFiles: [String: Data] = [:]
-        var textFiles: [(name: String, data: Data)] = []
+        guard let extraction = ZipReader.extract(data: data) else { return nil }
+        return finishParseZip(extraction)
+    }
+
+    static func parseZip(url: URL) -> ParseResult? {
+        guard let extraction = ZipReader.extract(url: url) else { return nil }
+        return finishParseZip(extraction)
+    }
+
+    /// 解压产物收尾：认出结果带上临时目录交给调用方清理；认不出立即
+    /// 删临时目录，不留垃圾。
+    private static func finishParseZip(_ extraction: ZipReader.Extraction) -> ParseResult? {
+        guard var result = parseZipFiles(extraction.entries) else {
+            try? FileManager.default.removeItem(at: extraction.tempDirectory)
+            return nil
+        }
+        result.tempDirectory = extraction.tempDirectory
+        return result
+    }
+
+    /// ZIP 内按顺序试：榴莲日记 → Day One → Markdown → 通用猜（CSV／JSON），命中即停。
+    /// 包内文件都在临时目录里：图片只记路径，文本逐个读入、用完即放，
+    /// 不整包驻留内存。
+    private static func parseZipFiles(_ files: [ZipReader.FileEntry]) -> ParseResult? {
+        var imageFiles: [String: PhotoSource] = [:]
+        var textFiles: [ZipReader.FileEntry] = []
         for file in files {
             let lower = file.name.lowercased()
             guard !lower.hasSuffix("/") else { continue }
             guard !lower.hasPrefix("__macosx/") else { continue }
             if isImageFile(lower) {
-                imageFiles[lower] = file.data
+                imageFiles[lower] = file.photoSource
             } else {
-                textFiles.append((file.name, file.data))
+                textFiles.append(file)
             }
         }
         // 0. 榴莲日记：含 app_database.db（SQLite，可嵌套一层文件夹，
@@ -165,7 +247,8 @@ enum BearyDiaryImport {
         }
         // 1. Day One：含 entries 数组且条目有 creationDate 的 *.json。
         for entry in textFiles where entry.name.lowercased().hasSuffix(".json") {
-            guard let object = try? JSONSerialization.jsonObject(with: entry.data),
+            guard let entryData = entry.loadData(),
+                  let object = try? JSONSerialization.jsonObject(with: entryData),
                   let dict = object as? [String: Any],
                   let rawEntries = dict["entries"] as? [[String: Any]],
                   rawEntries.contains(where: { ($0["creationDate"] as? String) != nil }) else { continue }
@@ -178,7 +261,7 @@ enum BearyDiaryImport {
             var skipped = 0
             var skippedMedia = 0
             for file in mdFiles {
-                guard let text = String(data: file.data, encoding: .utf8) else {
+                guard let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8) else {
                     skipped += 1
                     continue
                 }
@@ -208,7 +291,7 @@ enum BearyDiaryImport {
             var skipped = 0
             var skippedMedia = 0
             for file in htmlFiles {
-                guard let text = String(data: file.data, encoding: .utf8) else {
+                guard let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8) else {
                     skipped += 1
                     continue
                 }
@@ -227,13 +310,14 @@ enum BearyDiaryImport {
         }
         // 3a. 通用猜 CSV：含日期列与正文列。
         for file in textFiles where file.name.lowercased().hasSuffix(".csv") {
-            if let text = String(data: file.data, encoding: .utf8), let result = parseCSV(text: text) {
+            if let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8), let result = parseCSV(text: text) {
                 return result
             }
         }
         // 3b. 通用猜 JSON：含日期与正文字段的条目数组。
         for file in textFiles where file.name.lowercased().hasSuffix(".json") {
-            if let object = try? JSONSerialization.jsonObject(with: file.data),
+            if let fileData = file.loadData(),
+               let object = try? JSONSerialization.jsonObject(with: fileData),
                let result = parseGenericJSON(object) {
                 return result
             }
@@ -243,7 +327,7 @@ enum BearyDiaryImport {
 
     // MARK: - Day One
 
-    private static func parseDayOne(_ rawEntries: [[String: Any]], imageFiles: [String: Data]) -> ParseResult {
+    private static func parseDayOne(_ rawEntries: [[String: Any]], imageFiles: [String: PhotoSource]) -> ParseResult {
         var entries: [ImportEntry] = []
         var skipped = 0
         var skippedMedia = 0
@@ -290,7 +374,7 @@ enum BearyDiaryImport {
                 latitude = (location["latitude"] as? NSNumber)?.doubleValue
                 longitude = (location["longitude"] as? NSNumber)?.doubleValue
             }
-            var photos: [Data] = []
+            var photos: [PhotoSource] = []
             if let rawPhotos = raw["photos"] as? [[String: Any]] {
                 for (index, photo) in rawPhotos.enumerated() {
                     guard let md5 = photo["md5"] as? String else { continue }
@@ -299,8 +383,8 @@ enum BearyDiaryImport {
                         continue
                     }
                     let type = ((photo["type"] as? String) ?? "jpeg").lowercased()
-                    if let data = lookupDayOnePhoto(md5: md5, type: type, imageFiles: imageFiles) {
-                        photos.append(data)
+                    if let photo = lookupDayOnePhoto(md5: md5, type: type, imageFiles: imageFiles) {
+                        photos.append(photo)
                     } else {
                         entrySkippedMedia += 1
                     }
@@ -323,7 +407,7 @@ enum BearyDiaryImport {
         return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
     }
 
-    private static func lookupDayOnePhoto(md5: String, type: String, imageFiles: [String: Data]) -> Data? {
+    private static func lookupDayOnePhoto(md5: String, type: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
         let exact = "photos/" + md5.lowercased() + "." + type
         if let data = imageFiles[exact] {
             return data
@@ -337,7 +421,7 @@ enum BearyDiaryImport {
 
     // MARK: - Markdown（A front matter / B Beary 导出）
 
-    private static func parseMarkdown(text: String, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+    private static func parseMarkdown(text: String, fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         let firstNonEmpty = lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -350,7 +434,7 @@ enum BearyDiaryImport {
     }
 
     /// A 写法：--- 包起来的 front matter（date 必填）＋正文。
-    private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+    private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
         guard let closeIndex = lines[(startIndex + 1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) else {
             return nil
         }
@@ -396,7 +480,7 @@ enum BearyDiaryImport {
 
     /// B 写法（Beary 导出）：首行 `# 标题`（无标题时首行即日期行）、日期行、
     /// 正文、图片行、末行 `#标签1 #标签2`。无 front matter、无地点行。
-    private static func parseBearyMarkdown(lines: [String], fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+    private static func parseBearyMarkdown(lines: [String], fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
         let nonEmpty = lines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let first = nonEmpty.first else { return nil }
         let tz = TimeZone.current
@@ -467,9 +551,9 @@ enum BearyDiaryImport {
     /// 正文里的图片引用：只认 images/ 下的文件，解析成 photos；引用本身
     /// 从正文里去掉（Beary 正文不带图片引用，图走 images 数组）。
     /// 其余引用（远端图等）同样去掉、不进图，计入 skippedMedia。
-    private static func extractImages(from lines: [String], imageFiles: [String: Data]) -> (bodyLines: [String], photos: [Data], skippedMedia: Int) {
+    private static func extractImages(from lines: [String], imageFiles: [String: PhotoSource]) -> (bodyLines: [String], photos: [PhotoSource], skippedMedia: Int) {
         var bodyLines: [String] = []
-        var photos: [Data] = []
+        var photos: [PhotoSource] = []
         var skippedMedia = 0
         guard let regex = try? NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\(([^)]+)\\)") else {
             return (lines, [], 0)
@@ -485,8 +569,8 @@ enum BearyDiaryImport {
                 if lowerPath.hasPrefix("images/") {
                     if photos.count >= maxPhotosPerEntry {
                         skippedMedia += 1
-                    } else if let data = imageFiles[lowerPath] {
-                        photos.append(data)
+                    } else if let photo = imageFiles[lowerPath] {
+                        photos.append(photo)
                     } else {
                         skippedMedia += 1
                     }
@@ -517,7 +601,7 @@ enum BearyDiaryImport {
     /// 照片认 <img src> 相对引用，按 HTML 所在目录去包内找图文件附上
     /// （每篇最多 9 张，超了记 skippedMedia；原图不压缩、不限单张大小）。
     /// 文件名里的日期只认 YYYY-MM-DD 与 YYYYMMDD 两种写法。
-    private static func parseHTML(text: String, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+    private static func parseHTML(text: String, fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
         let tz = TimeZone.current
         var date: Date?
         let base = (fileName as NSString).lastPathComponent
@@ -610,8 +694,8 @@ enum BearyDiaryImport {
     /// HTML 里的 <img src> 引用：按 HTML 所在目录去包内找图文件，附到 photos。
     /// 远端地址（http/https/data:）与空引用不导、计入 skippedMedia；包内找不到、
     /// 超 9 张同样计入。顺序按 <img> 在文档里出现的顺序。
-    private static func extractHTMLImages(from html: String, htmlFileName: String, imageFiles: [String: Data]) -> (photos: [Data], skippedMedia: Int) {
-        var photos: [Data] = []
+    private static func extractHTMLImages(from html: String, htmlFileName: String, imageFiles: [String: PhotoSource]) -> (photos: [PhotoSource], skippedMedia: Int) {
+        var photos: [PhotoSource] = []
         var skippedMedia = 0
         guard let regex = try? NSRegularExpression(
             pattern: "<img\\b[^>]*?(?<![-\\w])src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
@@ -636,14 +720,14 @@ enum BearyDiaryImport {
                 skippedMedia += 1
                 continue
             }
-            guard let data = lookupHTMLImage(src: rawSrc, htmlFileName: htmlFileName, imageFiles: imageFiles) else {
+            guard let photo = lookupHTMLImage(src: rawSrc, htmlFileName: htmlFileName, imageFiles: imageFiles) else {
                 skippedMedia += 1
                 continue
             }
             if photos.count >= maxPhotosPerEntry {
                 skippedMedia += 1
             } else {
-                photos.append(data)
+                photos.append(photo)
             }
         }
         return (photos, skippedMedia)
@@ -652,7 +736,7 @@ enum BearyDiaryImport {
     /// <img src> 相对路径 → 包内文件：先按 HTML 所在目录拼相对路径，再按
     /// 包内绝对路径，最后按文件名在包内唯一匹配兜底（Apple 导出包的引用
     /// 写法不固定，三种都认）。只认图片扩展名，不附带其他文件。
-    private static func lookupHTMLImage(src: String, htmlFileName: String, imageFiles: [String: Data]) -> Data? {
+    private static func lookupHTMLImage(src: String, htmlFileName: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
         // 百分号转义还原（%20 等），还原失败用原文；还原后与原文都试一遍。
         let decoded = src.removingPercentEncoding ?? src
         for candidate in [decoded, src] {
@@ -664,7 +748,7 @@ enum BearyDiaryImport {
         return nil
     }
 
-    private static func resolveImagePath(_ src: String, htmlFileName: String, imageFiles: [String: Data]) -> Data? {
+    private static func resolveImagePath(_ src: String, htmlFileName: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
         // 去掉 #fragment 与 ?query（包内文件名不带它们）。
         let clean = src.components(separatedBy: "#").first?
             .components(separatedBy: "?").first?
@@ -678,12 +762,12 @@ enum BearyDiaryImport {
         // 2. 相对 HTML 所在目录拼出来，.. 与 . 段规整掉。
         let dir = (htmlFileName as NSString).deletingLastPathComponent
         let joined = dir.isEmpty ? candidate : normalizePath(dir + "/" + candidate)
-        if let data = imageFiles[normalizePath(joined)] { return data }
-        if let data = imageFiles[normalizePath(candidate)] { return data }
+        if let photo = imageFiles[normalizePath(joined)] { return photo }
+        if let photo = imageFiles[normalizePath(candidate)] { return photo }
         // 3. 文件名兜底：包内同名图片文件唯一时认它。
         let fileName = (candidate as NSString).lastPathComponent
         let sameName = imageFiles.filter { ($0.key as NSString).lastPathComponent == fileName }
-        if sameName.count == 1, let data = sameName.values.first { return data }
+        if sameName.count == 1, let photo = sameName.values.first { return photo }
         return nil
     }
 
@@ -989,10 +1073,17 @@ enum BearyDiaryImport {
 
     // MARK: - 导入执行
 
-    /// 串行导入：去重（本机全量＋本批内）→ 照片原图进媒体缓存 → upsertEntry
-    /// 落盘 → 按日键广播 → kick 一轮同步。调用方在后台队列调本函数；
-    /// progress／completion 回主线程。主线程误调时自动转后台，不卡界面。
-    /// shouldContinue 每篇开导前查一次（在途切号取消，防写回已切走的桶）。
+    /// 串行导入：去重（本机全量＋本批内）→ 照片原图逐张读入进媒体
+    /// 缓存 → 经同步串行队列落盘（runDiaryDiskWriteSync，与同步轮次
+    /// 互斥，不再后台直调 upsertEntry 与同步写盘竞态）→ 按日键广播 →
+    /// kick 一轮同步。调用方在后台队列调本函数（不得在同步串行队列上
+    /// 调，同步版写盘会等自己）；progress／completion 回主线程。主线程
+    /// 误调时自动转后台，不卡界面。shouldContinue 每篇开导前查一次
+    /// （在途切号取消，防写回已切走的桶）。
+    /// 去重命中不直接跳过：本篇带照片而盘上篇缺图时合并补图（只追加
+    /// 缺失的内容哈希 key、不动正文标题，导入后编辑过的版本同样只补
+    /// 图），补上计 imported；照片全失败的空正文空标题篇不落盘、不占
+    /// 去重键，重导可重试补回。
     static func runImport(entries: [ImportEntry], accountId: Int, shouldContinue: @escaping () -> Bool = { true }, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
         if Thread.isMainThread {
             DispatchQueue.global(qos: .userInitiated).async {
@@ -1002,20 +1093,11 @@ enum BearyDiaryImport {
         }
         let total = entries.count
         var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
-        let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
-            ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
-        // 去重键含正文哈希：同日同题不同文不误杀；id 集合防重导覆盖已编辑版
-        // （导入后改过标题/正文，去重键已变但 id 不变，命中即跳过）。
-        var seenKeys = Set<String>()
-        var existingIds = Set<String>()
-        for entry in existing {
-            if let id = entry.id, !id.isEmpty { existingIds.insert(id) }
-            guard let createdAt = entry.createdAt,
-                  let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
-            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            seenKeys.insert(dedupeKey(dayKey: dayKey, title: title, content: content))
-        }
+        // 去重键含正文哈希：同日同题不同文不误杀；id 索引防重导覆盖
+        // 已编辑版（导入后改过标题/正文，去重键已变但 id 不变）。
+        var existingByKey: [String: Entry] = [:]
+        var existingById: [String: Entry] = [:]
+        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byId: &existingById)
         for (index, parsed) in entries.enumerated() {
             if !shouldContinue() {
                 outcome.cancelledAccountSwitched = true
@@ -1029,41 +1111,77 @@ enum BearyDiaryImport {
                 continue
             }
             let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if content.isEmpty && parsed.photos.isEmpty {
+            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
                 outcome.skipped += 1
                 reportProgress()
                 continue
             }
-            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = dedupeKey(dayKey: dayKey, title: title, content: content)
-            if seenKeys.contains(key) || existingIds.contains(entryId(dayKey: dayKey, title: title, content: content)) {
-                outcome.skipped += 1
+            let id = entryId(dayKey: dayKey, title: title, content: content)
+            if let existing = existingById[id] ?? existingByKey[key] {
+                // 去重命中：无照片可补直接跳过；有照片尝试合并补图。
+                guard !parsed.photos.isEmpty else {
+                    outcome.skipped += 1
+                    reportProgress()
+                    continue
+                }
+                outcome.photosSkipped += parsed.skippedMedia
+                let existingKeys = existing.images ?? []
+                let uploaded = uploadPhotos(
+                    parsed.photos, accountId: accountId,
+                    existingKeys: Set(existingKeys),
+                    maxNewKeys: maxPhotosPerEntry - existingKeys.count)
+                outcome.photosSkipped += uploaded.skipped
+                guard !uploaded.keys.isEmpty else {
+                    // 图已全在或全失败：跳过且不改盘上篇，重导仍可补。
+                    outcome.skipped += 1
+                    reportProgress()
+                    continue
+                }
+                var patched = existing
+                patched.images = existingKeys + uploaded.keys
+                // 补图是本地新编辑：updatedAt 抬到现在，同步 LWW 才把
+                // 补完的版本推出去，不被对端旧版盖回。
+                patched.updatedAt = max(Date.nowMs, (existing.updatedAt ?? 0) + 1)
+                if upsertEntrySerially(accountId: accountId, entry: patched) {
+                    outcome.imported += 1
+                    outcome.dayKeys.insert(dayKey)
+                    if let patchedId = patched.id, !patchedId.isEmpty {
+                        existingById[patchedId] = patched
+                    }
+                    existingByKey[key] = patched
+                } else {
+                    outcome.failed += 1
+                }
                 reportProgress()
                 continue
             }
             outcome.photosSkipped += parsed.skippedMedia
-            var imageKeys: [String] = []
-            for photoData in parsed.photos {
-                guard let original = originalPhoto(photoData) else {
-                    outcome.photosSkipped += 1
-                    continue
-                }
-                guard let imageKey = uploadPhoto(original, accountId: accountId), !imageKey.isEmpty else {
-                    outcome.photosSkipped += 1
-                    continue
-                }
-                imageKeys.append(imageKey)
+            let uploaded = uploadPhotos(
+                parsed.photos, accountId: accountId,
+                existingKeys: [], maxNewKeys: maxPhotosPerEntry)
+            outcome.photosSkipped += uploaded.skipped
+            // 空正文空标题且照片全失败：不导入空篇占去重键（旧行为落
+            // 空篇后重导被去重跳过、图永远补不回）；计 skipped，重导
+            // 时照片能读了再整篇导入。
+            if content.isEmpty && title.isEmpty && uploaded.keys.isEmpty {
+                outcome.skipped += 1
+                reportProgress()
+                continue
             }
-            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: imageKeys) else {
+            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: uploaded.keys) else {
                 outcome.failed += 1
                 reportProgress()
                 continue
             }
-            if BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) {
+            if upsertEntrySerially(accountId: accountId, entry: entry) {
                 outcome.imported += 1
                 outcome.dayKeys.insert(dayKey)
-                seenKeys.insert(key)
-                if let id = entry.id { existingIds.insert(id) }
+                existingByKey[key] = entry
+                if let entryIdValue = entry.id, !entryIdValue.isEmpty {
+                    existingById[entryIdValue] = entry
+                }
             } else {
                 outcome.failed += 1
             }
@@ -1082,54 +1200,123 @@ enum BearyDiaryImport {
         }
     }
 
+    /// 落盘统一走同步串行队列的同步版入口：与同步轮次的写盘互斥，
+    /// 退出清理代次已变时回 false（不重建已清缓存）。
+    private static func upsertEntrySerially(accountId: Int, entry: Entry) -> Bool {
+        BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+            BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+        }
+    }
+
+    /// 照片逐张读入＋进媒体缓存：已在盘上篇里的内容哈希 key 不重复
+    /// 追加（补图去重），新增超过 maxNewKeys 的计 skipped。单张读入
+    /// 失败／非图片／存缓存失败只计 skipped，不拖垮整篇。
+    private static func uploadPhotos(_ photos: [PhotoSource], accountId: Int, existingKeys: Set<String>, maxNewKeys: Int) -> (keys: [String], skipped: Int) {
+        guard maxNewKeys > 0 else { return ([], photos.count) }
+        var keys: [String] = []
+        var seen = existingKeys
+        var skipped = 0
+        for photo in photos {
+            var imageKey: String?
+            autoreleasepool {
+                guard let photoData = photo.loadData(),
+                      let original = originalPhoto(photoData) else { return }
+                imageKey = uploadPhoto(original, accountId: accountId)
+            }
+            guard let key = imageKey, !key.isEmpty else {
+                skipped += 1
+                continue
+            }
+            if seen.contains(key) { continue }
+            if keys.count >= maxNewKeys {
+                skipped += 1
+                continue
+            }
+            seen.insert(key)
+            keys.append(key)
+        }
+        return (keys, skipped)
+    }
+
     /// 预览预告预演：顺序须与 runImport 实际导入顺序一致（调用方传
     /// result.entries 原序，不要传预览页排序后的），谁先占去重键谁算导入。
     /// 读本机全量日记走磁盘，调用方在后台队列调。去重口径与 runImport
-    /// 一致：键含正文哈希，另查导入 id 集合防重导覆盖已编辑版。
+    /// 一致：键含正文哈希，另查导入 id 防重导覆盖已编辑版；去重命中
+    /// 但盘上篇图数少于本篇时按将补图计 willImport（图数是预告近似，
+    /// 实际补图按内容哈希去重，运行时存图失败不在预告内）。
     static func previewForecast(entries: [ImportEntry], accountId: Int) -> PreviewForecast {
         var forecast = PreviewForecast(willImport: 0, duplicateSkipped: 0, otherSkipped: 0, photos: 0, photosNotImported: 0)
-        var seen = dedupeSeenSets(accountId: accountId)
+        var existingByKey: [String: Entry] = [:]
+        var existingById: [String: Entry] = [:]
+        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byId: &existingById)
         for parsed in entries {
             guard let dayKey = BearyBeijingDay.dayKey(ofMs: parsed.createdAtMs, tzName: parsed.tzName) else {
                 forecast.otherSkipped += 1
                 continue
             }
             let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if content.isEmpty && parsed.photos.isEmpty {
+            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
                 forecast.otherSkipped += 1
                 continue
             }
-            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = dedupeKey(dayKey: dayKey, title: title, content: content)
             let id = entryId(dayKey: dayKey, title: title, content: content)
-            if seen.keys.contains(key) || seen.ids.contains(id) {
-                forecast.duplicateSkipped += 1
+            if let existing = existingById[id] ?? existingByKey[key] {
+                let existingPhotoCount = (existing.images ?? []).count
+                let targetPhotoCount = min(maxPhotosPerEntry, parsed.photos.count)
+                guard targetPhotoCount > existingPhotoCount else {
+                    forecast.duplicateSkipped += 1
+                    continue
+                }
+                forecast.willImport += 1
+                forecast.photos += targetPhotoCount - existingPhotoCount
+                forecast.photosNotImported += parsed.skippedMedia
+                var patched = existing
+                patched.images = (existing.images ?? [])
+                    + Array(repeating: "", count: targetPhotoCount - existingPhotoCount)
+                if let patchedId = patched.id, !patchedId.isEmpty {
+                    existingById[patchedId] = patched
+                }
+                existingByKey[key] = patched
                 continue
             }
-            seen.keys.insert(key)
-            seen.ids.insert(id)
+            // 本批内先占键：用占位 Entry 记图数，后续同篇按补图口径预演。
+            let placeholder = makeEntry(
+                parsed: parsed, accountId: accountId, title: title, content: content,
+                dayKey: dayKey,
+                imageKeys: Array(repeating: "", count: min(maxPhotosPerEntry, parsed.photos.count)))
+            if placeholder == nil {
+                forecast.otherSkipped += 1
+                continue
+            }
             forecast.willImport += 1
             forecast.photos += parsed.photos.count
             forecast.photosNotImported += parsed.skippedMedia
+            existingByKey[key] = placeholder
+            existingById[id] = placeholder
         }
         return forecast
     }
 
-    /// 本机已有日记的去重键与 id 集合（与 runImport 同口径）。
-    private static func dedupeSeenSets(accountId: Int) -> (keys: Set<String>, ids: Set<String>) {
+    /// 本机已有日记按去重键与 id 建索引（runImport／previewForecast
+    /// 同口径）；同键多篇时保留先到的一篇作补图目标。
+    private static func indexExistingEntries(accountId: Int, byKey: inout [String: Entry], byId: inout [String: Entry]) {
         let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
-        var keys = Set<String>()
-        var ids = Set<String>()
         for entry in existing {
-            if let id = entry.id, !id.isEmpty { ids.insert(id) }
+            if let id = entry.id, !id.isEmpty, byId[id] == nil {
+                byId[id] = entry
+            }
             guard let createdAt = entry.createdAt,
                   let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
             let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            keys.insert(dedupeKey(dayKey: dayKey, title: title, content: content))
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
+            if byKey[key] == nil {
+                byKey[key] = entry
+            }
         }
-        return (keys, ids)
     }
 
     private static func dedupeKey(dayKey: String, title: String, content: String) -> String {
@@ -1226,104 +1413,246 @@ enum BearyDiaryImport {
         return BearyCloudKitSync.cacheMediaData(photo.data)
     }
 
-    // MARK: - 最小 zip 读出（STORED / DEFLATE）
+    // MARK: - 最小 zip 流式解压（STORED / DEFLATE → 临时文件）
 
+    /// ZIP 流式解压：中央目录逐条读、每条分块解压写临时文件，全程
+    /// 只驻留一块缓冲（整包与解压总量上限仍按 maxZip* 三道拦，超限
+    /// 单文件跳过不整包判死）。旧版整包 Data＋全部条目 Data 数组驻留，
+    /// 256MB 单文件／1GB 总量上限下峰值可达数倍包体积。
     enum ZipReader {
         struct FileEntry {
             let name: String
+            /// 内存字节（仅单文件来源直接构造时有值；ZIP 解压产物为空，
+            /// 字节在 fileURL 临时文件里，按需 loadData 逐个读）。
             let data: Data
+            let fileURL: URL?
+
+            init(name: String, data: Data, fileURL: URL? = nil) {
+                self.name = name
+                self.data = data
+                self.fileURL = fileURL
+            }
+
+            var photoSource: PhotoSource {
+                if let fileURL = fileURL { return PhotoSource(fileURL: fileURL) }
+                return PhotoSource(data: data)
+            }
+
+            func loadData() -> Data? {
+                if let fileURL = fileURL {
+                    return try? Data(contentsOf: fileURL, options: [.mappedIfSafe])
+                }
+                return data
+            }
         }
 
-        static func read(data: Data) -> [FileEntry]? {
-            guard data.count >= 22, let eocd = findEndOfCentralDirectory(in: data) else { return nil }
-            let totalEntries = Int(readUInt16(data, at: eocd + 10))
+        struct Extraction {
+            var entries: [FileEntry]
+            var tempDirectory: URL
+        }
+
+        /// 随机读抽象：Data 来源切子串，URL 来源 FileHandle seek 分块读，
+        /// 两条路共用同一套中央目录解析与流式解压。
+        private final class RandomAccess {
+            let size: Int
+            private let readChunk: (Int, Int) -> Data?
+
+            init(size: Int, readChunk: @escaping (Int, Int) -> Data?) {
+                self.size = size
+                self.readChunk = readChunk
+            }
+
+            func read(offset: Int, count: Int) -> Data? {
+                guard offset >= 0, count >= 0, offset + count <= size else { return nil }
+                if count == 0 { return Data() }
+                guard let chunk = readChunk(offset, count), chunk.count == count else { return nil }
+                return chunk
+            }
+        }
+
+        private static let streamChunkBytes = 1024 * 1024
+
+        static func extract(data: Data) -> Extraction? {
+            let access = RandomAccess(size: data.count) { offset, count in
+                data.subdata(in: offset..<(offset + count))
+            }
+            return extract(access: access)
+        }
+
+        static func extract(url: URL) -> Extraction? {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            let size = Int(handle.seekToEndOfFile())
+            let access = RandomAccess(size: size) { offset, count in
+                handle.seek(toFileOffset: UInt64(offset))
+                return handle.readData(ofLength: count)
+            }
+            return extract(access: access)
+        }
+
+        private static func extract(access: RandomAccess) -> Extraction? {
+            guard access.size >= 22, let eocd = findEndOfCentralDirectory(access: access) else { return nil }
+            guard let eocdData = access.read(offset: eocd, count: 22) else { return nil }
+            let totalEntries = Int(readUInt16(eocdData, at: 10))
             guard totalEntries <= maxZipEntries else { return nil }
-            let cdOffset = Int(readUInt32(data, at: eocd + 16))
-            var offset = cdOffset
+            var offset = Int(readUInt32(eocdData, at: 16))
+            let tempDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
+            guard (try? FileManager.default.createDirectory(
+                at: tempDirectory, withIntermediateDirectories: true)) != nil else { return nil }
             var out: [FileEntry] = []
             var totalBytes = 0
-            for _ in 0..<totalEntries {
-                // 中央目录本身坏了无法再同步：已读出的照常返回，一份没有才判死。
-                guard offset + 46 <= data.count, readUInt32(data, at: offset) == 0x02014B50 else {
-                    return out.isEmpty ? nil : out
+            for index in 0..<totalEntries {
+                // 中央目录本身坏了无法再同步：已解出的照常返回，一份
+                // 没有才判死（临时目录一并删）。
+                guard let header = access.read(offset: offset, count: 46),
+                      readUInt32(header, at: 0) == 0x02014B50 else {
+                    if out.isEmpty {
+                        try? FileManager.default.removeItem(at: tempDirectory)
+                        return nil
+                    }
+                    return Extraction(entries: out, tempDirectory: tempDirectory)
                 }
-                let method = readUInt16(data, at: offset + 10)
-                let compressedSize = Int(readUInt32(data, at: offset + 20))
-                let uncompressedSize = Int(readUInt32(data, at: offset + 24))
-                let nameLength = Int(readUInt16(data, at: offset + 28))
-                let extraLength = Int(readUInt16(data, at: offset + 30))
-                let commentLength = Int(readUInt16(data, at: offset + 32))
-                let localHeaderOffset = Int(readUInt32(data, at: offset + 42))
-                guard offset + 46 + nameLength + extraLength + commentLength <= data.count,
-                      let nameData = subdata(data, range: (offset + 46)..<(offset + 46 + nameLength)),
+                let method = readUInt16(header, at: 10)
+                let compressedSize = Int(readUInt32(header, at: 20))
+                let uncompressedSize = Int(readUInt32(header, at: 24))
+                let nameLength = Int(readUInt16(header, at: 28))
+                let extraLength = Int(readUInt16(header, at: 30))
+                let commentLength = Int(readUInt16(header, at: 32))
+                let localHeaderOffset = Int(readUInt32(header, at: 42))
+                guard let nameData = access.read(offset: offset + 46, count: nameLength),
                       let name = String(data: nameData, encoding: .utf8) else {
-                    return out.isEmpty ? nil : out
+                    if out.isEmpty {
+                        try? FileManager.default.removeItem(at: tempDirectory)
+                        return nil
+                    }
+                    return Extraction(entries: out, tempDirectory: tempDirectory)
                 }
                 offset += 46 + nameLength + extraLength + commentLength
-                // 单文件/总量上限在分配内存前拦（uncompressedSize 可伪造）；
-                // 超限或解压失败只跳该文件，不整包判死。
-                guard uncompressedSize <= maxZipFileBytes,
-                      totalBytes + uncompressedSize <= maxZipTotalBytes,
-                      let fileData = readLocalFile(
-                        data: data, localHeaderOffset: localHeaderOffset, method: method,
-                        compressedSize: compressedSize, uncompressedSize: uncompressedSize) else { continue }
-                totalBytes += fileData.count
-                out.append(FileEntry(name: name, data: fileData))
+                // 单文件/总量上限在解压前拦（uncompressedSize 可伪造，
+                // 流式写出时再按实际字节复核）；超限或解压失败只跳该
+                // 文件，不整包判死。目录条目不落文件。
+                guard !name.hasSuffix("/"),
+                      uncompressedSize <= maxZipFileBytes,
+                      totalBytes + uncompressedSize <= maxZipTotalBytes else { continue }
+                // 临时文件名只用序号，不拼包内路径（防 ../ 穿越）。
+                let fileURL = tempDirectory.appendingPathComponent("entry-\(index)")
+                guard extractEntry(
+                    access: access, localHeaderOffset: localHeaderOffset, method: method,
+                    compressedSize: compressedSize, uncompressedSize: uncompressedSize,
+                    to: fileURL) else {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    continue
+                }
+                totalBytes += uncompressedSize
+                out.append(FileEntry(name: name, data: Data(), fileURL: fileURL))
             }
-            return out
+            return Extraction(entries: out, tempDirectory: tempDirectory)
         }
 
-        private static func findEndOfCentralDirectory(in data: Data) -> Int? {
-            let start = max(0, data.count - 65557)
-            var index = data.count - 22
-            while index >= start {
-                if readUInt32(data, at: index) == 0x06054B50 {
-                    return index
+        private static func findEndOfCentralDirectory(access: RandomAccess) -> Int? {
+            let tailCount = min(access.size, 65557)
+            guard let tail = access.read(offset: access.size - tailCount, count: tailCount) else { return nil }
+            var index = tailCount - 22
+            while index >= 0 {
+                if readUInt32(tail, at: index) == 0x06054B50 {
+                    return access.size - tailCount + index
                 }
                 index -= 1
             }
             return nil
         }
 
-        private static func readLocalFile(data: Data, localHeaderOffset: Int, method: UInt16, compressedSize: Int, uncompressedSize: Int) -> Data? {
-            guard localHeaderOffset + 30 <= data.count, readUInt32(data, at: localHeaderOffset) == 0x04034B50 else { return nil }
-            let nameLength = Int(readUInt16(data, at: localHeaderOffset + 26))
-            let extraLength = Int(readUInt16(data, at: localHeaderOffset + 28))
+        /// 单条流式解压到临时文件：STORED 分块拷贝，DEFLATE 走
+        /// compression_stream 分块喂入/写出；实际写出字节与声明
+        /// uncompressedSize 不符即失败（伪造尺寸不留半成品）。
+        private static func extractEntry(access: RandomAccess, localHeaderOffset: Int, method: UInt16, compressedSize: Int, uncompressedSize: Int, to fileURL: URL) -> Bool {
+            guard let localHeader = access.read(offset: localHeaderOffset, count: 30),
+                  readUInt32(localHeader, at: 0) == 0x04034B50 else { return false }
+            let nameLength = Int(readUInt16(localHeader, at: 26))
+            let extraLength = Int(readUInt16(localHeader, at: 28))
             let dataStart = localHeaderOffset + 30 + nameLength + extraLength
-            guard dataStart + compressedSize <= data.count,
-                  let raw = subdata(data, range: dataStart..<(dataStart + compressedSize)) else { return nil }
+            guard dataStart + compressedSize <= access.size else { return false }
+            guard FileManager.default.createFile(atPath: fileURL.path, contents: nil),
+                  let output = try? FileHandle(forWritingTo: fileURL) else { return false }
+            defer { try? output.close() }
             switch method {
             case 0:
-                guard raw.count == uncompressedSize else { return nil }
-                return raw
+                guard compressedSize == uncompressedSize else { return false }
+                var remaining = compressedSize
+                var cursor = dataStart
+                while remaining > 0 {
+                    let count = min(streamChunkBytes, remaining)
+                    guard let chunk = access.read(offset: cursor, count: count) else { return false }
+                    output.write(chunk)
+                    cursor += count
+                    remaining -= count
+                }
+                return true
             case 8:
-                return zlibDecode(raw: raw, expectedSize: uncompressedSize)
+                return inflate(
+                    access: access, dataStart: dataStart, compressedSize: compressedSize,
+                    expectedSize: uncompressedSize, output: output)
             default:
-                return nil
+                return false
             }
         }
 
         /// DEFLATE 原始流（ZIP method 8）直接交给 COMPRESSION_ZLIB：
         /// libcompression 的 COMPRESSION_ZLIB 吃的是裸 DEFLATE（RFC 1951），
-        /// 不是带 zlib 头与 Adler-32 尾的 RFC 1950 流。旧写法自己包头、
-        /// 且 Adler 算的是压缩字节（应为解压后字节），每条 DEFLATE 条目
-        /// 都解压失败——榴莲 .lld 全包 method 8，于是整包认不出日记，
-        /// inspect 也拿不到结构、AI 识别根本没机会触发。
-        private static func zlibDecode(raw: Data, expectedSize: Int) -> Data? {
-            if expectedSize == 0 { return Data() }
-            guard !raw.isEmpty else { return nil }
-            var output = Data(count: expectedSize)
-            let decoded: Int? = output.withUnsafeMutableBytes { outPtr in
-                raw.withUnsafeBytes { inPtr in
-                    guard let outBase = outPtr.baseAddress, let inBase = inPtr.baseAddress else { return nil }
-                    return compression_decode_buffer(
-                        outBase.assumingMemoryBound(to: UInt8.self), expectedSize,
-                        inBase.assumingMemoryBound(to: UInt8.self), raw.count,
-                        nil, COMPRESSION_ZLIB)
+        /// 不是带 zlib 头与 Adler-32 尾的 RFC 1950 流。流式版分块喂入，
+        /// 写出累计超声明尺寸立即失败，不等整份解完。
+        private static func inflate(access: RandomAccess, dataStart: Int, compressedSize: Int, expectedSize: Int, output: FileHandle) -> Bool {
+            guard compressedSize > 0 else { return expectedSize == 0 }
+            var stream = compression_stream(
+                dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
+                dst_size: 0,
+                src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
+                src_size: 0,
+                state: nil)
+            guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+                return false
+            }
+            defer { compression_stream_destroy(&stream) }
+            let inBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: streamChunkBytes)
+            let outBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: streamChunkBytes)
+            defer {
+                inBuffer.deallocate()
+                outBuffer.deallocate()
+            }
+            var consumed = 0
+            var producedTotal = 0
+            var status = COMPRESSION_STATUS_OK
+            while status == COMPRESSION_STATUS_OK {
+                if stream.src_size == 0 && consumed < compressedSize {
+                    let count = min(streamChunkBytes, compressedSize - consumed)
+                    guard let chunk = access.read(offset: dataStart + consumed, count: count) else { return false }
+                    chunk.copyBytes(to: inBuffer, count: count)
+                    stream.src_ptr = UnsafePointer(inBuffer)
+                    stream.src_size = count
+                    consumed += count
+                }
+                stream.dst_ptr = outBuffer
+                stream.dst_size = streamChunkBytes
+                let flags = consumed >= compressedSize
+                    ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : Int32(0)
+                status = compression_stream_process(&stream, flags)
+                let produced = streamChunkBytes - stream.dst_size
+                if produced > 0 {
+                    producedTotal += produced
+                    guard producedTotal <= expectedSize else { return false }
+                    output.write(Data(bytes: outBuffer, count: produced))
+                }
+                if status == COMPRESSION_STATUS_END {
+                    break
+                }
+                guard status == COMPRESSION_STATUS_OK else { return false }
+                // 输入喂完且输出缓冲没填满却未到 END：流已截断。
+                if consumed >= compressedSize && stream.src_size == 0 && produced == 0 {
+                    return false
                 }
             }
-            guard decoded == expectedSize else { return nil }
-            return output
+            return status == COMPRESSION_STATUS_END && producedTotal == expectedSize
         }
 
         private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
@@ -1335,11 +1664,6 @@ enum BearyDiaryImport {
             guard offset + 4 <= data.count else { return 0 }
             return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
                 | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
-        }
-
-        private static func subdata(_ data: Data, range: Range<Int>) -> Data? {
-            guard range.lowerBound >= 0, range.upperBound <= data.count, range.lowerBound <= range.upperBound else { return nil }
-            return data.subdata(in: range)
         }
     }
 
@@ -1486,18 +1810,22 @@ enum BearyDiaryImport {
     static func inspectUnrecognized(data: Data, fileName: String) -> UnrecognizedStructure? {
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-            guard let files = ZipReader.read(data: data) else { return nil }
+            guard let extraction = ZipReader.extract(data: data) else { return nil }
+            // 结构探测只取文本，临时目录用完即删（照片不进兜底路径）。
+            defer { try? FileManager.default.removeItem(at: extraction.tempDirectory) }
+            let files = extraction.entries
             let sorted = files
                 .filter { !$0.name.lowercased().hasSuffix("/") && !$0.name.lowercased().hasPrefix("__macosx/") }
                 .sorted { $0.name < $1.name }
             for file in sorted where file.name.lowercased().hasSuffix(".csv") {
-                if let text = String(data: file.data, encoding: .utf8),
+                if let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8),
                    let structure = csvStructure(text: text) {
                     return structure
                 }
             }
             for file in sorted where file.name.lowercased().hasSuffix(".json") {
-                if let object = try? JSONSerialization.jsonObject(with: file.data),
+                if let fileData = file.loadData(),
+                   let object = try? JSONSerialization.jsonObject(with: fileData),
                    let structure = jsonStructure(object) {
                     return structure
                 }
@@ -1506,7 +1834,7 @@ enum BearyDiaryImport {
             // 交脱敏切篇／手动对字段按标题·日期行分界（D11-4）。
             let mdFiles = sorted.filter { $0.name.lowercased().hasSuffix(".md") }
             if !mdFiles.isEmpty {
-                let texts = mdFiles.compactMap { decodeText($0.data) }
+                let texts = mdFiles.compactMap { $0.loadData().flatMap { decodeText($0) } }
                 if !texts.isEmpty, let structure = textStructure(text: texts.joined(separator: "\n\n")) {
                     return structure
                 }
@@ -1520,7 +1848,7 @@ enum BearyDiaryImport {
             }
             if !htmlFiles.isEmpty {
                 let texts = htmlFiles.compactMap { file -> String? in
-                    guard let raw = decodeText(file.data) else { return nil }
+                    guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
                     let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
                     return plain.isEmpty ? nil : plain
                 }
@@ -1538,7 +1866,7 @@ enum BearyDiaryImport {
             }
             if !textishFiles.isEmpty {
                 let texts = textishFiles.compactMap { file -> String? in
-                    guard let raw = decodeText(file.data) else { return nil }
+                    guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
                     let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
                     return plain.isEmpty ? nil : plain
                 }

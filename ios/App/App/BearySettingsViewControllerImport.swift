@@ -68,14 +68,27 @@ extension BearySettingsViewController {
         setDiaryImportProgress(NSLocalizedString("settings.import.picking", comment: ""))
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let data = try? Data(contentsOf: url)
-            let result = data.flatMap { BearyDiaryImport.parse(data: $0, fileName: url.lastPathComponent) }
-            let structure = (result == nil || result?.entries.isEmpty == true)
-                ? data.flatMap { BearyDiaryImport.inspectUnrecognized(data: $0, fileName: url.lastPathComponent) }
-                : nil
+            // ZIP 流式解压到临时文件，不整包读进内存；认不出走兜底
+            // 探测时才读文件，且限大小（超限不读、直接 toast）。
+            let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
+            var structure: BearyDiaryImport.UnrecognizedStructure?
+            if result == nil || result?.entries.isEmpty == true {
+                result?.cleanupTempFiles()
+                let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+                if size <= BearyDiaryImport.maxTextFileBytes,
+                   let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+                    structure = BearyDiaryImport.inspectUnrecognized(data: data, fileName: url.lastPathComponent)
+                }
+            }
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard self.diaryImportAccountStillCurrent(accountId) else { return }
+                guard let self = self else {
+                    result?.cleanupTempFiles()
+                    return
+                }
+                guard self.diaryImportAccountStillCurrent(accountId) else {
+                    result?.cleanupTempFiles()
+                    return
+                }
                 if let result = result, !result.entries.isEmpty {
                     self.presentImportPreview(result: result, accountId: accountId)
                     return
@@ -100,7 +113,10 @@ extension BearySettingsViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let forecast = BearyDiaryImport.previewForecast(entries: result.entries, accountId: accountId)
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self else {
+                    result.cleanupTempFiles()
+                    return
+                }
                 let preview = BearyDiaryImportPreviewViewController(entries: result.entries, forecast: forecast)
                 preview.modalPresentationStyle = .fullScreen
                 preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
@@ -109,6 +125,7 @@ extension BearySettingsViewController {
                     self?.runDiaryImport(result: result, accountId: accountId)
                 }
                 preview.onCancel = { [weak self] in
+                    result.cleanupTempFiles()
                     self?.resetDiaryImportState()
                 }
                 self.presentSettingsPage(preview)
@@ -269,12 +286,16 @@ extension BearySettingsViewController {
     /// （导入／跳过含解析跳过／失败／未导照片），部分失败不吞失败篇数。
     /// 整批失败（0 篇导入且无跳过）才报失败重试。
     private func runDiaryImport(result: BearyDiaryImport.ParseResult, accountId: Int) {
-        guard diaryImportAccountStillCurrent(accountId) else { return }
+        guard diaryImportAccountStillCurrent(accountId) else {
+            result.cleanupTempFiles()
+            return
+        }
         BearyDiaryImport.runImport(entries: result.entries, accountId: accountId, shouldContinue: {
             (SessionManager.shared.currentUser?.id ?? -1) == accountId
         }, progress: { [weak self] done, total in
             self?.setDiaryImportProgress(String(format: NSLocalizedString("settings.import.importing", comment: ""), done, total))
         }, completion: { [weak self] outcome in
+            result.cleanupTempFiles()
             guard let self = self else { return }
             self.resetDiaryImportState()
             if outcome.cancelledAccountSwitched {
