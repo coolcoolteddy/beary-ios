@@ -355,6 +355,20 @@ class BearyEditProfileViewController: UIViewController {
     }()
     var signatureHintWrap: UIView?
 
+    /// 加入日期只读行（2026-12-14 Li 定）：值走公开资料 created_at
+    /// （毫秒），与签名同回包取（fetchInitialSignature）；拉不到整行隐藏。
+    /// 游客表单整组隐藏，本行在表单内天然不出现。
+    let joinedValueLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.secondaryFont()
+        labelValue.textColor = BearyColors.gray
+        labelValue.adjustsFontForContentSizeCategory = true
+        return labelValue
+    }()
+    var joinedRowWrap: UIView?
+    var joinedSeparatorView: UIView?
+
     /// 入口已确认的账号 id（签名初值拉取与在途恢复用；缺失时 /me 补）。
     var fetchedUserId: Int?
 
@@ -412,10 +426,9 @@ class BearyEditProfileViewController: UIViewController {
         if isGuestProfile {
             // 游客只设头像：不拉签名／me，不恢复在途文字改动。
         } else if fetchedUserId != nil {
-            // 已确认的 ID：签名缺失时立即按已知 ID 补查。
-            if initialSignature == nil {
-                fetchInitialSignature()
-            }
+            // 已确认的 ID：立即按已知 ID 拉公开资料（签名初值＋加入日期
+            // 同回包；签名已带初值时回包只刷新未编辑的字段，不覆盖已打内容）。
+            fetchInitialSignature()
         } else {
             // 13：本地已有当前账号 ID 时先用它拉签名初值，不等 /me；
             // /me 回来补 id 后再拉一次（fetchInitialSignature 只取一次）。
