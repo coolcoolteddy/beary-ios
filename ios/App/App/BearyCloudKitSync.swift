@@ -30,6 +30,14 @@ import Foundation
 // BearyCloudKitMapping）。下载先查本地缓存去重；旧服务端 key 的图
 // 没有本地字节，keys 照走、显示走服务端 CDN。
 //
+// 解码失败（毒丸保活，见 BearySyncDecodeQuarantine）：镜像里任一条
+// 记录翻不出 Entry／id 与 recordName 对不上，绝不 compactMap 静默
+// 丢弃——残缺集合进收尾会把本机那条当已删清掉。前 3 轮整轮失败
+// 不收尾（失败态可见）；第 4 轮起隔离该 id：本机副本作保留篇并入
+// 返回集合、其余照常同步，坏记录不删不覆盖，每轮复检、修好自动
+// 解除。收藏／profile-assets 腿同款（失败只卡本腿，不卡日记腿）。
+// 回收站腿在本路不存在（fetchTrash 恒失败，见下），无逐条解码面。
+//
 // 暗格照常上云（Li 2026-12-09 20:55 定，20:48 的“不上云”作废）：
 // 已归档（isArchived）的日记与普通日记一样推拉，archived 标记随
 // mapping 同步，别的设备拉回后同样归档。暗格不进通知引用／全文索引／
@@ -731,6 +739,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         try await engine.fetchChanges()
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
+            // 这里跳过坏记录只影响资产预缓存，不进收尾；坏记录的
+            // 整轮失败／隔离判定在 mirrorEntries() 一处做。
             guard let entry = BearyCloudKitRecord.entry(from: record) else { continue }
             cacheAssets(for: entry, record: record)
         }
@@ -791,15 +801,94 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         store(assetField: "poster0", key: entry.videoPosterKey)
     }
 
-    private func mirrorEntries() -> [Entry] {
+    private func mirrorEntries() throws -> [Entry] {
         let records = stateLock.withLock { Array(mirror.values) }
-        let entries = records.compactMap { BearyCloudKitRecord.entry(from: $0) }
+        var localById: [String: Entry] = [:]
+        for entry in BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [] {
+            if let id = entry.id { localById[id] = entry }
+        }
+        return try Self.validatedEntries(records: records, localById: localById,
+                                         accountId: accountId)
+    }
+
+    /// 镜像记录逐条校验：翻不出／id 与 recordName 对不上即坏条目。
+    /// 前 3 轮抛解码错整轮失败（不进收尾、本机不动）；第 4 轮起
+    /// 隔离——本机副本（如有）作保留篇并入，其余照常返回。坏记录
+    /// 不删不覆盖，指纹取 recordChangeTag，每轮复检。
+    static func validatedEntries(records: [CKRecord], localById: [String: Entry],
+                                 accountId: Int) throws -> [Entry] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedId(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("entry-") ? String(name.dropFirst("entry-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "diary",
+                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
+        var entries: [Entry] = []
+        for record in sortedRecords {
+            let id = expectedId(of: record)
+            guard let entry = BearyCloudKitRecord.entry(from: record), entry.id == id else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "diary",
+                    id: id, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "diary", id: id)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "diary item %@ undecodable, quarantined; local copy preserved", id)
+                if let local = localById[id] {
+                    entries.append(local)
+                }
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "diary", id: id)
+            entries.append(entry)
+        }
         return entries.sorted {
             let leftCreated = $0.createdAt ?? 0
             let rightCreated = $1.createdAt ?? 0
             if leftCreated != rightCreated { return leftCreated > rightCreated }
             return ($0.id ?? "") > ($1.id ?? "")
         }
+    }
+
+    /// 收藏镜像逐条校验：同日记腿口径。残缺收藏集虽不删本机收藏
+    /// （合并是并集），但坏掉的取消收藏墓碑被丢弃会让收藏复活，
+    /// 故同样整轮失败／隔离保留本机记录，不静默丢弃。
+    static func validatedBookmarks(records: [CKRecord],
+                                   localById: [String: BearyBookmarkSyncRecord],
+                                   accountId: Int) throws -> [BearyBookmarkSyncRecord] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedId(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("bookmark-") ? String(name.dropFirst("bookmark-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "bookmark",
+                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
+        var bookmarks: [BearyBookmarkSyncRecord] = []
+        for record in sortedRecords {
+            let id = expectedId(of: record)
+            guard let bookmark = BearyCloudKitRecord.bookmark(from: record),
+                  bookmark.entryId == id else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "bookmark",
+                    id: id, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "bookmark", id: id)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "bookmark item %@ undecodable, quarantined; local copy preserved", id)
+                if let local = localById[id] {
+                    bookmarks.append(local)
+                }
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "bookmark", id: id)
+            bookmarks.append(bookmark)
+        }
+        return bookmarks
     }
 
     private func mirrorRecord(for entryId: String) -> CKRecord? {
@@ -851,7 +940,7 @@ extension BearyCloudKitSync {
         Task {
             do {
                 try await pushThenPull()
-                let all = mirrorEntries()
+                let all = try mirrorEntries()
                 let clamped = max(1, min(BearySyncTransportDefaults.pageLimit, limit))
                 let page: [Entry]
                 if let before, let beforeId {
@@ -874,9 +963,14 @@ extension BearyCloudKitSync {
         Task {
             do {
                 try await pullLatest()
-                guard let record = mirrorRecord(for: id),
-                      let entry = BearyCloudKitRecord.entry(from: record) else {
+                guard let record = mirrorRecord(for: id) else {
                     completion(.failure(.notFound))
+                    return
+                }
+                // 记录在却翻不出：报解码错，不冒充不存在（调用方会当已删）。
+                guard let entry = BearyCloudKitRecord.entry(from: record), entry.id == id else {
+                    completion(.failure(BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "diary", id: id)))
                     return
                 }
                 completion(.success(entry))
@@ -948,8 +1042,12 @@ extension BearyCloudKitSync {
         Task {
             do {
                 try await pushThenPullBookmarks(local)
-                let remote = stateLock.withLock { Array(bookmarkMirror.values) }
-                    .compactMap { BearyCloudKitRecord.bookmark(from: $0) }
+                let records = stateLock.withLock { Array(bookmarkMirror.values) }
+                var localById: [String: BearyBookmarkSyncRecord] = [:]
+                for record in local { localById[record.entryId] = record }
+                let remote = try Self.validatedBookmarks(records: records,
+                                                         localById: localById,
+                                                         accountId: accountId)
                 completion(.success(remote))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
@@ -1008,6 +1106,27 @@ extension BearyCloudKitSync {
     private func pushThenPullProfileAssets(_ local: BearyProfileAssetsSet) async throws -> BearyProfileAssetsSet {
         try await ensureEngine()
         try await pullLatest()
+        // 镜像记录在却解不出：不能当空集继续——合并后会把本机集
+        // 推上去覆盖坏记录（对端数据被冲掉）。前 3 轮整腿失败；
+        // 第 4 轮起隔离：只回本机集、不推不覆盖，其余腿不受影响，
+        // 每轮复检、记录修好自动解除。
+        if let mirrorRecord = stateLock.withLock({ profileAssetsMirror }),
+           BearyCloudKitRecord.profileAssets(from: mirrorRecord) == nil {
+            let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                accountId: accountId, road: "icloud", leg: "profile-assets",
+                id: BearyCloudKitRecord.profileAssetsRecordName,
+                fingerprint: mirrorRecord.recordChangeTag ?? "")
+            guard quarantined else {
+                throw BearySyncDecodeQuarantine.decodingError(
+                    road: "icloud", leg: "profile-assets",
+                    id: BearyCloudKitRecord.profileAssetsRecordName)
+            }
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "profile-assets record undecodable, quarantined; local set preserved, not pushed")
+            return local
+        }
+        BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                        leg: "profile-assets",
+                                        id: BearyCloudKitRecord.profileAssetsRecordName)
         let remote = stateLock.withLock { profileAssetsMirror }
             .flatMap { BearyCloudKitRecord.profileAssets(from: $0) } ?? .empty
         let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
@@ -1187,9 +1306,9 @@ extension BearyCloudKitSync {
                 // 先拉：拿到当前 server change token，后面的就地改才不会
                 // 报 serverRecordChanged。
                 try await pullLatest()
-                guard var entry = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)?
+                guard var entry = try (BearyEntrySyncStore.loadReadableEntries(accountId: accountId)?
                     .first(where: { $0.id == id })
-                    ?? mirrorEntries().first(where: { $0.id == id }) else {
+                    ?? mirrorEntries().first(where: { $0.id == id })) else {
                     completion(.failure(.notFound))
                     return
                 }
