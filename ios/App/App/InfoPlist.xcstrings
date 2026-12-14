@@ -80,6 +80,38 @@
           }
         }
       }
+    },
+    "NSMicrophoneUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary needs access to the microphone to record voice diaries and videos with sound."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary needs access to your local network to sync diaries directly between your nearby devices, without a cloud server. Your data stays on your local network."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

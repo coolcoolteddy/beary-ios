@@ -55,6 +55,33 @@ workflows:
         script: keychain add-certificates
       - name: Set up code signing settings on Xcode project
         script: xcode-project use-profiles
+      - name: Generate export options
+        script: |
+          python3 - <<'PYEOF'
+          import glob, os, plistlib, subprocess
+          profiles = {}
+          pattern = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles/*.mobileprovision")
+          for path in glob.glob(pattern):
+              raw = subprocess.check_output(["security", "cms", "-D", "-i", path])
+              info = plistlib.loads(raw)
+              app_id = info.get("Entitlements", {}).get("application-identifier", "")
+              bundle_id = app_id.split(".", 1)[1] if "." in app_id else ""
+              if bundle_id.startswith("com.teddyhn.beary") and info.get("Name"):
+                  profiles[bundle_id] = info["Name"]
+          if "com.teddyhn.beary" not in profiles:
+              raise SystemExit("No provisioning profile found for com.teddyhn.beary")
+          options = {
+              "method": "app-store-connect",
+              "teamID": "935CH2UYQR",
+              "signingStyle": "manual",
+              "provisioningProfiles": profiles,
+              "uploadSymbols": True,
+              "stripSwiftSymbols": True,
+          }
+          with open(os.path.expanduser("~/export_options.plist"), "wb") as f:
+              plistlib.dump(options, f)
+          print("export_options provisioningProfiles:", profiles)
+          PYEOF
       - name: Build IPA for distribution
         script: |
           set -o pipefail
