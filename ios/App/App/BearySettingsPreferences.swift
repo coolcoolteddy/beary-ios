@@ -117,6 +117,12 @@ enum BearyTheme {
 
     static func apply(mode: String, window: UIWindow?) {
         UserDefaults.standard.set(mode, forKey: defaultsKey)
+        // 本地化批4支18：主题入设置分桶记账（服务端白名单未同批，
+        // 同步上传被 awaitingServerWhitelist 门控，只记账不先行）。
+        // 远端／分桶载入走同一入口，靠 BearySettingsSync 的抑制标记
+        // 不重复记本地改动；启动恢复不走本函数（SceneDelegate 直读），
+        // 不会每次启动刷新时间戳。
+        BearySettingsSync.shared.noteLocalChange(key: defaultsKey)
         // 与 SceneDelegate.bearyUserInterfaceStyle 同款映射（该函数是
         // SceneDelegate 私有，本文件内联同一份三行映射，不另起口径）。
         let style: UIUserInterfaceStyle
@@ -126,6 +132,15 @@ enum BearyTheme {
         default: style = .unspecified
         }
         window?.overrideUserInterfaceStyle = style
+    }
+
+    /// 分桶载入／远端应用主题时用：落到当前 key window。
+    static func applyToKeyWindow(mode: String) {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        apply(mode: mode, window: window)
     }
 }
 

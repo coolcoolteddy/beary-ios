@@ -741,8 +741,10 @@ final class BearyChromeViewController: UIViewController {
                 BearyDraftSync.shared.noteLoggedOut()
                 BearyBookSync.shared.noteLoggedOut()
             }
-            // 设置同步（2026-12-07）：登录／切号即按新号拉取设置并应用；
-            // user != nil 时 kick，nil 时复位（下次登录重跑），与上行同款。
+            // 设置同步（2026-12-07）＋分桶（本地化批4支18）：先切桶
+            // （旧号值存回旧桶、新号桶载入；退出切游客 -1 桶），再按
+            // 新号拉取设置并应用；user != nil 时 kick，nil 时复位。
+            BearySettingsSync.shared.setAccount(userId: user?.id ?? SessionManager.localAccountId)
             if let uid = user?.id {
                 BearySettingsSync.shared.kickIfNeeded(userId: uid)
             } else {

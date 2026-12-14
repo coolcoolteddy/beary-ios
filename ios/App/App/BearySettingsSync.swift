@@ -6,10 +6,17 @@ import Foundation
 // 合并：per-key last-write-wins，见 BearySettingsSyncMerge；服务端同款白名单、
 // 同款 LWW，POST 回全量当前值、一趟闭环。失败静默（只记日志），下次 kick 重试，
 // 不弹 toast、不挡用户。
-// 账号隔离：UserDefaults 本身不分账号，同步以当前账号为准；切号即按新号拉取并应用；
-// 在途回包与应用前复核账号 id，旧号回包直接丢弃。游客态（无账号）不跑同步。
-// 本地时间戳记在 UserDefaults 的 beary_settings_sync_meta 里（key → 毫秒），
-// 只单调递增写——用户在同步途中又改了同一项时，远端旧戳不得盖掉本地新戳。
+// 账号隔离（本地化批4支18 分桶）：可同步值与记账 meta 按账号分桶存
+// UserDefaults（beary_settings_bucket_<uid>，游客 -1 桶），全局键只是
+// 当前桶的工作副本；切号先把工作副本存回旧桶、再载入新桶（无桶重置
+// 默认值，不把上一账号的值与时间戳带给新账号推上服务端）。同步以当前
+// 桶为准，在途回包与应用前复核账号 id + 桶归属，旧号回包直接丢弃。
+// 游客态（-1 桶）不跑同步，但改动照常记进游客桶、不串到登录账号。
+// 主题与回收站到期提醒已入分桶／快照／应用／记账，服务端白名单未同批
+// 前被 awaitingServerWhitelist 门控（只记账不上传），见 SyncMerge。
+// 本地时间戳记在 UserDefaults 的 beary_settings_sync_meta 里（key → 毫秒，
+// 当前桶的工作副本，切桶时随桶存取），只单调递增写——用户在同步途中
+// 又改了同一项时，远端旧戳不得盖掉本地新戳。
 
 final class BearySettingsSync {
     static let shared = BearySettingsSync()
@@ -18,6 +25,27 @@ final class BearySettingsSync {
     private static let changeDebounceInterval: TimeInterval = 2
     /// 各键本地写入毫秒时间戳的 UserDefaults 键（同步记账用，不参与同步本身）。
     private static let metaDefaultsKey = "beary_settings_sync_meta"
+    /// 当前全局值归属账号的 UserDefaults 键；缺失 = 升级前遗留全局值。
+    private static let bucketOwnerDefaultsKey = "beary_settings_bucket_owner"
+
+    private static func bucketDefaultsKey(userId: Int) -> String {
+        "beary_settings_bucket_\(userId)"
+    }
+
+    /// 当前桶归属（nil = 遗留全局值尚未归属）。只在主线程读写：
+    /// setAccount 与各偏好 setter 都在主线程。
+    private var bucketOwner: Int? {
+        get {
+            UserDefaults.standard.object(forKey: Self.bucketOwnerDefaultsKey) as? Int
+        }
+        set {
+            if let newValue = newValue {
+                UserDefaults.standard.set(newValue, forKey: Self.bucketOwnerDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.bucketOwnerDefaultsKey)
+            }
+        }
+    }
 
     private let queue = DispatchQueue(label: "com.beary.settingsSync")
     private var inFlight = false
@@ -31,11 +59,12 @@ final class BearySettingsSync {
     // MARK: - 触发
 
     /// 偏好 setter 在写档后调：只记时间戳＋防抖排队，不立即发请求。
-    /// 白名单外的键直接忽略。
+    /// 分桶外的键直接忽略；等服务端白名单的键只记账不排队上传。
     func noteLocalChange(key: String) {
-        guard BearySettingsSyncKeys.isSyncable(key) else { return }
+        guard BearySettingsSyncKeys.isBucketed(key) else { return }
         if Thread.isMainThread && suppressLocalChangeNotes { return }
         stampMeta(key: key, updatedAtMs: Self.nowMs())
+        guard BearySettingsSyncKeys.isSyncable(key) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             self.debounceWorkItem?.cancel()
@@ -43,6 +72,69 @@ final class BearySettingsSync {
             self.debounceWorkItem = workItem
             self.queue.asyncAfter(deadline: .now() + Self.changeDebounceInterval, execute: workItem)
         }
+    }
+
+    /// 登录／切号／退出时切桶（SceneDelegate onUserChanged 在 kick 前调，
+    /// 主线程）：旧桶工作副本存回、新桶载入全局键并应用副作用（主题、
+    /// 语言、提醒重排照常）。游客传 -1（SessionManager.localAccountId）。
+    func setAccount(userId: Int) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let owner = bucketOwner
+        let targetBucket = Self.loadBucket(userId: userId)
+        switch BearySettingsBucketPlan.decide(
+            owner: owner, target: userId,
+            targetBucketExists: targetBucket != nil,
+            guestId: SessionManager.localAccountId) {
+        case .alreadyLoaded, .stayLegacyGuest:
+            return
+        case .adoptLegacy:
+            bucketOwner = userId
+            saveCurrentBucket(userId: userId)
+        case .loadBucket:
+            if let owner = owner { saveCurrentBucket(userId: owner) }
+            bucketOwner = userId
+            applyBucket(targetBucket)
+        case .resetToDefaults:
+            if let owner = owner { saveCurrentBucket(userId: owner) }
+            bucketOwner = userId
+            applyBucket(nil)
+        }
+    }
+
+    /// 桶内容：values = 分桶键字符串值，meta = 各键毫秒时间戳。
+    private struct Bucket {
+        var values: [String: String]
+        var meta: [String: Double]
+    }
+
+    private static func loadBucket(userId: Int) -> Bucket? {
+        guard let raw = UserDefaults.standard.dictionary(forKey: bucketDefaultsKey(userId: userId)) else {
+            return nil
+        }
+        return Bucket(
+            values: raw["values"] as? [String: String] ?? [:],
+            meta: raw["meta"] as? [String: Double] ?? [:])
+    }
+
+    /// 把当前工作副本（全局值 + meta）存回指定账号的桶。
+    private func saveCurrentBucket(userId: Int) {
+        let values = Dictionary(uniqueKeysWithValues: Self.bucketValues().map { ($0.key, $0.value) })
+        let meta = UserDefaults.standard.dictionary(forKey: Self.metaDefaultsKey) as? [String: Double] ?? [:]
+        UserDefaults.standard.set(
+            ["values": values, "meta": meta.filter { BearySettingsSyncKeys.isBucketed($0.key) }],
+            forKey: Self.bucketDefaultsKey(userId: userId))
+    }
+
+    /// 载入桶（nil = 默认值重置）：抑制记账地逐键应用，meta 换成桶内
+    /// 记账；桶里缺的键按默认值应用，不留上一账号残值。
+    private func applyBucket(_ bucket: Bucket?) {
+        suppressLocalChangeNotes = true
+        defer { suppressLocalChangeNotes = false }
+        for entry in Self.defaultEntries() {
+            let value = bucket?.values[entry.key] ?? entry.value
+            _ = Self.applyLocal(BearySettingsSyncEntry(key: entry.key, value: value, updatedAtMs: 0))
+        }
+        UserDefaults.standard.set(bucket?.meta ?? [:], forKey: Self.metaDefaultsKey)
     }
 
     /// 回前台触发：按当前账号跑一轮（无账号时静默跳过）。
@@ -81,6 +173,12 @@ final class BearySettingsSync {
     }
 
     private func runSync(userId: Int) {
+        // 桶归属与本轮账号对不上（切号竞态）：工作副本是别人的，
+        // 不拿它快照上传；切桶后的 kick 会按新号再跑一轮。
+        guard bucketOwner == nil || bucketOwner == userId else {
+            finishSync()
+            return
+        }
         let local = Self.localSnapshot()
         BearyAPI.shared.fetchSettings { [weak self] result in
             guard let self = self else { return }
@@ -156,7 +254,8 @@ final class BearySettingsSync {
         guard !entries.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard SessionManager.shared.currentUser?.id == userId else { return }
+            guard SessionManager.shared.currentUser?.id == userId,
+                  self.bucketOwner == nil || self.bucketOwner == userId else { return }
             self.suppressLocalChangeNotes = true
             defer { self.suppressLocalChangeNotes = false }
             for entry in entries where Self.applyLocal(entry) {
@@ -200,6 +299,10 @@ final class BearySettingsSync {
             guard let value = BearyImageLayout(rawValue: entry.value) else { return false }
             BearyImageLayout.setCurrent(value)
             return true
+        case BearySettingsSyncKeys.themeKey:
+            guard entry.value == "system" || entry.value == "light" || entry.value == "dark" else { return false }
+            BearyTheme.applyToKeyWindow(mode: entry.value)
+            return true
         default:
             // 未知键（服务端白名单先行、App 尚未落地）：不应用。
             return false
@@ -222,9 +325,18 @@ final class BearySettingsSync {
 
     // MARK: - 本地快照与记账
 
-    /// 全部可同步键的当前本地值（字符串形态）。
+    /// 全部可同步键的当前本地值（字符串形态，含 meta 时间戳）。
+    /// 等服务端白名单的键也在快照里，合并层按 isSyncable 过滤，
+    /// 服务端开通后挪进 syncable 即自动参与，不用改快照。
     private static func localSnapshot() -> [BearySettingsSyncEntry] {
         let meta = UserDefaults.standard.dictionary(forKey: metaDefaultsKey) as? [String: Double] ?? [:]
+        return bucketValues().map {
+            BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0))
+        }
+    }
+
+    /// 全部分桶键的当前值（字符串形态）：分桶存取与同步快照共用。
+    private static func bucketValues() -> [(key: String, value: String)] {
         let values: [(key: String, value: String)] = [
             ("beary_upload_quality", BearyUploadQuality.current.rawValue),
             ("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false"),
@@ -236,13 +348,37 @@ final class BearySettingsSync {
             ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
             ("beary_image_layout", BearyImageLayout.current.rawValue),
+            (BearySettingsSyncKeys.themeKey, BearyTheme.mode),
         ]
-        return values.map { BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0)) }
+        return values
+    }
+
+    /// 分桶键默认值（新账号无桶时重置用，与各偏好未写档口径一致：
+    /// 上传原图、实况关、定位开、语言跟随、提醒 dailyReminder 与
+    /// trashExpiry 默认开其余关、音效开、排版横列、主题跟随系统）。
+    private static func defaultEntries() -> [(key: String, value: String)] {
+        [
+            ("beary_upload_quality", BearyUploadQuality.original.rawValue),
+            ("beary_live_photo_autoplay_enabled", "false"),
+            ("beary_auto_fetch_location_enabled", "true"),
+            ("beary_app_language", BearyAppLanguage.Mode.system.rawValue),
+            ("beary.localNotifications.dailyReminder", "true"),
+            ("beary.localNotifications.pastDay", "false"),
+            ("beary.localNotifications.pastSelfDelivery", "false"),
+            (BearySettingsSyncKeys.trashExpiryKey, "true"),
+            ("beary_sound_enabled", "true"),
+            ("beary_image_layout", BearyImageLayout.row.rawValue),
+            (BearySettingsSyncKeys.themeKey, "system"),
+        ]
     }
 
     /// 记账只单调递增写：远端旧戳不得盖掉用户刚改过的新戳。
+    /// 异步落账前复核桶归属：记账排队期间切了号，旧号时间戳不得
+    /// 写进新号桶的 meta 工作副本。
     private func stampMeta(key: String, updatedAtMs: Int64) {
-        queue.async {
+        let ownerAtStamp = bucketOwner
+        queue.async { [weak self] in
+            guard let self = self, self.bucketOwner == ownerAtStamp else { return }
             var meta = UserDefaults.standard.dictionary(forKey: Self.metaDefaultsKey) as? [String: Double] ?? [:]
             let existing = meta[key] ?? 0
             guard Double(updatedAtMs) > existing else { return }
