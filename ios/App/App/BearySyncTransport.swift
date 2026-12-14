@@ -63,6 +63,92 @@ enum BearySyncTransportKind {
     case local
 }
 
+// MARK: - 解码失败隔离（毒丸保活）
+
+/// 远端逐条解码失败的隔离计数（WebDAV／iCloud 共用）。
+///
+/// 背景：日记／回收站拉取集合会被收尾（finalize）当成全集，集合里
+/// 缺一条，本机那条就会被当成对端已删清掉。所以逐条解码失败绝不
+/// 静默跳过——前 `failureThreshold` 轮整轮失败、不进收尾，本机与
+/// 远端坏条目都不动，失败态经组合同步态可见（日记／回收站腿）。
+/// 但一条永久损坏的远端条目不能把整条腿卡死到永远：第
+/// `failureThreshold + 1` 轮起该 id 进入隔离——本机副本（如有）
+/// 作为保留篇并入返回集合，收尾不会删它；其余条目照常同步；
+/// 坏条目本身不删、不覆盖、不记索引（etag／changeTag 不接受），
+/// 每轮仍重新尝试解码，远端修好（指纹变化或解码成功）即自动
+/// 解除隔离。重试只随正常 kick 发生，不在轮内循环、不静默无限
+/// 重试。计数按账号＋路＋腿＋id＋远端指纹持久化，进程重启不清零。
+enum BearySyncDecodeQuarantine {
+
+    /// 整轮失败报错的轮数上限；超过即隔离该 id、其余照常同步。
+    static let failureThreshold = 3
+
+    private static let lock = NSLock()
+
+    private static func key(accountId: Int, road: String, leg: String) -> String {
+        "beary.sync.decodeQuarantine.\(accountId).\(road).\(leg)"
+    }
+
+    /// 记一次解码失败。返回 true 表示该 id 已隔离（调用方应保留
+    /// 本机副本并继续本轮）；false 表示整轮失败报错。指纹与上次
+    /// 不同（远端条目已变）时计数从 1 重来。
+    static func recordFailure(accountId: Int, road: String, leg: String,
+                              id: String, fingerprint: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let defaultsKey = key(accountId: accountId, road: road, leg: leg)
+        var table = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: [String]] ?? [:]
+        let previous = table[id]
+        let previousCount = (previous?.first == fingerprint) ? (Int(previous?[1] ?? "") ?? 0) : 0
+        let count = previousCount + 1
+        table[id] = [fingerprint, String(count)]
+        UserDefaults.standard.set(table, forKey: defaultsKey)
+        return count > failureThreshold
+    }
+
+    /// 解码成功（或远端条目已消失）时清掉该 id 的计数。
+    static func clear(accountId: Int, road: String, leg: String, id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let defaultsKey = key(accountId: accountId, road: road, leg: leg)
+        var table = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: [String]] ?? [:]
+        guard table.removeValue(forKey: id) != nil else { return }
+        UserDefaults.standard.set(table, forKey: defaultsKey)
+    }
+
+    /// 清掉远端已不存在的 id 的计数，防孤儿记录长期占着。
+    static func prune(accountId: Int, road: String, leg: String, liveIds: Set<String>) {
+        lock.lock()
+        defer { lock.unlock() }
+        let defaultsKey = key(accountId: accountId, road: road, leg: leg)
+        var table = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: [String]] ?? [:]
+        let before = table.count
+        table = table.filter { liveIds.contains($0.key) }
+        guard table.count != before else { return }
+        UserDefaults.standard.set(table, forKey: defaultsKey)
+    }
+
+    /// 清一个账号的全部隔离计数（测试隔离用；生产不调——计数留着
+    /// 才能跨重启防毒丸，账号桶清理不依赖它）。
+    static func purge(accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let prefix = "beary.sync.decodeQuarantine.\(accountId)."
+        for defaultsKey in UserDefaults.standard.dictionaryRepresentation().keys
+        where defaultsKey.hasPrefix(prefix) {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        }
+    }
+
+    /// 整轮失败的解码错误：带路／腿／id，日志与失败态可定位坏条目；
+    /// 不带正文内容。
+    static func decodingError(road: String, leg: String, id: String) -> APIError {
+        .decoding(DecodingError.dataCorrupted(DecodingError.Context(
+            codingPath: [],
+            debugDescription: "\(road) \(leg) item \(id) does not decode; round aborted, local data preserved")))
+    }
+}
+
 /// Success of a chunked media upload: the key the peer stored the media
 /// under, plus the poster key for video (nil for photos).
 struct BearyMediaUploadSuccess {

@@ -211,6 +211,7 @@ final class BearyWebDAVTests: XCTestCase {
         let passwordStore = BearyWebDAVInMemoryPasswordStore()
         XCTAssertTrue(passwordStore.save("testpass"))
         BearyWebDAVEnabled.setEnabled(true)
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [BearyWebDAVStubURLProtocol.self]
@@ -231,6 +232,7 @@ final class BearyWebDAVTests: XCTestCase {
         defaults.removeObject(forKey: "beary.webdav.address")
         defaults.removeObject(forKey: "beary.webdav.account")
         BearyWebDAVEnabled.setEnabled(false)
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
         super.tearDown()
     }
@@ -510,6 +512,91 @@ final class BearyWebDAVTests: XCTestCase {
         BearyWebDAVIdMap.noteCloudId(accountId: accountId, davId: first, cloudId: "cloud-9")
         let entry = BearySyncTestHelpers.makeEntry(id: first, createdAtMs: 1)
         XCTAssertEqual(BearyWebDAVIdMap.resolvedEntry(entry, accountId: accountId).id, "cloud-9")
+    }
+
+
+    // MARK: - 解码失败毒丸保活
+
+    /// 远端一篇坏 JSON：前 3 轮整轮失败（不进收尾、本机两篇都在、
+    /// 坏文件不动），第 4 轮隔离——好篇照常返回、坏篇以本机副本
+    /// 保留返回，坏文件仍不删不覆盖。
+    func testCorruptRemoteEntryFailsThenQuarantinesPreservingLocal() {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let good = BearySyncTestHelpers.makeEntry(id: "good-1", createdAtMs: now, content: "good remote")
+        let badLocal = BearySyncTestHelpers.makeEntry(id: "bad-1", createdAtMs: now - 1000, content: "local bad copy")
+        guard let dayKey = BearyBeijingDay.dayKey(ofMs: now, tzName: good.tzName) else {
+            return XCTFail("no dayKey")
+        }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey,
+                                                  entries: [good, badLocal]))
+        XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: accountId, entryCount: 2))
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        BearyWebDAVStubURLProtocol.files["/beary/entries/good-1.json"] =
+            .init(data: try! encoder.encode(good), etag: "g1", lastModified: Date())
+        BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"] =
+            .init(data: Data("not json".utf8), etag: "bad1", lastModified: Date())
+
+        for round in 1...3 {
+            guard case .failure = fetchEntries() else {
+                return XCTFail("round \(round) should fail whole round")
+            }
+            let localIds = Set((BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
+                .compactMap { $0.id })
+            XCTAssertEqual(localIds, ["good-1", "bad-1"], "round \(round) must not finalize-delete local")
+            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"]?.data,
+                           Data("not json".utf8))
+        }
+
+        guard case .success(let list) = fetchEntries() else {
+            return XCTFail("4th round should quarantine and succeed")
+        }
+        let byId = Dictionary(uniqueKeysWithValues: (list.entries ?? []).map { ($0.id ?? "", $0) })
+        XCTAssertEqual(byId["good-1"]?.content, "good remote")
+        XCTAssertEqual(byId["bad-1"]?.content, "local bad copy")
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"]?.data,
+                       Data("not json".utf8))
+
+        // 远端修好（新 etag＋合法 JSON）即自动解除隔离、返回新版。
+        let fixed = BearySyncTestHelpers.makeEntry(id: "bad-1", createdAtMs: now - 1000, content: "fixed remote")
+        BearyWebDAVStubURLProtocol.files["/beary/entries/bad-1.json"] =
+            .init(data: try! encoder.encode(fixed), etag: "bad2", lastModified: Date())
+        guard case .success(let healed) = fetchEntries() else {
+            return XCTFail("healed fetch should succeed")
+        }
+        XCTAssertEqual(healed.entries?.first(where: { $0.id == "bad-1" })?.content, "fixed remote")
+    }
+
+    /// 回收站腿同款：坏 trash 文件前 3 轮整轮失败、本机回收站不动，
+    /// 第 4 轮隔离保留本机条目、好条目照常返回。
+    func testCorruptRemoteTrashFailsThenQuarantinesPreservingLocal() {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let good = BearySyncTestHelpers.makeTrashItem(id: "trash-good", deletedAtMs: now)
+        let badLocal = BearySyncTestHelpers.makeTrashItem(id: "trash-bad", deletedAtMs: now - 1000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [good, badLocal]))
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        BearyWebDAVStubURLProtocol.files["/beary/trash/trash-good.json"] =
+            .init(data: try! encoder.encode(good), etag: "tg1", lastModified: Date())
+        BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"] =
+            .init(data: Data("{broken".utf8), etag: "tb1", lastModified: Date())
+
+        for round in 1...3 {
+            guard case .failure = fetchTrash() else {
+                return XCTFail("round \(round) should fail whole round")
+            }
+            let localIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
+            XCTAssertEqual(localIds, ["trash-good", "trash-bad"])
+            XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"]?.data,
+                           Data("{broken".utf8))
+        }
+
+        guard case .success(let page) = fetchTrash() else {
+            return XCTFail("4th round should quarantine and succeed")
+        }
+        XCTAssertEqual(Set(page.items.map { $0.id }), ["trash-good", "trash-bad"])
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/beary/trash/trash-bad.json"]?.data,
+                       Data("{broken".utf8))
     }
 
     // MARK: - 选路

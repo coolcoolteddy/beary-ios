@@ -427,4 +427,54 @@ final class BearyCloudKitMappingTests: XCTestCase {
             BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false),
             .local)
     }
+
+    // MARK: - 解码失败毒丸保活（镜像校验）
+
+    /// 镜像里一条坏记录：前 3 轮抛错整轮失败（不进收尾），第 4 轮
+    /// 隔离——好篇照常返回、坏篇以本机副本保留。
+    func testValidatedEntriesCorruptRecordFailsThenQuarantines() {
+        let accountId = 987654332
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
+        defer { BearySyncDecodeQuarantine.purge(accountId: accountId) }
+        let good = makeEntry(["id": "good-1", "content": "good", "createdAt": 1735689600000])
+        let badLocal = makeEntry(["id": "bad-1", "content": "local bad copy", "createdAt": 1735689500000])
+        guard let goodRecord = BearyCloudKitRecord.record(for: good) else {
+            return XCTFail("good entry should map")
+        }
+        let badRecord = CKRecord(
+            recordType: BearyCloudKitRecord.RecordType.entry,
+            recordID: CKRecord.ID(recordName: "entry-bad-1", zoneID: BearyCloudKitRecord.zoneID()))
+        for round in 1...3 {
+            XCTAssertThrowsError(try BearyCloudKitSync.validatedEntries(
+                records: [goodRecord, badRecord],
+                localById: ["bad-1": badLocal], accountId: accountId),
+                "round \(round) should fail whole round")
+        }
+        let entries = try! BearyCloudKitSync.validatedEntries(
+            records: [goodRecord, badRecord],
+            localById: ["bad-1": badLocal], accountId: accountId)
+        let byId = Dictionary(uniqueKeysWithValues: entries.map { ($0.id ?? "", $0) })
+        XCTAssertEqual(byId["good-1"]?.content, "good")
+        XCTAssertEqual(byId["bad-1"]?.content, "local bad copy")
+    }
+
+    /// 收藏镜像坏记录同款：前 3 轮抛错，第 4 轮隔离保留本机记录。
+    func testValidatedBookmarksCorruptRecordFailsThenQuarantines() {
+        let accountId = 987654333
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
+        defer { BearySyncDecodeQuarantine.purge(accountId: accountId) }
+        let local = BearyBookmarkSyncRecord(entryId: "bad-1", bookmarkedAt: 1000, deleted: 1)
+        let badRecord = CKRecord(
+            recordType: BearyCloudKitRecord.RecordType.bookmark,
+            recordID: CKRecord.ID(recordName: "bookmark-bad-1", zoneID: BearyCloudKitRecord.zoneID()))
+        for round in 1...3 {
+            XCTAssertThrowsError(try BearyCloudKitSync.validatedBookmarks(
+                records: [badRecord], localById: ["bad-1": local], accountId: accountId),
+                "round \(round) should fail whole round")
+        }
+        let bookmarks = try! BearyCloudKitSync.validatedBookmarks(
+            records: [badRecord], localById: ["bad-1": local], accountId: accountId)
+        XCTAssertEqual(bookmarks, [local])
+    }
+
 }

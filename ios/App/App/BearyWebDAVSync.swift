@@ -49,6 +49,12 @@ import Foundation
 // （reinsertPreservedDeviceOnlyEntries，照 LAN 的 lan 条目保护）。
 // 暗格（archived）照常同步，到对端再隐藏（2026-12-09 定）。
 //
+// 解码失败（毒丸保活，见 BearySyncDecodeQuarantine）：逐条文件解不出、
+// id 与文件名对不上、或缺 createdAt，一律不静默跳过——残缺集合进
+// 收尾会把本机那条当已删清掉。前 3 轮整轮失败不收尾（失败态可见）；
+// 第 4 轮起隔离该 id：本机副本作保留篇并入返回集合、其余照常同步，
+// 坏文件不删不覆盖不记索引，每轮复检、修好自动解除。回收站腿同款。
+//
 // 安全阀：单次 PROPFIND 最多 750 条（坚果云上限），任一目录的返回数
 // 达到 750 即整轮失败、不返回半截页——半截页会被 finish 当成“其余
 // 已删”写盘，丢数据。Li 的库远不到 750，正常走不到这支。
@@ -348,11 +354,15 @@ final class BearyWebDAVSync: BearySyncTransport {
             }
         }
         saveState(box.state)
-        pullNextEntry(client: client, ids: toFetch, files: entryFiles, box: box, completion: completion)
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "webdav", leg: "diary",
+                                        liveIds: Set(entryFiles.keys))
+        pullNextEntry(client: client, ids: toFetch, files: entryFiles, localById: localById,
+                      box: box, completion: completion)
     }
 
     private func pullNextEntry(
         client: BearyWebDAVClient, ids: [String], files: [String: BearyWebDAVResource],
+        localById: [String: Entry],
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let id = ids.first else {
@@ -368,23 +378,52 @@ final class BearyWebDAVSync: BearySyncTransport {
                 // 文件在清单里却 GET 不到（对端刚删）：当它已删，跳过不报错。
                 if case .notFound = error {
                     box.state.entries.removeValue(forKey: id)
+                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                                                    leg: "diary", id: id)
                     self.saveState(box.state)
-                    self.pullNextEntry(client: client, ids: rest, files: files, box: box, completion: completion)
+                    self.pullNextEntry(client: client, ids: rest, files: files, localById: localById,
+                                       box: box, completion: completion)
                 } else {
                     completion(.failure(error))
                 }
             case .success(let data):
-                if let entry = try? self.decoder.decode(Entry.self, from: data), entry.id != nil {
-                    box.remote[id] = entry
+                // 解不出／id 与文件名对不上／缺 createdAt 都算坏条目：
+                // 静默跳过会让残缺集合进收尾、删掉本机这条。整轮失败
+                // 或隔离保留（见 BearySyncDecodeQuarantine），不记索引。
+                guard let entry = try? self.decoder.decode(Entry.self, from: data),
+                      entry.id == id, entry.createdAt != nil else {
                     let resource = files[id]
-                    box.state.entries[id] = FileState(
-                        etag: resource?.etag,
-                        versionMs: entry.updatedAt ?? entry.createdAt ?? 0,
-                        lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
-                    )
+                    let fingerprint = resource?.etag
+                        ?? resource?.lastModified.map { String(Int($0.timeIntervalSince1970 * 1000)) }
+                        ?? ""
+                    let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                        accountId: self.accountId, road: "webdav", leg: "diary",
+                        id: id, fingerprint: fingerprint)
+                    guard quarantined else {
+                        completion(.failure(BearySyncDecodeQuarantine.decodingError(
+                            road: "webdav", leg: "diary", id: id)))
+                        return
+                    }
+                    BearyLog.debug(tag: "BearyWebDAVSync", "diary item %@ undecodable, quarantined; local copy preserved", id)
+                    if let local = localById[id] {
+                        box.remote[id] = local
+                    }
+                    self.pullNextEntry(client: client, ids: rest, files: files, localById: localById,
+                                       box: box, completion: completion)
+                    return
                 }
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                                                leg: "diary", id: id)
+                box.remote[id] = entry
+                let resource = files[id]
+                box.state.entries[id] = FileState(
+                    etag: resource?.etag,
+                    versionMs: entry.updatedAt ?? entry.createdAt ?? 0,
+                    lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
+                )
                 self.saveState(box.state)
-                self.pullNextEntry(client: client, ids: rest, files: files, box: box, completion: completion)
+                self.pullNextEntry(client: client, ids: rest, files: files, localById: localById,
+                                   box: box, completion: completion)
             }
         }
     }
@@ -451,8 +490,10 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = entries
         rest.removeFirst()
+        // 编不出不能静默跳过：返页集合缺这条，收尾会把本机这条删掉。
         guard let data = try? encoder.encode(entry) else {
-            pushNextEntry(client: client, entries: rest, box: box, completion: completion)
+            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: [], debugDescription: "webdav diary item \(id) does not encode; round aborted, local data preserved")))))
             return
         }
         // 媒体迁移片4：条目 PUT 前先补传本机有的哈希媒体
@@ -641,8 +682,14 @@ final class BearyWebDAVSync: BearySyncTransport {
                         case .failure(let error):
                             completion(.failure(error))
                         case .success(let data):
+                            // 解不出报解码错，不冒充不存在（调用方会当已删）。
                             guard let entry = try? self.decoder.decode(Entry.self, from: data),
-                                  !entry.isDeviceOnly else {
+                                  entry.id == id else {
+                                completion(.failure(BearySyncDecodeQuarantine.decodingError(
+                                    road: "webdav", leg: "diary", id: id)))
+                                return
+                            }
+                            guard !entry.isDeviceOnly else {
                                 completion(.failure(.notFound))
                                 return
                             }
@@ -737,6 +784,8 @@ final class BearyWebDAVSync: BearySyncTransport {
             box.state.trash[id]?.etag != resource.etag
         }
         saveState(box.state)
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "webdav", leg: "trash",
+                                        liveIds: Set(trashFiles.keys))
         pullNextTrash(client: client, ids: Array(changed.keys), files: trashFiles, box: box, completion: completion)
     }
 
@@ -756,21 +805,47 @@ final class BearyWebDAVSync: BearySyncTransport {
             case .failure(let error):
                 if case .notFound = error {
                     box.state.trash.removeValue(forKey: id)
+                    BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                                                    leg: "trash", id: id)
                     self.saveState(box.state)
                     self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
                 } else {
                     completion(.failure(error))
                 }
             case .success(let data):
-                if let item = try? self.decoder.decode(TrashItem.self, from: data) {
-                    box.remote[id] = item
+                // 同日记腿：解不出／id 对不上不静默跳过，残缺集合进
+                // 回收站收尾会清掉本机这条。整轮失败或隔离保留。
+                guard let item = try? self.decoder.decode(TrashItem.self, from: data),
+                      item.id == id else {
                     let resource = files[id]
-                    box.state.trash[id] = FileState(
-                        etag: resource?.etag,
-                        versionMs: item.deletedAt ?? 0,
-                        lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
-                    )
+                    let fingerprint = resource?.etag
+                        ?? resource?.lastModified.map { String(Int($0.timeIntervalSince1970 * 1000)) }
+                        ?? ""
+                    let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                        accountId: self.accountId, road: "webdav", leg: "trash",
+                        id: id, fingerprint: fingerprint)
+                    guard quarantined else {
+                        completion(.failure(BearySyncDecodeQuarantine.decodingError(
+                            road: "webdav", leg: "trash", id: id)))
+                        return
+                    }
+                    BearyLog.debug(tag: "BearyWebDAVSync", "trash item %@ undecodable, quarantined; local copy preserved", id)
+                    if let local = (BearyTrashSyncStore.loadAll(accountId: self.accountId) ?? [])
+                        .first(where: { $0.id == id }) {
+                        box.remote[id] = local
+                    }
+                    self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
+                    return
                 }
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                                                leg: "trash", id: id)
+                box.remote[id] = item
+                let resource = files[id]
+                box.state.trash[id] = FileState(
+                    etag: resource?.etag,
+                    versionMs: item.deletedAt ?? 0,
+                    lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
+                )
                 self.saveState(box.state)
                 self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
             }
@@ -857,9 +932,29 @@ final class BearyWebDAVSync: BearySyncTransport {
                     completion(.failure(error))
                 }
             case .success(let data):
-                if let item = try? self.decoder.decode(TrashItem.self, from: data) {
-                    box.remote[id] = item
+                // 没变的文件补正文同样不许静默跳过：缺这条进收尾会
+                // 清掉本机这条。整轮失败或隔离保留（指纹取索引 etag）。
+                guard let item = try? self.decoder.decode(TrashItem.self, from: data),
+                      item.id == id else {
+                    let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                        accountId: self.accountId, road: "webdav", leg: "trash",
+                        id: id, fingerprint: box.state.trash[id]?.etag ?? "")
+                    guard quarantined else {
+                        completion(.failure(BearySyncDecodeQuarantine.decodingError(
+                            road: "webdav", leg: "trash", id: id)))
+                        return
+                    }
+                    BearyLog.debug(tag: "BearyWebDAVSync", "trash item %@ undecodable, quarantined; local copy preserved", id)
+                    if let local = (BearyTrashSyncStore.loadAll(accountId: self.accountId) ?? [])
+                        .first(where: { $0.id == id }) {
+                        box.remote[id] = local
+                    }
+                    self.fetchUnchangedTrash(client: client, ids: rest, box: box, completion: completion)
+                    return
                 }
+                BearySyncDecodeQuarantine.clear(accountId: self.accountId, road: "webdav",
+                                                leg: "trash", id: id)
+                box.remote[id] = item
                 self.fetchUnchangedTrash(client: client, ids: rest, box: box, completion: completion)
             }
         }
@@ -879,8 +974,10 @@ final class BearyWebDAVSync: BearySyncTransport {
         // 下发同口径）；对端恢复靠 TrashItem 本身字段拼篇。
         var uploadItem = item
         uploadItem.entrySnapshot = nil
+        // 编不出不能静默跳过：返页集合缺这条，收尾会清掉本机这条。
         guard let data = try? encoder.encode(uploadItem) else {
-            pushNextTrash(client: client, items: rest, box: box, completion: completion)
+            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: [], debugDescription: "webdav trash item \(item.id) does not encode; round aborted, local data preserved")))))
             return
         }
         client.put(path: "\(Self.trashPath)/\(item.id)\(Self.fileSuffix)", data: data, mimeType: "application/json") { [weak self] result in
