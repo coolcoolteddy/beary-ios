@@ -267,6 +267,25 @@ final class BearyMineSearchIndex {
 
     // MARK: - 索引维护
 
+    /// 注销清索引（本地化批4支14）：关掉正开着的该账号库（不关
+    /// 直接删文件，SQLite 句柄还握着已删 inode、在途搜索会把正文
+    /// 命中继续递出），再删库文件与 WAL/SHM/journal 边车。走内部
+    /// 串行队列同步执行，与搜索互斥；清完才返回，注销标记清除前
+    /// 索引已不在盘上。
+    func purge(accountId: Int) {
+        queue.sync {
+            if openAccountId == accountId, let db = db {
+                sqlite3_close(db)
+                self.db = nil
+                openAccountId = nil
+            }
+            guard let url = dbURL(accountId: accountId) else { return }
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                try? FileManager.default.removeItem(atPath: url.path + suffix)
+            }
+        }
+    }
+
     private func dbURL(accountId: Int) -> URL? {
         FileManager.appSupportDirectory?
             .appendingPathComponent("beary_mine_search_\(accountId).sqlite3")
