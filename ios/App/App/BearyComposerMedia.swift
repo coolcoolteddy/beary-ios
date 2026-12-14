@@ -755,6 +755,7 @@ extension BearyComposerViewController {
         voiceRecordingView = nil
         let recordingView = BearyVoiceRecordingView()
         recordingView.onDone = { [weak self] in self?.stopVoiceRecording() }
+        recordingView.onCancel = { [weak self] in self?.cancelVoiceRecording() }
         recordingView.onRetry = { [weak self] in self?.startVoiceRecording() }
         voiceRecordingView = recordingView
         voiceRecordingBarContainer.addSubview(recordingView)
@@ -775,6 +776,17 @@ extension BearyComposerViewController {
         }
         voiceRecorder = recorder
         recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+    }
+
+    /// 取消录音：录音器停表删文件（不回调 onFinish）、录音条收回，
+    /// 不建项；代次递增作废在途 success 换行。
+    func cancelVoiceRecording() {
+        voiceSuccessToken += 1
+        voiceRecorder?.cancel()
+        voiceRecorder = nil
+        voiceRecordingView?.removeFromSuperview()
+        voiceRecordingView = nil
+        setVoiceRecordingBarVisible(false)
     }
 
     /// 停表：录音行先切 processing（转圈），录音器停表回调后再切
