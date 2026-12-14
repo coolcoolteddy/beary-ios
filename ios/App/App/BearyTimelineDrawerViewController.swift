@@ -16,7 +16,7 @@ import UIKit
 // 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、宿主内容上的左滑 pan、点时间线触发；1:1 跟手，
-// 滑过抽屉宽 1/3 或一甩即完成，不够先快后慢滑回；减动效时位移动画 duration 0 瞬时到位。
+// 滑过抽屉宽 1/3 或一甩即完成，不够先快后慢滑回；减动效时位移瞬时到位、内容淡入不缩放不模糊。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
 
 /// 时间线抽屉度量（裸数值一律收这里，不散落各处）。
@@ -55,15 +55,25 @@ private enum BearyTimelineDrawerMetrics {
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
-    /// 落位先快后慢曲线（Li 2026-12-13 纠正线性口径，与 Muse 定参）：
-    /// 三次贝塞尔控制点 P1=(settleControl1X, settleControl1X×初速倍率)、
-    /// P2=(settleControl2X, 1)，末速 0、无过冲；初速倍率＝初速÷平均速，
-    /// 按松手速度匹配，下限 settleMinInitialRate（点按／停住松手也先快），
-    /// 上限 settleMaxInitialRate（快甩跟速不失控）。
-    static let settleControl1X: CGFloat = 0.25
-    static let settleControl2X: CGFloat = 0.45
-    static let settleMinInitialRate: CGFloat = 1.2
-    static let settleMaxInitialRate: CGFloat = 4
+    /// 落位弹簧（Li 2026-12-14 定 v6，与 Muse 定参）：response 0.38、
+    /// dampingRatio 0.92，高阻尼近无过冲；初速按松手速度匹配（相对
+    /// 剩余距离的倍率），上限 springVelocityCap 防快甩失控。
+    static let springResponse: CGFloat = 0.38
+    static let springDampingRatio: CGFloat = 0.92
+    static let springVelocityCap: CGFloat = 4
+    /// 弹簧刚度／阻尼（mass=1，由 response 与 dampingRatio 换算）。
+    static var springStiffness: CGFloat { pow(2 * CGFloat.pi / springResponse, 2) }
+    static var springDamping: CGFloat { 2 * springDampingRatio * sqrt(springStiffness) }
+    /// 内容缩放（Li 2026-12-14 定 v6，参照 Threads 负一屏）：关着
+    /// 0.92、全开 1.0，左中锚点随进度变大；减动效不缩放。
+    static let contentScaleClosed: CGFloat = 0.92
+    /// 内容真模糊（同定版）：模糊强度上限 0.65，进度到 0.6 基本
+    /// 清晰，强度＝上限×clamp((0.6−p)/0.6)；挪开一点字可读只带
+    /// 一点糊，不叠清晰层、不发光。减动效不模糊。
+    static let blurMaxFraction: CGFloat = 0.65
+    static let blurClearProgress: CGFloat = 0.6
+    /// 模糊 scrub 动画器时长（只作 fractionComplete 刻度，不真跑）。
+    static let blurScrubDuration: TimeInterval = 1
 }
 
 /// 时间线抽屉（压在时间线下面）：面板＋头行＋内容行，面板自身不动，
@@ -154,6 +164,17 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private var closePanStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressOpen
 
     private let panelView = UIView()
+    /// 内容容器（头行＋主体）：缩放／减动效淡入只作用它，面板底色
+    /// 静止不缩，右缘不露缝。
+    private let contentView = UIView()
+    /// 真模糊层（盖内容、scrub 强度随进度消退，见 applyContentEffect）。
+    private let blurView = UIVisualEffectView(effect: nil)
+    private var blurAnimator: UIViewPropertyAnimator?
+    /// 落位期间逐帧把模糊强度对齐呈现缩放（fractionComplete 不是
+    /// 可插值属性，动画块里直写会跳变，靠 displayLink 跟呈现值）。
+    private var blurDisplayLink: CADisplayLink?
+    /// 减动效点按打开淡入中：layout 触发的 applyProgress 不重置 alpha。
+    private var reduceMotionFading = false
     private let headerView = UIView()
     private let titleLabel = UILabel()
     private let bodyView = UIView()
@@ -215,17 +236,35 @@ final class BearyTimelineDrawerViewController: UIViewController {
         ])
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleClosePan(_:)))
         panelView.addGestureRecognizer(pan)
+        // 内容容器钉满面板（缩放锚点左中，见 applyContentEffect）；
+        // 模糊层同钉满盖其上，不挡触摸（面板左滑手势照常收到）。
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        panelView.addSubview(contentView)
+        blurView.translatesAutoresizingMaskIntoConstraints = false
+        blurView.isUserInteractionEnabled = false
+        blurView.isHidden = true
+        panelView.addSubview(blurView)
+        NSLayoutConstraint.activate([
+            contentView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            contentView.topAnchor.constraint(equalTo: panelView.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            blurView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
+            blurView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            blurView.topAnchor.constraint(equalTo: panelView.topAnchor),
+            blurView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+        ])
     }
 
     private func buildHeader() {
         // 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮
         // （2026-12-11 新形态：关闭靠左滑／点时间线／菜单钮）。
         headerView.translatesAutoresizingMaskIntoConstraints = false
-        panelView.addSubview(headerView)
+        contentView.addSubview(headerView)
         NSLayoutConstraint.activate([
-            headerView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
-            headerView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
-            headerView.topAnchor.constraint(equalTo: panelView.safeAreaLayoutGuide.topAnchor),
+            headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            headerView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
             headerView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerHeight),
         ])
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: BearyTimelineDrawerMetrics.titleFontSize, weight: .bold), textStyle: .title2)
@@ -251,12 +290,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // 内容区可滚动（标签多时整区滚，设置行沉底不动）：日记本横排 →
         // 标签竖列 → 暗格／收藏／回收站分组卡（2026-12-13 Li 定 v8）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
-        panelView.addSubview(bodyView)
+        contentView.addSubview(bodyView)
         NSLayoutConstraint.activate([
-            bodyView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
-            bodyView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            bodyView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            bodyView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
-            bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            bodyView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
         // 设置行贴底、与滚动区隔一条线（BearyColors.line 1pt）。
         settingsSeparatorView.translatesAutoresizingMaskIntoConstraints = false
@@ -997,73 +1036,194 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     // MARK: - 内部
 
-    /// 按当前进度摆内容（面板自身不动，静止在抽屉位；进度只通知宿主平移
-    /// 内容，减动效时动画 duration 已为 0，位移瞬时到位，不另分支）。
-    private func applyProgress() {
+    /// 按当前进度摆内容：面板底色静止，内容缩放＋模糊随进度
+    /// （applyContentEffect），再通知宿主平移首页。blurProgress
+    /// 只给落位动画块用：块内 progress 已写终值，模糊先停在起值、
+    /// 由 displayLink 逐帧对齐呈现缩放，免得直写终值跳变清晰。
+    private func applyProgress(blurProgress: CGFloat? = nil) {
+        // 落位中 layout 也会调这里且 progress 已是终值：模糊按呈现
+        // 缩放取进度，不直写终值跳变（displayLink 同口径逐帧对齐）。
+        var effectiveBlurProgress = blurProgress ?? progress
+        if blurProgress == nil, settleAnimator?.isRunning == true,
+           let presented = presentedProgress() {
+            effectiveBlurProgress = presented
+        }
+        applyContentEffect(blurProgress: effectiveBlurProgress)
         onProgressChanged?(progress)
     }
 
-    /// 进度动画（Li 2026-12-13 纠正：参照 Threads 先快后慢——
-    /// 落位减速、无过冲无回弹；拖动本就 1:1 跟手，落位初速匹配
-    /// 松手速度不断速，快甩跟速，点按／停住松手有初速下限不冲。
-    /// 时长按剩余距离开方取 screen 档（全程点按 0.38s、半程约
-    /// 0.27s），朝目标甩动时按「初速匹配＋末速 0」缩短，下限
-    /// micro 半档防近落点瞬移。首页提亮与底栏跟移同走 progress，
-    /// 与位移同进度。减动效时瞬时到位）。
+    /// 呈现缩放反推呈现进度（落位动画中与画面同值）；无呈现层 nil。
+    private func presentedProgress() -> CGFloat? {
+        guard let presented = contentView.layer.presentation()?.transform.m11 else { return nil }
+        let closed = BearyTimelineDrawerMetrics.contentScaleClosed
+        let span = BearyTimelineDrawerMetrics.progressOpen - closed
+        return (presented - closed) / span
+    }
+
+    /// 内容缩放＋真模糊（Li 2026-12-14 定 v6）：scale 0.92→1.0
+    /// 左中锚点（contentView 与面板同尺寸，矩阵 tx=(s−1)×宽/2
+    /// 即绕左缘中点缩放，不动 anchorPoint 免 Auto Layout 错位）；
+    /// 模糊强度上限 0.65、进度 0.6 清晰。减动效：不缩放不模糊，
+    /// 内容 alpha 随进度淡入（点按打开另有淡入，见 animateProgress）。
+    private func applyContentEffect(blurProgress: CGFloat) {
+        let p = min(max(progress, BearyTimelineDrawerMetrics.progressClosed),
+                    BearyTimelineDrawerMetrics.progressOpen)
+        if UIAccessibility.isReduceMotionEnabled {
+            contentView.transform = .identity
+            if !reduceMotionFading { contentView.alpha = p }
+            setBlurFraction(BearyTimelineDrawerMetrics.progressClosed)
+            return
+        }
+        contentView.alpha = BearyTimelineDrawerMetrics.progressOpen
+        let scale = BearyTimelineDrawerMetrics.contentScaleClosed
+            + (BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.contentScaleClosed) * p
+        let width = panelView.bounds.width > BearyTimelineDrawerMetrics.progressClosed
+            ? panelView.bounds.width : drawerWidth
+        contentView.transform = CGAffineTransform(
+            a: scale, b: BearyTimelineDrawerMetrics.progressClosed,
+            c: BearyTimelineDrawerMetrics.progressClosed, d: scale,
+            tx: (scale - BearyTimelineDrawerMetrics.progressOpen) * width / 2,
+            ty: BearyTimelineDrawerMetrics.progressClosed)
+        setBlurFraction(blurFraction(forProgress: blurProgress))
+    }
+
+    /// 进度→模糊强度：0.65×clamp((0.6−p)/0.6)，p≥0.6 为 0。
+    private func blurFraction(forProgress p: CGFloat) -> CGFloat {
+        let clear = BearyTimelineDrawerMetrics.blurClearProgress
+        let ratio = min(max((clear - p) / clear, BearyTimelineDrawerMetrics.progressClosed),
+                        BearyTimelineDrawerMetrics.progressOpen)
+        return BearyTimelineDrawerMetrics.blurMaxFraction * ratio
+    }
+
+    /// scrub 模糊强度：暂停的 property animator 驱动 effect，
+    /// fractionComplete 即强度刻度；真模糊不叠清晰层、不发光。
+    /// 强度 0 时藏层并归零，下次打开从头 scrub。
+    private func setBlurFraction(_ fraction: CGFloat) {
+        let clamped = min(max(fraction, BearyTimelineDrawerMetrics.progressClosed),
+                          BearyTimelineDrawerMetrics.blurMaxFraction)
+        guard clamped > BearyTimelineDrawerMetrics.progressClosed else {
+            blurAnimator?.fractionComplete = BearyTimelineDrawerMetrics.progressClosed
+            blurView.isHidden = true
+            return
+        }
+        if blurAnimator == nil {
+            blurView.effect = nil
+            let animator = UIViewPropertyAnimator(
+                duration: BearyTimelineDrawerMetrics.blurScrubDuration, curve: .linear) { [weak self] in
+                self?.blurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            }
+            animator.pauseAnimation()
+            blurAnimator = animator
+        }
+        blurView.isHidden = false
+        blurAnimator?.fractionComplete = clamped
+    }
+
+    /// 落位逐帧对齐模糊：呈现缩放反推呈现进度（与宿主位移同拍，
+    /// 不靠 fractionComplete 的时间刻度猜），强度随之消退。
+    @objc private func blurDisplayLinkTick() {
+        guard settleAnimator?.isRunning == true else {
+            stopBlurDisplayLink()
+            setBlurFraction(blurFraction(forProgress: progress))
+            return
+        }
+        if let presented = presentedProgress() {
+            setBlurFraction(blurFraction(forProgress: presented))
+        }
+    }
+
+    private func startBlurDisplayLink() {
+        stopBlurDisplayLink()
+        let link = CADisplayLink(target: self, selector: #selector(blurDisplayLinkTick))
+        link.add(to: .main, forMode: .common)
+        blurDisplayLink = link
+    }
+
+    private func stopBlurDisplayLink() {
+        blurDisplayLink?.invalidate()
+        blurDisplayLink = nil
+    }
+
+    /// 进度动画（Li 2026-12-14 定 v6）：落位弹簧 response 0.38、
+    /// dampingRatio 0.92，高阻尼近无过冲；初速匹配松手速度
+    /// （相对剩余距离倍率、封顶），快甩跟速、点按从静止起步。
+    /// 内容缩放／宿主位移靠 animator 插值同拍，模糊强度由
+    /// displayLink 逐帧对齐呈现缩放。减动效瞬时到位，点按打开
+    /// 内容淡入（跟手打开 alpha 已随进度，不重播淡入）。
     private func animateProgress(to target: CGFloat, animated: Bool, velocity: CGFloat = 0, completion: (() -> Void)? = nil) {
         settleGeneration += 1
         let generation = settleGeneration
+        stopBlurDisplayLink()
         if let running = settleAnimator, running.isRunning {
             running.pauseAnimation()
-            progress = settleStartProgress + (settleTargetProgress - settleStartProgress) * running.fractionComplete
+            // 呈现缩放反推呈现进度（与画面同值）；读不到才按
+            // fractionComplete 线性推算兜底。
+            if let presented = presentedProgress(),
+               !UIAccessibility.isReduceMotionEnabled {
+                progress = min(max(presented,
+                                   BearyTimelineDrawerMetrics.progressClosed),
+                               BearyTimelineDrawerMetrics.progressOpen)
+            } else {
+                progress = settleStartProgress + (settleTargetProgress - settleStartProgress) * running.fractionComplete
+            }
             running.stopAnimation(false)
             running.finishAnimation(at: .current)
         }
         settleAnimator = nil
+        let startProgress = progress
         let distance = abs(target - progress)
         guard animated, !UIAccessibility.isReduceMotionEnabled, distance > BearyTimelineDrawerMetrics.progressClosed else {
             progress = target
             applyProgress()
+            if animated, UIAccessibility.isReduceMotionEnabled,
+               target >= BearyTimelineDrawerMetrics.progressOpen,
+               startProgress <= BearyTimelineDrawerMetrics.progressClosed {
+                contentView.alpha = BearyTimelineDrawerMetrics.progressClosed
+                reduceMotionFading = true
+                UIView.animate(withDuration: BearyMotion.normal, animations: { [weak self] in
+                    self?.contentView.alpha = BearyTimelineDrawerMetrics.progressOpen
+                }, completion: { [weak self] _ in
+                    self?.reduceMotionFading = false
+                })
+            }
             completion?()
             return
         }
         let width = drawerWidth
         let distancePoints = distance * width
-        // 朝目标的松手速度（逆向或无速度为 0，初速走下限）。
+        // 朝目标的松手速度（逆向或无速度为 0，弹簧从静止起步）。
         let towardVelocity: CGFloat = (target > progress) == (velocity > BearyTimelineDrawerMetrics.progressClosed) ? abs(velocity) : BearyTimelineDrawerMetrics.progressClosed
-        var duration: TimeInterval = BearyMotion.screen * TimeInterval(sqrt(distance))
+        var initialVelocity = BearyTimelineDrawerMetrics.progressClosed
         if towardVelocity > BearyTimelineDrawerMetrics.progressClosed, distancePoints > BearyTimelineDrawerMetrics.progressClosed {
-            let byVelocity = TimeInterval(2 * distancePoints / towardVelocity)
-            duration = min(duration, max(BearyMotion.micro / 2, byVelocity))
+            initialVelocity = min(towardVelocity / distancePoints,
+                                  BearyTimelineDrawerMetrics.springVelocityCap)
         }
-        // 初速倍率：曲线起步斜率即初速÷平均速，匹配松手速度。
-        var initialRate = BearyTimelineDrawerMetrics.settleMinInitialRate
-        if towardVelocity > BearyTimelineDrawerMetrics.progressClosed, distancePoints > BearyTimelineDrawerMetrics.progressClosed {
-            initialRate = min(max(towardVelocity * CGFloat(duration) / distancePoints,
-                                  BearyTimelineDrawerMetrics.settleMinInitialRate),
-                              BearyTimelineDrawerMetrics.settleMaxInitialRate)
-        }
-        let timing = UICubicTimingParameters(
-            controlPoint1: CGPoint(x: BearyTimelineDrawerMetrics.settleControl1X,
-                                   y: min(BearyTimelineDrawerMetrics.settleControl1X * initialRate, BearyTimelineDrawerMetrics.progressOpen)),
-            controlPoint2: CGPoint(x: BearyTimelineDrawerMetrics.settleControl2X,
-                                   y: BearyTimelineDrawerMetrics.progressOpen))
-        // addAnimations 会立即执行记录终值，起进度须先记下。
-        let startProgress = progress
-        let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+        let timing = UISpringTimingParameters(
+            mass: BearyTimelineDrawerMetrics.progressOpen,
+            stiffness: BearyTimelineDrawerMetrics.springStiffness,
+            damping: BearyTimelineDrawerMetrics.springDamping,
+            initialVelocity: CGVector(dx: initialVelocity,
+                                      dy: BearyTimelineDrawerMetrics.progressClosed))
+        // spring timing 下 duration 被忽略、实际时长由刚度／阻尼决定
+        // （response 0.38 已换算进刚度），此处传 response 只作占位。
+        let animator = UIViewPropertyAnimator(
+            duration: BearyTimelineDrawerMetrics.springResponse, timingParameters: timing)
         animator.addAnimations {
             self.progress = target
-            self.applyProgress()
+            self.applyProgress(blurProgress: startProgress)
         }
         animator.addCompletion { [weak self] _ in
             guard let self = self, self.settleGeneration == generation else { return }
             self.settleAnimator = nil
+            self.stopBlurDisplayLink()
+            self.setBlurFraction(self.blurFraction(forProgress: self.progress))
             completion?()
         }
         settleAnimator = animator
         settleStartProgress = startProgress
         settleTargetProgress = target
         animator.startAnimation()
+        startBlurDisplayLink()
     }
 
     /// 面板左滑关闭（1:1 跟手；滑回超 1/3 或向左一甩即关，不够弹回打开态）。
