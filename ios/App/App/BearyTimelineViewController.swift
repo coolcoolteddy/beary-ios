@@ -102,6 +102,10 @@ class BearyTimelineViewController: UIViewController {
     /// 80 包 B2：viewDidLoad 首拉已发起的标记（引导预加载步骤据此去重，不复发第二拉）。
     var initialLoadStarted = false
     var timelineUnauthorized = false
+    /// 首拉失败分流：true 才是真网络错误（.network），失败态副文案说
+    /// 「检查网络连接后重试」；服务器／解析等其余失败说服务器出错，
+    /// 不把服务端问题甩给用户的网络。登录失效仍走 timelineUnauthorized。
+    var timelineFailureIsNetwork = false
     var timelineLoadingMore = false
     /// 时间线可见性筛子（好友第一期 §八）：五档互斥，默认全部。
     /// 档位名不用 `private` 作 case 名（关键字），另取 privatePosts 等名、

@@ -790,6 +790,10 @@ final class BearyTimelineCell: UITableViewCell {
         lockIconView.isHidden = true
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
+        titleLabel.accessibilityLabel = nil
+        contentLabel.accessibilityLabel = nil
+        timeLabel.accessibilityElementsHidden = false
+        weatherLabel.accessibilityElementsHidden = false
         thumbsScrollView.accessibilityElementsHidden = false
         carouselDotsView.accessibilityElementsHidden = false
         inlineGridView.accessibilityElementsHidden = false
@@ -1200,6 +1204,39 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsScrollView.isScrollEnabled = !locked
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
+        // VoiceOver 合并：时间＋天气＋标题＋正文合成一个停靠，逐段滑读
+        // 不再一段一停；⋯ 菜单、图片、标签仍是各自的停靠。上锁时整段
+        // 清掉合并文案并隐藏（与标题／正文隐藏同口径，不漏读）。
+        if locked {
+            titleLabel.accessibilityLabel = nil
+            contentLabel.accessibilityLabel = nil
+            timeLabel.accessibilityElementsHidden = false
+            weatherLabel.accessibilityElementsHidden = false
+        } else {
+            let titleText = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let bodyText = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var parts: [String] = []
+            if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
+            if !metaWeatherStack.isHidden, let weatherText = weatherLabel.text, !weatherText.isEmpty {
+                parts.append(weatherText)
+            }
+            if !titleText.isEmpty { parts.append(titleText) }
+            if !bodyText.isEmpty { parts.append(bodyText) }
+            let combined = parts.joined(separator: "，")
+            if !bodyText.isEmpty {
+                contentLabel.isAccessibilityElement = true
+                contentLabel.accessibilityLabel = combined.isEmpty ? nil : combined
+                titleLabel.accessibilityLabel = nil
+                titleLabel.accessibilityElementsHidden = true
+            } else {
+                titleLabel.isAccessibilityElement = true
+                titleLabel.accessibilityLabel = combined.isEmpty ? nil : combined
+                contentLabel.accessibilityLabel = nil
+                contentLabel.accessibilityElementsHidden = true
+            }
+            timeLabel.accessibilityElementsHidden = true
+            weatherLabel.accessibilityElementsHidden = true
+        }
         thumbsScrollView.accessibilityElementsHidden = locked
         carouselDotsView.accessibilityElementsHidden = locked
         inlineGridView.accessibilityElementsHidden = locked
