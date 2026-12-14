@@ -391,36 +391,97 @@ final class BearyTagEntriesViewController: UIViewController {
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.loading = false
                 switch result {
                 case .success(let list):
+                    self.loading = false
                     // 暗格篇不进标签页（同首拉口径）；hasMore 仍按原始
                     // 页宽算，滤掉暗格不误判到底。
                     let rawPage = list.entries ?? []
                     let page = rawPage.filter { !$0.isArchived }
-                    // 页间可能重叠：按日记 ID 去重，只追加本页没出现过的新篇。
-                    let anchor = self.captureScrollAnchor()
+                    // 页间可能重叠（含此前离线本地页）：按日记 ID 去重，
+                    // 只追加本页没出现过的新篇。
                     var seenIds = Set(self.entries.compactMap { $0.id })
                     let fresh = BearyCursorPageLoad.fresh(page, id: { $0.id }, seen: &seenIds)
                     self.hasMore = BearyPagination.hasMoreByPage(count: rawPage.count, pageSize: Self.pageSize)
-                    self.updateLoadMoreFooter()
-                    guard !fresh.isEmpty else { return }
-                    let startIndex = self.entries.count
-                    self.entries.append(contentsOf: fresh)
-                    BearyLoadingUX.appendRowsIfConsistent(tableView: self.tableView, oldCount: startIndex, insert: {
-                        // 纯追加只插新行：旧 cell 不重建，头像/图片不闪。
-                        let indexPaths = (startIndex..<(startIndex + fresh.count)).map { IndexPath(row: $0, section: 0) }
-                        self.tableView.insertRows(at: indexPaths, with: .none)
-                    }, fallback: {
-                        // 表行数与模型对不上时才整表重载，并按首个可见日记恢复滚动。
-                        self.reloadDataPreservingScrollPosition(anchor: anchor)
-                    })
+                    self.appendTagPage(fresh)
                 case .failure:
+                    // 本地化批3支9：翻页失败先按尾条游标从本地存档切一页
+                    // （快照只有首屏 12/36 条，离线往下翻靠存档按标签过滤
+                    // 切页），切不到才亮脚部重试。读盘期间 loading 保持
+                    // true，防 willDisplay 重复触发。
+                    self.loadMoreFromLocalArchive(cursor: last)
+                }
+            }
+        }
+    }
+
+    /// 标签翻页一页落表（在线页与离线本地页共用）：纯追加插新行，
+    /// 表行数与模型对不上时整表重载并恢复滚动锚点。
+    private func appendTagPage(_ fresh: [Entry]) {
+        updateLoadMoreFooter()
+        guard !fresh.isEmpty else { return }
+        let anchor = captureScrollAnchor()
+        let startIndex = entries.count
+        entries.append(contentsOf: fresh)
+        BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: startIndex, insert: {
+            // 纯追加只插新行：旧 cell 不重建，头像/图片不闪。
+            let indexPaths = (startIndex..<(startIndex + fresh.count)).map { IndexPath(row: $0, section: 0) }
+            self.tableView.insertRows(at: indexPaths, with: .none)
+        }, fallback: {
+            // 表行数与模型对不上时才整表重载，并按首个可见日记恢复滚动。
+            self.reloadDataPreservingScrollPosition(anchor: anchor)
+        })
+        updateLoadMoreFooter()
+    }
+
+    /// 服务端翻页失败后的本地存档切页：账号桶为登录账号、从未登录的
+    /// 游客为 -1 桶；登录过又退出的身份不读 -1。按本标签过滤、暗格篇
+    /// 不进标签页（同首拉口径），上锁篇留行走卡片遮罩。本地切到篇即
+    /// 按成功落表；切不到才走原脚部重试态，hasMore 不动、联网后仍可
+    /// 重试服务端续拉并按 id 去重合并。
+    private func loadMoreFromLocalArchive(cursor last: Entry) {
+        let accountId = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+        guard let accountId = accountId,
+              let cursorCreatedAt = last.createdAt,
+              let cursorId = last.id, !cursorId.isEmpty else {
+            loading = false
+            loadMoreFailed = true
+            updateLoadMoreFooter()
+            return
+        }
+        let seenIds = Set(entries.compactMap { $0.id })
+        let tag = self.tag
+        let bucket = tagCacheBucket
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let page = BearyEntrySyncStore.localArchivePage(
+                accountId: accountId,
+                beforeCreatedAt: cursorCreatedAt, beforeId: cursorId,
+                limit: Self.pageSize, seenIds: seenIds,
+                include: { !$0.isArchived && ($0.tags ?? []).contains(tag) })
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 读盘期间切号（桶已换）：新身份的加载自有 loading 标记，
+                // 本地页直接作废、不碰标记与表。
+                guard self.tagCacheBucket == bucket else { return }
+                self.loading = false
+                // 列表已换（尾条不是发起游标）：本地页作废，不动模型与表。
+                let currentAccountId = SessionManager.shared.currentUser?.id
+                    ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+                guard currentAccountId == accountId,
+                      self.entries.last?.id == cursorId else { return }
+                guard let page = page, !page.entries.isEmpty else {
                     // 翻页失败亮脚部重试态：已有内容可看，不弹 toast；
                     // 点脚部“加载失败，重试”再拉一次，下一轮滑到底也会再试。
                     self.loadMoreFailed = true
                     self.updateLoadMoreFooter()
+                    return
                 }
+                self.loadMoreFailed = false
+                // 完整存档切到底才关 hasMore；半截盘切完保留，
+                // 联网后下一次翻页走服务端、按 id 去重合并。
+                self.hasMore = !page.exhaustedArchive
+                self.appendTagPage(page.entries)
             }
         }
     }

@@ -1614,6 +1614,60 @@ enum BearyEntrySyncStore {
         return merged
     }
 
+    /// 离线翻页一页（本地化批3支9）：服务端翻页失败时，按当前尾条游标
+    /// （createdAt + id，与服务端 before/before_id 同序：created_at DESC、
+    /// id DESC，严格更旧才入页）从本地存档切一页。完整存档优先、半截盘
+    /// 用可读日并集，两者都取不到回 nil（调用方走原失败态）。
+    /// 无完整标记时退到可读日并集（requireCompletionMarker=false 的只读
+    /// 投影口径：目录按账号分、不串号，只呈现不写标记，exhausted 恒假）。
+    /// seenIds 为模型里已显示的 id（在线页与本地页重叠时去重，本地页不
+    /// 重复出已显示篇）；include 由调用方按页面口径过滤（时间线/标签滤
+    /// 暗格、标签再滤标签，上锁篇留行走卡片遮罩与在线口径一致）。
+    /// exhaustedArchive 只在完整存档且游标之后无更多匹配篇时为 true——
+    /// 半截盘切完不算到底（服务端可能还有没同步下来的篇，hasMore 保留，
+    /// 联网后下一次翻页仍走服务端续拉、按 id 去重合并）。
+    /// 同步读盘，调用方须在后台队列调。
+    struct LocalArchivePage {
+        var entries: [Entry]
+        var exhaustedArchive: Bool
+    }
+
+    static func localArchivePage(
+        accountId: Int,
+        beforeCreatedAt: Int,
+        beforeId: String,
+        limit: Int,
+        seenIds: Set<String>,
+        include: (Entry) -> Bool
+    ) -> LocalArchivePage? {
+        guard limit > 0 else { return LocalArchivePage(entries: [], exhaustedArchive: false) }
+        let complete = loadAllEntries(accountId: accountId)
+        guard let archive = complete ?? loadReadableEntries(accountId: accountId)
+            ?? loadReadableEntries(accountId: accountId, requireCompletionMarker: false) else { return nil }
+        var seen = seenIds
+        var matching: [Entry] = []
+        for entry in archive {
+            guard let entryId = entry.id, !entryId.isEmpty,
+                  let createdAt = entry.createdAt,
+                  !seen.contains(entryId),
+                  include(entry) else { continue }
+            let isOlder = createdAt < beforeCreatedAt
+                || (createdAt == beforeCreatedAt && entryId < beforeId)
+            guard isOlder else { continue }
+            seen.insert(entryId)
+            matching.append(entry)
+        }
+        // 存档本身已是服务端序，此处重排只防半截盘/旧盘顺序漂移，
+        // 切页游标与展示顺序必须同序。
+        matching.sort { (a, b) in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return LocalArchivePage(
+            entries: Array(matching.prefix(limit)),
+            exhaustedArchive: complete != nil && matching.count <= limit)
+    }
+
     /// 时间线日缓存写盘专用入口：写盘前把盘上缺席于入盘集合的
     /// 本地独有篇并回再 saveDay，服务端旧列表整日替换不再删新篇；
     /// 同 id 按基线判定（mergingLocalOnlyEntries），真双改先把

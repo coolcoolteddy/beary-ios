@@ -1119,4 +1119,64 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             isNetworkError: true, deviceOnly: false, localBucket: false,
             hasTransport: true, accountId: nil))
     }
+
+    // MARK: - 本地化批3支9：离线翻页按游标切本地存档
+
+    func testLocalArchivePageCursorTiebreakSeenAndFilter() {
+        // 存档（完整）：同毫秒两篇靠 id 倒序分先后，另有暗格篇与异标签篇。
+        var archived = BearySyncTestHelpers.makeEntry(id: "arch", createdAtMs: 4000)
+        archived.archived = 1
+        archived.tags = ["t"]
+        var taggedOld = BearySyncTestHelpers.makeEntry(id: "old", createdAtMs: 1000)
+        taggedOld.tags = ["t"]
+        var taggedTieB = BearySyncTestHelpers.makeEntry(id: "tie-b", createdAtMs: 3000)
+        taggedTieB.tags = ["t"]
+        var taggedTieA = BearySyncTestHelpers.makeEntry(id: "tie-a", createdAtMs: 3000)
+        taggedTieA.tags = ["t"]
+        var otherTag = BearySyncTestHelpers.makeEntry(id: "other", createdAtMs: 2000)
+        otherTag.tags = ["x"]
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
+            "2025-01-01": [archived, taggedTieB, taggedTieA, otherTag, taggedOld],
+        ]))
+        // 游标落在 tie-b：严格更旧才入页——同毫秒 tie-a 入、tie-b 本身
+        // 与更新的 arch 不入；标签过滤去掉 other，seen 去掉已显示的 old。
+        let page = BearyEntrySyncStore.localArchivePage(
+            accountId: testAccountId, beforeCreatedAt: 3000, beforeId: "tie-b",
+            limit: 20, seenIds: ["old"],
+            include: { !$0.isArchived && ($0.tags ?? []).contains("t") })
+        XCTAssertEqual(page?.entries.map({ $0.id }), ["tie-a"])
+        XCTAssertEqual(page?.exhaustedArchive, true)
+        // limit 切页：游标在 arch 之后、不限标签只滤暗格，一页 2 条，
+        // 后面还有匹配篇，完整存档也不算切到底。
+        let first = BearyEntrySyncStore.localArchivePage(
+            accountId: testAccountId, beforeCreatedAt: 5000, beforeId: "zzz",
+            limit: 2, seenIds: [],
+            include: { !$0.isArchived })
+        XCTAssertEqual(first?.entries.map({ $0.id }), ["tie-b", "tie-a"])
+        XCTAssertEqual(first?.exhaustedArchive, false)
+        // 接着上一页尾条游标切下一页，正好切完完整存档。
+        let second = BearyEntrySyncStore.localArchivePage(
+            accountId: testAccountId, beforeCreatedAt: 3000, beforeId: "tie-a",
+            limit: 2, seenIds: ["tie-b", "tie-a"],
+            include: { !$0.isArchived })
+        XCTAssertEqual(second?.entries.map({ $0.id }), ["other", "old"])
+        XCTAssertEqual(second?.exhaustedArchive, true)
+    }
+
+    func testLocalArchivePagePartialArchiveNotExhaustedAndMissingArchiveNil() {
+        // 无存档：回 nil，调用方走原失败态。
+        XCTAssertNil(BearyEntrySyncStore.localArchivePage(
+            accountId: testAccountId, beforeCreatedAt: 5000, beforeId: "zzz",
+            limit: 20, seenIds: [], include: { _ in true }))
+        // 半截盘（只写日文件、无完整标记）：可读日照样切页，
+        // 但切完不算到底——服务端可能还有没同步下来的篇。
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01",
+            entries: [BearySyncTestHelpers.makeEntry(id: "p1", createdAtMs: 1000)]))
+        let page = BearyEntrySyncStore.localArchivePage(
+            accountId: testAccountId, beforeCreatedAt: 5000, beforeId: "zzz",
+            limit: 20, seenIds: [], include: { _ in true })
+        XCTAssertEqual(page?.entries.map({ $0.id }), ["p1"])
+        XCTAssertEqual(page?.exhaustedArchive, false)
+    }
 }
