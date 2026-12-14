@@ -15,13 +15,15 @@ import Foundation
 
 /// 服务端 beary_diary_books 行（GET /beary/api/books 回包 books 元素；updatedAt 为毫秒）。
 /// coverImageKey / coverColorHex 为自定义封面（图片 R2 key／纯色 #RRGGBB），
-/// 老服务端回包缺失即 nil（Decodable 可选字段缺省）。
+/// coverFont 为封面字体 id；老服务端回包缺失即 nil（Decodable 可选字段
+/// 缺省），合并时 nil 不清本地已选字体（见 applySyncedBooks）。
 struct BearyBookSyncRecord: Decodable {
     var bookId: String
     var name: String
     var coverTheme: String
     var coverImageKey: String? = nil
     var coverColorHex: String? = nil
+    var coverFont: String? = nil
     var sortOrder: Int
     var updatedAt: Int64
     var deleted: Int
@@ -140,6 +142,7 @@ final class BearyBookSync {
             createdAt: TimeInterval(record.updatedAt) / 1000)
         book.customCoverImageKey = record.coverImageKey
         book.customCoverColorHex = record.coverColorHex
+        book.coverFont = record.coverFont
         book.updatedAt = TimeInterval(record.updatedAt) / 1000
         book.sortOrder = record.sortOrder
         return book
@@ -450,7 +453,7 @@ final class BearyBookSync {
                 guard let self = self else { return }
                 var bookToPush = book
                 if let key = key,
-                   BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: book.name, coverTheme: book.coverTheme, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: book.customCoverColorHex),
+                   BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: book.name, coverTheme: book.coverTheme, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: book.customCoverColorHex, coverFont: book.coverFont),
                    var refreshed = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == book.id }) {
                     // 重读会带回库里的旧 sortOrder；推本的顺序以脏列表下标为准，补回去。
                     refreshed.sortOrder = book.sortOrder
@@ -466,7 +469,7 @@ final class BearyBookSync {
     /// 推一本并继续下一本（upsert 用书上最新的 key/color；失败整轮记不成功）。
     private func upsertBookAndContinue(_ book: BearyDiaryBook, books: [BearyDiaryBook], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
         let ms = BearyBookSync.updatedAtMs(of: book)
-        BearyAPI.shared.upsertBook(bookId: book.id, name: book.name, coverTheme: book.coverTheme, coverImageKey: book.customCoverImageKey, coverColorHex: book.customCoverColorHex, sortOrder: book.sortOrder, updatedAtMs: ms) { [weak self] result in
+        BearyAPI.shared.upsertBook(bookId: book.id, name: book.name, coverTheme: book.coverTheme, coverImageKey: book.customCoverImageKey, coverColorHex: book.customCoverColorHex, coverFont: book.coverFont, sortOrder: book.sortOrder, updatedAtMs: ms) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success:

@@ -13,6 +13,92 @@ enum BearyDiaryBookFilter {
     case book(BearyDiaryBook)
 }
 
+/// 封面字体目录（2026-12-09 Li 定 25 款全留，预览 book-cover-font
+/// preview-v5）：中文 10＋英文 15，全是 iOS 自带字体，不打包字体文件。
+/// id 存进 BearyDiaryBook.coverFont；family 为 iOS 字体族名，nil = 系统
+/// 字体（中文「系统」与英文「系统 SF」同为系统字体、两个入口都留，
+/// id 分开存）；New York 走系统衬线设计。族名在本机不存在时（系统
+/// 版本差异）回落系统字体，不崩、不空白。
+struct BearyBookCoverFont {
+    let id: String
+    let nameKey: String
+    let family: String?
+    let isSerifDesign: Bool
+    /// 个别花体升部／行高异常大（Zapfino 等），同字号下视觉过大或被
+    /// 封面裁掉，按比例收一档；其余为 1。
+    let sizeScale: CGFloat
+
+    init(id: String, nameKey: String, family: String? = nil, isSerifDesign: Bool = false, sizeScale: CGFloat = 1) {
+        self.id = id
+        self.nameKey = nameKey
+        self.family = family
+        self.isSerifDesign = isSerifDesign
+        self.sizeScale = sizeScale
+    }
+
+    var displayName: String {
+        return NSLocalizedString(nameKey, comment: "")
+    }
+
+    static let chinese: [BearyBookCoverFont] = [
+        BearyBookCoverFont(id: "system", nameKey: "books.cover_font.system"),
+        BearyBookCoverFont(id: "songti", nameKey: "books.cover_font.songti", family: "Songti SC"),
+        BearyBookCoverFont(id: "kaiti", nameKey: "books.cover_font.kaiti", family: "Kaiti SC"),
+        BearyBookCoverFont(id: "yuanti", nameKey: "books.cover_font.yuanti", family: "Yuanti SC"),
+        BearyBookCoverFont(id: "xingkai", nameKey: "books.cover_font.xingkai", family: "Xingkai SC", sizeScale: 0.95),
+        BearyBookCoverFont(id: "fangsong", nameKey: "books.cover_font.fangsong", family: "STFangsong"),
+        BearyBookCoverFont(id: "libian", nameKey: "books.cover_font.libian", family: "Libian SC"),
+        BearyBookCoverFont(id: "wawati", nameKey: "books.cover_font.wawati", family: "Wawati SC"),
+        BearyBookCoverFont(id: "yuppy", nameKey: "books.cover_font.yuppy", family: "Yuppy SC"),
+        BearyBookCoverFont(id: "weibei", nameKey: "books.cover_font.weibei", family: "Weibei SC"),
+    ]
+
+    static let english: [BearyBookCoverFont] = [
+        BearyBookCoverFont(id: "sf", nameKey: "books.cover_font.sf"),
+        BearyBookCoverFont(id: "new_york", nameKey: "books.cover_font.new_york", isSerifDesign: true),
+        BearyBookCoverFont(id: "georgia", nameKey: "books.cover_font.georgia", family: "Georgia"),
+        BearyBookCoverFont(id: "snell", nameKey: "books.cover_font.snell", family: "Snell Roundhand", sizeScale: 0.9),
+        BearyBookCoverFont(id: "typewriter", nameKey: "books.cover_font.typewriter", family: "American Typewriter"),
+        BearyBookCoverFont(id: "chancery", nameKey: "books.cover_font.chancery", family: "Apple Chancery", sizeScale: 0.85),
+        BearyBookCoverFont(id: "zapfino", nameKey: "books.cover_font.zapfino", family: "Zapfino", sizeScale: 0.7),
+        BearyBookCoverFont(id: "savoye", nameKey: "books.cover_font.savoye", family: "Savoye LET", sizeScale: 0.9),
+        BearyBookCoverFont(id: "signpainter", nameKey: "books.cover_font.signpainter", family: "SignPainter"),
+        BearyBookCoverFont(id: "athelas", nameKey: "books.cover_font.athelas", family: "Athelas"),
+        BearyBookCoverFont(id: "seravek", nameKey: "books.cover_font.seravek", family: "Seravek"),
+        BearyBookCoverFont(id: "avenir", nameKey: "books.cover_font.avenir", family: "Avenir Next"),
+        BearyBookCoverFont(id: "chalkboard", nameKey: "books.cover_font.chalkboard", family: "Chalkboard SE"),
+        BearyBookCoverFont(id: "chalkduster", nameKey: "books.cover_font.chalkduster", family: "Chalkduster"),
+        BearyBookCoverFont(id: "bradley", nameKey: "books.cover_font.bradley", family: "Bradley Hand", sizeScale: 0.95),
+    ]
+
+    static let all: [BearyBookCoverFont] = chinese + english
+
+    static func font(id: String?) -> BearyBookCoverFont? {
+        guard let id = id else { return nil }
+        return all.first(where: { $0.id == id })
+    }
+
+    /// 本机可用字体族（查一次缓存）：族名对不上时回落系统字体，
+    /// 不让 UIFontDescriptor 静默给一款不知名的默认字体冒充。
+    private static let availableFamilies: Set<String> = Set(UIFont.familyNames)
+
+    func uiFont(size: CGFloat) -> UIFont {
+        let scaledSize = size * sizeScale
+        if isSerifDesign {
+            let base = UIFont.systemFont(ofSize: scaledSize, weight: .semibold)
+            if let descriptor = base.fontDescriptor.withDesign(.serif) {
+                return UIFont(descriptor: descriptor, size: scaledSize)
+            }
+            return base
+        }
+        guard let family = family, Self.availableFamilies.contains(family) else {
+            return UIFont.systemFont(ofSize: scaledSize, weight: .semibold)
+        }
+        let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
+        return UIFont(descriptor: descriptor, size: scaledSize)
+    }
+}
+
 /// 封面缩略图：景深 13 款在书格／列表里嵌真 ProfileCoverView 走陀螺仪
 /// 视差（2026-12-13 Li 真机报选了景深封面没重力感应——此前只贴静态
 /// 海报）；选择网格里只有选中格开视差，其余格贴海报防图集全幅解码爆内存。
@@ -32,6 +118,33 @@ final class BearyDiaryBookCoverView: UIView {
     private var wallpaperPreview: UIView?
     private var depthPreview: ProfileCoverView?
     private var depthPreviewTheme: ProfileCoverTheme?
+
+    /// 印在封面上的本名（选过封面字体才显；见 applyCoverName）。
+    /// 永远压在图片／景深／墙纸预览之上；书脊由宿主另加在本视图上，
+    /// 在本名之上也无妨（书脊贴左缘、本名居中带左垫）。
+    private let coverNameLabel: UILabel = {
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.textAlignment = .center
+        label.numberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
+        label.isHidden = true
+        label.isAccessibilityElement = false
+        return label
+    }()
+
+    /// 本名当前样式（底图种类决定字色／阴影），异步图下载完成时重刷。
+    private var coverNameStyle: CoverNameStyle = .onDefault
+    private var coverNameText: String?
+    private var coverNameFontId: String?
+
+    /// 本名压在哪种封面上：图片／景深主题（白字＋阴影）、自定义纯色
+    /// （按明暗选黑白字）、默认纯底色（墨色）。
+    enum CoverNameStyle {
+        case onImageOrTheme
+        case onSolid(UIColor)
+        case onDefault
+    }
 
     /// 当前在显本的身份（本 id＋封面 key／文件名）：异步下载完成时核对，
     /// 复用错位（旧本的图贴到新本上）直接丢弃。
@@ -74,11 +187,18 @@ final class BearyDiaryBookCoverView: UIView {
         layer.cornerRadius = BearyCorners.single
         isUserInteractionEnabled = false
         addSubview(imageView)
+        addSubview(coverNameLabel)
         NSLayoutConstraint.activate([
             imageView.topAnchor.constraint(equalTo: topAnchor),
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
             imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // 左垫 md 让开宿主书脊（7pt＋细线），右垫 sm；上下不贴边。
+            coverNameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md),
+            coverNameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
+            coverNameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            coverNameLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.sm),
+            coverNameLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.sm),
         ])
     }
 
@@ -98,7 +218,7 @@ final class BearyDiaryBookCoverView: UIView {
     private func pinToEdges(_ preview: UIView) {
         preview.translatesAutoresizingMaskIntoConstraints = false
         preview.isUserInteractionEnabled = false
-        addSubview(preview)
+        insertSubview(preview, belowSubview: coverNameLabel)
         NSLayoutConstraint.activate([
             preview.topAnchor.constraint(equalTo: topAnchor),
             preview.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -111,6 +231,7 @@ final class BearyDiaryBookCoverView: UIView {
     /// 自动静止、无陀螺仪降级静止），墙纸款开动画；关时只贴静态海报。
     func configure(theme: BearyProfileViewController.FestivalTheme, parallax: Bool = false) {
         lastBookSignature = nil
+        applyCoverName(name: nil, fontId: nil, style: .onDefault)
         if parallax, let coverTheme = theme.coverTheme {
             if depthPreviewTheme == coverTheme, depthPreview != nil { return }
             clearDynamicPreview()
@@ -144,7 +265,8 @@ final class BearyDiaryBookCoverView: UIView {
     /// 本地无图但有远端 key 时按 key 下载（走日记图现成加载器），成功落盘
     /// 成本地封面文件再显示；失败留纯色／主题占位，不亮失败态。
     func configure(book: BearyDiaryBook, accountId: Int) {
-        let signature = [String(accountId), book.id, book.coverTheme,
+        let signature = [String(accountId), book.id, book.name, book.coverTheme,
+                         book.coverFont ?? "",
                          book.customCoverColorHex ?? "",
                          book.customCoverImageKey ?? "",
                          book.customCoverImageFileName ?? ""].joined(separator: "|")
@@ -158,6 +280,7 @@ final class BearyDiaryBookCoverView: UIView {
            let data = BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: fileName),
            let image = UIImage(data: data) {
             imageView.image = image
+            applyCoverName(name: book.name, fontId: book.coverFont, style: .onImageOrTheme)
             return
         }
         if let key = book.customCoverImageKey, let url = BearyImageURLs.imageURL(key: key, thumb: false) {
@@ -176,14 +299,20 @@ final class BearyDiaryBookCoverView: UIView {
                     guard let self = self, self.coverIdentity == identity else { return }
                     self.clearDynamicPreview()
                     self.imageView.image = image
+                    // 占位（纯色／主题）换成真图：本名改白字＋阴影。
+                    self.applyCoverName(name: self.coverNameText, fontId: self.coverNameFontId, style: .onImageOrTheme)
                 }
             }
         }
         if let hex = book.customCoverColorHex, let color = Self.color(fromHex: hex) {
             backgroundColor = color
+            applyCoverName(name: book.name, fontId: book.coverFont, style: .onSolid(color))
             return
         }
-        configure(theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none, parallax: true)
+        let theme = BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none
+        configure(theme: theme, parallax: true)
+        // configure(theme:) 会清本名，这里按本子重新印上。
+        applyCoverName(name: book.name, fontId: book.coverFont, style: theme == .none ? .onDefault : .onImageOrTheme)
         lastBookSignature = signature
     }
 
@@ -193,6 +322,7 @@ final class BearyDiaryBookCoverView: UIView {
         clearDynamicPreview()
         backgroundColor = BearyColors.surface2
         imageView.image = image
+        applyCoverName(name: nil, fontId: nil, style: .onDefault)
     }
 
     /// 编辑页自定义纯色格：整格纯色。
@@ -201,6 +331,74 @@ final class BearyDiaryBookCoverView: UIView {
         clearDynamicPreview()
         imageView.image = nil
         backgroundColor = color
+        applyCoverName(name: nil, fontId: nil, style: .onDefault)
+    }
+
+    /// 编辑页预览：选中格上按待选字体印当前本名（未选字体不印）。
+    /// 调用方在 configure(theme/image/color) 之后调，样式由格子种类定。
+    func setCoverNamePreview(name: String?, fontId: String?, style: CoverNameStyle) {
+        applyCoverName(name: name, fontId: fontId, style: style)
+    }
+
+    /// 印本名：fontId 为 nil（从未选过字体）或名字为空即不印、封面
+    /// 保持旧样子。字色／阴影按底图种类；字号在 layoutSubviews 按
+    /// 封面宽与名字长短现算（小格可读、长名缩小、再长两行截断）。
+    private func applyCoverName(name: String?, fontId: String?, style: CoverNameStyle) {
+        coverNameText = name
+        coverNameFontId = fontId
+        coverNameStyle = style
+        let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard fontId != nil, !trimmed.isEmpty else {
+            coverNameLabel.isHidden = true
+            coverNameLabel.text = nil
+            return
+        }
+        coverNameLabel.text = trimmed
+        coverNameLabel.isHidden = false
+        switch style {
+        case .onImageOrTheme:
+            coverNameLabel.textColor = .white
+            coverNameLabel.layer.shadowColor = UIColor.black.cgColor
+            coverNameLabel.layer.shadowOpacity = 0.45
+            coverNameLabel.layer.shadowRadius = 3
+            coverNameLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        case .onSolid(let color):
+            coverNameLabel.textColor = Self.isLightColor(color) ? .black : .white
+            coverNameLabel.layer.shadowOpacity = 0
+        case .onDefault:
+            coverNameLabel.textColor = BearyColors.ink
+            coverNameLabel.layer.shadowOpacity = 0
+        }
+        setNeedsLayout()
+    }
+
+    /// 纯色明暗：感知亮度过半算浅色，配黑字；深色配白字。
+    private static func isLightColor(_ color: UIColor) -> Bool {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return true }
+        return 0.299 * red + 0.587 * green + 0.114 * blue > 0.65
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !coverNameLabel.isHidden, let text = coverNameLabel.text, bounds.width > 0 else { return }
+        let coverFont = BearyBookCoverFont.font(id: coverNameFontId)
+        // 基准字号随封面宽走（抽屉格 64pt 约 15pt、本内页 56pt 约
+        // 13pt、编辑格约 19pt）；长名按单行宽比例缩小，下限 9pt，
+        // 再放不下走两行换行＋尾部截断。
+        var size = min(max(bounds.width * 0.23, 11), 30)
+        let availableWidth = max(bounds.width - BearySpace.md - BearySpace.sm, 1)
+        let measured = (text as NSString).size(withAttributes: [.font: coverFont?.uiFont(size: size) ?? UIFont.systemFont(ofSize: size)]).width
+        if measured > availableWidth {
+            size = max(size * availableWidth / measured, 9)
+        }
+        let font = coverFont?.uiFont(size: size) ?? UIFont.systemFont(ofSize: size)
+        if coverNameLabel.font.pointSize != font.pointSize || coverNameLabel.font.fontName != font.fontName {
+            coverNameLabel.font = font
+        }
     }
 
     /// #RRGGBB → UIColor；格式不对返回 nil（调用方退回主题封面）。

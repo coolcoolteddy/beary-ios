@@ -65,6 +65,7 @@ extension BearyAPI {
         coverTheme: String,
         coverImageKey: String? = nil,
         coverColorHex: String? = nil,
+        coverFont: String? = nil,
         sortOrder: Int,
         updatedAtMs: Int64,
         completion: @escaping (Result<BearyBookSyncOkResponse, APIError>) -> Void
@@ -72,6 +73,9 @@ extension BearyAPI {
         var body: [String: Any] = ["book_id": bookId, "name": name, "cover_theme": coverTheme, "sort_order": sortOrder, "updated_at": updatedAtMs]
         body["cover_image_key"] = coverImageKey ?? NSNull()
         body["cover_color_hex"] = coverColorHex ?? NSNull()
+        // 封面字体：服务端尚无此列、未知字段被忽略（已核 worker 只读
+        // 已知字段），先带上等服务端加列即通；本地与 iCloud 先行。
+        body["cover_font"] = coverFont ?? NSNull()
         request("/beary/api/books", method: "POST", jsonBody: body, completion: completion)
     }
 
