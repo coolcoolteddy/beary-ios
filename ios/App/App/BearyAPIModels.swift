@@ -192,6 +192,16 @@ struct Entry: Codable {
     var isLocalOrigin: Bool { localOrigin == true }
     /// 同步收尾须保留的本地独有篇：只留本机或本地独有任一成立。
     var isLocalOnlyEntry: Bool { isDeviceOnly || isLocalOrigin }
+    /// MCP 止血版本指纹基线（纯本地字段，服务端不下发，
+    /// convertFromSnakeCase 直解 server_baseline_fingerprint）：
+    /// 本地副本分叉时服务端版的内容指纹（口径见
+    /// BearyEntrySyncStore.contentFingerprint）。同 id 合并凭它
+    /// 判定谁改过：服务端指纹仍等于基线＝只有本地改过，本地胜；
+    /// 本地指纹仍等于基线＝只有服务端改过，服务端胜；两边都
+    /// 偏离基线＝真双改冲突，输家存冲突快照。无基线的老分叉
+    /// 默认本地胜并在首次合并时补记基线。收藏／上锁先落本地的
+    /// 副本同样记基线，服务端之后更新能正常盖回显示。
+    var serverBaselineFingerprint: String? = nil
     /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
     /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
     var placeholder: Bool?

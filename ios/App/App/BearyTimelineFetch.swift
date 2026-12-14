@@ -514,7 +514,15 @@ extension BearyTimelineViewController {
                 }
                 let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
                     into: self.timelineEntries, existing: candidates)
-                guard merged.count != self.timelineEntries.count else { return }
+                // MCP 止血：同 id 本地已编辑版替换服务端旧版时篇数
+                // 不变，须按 id＋内容指纹判变化，不能只比 count。
+                let mergedSignature = merged.map {
+                    "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
+                }
+                let currentSignature = self.timelineEntries.map {
+                    "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
+                }
+                guard mergedSignature != currentSignature else { return }
                 self.timelineEntries = merged
                 // 当日面板同款并入（选中日已加载时），面板与时间线
                 // 两副本一致；buildSections 对选中日只显面板一份。

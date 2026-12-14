@@ -812,8 +812,9 @@ final class BearyEntrySyncStoreTests: XCTestCase {
     }
 
     func testMergingLocalOnlyEntriesForDisplay() {
-        // 模型合并显示：服务端列表 + 盘上本地独有篇，同 id 以
-        // 服务端版为准，非本地独有的缺席篇不并（已删旧篇不复活）。
+        // 模型合并显示：服务端列表 + 盘上本地独有篇；同 id 无基线
+        // 老分叉默认本地已编辑版胜（MCP 止血，不再恒显服务端旧版），
+        // 非本地独有的缺席篇不并（已删旧篇不复活）。
         let serverNew = BearySyncTestHelpers.makeEntry(id: "s2", createdAtMs: 1735693200000)
         let serverOld = BearySyncTestHelpers.makeEntry(id: "s1", createdAtMs: 1735689600000, content: "server")
         var localNewest = BearySyncTestHelpers.makeEntry(id: "local-new", createdAtMs: 1735696800000)
@@ -825,11 +826,158 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             into: [serverNew, serverOld],
             existing: [localNewest, localDuplicate, absentServer])
         XCTAssertEqual(merged.map({ $0.id }), ["local-new", "s2", "s1"])
-        XCTAssertEqual(merged.last?.content, "server")
-        // 无缺席本地篇时原样返回（顺序不动）。
-        let unchanged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+        XCTAssertEqual(merged.last?.content, "local")
+        // 无基线老分叉合并时补记基线为当前服务端指纹。
+        XCTAssertEqual(merged.last?.serverBaselineFingerprint,
+                       BearyEntrySyncStore.contentFingerprint(serverOld))
+        // 同 id 本地胜时篇数不变但内容已换，合并结果不回原样。
+        let replaced = BearyEntrySyncStore.mergingLocalOnlyEntries(
             into: [serverNew, serverOld], existing: [localDuplicate])
-        XCTAssertEqual(unchanged.map({ $0.id }), ["s2", "s1"])
+        XCTAssertEqual(replaced.map({ $0.id }), ["s2", "s1"])
+        XCTAssertEqual(replaced.last?.content, "local")
+    }
+
+    // MARK: - MCP 止血：基线判定／先落本地／清理保留
+
+    func testMergeDecisionBaselineNotAlwaysLocalWins() {
+        let serverBase = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 1000, content: "base")
+        let baseline = BearyEntrySyncStore.contentFingerprint(serverBase)
+        // 只有本地改过：本地胜。
+        var localEdited = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 2000, content: "local edit")
+        localEdited.localOrigin = true
+        localEdited.serverBaselineFingerprint = baseline
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: localEdited, server: serverBase), .local)
+        // 本地没改过（收藏落本地副本）、服务端改过：服务端胜，不恒胜。
+        var seeded = serverBase
+        seeded.localOrigin = true
+        seeded.serverBaselineFingerprint = baseline
+        let serverNew = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 3000, content: "server edit")
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: seeded, server: serverNew), .server)
+        // 真双改：新者胜。
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: localEdited, server: serverNew),
+                       .conflictServerWins)
+        var localNewer = localEdited
+        localNewer.updatedAt = 4000
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: localNewer, server: serverNew),
+                       .conflictLocalWins)
+        // 无基线老分叉默认本地胜；普通同步副本不胜。
+        var oldFork = localEdited
+        oldFork.serverBaselineFingerprint = nil
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: oldFork, server: serverNew), .local)
+        var plainCopy = localEdited
+        plainCopy.localOrigin = nil
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: plainCopy, server: serverBase), .server)
+        // 元标记（上锁）不算内容改动：指纹不变。
+        var locked = seeded
+        locked.faceLocked = 1
+        locked.updatedAt = 5000
+        XCTAssertEqual(BearyEntrySyncStore.contentFingerprint(locked), baseline)
+    }
+
+    func testSeedLocalCopyIfAbsentAndRefreshUnchangedCopy() {
+        let server = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 1000, content: "from mcp")
+        // 本地无副本：收藏／上锁先落本地，带 localOrigin＋基线。
+        XCTAssertTrue(BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: testAccountId, entry: server))
+        var stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.content, "from mcp")
+        XCTAssertEqual(stored?.localOrigin, true)
+        XCTAssertEqual(stored?.serverBaselineFingerprint,
+                       BearyEntrySyncStore.contentFingerprint(server))
+        // 服务端更新且本地没改过：再落一次刷新副本、基线推进。
+        let serverNew = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 2000, content: "mcp updated")
+        XCTAssertTrue(BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: testAccountId, entry: serverNew))
+        stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.content, "mcp updated")
+        XCTAssertEqual(stored?.serverBaselineFingerprint,
+                       BearyEntrySyncStore.contentFingerprint(serverNew))
+        // 本地已编辑（偏离基线）时不被显示版覆盖。
+        var localEdited = serverNew
+        localEdited.content = "local edit"
+        localEdited.localOrigin = true
+        localEdited.serverBaselineFingerprint = BearyEntrySyncStore.contentFingerprint(serverNew)
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: localEdited))
+        XCTAssertTrue(BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: testAccountId, entry: serverNew))
+        stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.content, "local edit")
+    }
+
+    func testProtectedEntriesSurviveSyncCleanupAndFullCommit() {
+        // 收藏／上锁／暗格副本（非 localOrigin 的存量副本）与本地
+        // 独有篇同为同步清理保留集；普通旧篇照常清。
+        var bookmarked = BearySyncTestHelpers.makeEntry(id: "fav", createdAtMs: 1735689600000)
+        bookmarked.authorId = testAccountId
+        var locked = BearySyncTestHelpers.makeEntry(id: "locked", createdAtMs: 1735689600000)
+        locked.faceLocked = 1
+        var vaulted = BearySyncTestHelpers.makeEntry(id: "vault", createdAtMs: 1735776000000)
+        vaulted.archived = 1
+        let stale = BearySyncTestHelpers.makeEntry(id: "stale", createdAtMs: 1735776000000)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [bookmarked, locked]))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-02", entries: [vaulted, stale]))
+        UserDefaults.standard.set(
+            ["fav": 123, "ghost": 456],
+            forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
+        defer {
+            UserDefaults.standard.removeObject(
+                forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
+        }
+        let protectedIds = Set(BearyEntrySyncStore.protectedLocalEntries(accountId: testAccountId)
+            .compactMap { $0.id })
+        // 收藏表里盘上无副本的 ghost 不计入保留集（标记计数不虚高）。
+        XCTAssertEqual(protectedIds, ["fav", "locked", "vault"])
+        XCTAssertTrue(BearyEntrySyncStore.cleanupDaysNotIn(
+            accountId: testAccountId, seenDayKeys: [], preservedIds: protectedIds))
+        XCTAssertEqual(Set((BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01") ?? [])
+            .compactMap { $0.id }), ["fav", "locked"])
+        XCTAssertEqual((BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02") ?? [])
+            .map { $0.id }, ["vault"])
+        // 整批换盘同样不删保留副本。
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
+            "2025-01-03": [BearySyncTestHelpers.makeEntry(id: "s1", createdAtMs: 1735862400000)],
+        ]))
+        XCTAssertEqual(Set((BearyEntrySyncStore.loadAllEntries(accountId: testAccountId) ?? [])
+            .compactMap { $0.id }), ["fav", "locked", "vault", "s1"])
+    }
+
+    func testSaveDayPreservingLocalOnlyConflictSnapshotDeduped() {
+        BearySyncConflictSnapshotStore.purgeAccount(accountId: testAccountId)
+        defer { BearySyncConflictSnapshotStore.purgeAccount(accountId: testAccountId) }
+        let serverBase = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 1000, content: "base")
+        var localEdited = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 2000, content: "local edit")
+        localEdited.localOrigin = true
+        localEdited.serverBaselineFingerprint = BearyEntrySyncStore.contentFingerprint(serverBase)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [localEdited]))
+        // 服务端旧版整日替换：本地已编辑版不被盖掉。
+        XCTAssertTrue(BearyEntrySyncStore.saveDayPreservingLocalOnly(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [serverBase]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.content,
+                       "local edit")
+        // 真双改且服务端更新：服务端胜落盘，本地输家存冲突快照；
+        // 重复合并同一冲突不重复存（指纹去重）。
+        let serverNew = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 3000, content: "server edit")
+        // 上一轮合并已把基线推进到 serverBase 指纹，本地仍偏离。
+        XCTAssertTrue(BearyEntrySyncStore.saveDayPreservingLocalOnly(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [serverNew]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.content,
+                       "server edit")
+        var snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(
+            accountId: testAccountId, entryId: "m1")
+        XCTAssertEqual(snapshots.map { $0.content }, ["local edit"])
+        XCTAssertTrue(BearySyncConflictSnapshotStore.saveConflictSnapshot(
+            accountId: testAccountId, entryId: "m1", content: "local edit", title: nil))
+        snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(
+            accountId: testAccountId, entryId: "m1")
+        XCTAssertEqual(snapshots.count, 1)
     }
     // MARK: - 本地墓碑（批1止血支3）
 

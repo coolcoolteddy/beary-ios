@@ -152,8 +152,11 @@ extension BearyEntrySync {
                 // 这里只是兜底。已与云端 id 对账且云端版本轮已拉到的
                 // lan 副本是陈旧副本，不保留（云端版为准）。
                 let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
+                // MCP 止血：保留集扩到收藏／上锁／暗格本地副本
+                // （protectedLocalEntries）——同步清理不删它们，
+                // 不发 PUT、不删服务器，长期收编清源另批。
                 var preservedIds = Set(
-                    BearyEntrySyncStore.localOnlyEntries(accountId: run.accountId)
+                    BearyEntrySyncStore.protectedLocalEntries(accountId: run.accountId)
                         .compactMap { $0.id })
                 if run.transportKind != .lan {
                     for entry in BearyLANIdMap.localLanEntries(accountId: run.accountId) {

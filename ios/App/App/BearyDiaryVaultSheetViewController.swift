@@ -553,6 +553,22 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let entryToSave = entry
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            // MCP 止血同类：篇只在服务端库、本地无副本时，落盘
+            // 副本打 localOrigin＋基线，同步清理保留、暗格列表
+            // 读得到；本地已有副本不改标记（正常同步篇不误标）。
+            var entryToSave = entryToSave
+            if let entryId = entryToSave.id, !entryId.isEmpty,
+               let createdAt = entryToSave.createdAt,
+               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entryToSave.tzName),
+               BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey)?
+                   .first(where: { $0.id == entryId }) == nil,
+               !entryToSave.isDeviceOnly {
+                entryToSave.localOrigin = true
+                if entryToSave.serverBaselineFingerprint == nil {
+                    entryToSave.serverBaselineFingerprint =
+                        BearyEntrySyncStore.contentFingerprint(entryToSave)
+                }
+            }
             _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
             // 隐私变更即时重算小组件快照（落盘后重算，读到的已是新态）：
             // 移入暗格的今天篇摘要不得残留在主屏／锁屏。
