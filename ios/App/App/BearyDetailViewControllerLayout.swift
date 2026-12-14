@@ -229,7 +229,8 @@ extension BearyDetailViewController {
         // 左缘对称（安全区 ±16），中心线与返回钮（closeButton，44 高）对齐。
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         moreButton.setImage(BearyFeedIconCache.image(named: "icon_more", pointSize: 24), for: .normal)
-        moreButton.tintColor = BearyColors.gray
+        // 玻璃圆内三点与返回箭头同墨色（裸钮时是灰，套圆后对齐左钮）。
+        moreButton.tintColor = BearyColors.ink
         moreButton.adjustsImageWhenHighlighted = false
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")

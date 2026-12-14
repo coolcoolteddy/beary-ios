@@ -991,6 +991,18 @@ final class BearyProgressiveBlurView: UIView {
 /// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
 final class BearyGlassButton: BearyHit44Button {
     private var glassView: UIVisualEffectView?
+    /// iOS 26+ interactive 玻璃走官方 UIButton.Configuration.glass()／
+    /// prominentGlass()（2026-12-14 Li 真机：手插 UIGlassEffect 子视图
+    /// 长按拖动不形变——effectView 关了交互防死钮，触摸根本到不了玻璃层；
+    /// 就算打开交互也只有高光跟随，官方按压／拖动形变是系统按钮配置
+    /// 自带的）。非 interactive（登录 pill）与低版本保留手插毛玻璃子视图。
+    private(set) var usesSystemGlass = false
+    private var storedImage: UIImage?
+    private var storedTitle: String?
+    private var storedTitleColor: UIColor?
+    private var appliedFont: UIFont?
+    private var appliedInsets: UIEdgeInsets?
+    private var applyingSystemGlass = false
 
     /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink
     /// （2026-11-04 黑白灰）；编辑器保存胶囊可保存态与右下悬浮 + 置
@@ -1031,14 +1043,76 @@ final class BearyGlassButton: BearyHit44Button {
     override func tintColorDidChange() {
         super.tintColorDidChange()
         imageView?.tintColor = tintColor
+        if usesSystemGlass, !applyingSystemGlass { applySystemGlass() }
     }
 
     override func setImage(_ image: UIImage?, for state: UIControl.State) {
         super.setImage(image, for: state)
         imageView?.tintColor = tintColor
+        if state == .normal {
+            storedImage = image
+            if usesSystemGlass { applySystemGlass() }
+        }
+    }
+
+    override func setTitle(_ title: String?, for state: UIControl.State) {
+        super.setTitle(title, for: state)
+        if state == .normal {
+            storedTitle = title
+            if usesSystemGlass { applySystemGlass() }
+        }
+    }
+
+    override func setTitleColor(_ color: UIColor?, for state: UIControl.State) {
+        super.setTitleColor(color, for: state)
+        if state == .normal {
+            storedTitleColor = color
+            if usesSystemGlass { applySystemGlass() }
+        }
+    }
+
+    /// 官方玻璃配置：橙 tint（保存胶囊／悬浮 +）走 prominentGlass，
+    /// 其余 glass()；前景恒显式写（storedTitleColor 优先、否则 tintColor），
+    /// 不靠系统对比色猜（橙底须 onBrand 黑字）。font／insets 由调用方
+    /// 旧写法（titleLabel.font／contentEdgeInsets）同步进来，见 layoutSubviews。
+    private func applySystemGlass() {
+        guard #available(iOS 26.0, *), usesSystemGlass else { return }
+        applyingSystemGlass = true
+        defer { applyingSystemGlass = false }
+        let prominent = glassTint == BearyColors.orange
+        var config: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+        config.baseBackgroundColor = glassTint
+        let foreground = storedTitleColor ?? tintColor
+        config.baseForegroundColor = foreground
+        config.image = storedImage
+        config.title = storedTitle
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(
+            top: contentEdgeInsets.top, leading: contentEdgeInsets.left,
+            bottom: contentEdgeInsets.bottom, trailing: contentEdgeInsets.right)
+        if let font = titleLabel?.font {
+            appliedFont = font
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { container in
+                var container = container
+                container.font = font
+                return container
+            }
+        }
+        appliedInsets = contentEdgeInsets
+        configuration = config
     }
 
     private func rebuildGlass() {
+        if #available(iOS 26.0, *), glassInteractive {
+            glassView?.removeFromSuperview()
+            glassView = nil
+            usesSystemGlass = true
+            applySystemGlass()
+            setNeedsLayout()
+            return
+        }
+        usesSystemGlass = false
+        configuration = nil
         glassView?.removeFromSuperview()
         let gv = BearyGlass.effectView(tint: glassTint, interactive: glassInteractive, capsule: true)
         gv.translatesAutoresizingMaskIntoConstraints = false
@@ -1080,6 +1154,12 @@ final class BearyGlassButton: BearyHit44Button {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 调用方旧写法后设 font／contentEdgeInsets 时同步进官方配置
+        // （配置的 transformer 会盖 titleLabel.font，不同步字号就回默认）。
+        if usesSystemGlass, !applyingSystemGlass,
+           titleLabel?.font != appliedFont || contentEdgeInsets != appliedInsets {
+            applySystemGlass()
+        }
         glassView?.layer.cornerRadius = bounds.height / 2
         glassView?.clipsToBounds = true
         // 每轮布局后重申层序：UIButton 在状态/布局变化时会重排自带

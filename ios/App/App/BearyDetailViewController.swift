@@ -260,8 +260,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 右上角 ⋯ 钮：时间线 moreButton 同款图标，帧 44×44、图标居中，
     /// 挂顶栏右上角、与返回钮同一中心线（2026-11-12 Li 定：从作者行挪上来）；
-    /// 作者行不再给 ⋯ 留位。
-    let moreButton = BearyHit44Button(type: .custom)
+    /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
+    /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
+    let moreButton = BearyGlassButton.navCircle(type: .custom)
     let bodyLabel = UILabel()
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
