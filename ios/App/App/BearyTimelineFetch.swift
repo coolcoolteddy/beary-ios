@@ -562,60 +562,135 @@ extension BearyTimelineViewController {
         BearyAPI.shared.fetchEntries(scope: .timeline, limit: pageLimit, before: lastCreated, beforeId: lastEntryIdValue) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
-                strongSelf.timelineLoadingMore = false
                 // 80 包 A3：离页（容器切页改 isHidden）或首屏已重拉时丢弃分页回包，
                 // 只复位 loading 标记，不动模型与表。
                 guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
-                      nextPageSeq == strongSelf.timelineFirstPageSeq else { return }
+                      nextPageSeq == strongSelf.timelineFirstPageSeq else {
+                    strongSelf.timelineLoadingMore = false
+                    return
+                }
                 switch result {
                 case .success(let list):
-                    let fresh = list.entries ?? []
-                    var known: Set<String> = []
-                    for entry in strongSelf.timelineEntries {
-                        if let entryIdValue = entry.id { known.insert(entryIdValue) }
-                    }
-                    for entry in fresh {
+                    strongSelf.timelineLoadingMore = false
+                    let rawPage = list.entries ?? []
+                    // 在线页与已显示（含此前离线本地页）按 id 去重合并，
+                    // 重叠篇不重复出；hasMore 按原始页宽算。
+                    var known = Set(strongSelf.timelineEntries.compactMap { $0.id })
+                    var fresh: [Entry] = []
+                    for entry in rawPage {
                         guard let entryIdValue = entry.id, !known.contains(entryIdValue) else { continue }
-                        strongSelf.timelineEntries.append(entry)
+                        fresh.append(entry)
                         known.insert(entryIdValue)
                     }
-                    strongSelf.timelineHasMore = fresh.count >= strongSelf.pageLimit
-                    strongSelf.timelinePageFailed = false
-                    // 审计 r16 第 17 项：分页成功即清退避计数与窗口。
-                    strongSelf.timelinePageFailureCount = 0
-                    strongSelf.timelinePageRetryNotBefore = nil
-                    if let diff = strongSelf.appendedPageDiff(oldSections: oldSections),
-                       strongSelf.tableView.window != nil {
-                        // 减动效时不排错峰队列，直接插行终值。
-                        if UIAccessibility.isReduceMotionEnabled == false {
-                            strongSelf.staggerInsertOrder = Dictionary(uniqueKeysWithValues: diff.stagger.enumerated().map { ($0.element, $0.offset) })
-                            // 审计 r16 第 10 项：分页追加行按分页档入场（50ms／24pt）。
-                            strongSelf.staggerInsertFirstLoad = false
-                            strongSelf.staggerQueueGeneration = strongSelf.staggerGeneration
-                        }
-                        strongSelf.tableView.performBatchUpdates({
-                            if !diff.sections.isEmpty { strongSelf.tableView.insertSections(diff.sections, with: .none) }
-                            if !diff.rows.isEmpty { strongSelf.tableView.insertRows(at: diff.rows, with: .none) }
-                        }, completion: nil)
-                    } else {
-                        strongSelf.tableView.reloadData()
-                    }
-                    // 140 止血：分页尾巴下移后，新覆盖范围内的本地
-                    // 独有篇并回模型（seq 守卫同首屏）。
-                    strongSelf.mergeLocalOnlyIntoTimeline(seq: nextPageSeq)
+                    strongSelf.applyTimelineNextPage(
+                        fresh: fresh,
+                        hasMore: rawPage.count >= strongSelf.pageLimit,
+                        oldSections: oldSections, seq: nextPageSeq)
+                    strongSelf.updateChrome()
                 case .failure:
-                    // G15：分页失败 toast，并保持脚部可重试（hasMore 不动、
-                    // updateFooter 出“加载失败，重试”）。
-                    strongSelf.timelinePageFailed = true
-                    // 审计 r16 第 17 项：指数退避 2s 起、翻倍、上限 30s。
-                    strongSelf.timelinePageFailureCount += 1
-                    let backoff = min(2.0 * pow(2.0, Double(strongSelf.timelinePageFailureCount - 1)), 30.0)
-                    strongSelf.timelinePageRetryNotBefore = ProcessInfo.processInfo.systemUptime + backoff
-                    strongSelf.showTimelineToast(message: NSLocalizedString("common.load_failed", comment: ""))
+                    // 本地化批3支9：翻页失败先按尾条游标从本地存档切一页
+                    // （离线也能往下翻已同步的旧篇），切不到才走原失败态。
+                    // 读盘期间 timelineLoadingMore 保持 true，防重复触发。
+                    strongSelf.loadTimelineNextPageFromLocalArchive(
+                        cursorCreatedAt: lastCreated, cursorId: lastEntryIdValue,
+                        oldSections: oldSections, seq: nextPageSeq)
                 }
+            }
+        }
+    }
+
+    /// 分页一页落表（在线页与离线本地页共用）：追加已去重的新篇、
+    /// 定 hasMore、清失败退避、插行 diff（对不上回落 reloadData），
+    /// 尾巴下移后并回新覆盖范围内的本地独有篇。
+    func applyTimelineNextPage(fresh: [Entry], hasMore: Bool, oldSections: [DaySection], seq: Int) {
+        timelineEntries.append(contentsOf: fresh)
+        timelineHasMore = hasMore
+        timelinePageFailed = false
+        // 审计 r16 第 17 项：分页成功即清退避计数与窗口。
+        timelinePageFailureCount = 0
+        timelinePageRetryNotBefore = nil
+        if let diff = appendedPageDiff(oldSections: oldSections),
+           tableView.window != nil {
+            // 减动效时不排错峰队列，直接插行终值。
+            if UIAccessibility.isReduceMotionEnabled == false {
+                staggerInsertOrder = Dictionary(uniqueKeysWithValues: diff.stagger.enumerated().map { ($0.element, $0.offset) })
+                // 审计 r16 第 10 项：分页追加行按分页档入场（50ms／24pt）。
+                staggerInsertFirstLoad = false
+                staggerQueueGeneration = staggerGeneration
+            }
+            tableView.performBatchUpdates({
+                if !diff.sections.isEmpty { self.tableView.insertSections(diff.sections, with: .none) }
+                if !diff.rows.isEmpty { self.tableView.insertRows(at: diff.rows, with: .none) }
+            }, completion: nil)
+        } else {
+            tableView.reloadData()
+        }
+        // 140 止血：分页尾巴下移后，新覆盖范围内的本地
+        // 独有篇并回模型（seq 守卫同首屏）。
+        mergeLocalOnlyIntoTimeline(seq: seq)
+    }
+
+    /// 服务端翻页失败后的本地存档切页：账号桶为登录账号、从未登录的
+    /// 游客为 -1 桶；登录过又退出的身份不读 -1（游客篇不串给旧账号态）。
+    /// 暗格篇不进时间线（分区渲染同口径，先滤掉免得一页全是不可见行）；
+    /// 上锁篇留行走卡片遮罩，与在线页一致。本地切到篇即按成功落表；
+    /// 切不到（无存档/游标后无匹配篇）才走原失败 toast＋退避，
+    /// hasMore 不动、联网后仍可重试服务端续拉。
+    func loadTimelineNextPageFromLocalArchive(cursorCreatedAt: Int, cursorId: String, oldSections: [DaySection], seq: Int) {
+        let accountId = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+        guard let accountId = accountId else {
+            finishTimelineNextPageFailure()
+            return
+        }
+        let seenIds = Set(timelineEntries.compactMap { $0.id })
+        let limit = pageLimit
+        dayDiskReadQueue.async { [weak self] in
+            let page = BearyEntrySyncStore.localArchivePage(
+                accountId: accountId,
+                beforeCreatedAt: cursorCreatedAt, beforeId: cursorId,
+                limit: limit, seenIds: seenIds,
+                include: { !$0.isArchived })
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.timelineLoadingMore = false
+                // 读盘期间首屏重拉/离页/切号/尾条已变：本地页作废，
+                // 不动模型与表（新一轮加载自会渲染）。
+                let currentAccountId = SessionManager.shared.currentUser?.id
+                    ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+                guard seq == strongSelf.timelineFirstPageSeq,
+                      strongSelf.view.window != nil, strongSelf.view.isHidden == false,
+                      currentAccountId == accountId,
+                      strongSelf.timelineEntries.last?.id == cursorId else { return }
+                guard let page = page, !page.entries.isEmpty else {
+                    strongSelf.finishTimelineNextPageFailure()
+                    return
+                }
+                // 完整存档切到底才关 hasMore；半截盘切完保留，
+                // 联网后下一次翻页走服务端、按 id 去重合并。
+                strongSelf.applyTimelineNextPage(
+                    fresh: page.entries,
+                    hasMore: !page.exhaustedArchive,
+                    oldSections: oldSections, seq: seq)
                 strongSelf.updateChrome()
             }
         }
+    }
+
+    /// 翻页彻底失败（服务端失败且本地也切不到）：原失败态一字不动——
+    /// toast、脚部可重试、指数退避。调用方须已复位 timelineLoadingMore
+    /// （无账号桶直达时本函数一并复位）。
+    func finishTimelineNextPageFailure() {
+        timelineLoadingMore = false
+        // G15：分页失败 toast，并保持脚部可重试（hasMore 不动、
+        // updateFooter 出“加载失败，重试”）。
+        timelinePageFailed = true
+        // 审计 r16 第 17 项：指数退避 2s 起、翻倍、上限 30s。
+        timelinePageFailureCount += 1
+        let backoff = min(2.0 * pow(2.0, Double(timelinePageFailureCount - 1)), 30.0)
+        timelinePageRetryNotBefore = ProcessInfo.processInfo.systemUptime + backoff
+        showTimelineToast(message: NSLocalizedString("common.load_failed", comment: ""))
+        updateChrome()
     }
 
     /// 分页追加的行 diff：追加页只能出现在尾部分区（旧分区键序列必须是新分区的前缀，
