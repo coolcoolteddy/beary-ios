@@ -229,36 +229,38 @@ enum BearyLocalizedDate {
     /// X 分钟前：中文走 catalog（date.relative.minutesAgo），非中文如 5 minutes ago。
     /// 私信／通知用；日记去“前”走 diaryMinutesString。
     static func minutesAgoString(_ value: Int) -> String {
-        if isChinese { return String(format: NSLocalizedString("date.relative.minutesAgo", comment: ""), value) }
+        if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.minutesAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 60))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
     /// X 小时前：中文走 catalog（date.relative.hoursAgo），非中文如 2 hours ago。
     /// 私信／通知用；日记去“前”走 diaryHoursString。
     static func hoursAgoString(_ value: Int) -> String {
-        if isChinese { return String(format: NSLocalizedString("date.relative.hoursAgo", comment: ""), value) }
+        if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.hoursAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 3600))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
     /// X 天前：中文走 catalog（date.relative.daysAgo），非中文如 3 days ago（1 天为 yesterday）。
     /// 私信／通知用；日记去“前”走 diaryDaysString。
     static func daysAgoString(_ value: Int) -> String {
-        if isChinese { return String(format: NSLocalizedString("date.relative.daysAgo", comment: ""), value) }
+        if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.daysAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 24 * 3600))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
 
     /// 日记相对时间（2026-11-25 Li 定去“前”）：X 分钟／X 小时／X 天，中英文都走
     /// catalog（date.relative.minutes／hours／days），不带“前”／"ago"。
+    /// 英文单复数走 catalog plural variation，须 localizedStringWithFormat
+    /// 才会按数量选 one／other，String(format:) 不处理 stringsdict 复数规则。
     /// 刚刚／昨天／前天不动（前天是一个词，不是后缀）。
     static func diaryMinutesString(_ value: Int) -> String {
-        String(format: NSLocalizedString("date.relative.minutes", comment: ""), value)
+        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.minutes", comment: "") as NSString, value) as String
     }
     static func diaryHoursString(_ value: Int) -> String {
-        String(format: NSLocalizedString("date.relative.hours", comment: ""), value)
+        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.hours", comment: "") as NSString, value) as String
     }
     static func diaryDaysString(_ value: Int) -> String {
-        String(format: NSLocalizedString("date.relative.days", comment: ""), value)
+        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.days", comment: "") as NSString, value) as String
     }
 
     /// “今天／昨天”：中文走 catalog（date.relative.today／yesterday），非中文走 doesRelativeDateFormatting（如 Today／Yesterday）。

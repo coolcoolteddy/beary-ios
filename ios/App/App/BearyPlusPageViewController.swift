@@ -12,8 +12,8 @@ import UIKit
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
 // 以最新截图为准；后者功能被 CTA 覆盖）。价格无划线原价（Li 2026-12-13 定）。
 // 购买与恢复走 RevenueCat 默认 Offering；拉不到时回落到按商品 ID 拉
-// （loadProducts）。价格取自 StoreKit 商品，未拉到时先显示 Li 定价
-// （月 ¥6／年 ¥25／永久 ¥68）作兜底，不留空。
+// （loadProducts）。价格只取 StoreKit 商品的本地化售价；未拉到时显示
+// 占位，不写死任何币种定价（海外区显示人民币价会误导，定价改了也会过期）。
 // 入口：设置页顶部 Plus 行与各功能门撞门直跳（hidePlusForLaunch 已关）。
 // 解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕），锚点改到价格卡皇冠图。
 
@@ -575,58 +575,42 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// 档位当前售价（显示串＋数值）：有首年优惠时按首年价卖；
-    /// 商品未拉到时回落 Li 定价（月 ¥6／年 ¥25／永久 ¥68）。
-    private func effectivePrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal) {
-        if let product = BearyRevenueCat.shared.product(for: plan) {
-            if let intro = product.subscription?.introductoryOffer {
-                return (intro.displayPrice, intro.price)
-            }
-            return (product.displayPrice, product.price)
+    /// 商品未拉到时为 nil，界面显示占位，不编造价格。
+    private func effectivePrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
+        guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
+        if let intro = product.subscription?.introductoryOffer {
+            return (intro.displayPrice, intro.price)
         }
-        return (fallbackDisplayPrice(for: plan), fallbackValue(for: plan))
+        return (product.displayPrice, product.price)
     }
 
-    /// 档位常规价（续费价）：首年优惠不影响续费，续费永远按常规价。
-    private func regularPrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal) {
-        if let product = BearyRevenueCat.shared.product(for: plan) {
-            return (product.displayPrice, product.price)
-        }
-        return (fallbackDisplayPrice(for: plan), fallbackValue(for: plan))
+    /// 档位常规价（续费价）：首年优惠不影响续费，续费永远按常规价；
+    /// 商品未拉到时为 nil。
+    private func regularPrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
+        guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
+        return (product.displayPrice, product.price)
     }
 
-    private func fallbackDisplayPrice(for plan: BearyPlusProduct) -> String {
-        switch plan {
-        case .monthly: return "¥6"
-        case .yearly: return "¥25"
-        case .lifetime: return "¥68"
-        }
-    }
-
-    private func fallbackValue(for plan: BearyPlusProduct) -> Decimal {
-        switch plan {
-        case .monthly: return 6
-        case .yearly: return 25
-        case .lifetime: return 68
-        }
-    }
-
-    /// 金额格式化：有商品时走商品的本地化格式，否则走人民币格式。
+    /// 金额格式化：走商品的本地化格式；无商品时占位（调用方已先判空，
+    /// 这里只是防御，不回落任何币种）。
     private func formatPrice(_ value: Decimal, for plan: BearyPlusProduct) -> String {
-        if let product = BearyRevenueCat.shared.product(for: plan) {
-            return product.priceFormatStyle.format(value)
-        }
-        return value.formatted(.currency(code: "CNY"))
+        guard let product = BearyRevenueCat.shared.product(for: plan) else { return "—" }
+        return product.priceFormatStyle.format(value)
     }
 
     /// 价格卡整卡刷新（跟选中档位变；商品拉到后重刷一次）。
     private func updatePriceCard() {
         guard let priceMainLabel else { return }
-        let (display, _) = effectivePrice(for: selectedPlan)
+        let display = effectivePrice(for: selectedPlan)?.display ?? "—"
         let suffix: String
-        switch selectedPlan {
-        case .monthly: suffix = NSLocalizedString("plus.plan.per_month", comment: "")
-        case .yearly: suffix = NSLocalizedString("plus.plan.per_year", comment: "")
-        case .lifetime: suffix = ""
+        if effectivePrice(for: selectedPlan) == nil {
+            suffix = ""
+        } else {
+            switch selectedPlan {
+            case .monthly: suffix = NSLocalizedString("plus.plan.per_month", comment: "")
+            case .yearly: suffix = NSLocalizedString("plus.plan.per_year", comment: "")
+            case .lifetime: suffix = ""
+            }
         }
         priceMainLabel.attributedText = planPriceAttributed(main: display, suffix: suffix)
         updatePerDayLine()
@@ -645,7 +629,13 @@ final class BearyPlusPageViewController: UIViewController {
         case .lifetime:
             pricePerDayLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
         case .monthly, .yearly:
-            let (_, value) = effectivePrice(for: selectedPlan)
+            guard let value = effectivePrice(for: selectedPlan)?.value else {
+                // 价格未拉到：留一行占位保卡高恒定，不写日均金额。
+                pricePerDayLabel.text = " "
+                pricePerDayLabel.isAccessibilityElement = false
+                return
+            }
+            pricePerDayLabel.isAccessibilityElement = true
             let days: Decimal = selectedPlan == .monthly ? 30 : 365
             let daily = value / days
             let dailyText: String
@@ -667,9 +657,14 @@ final class BearyPlusPageViewController: UIViewController {
     /// 不隐藏收缩，整页不跳。
     private func updateSaveLine() {
         guard let priceSaveLabel else { return }
-        let savings = selectedPlan == .yearly
-            ? effectivePrice(for: .monthly).value * 12 - effectivePrice(for: .yearly).value
-            : 0
+        let savings: Decimal
+        if selectedPlan == .yearly,
+           let monthly = effectivePrice(for: .monthly)?.value,
+           let yearly = effectivePrice(for: .yearly)?.value {
+            savings = monthly * 12 - yearly
+        } else {
+            savings = 0
+        }
         guard savings > 0 else {
             priceSaveLabel.text = " "
             priceSaveLabel.isAccessibilityElement = false
@@ -1009,11 +1004,16 @@ final class BearyPlusPageViewController: UIViewController {
         topRestoreButton?.isHidden = isPlusValue
     }
 
-    /// CTA 标题：戴上 👑Plus · 价／期（价格跟选中档位走；商品未拉到时回落 Li 定价）。
+    /// CTA 标题：戴上 👑Plus · 价／期（价格跟选中档位走；商品未拉到时
+    /// 只写开通 Plus、不带价格，点按仍会重拉商品）。
     private func updateCTA() {
         guard !isPlusValue else { return }
-        let priceText = priceText(for: selectedPlan, useEffective: true)
-        let text = String(format: NSLocalizedString("plus.paywall.cta", comment: ""), priceText)
+        let text: String
+        if let priceText = priceText(for: selectedPlan, useEffective: true) {
+            text = String(format: NSLocalizedString("plus.paywall.cta", comment: ""), priceText)
+        } else {
+            text = NSLocalizedString("plus.cta.subscribe", comment: "")
+        }
         // A 版 CTA 橙底黑字，皇冠也染黑（与 onBrand 橙底前景口径一致）。
         mainButton.setAttributedTitle(
             attributedWithCrown(text, font: BearyDynamicType.pageTitleFont(), color: BearyColors.onBrand, crownSize: 20, crownTint: BearyColors.onBrand),
@@ -1021,10 +1021,10 @@ final class BearyPlusPageViewController: UIViewController {
         )
     }
 
-    /// 档位价格串（价＋周期后缀）：包月“¥6/月”、包年“¥25/年”、永久“¥68”。
+    /// 档位价格串（价＋周期后缀），如包月“¥6/月”；商品未拉到时为 nil。
     /// useEffective 为 true 时取当前售价（含首年优惠），否则取常规价（续费价）。
-    private func priceText(for plan: BearyPlusProduct, useEffective: Bool) -> String {
-        let (display, _) = useEffective ? effectivePrice(for: plan) : regularPrice(for: plan)
+    private func priceText(for plan: BearyPlusProduct, useEffective: Bool) -> String? {
+        guard let display = (useEffective ? effectivePrice(for: plan) : regularPrice(for: plan))?.display else { return nil }
         switch plan {
         case .monthly: return display + NSLocalizedString("plus.plan.per_month", comment: "")
         case .yearly: return display + NSLocalizedString("plus.plan.per_year", comment: "")
@@ -1033,7 +1033,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// CTA 下的续费行（跟选中套餐变；已开通只留取消提示；
-    /// 商品未拉到时先按 Li 定价写）。
+    /// 商品未拉到时只写续费口径、不带价格）。
     private func updateRenewNote() {
         guard !isPlusValue else {
             renewNoteLabel.text = NSLocalizedString("plus.cancel_note", comment: "")
@@ -1041,11 +1041,18 @@ final class BearyPlusPageViewController: UIViewController {
         }
         switch selectedPlan {
         case .monthly, .yearly:
-            renewNoteLabel.text = String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText(for: selectedPlan, useEffective: false))
+            if let priceText = priceText(for: selectedPlan, useEffective: false) {
+                renewNoteLabel.text = String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
+            } else {
+                renewNoteLabel.text = NSLocalizedString("plus.plans.renew_note", comment: "")
+            }
         case .lifetime:
-            let (display, _) = regularPrice(for: .lifetime)
-            let price = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display
-            renewNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_one_time", comment: ""), price)
+            if let display = regularPrice(for: .lifetime)?.display {
+                let price = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display
+                renewNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_one_time", comment: ""), price)
+            } else {
+                renewNoteLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
+            }
         }
     }
 
