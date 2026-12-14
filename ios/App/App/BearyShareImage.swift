@@ -706,7 +706,12 @@ final class BearyShareImageOptionsViewController: UIViewController {
     // MARK: - 弹出
 
     static func show(from presenter: UIViewController, entry: Entry) {
-        let sheet = BearyShareImageOptionsViewController(entry: entry, presenter: presenter)
-        BearySystemSheet.present(sheet, from: presenter)
+        // 日记上锁：保存为图片等于把内容渲染成图带走，先验 Face ID
+        // （揭示期内免验）；取消／失败不弹选项页。
+        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak presenter] granted in
+            guard granted, let presenter = presenter else { return }
+            let sheet = BearyShareImageOptionsViewController(entry: entry, presenter: presenter)
+            BearySystemSheet.present(sheet, from: presenter)
+        }
     }
 }

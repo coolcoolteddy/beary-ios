@@ -131,26 +131,32 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let viewerEntry = sections[indexPath.section].entries[entryRow]
         cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail in
             guard let self = self, self.presentedViewController == nil else { return }
-            // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
-            if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
-                self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
-                    viewer.dismissOriginProvider = { [weak self] index in
-                        guard let self = self else { return nil }
-                        let sections = self.currentSections()
-                        for (sectionIndex, section) in sections.enumerated() {
-                            if let row = section.entries.firstIndex(where: { $0.id == viewerEntry.id }),
-                               let cell = self.tableView.cellForRow(at: IndexPath(row: row, section: sectionIndex)) as? BearyTimelineCell {
-                                return cell.thumbOrigin(at: index)
-                            }
-                        }
-                        return nil
+            // 日记上锁容器层双保险：cell 层已验，这里再核日文件最新锁态，
+            // 防复用串篇／锁态刚变更时灯箱直达（揭示期内免验）。
+            if BearyDiaryLock.isLocked(entry: viewerEntry),
+               !BearyDiaryLock.isRevealed(entry: viewerEntry) {
+                BearyDiaryLock.requestAccessIfLocked(entry: viewerEntry, allowRevealed: true) { [weak self] granted in
+                    guard granted, let self = self else { return }
+                    BearyDiaryLock.dissolveFoamIfVisible(entry: viewerEntry) { [weak self] in
+                        self?.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
+                                                         originFrame: originFrame, thumbnail: thumbnail)
                     }
                 }
                 return
             }
-            self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
-                // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
-                // 行已滚出视口或被复用时返回 nil、走淡出兜底。
+            self.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
+                                            originFrame: originFrame, thumbnail: thumbnail)
+        }
+        return cell
+    }
+
+    /// 时间线灯箱呈现本体（上锁门通过后落点；原 onTapImages 函数体搬移）。
+    private func presentTimelineImageViewer(entry viewerEntry: Entry, keys: [String], index: Int,
+                                            originFrame: CGRect?, thumbnail: UIImage?) {
+        guard presentedViewController == nil else { return }
+        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
+        if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
+            self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
                 viewer.dismissOriginProvider = { [weak self] index in
                     guard let self = self else { return nil }
                     let sections = self.currentSections()
@@ -163,8 +169,23 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     return nil
                 }
             }
+            return
         }
-        return cell
+        self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
+            // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
+            // 行已滚出视口或被复用时返回 nil、走淡出兜底。
+            viewer.dismissOriginProvider = { [weak self] index in
+                guard let self = self else { return nil }
+                let sections = self.currentSections()
+                for (sectionIndex, section) in sections.enumerated() {
+                    if let row = section.entries.firstIndex(where: { $0.id == viewerEntry.id }),
+                       let cell = self.tableView.cellForRow(at: IndexPath(row: row, section: sectionIndex)) as? BearyTimelineCell {
+                        return cell.thumbOrigin(at: index)
+                    }
+                }
+                return nil
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {

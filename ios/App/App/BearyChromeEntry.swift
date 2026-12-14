@@ -21,9 +21,19 @@ extension BearyChromeViewController {
     /// 通过才进详情；取消／失败留在原页、不跳页。每次点开都验，不做会话内免验。
     /// 锁态以本机日文件为准（BearyDiaryLock.isLocked），不只信传入的 flag。
     func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
-        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+        // 剧透泡沫：已上锁未揭示先验锁，验过卡上泡沫逐行消散再进详情；
+        // 揭示期内免验直进。找不到在屏卡（深链等）消散步自动跳过。
+        let wasFoamActive = BearyDiaryLock.isLocked(entry: entry)
+            && !BearyDiaryLock.isRevealed(entry: entry)
+        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
             guard let self = self, granted else { return }
-            self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+            guard wasFoamActive else {
+                self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+                return
+            }
+            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
+                self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+            }
         }
     }
 
@@ -174,9 +184,17 @@ extension BearyChromeViewController {
     /// fetch 后的统一路由——日记上锁门（2026-12-11）：服务端回包没有 faceLocked
     /// 列，锁态只看本机日文件；已上锁先过 Face ID，通过才走可见性门进详情。
     func routeFetchedEntry(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
-        BearyDiaryLock.requestAccessIfLocked(entry: fetched) { [weak self] granted in
+        let wasFoamActive = BearyDiaryLock.isLocked(entry: fetched)
+            && !BearyDiaryLock.isRevealed(entry: fetched)
+        BearyDiaryLock.requestAccessIfLocked(entry: fetched, allowRevealed: true) { [weak self] granted in
             guard let self = self, granted else { return }
-            self.routeFetchedEntryVerified(fetched, request: request, source: source)
+            guard wasFoamActive else {
+                self.routeFetchedEntryVerified(fetched, request: request, source: source)
+                return
+            }
+            BearyDiaryLock.dissolveFoamIfVisible(entry: fetched) { [weak self] in
+                self?.routeFetchedEntryVerified(fetched, request: request, source: source)
+            }
         }
     }
 

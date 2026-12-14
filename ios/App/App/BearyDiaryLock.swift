@@ -1,7 +1,8 @@
 import UIKit
 
 // ===== 日记上锁（2026-12-11 Li 定）=====
-// 与暗格不同：上锁的日记依旧留在时间线（标题／正文／标签盖重模糊＋时间行小锁），
+// 与暗格不同：上锁的日记依旧留在时间线（标题／正文／图片／位置标签分区域盖
+// 剧透泡沫＋时间行小锁，时间／菜单／操作行清晰），
 // 点开、编辑、删除、看快照、引用都要先过 Face ID；置顶、收藏不露内容，不用验。
 // 验证复用应用锁同款 LAContext（BearyAppLockSettings.evaluate，生物识别或
 // 设备密码均可，取消／失败返回 false、无跳过）；每次点开都验，不做会话内免验。
@@ -94,16 +95,109 @@ enum BearyDiaryLock {
         return copy
     }
 
+    // MARK: - 揭示态（2026-12-14 Li 定剧透泡沫）
+
+    /// 已验锁揭示的篇 id（仅内存）：点上锁卡／图片过 Face ID 后泡沫逐行
+    /// 消散、卡片原地露出，揭示期内再点进详情／灯箱不再重复验；退后台
+    /// 即清（见 ensureRevealResetObserver），下次回前台重新糊上。编辑／
+    /// 删除／快照不吃揭示态，仍每次验（requestAccessIfLocked 默认口径）。
+    private static var revealedEntryIds: Set<String> = []
+
+    /// 揭示态清除通知：退后台清账后在屏 cell 据此重新糊上，
+    /// 不等下次 configure（防回前台内容裸奔、VoiceOver 可读）。
+    static let revealClearedNotification = Notification.Name("BearyDiaryLockRevealCleared")
+    private static var accessInFlight: [String: [(Bool) -> Void]] = [:]
+    private static var revealResetObserverInstalled = false
+
+    static func isRevealed(entry: Entry) -> Bool {
+        guard let id = entry.id, !id.isEmpty else { return false }
+        return revealedEntryIds.contains(id)
+    }
+
+    private static func markRevealed(entry: Entry) {
+        guard let id = entry.id, !id.isEmpty else { return }
+        revealedEntryIds.insert(id)
+        ensureRevealResetObserver()
+    }
+
+    private static func ensureRevealResetObserver() {
+        guard !revealResetObserverInstalled else { return }
+        revealResetObserverInstalled = true
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main) { _ in
+            guard !revealedEntryIds.isEmpty else { return }
+            revealedEntryIds.removeAll()
+            NotificationCenter.default.post(name: revealClearedNotification, object: nil)
+        }
+    }
+
     /// 看内容前验锁：未上锁直接放行；已上锁弹 Face ID，通过调 completion(true)，
-    /// 取消／失败调 completion(false)、不跳页。
-    static func requestAccessIfLocked(entry: Entry, completion: @escaping (Bool) -> Void) {
+    /// 取消／失败调 completion(false)、不跳页。allowRevealed=true 的看内容入口
+    /// （进详情／灯箱／分享图）在揭示期内免验；编辑／删除／快照传默认 false，
+    /// 揭示了也照样每次验。验通过即记揭示态（泡沫消散由调用方接
+    /// dissolveFoamIfVisible 播）。
+    static func requestAccessIfLocked(entry: Entry, allowRevealed: Bool = false,
+                                      completion: @escaping (Bool) -> Void) {
         guard isLocked(entry: entry) else {
             completion(true)
             return
         }
+        if allowRevealed, isRevealed(entry: entry) {
+            completion(true)
+            return
+        }
+        // 防连点双弹 Face ID：同篇验锁在途时后到的 completion 排队等同一结论。
+        if let id = entry.id, !id.isEmpty, accessInFlight[id] != nil {
+            accessInFlight[id]?.append(completion)
+            return
+        }
+        if let id = entry.id, !id.isEmpty {
+            accessInFlight[id] = []
+        }
         BearyAppLockSettings.evaluate(
-            reason: NSLocalizedString("diary.lock.view_reason", comment: ""),
-            completion: completion)
+            reason: NSLocalizedString("diary.lock.view_reason", comment: "")) { granted in
+            if granted { markRevealed(entry: entry) }
+            completion(granted)
+            if let id = entry.id, let queued = accessInFlight.removeValue(forKey: id) {
+                queued.forEach { $0(granted) }
+            }
+        }
+    }
+
+    // MARK: - 泡沫消散注册表
+
+    /// 在屏泡沫遮罩弱注册表（entryId → 遮罩）：验锁通过后按 id 找到可见
+    /// 那张卡播逐行消散；同篇多卡同屏（时间线＋个人页）取在 window 里的
+    /// 一张播，其余靠揭示态在下次 configure 时直接露。复用／离屏即注销，
+    /// 防串篇。
+    private static var foamViewsByEntryId: [String: WeakFoamBox] = [:]
+
+    private final class WeakFoamBox {
+        weak var view: BearyDiaryLockBlurView?
+        init(_ view: BearyDiaryLockBlurView) { self.view = view }
+    }
+
+    static func registerFoamView(_ view: BearyDiaryLockBlurView, entryId: String?) {
+        guard let entryId, !entryId.isEmpty else { return }
+        foamViewsByEntryId[entryId] = WeakFoamBox(view)
+    }
+
+    static func unregisterFoamView(_ view: BearyDiaryLockBlurView, entryId: String?) {
+        guard let entryId, foamViewsByEntryId[entryId]?.view === view else { return }
+        foamViewsByEntryId.removeValue(forKey: entryId)
+    }
+
+    /// 验锁通过后播泡沫逐行消散，播完调 completion（调用方再进详情／
+    /// 灯箱）；找不到在屏遮罩（深链／搜索直达）或减动效时立即 completion，
+    /// 不拖慢导航。
+    static func dissolveFoamIfVisible(entry: Entry, completion: @escaping () -> Void) {
+        guard let id = entry.id, let view = foamViewsByEntryId[id]?.view,
+              view.window != nil, !view.isHidden else {
+            completion()
+            return
+        }
+        view.playDissolve(completion: completion)
     }
 
     /// 改锁态前验锁：上锁与取消上锁都要验（应用锁开关同款：防别人在已解锁
@@ -130,6 +224,8 @@ enum BearyDiaryLock {
         dayEntries[index].faceLockedAt = locked ? now : nil
         dayEntries[index].updatedAt = now
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
+        // 锁态变更即清揭示态：刚上锁的篇不得凭旧揭示继续露，取消上锁同理清账。
+        revealedEntryIds.remove(id)
         // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在
         // 主屏／锁屏等下次回前台才撤。同步踢一轮让锁态尽快传播。
         BearyWidgetSnapshotWriter.refresh()
@@ -175,105 +271,314 @@ enum BearyDiaryLock {
     }
 }
 
-// MARK: - 重模糊遮罩
+// MARK: - 剧透泡沫遮罩（2026-12-14 Li 定）
 
-/// 上锁卡片的日记区遮罩：薄系统材质真模糊，内容轮廓隐约可见但读不出。
-/// 不再叠底色纱——旧版 systemMaterial 再盖 alpha 0.6 的底色，有效对比度
-/// 只剩一成量级，深色下糊成一整块实色方块（2026-12-13 真机）。
-/// 薄材质的背板模糊仍远大于 18pt 粗标题／17pt 正文的笔画宽，读不出字；
-/// 也不能再薄到 ultraThin，短标题与数字容易被猜出。
-/// 圆角裁切的四角必须落在字形外的空白区：调用方约束把遮罩四边外扩到
+/// 上锁卡片的剧透泡沫遮罩：分区域贴合（文字块／图片区／位置标签小片
+/// 各一层，区域间留白清晰，时间／菜单／操作行不糊），每层 =
+/// systemThinMaterial 真模糊兜底（现行已验读不出笔画）＋一层半透明纱
+/// 再降对比＋预渲染泡沫纹理平铺做质感。泡沫只是质感、不可读靠模糊＋纱，
+/// 不靠粒子密度硬遮。纹理代码生成、环绕绘制无接缝，静态平铺零逐帧成本；
+/// 区域数 ≤4（通常 2–3），backdrop blur 次数随区域数走，真机滚动帧率待验。
+/// 圆角裁切的四角必须落在字形外的空白区：cell 传区域 rect 时四边外扩到
 /// 内容周围的留白里，圆角切掉的只是空白，不露未模糊的笔画尖。
+/// 减透明度时纱换实体色垫满，保证不可读；减动效不播消散、直接露出。
 final class BearyDiaryLockBlurView: UIView {
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    /// 单个泡沫区域：外层承接消散 mask，内层 clipView 做圆角裁切，
+    /// 两者分层避免 mask 与 masksToBounds 互相干扰（Muse 核对指出须分开）。
+    private final class RegionView: UIView {
+        let clipView = UIView()
+        let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+        let veilView = UIView()
+        let foamView = UIView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            clipView.frame = bounds
+            clipView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            clipView.layer.cornerRadius = 18 // beary-lint: allow 上锁遮罩专用半径，改 12/20 档属可见改动待预览定版
+            clipView.layer.cornerCurve = .continuous
+            clipView.clipsToBounds = true
+            addSubview(clipView)
+            for sub in [blurView, veilView, foamView] {
+                sub.frame = clipView.bounds
+                sub.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                sub.isUserInteractionEnabled = false
+                clipView.addSubview(sub)
+            }
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
+        func applyAppearance(dark: Bool) {
+            if UIAccessibility.isReduceTransparencyEnabled {
+                // 减透明度：实体垫满，泡沫纹理仍在上层保留质感。
+                veilView.backgroundColor = dark
+                    ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1)
+                    : UIColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
+            } else {
+                // 半透明纱：把薄材质再压一档对比，短标题／数字更难猜；
+                // 不压满，避免深色糊成实色方块（2026-12-13 真机教训）。
+                veilView.backgroundColor = dark
+                    ? UIColor.black.withAlphaComponent(0.32)
+                    : UIColor.white.withAlphaComponent(0.36)
+            }
+            foamView.backgroundColor = UIColor(patternImage: BearyDiaryLockBlurView.foamTexture(dark: dark))
+        }
+    }
+
+    private var regionViews: [RegionView] = []
+    private var regionRects: [CGRect] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        layer.cornerRadius = 18 // beary-lint: allow 上锁遮罩专用半径，改 12/20 档属可见改动待预览定版
-        layer.cornerCurve = .continuous
-        clipsToBounds = true
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
-        NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        clipsToBounds = false
     }
 
     required init?(coder: NSCoder) {
         return nil
     }
 
-    // MARK: - 加／去模糊动效（2026-12-13 Li 定）
+    // MARK: - 泡沫纹理（预渲染平铺）
+
+    private static var foamTextureCache: [Bool: UIImage] = [:]
+
+    /// 144pt 方砖泡沫纹理：确定性伪随机泡（大小／透明度不一）＋高光点，
+    /// 每颗泡按 ±砖宽环绕重绘，平铺无接缝。浅色白泡、深色灰泡。
+    static func foamTexture(dark: Bool) -> UIImage {
+        if let cached = foamTextureCache[dark] { return cached }
+        let tile: CGFloat = 144
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: tile, height: tile), format: format).image { ctx in
+            var seed: UInt64 = dark ? 0x9E3779B97F4A7C15 : 0x2545F4914F6CDD1D
+            func rand() -> CGFloat {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return CGFloat((seed >> 33) % 10000) / 10000
+            }
+            let cg = ctx.cgContext
+            for _ in 0..<110 {
+                let cx = rand() * tile
+                let cy = rand() * tile
+                let r = 3 + rand() * 9
+                let alpha = dark ? 0.10 + rand() * 0.20 : 0.16 + rand() * 0.30
+                for dx in [-tile, 0, tile] {
+                    for dy in [-tile, 0, tile] {
+                        let rect = CGRect(x: cx + dx - r, y: cy + dy - r, width: r * 2, height: r * 2)
+                        cg.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
+                        cg.fillEllipse(in: rect)
+                        cg.setStrokeColor(UIColor.white.withAlphaComponent(alpha + 0.14).cgColor)
+                        cg.setLineWidth(0.8)
+                        cg.strokeEllipse(in: rect.insetBy(dx: 0.4, dy: 0.4))
+                        // 高光点：泡左上小亮点，泡沫感主要靠它。
+                        let hr = max(1, r * 0.22)
+                        cg.setFillColor(UIColor.white.withAlphaComponent(min(0.85, alpha + 0.4)).cgColor)
+                        cg.fillEllipse(in: CGRect(x: cx + dx - r * 0.45, y: cy + dy - r * 0.55,
+                                                  width: hr * 2, height: hr * 2))
+                    }
+                }
+            }
+        }
+        foamTextureCache[dark] = image
+        return image
+    }
+
+    // MARK: - 区域布局
+
+    /// cell 在 layoutSubviews 传区域 rect（本视图坐标系）：文字／图片／
+    /// 位置标签。rect 未变不重摆；区域子视图按需增减复用。
+    func setRegions(_ rects: [CGRect]) {
+        // 消散中不重摆区域（layout 触发会打断 mask 分带动画）。
+        guard !dissolving else { return }
+        let cleaned = rects.filter { $0.width > 1 && $0.height > 1 }
+        guard cleaned != regionRects else { return }
+        regionRects = cleaned
+        while regionViews.count < cleaned.count {
+            let region = RegionView()
+            region.applyAppearance(dark: traitCollection.userInterfaceStyle == .dark)
+            addSubview(region)
+            regionViews.append(region)
+        }
+        for (index, region) in regionViews.enumerated() {
+            if index < cleaned.count {
+                region.frame = cleaned[index]
+                region.isHidden = false
+            } else {
+                region.isHidden = true
+            }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 深浅切换／减透明度变化：泡沫纹理与纱色不随 trait 自动跟随，手动刷。
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for region in regionViews {
+            region.applyAppearance(dark: dark)
+        }
+    }
+
+    // MARK: - 加／去泡沫动效
 
     /// 上一帧锁态与篇 id：只有同一篇在屏上真切换锁态才动画；
     /// 首配、复用换篇、滚动进屏都直接定终值，不逐格播动画。
     private var lockedState: Bool?
     private var lockedEntryId: String?
     private var blurAnimator: UIViewPropertyAnimator?
-    /// 动画代次：复用／反向切换时递增，旧动画完成回调凭代次作废，
-    /// 防把新篇的遮罩误藏。
+    /// 动画代次：复用／反向切换／消散时递增，旧动画完成回调凭代次作废，
+    /// 防把新篇的遮罩误藏或误推导航。
     private var blurGeneration = 0
+    private var dissolving = false
+    /// 消散完成回调队列：复用／反向切换打断消散时也要逐个调到，
+    /// 否则调用方（进详情／开灯箱）悬挂不跳转（Muse 核对指出）。
+    private var dissolveCompletions: [() -> Void] = []
 
-    /// 同步锁态。加模糊与去模糊都只动画模糊强度（effect nil↔薄材质，
-    /// BearyMotion.normal 先快后慢）：不叠 alpha（双重淡入中间会发脏）、不缩放
-    /// （遮罩缩放无焦点感、边缘易出毛边）——与 Muse 讨论定版。
+    private func flushDissolveCompletions() {
+        let pending = dissolveCompletions
+        dissolveCompletions = []
+        pending.forEach { $0() }
+    }
+
+    /// 同步锁态。加泡沫淡入、去泡沫（取消上锁）淡出，BearyMotion.normal；
     /// 上锁／解锁都刚验过 Face ID、内容本就可见，渐糊不泄漏新信息；
-    /// 减动效、未上屏、首配与换篇直接定终值。
+    /// 减动效、未上屏、首配与换篇直接定终值。验锁揭示的逐行消散走
+    /// playDissolve，不走这里（揭示后 configure 以 locked=false 同步终值）。
     func setLocked(_ locked: Bool, entryId: String?) {
         let sameEntry = lockedEntryId != nil && lockedEntryId == entryId
         let changed = lockedState != nil && lockedState != locked
+        if !sameEntry {
+            BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
+        }
         lockedState = locked
         lockedEntryId = entryId
+        if locked {
+            BearyDiaryLock.registerFoamView(self, entryId: entryId)
+        }
         blurGeneration += 1
         let generation = blurGeneration
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil
+        dissolving = false
+        clearDissolveMask()
+        flushDissolveCompletions()
         guard changed, sameEntry, window != nil,
               !UIAccessibility.isReduceMotionEnabled else {
             applyFinalLocked(locked)
             return
         }
         isHidden = false
-        if locked {
-            // 加模糊从清晰起步渐糊；去模糊从当前满模糊渐清。
-            blurView.effect = nil
-        }
+        alpha = locked ? 0 : 1
         let animator = UIViewPropertyAnimator(duration: BearyMotion.normal, curve: .easeOut) { [weak self] in
-            self?.blurView.effect = locked ? UIBlurEffect(style: .systemThinMaterial) : nil
+            self?.alpha = locked ? 1 : 0
         }
         animator.addCompletion { [weak self] position in
             guard let self, self.blurGeneration == generation, position == .end else { return }
             self.blurAnimator = nil
-            if !locked {
-                self.isHidden = true
-            }
+            self.applyFinalLocked(locked)
         }
         blurAnimator = animator
         animator.startAnimation()
     }
 
-    /// 复用复位：停动画、清锁态记忆、遮罩藏起回满模糊待命，
-    /// 下一篇首配直接定终值、不串动画。
+    /// 验锁通过后逐行消散：每区域 mask 分带（约 24pt 一带），自上而下
+    /// 依次淡掉，整卡约 0.75 秒扫完；播完遮罩藏起、调 completion。
+    /// 减动效／无区域／已在消散时直接 completion，不拖慢导航。
+    /// 消散只露这一张卡，锁态本身不变；揭示态由 BearyDiaryLock 记账，
+    /// 退后台清账后下次 configure 重新糊上。
+    func playDissolve(completion: @escaping () -> Void) {
+        let visibleRegions = regionViews.filter { !$0.isHidden }
+        guard !visibleRegions.isEmpty, window != nil,
+              !UIAccessibility.isReduceMotionEnabled else {
+            applyFinalLocked(false)
+            completion()
+            return
+        }
+        // 已在消散：completion 入队等同一轮播完，不重复起动画、不双跳转。
+        dissolveCompletions.append(completion)
+        guard !dissolving else { return }
+        dissolving = true
+        blurGeneration += 1
+        let generation = blurGeneration
+        blurAnimator?.stopAnimation(true)
+        blurAnimator = nil
+        isHidden = false
+        alpha = 1
+        let bandHeight: CGFloat = 24
+        let totalDuration: TimeInterval = 0.75
+        // 全卡统一时间轴：按区域在卡内的纵向位置算每带延迟，
+        // 文字带先散、图片带后散，一行一行往下扫。
+        let cardTop = visibleRegions.map { $0.frame.minY }.min() ?? 0
+        let cardBottom = visibleRegions.map { $0.frame.maxY }.max() ?? 1
+        let span = max(1, cardBottom - cardTop)
+        var maxEnd: TimeInterval = 0
+        CATransaction.begin()
+        for region in visibleRegions {
+            let mask = CALayer()
+            mask.frame = region.bounds
+            let bandCount = max(1, Int(ceil(region.bounds.height / bandHeight)))
+            for band in 0..<bandCount {
+                let bandLayer = CALayer()
+                let y = CGFloat(band) * bandHeight
+                bandLayer.frame = CGRect(x: 0, y: y, width: region.bounds.width,
+                                         height: min(bandHeight, region.bounds.height - y))
+                bandLayer.backgroundColor = UIColor.white.cgColor
+                mask.addSublayer(bandLayer)
+                let bandTopInCard = region.frame.minY + y - cardTop
+                let delay = totalDuration * 0.62 * Double(bandTopInCard / span)
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 1
+                fade.toValue = 0
+                fade.duration = totalDuration * 0.38
+                fade.beginTime = CACurrentMediaTime() + delay
+                fade.fillMode = .both
+                fade.isRemovedOnCompletion = false
+                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                bandLayer.add(fade, forKey: "dissolve")
+                maxEnd = max(maxEnd, delay + fade.duration)
+            }
+            region.layer.mask = mask
+        }
+        CATransaction.commit()
+        DispatchQueue.main.asyncAfter(deadline: .now() + maxEnd) { [weak self] in
+            guard let self, self.blurGeneration == generation else { return }
+            self.dissolving = false
+            self.clearDissolveMask()
+            self.applyFinalLocked(false)
+            self.flushDissolveCompletions()
+        }
+    }
+
+    private func clearDissolveMask() {
+        for region in regionViews {
+            region.layer.mask = nil
+        }
+    }
+
+    /// 复用复位：停动画、清 mask 与锁态记忆、注销注册表、遮罩藏起，
+    /// 下一篇首配直接定终值、不串动画不串篇。
     func resetForReuse() {
         blurGeneration += 1
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil
+        dissolving = false
+        clearDissolveMask()
+        flushDissolveCompletions()
+        BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         lockedState = nil
         lockedEntryId = nil
+        regionRects = []
         UIView.performWithoutAnimation {
-            blurView.effect = UIBlurEffect(style: .systemThinMaterial)
+            alpha = 1
             isHidden = true
         }
     }
 
     private func applyFinalLocked(_ locked: Bool) {
         UIView.performWithoutAnimation {
-            blurView.effect = locked ? UIBlurEffect(style: .systemThinMaterial) : nil
+            alpha = 1
             isHidden = !locked
         }
     }
