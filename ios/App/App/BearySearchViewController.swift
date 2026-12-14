@@ -69,13 +69,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var headerTopInsetVisible = false
     var searchFieldToBoxTrailing: NSLayoutConstraint?
     var searchFieldToClearLeading: NSLayoutConstraint?
-    var boxTopConstraint: NSLayoutConstraint?
     // P2-1：600 列口径（与个人主页 isDesktopColumn 同口径：宽 ≥821 才锁 600，
     // 宽 ≤820 走满宽）——上限约束与满宽约束二选一，见 updateColumnLayout。
     var contentStackWidthCap: NSLayoutConstraint?
     var contentStackFullWidth: NSLayoutConstraint?
-    var searchBoxWidthCap: NSLayoutConstraint?
-    var searchBoxFullWidth: NSLayoutConstraint?
     var searchSeq: Int = 0
     /// 审计 26-21：离页时若正处加载态／框忙态，记下被中断的那一轮，返回时由
     /// viewDidAppear 用框内文本重发一次查询；非加载态离页不记、不重发。
@@ -182,17 +179,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let contentStack = UIStackView()
     let columnWrap = UIView()
 
-    // 页顶返回行：网页 .tl-backrow——返回钮 44 + gap 10 + “搜索”标题 16/700，
-    // 上下 padding 0（行高仍 44，图标 24 居中，视觉不变；7-3 约束写法改 44×44）；
-    // 返回钮用 beary-back 24 墨（icon_back 资产，网页
-    // #srchBack .icon-btn 口径：.icon 24 + .icon-btn ink 色；.tl-acts 的
-    // 17px 规则只管 .tl-acts 内按钮，不适用于搜索返回行）。
-    let backRowView = UIView()
+    // 页顶一行（2026-12-14 Li 定并一行）：共享顶栏 60 高，返回钮 44 在左、
+    // 搜索框占满右侧，无标题（原标题与占位同文案重复）；顶栏固定在安全区顶，
+    // 滚动内容从其下穿过，backdrop 补齐安全区段底色防内容露进状态栏区。
     var batchSelect: BearyBatchSelectController?
-    let backButton = BearyGlassButton.navCircle(type: .custom)
-    let backTitleLabel = UILabel()
+    lazy var topBar = BearyTopBar(onBack: { [weak self] in self?.backTapped() })
+    let headerBackdropView = UIView()
 
-    // 搜索框占位：框体本身是 view 级 sticky 视图，流内留 50 高占位，版式不跳动。
+    // 顶栏占位：顶栏本身是 view 级固定视图，流内留 60 高占位，版式不跳动。
     let boxPlaceholderView = UIView()
 
     // 框下预留行：网页 .srch-hint——恒高 24、12.5 灰、gap 6、左右 padding 4，
@@ -284,7 +278,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateColumnLayout()
-        updateStickyBoxPosition()
         // 8-11：状态圆圆角走高/2（54 圆 -> 27），不再只靠手写 27；
         // bounds 在首次布局后才定，故此处跟随布局刷新（只动 layer，不改约束）。
         if stateCircle.bounds.height > 0 {
