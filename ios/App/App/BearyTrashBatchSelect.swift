@@ -119,10 +119,11 @@ extension BearyTrashViewController {
 
     private func restoreTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
         let accountId = SessionManager.shared.currentUser?.id
-        if item.isDeviceOnly || accountId == nil {
+        if item.isDeviceOnly || item.isLocalOrigin || accountId == nil {
             let account = accountId ?? SessionManager.localAccountId
             var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
             entry.deviceOnly = item.isDeviceOnly ? true : nil
+            if item.isLocalOrigin { entry.localOrigin = true }
             if item.isVaulted { entry.archived = 1 }
             if item.isFaceLocked { entry.faceLocked = 1 }
             entry.updatedAt = Date.nowMs
@@ -142,16 +143,17 @@ extension BearyTrashViewController {
     }
 
     private func deleteRestoredItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
-        if item.isDeviceOnly || SessionManager.shared.currentUser == nil {
+        if item.isDeviceOnly || item.isLocalOrigin || SessionManager.shared.currentUser == nil {
             let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
                 let removed = BearyEntrySyncStore.removeEntry(accountId: account, entryId: item.id)
                 var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
                 entry.deviceOnly = item.isDeviceOnly ? true : nil
+                if item.isLocalOrigin { entry.localOrigin = true }
                 let trashed = BearyTrashSyncStore.prependDeleted(
                     accountId: account, entry: entry,
                     retentionDays: BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser),
-                    createBucketIfMissing: true, forceLocalSnapshot: item.isDeviceOnly)
+                    createBucketIfMissing: true, forceLocalSnapshot: item.isDeviceOnly || item.isLocalOrigin)
                 DispatchQueue.main.async { completion(removed && trashed) }
             }
             return
@@ -165,7 +167,7 @@ extension BearyTrashViewController {
 
     private func purgeTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
         let accountId = SessionManager.shared.currentUser?.id
-        if item.isDeviceOnly || accountId == nil {
+        if item.isDeviceOnly || item.isLocalOrigin || accountId == nil {
             let account = accountId ?? SessionManager.localAccountId
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
                 let ok = BearyTrashSyncStore.removeItem(accountId: account, entryId: item.id)

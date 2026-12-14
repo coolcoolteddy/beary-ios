@@ -91,6 +91,54 @@ enum BearyDiaryTemplateStore {
         return saveState(accountId: accountId, state: state)
     }
 
+    /// 严格读状态：文件不存在回空状态，文件在却解不出来回 nil。
+    /// 并入用它区分「真没有」与「坏了」——loadState 两者都回空，
+    /// 照它并入会把坏文件当空、清源后真丢模板（与日记本同口径）。
+    static func loadStateStrict(accountId: Int) -> State? {
+        guard let url = fileURL(accountId: accountId) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return State() }
+        guard let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
+        return state
+    }
+
+    /// 游客自定义模板并入账号桶：并集，同 id 内容相同去重；
+    /// 不同内容 updatedAt（回落 createdAt）新者为主、同戳目标
+    /// 为主，输家换新 id 追加为冲突副本。预置 id 不并（预置
+    /// 本不落盘，游客文件里出现只可能是脏数据）。写盘回读校验
+    /// 成功才删游客源文件；任一侧损坏保留源、下次登录重试。
+    @discardableResult
+    static func mergeGuestTemplates(into accountId: Int, guestAccountId: Int = -1) -> Bool {
+        guard accountId != guestAccountId,
+              let guest = loadStateStrict(accountId: guestAccountId),
+              var target = loadStateStrict(accountId: accountId) else { return false }
+        let incoming = guest.templates.filter { !$0.id.hasPrefix("preset-") }
+        if incoming.isEmpty { return true }
+        for template in incoming {
+            guard let index = target.templates.firstIndex(where: { $0.id == template.id }) else {
+                target.templates.append(template)
+                continue
+            }
+            let existing = target.templates[index]
+            if existing.name == template.name && existing.body == template.body {
+                continue
+            }
+            let existingStamp = max(existing.updatedAt, existing.createdAt)
+            let incomingStamp = max(template.updatedAt, template.createdAt)
+            var loser = incomingStamp > existingStamp ? existing : template
+            if incomingStamp > existingStamp {
+                target.templates[index] = template
+            }
+            loser.id = UUID().uuidString
+            target.templates.append(loser)
+        }
+        guard saveState(accountId: accountId, state: target) else { return false }
+        if let guestURL = fileURL(accountId: guestAccountId) {
+            try? FileManager.default.removeItem(at: guestURL)
+        }
+        return true
+    }
+
     /// 预置 5 套：名与结构走 xcstrings（中文定版待 Li 确认，英文为 agent 译法）。
     static var presets: [BearyDiaryTemplate] {
         return [

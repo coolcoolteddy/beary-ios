@@ -875,7 +875,11 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         var rest = items
         rest.removeFirst()
-        guard let data = try? encoder.encode(item) else {
+        // 完整 Entry 快照是本地恢复专用，不推 WebDAV（与 LAN
+        // 下发同口径）；对端恢复靠 TrashItem 本身字段拼篇。
+        var uploadItem = item
+        uploadItem.entrySnapshot = nil
+        guard let data = try? encoder.encode(uploadItem) else {
             pushNextTrash(client: client, items: rest, box: box, completion: completion)
             return
         }

@@ -41,7 +41,7 @@ extension BearyTrashViewController {
         // 不发服务端请求。
         // 游客没有服务端账号：本地同步路删的篇服务端根本没有，
         // 与只留本机一样走本地恢复，不发注定失败的服务端请求。
-        if trashValue.isDeviceOnly || requestAccountId == nil {
+        if trashValue.isDeviceOnly || trashValue.isLocalOrigin || requestAccountId == nil {
             restoreDeviceOnlyLocally(identifier: identifier, trashValue: trashValue,
                                      restoreIndex: restoreIndex, requestAccountId: requestAccountId,
                                      markDeviceOnly: trashValue.isDeviceOnly)
@@ -58,6 +58,7 @@ extension BearyTrashViewController {
         var entry = trashValue.entrySnapshot ?? Self.entryFromTrashItem(trashValue)
         // 游客本地恢复不打只留本机标记：登录后仍可随账号同步。
         entry.deviceOnly = markDeviceOnly ? true : nil
+        if trashValue.isLocalOrigin { entry.localOrigin = true }
         if trashValue.isVaulted { entry.archived = 1 }
         if trashValue.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
@@ -451,7 +452,7 @@ extension BearyTrashViewController {
             }
             // 只留本机条目服务端没有这篇：本地彻底删除，不发请求。
             // 远端副本的待删 pending 不取消——彻底删除后更要删干净。
-            if trashValue.isDeviceOnly || requestAccountId == nil {
+            if trashValue.isDeviceOnly || trashValue.isLocalOrigin || requestAccountId == nil {
                 finishPurge(.success(()))
             } else {
                 BearyAPI.shared.purgeTrash(id: identifier) { result in

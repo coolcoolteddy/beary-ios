@@ -101,12 +101,15 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             // 只留 id／日期／剩余天数供对方对账；标记随编解码往返，
             // 对方行同样只显示占位。快照一并摘掉（只留本机条目已整条
             // 过滤，这里是纵深防御）。
-            guard item.isVaulted || item.isFaceLocked else { return item }
             var masked = item
-            masked.title = nil
-            masked.content = nil
-            masked.imageKeys = []
+            // 完整 Entry 快照永不下发（本地恢复专用，含标签／
+            // 地点等 TrashItem 本身没有的字段）。
             masked.entrySnapshot = nil
+            if item.isVaulted || item.isFaceLocked {
+                masked.title = nil
+                masked.content = nil
+                masked.imageKeys = []
+            }
             return masked
         }
         let hasMore = items.count > pageItems.count

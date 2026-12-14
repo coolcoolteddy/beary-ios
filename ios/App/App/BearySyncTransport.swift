@@ -219,6 +219,41 @@ enum BearyBookmarkSyncStore {
         return all.filter { !deviceOnlyIds.contains($0.entryId) }
     }
 
+    /// 游客收藏并入账号桶：游客 live＋墓碑全集按已有 LWW merge
+    /// 并入（同 id 新者胜、同毫秒墓碑胜），示例篇收藏不并。
+    /// 写回并回读核对后才清游客双表——清源防再登录别的账号时
+    /// 串并；任一步对不上保留游客表、下次登录重试（幂等）。
+    /// 无游客记录时空操作回 true。
+    @discardableResult
+    static func mergeGuestBookmarks(into accountId: Int) -> Bool {
+        let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        guard accountId != guestAccountId else { return false }
+        let guestRecords = allRecords(accountId: guestAccountId)
+            .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.entryId) }
+        guard !guestRecords.isEmpty else { return true }
+        let merged = BearyBookmarkSyncRecord.merge(
+            local: allRecords(accountId: accountId), remote: guestRecords)
+        var live: [String: Int] = [:]
+        var removed: [String: Int] = [:]
+        for record in merged {
+            if record.deleted == 0 {
+                live[record.entryId] = Int(record.bookmarkedAt)
+            } else {
+                removed[record.entryId] = Int(record.bookmarkedAt)
+            }
+        }
+        UserDefaults.standard.set(live, forKey: key(accountId: accountId))
+        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
+        guard bookmarks(accountId: accountId) == live,
+              removedTable(accountId: accountId) == removed else { return false }
+        UserDefaults.standard.removeObject(forKey: key(accountId: guestAccountId))
+        UserDefaults.standard.removeObject(forKey: removedKey(accountId: guestAccountId))
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+        }
+        return true
+    }
+
     /// Merge a peer's bookmark set into the local tables (LWW, see
     /// BearyBookmarkSyncRecord.merge): winners go to the live/tombstone
     /// tables; .bearyBookmarksChanged is posted (on the main thread) only

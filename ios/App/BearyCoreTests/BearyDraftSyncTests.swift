@@ -238,4 +238,62 @@ final class BearyDraftSyncTests: XCTestCase {
         all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertTrue(all.isEmpty)
     }
+
+    // MARK: - 游客草稿并入（并集＋冲突副本）
+
+    func testMergedDraftsConflictNewerGuestWinsKeepsCopy() {
+        let target = makeDraft(id: "d1", content: "account old", updatedAt: 1000)
+        let guest = makeDraft(id: "d1", content: "guest new", updatedAt: 2000)
+        let guestOnly = makeDraft(id: "d2", content: "guest only", updatedAt: 1500)
+        let merged = BearyDraftStore.mergedDrafts(target: [target], incoming: [guest, guestOnly])
+        XCTAssertEqual(merged.count, 3)
+        XCTAssertEqual(merged.first(where: { $0.draftId == "d1" })?.content, "guest new")
+        let copy = merged.first(where: { $0.content == "account old" })
+        XCTAssertNotNil(copy)
+        XCTAssertNotEqual(copy?.draftId, "d1")
+        XCTAssertNotEqual(copy?.clientReq, target.clientReq)
+        XCTAssertTrue(merged.contains(where: { $0.draftId == "d2" }))
+    }
+
+    func testMergedDraftsConflictOlderGuestLosesKeepsCopy() {
+        let target = makeDraft(id: "d1", content: "account new", updatedAt: 2000)
+        let guest = makeDraft(id: "d1", content: "guest old", updatedAt: 1000)
+        let merged = BearyDraftStore.mergedDrafts(target: [target], incoming: [guest])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged.first(where: { $0.draftId == "d1" })?.content, "account new")
+        XCTAssertTrue(merged.contains(where: { $0.content == "guest old" && $0.draftId != "d1" }))
+    }
+
+    func testMergedDraftsSameContentOnlyTimestampDiffersNoCopy() {
+        let target = makeDraft(id: "d1", content: "same", updatedAt: 1000)
+        let guest = makeDraft(id: "d1", content: "same", updatedAt: 2000)
+        let merged = BearyDraftStore.mergedDrafts(target: [target], incoming: [guest])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.updatedAt, 2000)
+    }
+
+    func testMergeLocalDraftBucketUnionClearsGuestSource() {
+        let guestId = -1
+        defer {
+            if let url = BearyDraftStore.fileURL(for: guestId) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if let url = BearyDraftStore.fileURL(for: testAccountId) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        XCTAssertTrue(BearyDraftStore.saveAll(
+            [makeDraft(id: "d1", content: "account", updatedAt: 1000)],
+            forAccount: testAccountId))
+        XCTAssertTrue(BearyDraftStore.saveAll(
+            [makeDraft(id: "d1", content: "guest newer", updatedAt: 2000),
+             makeDraft(id: "d2", content: "guest only", updatedAt: 2000)],
+            forAccount: guestId))
+        XCTAssertTrue(BearyDraftStore.mergeLocalDraftBucket(into: testAccountId))
+        let all = BearyDraftStore.loadAll(forAccount: testAccountId)
+        XCTAssertEqual(all.count, 3)
+        XCTAssertEqual(all.first(where: { $0.draftId == "d1" })?.content, "guest newer")
+        XCTAssertTrue(all.contains(where: { $0.content == "account" }))
+        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: guestId).isEmpty)
+    }
 }

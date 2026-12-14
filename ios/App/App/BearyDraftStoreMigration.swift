@@ -61,19 +61,31 @@ extension BearyDraftStore {
         var migrated = false
         if let legacyURL = legacyGlobalFileURL(),
            FileManager.default.fileExists(atPath: legacyURL.path),
-           let targetURL = fileURL(for: accountId), !FileManager.default.fileExists(atPath: targetURL.path) {
-            do {
-                try FileManager.default.moveItem(at: legacyURL, to: targetURL)
-                // B5：旧全局文件落进本账号桶即一次提交，旧快照失效。
-                noteCommittedWrite()
-                migrated = true
-            } catch {
-                if let data = try? Data(contentsOf: legacyURL),
-                   let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data),
-                   saveAll(drafts, forAccount: accountId) {
-                    try? FileManager.default.removeItem(at: legacyURL)
+           let targetURL = fileURL(for: accountId) {
+            if !FileManager.default.fileExists(atPath: targetURL.path) {
+                do {
+                    try FileManager.default.moveItem(at: legacyURL, to: targetURL)
+                    // B5：旧全局文件落进本账号桶即一次提交，旧快照失效。
+                    noteCommittedWrite()
                     migrated = true
+                } catch {
+                    if let data = try? Data(contentsOf: legacyURL),
+                       let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data),
+                       saveAll(drafts, forAccount: accountId) {
+                        try? FileManager.default.removeItem(at: legacyURL)
+                        migrated = true
+                    }
                 }
+            } else if let legacyData = try? Data(contentsOf: legacyURL),
+                      let legacyDrafts = try? JSONDecoder().decode([BearyDraft].self, from: legacyData),
+                      let targetData = try? Data(contentsOf: targetURL),
+                      let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData),
+                      saveAll(mergedDrafts(target: targetDrafts, incoming: legacyDrafts), forAccount: accountId) {
+                // 目标已有草稿时旧全局文件此前 stranded 不动、永不并入；
+                // 与游客桶同口径并集＋冲突副本，写成才删旧源。
+                noteCommittedWrite()
+                try? FileManager.default.removeItem(at: legacyURL)
+                migrated = true
             }
         }
         // 本地免登：登录/切号时把未登录本地桶的草稿并入本号桶（见 mergeLocalDraftBucket）。
@@ -83,12 +95,56 @@ extension BearyDraftStore {
         return migrated
     }
 
+    /// 草稿并集（游客桶／旧全局文件共用）：目标列表为底逐条并入。
+    /// 同 id 内容相同（JSON sortedKeys 编码一致）去重；不同内容
+    /// updatedAt 新者为主、同戳目标为主，输家换新 draftId＋新
+    /// clientReq 追加为冲突副本——旧口径目标优先静默丢游客版，
+    /// 同 id 编辑过的一版就此消失。冲突副本不改标题（不新造文案），
+    /// updatedAt 保留输家原值，草稿箱按时间序自然排位。
+    static func mergedDrafts(target: [BearyDraft], incoming: [BearyDraft]) -> [BearyDraft] {
+        var result = target
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func sameContent(_ a: BearyDraft, _ b: BearyDraft) -> Bool {
+            guard let dataA = try? encoder.encode(a),
+                  let dataB = try? encoder.encode(b) else { return false }
+            return dataA == dataB
+        }
+        for draft in incoming {
+            guard let index = result.firstIndex(where: { $0.draftId == draft.draftId }) else {
+                result.append(draft)
+                continue
+            }
+            let existing = result[index]
+            var existingBody = existing
+            var draftBody = draft
+            existingBody.updatedAt = 0
+            draftBody.updatedAt = 0
+            if sameContent(existingBody, draftBody) {
+                // 只差时间戳：留新者，不造内容相同的冲突副本。
+                if draft.updatedAt > existing.updatedAt {
+                    result[index] = draft
+                }
+                continue
+            }
+            var loser = draft.updatedAt > existing.updatedAt ? existing : draft
+            if draft.updatedAt > existing.updatedAt {
+                result[index] = draft
+            }
+            loser.draftId = newDraftId()
+            loser.clientReq = newClientReq()
+            result.append(loser)
+        }
+        return result
+    }
+
     /// 本地免登：未登录本地桶（localAccountId）的草稿并入本号桶。
     /// 调用方须已持 writeLock（与 migrateLegacyFiles 同款）。
-    /// 目标文件缺失时整文件移入（旧全局迁移同款）；目标已有时按 draftId 去重合并、
-    /// 目标优先；任一文件解不出即不动、不删源文件，下次切号再跑即重试。
+    /// 目标文件缺失时整文件移入（旧全局迁移同款）；目标已有时按
+    /// mergedDrafts 并集＋冲突副本；任一文件解不出即不动、不删源
+    /// 文件，下次切号再跑即重试。写盘成功才删源。
     /// 图片目录只在草稿合并成功后并（见 mergeLocalImageDir），免得图先走了、草稿还在旧桶。
-    private static func mergeLocalDraftBucket(into accountId: Int) -> Bool {
+    static func mergeLocalDraftBucket(into accountId: Int) -> Bool {
         guard let localURL = fileURL(for: SessionManager.localAccountId),
               FileManager.default.fileExists(atPath: localURL.path),
               let targetURL = fileURL(for: accountId) else { return false }
@@ -99,29 +155,23 @@ extension BearyDraftStore {
             do {
                 try FileManager.default.moveItem(at: localURL, to: targetURL)
                 noteCommittedWrite()
+                mergeLocalImageDir(for: accountId)
+                return true
             } catch {
-                // 移入失败时回落到解码合并（与旧全局迁移的 catch 同款）。
+                // 移入失败时回落到解码合并（目标可能刚被并发写出）。
                 guard let targetData = try? Data(contentsOf: targetURL),
                       let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
-                let targetIds = Set(targetDrafts.map { $0.draftId })
-                let incoming = localDrafts.filter { !targetIds.contains($0.draftId) }
-                if !incoming.isEmpty {
-                    guard saveAll(targetDrafts + incoming, forAccount: accountId) else { return false }
-                    noteCommittedWrite()
-                }
+                guard saveAll(mergedDrafts(target: targetDrafts, incoming: localDrafts), forAccount: accountId) else { return false }
+                noteCommittedWrite()
                 try? FileManager.default.removeItem(at: localURL)
+                mergeLocalImageDir(for: accountId)
+                return true
             }
-            mergeLocalImageDir(for: accountId)
-            return true
         }
         guard let targetData = try? Data(contentsOf: targetURL),
               let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
-        let targetIds = Set(targetDrafts.map { $0.draftId })
-        let incoming = localDrafts.filter { !targetIds.contains($0.draftId) }
-        if !incoming.isEmpty {
-            guard saveAll(targetDrafts + incoming, forAccount: accountId) else { return false }
-            noteCommittedWrite()
-        }
+        guard saveAll(mergedDrafts(target: targetDrafts, incoming: localDrafts), forAccount: accountId) else { return false }
+        noteCommittedWrite()
         try? FileManager.default.removeItem(at: localURL)
         mergeLocalImageDir(for: accountId)
         return true

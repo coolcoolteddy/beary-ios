@@ -1745,7 +1745,17 @@ enum BearyEntrySyncStore {
         let booksOk = BearyDiaryBookStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
         let voiceOk = mergeLocalVoiceSidecars(into: targetAccountId)
         let attachmentsOk = BearyDiaryAttachmentStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
-        outcome.sidecarsFailed = !(booksOk && voiceOk && attachmentsOk)
+        // 收藏／回收站／自定义模板／编辑检查点／冲突快照同为游客
+        // 本地实体，此前漏并（登录后游客收藏与回收站整桶消失在
+        // -1 桶里）；各自并集＋冲突保留，失败保留源重试。
+        let bookmarksOk = BearyBookmarkSyncStore.mergeGuestBookmarks(into: targetAccountId)
+        let trashOk = BearyTrashSyncStore.mergeGuestTrash(into: targetAccountId)
+        let templatesOk = BearyDiaryTemplateStore.mergeGuestTemplates(
+            into: targetAccountId, guestAccountId: localBucketAccountId)
+        let checkpointsOk = mergeLocalEditCheckpoints(into: targetAccountId)
+        let snapshotsOk = BearySyncConflictSnapshotStore.mergeGuestSnapshots(into: targetAccountId)
+        outcome.sidecarsFailed = !(booksOk && voiceOk && attachmentsOk
+            && bookmarksOk && trashOk && templatesOk && checkpointsOk && snapshotsOk)
         // 清源：成功的源日逐日删（活盘＋.bak 同日文件）；全部成功才
         // 整桶清（标记／状态／staging／.bak）并清 sidecar 源原件。
         // 部分失败只清成功日，失败日与 sidecar 源保留下次登录重试。
@@ -1772,7 +1782,9 @@ enum BearyEntrySyncStore {
     }
 
     /// 本地桶是否有待并内容：条目日文件（活盘／.bak）、日记本状态
-    /// 文件、语音目录、附件目录任一有文件即有。只看存在性不解码。
+    /// 文件、语音目录、附件目录、收藏表、回收站文件、模板文件、
+    /// 编辑检查点、冲突快照目录任一有即有。只看存在性不解码
+    /// （收藏表看非空）——只有收藏没有条目时也不能早退漏并。
     private static func hasLocalBucketContent(sourceDir: URL) -> Bool {
         if !dayKeys(in: sourceDir).isEmpty { return true }
         if let backup = backupDir(accountId: localBucketAccountId), !dayKeys(in: backup).isEmpty {
@@ -1782,7 +1794,28 @@ enum BearyEntrySyncStore {
            FileManager.default.fileExists(atPath: booksURL.path) {
             return true
         }
+        if !BearyBookmarkSyncStore.allRecords(accountId: localBucketAccountId).isEmpty {
+            return true
+        }
+        if let trashURL = BearyTrashSyncStore.fileURL(accountId: localBucketAccountId),
+           FileManager.default.fileExists(atPath: trashURL.path) {
+            return true
+        }
+        if let templatesURL = BearyDiaryTemplateStore.fileURL(accountId: localBucketAccountId),
+           FileManager.default.fileExists(atPath: templatesURL.path) {
+            return true
+        }
         guard let base = FileManager.appSupportDirectory else { return false }
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: base.path),
+           names.contains(where: { $0.hasPrefix("beary_edit_checkpoint_\(localBucketAccountId)_") }) {
+            return true
+        }
+        let snapshotDir = base.appendingPathComponent(
+            "\(BearySyncConflictSnapshotStore.directoryPrefix)_\(localBucketAccountId)", isDirectory: true)
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: snapshotDir.path),
+           !names.isEmpty {
+            return true
+        }
         for name in ["beary_voice_\(localBucketAccountId)",
                      "beary_entry_attachments_\(localBucketAccountId)",
                      "beary_draft_attachments_\(localBucketAccountId)"] {
@@ -1792,6 +1825,98 @@ enum BearyEntrySyncStore {
             }
         }
         return false
+    }
+
+    /// 编辑检查点并入：游客编辑本地篇留下的检查点
+    /// （beary_edit_checkpoint_-1_<entryId>.json）改 accountId
+    /// 字段后写入目标桶同名文件——load 时校验字段与桶一致，
+    /// 只改文件名读不出来。同 entry 目标已有时 updatedAt 新者
+    /// 为主，输家正文存冲突快照；检查点无暗格字段，存快照前
+    /// 先查目标／游客桶条目与回收站的暗格／上锁标记，命中
+    /// 即不存（与条目冲突暗格跳过快照同口径，宁丢输家版不
+    /// 让暗格正文进快照列表）。解码失败保留源并计失败，不删
+    /// 未提交修改的唯一副本。成功逐个删源，幂等。
+    private static func mergeLocalEditCheckpoints(into targetAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let prefix = "beary_edit_checkpoint_\(localBucketAccountId)_"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else {
+            return true
+        }
+        var ok = true
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let sourceURL = base.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: sourceURL),
+                  var checkpoint = try? JSONDecoder().decode(
+                    BearyDraftStore.BearyEditCheckpoint.self, from: data) else {
+                ok = false
+                continue
+            }
+            if sampleEntryIds.contains(checkpoint.entryId) {
+                try? FileManager.default.removeItem(at: sourceURL)
+                continue
+            }
+            let targetName = "beary_edit_checkpoint_\(targetAccountId)_"
+                + String(name.dropFirst(prefix.count))
+            let targetURL = base.appendingPathComponent(targetName)
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                guard let targetData = try? Data(contentsOf: targetURL),
+                      let existing = try? JSONDecoder().decode(
+                        BearyDraftStore.BearyEditCheckpoint.self, from: targetData) else {
+                    // 目标检查点损坏：不覆盖、源保留重试。
+                    ok = false
+                    continue
+                }
+                var existingBody = existing
+                var checkpointBody = checkpoint
+                existingBody.accountId = 0
+                checkpointBody.accountId = 0
+                existingBody.updatedAt = 0
+                checkpointBody.updatedAt = 0
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                if let existingData = try? encoder.encode(existingBody),
+                   let checkpointData = try? encoder.encode(checkpointBody),
+                   existingData == checkpointData {
+                    try? FileManager.default.removeItem(at: sourceURL)
+                    continue
+                }
+                let loser = checkpoint.updatedAt > existing.updatedAt ? existing : checkpoint
+                let masked = [targetAccountId, localBucketAccountId].contains { accountId in
+                    let entry = (loadEntries(accountId: accountId, byIds: [checkpoint.entryId])
+                        ?? loadReadableEntries(accountId: accountId, byIds: [checkpoint.entryId]))?
+                        .first(where: { $0.id == checkpoint.entryId })
+                    if entry?.isArchived == true || entry?.isFaceLocked == true {
+                        return true
+                    }
+                    let trashItem = BearyTrashSyncStore.loadAll(accountId: accountId)?
+                        .first(where: { $0.id == checkpoint.entryId })
+                    return trashItem?.isVaulted == true || trashItem?.isFaceLocked == true
+                }
+                if !masked && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                    accountId: targetAccountId, entryId: checkpoint.entryId,
+                    content: loser.content, title: loser.title) {
+                    ok = false
+                    continue
+                }
+                if checkpoint.updatedAt <= existing.updatedAt {
+                    try? FileManager.default.removeItem(at: sourceURL)
+                    continue
+                }
+            }
+            checkpoint.accountId = targetAccountId
+            guard let encoded = try? JSONEncoder().encode(checkpoint) else {
+                ok = false
+                continue
+            }
+            do {
+                try encoded.write(to: targetURL, options: .atomic)
+            } catch {
+                ok = false
+                continue
+            }
+            try? FileManager.default.removeItem(at: sourceURL)
+        }
+        return ok
     }
 
     /// 语音 sidecar 并入：beary_voice_-1/ 全量拷贝到目标语音目录
@@ -2005,6 +2130,63 @@ enum BearySyncConflictSnapshotStore {
                 try? FileManager.default.removeItem(at: dir)
             }
         }
+    }
+
+    /// 游客冲突快照并入账号桶：逐篇文件数组并集（content＋
+    /// title＋createdAt 去重），倒序写回。并入不按每篇上限
+    /// 截断——上限是防无限攒的，下一次 saveConflictSnapshot
+    /// 时自然收敛，并入当下截断会真丢输家版。示例篇快照
+    /// 不并。任一文件解不出保留源并计失败，成功删源文件。
+    @discardableResult
+    static func mergeGuestSnapshots(into targetAccountId: Int) -> Bool {
+        let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        guard targetAccountId != guestAccountId,
+              let guestDir = directoryURL(accountId: guestAccountId) else { return false }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: guestDir.path) else {
+            return true
+        }
+        var ok = true
+        for name in names where name.hasSuffix(".json") {
+            let sourceURL = guestDir.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: sourceURL),
+                  let guestSnapshots = try? BearyJSON.decoder.decode(
+                    [BearyEntrySnapshot].self, from: data) else {
+                ok = false
+                continue
+            }
+            let entryId = guestSnapshots.first?.entryId
+                ?? String(name.dropLast(".json".count))
+            if BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+                try? FileManager.default.removeItem(at: sourceURL)
+                continue
+            }
+            var merged = loadConflictSnapshots(accountId: targetAccountId, entryId: entryId)
+            for snapshot in guestSnapshots {
+                let duplicate = merged.contains {
+                    $0.content == snapshot.content && $0.title == snapshot.title
+                        && $0.createdAt == snapshot.createdAt
+                }
+                if !duplicate {
+                    merged.append(snapshot)
+                }
+            }
+            merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            guard let targetURL = fileURL(accountId: targetAccountId, entryId: entryId),
+                  let encoded = try? BearyJSON.encoder.encode(merged) else {
+                ok = false
+                continue
+            }
+            do {
+                try FileManager.default.createDirectory(
+                    at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try encoded.write(to: targetURL, options: .atomic)
+            } catch {
+                ok = false
+                continue
+            }
+            try? FileManager.default.removeItem(at: sourceURL)
+        }
+        return ok
     }
 }
 
@@ -2237,10 +2419,15 @@ enum BearyTrashSyncStore {
                 copy.isDeviceOnly = true
                 if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
             }
+            if local.isLocalOrigin {
+                copy.isLocalOrigin = true
+                if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
+            }
             return copy
         }
         let incomingIds = Set(items.map { $0.id })
-        for item in existing where item.isDeviceOnly && !incomingIds.contains(item.id) {
+        for item in existing where (item.isDeviceOnly || item.isLocalOrigin)
+            && !incomingIds.contains(item.id) {
             merged.append(item)
         }
         merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
@@ -2283,6 +2470,10 @@ enum BearyTrashSyncStore {
                 if local.isFaceLocked { merged.isFaceLocked = true }
                 if local.isDeviceOnly {
                     merged.isDeviceOnly = true
+                    if merged.entrySnapshot == nil { merged.entrySnapshot = local.entrySnapshot }
+                }
+                if local.isLocalOrigin {
+                    merged.isLocalOrigin = true
                     if merged.entrySnapshot == nil { merged.entrySnapshot = local.entrySnapshot }
                 }
             }
@@ -2351,6 +2542,89 @@ enum BearyTrashSyncStore {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// 游客回收站并入账号桶：并集，游客条目置 isLocalOrigin
+    /// （服务端没有这篇，防云端收尾清掉、恢复走本地）；同 id
+    /// 冲突 deletedAt 新者胜、同戳目标胜，输家文字不同且非
+    /// 暗格／上锁时存冲突快照，隐私标记取或、快照胜者缺失
+    /// 时用输家的。示例篇不并。任一侧文件在却解不出即失败
+    /// 保留源（不拿空集覆盖）；写盘成功才清游客源桶。
+    /// 锁内读-改-写与全部回收站写盘同锁。
+    @discardableResult
+    static func mergeGuestTrash(into targetAccountId: Int) -> Bool {
+        let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        guard targetAccountId != guestAccountId else { return false }
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard let guestURL = fileURL(accountId: guestAccountId),
+              FileManager.default.fileExists(atPath: guestURL.path)
+                || (backupFileURL(accountId: guestAccountId).map {
+                    FileManager.default.fileExists(atPath: $0.path) } ?? false) else {
+            return true
+        }
+        guard let guestItems = loadAll(accountId: guestAccountId) else { return false }
+        let incoming = guestItems.filter {
+            !BearyEntrySyncStore.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
+        }
+        if incoming.isEmpty {
+            purgeGuestTrashSource(guestAccountId: guestAccountId)
+            return true
+        }
+        if let targetURL = fileURL(accountId: targetAccountId),
+           FileManager.default.fileExists(atPath: targetURL.path),
+           loadAll(accountId: targetAccountId) == nil {
+            return false
+        }
+        var merged = loadAll(accountId: targetAccountId) ?? []
+        for guestItem in incoming {
+            var incomingItem = guestItem
+            incomingItem.isLocalOrigin = true
+            guard let index = merged.firstIndex(where: { $0.id == incomingItem.id }) else {
+                merged.append(incomingItem)
+                continue
+            }
+            let existing = merged[index]
+            let textDiffers = (incomingItem.content ?? "") != (existing.content ?? "")
+                || (incomingItem.title ?? "") != (existing.title ?? "")
+            let incomingWins = (incomingItem.deletedAt ?? 0) > (existing.deletedAt ?? 0)
+            var winner = incomingWins ? incomingItem : existing
+            let loser = incomingWins ? existing : incomingItem
+            if textDiffers && !loser.isVaulted && !loser.isFaceLocked
+                && !winner.isVaulted && !winner.isFaceLocked
+                && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                    accountId: targetAccountId, entryId: incomingItem.id,
+                    content: loser.content ?? "", title: loser.title) {
+                return false
+            }
+            winner.isVaulted = existing.isVaulted || incomingItem.isVaulted
+            winner.isFaceLocked = existing.isFaceLocked || incomingItem.isFaceLocked
+            winner.isDeviceOnly = existing.isDeviceOnly || incomingItem.isDeviceOnly
+            // isLocalOrigin 不取或：账号服务端版胜出时它仍是服务端
+            // 条目，恢复走服务端；游客版已存冲突快照不丢。
+            if winner.entrySnapshot == nil {
+                winner.entrySnapshot = loser.entrySnapshot
+            }
+            merged[index] = winner
+        }
+        merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        noteTrashWrite()
+        guard publishTrashFileAtomically(accountId: targetAccountId, items: merged) else {
+            return false
+        }
+        purgeGuestTrashSource(guestAccountId: guestAccountId)
+        return true
+    }
+
+    /// 清游客回收站源桶（调用方须已持 trashFileLock；只删桶
+    /// 目录与状态文件，不走 purgeAccount 免得重入锁）。
+    private static func purgeGuestTrashSource(guestAccountId: Int) {
+        if let dir = accountDir(accountId: guestAccountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        if let stateURL = stateFileURL(accountId: guestAccountId) {
+            try? FileManager.default.removeItem(at: stateURL)
+        }
+    }
+
     /// 恢复/彻底删除：按 id 清桶（桶不存在时不建桶；空桶保留空数组文件）。
     /// 审计 P2-22：退出/注销时清该账号全部回收站落盘（整目录删 + 状态文件）。
     /// 审计新一轮 #4：整目录清同样进写锁——与在途的合并/进桶写盘串行，
@@ -2397,7 +2671,7 @@ enum BearyTrashSyncStore {
         guard let items = loadAll(accountId: accountId) else { return nil }
         let retentionMs = retentionDays * 24 * 3600 * 1000
         let kept = items.filter { item in
-            if deviceOnlyOnly && !item.isDeviceOnly { return true }
+            if deviceOnlyOnly && !item.isDeviceOnly && !item.isLocalOrigin { return true }
             guard let deletedAt = item.deletedAt else { return true }
             return nowMs < deletedAt + retentionMs
         }
@@ -2439,7 +2713,11 @@ enum BearyTrashSyncStore {
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [entryId]))?
             .first(where: { $0.id == entryId })
         let deviceOnly = entry.isDeviceOnly || (stored?.isDeviceOnly ?? false)
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: retentionDays, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, entrySnapshot: (deviceOnly || forceLocalSnapshot) ? (stored ?? entry) : nil)
+        // 本地独有篇进回收站打 isLocalOrigin：服务端没有这篇，
+        // 不打标记会被云端回收站收尾当已恢复清掉（游客并入篇
+        // 删除后同此洞）；快照一并存，本地恢复靠它还原全字段。
+        let localOrigin = entry.isLocalOrigin || (stored?.isLocalOrigin ?? false)
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: retentionDays, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin, entrySnapshot: (deviceOnly || localOrigin || forceLocalSnapshot) ? (stored ?? entry) : nil)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

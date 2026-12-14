@@ -41,6 +41,12 @@ struct TrashItem: Codable {
     /// 条目不进任何同步腿（WebDAV 不推、局域网不下发、服务端无此篇），
     /// 只存本机桶；恢复／彻底删除都走本地。
     var isDeviceOnly: Bool = false
+    /// 本地独有标记（游客并入／localOrigin 篇删除进桶）：服务端
+    /// 没有这篇，云端回收站收尾不得把它当已恢复清掉，恢复／
+    /// 彻底删除走本地（恢复出的篇置 localOrigin 随账号同步路
+    /// 走，与只留本机不同）。纯本地标记，服务端 trash 列表
+    /// 不带；旧缓存缺键按 false 解码。
+    var isLocalOrigin: Bool = false
     /// 只留本机篇的完整 Entry 快照：删帖进桶时存下，本地恢复靠它还原
     /// 标签／地点／天气／视频等 TrashItem 本身没有的字段。只随
     /// isDeviceOnly 条目落本机 trash.json，永不进同步腿（下发侧整条
@@ -65,6 +71,7 @@ struct TrashItem: Codable {
         case isVaulted
         case isFaceLocked
         case isDeviceOnly
+        case isLocalOrigin
         case entrySnapshot
     }
 
@@ -97,6 +104,7 @@ struct TrashItem: Codable {
         isVaulted = try container.decodeIfPresent(Bool.self, forKey: .isVaulted) ?? false
         isFaceLocked = try container.decodeIfPresent(Bool.self, forKey: .isFaceLocked) ?? false
         isDeviceOnly = try container.decodeIfPresent(Bool.self, forKey: .isDeviceOnly) ?? false
+        isLocalOrigin = try container.decodeIfPresent(Bool.self, forKey: .isLocalOrigin) ?? false
         entrySnapshot = try container.decodeIfPresent(Entry.self, forKey: .entrySnapshot)
     }
 
@@ -108,7 +116,7 @@ struct TrashItem: Codable {
     /// 标题与图片数，离线重读后 trashSummary 只能回落到正文/“无文字”）。
     /// 质保三轮 T3-C1：published 也随 Entry 原值带上（共四字段），彻底删除后
     /// 图片缓存精确逐出才有效；缺失时按 nil 由服务端纠正。
-    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil, isVaulted: Bool = false, isFaceLocked: Bool = false, isDeviceOnly: Bool = false, entrySnapshot: Entry? = nil) {
+    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil, isVaulted: Bool = false, isFaceLocked: Bool = false, isDeviceOnly: Bool = false, isLocalOrigin: Bool = false, entrySnapshot: Entry? = nil) {
         self.id = id
         self.content = content
         self.createdAt = createdAt
@@ -123,6 +131,7 @@ struct TrashItem: Codable {
         self.isVaulted = isVaulted
         self.isFaceLocked = isFaceLocked
         self.isDeviceOnly = isDeviceOnly
+        self.isLocalOrigin = isLocalOrigin
         self.entrySnapshot = entrySnapshot
     }
 
@@ -149,6 +158,7 @@ struct TrashItem: Codable {
         try container.encode(isVaulted, forKey: .isVaulted)
         try container.encode(isFaceLocked, forKey: .isFaceLocked)
         try container.encode(isDeviceOnly, forKey: .isDeviceOnly)
+        try container.encode(isLocalOrigin, forKey: .isLocalOrigin)
         try container.encodeIfPresent(entrySnapshot, forKey: .entrySnapshot)
     }
 }
