@@ -491,13 +491,11 @@ final class BearyChromeViewController: UIViewController {
     /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。
     var bottomFillOverlays: [UIImageView] = []
     /// 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
-    /// 跟 X 的发帖钮一样）：56 圆、橙底、onBrand ＋；点按与旧中间段同去向
+    /// 跟 X 的发帖钮一样；2026-12-14 Li 定外层圆走官方液态玻璃橙 tint，
+    /// 见 buildChrome）：56 圆、onBrand ＋；点按与旧中间段同去向
     /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
-    /// 悬浮 + L1 影已按哪种深浅 apply（搭建时未入层级、trait 可能
-    /// 不准，首次布局按真实 trait 校正，之后只跟尺寸）。
-    var composeFabShadowStyle: UIUserInterfaceStyle = .unspecified
     /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
     let capsuleHalfWidth: CGFloat = BearyChromeMetrics.capsuleHalfWidth
     /// 底栏两段图标名（描边版／填色版一一对应，顺序：时间线、回顾；
@@ -917,11 +915,6 @@ final class BearyChromeViewController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             updateStatusBarFromTrait()
-            // 悬浮 + 的 L1 影深浅换档（深色单层黑影＋悬浮边）。
-            if let fab = composeFabButton {
-                composeFabShadowStyle = fab.traitCollection.userInterfaceStyle
-                BearyShadow.applyL1(to: fab, cornerRadius: BearyChromeMetrics.fabSize / 2)
-            }
         }
     }
 
@@ -945,15 +938,10 @@ final class BearyChromeViewController: UIViewController {
         // 底栏填色遮罩：首次布局后分段器 bounds 才有宽（搭建时为 0，遮罩算不出），
         // 旋转／分屏改 bounds 时段中心也变；此处每布局一次重算，是无害 no-op。
         updateBottomFillMasks()
-        // 悬浮写日记钮：56 固定尺寸，圆角取半高（布局后 bounds 已定，不写字面量）。
+        // 悬浮写日记钮：56 固定尺寸，圆角取半高（布局后 bounds 已定，不写字面量；
+        // 官方玻璃靠 cornerConfiguration 定形，此圆角只作低版本／减透明度回退）。
         if let fab = composeFabButton {
             fab.layer.cornerRadius = fab.bounds.height / 2
-            if fab.traitCollection.userInterfaceStyle != composeFabShadowStyle {
-                composeFabShadowStyle = fab.traitCollection.userInterfaceStyle
-                BearyShadow.applyL1(to: fab, cornerRadius: BearyChromeMetrics.fabSize / 2)
-            } else {
-                BearyShadow.updateLayeredShadow(on: fab)
-            }
         }
         // P0-3：离线横幅位置同上。
         updateOfflineBannerPosition()
