@@ -100,6 +100,9 @@ enum BearyIconMotion {
     /// 按下曲线仍为 easeOut、幅度仍为 0.95 缩放；按下 0.1s、松开 0.18s
     /// 两段（Li 2026-11-21 点选）。
     static func pressDownVisual(on control: UIControl) {
+        // 官方玻璃配置自带按压／拖动形变，自绘 0.95 缩放叠上去是双重反馈
+        // （2026-12-14 玻璃圆改官方配置）；低版本手插玻璃仍走自绘缩放。
+        if (control as? BearyGlassButton)?.usesSystemGlass == true { return }
         let pressed = CGAffineTransform(scaleX: 0.95, y: 0.95)
         guard BearyMotion.animated(true) else {
             control.transform = .identity
@@ -120,6 +123,7 @@ enum BearyIconMotion {
     /// 审计 M1：同 pressDownVisual，补 .allowUserInteraction 与
     /// .beginFromCurrentState——回弹中途再按不从模型值起跳、不吞下一按。
     static func pressUp(on control: UIControl) {
+        if (control as? BearyGlassButton)?.usesSystemGlass == true { return }
         guard BearyMotion.animated(true) else {
             control.transform = .identity
             // 按压中途被禁用的钮 alpha 由禁用态管（0.4），不误恢复为 1。
