@@ -444,13 +444,12 @@ extension BearyTimelineViewController {
             }
         }
         guard !occurrences.isEmpty else {
-            // 模型里没有（已被别处清掉），退回原有整页重拉保底；同时把
-            // 快照同步写回（模型里已无本篇），免得重拉失败时快照复活它。
-            // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
+            // 模型里没有（已被别处清掉）：只写快照保冷启动不复活，
+            // 不整页重拉——墓碑落盘归删除调用方（不依赖模型命中），
+            // 重拉读到的还是落盘前的日文件，会把行带回来。
             if let uid = SessionManager.shared.currentUser?.id {
                 BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
             }
-            refreshAfterDetailChange()
             return TimelineDeleteRemoval(timelineIndex: timelineIndex, dayIndex: dayIndex, dayCacheKey: dayCacheKey, dayCacheIndex: dayCacheIndex, countsDecremented: countsDecremented, removedFromModel: false)
         }
         timelineEntries.removeAll { $0.id == entryId }
@@ -460,26 +459,9 @@ extension BearyTimelineViewController {
         for key in dayEntriesCache.keys {
             dayEntriesCache[key]?.removeAll { $0.id == entryId }
         }
-        // 落盘同清：否则切回该日会先闪出已删的旧行（静默刷新虽会纠正，但先闪后纠同样要修）。
-        // 删帖落盘写走同步队列（不卡主线程，同时记写盘代际）。
-        if let uid = SessionManager.shared.currentUser?.id {
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: uid) {
-                // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
-                let ok = BearyEntrySyncStore.removeEntry(accountId: uid, entryId: entryId)
-                if !ok { BearyLog.debug(tag: "BearyEntrySync", "removeEntry failed account=%d entry=%@", uid, entryId) }
-            }
-            // 回收站桶同增：删帖即进回收站，下次进回收站页先读本地就能看到该条
-            //（桶不存在时不建半截桶，进页走网络首拉；下次静默刷新用服务端值纠正残差）。
-            // 26-25：进桶写走同步队列（不卡主线程删行）；进页读桶走同一队列
-            //（loadFirstPage 经 runDiskWrite），先入队先执行，删完立刻进页仍能看到该条。
-            // r17-C2：进桶写返回结果，失败记日志（无桶可写时返回 true，不记日志）。
-            let retentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
-            BearyEntrySync.shared.runTrashDiskWrite(accountId: uid) {
-                if !BearyTrashSyncStore.prependDeleted(accountId: uid, entry: entry, retentionDays: retentionDays) {
-                    BearyLog.debug(tag: "BearyEntrySync", "prependDeleted failed account=%d entry=%@", uid, entry.id ?? "-")
-                }
-            }
-        }
+        // 落盘（日文件摘篇＋回收站入桶）归删除调用方的墓碑写，
+        // 不再随模型命中与否分叉——模型未命中时旧实现不落盘，
+        // 篇会在下次拉取复活（批1止血支3）。
         let newSections = currentSections()
         var rowDeletes: [IndexPath] = []
         var sectionDeletes = IndexSet()

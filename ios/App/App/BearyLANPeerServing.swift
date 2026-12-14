@@ -25,6 +25,7 @@ protocol BearyLANPeerServing: AnyObject {
     func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void)
     func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+    func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
 
     /// One bookmark exchange: merge the caller's full set into this peer's
     /// store and return this peer's merged full set. Both sides converge
@@ -42,6 +43,12 @@ protocol BearyLANPeerServing: AnyObject {
 }
 
 extension BearyLANPeerServing {
+
+    /// Default for peers that do not serve restore (test fakes):
+    /// fail loudly so the caller's pending restore record stays.
+    func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "restoreTrash is not supported by this peer"]))))
+    }
 
     /// Default for peers that do not sync bookmarks (test fakes that only
     /// serve entries): fail loudly instead of silently dropping the set.

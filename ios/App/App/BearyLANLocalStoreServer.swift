@@ -242,7 +242,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             published: entry.isPublic == true ? 1 : 0,
             visibility: entry.visibility, title: entry.title,
             imageKeys: entry.images, tzName: entry.tzName,
-            isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked
+            isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked,
+            entrySnapshot: entry
         ))
         guard BearyTrashSyncStore.saveAll(accountId: accountId, items: trash) else {
             completion(.failure(.network(URLError(.cannotWriteToFile))))
@@ -268,6 +269,57 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return
         }
         completion(.success(()))
+    }
+
+    func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        let trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        let item = trash.first(where: { $0.id == id })
+        // 只留本机条目不接受对端恢复（同 serveDeleteEntry 口径）。
+        if let item, item.isDeviceOnly {
+            completion(.failure(.notFound))
+            return
+        }
+        if BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first != nil {
+            // 活篇已在：目标态达成，清掉残留回收站条目即可。
+            if item != nil {
+                _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id)
+            }
+            completion(.success(()))
+            return
+        }
+        guard let item else {
+            completion(.failure(.notFound))
+            return
+        }
+        var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
+        if item.isVaulted { entry.archived = 1 }
+        if item.isFaceLocked { entry.faceLocked = 1 }
+        entry.updatedAt = Int(Date().timeIntervalSince1970 * 1000)
+        guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
+            completion(.failure(.network(URLError(.cannotWriteToFile))))
+            return
+        }
+        _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id)
+        completion(.success(()))
+    }
+
+    /// 无快照回收站条目拼 Entry（字段以 TrashItem 为限）。
+    private static func entryFromTrashItem(_ item: TrashItem) -> Entry {
+        var dict: [String: Any] = ["id": item.id]
+        if let content = item.content { dict["content"] = content }
+        if let title = item.title { dict["title"] = title }
+        if let imageKeys = item.imageKeys { dict["images"] = imageKeys }
+        if let createdAt = item.createdAt { dict["created_at"] = createdAt }
+        if let publishAt = item.publishAt { dict["publish_at"] = publishAt }
+        if let tzName = item.tzName { dict["tz_name"] = tzName }
+        if let visibility = item.visibility { dict["visibility"] = visibility }
+        if let published = item.published { dict["is_public"] = published == 1 }
+        if let entry = BearyLANJSON.decode(Entry.self, from: dict) {
+            return entry
+        }
+        var fallback = Entry()
+        fallback.id = item.id
+        return fallback
     }
 
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {

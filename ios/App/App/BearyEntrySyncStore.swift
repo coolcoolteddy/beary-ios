@@ -1132,12 +1132,19 @@ enum BearyEntrySyncStore {
     /// 已同步（收尾与完整性校验在编排层另做）。
     @discardableResult
     static func mergeDayPage(accountId: Int, grouped: [String: [Entry]]) -> Bool {
+        // 本地墓碑拦复活（批1止血支3）：已删进本地回收站／已彻底
+        // 删除的篇，远端旧副本拉回时整篇跳过——删除先写本地墓碑、
+        // 传播在后，窗口期内任何一路拉取都不能把篇带回来。恢复
+        // 先清桶再落盘，恢复篇不在墓碑集合里，照常合并。
+        let tombstonedIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
+            .union(BearyTombstoneStore.ids(.purge, accountId: accountId))
         for (dayKey, entries) in grouped {
             let existing = loadDay(accountId: accountId, dayKey: dayKey) ?? []
             var byId: [String: Entry] = [:]
             for entry in existing { if let id = entry.id { byId[id] = entry } }
             for entry in entries {
                 guard let id = entry.id else { continue }
+                if tombstonedIds.contains(id) { continue }
                 if let local = byId[id] {
                     // LWW（140 照片全加载失败止血）：本地版严格更新时
                     // 整篇保留本地，不被拉回的旧版盖回——历史迁移转好
@@ -2462,7 +2469,10 @@ enum BearyTrashSyncStore {
         let existing = loadAll(accountId: accountId) ?? []
         var byId: [String: TrashItem] = [:]
         for item in existing { byId[item.id] = item }
+        // 彻底删除墓碑拦回桶：远端 trash 旧副本拉回时不重新进桶。
+        let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
         for item in items {
+            if purgedIds.contains(item.id) { continue }
             // 只留本机条目不进同步腿：同步回包里若出现带此标记的条目
             // （对端旧版推的），不接收、不落盘。
             if item.isDeviceOnly { continue }

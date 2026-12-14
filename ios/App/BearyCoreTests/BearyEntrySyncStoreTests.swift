@@ -21,9 +21,11 @@ final class BearyEntrySyncStoreTests: XCTestCase {
     override func setUp() {
         super.setUp()
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        BearyTombstoneStore.clearAll(accountId: testAccountId)
     }
 
     override func tearDown() {
+        BearyTombstoneStore.clearAll(accountId: testAccountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         super.tearDown()
     }
@@ -829,4 +831,48 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             into: [serverNew, serverOld], existing: [localDuplicate])
         XCTAssertEqual(unchanged.map({ $0.id }), ["s2", "s1"])
     }
+    // MARK: - 本地墓碑（批1止血支3）
+
+    func testTombstoneStoreKindOverridesAndPurgeSticks() {
+        BearyTombstoneStore.record(.delete, entryId: "e1", accountId: testAccountId)
+        XCTAssertEqual(BearyTombstoneStore.ids(.delete, accountId: testAccountId), ["e1"])
+        // 恢复覆盖删除、删除再覆盖恢复：同一篇只记最新意图。
+        BearyTombstoneStore.record(.restore, entryId: "e1", accountId: testAccountId)
+        XCTAssertTrue(BearyTombstoneStore.ids(.delete, accountId: testAccountId).isEmpty)
+        XCTAssertEqual(BearyTombstoneStore.ids(.restore, accountId: testAccountId), ["e1"])
+        // purge 覆盖一切且不被后续 delete／restore 覆盖、clear 不清。
+        BearyTombstoneStore.record(.purge, entryId: "e1", accountId: testAccountId)
+        BearyTombstoneStore.record(.restore, entryId: "e1", accountId: testAccountId)
+        BearyTombstoneStore.clear(.purge, entryId: "e1", accountId: testAccountId)
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: testAccountId), ["e1"])
+    }
+
+    func testMergeDayPageSkipsLocalTrashTombstone() {
+        // 本地墓碑在桶：远端旧副本拉回合并时整篇跳过，不复活。
+        let entry = BearySyncTestHelpers.makeEntry(id: "gone", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [
+            TrashItem(id: "gone", content: "x", createdAt: 1735689600000, publishAt: 1735689600000,
+                      deletedAt: 1735689601000, daysLeft: 30, entrySnapshot: entry),
+        ]))
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: [
+            "2025-01-01": [entry],
+        ]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.count ?? 0, 0)
+    }
+
+    func testMergeDayPageSkipsPurgeTombstoneAndTrashMergeSkipsPurged() {
+        BearyTombstoneStore.record(.purge, entryId: "gone", accountId: testAccountId)
+        let entry = BearySyncTestHelpers.makeEntry(id: "gone", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: [
+            "2025-01-01": [entry],
+        ]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.count ?? 0, 0)
+        // 远端 trash 旧副本不回桶。
+        XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: testAccountId, items: [
+            TrashItem(id: "gone", content: "x", createdAt: 1735689600000, publishAt: 1735689600000,
+                      deletedAt: 1735689601000, daysLeft: 30),
+        ]))
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.count ?? 0, 0)
+    }
+
 }

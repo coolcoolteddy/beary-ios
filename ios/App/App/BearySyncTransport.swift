@@ -370,6 +370,99 @@ enum BearyBookmarkSyncStore {
     }
 }
 
+// MARK: - 删除墓碑传播记录
+
+/// 本地墓碑的传播待办（批1止血支3）：删除的唯一真相是本地回收站桶
+/// （trash.json 里的条目＋日文件摘篇），同步路的推阶段每轮都从桶里
+/// 重新导出待删集合——iCloud 推阶段删 zone 记录、WebDAV 推 trash
+/// 文件并删 entries 文件、局域网对端拉取时 finalize 掉本机副本，
+/// 都是持久重试，不需要服务端 PendingDelete。
+/// 本表只记桶表达不了的三件事：
+/// - delete：局域网对端还没收到显式 deleteEntry（对端离线时留着，
+///   连上重试；无配对对端时由传播层清掉，桶本身仍是墓碑）；
+/// - restore：恢复还没被远端确认（日记腿拉回集合含该 id 才清；
+///   清掉前收尾把本机恢复篇当保留篇，不被 finalize 掉）；
+/// - purge：彻底删除的永久墓碑（只记 id、无正文）：回收站条目
+///   删掉后这是唯一能拦住远端旧副本复活、并让各路推阶段继续删
+///   远端 entries／trash／zone 副本的记录，故不清（同收藏墓碑口径）。
+/// 同一篇同时只记一种：后来的意图覆盖先前的（删→恢复→删），
+/// purge 覆盖一切且不被 delete／restore 覆盖。
+enum BearyTombstoneStore {
+
+    enum Kind: String {
+        case delete
+        case restore
+        case purge
+    }
+
+    private static let lock = NSLock()
+
+    private static func key(accountId: Int) -> String {
+        "beary.tombstone.pending.\(accountId)"
+    }
+
+    private static func load(accountId: Int) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key(accountId: accountId)) as? [String: String] ?? [:]
+    }
+
+    private static func save(accountId: Int, _ records: [String: String]) {
+        if records.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
+        } else {
+            UserDefaults.standard.set(records, forKey: key(accountId: accountId))
+        }
+    }
+
+    static func record(_ kind: Kind, entryId: String, accountId: Int) {
+        guard !entryId.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        if records[entryId] == Kind.purge.rawValue, kind != .purge { return }
+        records[entryId] = kind.rawValue
+        save(accountId: accountId, records)
+    }
+
+    /// 传播确认后清待办（purge 墓碑不清，见类型注释）。
+    static func clear(_ kind: Kind, entryId: String, accountId: Int) {
+        guard kind != .purge else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        guard records[entryId] == kind.rawValue else { return }
+        records.removeValue(forKey: entryId)
+        save(accountId: accountId, records)
+    }
+
+    static func ids(_ kind: Kind, accountId: Int) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(load(accountId: accountId).filter { $0.value == kind.rawValue }.keys)
+    }
+
+    static func records(accountId: Int) -> [String: Kind] {
+        lock.lock()
+        defer { lock.unlock() }
+        return load(accountId: accountId).compactMapValues { Kind(rawValue: $0) }
+    }
+
+    /// 摘掉单条记录（彻底删除写盘失败回滚 purge 记录用）。
+    static func remove(entryId: String, accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        records.removeValue(forKey: entryId)
+        save(accountId: accountId, records)
+    }
+
+    /// 整表清（单测隔离／账号数据清理用；生产删除路径不调）。
+    static func clearAll(accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        save(accountId: accountId, [:])
+    }
+}
+
 protocol BearySyncTransport: AnyObject {
 
     /// Road this transport uses (routing + status display read this).
@@ -476,6 +569,12 @@ protocol BearySyncTransport: AnyObject {
     /// Permanently delete one trash item. Mirrors BearyAPI.purgeTrash.
     func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
 
+    /// Restore one trash item back to a live entry on the peer.
+    /// No server mirror: the server road is dormant and restore is
+    /// local-first; iCloud／WebDAV propagate a restore through the
+    /// sync round's push phase, only the LAN road needs this op.
+    func restoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+
     // MARK: - Bookmarks
 
     /// One bookmark exchange: hand the transport this device's full bookmark
@@ -570,6 +669,13 @@ extension BearySyncTransport {
     /// implement it for real.
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "profile-assets sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that propagate restore through the
+    /// sync round (iCloud／WebDAV): fail loudly so the pending
+    /// restore record stays until a diary round confirms it.
+    func restoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "restoreTrash is not supported by this transport"]))))
     }
 
     /// fetchEntries with the same defaults as BearyAPI.fetchEntries, so call
