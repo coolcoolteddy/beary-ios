@@ -183,9 +183,9 @@ enum BearyShadow {
 /// 减动效时一律返回 false，present/dismiss 即瞬时落终值。
 enum BearyMotion {
     static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }
-    /// 三档动效 token（规范 §6，第十轮定版）：micro 0.18s——按压、图标切换、
+    /// 三档动效 token（规范 §6，第十轮定版）：micro 0.20s——图标切换、
     /// 选中态、局部状态、数字淡变、图片 crossfade、chip 出入、点赞／收藏爆点；
-    /// normal 0.26s——卡片展开、页面内位移、入场错峰、通用转场／模态、Toast
+    /// normal 0.25s——卡片展开、页面内位移、入场错峰、通用转场／模态、Toast
     /// 淡入淡出、列表新行、日历切换、下拉刷新、拖拽收尾弹簧；screen 0.38s——
     /// 页面进出、sheet 出现／消失、启动揭开、下拉刷新进入／收回、拒绝摇头、
     /// 表情 chip-in。弹簧阻尼统一 0.7。
@@ -199,9 +199,13 @@ enum BearyMotion {
     /// 翻倍即改手感）、解锁星光 0.6s（v32 定版同款）、定位高亮回落 0.6s（lint 放行）。
     /// 已收口：Toast／灯箱 0.25→normal、引导标题 0.3→normal、九宫格与交叉溶解
     /// 0.18→micro、拖拽收尾弹簧 0.30→normal、退出闪烁 0.14→micro、新行入场 -24→+8。
-    static let micro: TimeInterval = 0.18
-    static let normal: TimeInterval = 0.26
+    static let micro: TimeInterval = 0.20
+    static let normal: TimeInterval = 0.25
     static let screen: TimeInterval = 0.38
+    /// 图片模糊→清晰淡入定版 0.26s（Li 2026-11-22 定），不随 normal 档走。
+    static let imageFade: TimeInterval = 0.26
+    /// 按压松开回弹定版 0.18s（Li 2026-11-21 点选按下0.1/松开0.18），不随 micro 档走。
+    static let pressRelease: TimeInterval = 0.18
     static let springDamping: CGFloat = 0.7
     /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
     /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
