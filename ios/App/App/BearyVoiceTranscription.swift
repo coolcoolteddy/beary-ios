@@ -22,8 +22,9 @@ import AVFoundation
 // idempotency_key（job_id-chunk_index）；登录态走现有会话
 // cookie（共享 HTTPCookieStorage）+ Origin 头，与 BearyAPI 同口径；
 // 回包 JSON 认 text / transcript / transcript_text 任一字段，
-// quota.remaining_sec（秒）可选，换算成分钟存预判；错误认 error/code
-// 里的 quota / too_long 语义。
+// quota.remaining_sec（秒）可选，换算成分钟存预判；错误按 error 码
+// 精确分流：quota_exceeded 算配额、duration_too_long 算单条超限，
+// 其余 429（限流/日预算/上游繁忙）按普通失败可重试。
 // 游客未登录：入口行直接说清需登录，不假装能用。
 
 /// 转录状态（落盘 rawValue；none 即未转）。
@@ -166,6 +167,9 @@ enum BearyTranscriptService {
         case quotaExceeded
         case tooLong
         case unauthorized
+        /// 服务端结果缓存已过期（410）：同 job 重放永远 410，
+        /// 须换新幂等键整段重转，不能原样重试。
+        case expired
         case other
     }
 
@@ -254,6 +258,12 @@ enum BearyTranscriptService {
                     publish()
                 case .failure(let failure):
                     record.state = .failed
+                    if failure == .expired {
+                        // 换新 job 整段重来：旧分段文本与服务端缓存对不上，
+                        // 下次点重试用新幂等键重新预扣转录。
+                        record.idempotencyKey = UUID().uuidString
+                        record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
+                    }
                     record.failureCode = failure == .quotaExceeded ? "quota" : (failure == .tooLong ? "too_long" : "other")
                     publish()
                     finish(.failure(failure))
@@ -500,11 +510,20 @@ enum BearyTranscriptService {
                 return .failure(.unauthorized)
             }
             let errorCode = (decoded?.error ?? decoded?.code ?? "").lowercased()
-            if status == 402 || status == 429 || errorCode.contains("quota") {
+            // 429 不全是配额：服务端 rate_limited / daily_budget_exceeded /
+            // upstream_rate_limited 也回 429，那些是稍后重试就能好的，
+            // 只有 quota_exceeded（或 402）才算本月额度用完。
+            if status == 402 || errorCode == "quota_exceeded" {
                 return .failure(.quotaExceeded)
             }
-            if errorCode.contains("too_long") || errorCode.contains("duration") {
+            // 单片/请求体超限原样重传必然再 413，与单条超限同归
+            // tooLong 禁用重试，不进可重试死路。
+            if errorCode == "duration_too_long" || errorCode == "chunk_too_long"
+                || errorCode == "request_too_large" {
                 return .failure(.tooLong)
+            }
+            if status == 410 || errorCode == "result_expired" {
+                return .failure(.expired)
             }
             guard (200..<300).contains(status), decoded?.ok != false,
                   let text = decoded?.text ?? decoded?.transcript ?? decoded?.transcriptText else {
