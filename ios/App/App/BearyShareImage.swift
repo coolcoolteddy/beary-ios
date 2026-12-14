@@ -107,6 +107,10 @@ enum BearyShareImageRenderer {
         let gray = BearyColors.gray.resolvedColor(with: traits)
         let contentWidth = BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2
 
+        // 内联 GIF 首帧：只取缓存（与照片区同口径不走网络），缺了仍是
+        // 灰色占位块；不传首帧时分享图里自定义表情只剩占位块。
+        let gifFirstFrames = inlineGIFFirstFrames(for: entry)
+
         // 标题富文本（18pt 粗体，行距同正文口径 lineHeight×0.36）。
         let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize) // polish-p2-18
         let titleParagraph = NSMutableParagraphStyle()
@@ -114,7 +118,7 @@ enum BearyShareImageRenderer {
         titleParagraph.lineBreakMode = .byWordWrapping
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleText: NSAttributedString? = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(
-            from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images)
+            from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images, gifFirstFrames: gifFirstFrames)
 
         // 正文富文本（详情页同款：17pt，行 pitch 约 26pt，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
         let bodyFont = BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "") // polish-p2-18
@@ -124,7 +128,7 @@ enum BearyShareImageRenderer {
         bodyParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
         let bodyContent = entry.content ?? ""
         let bodyText: NSAttributedString? = bodyContent.isEmpty ? nil : BearyText.inlineAttributedText(
-            from: bodyContent, font: bodyFont, color: ink, paragraphStyle: bodyParagraph, dark: isDark, gifImageKeys: entry.images)
+            from: bodyContent, font: bodyFont, color: ink, paragraphStyle: bodyParagraph, dark: isDark, gifImageKeys: entry.images, gifFirstFrames: gifFirstFrames)
 
         // 照片：只取缓存里已有的（不走网络）；示例日记走 bundle 图；内联图不进照片区。
         let photos = photoImages(for: entry, contentWidth: contentWidth)
@@ -287,6 +291,54 @@ enum BearyShareImageRenderer {
                 logo.draw(in: logoRect)
             }
         }
+    }
+
+    /// 节日贴纸预渲染（主线程调用，render 派后台前先调）：节日款无 PNG、
+    /// 静态帧靠 Lottie 渲染且只能在主线程真渲染，后台 render 里取不到图
+    /// 会把 [mood:key] 记号原文画进分享图。按标题／正文各自字号走一遍
+    /// inlineAttachment 把静态帧渲进缓存，后台 render 命中缓存取图。
+    /// 基础 40 款走 PNG 资产、后台可取，不用预渲染。
+    static func prewarmInlineEmotes(entry: Entry, isDark: Bool) {
+        guard Thread.isMainThread else { return }
+        let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize)
+        let bodyFont = BearyText.effectiveBodyFont(
+            UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "")
+        for key in festivalMoodKeys(in: entry.title ?? "") {
+            _ = BearyText.inlineAttachment(for: key, font: titleFont, dark: isDark)
+        }
+        for key in festivalMoodKeys(in: entry.content ?? "") {
+            _ = BearyText.inlineAttachment(for: key, font: bodyFont, dark: isDark)
+        }
+    }
+
+    /// 文本里出现的节日款心情 key（去重；正则与 inlineAttributedText 同款）。
+    private static func festivalMoodKeys(in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]", options: []) else { return [] }
+        let ns = text as NSString
+        var seen = Set<String>()
+        var keys: [String] = []
+        for match in regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)) {
+            let key = ns.substring(with: match.range(at: 1))
+            if BearyText.festivalMoodKeys.contains(key), seen.insert(key).inserted {
+                keys.append(key)
+            }
+        }
+        return keys
+    }
+
+    /// 内联 GIF 首帧表（rand → 首帧）：内联 key 经图片加载器取缓存图，
+    /// 动画图取第一帧；缓存没有的不入表，附件走灰色占位块。
+    private static func inlineGIFFirstFrames(for entry: Entry) -> [String: UIImage] {
+        var frames: [String: UIImage] = [:]
+        for key in entry.images ?? [] where BearyGIF.isInlineImageKey(key, content: entry.content ?? "", title: entry.title ?? "") {
+            guard let rand = BearyGIF.randKey(from: key), frames[rand] == nil,
+                  let url = BearyImageURLs.imageURL(key: key, thumb: false),
+                  let cached = BearyImageLoader.shared.cachedImageIncludingDisk(
+                    url: url, downsampleToWidth: BearyShareImageMetrics.bodyFontSize * 1.875 * BearyShareImageMetrics.renderScale)
+            else { continue }
+            frames[rand] = cached.images?.first ?? cached
+        }
+        return frames
     }
 
     /// 照片区应进图里却不在缓存里的张数（与 photoImages 同口径过滤）：
@@ -612,6 +664,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let options = self.options
         let isDark = traitCollection.userInterfaceStyle == .dark
         let avatarImage = self.avatarImage
+        BearyShareImageRenderer.prewarmInlineEmotes(entry: entry, isDark: isDark)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
             DispatchQueue.main.async {
@@ -680,6 +733,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let avatarImage = self.avatarImage
         let presenter = self.presenter
+        BearyShareImageRenderer.prewarmInlineEmotes(entry: entry, isDark: isDark)
         dismiss(animated: BearyMotion.animated(true)) {
             // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
             // 即撤（toast 自行到期，分享页盖在其上不冲突）。
