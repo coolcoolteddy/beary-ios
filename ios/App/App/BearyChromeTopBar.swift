@@ -220,18 +220,50 @@ extension BearyChromeViewController {
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
+        // 同步钮（Li 2026-12-14 定）：无外框、与搜索同色同尺寸，
+        // 待同步／同步中／失败才出现，同步完消失，不常驻占位；
+        // 右上橙点待同步静态、同步中绕云转动（见 refreshTopSyncButton）。
+        // 首帧先藏，状态广播／登录态确认后再按快照显隐，免得冷启动闪现。
+        let sync = makeTopIconButton(imageName: "icon_cloud", officialFallback: "icon_cloud", tint: gray, action: #selector(didTapSyncStatus))
+        sync.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
+        sync.isHidden = true
+        sync.alpha = 0
+        let syncBadge = UIView()
+        syncBadge.backgroundColor = BearyColors.orange
+        syncBadge.layer.cornerRadius = 999
+        syncBadge.isUserInteractionEnabled = false
+        syncBadge.isAccessibilityElement = false
+        syncBadge.translatesAutoresizingMaskIntoConstraints = false
+        sync.addSubview(syncBadge)
+        NSLayoutConstraint.activate([
+            syncBadge.widthAnchor.constraint(equalToConstant: 6),
+            syncBadge.heightAnchor.constraint(equalToConstant: 6),
+            syncBadge.topAnchor.constraint(equalTo: sync.topAnchor, constant: 6),
+            syncBadge.trailingAnchor.constraint(equalTo: sync.trailingAnchor, constant: -6),
+        ])
+        syncButton = sync
+        syncBadgeView = syncBadge
+        // 同步态广播按账号过滤（游客 -1 与登录号互不串扰，见
+        // refreshTopSyncButton）；容器常驻不注销观察者，与横幅同口径。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSyncStatePublished(_:)),
+            name: .bearySyncStateDidPublish, object: nil
+        )
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
         // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。
         let spacer = UIView()
         // 顶栏钮间距 8（规范 §3）：右侧登录／搜索两钮另建 8pt 水平栈；
         // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
-        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋搜索 40
-        // ＝约 179，组内一档 8pt，合计约 187 ≤ 288，spacer 吸约 101，不溢出。
-        let actionsStack = UIStackView(arrangedSubviews: [login, search])
+        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋同步 40
+        // ＋搜索 40＝约 219，组内两档 8pt，合计约 235 ≤ 288，不溢出；
+        // 同步钮藏时栈自动收起，不留空位。
+        let actionsStack = UIStackView(arrangedSubviews: [login, sync, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
         topActionsStack = actionsStack
+        // 同步钮首帧按现有快照定显隐（身份未确认先藏，不闪现）。
+        refreshTopSyncButton()
         let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, spacer, actionsStack])
         topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
         topStack.axis = .horizontal
@@ -570,11 +602,15 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 顶栏操作组间距：登录→搜索固定 8pt（许愿墙钮已随 1.0 撤出，不再有藏钮补间距的逻辑）。
+    /// 顶栏操作组间距：相邻可见钮固定 8pt。同步钮藏时它后面的
+    /// 自定义间距清零，免得栈收起后登录与搜索之间留双档空位；
     /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响。
     func syncActionsStackSpacing() {
         guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
         actionsStack.setCustomSpacing(8, after: loginButton)
+        if let syncButton = syncButton {
+            actionsStack.setCustomSpacing(syncButton.isHidden ? 0 : 8, after: syncButton)
+        }
     }
 
     /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
@@ -648,6 +684,8 @@ extension BearyChromeViewController {
     /// 真机须复核首访他页顶距是否在交叉淡入内干净收敛（见提交说明）。
     func setHeaderVisible(_ visible: Bool, animated: Bool) {
         headerVisible = visible
+        // 同步橙点只在顶栏可见时转动，收起停转、恢复按状态重启。
+        updateSyncBadgeAnimation()
         topGlass.isUserInteractionEnabled = visible
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
@@ -741,12 +779,93 @@ extension BearyChromeViewController {
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
+        // 登录／退出／切号后同步钮按新账号快照重定显隐，不串旧号状态。
+        refreshTopSyncButton()
+    }
+
+    /// 同步态广播：只认当前有效账号（登录号或游客桶 -1）的那条，
+    /// 旧账号在途轮次的广播不刷顶栏。
+    @objc func handleSyncStatePublished(_ note: Notification) {
+        guard let accountId = note.userInfo?["accountId"] as? Int else { return }
+        let effectiveId = SessionManager.shared.currentUser?.id ?? -1
+        guard accountId == effectiveId else { return }
+        refreshTopSyncButton()
+    }
+
+    /// 顶栏同步钮显隐（Li 2026-12-14 定）：同步中／失败出现，
+    /// 同步完消失；usingLocal 只在已定下真实同步路（iCloud／WebDAV／
+    /// LAN）却还没同步成功时算待同步出现，纯本地不常驻橙点。
+    /// 尚无持久脏队列时待同步只能按状态机近似：已同步后新写一篇，
+    /// 要等下一轮 kick 进 syncing 才出现，不假装数得出脏条目。
+    func refreshTopSyncButton() {
+        guard let syncButton = syncButton else { return }
+        // 身份未确认（currentUser 为空且 authUnknown）不冒充游客，
+        // 先藏，等登录态确认后 applyLoginState 再刷。
+        if SessionManager.shared.currentUser == nil && SessionManager.shared.authUnknown {
+            topSyncState = .usingLocal
+            updateSyncBadgeAnimation()
+            setTopButtonVisible(syncButton, visible: false)
+            syncActionsStackSpacing()
+            return
+        }
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let state = BearyEntrySync.shared.publishedSyncStates[accountId] ?? .usingLocal
+        topSyncState = state
+        let visible: Bool
+        switch state {
+        case .syncing, .failed:
+            visible = true
+        case .usingLocal:
+            visible = BearyEntrySync.shared.roadKind(for: accountId) != .local
+        case .synced:
+            visible = false
+        }
+        let iconName = state == .failed ? "icon_cloud_off" : "icon_cloud"
+        syncButton.setImage(topIconImage(named: iconName, officialFallback: iconName), for: .normal)
+        syncButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
+            + " " + state.displayText
+        setTopButtonVisible(syncButton, visible: visible)
+        syncActionsStackSpacing()
+        updateSyncBadgeAnimation()
+    }
+
+    /// 橙点动效：同步中绕云轨道转动，待同步／失败静态停在右上，
+    /// 同步完随钮一起消失；减动效恒静态。顶栏收起时停转，
+    /// setHeaderVisible 恢复显示时再按状态重启。
+    func updateSyncBadgeAnimation() {
+        guard let badge = syncBadgeView else { return }
+        badge.layer.removeAnimation(forKey: "syncBadgeOrbit")
+        guard topSyncState == .syncing, headerVisible,
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        // 轨道圆心为钮中心（40×40），半径取橙点静止位到圆心的距离，
+        // 起点即静止位（右上），转一圈回到原位不跳。
+        let orbit = CAKeyframeAnimation(keyPath: "position")
+        orbit.path = UIBezierPath(
+            arcCenter: CGPoint(x: 20, y: 20), radius: 15,
+            startAngle: -CGFloat.pi / 4, endAngle: CGFloat.pi * 7 / 4,
+            clockwise: true
+        ).cgPath
+        orbit.duration = 1.2
+        orbit.repeatCount = .infinity
+        orbit.calculationMode = .paced
+        badge.layer.add(orbit, forKey: "syncBadgeOrbit")
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
     // 顶栏入口：登录弹原生登录页，搜索走 tab 页。
     @objc func didTapLogin() { presentLogin() }
     @objc func didTapSearch() { showPage(.search) }
+    /// 同步钮点按进同步状态页（与设置里同步状态行同款全屏 +
+    /// EdgeDismiss，页内可看状态与失败重试）。
+    @objc func didTapSyncStatus() {
+        let vc = BearyDataStatusViewController()
+        vc.modalPresentationStyle = .fullScreen
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        syncStatusEdgeDismiss = edgeDismiss
+        present(vc, animated: BearyMotion.animated(true))
+    }
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }

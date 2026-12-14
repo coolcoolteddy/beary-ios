@@ -399,6 +399,9 @@ final class BearyChromeViewController: UIViewController {
     /// 开发者模式页 modal 的 EdgeDismiss 强持有（见 devBannerEnterTapped；
     /// dev banner 入口直 present，不走 presentSettingsPage）。
     var developerModeEdgeDismiss: BearyEdgeDismissController?
+    /// 同步状态页 modal 的 EdgeDismiss 强持有（顶栏同步钮入口，
+    /// 见 didTapSyncStatus；transitioningDelegate 弱引用须有人持有）。
+    var syncStatusEdgeDismiss: BearyEdgeDismissController?
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。
@@ -464,9 +467,17 @@ final class BearyChromeViewController: UIViewController {
     var lastRetapTime = Date.distantPast
     var lastRetapDidScrollToTop = false
     var loginButton: UIButton!
+    /// 顶栏同步钮（Li 2026-12-14 定：无外框、与搜索同色，待同步／
+    /// 同步中／失败才出现，同步完消失；buildChrome 内建，
+    /// 显隐见 refreshTopSyncButton）。
+    var syncButton: UIButton!
+    /// 同步钮右上橙点（待同步静态、同步中绕云转动）。
+    var syncBadgeView: UIView?
+    /// 顶栏当前展示的同步态（橙点动画启停据此，不重读快照）。
+    var topSyncState: BearySyncState = .usingLocal
     /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     var searchButton: UIButton!
-    /// 顶栏右侧操作组（登录／搜索，间距 8）。
+    /// 顶栏右侧操作组（登录／同步／搜索，间距 8）。
     var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 揭开时自身淡入）。
     var topLogoButton: UIButton?
