@@ -88,7 +88,7 @@ enum BearyWebDAVSettings {
         defaults.set(config.account, forKey: accountKey)
     }
 
-    /// 清配置与密码（断开连接）；网盘上的 /beary/ 文件不动（v1 不提供删云端文件）。
+    /// 清配置与密码（断开连接）；网盘上的 /Beary/ 文件不动（v1 不提供删云端文件）。
     static func clearAll(defaults: UserDefaults = .standard, passwordStore: BearyWebDAVPasswordStore = BearyWebDAVKeychainPasswordStore()) {
         defaults.removeObject(forKey: providerKey)
         defaults.removeObject(forKey: addressKey)
@@ -229,8 +229,115 @@ enum BearyWebDAVTestError: Error, Equatable {
 
 extension BearyWebDAVSettings {
 
-    /// 探针：PROPFIND 根目录验账号密码 -> MKCOL /beary/（已存在即 405，
-    /// 算成功）-> PROPFIND /beary/ 验列表。哪步都可能是 authFailed，
+    /// 网盘根目录（首字母大写，Li 2026-12-15 定）。
+    static let rootPath = "/Beary"
+    /// 旧版小写根目录：已有数据的用户靠迁移兼容，不直接弃读。
+    static let legacyRootPath = "/beary"
+
+    /// 旧小写根目录迁移：/beary 存在且 /Beary 不存在时整目录 MOVE
+    /// 成 /Beary（已有数据原样保留）；没有旧目录即不动作、算成功。
+    /// 两者都存在时先用探针目录辨是不是同一目录（大小写不敏感的
+    /// 服务器上两者本是同一目录）：是同一目录不动作；是两个不同
+    /// 目录且旧目录里还有数据，整轮报错停下——不能静默只读新目录
+    /// 把旧数据搁置装作没有，须人工合并／删旧目录后重试。
+    /// 探查／移动失败同样如实报错，不建空的 /Beary 糊弄过去。
+    static func migrateLegacyRootIfNeeded(
+        client: BearyWebDAVClient,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        client.propfind(path: legacyRootPath) { legacyResult in
+            switch legacyResult {
+            case .failure(.notFound):
+                completion(.success(()))
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                client.propfind(path: rootPath) { rootResult in
+                    switch rootResult {
+                    case .success:
+                        resolveCoexistingRoots(client: client, completion: completion)
+                    case .failure(.notFound):
+                        client.move(from: legacyRootPath, to: rootPath, completion: completion)
+                    case .failure(let error):
+                        completion(.failure(error))
+                    }
+                }
+            }
+        }
+    }
+
+    /// /beary 与 /Beary 都存在：在新目录建探针、去旧目录看得见即
+    /// 同一目录（大小写不敏感）；看不见即两个不同目录，再查旧
+    /// 目录有没有数据，有则报错停下，没有才放行。探针用完即删
+    /// （删失败只留一个空目录，不影响同步）。
+    private static func resolveCoexistingRoots(
+        client: BearyWebDAVClient,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        let probe = ".beary-case-probe"
+        client.mkcol(path: "\(rootPath)/\(probe)") { mkcolResult in
+            switch mkcolResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                client.propfind(path: "\(legacyRootPath)/\(probe)") { probeResult in
+                    client.delete(path: "\(rootPath)/\(probe)") { _ in
+                        switch probeResult {
+                        case .success:
+                            completion(.success(()))
+                        case .failure(.notFound):
+                            checkLegacyData(client: client, completion: completion)
+                        case .failure(let error):
+                            completion(.failure(error))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 旧目录 entries／trash／media 任一有文件、或有
+    /// profile-assets.json，即旧数据还在：报错停下，不静默搁置。
+    private static func checkLegacyData(
+        client: BearyWebDAVClient,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        let dirs = ["entries", "trash", "media"]
+        func checkNext(_ index: Int) {
+            guard index < dirs.count else {
+                client.propfind(path: "\(legacyRootPath)/profile-assets.json") { result in
+                    switch result {
+                    case .success:
+                        completion(.failure(.server("webdav_legacy_conflict", 409)))
+                    case .failure(.notFound):
+                        completion(.success(()))
+                    case .failure(let error):
+                        completion(.failure(error))
+                    }
+                }
+                return
+            }
+            client.propfind(path: "\(legacyRootPath)/\(dirs[index])") { result in
+                switch result {
+                case .success(let resources):
+                    if resources.contains(where: { !$0.isCollection }) {
+                        completion(.failure(.server("webdav_legacy_conflict", 409)))
+                    } else {
+                        checkNext(index + 1)
+                    }
+                case .failure(.notFound):
+                    checkNext(index + 1)
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+        }
+        checkNext(0)
+    }
+
+    /// 探针：PROPFIND 根目录验账号密码 -> 旧小写目录迁移（有则
+    /// MOVE 成 /Beary/）-> MKCOL /Beary/（已存在即 405，算成功）
+    /// -> PROPFIND /Beary/ 验列表。哪步都可能是 authFailed，
     /// 按第一步的错返回。
     static func testConnection(
         config: BearyWebDAVConfig,
@@ -246,13 +353,20 @@ extension BearyWebDAVSettings {
         client.propfind(path: "") { result in
             switch result {
             case .success:
-                client.mkcol(path: "/beary") { mkcolResult in
-                    switch mkcolResult {
+                migrateLegacyRootIfNeeded(client: client) { migrateResult in
+                    switch migrateResult {
                     case .success:
-                        client.propfind(path: "/beary") { listResult in
-                            switch listResult {
+                        client.mkcol(path: rootPath) { mkcolResult in
+                            switch mkcolResult {
                             case .success:
-                                completion(.success(()))
+                                client.propfind(path: rootPath) { listResult in
+                                    switch listResult {
+                                    case .success:
+                                        completion(.success(()))
+                                    case .failure(let error):
+                                        completion(.failure(Self.testError(from: error)))
+                                    }
+                                }
                             case .failure(let error):
                                 completion(.failure(Self.testError(from: error)))
                             }

@@ -7,7 +7,8 @@ import Foundation
 // 草稿、日记本、标签、收藏、快照、设置等 P2 腿定义落地后再跟
 // （标签不单独立腿，随日记 JSON 走）。
 //
-// 网盘布局（/beary/ 根目录下）：
+// 网盘布局（/Beary/ 根目录下；旧版小写 /beary/ 在建目录前
+// 整目录 MOVE 迁移过来，已有数据不丢，见 migrateLegacyRootIfNeeded）：
 //   entries/<entryId>.json   日记，一篇一个文件（Entry JSON，与 API 同形）
 //   trash/<entryId>.json     回收站（TrashItem JSON）
 //   media/<sha256>           照片／视频／实况视频／视频封面，按 sha256 内容寻址
@@ -73,12 +74,12 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     // MARK: - 常量
 
-    private static let rootPath = "/beary"
-    private static let entriesPath = "/beary/entries"
-    private static let trashPath = "/beary/trash"
-    private static let mediaPath = "/beary/media"
+    private static let rootPath = "/Beary"
+    private static let entriesPath = "/Beary/entries"
+    private static let trashPath = "/Beary/trash"
+    private static let mediaPath = "/Beary/media"
     /// profile-assets 全集单文件（头像／表情／评论记录，字节在 media/<sha>）。
-    private static let profileAssetsPath = "/beary/profile-assets.json"
+    private static let profileAssetsPath = "/Beary/profile-assets.json"
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -170,7 +171,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     private let workQueue = DispatchQueue(label: "beary.webdav-sync", qos: .utility)
     private let backgroundQueue = DispatchQueue(label: "beary.webdav-media", qos: .utility)
 
-    /// /beary/ 三个子目录是否已建好（每实例一次；MKCOL 405 即已存在）。
+    /// /Beary/ 三个子目录是否已建好（每实例一次；MKCOL 405 即已存在）。
     private var foldersEnsured = false
 
     private let encoder: JSONEncoder = {
@@ -198,14 +199,23 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     // MARK: - 目录
 
-    /// 建 /beary/entries、trash、media（顺序建，父目录先行；405 即已存在）。
+    /// 先把旧小写 /beary 整目录迁移成 /Beary（已有数据不丢），
+    /// 再建 /Beary/entries、trash、media（顺序建，父目录先行；405 即已存在）。
     private func ensureFolders(client: BearyWebDAVClient, completion: @escaping (Result<Void, APIError>) -> Void) {
         if foldersEnsured {
             completion(.success(()))
             return
         }
-        let paths = [Self.rootPath, Self.entriesPath, Self.trashPath, Self.mediaPath]
-        ensureNext(client: client, paths: paths, index: 0, completion: completion)
+        BearyWebDAVSettings.migrateLegacyRootIfNeeded(client: client) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                let paths = [Self.rootPath, Self.entriesPath, Self.trashPath, Self.mediaPath]
+                self.ensureNext(client: client, paths: paths, index: 0, completion: completion)
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
     }
 
     private func ensureNext(client: BearyWebDAVClient, paths: [String], index: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
@@ -221,6 +231,29 @@ final class BearyWebDAVSync: BearySyncTransport {
                 self.ensureNext(client: client, paths: paths, index: index + 1, completion: completion)
             case .failure(let error):
                 completion(.failure(error))
+            }
+        }
+    }
+
+    /// 写入口（发布／编辑／删除／彻底删除）先过建目录＋旧目录迁移，
+    /// 免升级后第一篇就因 /Beary 不存在报错；foldersEnsured 后零成本。
+    private func ensureFoldersThen<T>(
+        completion: @escaping (Result<T, APIError>) -> Void,
+        body: @escaping () -> Void
+    ) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .success:
+                    body()
+                case .failure(let error):
+                    completion(.failure(error))
+                }
             }
         }
     }
@@ -1072,6 +1105,23 @@ final class BearyWebDAVSync: BearySyncTransport {
         uploadProgress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
     ) {
+        ensureFoldersThen(completion: completion) { [weak self] in
+            self?.publishEntryAfterEnsure(content: content, images: images, weather: weather, quoteId: quoteId, published: published, mentionedUserId: mentionedUserId, title: title, clientReq: clientReq, locationName: locationName, locationDistrict: locationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, temperature: temperature, liveVideos: liveVideos, visibility: visibility, tags: tags, date: date, timeZoneName: timeZoneName, video: video, publishQuote: publishQuote, uploadProgress: uploadProgress, completion: completion)
+        }
+    }
+
+    private func publishEntryAfterEnsure(
+        content: String, images: [String], weather: String?, quoteId: String?,
+        published: Int?, mentionedUserId: Int?, title: String?, clientReq: String,
+        locationName: String?, locationDistrict: String?,
+        locationLatitude: Double?, locationLongitude: Double?,
+        locationCountry: String?, locationRegion: String?, locationCity: String?,
+        locationStreet: String?, temperature: Int?,
+        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
+        uploadProgress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
+    ) {
         // visibility：WebDAV 只存本人的私密日记，无公开档，忽略；
         // publishQuote：被引篇是自己的、会作为独立文件同步，忽略本旗标；
         // uploadProgress：图片在 publishEntry 之前已传完（uploadMedia），
@@ -1136,6 +1186,24 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     func updateEntry(
+        id: String, content: String, images: [String], weather: String?,
+        quoteId: String?, title: String?, mentionedUserId: Int?,
+        clearMentioned: Bool, locationName: String?, locationDistrict: String?,
+        clearLocationName: Bool, clearLocationDistrict: Bool,
+        locationLatitude: Double?, locationLongitude: Double?,
+        clearLocationCoords: Bool, locationCountry: String?, locationRegion: String?,
+        locationCity: String?, locationStreet: String?, clearLocationDetail: Bool,
+        temperature: Int?, liveVideos: [String: String]?, tags: [String]?,
+        baselineUpdatedAt: Int?, force: Bool, silentImageSwap: Bool,
+        video: EntryVideo?, clearVideo: Bool,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        ensureFoldersThen(completion: completion) { [weak self] in
+            self?.updateEntryAfterEnsure(id: id, content: content, images: images, weather: weather, quoteId: quoteId, title: title, mentionedUserId: mentionedUserId, clearMentioned: clearMentioned, locationName: locationName, locationDistrict: locationDistrict, clearLocationName: clearLocationName, clearLocationDistrict: clearLocationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, clearLocationCoords: clearLocationCoords, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, clearLocationDetail: clearLocationDetail, temperature: temperature, liveVideos: liveVideos, tags: tags, baselineUpdatedAt: baselineUpdatedAt, force: force, silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo, completion: completion)
+        }
+    }
+
+    private func updateEntryAfterEnsure(
         id: String, content: String, images: [String], weather: String?,
         quoteId: String?, title: String?, mentionedUserId: Int?,
         clearMentioned: Bool, locationName: String?, locationDistrict: String?,
@@ -1262,6 +1330,12 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     func deleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        ensureFoldersThen(completion: completion) { [weak self] in
+            self?.deleteEntryAfterEnsure(id: id, completion: completion)
+        }
+    }
+
+    private func deleteEntryAfterEnsure(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         workQueue.async { [weak self] in
             guard let self else { return }
             guard let client = self.makeClient() else {
@@ -1323,6 +1397,12 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        ensureFoldersThen(completion: completion) { [weak self] in
+            self?.purgeTrashAfterEnsure(id: id, completion: completion)
+        }
+    }
+
+    private func purgeTrashAfterEnsure(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         workQueue.async { [weak self] in
             guard let self else { return }
             guard let client = self.makeClient() else {

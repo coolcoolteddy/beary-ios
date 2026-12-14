@@ -16,7 +16,7 @@ import Foundation
 
 /// PROPFIND 一条资源：文件或文件夹。
 struct BearyWebDAVResource: Equatable {
-    /// 解码后的完整路径（如 /dav/beary/entries/dav-....json）。
+    /// 解码后的完整路径（如 /dav/Beary/entries/dav-....json）。
     let href: String
     /// 去掉引号与 W/ 前缀的 etag；服务器不给即 nil。
     let etag: String?
@@ -81,7 +81,7 @@ final class BearyWebDAVClient {
 
     // MARK: - 路径
 
-    /// path 如 "/beary/entries/x.json" 或 "beary/entries/x.json"；
+    /// path 如 "/Beary/entries/x.json" 或 "Beary/entries/x.json"；
     /// 每段单独 append，斜杠与特殊字符由系统编码。
     func url(for path: String) -> URL {
         var url = baseURL
@@ -305,6 +305,37 @@ final class BearyWebDAVClient {
                 completion(.success(()))
             case 401, 403:
                 completion(.failure(.unauthorized))
+            default:
+                completion(.failure(.http(http.statusCode, nil)))
+            }
+        }
+        task.resume()
+    }
+
+    /// 移动／改名（旧小写根目录迁移用）。Destination 须绝对 URL；
+    /// Overwrite: F 表示目标已存在即失败（412），不覆盖已有数据。
+    /// 201 / 204 算成功；404 是源不存在。
+    func move(from source: String, to destination: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        var request = authorized(URLRequest(url: url(for: source)))
+        request.httpMethod = "MOVE"
+        request.setValue(url(for: destination).absoluteString, forHTTPHeaderField: "Destination")
+        request.setValue("F", forHTTPHeaderField: "Overwrite")
+        let task = session.dataTask(with: request) { _, response, error in
+            if let error {
+                completion(.failure(.network(error)))
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                completion(.failure(.network(URLError(.badServerResponse))))
+                return
+            }
+            switch http.statusCode {
+            case 201, 204:
+                completion(.success(()))
+            case 401, 403:
+                completion(.failure(.unauthorized))
+            case 404:
+                completion(.failure(.notFound))
             default:
                 completion(.failure(.http(http.statusCode, nil)))
             }
