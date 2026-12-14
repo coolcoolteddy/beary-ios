@@ -110,6 +110,10 @@ extension BearyDiaryCardCell {
     /// 实况：调用方传本条 entry.liveVideos；无实况的图映射里无项，覆盖层
     /// 即清掉（旧静态图、纯静态新图一律走这里，不动原静态加载）。
     func renderImages(keys: [String], dims: [String: [Int]]?, liveVideos: [String: String]? = nil) {
+        // 本地化批4支17：本人篇登记媒体进账号持久库（暗格篇反向逐出）。
+        if let entry = currentEntry {
+            BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
+        }
         resetImageStripPinch()
         // 内联图不进图条：已插进正文/标题里播，再进图条会同一张图
         // 出现两次（正文动画＋图条静态）；图条只放照片。
@@ -221,6 +225,7 @@ extension BearyDiaryCardCell {
     /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
     /// 回落 16:9（见 BearyVideoPlayerView）。
     func renderVideo(entry: Entry) {
+        BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
         guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
             videoPlayerView.clear()
             return
@@ -229,6 +234,13 @@ extension BearyDiaryCardCell {
         // 字节时播本地文件（此前卡片只认服务端 video_url，本地
         // 视频在卡片上整区隐藏）；未同步（无本地字节、无服务端
         // 链接）整区隐藏，不转圈等服务器。
+        // 本地化批4支17：本人视频已按 videoKey 落盘即播本地文件。
+        if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
+            let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+            let duration = entry.videoDuration.map { TimeInterval($0) }
+            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration)
+            return
+        }
         if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
             let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
             let duration = entry.videoDuration.map { TimeInterval($0) }
@@ -249,6 +261,23 @@ extension BearyDiaryCardCell {
         }
         let duration = entry.videoDuration.map { TimeInterval($0) }
         videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+        // 本地化批4支17：本人视频后台按 videoKey 落盘（签名只作下载
+        // 地址）；签名过期播放失败时重拉条目只刷新签名再续播，卡片
+        // 已复用到别的篇则不续（凭 entry id 核对）。
+        BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
+        let entryId = entry.id
+        videoPlayerView.onSignedURLExpired = { [weak self] in
+            guard let entryId = entryId, !entryId.isEmpty else { return }
+            BearyAPI.shared.fetchEntry(id: entryId) { result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentEntry?.id == entryId,
+                          case .success(let fetched) = result else { return }
+                    self.currentEntry = fetched
+                    self.renderVideo(entry: fetched)
+                    self.videoPlayerView.playNow()
+                }
+            }
+        }
     }
 
     /// 实况覆盖层开关：有 liveKey 时配覆盖层并给槽位挂长按手势（只挂实况槽，

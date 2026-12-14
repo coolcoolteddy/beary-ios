@@ -339,6 +339,234 @@ enum BearyDiskCacheBudget {
 }
 
 
+
+/// 本人历史媒体的账号持久库（本地化批4支17）：本人篇目的历史服务端图
+/// 此前只躺在图片磁盘缓存（Caches＋24 小时 TTL），过期即重下、系统回收
+/// 即没；现登记为本人媒体后迁入 Application Support 下按账号分桶的
+/// 持久目录（与日记桶平行、不进日目录，整盘换盘不波及），读命中不再
+/// 受 24 小时 TTL 约束。他人图不登记、不进本库，仍走 24 小时缓存口径
+/// （转私密后旧缓存至多再活 24 小时的 fail-closed 不变）。转暗格／删除
+/// 经 evictEntryImages 逐出本库文件与登记，切号逐出旧号整桶，注销经
+/// purgeAccount 整桶删除。登记表只存媒体 key，不存字节与签名链接。
+enum BearyOwnMediaStore {
+    private static let lock = NSLock()
+    private static var registryCache: [Int: Set<String>] = [:]
+    private static var videoDownloadsInFlight: Set<String> = []
+
+    static func directory(accountId: Int) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("beary_own_media_\(accountId)", isDirectory: true)
+    }
+
+    private static func registryURL(accountId: Int) -> URL? {
+        directory(accountId: accountId)?.appendingPathComponent("registry.json")
+    }
+
+    private static func fileURL(key: String, thumb: Bool, accountId: Int) -> URL? {
+        directory(accountId: accountId)?
+            .appendingPathComponent(BearyCrypto.sha256Hex("own-media|" + key + (thumb ? "|thumb" : "")))
+    }
+
+    /// 登记表读（须持 lock）：内存缓存优先，缺失时读盘；损坏按空表，
+    /// 后续登记重写，不假报已登记。
+    private static func registeredKeysLocked(accountId: Int) -> Set<String> {
+        if let cached = registryCache[accountId] { return cached }
+        var keys: Set<String> = []
+        if let url = registryURL(accountId: accountId),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            keys = Set(decoded)
+        }
+        registryCache[accountId] = keys
+        return keys
+    }
+
+    private static func saveRegistryLocked(accountId: Int) {
+        guard let dir = directory(accountId: accountId),
+              let url = registryURL(accountId: accountId) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let keys = Array(registryCache[accountId] ?? []).sorted()
+        if let data = try? JSONEncoder().encode(keys) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func isRegistered(key: String, accountId: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return registeredKeysLocked(accountId: accountId).contains(key)
+    }
+
+    /// 登记本人篇目媒体（图／封面／视频 key）：非本人篇不登记；已转
+    /// 暗格的篇反向逐出（暗格内容不进明文持久库，查看走原缓存口径）。
+    /// 登记时把图片磁盘缓存里已有的本人历史图字节迁入持久库（原图＋
+    /// 缩略图两变体，迁后读命中不再看缓存 TTL）；缓存里没有的等网络
+    /// 取回时由加载器落入本库。调用方在渲染本人篇时调，重复登记幂等。
+    static func register(entry: Entry, accountId: Int?) {
+        guard let accountId = accountId,
+              entry.isMine == true || entry.authorId == accountId else { return }
+        var keys = entry.images ?? []
+        if let poster = entry.videoPosterKey, !poster.isEmpty { keys.append(poster) }
+        if let video = entry.videoKey, !video.isEmpty { keys.append(video) }
+        keys = keys.filter { !$0.isEmpty }
+        guard !keys.isEmpty else { return }
+        if entry.isArchived {
+            evict(keys: keys, accountId: accountId)
+            return
+        }
+        lock.lock()
+        var registered = registeredKeysLocked(accountId: accountId)
+        let before = registered.count
+        registered.formUnion(keys)
+        registryCache[accountId] = registered
+        if registered.count != before { saveRegistryLocked(accountId: accountId) }
+        lock.unlock()
+        // 封面同为图片 key，纯视频篇的封面缓存字节一并迁入持久库。
+        migrateCachedImages(keys: (entry.images ?? []) + (entry.videoPosterKey.map { [$0] } ?? []),
+                            accountId: accountId)
+    }
+
+    /// 存量迁移：图片磁盘缓存（Caches/BearyImageCache/<账号>）里已有
+    /// 的本人图复制进持久库；目标已有不覆盖，源文件保留（逐出口径
+    /// 两处一起删）。后台执行，不挡渲染。
+    private static func migrateCachedImages(keys: [String], accountId: Int) {
+        let keys = keys.filter { !$0.isEmpty }
+        guard !keys.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+            let cacheDir = caches.appendingPathComponent("BearyImageCache").appendingPathComponent("\(accountId)")
+            for key in keys {
+                for thumb in [false, true] {
+                    guard let url = BearyImageURLs.imageURL(key: key, thumb: thumb),
+                          let dest = fileURL(key: key, thumb: thumb, accountId: accountId),
+                          !FileManager.default.fileExists(atPath: dest.path) else { continue }
+                    let source = cacheDir.appendingPathComponent(BearyCrypto.sha256Hex(url.absoluteString))
+                    guard let data = try? Data(contentsOf: source), !data.isEmpty else { continue }
+                    try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? data.write(to: dest, options: .atomic)
+                }
+            }
+        }
+    }
+
+    /// 图片 URL 里的媒体 key 与变体：只认站内 /beary/api/images/<key>，
+    /// key 含斜杠时整段保留；_t 后缀为缩略图变体。
+    static func imageKey(for url: URL) -> (key: String, thumb: Bool)? {
+        let parts = url.pathComponents
+        guard parts.count >= 5, parts[1] == "beary", parts[2] == "api", parts[3] == "images" else { return nil }
+        var key = parts[4...].joined(separator: "/").removingPercentEncoding ?? parts[4...].joined(separator: "/")
+        var thumb = false
+        if key.hasSuffix("_t") {
+            thumb = true
+            key = String(key.dropLast(2))
+        }
+        return key.isEmpty ? nil : (key, thumb)
+    }
+
+    /// 持久库读：已登记本人图才命中，无 TTL；未登记／无文件回 nil，
+    /// 调用方继续走磁盘缓存／网络原口径。
+    static func data(forImageURL url: URL, accountId: Int?) -> Data? {
+        guard let accountId = accountId, let parsed = imageKey(for: url),
+              isRegistered(key: parsed.key, accountId: accountId),
+              let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId),
+              let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
+        return data
+    }
+
+    static func hasImage(forImageURL url: URL, accountId: Int?) -> Bool {
+        guard let accountId = accountId, let parsed = imageKey(for: url),
+              isRegistered(key: parsed.key, accountId: accountId),
+              let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return false }
+        return FileManager.default.fileExists(atPath: file.path)
+    }
+
+    /// 网络取回的本人图落入持久库：未登记（他人图）不落，口径不变。
+    static func store(data: Data, forImageURL url: URL, accountId: Int?) {
+        guard let accountId = accountId, let parsed = imageKey(for: url),
+              isRegistered(key: parsed.key, accountId: accountId),
+              let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
+    /// 本人视频的持久文件（按 videoKey 定址）：已登记且文件在才回，
+    /// 播放走本地文件、签名链接过期与否无关。
+    static func videoFileURL(videoKey: String, accountId: Int?) -> URL? {
+        guard let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
+              let file = fileURL(key: videoKey, thumb: false, accountId: accountId),
+              let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
+              size > 0 else { return nil }
+        return file
+    }
+
+    /// 本人视频按 videoKey 落盘：签名链接只作本次下载地址、不落盘；
+    /// 已落盘／在途不重复下；失败不留半截文件，下次渲染再试（签名
+    /// 已过期时由播放失败路径重拉条目换新签名，见视频视图）。
+    static func persistVideo(videoKey: String, remoteURL: URL, accountId: Int?) {
+        guard let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
+              videoFileURL(videoKey: videoKey, accountId: accountId) == nil,
+              let dest = fileURL(key: videoKey, thumb: false, accountId: accountId) else { return }
+        let flightKey = "\(accountId)|\(videoKey)"
+        lock.lock()
+        guard !videoDownloadsInFlight.contains(flightKey) else {
+            lock.unlock()
+            return
+        }
+        videoDownloadsInFlight.insert(flightKey)
+        lock.unlock()
+        URLSession.shared.downloadTask(with: remoteURL) { tempURL, response, _ in
+            lock.lock()
+            videoDownloadsInFlight.remove(flightKey)
+            lock.unlock()
+            guard let tempURL = tempURL,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  isRegistered(key: videoKey, accountId: accountId) else { return }
+            try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
+            do {
+                try FileManager.default.moveItem(at: tempURL, to: staging)
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: staging)
+                } else {
+                    try FileManager.default.moveItem(at: staging, to: dest)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: staging)
+            }
+        }.resume()
+    }
+
+    /// 逐出指定媒体（转暗格／删除）：登记与文件（原图／缩略图／视频
+    /// 同一定址）一起删；之后再渲染该篇会重新登记并按需取回。
+    static func evict(keys: [String], accountId: Int) {
+        let keys = keys.filter { !$0.isEmpty }
+        guard !keys.isEmpty else { return }
+        lock.lock()
+        var registered = registeredKeysLocked(accountId: accountId)
+        registered.subtract(keys)
+        registryCache[accountId] = registered
+        saveRegistryLocked(accountId: accountId)
+        lock.unlock()
+        for key in keys {
+            for thumb in [false, true] {
+                if let file = fileURL(key: key, thumb: thumb, accountId: accountId) {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
+        }
+    }
+
+    /// 整桶逐出（切号旧号／注销）：目录与登记缓存一起清。
+    static func purge(accountId: Int) {
+        lock.lock()
+        registryCache[accountId] = nil
+        lock.unlock()
+        if let dir = directory(accountId: accountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+}
+
 final class BearyImageLoader {
     static let shared = BearyImageLoader()
 
@@ -446,6 +674,11 @@ final class BearyImageLoader {
     /// 跨线程读写同一份账号 id，旧普通 var 在切号瞬间会读到新旧混杂值。
     private let accountLock = NSLock()
     private var _currentAccountId: Int?
+    /// 本地化批4支17：退出到未登录时待逐出的旧号本人媒体持久库。
+    /// 记录落 UserDefaults，退出后杀进程再登不同账号也能逐出；
+    /// 重登原账号则清记录、整桶复用。服务端用户 id 恒为正数，
+    /// 未登录哨兵 -1 与 nil 同按未登录处理（见 setAccount）。
+    private static let pendingOwnMediaPurgeKey = "beary.ownMedia.pendingPurgeAccountId"
     var currentAccountId: Int? {
         get {
             accountLock.lock()
@@ -468,9 +701,38 @@ final class BearyImageLoader {
     func setAccount(_ id: Int?) {
         // 第七轮 #6：读-改-写在同一把锁内完成。
         accountLock.lock()
-        let changed = _currentAccountId != id
+        let previous = _currentAccountId
+        let changed = previous != id
         if changed { _currentAccountId = id }
         accountLock.unlock()
+        guard changed else { return }
+        // 本地化批4支17：切号逐出旧号本人媒体持久库并清内存，新号
+        // 不可达旧号媒体。未登录在调用方是哨兵 -1 而非 nil，两者同
+        // 按未登录：退出只记待逐出旧号、不立即删（与退出不清日记同
+        // 口径），重登原账号整桶复用，下次登不同账号时在此逐出；
+        // 直切另一账号立即逐出旧号；游客桶登真号时照旧逐出。
+        let previousReal = previous.flatMap { $0 > 0 ? $0 : nil }
+        let newReal = id.flatMap { $0 > 0 ? $0 : nil }
+        if let newReal = newReal {
+            if let pending = UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int {
+                UserDefaults.standard.removeObject(forKey: Self.pendingOwnMediaPurgeKey)
+                if pending != newReal {
+                    BearyOwnMediaStore.purge(accountId: pending)
+                    cache.removeAllObjects()
+                }
+            }
+            if let previous = previous, previous != newReal {
+                BearyOwnMediaStore.purge(accountId: previous)
+                cache.removeAllObjects()
+            }
+        } else if let previousReal = previousReal {
+            // 已有更早的待逐出旧号（正常时序不可达）先逐出，不覆盖丢失。
+            if let pending = UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int,
+               pending != previousReal {
+                BearyOwnMediaStore.purge(accountId: pending)
+            }
+            UserDefaults.standard.set(previousReal, forKey: Self.pendingOwnMediaPurgeKey)
+        }
         // 缓存优先：不清内存——旧桶条目切号后即不可达（键含桶），
         // 隔离仍由键保证；清掉只会让切回重走磁盘／网络。
     }
@@ -500,7 +762,13 @@ final class BearyImageLoader {
         if let dir = dir {
             try? FileManager.default.removeItem(at: dir)
         }
+        // 本地化批4支17：本人媒体持久库同桶整清（注销路径）。
+        BearyOwnMediaStore.purge(accountId: id)
         diskWriteLock.unlock()
+        // 待逐出记录若指本号一并清掉，不留已删账号的残留记录。
+        if (UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int) == id {
+            UserDefaults.standard.removeObject(forKey: Self.pendingOwnMediaPurgeKey)
+        }
         // 审计三轮 23 项：目录已删，累计字节随之作废（下次写该桶时重新校准一次）。
         diskCacheLock.lock()
         diskCacheTracker.reset(bucket: "\(id)")
@@ -603,15 +871,24 @@ final class BearyImageLoader {
     /// 缩小而改。
     /// 注意：本方法只清本机当前账号桶；他人设备上的旧缓存仍受服务端
     /// 公开图 1 天 max-age + 本方法同款 24 小时 TTL 约束，不会无限期可读。
-    func evictEntryImages(keys: [String]) {
-        guard !keys.isEmpty else { return }
+    func evictEntryImages(keys: [String], videoKey: String? = nil, posterKey: String? = nil) {
+        // 本地化批4支17：纯视频篇 images 为空，videoKey/posterKey 也须
+        // 逐出持久库，三者全空才早退（只看 keys 会漏逐出视频与封面）。
+        let imageKeys = keys.filter { !$0.isEmpty }
+        let video = videoKey.flatMap { $0.isEmpty ? nil : $0 }
+        let poster = posterKey.flatMap { $0.isEmpty ? nil : $0 }
+        guard !imageKeys.isEmpty || video != nil || poster != nil else { return }
         let bucket = currentAccountId
         // 审计 22/23 项：转私密是权限变化——先推进该桶代次、取消该篇
         // 图片的旧订阅，再清内存、删磁盘文件。代次屏障使转私密前已在途、
         // 转私密后才到写盘点的旧写入被弃写，不再把刚逐出的私密图重新落盘。
         bumpGeneration(for: bucket)
         var urls: [URL] = []
-        for key in keys {
+        // 封面同为图片 key，一并逐出图片缓存两变体，纯视频篇封面
+        // 不留在 24 小时缓存里；已在 keys 里的不重复。
+        var urlKeys = imageKeys
+        if let poster = poster, !urlKeys.contains(poster) { urlKeys.append(poster) }
+        for key in urlKeys {
             for thumb in [false, true] {
                 guard let url = BearyImageURLs.imageURL(key: key, thumb: thumb) else { continue }
                 urls.append(url)
@@ -622,6 +899,14 @@ final class BearyImageLoader {
         cancelInFlight(forURLs: urls, bucket: bucket)
         cache.removeAllObjects()
         deleteDiskFilesAsync(urls.compactMap { diskFileURL(for: $0, bucket: bucket) })
+        // 本地化批4支17：转暗格／删除／转私密逐出本人媒体持久库
+        //（图＋封面＋视频），持久字节不留明文副本。
+        if let bucket = bucket {
+            var ownKeys = imageKeys
+            if let video = video { ownKeys.append(video) }
+            if let poster = poster { ownKeys.append(poster) }
+            BearyOwnMediaStore.evict(keys: ownKeys, accountId: bucket)
+        }
     }
 
     /// 静态性能修复：按精确 URL 逐出本机图片缓存（头像替换用）。
@@ -874,6 +1159,12 @@ final class BearyImageLoader {
             storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
             return img
         }
+        // 本地化批4支17：本人历史图先查账号持久库（无 TTL）。
+        if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: accountSnapshot),
+           let img = Self.decodedImage(data: own, downsampleToWidth: downsampleToWidth) {
+            storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
+            return img
+        }
         guard let disk = diskData(for: url, bucket: accountSnapshot),
               let img = Self.decodedImage(data: disk.data, downsampleToWidth: downsampleToWidth) else { return nil }
         storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: disk.expiresAt)
@@ -886,6 +1177,7 @@ final class BearyImageLoader {
     func isUnsyncedLocalImage(url: URL) -> Bool {
         guard let key = BearyCloudKitSync.contentHashKey(forImageURL: url) else { return false }
         if BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return false }
+        if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return false }
         if let file = diskFileURL(for: url, bucket: currentAccountId),
            FileManager.default.fileExists(atPath: file.path) { return false }
         return true
@@ -1006,6 +1298,9 @@ final class BearyImageLoader {
                 // 能到这里的只有历史 key／头像封面，缓存无害去重。
                 if url.path.contains("/beary/api/images/") {
                     _ = BearyCloudKitSync.cacheMediaData(data)
+                    // 本地化批4支17：已登记本人图同时落账号持久库，
+                    // 之后读命中不再受磁盘缓存 24 小时 TTL 约束。
+                    BearyOwnMediaStore.store(data: data, forImageURL: url, accountId: bucket)
                 }
             }
             // A5：网络支是刚写盘的新文件，到期为现在 + 24 小时，随原始
@@ -1034,6 +1329,20 @@ final class BearyImageLoader {
                 self.inFlightRawLock.unlock()
                 // A5 同款：iCloud 缓存支沿用磁盘 TTL 口径，随原始字节一起交付。
                 self.finishRawDelivery(raw: raw, key: key, result: .success((local, Date().addingTimeInterval(Self.diskCacheMaxAge))))
+                return
+            }
+            // 本地化批4支17：本人历史图持久库命中直接交付（无 TTL、
+            // 不走网络）；内存到期仍按 24 小时，过期后重读持久库。
+            if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: bucket),
+               Self.isDecodableImageData(own) {
+                self.inFlightRawLock.lock()
+                guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
+                    self.inFlightRawLock.unlock()
+                    return
+                }
+                raw.finishing = true
+                self.inFlightRawLock.unlock()
+                self.finishRawDelivery(raw: raw, key: key, result: .success((own, Date().addingTimeInterval(Self.diskCacheMaxAge))))
                 return
             }
             if let disk = self.diskData(for: url, bucket: bucket), Self.isDecodableImageData(disk.data) {
