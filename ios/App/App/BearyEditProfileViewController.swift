@@ -425,6 +425,18 @@ class BearyEditProfileViewController: UIViewController {
         if let signature = initialSignature {
             signatureField.text = signature
             signatureLoaded = true
+            // 入口带入的已确认签名同步进基线缓存，离线进页可复用。
+            if let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId) {
+                BearyProfileSignatureBaseline.save(signature: signature, accountId: bucketId)
+            }
+        } else if !isGuestProfile,
+                  let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId),
+                  let cachedSignature = BearyProfileSignatureBaseline.load(accountId: bucketId) {
+            // 签名缓存基线：离线（或拉取未回）先按上次确认值显示，
+            // 改动判定与 pending 比对都有签名一腿；在线拉取回来刷新。
+            initialSignature = cachedSignature
+            signatureField.text = cachedSignature
+            signatureLoaded = true
         }
         if isGuestProfile {
             // 游客只设头像：不拉签名／me，不恢复在途文字改动。

@@ -13,12 +13,22 @@ extension BearyEditProfileViewController {
     /// 不保存离开、再进页仍会恢复。提示 toast 下一 runloop 再贴（进页
     /// 时 view 刚建，晚一拍贴才看得见）。
     func restorePendingProfileEditIfNeeded() {
-        guard let accountId = fetchedUserId ?? SessionManager.shared.currentUser?.id,
-              let record = BearyPendingProfileEdit.load(accountId: accountId) else { return }
-        guard (committedDisplayName ?? "") == record.baseDisplayName,
-              effectiveHandle == record.baseHandle,
-              initialSignature == nil || (initialSignature ?? "") == record.baseSignature else {
-            BearyPendingProfileEdit.clear(accountId: accountId)
+        // 游客 -1 桶与登录账号分开读；身份未确认不读任何桶。
+        guard let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId),
+              let record = BearyPendingProfileEdit.load(accountId: bucketId) else { return }
+        // 基线比对与联网自动提交共用 baselineMatches：当前值等于基线
+        // 或已等于意图（离线乐观快照已生效）都对得上；对不上说明别处
+        // 已改过，丢弃记录不覆盖新值。签名基线优先缓存（离线也有），
+        // 无缓存未拉到时传 nil 跳过签名比对。
+        let signatureBaseline: String? = signatureLoaded
+            ? (initialSignature ?? "")
+            : BearyProfileSignatureBaseline.load(accountId: bucketId)
+        guard BearyPendingProfileEdit.baselineMatches(
+            record,
+            displayName: committedDisplayName ?? "",
+            handle: effectiveHandle,
+            signature: signatureBaseline) else {
+            BearyPendingProfileEdit.clear(accountId: bucketId)
             return
         }
         if record.nameChanged {
@@ -30,6 +40,12 @@ extension BearyEditProfileViewController {
         if record.signatureChanged {
             signatureField.text = record.signature
             signatureEdited = true
+            if record.queued == true {
+                // queued 意图已乐观生效：签名初值按意图记，保存时
+                // 不误判成新改动（原基线由 pending 记录保留）。
+                initialSignature = record.signature
+                signatureLoaded = true
+            }
         }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -67,8 +83,22 @@ extension BearyEditProfileViewController {
                 switch result {
                 case .success(let profile):
                     strongSelf.applyJoinedDate(createdAtMs: profile.createdAt)
-                    strongSelf.initialSignature = profile.signature
-                    strongSelf.signatureLoaded = true
+                    // 签名基线缓存：拉到即按桶落盘，离线进页用它作初值
+                    // 与 pending 比对基线（游客 -1 与登录分桶）。
+                    if let bucketId = BearyPendingProfileEdit.bucketId(
+                        isGuest: strongSelf.isGuestProfile, accountId: strongSelf.currentAccountId) {
+                        BearyProfileSignatureBaseline.save(signature: profile.signature, accountId: bucketId)
+                    }
+                    // 有 queued 签名意图时初值已按意图记（见恢复处），
+                    // 服务端旧值不盖回；其余按拉取值刷新。
+                    let hasQueuedSignature = BearyPendingProfileEdit.bucketId(
+                        isGuest: strongSelf.isGuestProfile, accountId: strongSelf.currentAccountId)
+                        .flatMap { BearyPendingProfileEdit.load(accountId: $0) }
+                        .map { $0.queued == true && $0.signatureChanged } ?? false
+                    if !hasQueuedSignature {
+                        strongSelf.initialSignature = profile.signature
+                        strongSelf.signatureLoaded = true
+                    }
                     if !strongSelf.signatureEdited {
                         strongSelf.signatureField.text = profile.signature
                     }
