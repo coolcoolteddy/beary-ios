@@ -88,7 +88,24 @@ extension BearyTimelineViewController {
         // 归档只藏时间线：已归档的篇不进当日面板与时间线分区；搜索／日历／
         // 热力／那年今日各走自己的数据源，不在此过滤。
         if let key = selectedDayKey {
-            sections.append(DaySection(dayKey: key, title: dayPanelTitle(key: key), entries: dayEntries.filter { !$0.isArchived }))
+            let panelEntries = dayEntries.filter { !$0.isArchived }
+            // 2026-12-14 Li 问、与 Muse 讨论定版：选中日是今天、已加载完
+            // 且今天没写时不建当日面板——只剩「日期·周X·0 篇」标题行是
+            // 噪音，日历橙圈已表明停在今天，下方直接接最近分组。无状态
+            // 规则（只看是不是今天）：手动点回今天同样不显示，来回切可逆。
+            // 非今天的空日保留标题行作点中反馈；加载中／失败（重试钮）／
+            // 有待同步篇时保留，不藏状态。跨午夜后选中日自然变非今天，
+            // 空日标题行随之出现。
+            let todayKey = BearyBeijingDay.todayComponents(timeZone: .current).map {
+                BearyBeijingDay.dayKey(year: $0.year, month: $0.month, day: $0.day)
+            }
+            let hideEmptyTodayPanel = key == todayKey
+                && dayState == .loaded
+                && panelEntries.isEmpty
+                && !BearyEntrySync.shared.hasPendingRefetch(dayKey: key)
+            if !hideEmptyTodayPanel {
+                sections.append(DaySection(dayKey: key, title: dayPanelTitle(key: key), entries: panelEntries))
+            }
         }
         var indexByKey: [String: Int] = [:]
         for entry in timelineEntries {
