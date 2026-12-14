@@ -359,21 +359,24 @@ extension BearyChromeViewController {
             seg.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])
         // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
-        // 跟 X 的发帖钮一样）：56 圆、橙底、onBrand ＋（橙底前景走 onBrand，
-        // 与开发者横幅同口径，白字在橙底上对比不够）；位置在底栏右上 16pt；
-        // 初始 alpha 0＋不可点，随 setBarsVisible 翻转（与分段器同口径）。
-        let fab = BearyHit44Button(type: .system)
-        fab.backgroundColor = BearyColors.orange
+        // 跟 X 的发帖钮一样；2026-12-14 Li 真机纠正：外层圆须是苹果官方
+        // 液态玻璃）：56 圆走 BearyGlassButton 官方玻璃（iOS 26+
+        // UIGlassEffect 橙 tint＋interactive 按压形变、capsule 定形，低版本
+        // 降级系统毛玻璃，减透明度回退实色橙），与编辑器保存胶囊同配方；
+        // 此前是实色橙底＋L1 三层影（深色另带 0.5pt 白边），读作套了一层
+        // 玻璃壳——玻璃钮不叠多层影，L1 与白边一并去掉，分离感靠玻璃
+        // 自身边缘。onBrand ＋ 不变（橙底前景走 onBrand，白字在橙底上
+        // 对比不够）；位置在底栏右上 16pt；初始 alpha 0＋不可点，
+        // 随 setBarsVisible 翻转（与分段器同口径）。
+        let fab = BearyGlassButton(type: .custom)
+        fab.glassTint = BearyColors.orange
+        fab.glassInteractive = true
         fab.setImage(BearyIconImages.image(named: "icon_plus", pointSize: 28), for: .normal)
         fab.tintColor = BearyColors.onBrand
         fab.accessibilityLabel = NSLocalizedString("memory.compose", comment: "")
         fab.addTarget(self, action: #selector(didTapCompose), for: .touchUpInside)
         fab.bearyAddPressFeedback()
         fab.layer.cornerRadius = BearyChromeMetrics.fabSize / 2
-        // 自绘悬浮 + 走 L1 三层暖灰影（2026-12-14 统一口径点名加号）；
-        // 尺寸跟随在 viewDidLayoutSubviews、深浅换档在
-        // traitCollectionDidChange（SceneDelegate）。
-        BearyShadow.applyL1(to: fab, cornerRadius: BearyChromeMetrics.fabSize / 2)
         fab.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(fab)
         composeFabButton = fab

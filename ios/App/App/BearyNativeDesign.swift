@@ -740,13 +740,17 @@ enum BearySheetDrag {
 /// 返回／关闭玻璃圆（Li 2026-12-11 定）：全屏／子页左上返回箭头、整页
 /// 任务页右上关闭叉统一 BearyGlassButton.navCircle——系统默认 regular
 /// 玻璃、无 tint、interactive 按压形变；底部弹窗无关闭钮、根页无钮。
+/// 右下悬浮写日记 +（Li 2026-12-14 真机定）：外层圆走官方液态玻璃
+/// BearyGlassButton 橙 tint＋interactive（与编辑器保存胶囊同配方），
+/// 不再是实色橙底＋L1 三层影的自绘圆；玻璃钮不叠多层影。
 /// 其余窗口 / 弹窗 / Toast / 浮动按钮
 /// 一律不用系统材质，改走实色底（见各调用点注释）。
 /// 注意：本令推翻 Li 2026-10-26“所有窗口弹窗与全 App 按钮都用官方玻璃”
 /// 的旧令，可逆——恢复旧令 = 把本支删掉的玻璃背板原样贴回（见 PR 描述清单）。
 /// 本 Token 为口径声明 + 调用点收敛，不拦编译；新增玻璃调用点须先对上本表。
 /// 玻璃配方唯一口径：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；
-/// tint 只用两档：中性 bg 52%（与顶栏/底栏同款）、主操作橙（顶栏登录 pill 同款）。
+/// tint 只用两档：中性 bg 52%（与顶栏/底栏同款）、主操作橙（编辑器保存
+/// 胶囊、右下悬浮写日记 + 同款，前景 onBrand 黑字/黑 +）。
 /// 部署目标 iOS 15.0：分支内 #available 兜底，不抬部署目标，不引新依赖。
 /// 例外（Li 2026-11-02 批准）：登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
@@ -905,15 +909,18 @@ final class BearyProgressiveBlurView: UIView {
 /// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
 /// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
 /// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮（顶栏登录 pill、
-/// 编辑器顶栏保存玻璃胶囊＋草稿/日记本玻璃圆，2026-12-13 Li 定）与返回／关闭玻璃圆
+/// 编辑器顶栏保存玻璃胶囊＋草稿/日记本玻璃圆，2026-12-13 Li 定）、返回／关闭玻璃圆
 /// （2026-12-11 Li 定：全屏／子页左上箭头、整页任务页右上叉，走
-/// navCircle 工厂）；其余页内按钮一律不用本类（不用系统材质），
-/// 不要再把它推广到全 App 按钮。
+/// navCircle 工厂）、年度报告胶囊（2026-12-13 Li 定）与右下悬浮
+/// 写日记 +（2026-12-14 Li 定，橙 tint）；其余页内按钮一律不用本类
+/// （不用系统材质），不要再把它推广到全 App 按钮。
 /// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
 final class BearyGlassButton: BearyHit44Button {
     private var glassView: UIVisualEffectView?
 
-    /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink（2026-11-04 黑白灰，橙玻璃已删）。
+    /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink
+    /// （2026-11-04 黑白灰）；编辑器保存胶囊可保存态与右下悬浮 + 置
+    /// BearyColors.orange（主操作橙，前景 onBrand）。
     var glassTint: UIColor? = BearyGlass.neutralTint {
         didSet {
             // 同值不重建：保存胶囊外观随打字高频刷新（启用态没变时
