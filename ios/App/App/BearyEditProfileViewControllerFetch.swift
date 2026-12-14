@@ -66,6 +66,7 @@ extension BearyEditProfileViewController {
                 guard let strongSelf = self else { return }
                 switch result {
                 case .success(let profile):
+                    strongSelf.applyJoinedDate(createdAtMs: profile.createdAt)
                     strongSelf.initialSignature = profile.signature
                     strongSelf.signatureLoaded = true
                     if !strongSelf.signatureEdited {
@@ -79,5 +80,23 @@ extension BearyEditProfileViewController {
                 }
             }
         }
+    }
+
+    /// 加入日期填值（2026-12-14 Li 定）：created_at 毫秒 epoch，按北京
+    /// 时间算年月、只到月（与网页版个人页「YYYY 年 M 月加入」同口径）。
+    /// 无值／非正／未来时间整行保持隐藏，不显占位、不猜。
+    func applyJoinedDate(createdAtMs: Int?) {
+        guard let createdAtMs = createdAtMs, createdAtMs > 0 else { return }
+        let joinedDate = Date(timeIntervalSince1970: TimeInterval(createdAtMs) / 1000)
+        guard joinedDate <= Date() else { return }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let parts = calendar.dateComponents([.year, .month], from: joinedDate)
+        guard let year = parts.year, let month = parts.month else { return }
+        joinedValueLabel.text = String(
+            format: NSLocalizedString("editprofile.joined_value", comment: ""),
+            locale: Locale.current, year, month)
+        joinedRowWrap?.isHidden = false
+        joinedSeparatorView?.isHidden = false
     }
 }

@@ -142,6 +142,21 @@ extension BearyEditProfileViewController {
         formStack.addArrangedSubview(makeFormSeparator())
         formStack.addArrangedSubview(makeFormRowWrap(handleRow))
         formStack.addArrangedSubview(makeFormSeparator())
+        // 加入日期只读行（2026-12-14 Li 定）：表单底部，58 标签＋灰值，
+        // 只到月；值未拉到前整行隐藏（stack 收起），不显占位。
+        let joinedRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.joined_label", comment: "")), joinedValueLabel])
+        joinedRow.translatesAutoresizingMaskIntoConstraints = false
+        joinedRow.axis = .horizontal
+        joinedRow.spacing = 14 // beary-lint: allow
+        joinedRow.alignment = .center
+        let joinedWrapValue = makeFormRowWrap(joinedRow)
+        joinedWrapValue.isHidden = true
+        joinedRowWrap = joinedWrapValue
+        formStack.addArrangedSubview(joinedWrapValue)
+        let joinedSeparator = makeFormSeparator()
+        joinedSeparator.isHidden = true
+        joinedSeparatorView = joinedSeparator
+        formStack.addArrangedSubview(joinedSeparator)
         contentStack.addArrangedSubview(topRow)
         // 1-8：圈转贴在保存钮左侧钮外空隙（不挤占 44 宽标题）。
         // 保存处理转圈与下拉/加载同款 icon_refresh（#224 误用 icon_restore 已回退）。
