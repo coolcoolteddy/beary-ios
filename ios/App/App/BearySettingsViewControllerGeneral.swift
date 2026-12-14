@@ -41,8 +41,9 @@ extension BearySettingsViewController {
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
         let soundSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:))).row
         // 2026-12-13 Li 定：振动开关与音效同组（默认开，关后全部触感反馈停，
-        // 见 BearyHaptics 门控）。官方手绘包无振动图标，不硬凑近义图标，行无图标。
-        let hapticsSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, target: self, action: #selector(hapticsSwitchValueChanged(_:))).row
+        // 见 BearyHaptics 门控）。官方手绘包无振动图标，2026-12-14 Li 指出行缺图标，
+        // 按手绘包笔触自绘 icon_haptics（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
+        let hapticsSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics", target: self, action: #selector(hapticsSwitchValueChanged(_:))).row
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
