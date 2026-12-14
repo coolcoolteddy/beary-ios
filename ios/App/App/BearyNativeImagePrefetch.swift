@@ -529,7 +529,7 @@ extension UIImageView {
                 if slowLoad && self.alpha == 1 && BearyMotion.animated(true) {
                     self.alpha = 0
                     self.image = img
-                    UIView.animate(withDuration: BearyMotion.normal) { self.alpha = 1 }
+                    UIView.animate(withDuration: BearyMotion.imageFade) { self.alpha = 1 }
                 } else {
                     self.image = img
                 }
@@ -668,7 +668,7 @@ extension UIImageView {
                     self.image = img
                     self.alpha = 0
                     self.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
-                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                    UIView.animate(withDuration: BearyMotion.imageFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
                         self.alpha = 1
                         self.transform = .identity
                     })

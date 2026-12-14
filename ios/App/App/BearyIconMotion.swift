@@ -126,7 +126,7 @@ enum BearyIconMotion {
             if control.isEnabled { control.alpha = 1 }
             return
         }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.pressRelease, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
             control.transform = .identity
             if control.isEnabled { control.alpha = 1 }
         })
@@ -155,7 +155,7 @@ enum BearyIconMotion {
             view.alpha = 1
             return
         }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.pressRelease, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
             view.alpha = 1
         })
     }
