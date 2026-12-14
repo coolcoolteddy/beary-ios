@@ -406,13 +406,30 @@ enum BearyBatchOperations {
 
     private static func setBookmarked(entries: [Entry], bookmarked: Bool, host: UIViewController,
                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
-        for entry in entries {
-            guard let entryId = entry.id, !entryId.isEmpty else { continue }
-            if BearyBookmarkStore.isBookmarked(entryId: entryId) != bookmarked {
-                _ = BearyBookmarkStore.toggle(entryId: entryId)
+        // MCP 止血：批量收藏同样强制先落本地——逐篇把显示版落成
+        // 本地副本（落盘队列串行，与同步收尾互斥）后才记收藏，
+        // 任一篇落本地失败整批不记、报失败不谎报。取消收藏不落。
+        let account = accountId
+        let seedStep: Step = { entry, completion in
+            guard bookmarked else { completion(true); return }
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
+                let ok = BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: account, entry: entry)
+                DispatchQueue.main.async { completion(ok) }
             }
         }
-        finish(ok: true, host: host, reload: reload, done: done,
+        runSequential(entries: entries, step: seedStep, rollback: { _, completion in completion(true) }) { seeded in
+            guard seeded else {
+                finish(ok: false, host: host, reload: reload, done: done,
+                       successMessage: countMessage("batch.bookmarked_format", entries.count))
+                return
+            }
+            for entry in entries {
+                guard let entryId = entry.id, !entryId.isEmpty else { continue }
+                if BearyBookmarkStore.isBookmarked(entryId: entryId) != bookmarked {
+                    _ = BearyBookmarkStore.toggle(entryId: entryId)
+                }
+            }
+            finish(ok: true, host: host, reload: reload, done: done,
                successMessage: countMessage(bookmarked ? "batch.bookmarked_format" : "batch.unbookmarked_format",
                                             entries.count),
                undo: {
@@ -423,6 +440,7 @@ enum BearyBatchOperations {
                        }
                    }
                })
+        }
     }
 
     // MARK: - 置顶（免费 3 篇，超名额只置顶到满）

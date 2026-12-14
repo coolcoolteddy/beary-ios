@@ -1193,6 +1193,17 @@ extension BearyComposerViewController {
         if BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: deviceOnly, guestLocalEdit: guestLocal) {
             updated.localOrigin = true
         }
+        // MCP 止血：本地编辑分叉时记版本指纹基线——编辑前显示版
+        // 不是本地独有版时，它的指纹即服务端版基线，同 id 合并
+        // 凭基线判定谁改过、不恒胜。已是本地版且带基线则保留
+        // 原基线；老分叉没基线不冒充（留空默认本地胜、合并补记）。
+        if updated.serverBaselineFingerprint == nil,
+           editingEntry?.isLocalOrigin != true,
+           editingEntry?.isDeviceOnly != true,
+           let editingEntry = editingEntry {
+            updated.serverBaselineFingerprint =
+                BearyEntrySyncStore.contentFingerprint(editingEntry)
+        }
         updated.title = headlineText.isEmpty ? nil : headlineText
         updated.images = assembled.images
         updated.liveVideos = assembled.liveVideos.isEmpty ? nil : assembled.liveVideos

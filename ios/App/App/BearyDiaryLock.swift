@@ -42,7 +42,16 @@ enum BearyDiaryLock {
         return entries.first(where: { $0.id == id })?.isFaceLocked == true
     }
 
-    /// 服务端回包叠加本地锁态与哈希媒体：服务端没有 face_locked 列，
+    /// 服务端回包叠加本地锁态、哈希媒体与本地已编辑版（MCP 止血）：
+    /// MCP 篇只在服务端库、时间线直读，本地编辑置 localOrigin
+    /// 不发 PUT——同 id 合并按版本指纹基线判定（见
+    /// BearyEntrySyncStore.mergeDecision），本地改过显本地版、
+    /// 服务端改过显服务端版、真双改新者胜且输家存冲突快照
+    /// （指纹去重），不恒以服务端旧版盖本地编辑。裁决结果顺手
+    /// 落盘收敛（补记／推进基线、刷新没改过的本地副本），写盘
+    /// 走 runDiaryDiskWrite 与同步收尾同队互斥、落盘前复核盘上
+    /// 指纹未变，防盖掉合并后新发生的本地编辑。不发 PUT、
+    /// 不删服务器。服务端没有 face_locked 列，
     /// 列表回包的 faceLocked 恒为 nil——只信回包 flag 的卡片（时间线／
     /// 标签／个人页照片墙与模块／地图）刷新后遮罩就消失、内容裸奔
     /// （点开仍有 requestAccessIfLocked 兜底验锁，但标题正文已露）。
@@ -74,10 +83,30 @@ enum BearyDiaryLock {
         return entries.map { entry in
             guard entry.authorId == nil || entry.authorId == accountId,
                   let id = entry.id, let stored = localById[id] else { return entry }
+            if stored.isLocalOnlyEntry {
+                let decision = BearyEntrySyncStore.mergeDecision(local: stored, server: entry)
+                let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+                    into: [entry], existing: [stored]).first ?? entry
+                resolveForkOnDisk(accountId: accountId, stored: stored, server: entry,
+                                  decision: decision)
+                var copy = BearyEntrySyncStore.overlayingLocalHashMedia(merged, local: stored)
+                if copy.faceLocked == nil, stored.faceLocked != nil {
+                    copy.faceLocked = stored.faceLocked
+                    copy.faceLockedAt = stored.faceLockedAt
+                }
+                return copy
+            }
             var copy = BearyEntrySyncStore.overlayingLocalHashMedia(entry, local: stored)
             if copy.faceLocked == nil, stored.faceLocked != nil {
                 copy.faceLocked = stored.faceLocked
                 copy.faceLockedAt = stored.faceLockedAt
+            }
+            // 暗格同款叠加：本地已进暗格且标记不旧于服务端版时，
+            // 服务端旧版刷新不把暗格篇露回时间线。
+            if stored.isArchived, !copy.isArchived,
+               (stored.updatedAt ?? 0) >= (entry.updatedAt ?? 0) {
+                copy.archived = stored.archived
+                copy.archivedAt = stored.archivedAt
             }
             return copy
         }
@@ -93,6 +122,59 @@ enum BearyDiaryLock {
             copy.recentPublished = overlayLocalLockState(recent)
         }
         return copy
+    }
+
+    /// MCP 止血裁决落盘收敛：双改先存输家冲突快照（暗格／上锁／
+    /// 只留本机不进快照的隐私白名单同同步冲突口径，快照存不下
+    /// 就不推进基线、不替换盘上副本，下一轮合并再判，输家不真
+    /// 丢）；其余情形把合并结果（补记／推进基线、刷新本地副本）
+    /// 写回日文件。盘上副本指纹与裁决时不一致说明期间又有本地
+    /// 编辑，放弃本次写回、以下一轮合并为准。
+    private static func resolveForkOnDisk(accountId: Int, stored: Entry, server: Entry,
+                                          decision: BearyEntrySyncStore.LocalServerMergeDecision) {
+        // 只留本机篇整篇本地权威、服务端副本待删，不做基线收敛写盘。
+        guard !stored.isDeviceOnly,
+              let entryId = stored.id, !entryId.isEmpty,
+              let createdAt = stored.createdAt,
+              let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: stored.tzName)
+        else { return }
+        let serverFingerprint = BearyEntrySyncStore.contentFingerprint(server)
+        let storedFingerprint = BearyEntrySyncStore.contentFingerprint(stored)
+        // 已收敛（两版相同、或基线已推进到当前服务端版且本地胜）
+        // 不重复写盘，免每轮列表刷新都记写盘代际打断同步收尾。
+        if storedFingerprint == serverFingerprint { return }
+        if decision == .local, stored.serverBaselineFingerprint == serverFingerprint { return }
+        if decision == .conflictLocalWins || decision == .conflictServerWins {
+            let loser = decision == .conflictLocalWins ? server : stored
+            let snapshotAllowed = !stored.isArchived && !server.isArchived
+                && !stored.isFaceLocked && !server.isFaceLocked
+                && !stored.isDeviceOnly && !server.isDeviceOnly
+            guard snapshotAllowed,
+                  BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                    accountId: accountId, entryId: entryId,
+                    content: loser.content ?? "", title: loser.title)
+            else { return }
+        }
+        let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+            into: [server], existing: [stored]).first ?? server
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            guard var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey),
+                  let index = dayEntries.firstIndex(where: { $0.id == entryId }),
+                  BearyEntrySyncStore.contentFingerprint(dayEntries[index]) == storedFingerprint
+            else { return }
+            var resolved = merged
+            // 写回时保住盘上当前元标记（裁决后可能刚上锁／进暗格）。
+            if dayEntries[index].isFaceLocked, !resolved.isFaceLocked {
+                resolved.faceLocked = dayEntries[index].faceLocked
+                resolved.faceLockedAt = dayEntries[index].faceLockedAt
+            }
+            if dayEntries[index].isArchived, !resolved.isArchived {
+                resolved.archived = dayEntries[index].archived
+                resolved.archivedAt = dayEntries[index].archivedAt
+            }
+            dayEntries[index] = resolved
+            _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+        }
     }
 
     // MARK: - 揭示态（2026-12-14 Li 定剧透泡沫）
@@ -210,13 +292,20 @@ enum BearyDiaryLock {
 
     /// 写锁态：日文件就地改 faceLocked／faceLockedAt，并把 updatedAt bump 到
     /// 同一毫秒——CloudKit pushThenPull 只认 updatedAt 变大才推，锁态靠它出境。
-    /// 成功返回改后的 Entry，失败（无 id／读不到日文件／写盘失败）返回 nil，
-    /// 调用方不改界面、只 toast。
+    /// MCP 止血：上锁强制先落本地——篇只在服务端库、本地无副本时
+    /// 先把显示版落成本地副本（localOrigin＋基线）再上锁，不再因
+    /// 本地没有这篇而上锁失败；取消上锁不落副本（无副本即无锁）。
+    /// 成功返回改后的 Entry，失败（无 id／落本地失败／写盘失败）
+    /// 返回 nil，调用方不改界面、只 toast。
     static func setLocked(entry: Entry, locked: Bool) -> Entry? {
         guard let id = entry.id, !id.isEmpty,
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return nil }
         let accountId = currentAccountId
+        if locked {
+            guard BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: accountId, entry: entry)
+            else { return nil }
+        }
         guard var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey),
               let index = dayEntries.firstIndex(where: { $0.id == id }) else { return nil }
         let now = Date.nowMs

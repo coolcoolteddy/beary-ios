@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // ===== 登录后全量同步落盘：纯存储核 =====
@@ -485,6 +486,12 @@ enum BearyEntrySyncStore {
                 if resolved[index].localOrigin == nil {
                     resolved[index].localOrigin = old.localOrigin
                 }
+                // MCP 止血基线同款保值：入盘版没带基线（服务端回包／
+                // 同步拉回恒 nil）时沿用旧盘，显式带值才覆盖——否则
+                // 一次整日替换就把分叉判定依据洗掉、本地版恒胜或恒输。
+                if resolved[index].serverBaselineFingerprint == nil {
+                    resolved[index].serverBaselineFingerprint = old.serverBaselineFingerprint
+                }
                 // 媒体哈希引用保值（140 照片全加载失败止血）：旧盘已是
                 // 本地哈希版、入盘版还带着服务端旧 key（服务端副本可能
                 // 已被历史迁移删掉）时，媒体字段以旧盘为准，不被盖回
@@ -854,6 +861,30 @@ enum BearyEntrySyncStore {
             }
             grouped[dayKey] = entries
         }
+        // MCP 止血：整批换盘是同步清理的一种——本地独有／收藏／
+        // 上锁／暗格副本不在本批集合里也不删，并回 staging；
+        // 同 id 按版本指纹基线判定（本地已编辑胜／服务端已更新胜，
+        // 见 mergingLocalOnlyEntries），不恒以本批版覆盖。
+        let protected = protectedLocalEntries(accountId: accountId)
+        if !protected.isEmpty {
+            var groupedIds = Set(grouped.values.flatMap { $0 }.compactMap { $0.id })
+            for entry in protected {
+                guard let entryId = entry.id, !entryId.isEmpty,
+                      let createdAt = entry.createdAt,
+                      let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
+                else { continue }
+                if groupedIds.contains(entryId) {
+                    if let index = grouped[dayKey]?.firstIndex(where: { $0.id == entryId }),
+                       let incoming = grouped[dayKey]?[index] {
+                        grouped[dayKey]?[index] = mergingLocalOnlyEntries(
+                            into: [incoming], existing: [entry]).first ?? incoming
+                    }
+                } else {
+                    grouped[dayKey, default: []].append(entry)
+                    groupedIds.insert(entryId)
+                }
+            }
+        }
         for (dayKey, entries) in grouped {
             guard saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
@@ -1196,6 +1227,19 @@ enum BearyEntrySyncStore {
         // 元操作（上锁／归档／置顶）与正文编辑共用 updatedAt 整篇胜负：
         // 对端只改了元标记、却带着旧正文整篇覆盖时，本机正文会被静默
         // 冲掉。元标记与正文同时不同即存本机版快照，不静默丢。
+        // MCP 止血：本地版已偏离服务端基线（本地编辑过）、拉回版
+        // 也偏离基线且更新——真双改，本地版存冲突快照再被覆盖，
+        // 不静默丢（快照按正文＋标题指纹去重，重复合并幂等）。
+        if let baseline = local.serverBaselineFingerprint,
+           contentFingerprint(local) != baseline,
+           contentFingerprint(server) != baseline,
+           (local.content ?? "") != (server.content ?? "")
+            || (local.title ?? "") != (server.title ?? "") {
+            _ = BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                accountId: accountId, entryId: entryId,
+                content: local.content ?? "", title: local.title)
+            return
+        }
         let metaDiffers = local.isArchived != server.isArchived
             || local.isFaceLocked != server.isFaceLocked
             || local.isPinned != server.isPinned
@@ -1321,23 +1365,248 @@ enum BearyEntrySyncStore {
         return out
     }
 
-    /// 读侧合并（140 新发日记不见止血）：发布已不走服务端，新篇只在
-    /// 本机日文件里（localOrigin／deviceOnly），时间线当日面板与首屏
-    /// 却整表换成服务端旧列表——入盘缺席的本地独有篇被整日替换删掉、
-    /// 模型里也不显示。把 existing 里缺席于 incoming 的本地独有篇
-    /// 并回去（同 id 以 incoming 为准、非本地独有篇不并，服务端已删
-    /// 的旧篇照常消失），按 createdAt DESC、id DESC 重排。纯函数，
-    /// 显示合并与写盘合并共用；删帖／同步收尾的 intentional 删除
-    /// 不走本合并（saveDay 全局语义不变，finalizeDay 照常清）。
-    static func mergingLocalOnlyEntries(into incoming: [Entry], existing: [Entry]) -> [Entry] {
-        var seenIds = Set(incoming.compactMap { $0.id })
-        var merged = incoming
-        for entry in existing where entry.isLocalOnlyEntry {
-            guard let id = entry.id, !id.isEmpty, !seenIds.contains(id) else { continue }
-            seenIds.insert(id)
-            merged.append(entry)
+    /// 同步清理保留集（MCP 止血）：本地独有篇之外，已收藏／已上锁／
+    /// 已进暗格的本地副本同样保留——MCP 篇只在服务端库、时间线直读，
+    /// 本地副本是收藏列表／上锁遮罩／暗格列表的唯一数据源，同步路
+    /// （iCloud／WebDAV／LAN）拉回集合里没有它不等于已删，收尾清理
+    /// 删掉即收藏看不到、上锁失效、暗格消失。只收盘上真实存在的篇
+    /// （收藏表里有 id 但盘上无副本的不计，免完整性标记计数虚高）。
+    /// 坏日跳过同 localOnlyEntries 口径。
+    static func protectedLocalEntries(accountId: Int) -> [Entry] {
+        guard let dir = accountDir(accountId: accountId) else { return [] }
+        let bookmarkedIds = Set(BearyBookmarkSyncStore.bookmarks(accountId: accountId).keys)
+        var out: [Entry] = []
+        var seenIds: Set<String> = []
+        for dayKey in dayKeys(in: dir) {
+            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            for entry in entries {
+                guard entry.isLocalOnlyEntry || entry.isFaceLocked || entry.isArchived
+                        || (entry.id.map { bookmarkedIds.contains($0) } ?? false)
+                else { continue }
+                if let entryId = entry.id, !entryId.isEmpty {
+                    guard !seenIds.contains(entryId) else { continue }
+                    seenIds.insert(entryId)
+                }
+                out.append(entry)
+            }
         }
-        guard merged.count != incoming.count else { return incoming }
+        return out
+    }
+
+    // MARK: - MCP 止血：版本指纹基线判定
+
+    /// 内容指纹：只算内容字段（正文／标题／媒体引用／标签／天气／
+    /// 位置／引用／可见性），不算 updatedAt 与置顶／暗格／上锁／
+    /// localOrigin 等元标记——上锁、收藏落本地只动元标记，指纹
+    /// 不变，服务端之后真更新仍能判出。标签排序后算（编辑器回写
+    /// 顺序漂移不算改内容），图片顺序即内容、原样算。字段带长度
+    /// 前缀防分隔符撞车，SHA256 十六进制。
+    static func contentFingerprint(_ entry: Entry) -> String {
+        func num(_ value: Double?) -> String {
+            value.map { String(format: "%.7f", $0) } ?? ""
+        }
+        let live = (entry.liveVideos ?? [:])
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ",")
+        let fields: [String] = [
+            entry.content ?? "",
+            entry.title ?? "",
+            (entry.images ?? []).joined(separator: ","),
+            live,
+            entry.videoKey ?? "",
+            entry.videoPosterKey ?? "",
+            entry.videoDuration.map(String.init) ?? "",
+            (entry.tags ?? []).sorted().joined(separator: ","),
+            entry.weather ?? "",
+            entry.temperatureC.map(String.init) ?? "",
+            entry.locationName ?? "",
+            entry.locationDistrict ?? "",
+            num(entry.locationLatitude),
+            num(entry.locationLongitude),
+            entry.locationCountry ?? "",
+            entry.locationRegion ?? "",
+            entry.locationCity ?? "",
+            entry.locationStreet ?? "",
+            entry.quoteId ?? "",
+            entry.visibility ?? "",
+            entry.isPublic == true ? "1" : "0",
+        ]
+        let canonical = fields.map { "\($0.count):\($0)" }.joined(separator: "|")
+        return SHA256.hash(data: Data(canonical.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 同 id 本地副本与服务端版的合并裁决（MCP 止血）。
+    enum LocalServerMergeDecision: Equatable {
+        /// 服务端版胜（本地没改过、或两版内容相同）。
+        case server
+        /// 本地版胜（只有本地改过、或无基线老分叉默认本地胜）。
+        case local
+        /// 真双改冲突，本地版更新、本地胜，服务端版存冲突快照。
+        case conflictLocalWins
+        /// 真双改冲突，服务端版更新、服务端胜，本地版存冲突快照。
+        case conflictServerWins
+    }
+
+    /// 基线判定，不恒胜：本地副本须是 localOrigin（或 deviceOnly，
+    /// 只留本机整篇本地权威）才有资格胜；普通同步副本同 id 一律
+    /// 服务端版为准（收藏／上锁副本靠元标记叠加与清理保留，不靠
+    /// 内容恒胜）。两版指纹相同取服务端版（元数据更新鲜）。
+    /// 有基线：只有一边偏离基线即改过的那一边胜；两边都偏离且
+    /// 互不相同是真双改，按 updatedAt 新者胜（与同步 LWW 同口径）。
+    /// 无基线老分叉（本支之前本地编辑置 localOrigin 没记基线）：
+    /// 默认本地胜，调用方合并时补记基线为当前服务端指纹，之后
+    /// 服务端再改能判出双改。
+    static func mergeDecision(local: Entry, server: Entry) -> LocalServerMergeDecision {
+        if local.isDeviceOnly { return .local }
+        guard local.isLocalOrigin else { return .server }
+        let localFingerprint = contentFingerprint(local)
+        let serverFingerprint = contentFingerprint(server)
+        if localFingerprint == serverFingerprint { return .server }
+        guard let baseline = local.serverBaselineFingerprint else { return .local }
+        let localChanged = localFingerprint != baseline
+        let serverChanged = serverFingerprint != baseline
+        switch (localChanged, serverChanged) {
+        case (true, false):
+            return .local
+        case (false, true), (false, false):
+            return .server
+        case (true, true):
+            return (local.updatedAt ?? 0) >= (server.updatedAt ?? 0)
+                ? .conflictLocalWins : .conflictServerWins
+        }
+    }
+
+    /// 收藏／上锁强制先落本地（MCP 止血）：盘上无此篇时把当前
+    /// 显示版落成本地副本（localOrigin＋基线＝显示版指纹），收藏
+    /// 列表读得到、上锁写得进、同步清理凭保留集不删；不发服务端
+    /// PUT、不删服务器。盘上已有副本时不覆盖本地编辑——只有本地
+    /// 指纹仍等于基线（没本地改过）且显示版已更新时才刷新副本
+    /// 内容（保 localOrigin／上锁／暗格标记，基线推进到显示版）。
+    /// 他人篇不落（authorId 与账号不符；游客桶不拦）。同步读盘
+    /// 写盘，调用方须在后台／同步队列调（菜单收藏同上锁的同步
+    /// 落盘口径除外，单日文件读写）。
+    @discardableResult
+    static func seedLocalCopyIfAbsent(accountId: Int, entry: Entry) -> Bool {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              let createdAt = entry.createdAt,
+              let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
+        else { return false }
+        if accountId != localBucketAccountId,
+           let authorId = entry.authorId, authorId != accountId {
+            return false
+        }
+        var dayEntries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
+        if let index = dayEntries.firstIndex(where: { $0.id == entryId }) {
+            let existing = dayEntries[index]
+            guard existing.isLocalOrigin,
+                  let baseline = existing.serverBaselineFingerprint,
+                  contentFingerprint(existing) == baseline,
+                  contentFingerprint(entry) != baseline
+            else { return true }
+            var refreshed = entry
+            refreshed.localOrigin = true
+            refreshed.faceLocked = existing.faceLocked
+            refreshed.faceLockedAt = existing.faceLockedAt
+            refreshed.archived = existing.archived
+            refreshed.archivedAt = existing.archivedAt
+            refreshed.serverBaselineFingerprint = contentFingerprint(entry)
+            dayEntries[index] = refreshed
+            return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+        }
+        var copy = entry
+        copy.localOrigin = true
+        // 显示版已是本地编辑版却没基线（老分叉）：不把本地版指纹
+        // 冒充基线，留空走无基线默认本地胜、合并时再补记。
+        if copy.serverBaselineFingerprint == nil, !entry.isLocalOrigin {
+            copy.serverBaselineFingerprint = contentFingerprint(entry)
+        }
+        dayEntries.append(copy)
+        dayEntries.sort { (a, b) in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+    }
+
+    /// 读侧合并（140 新发日记不见止血＋MCP 止血）：服务端列表
+    /// 缺席的本地独有篇并回显示；同 id 不再恒以服务端旧版为准——
+    /// 本地已编辑版按版本指纹基线判定胜负（见 mergeDecision），
+    /// 本地胜时整篇换本地版（无基线老分叉顺手补记基线、双改
+    /// 本地胜时基线推进到服务端指纹，冲突快照由带账号的调用方
+    /// 存，见 saveDayPreservingLocalOnly 与 BearyDiaryLock 叠加）；
+    /// 服务端胜时叠回本地上锁／暗格元标记，本地没改过而服务端
+    /// 已更新时返回的服务端版带 localOrigin＋新基线，写盘路径
+    /// 落盘即刷新本地副本、收藏列表不显旧版。非本地独有的缺席
+    /// 篇不并（服务端已删的旧篇照常消失），按 createdAt DESC、
+    /// id DESC 重排。纯函数，显示合并与写盘合并共用；删帖／
+    /// 同步收尾的 intentional 删除不走本合并（saveDay 全局语义
+    /// 不变，finalizeDay 照常清、保留集见 protectedLocalEntries）。
+    static func mergingLocalOnlyEntries(into incoming: [Entry], existing: [Entry]) -> [Entry] {
+        var existingById: [String: Entry] = [:]
+        for entry in existing {
+            if let entryId = entry.id, !entryId.isEmpty, existingById[entryId] == nil {
+                existingById[entryId] = entry
+            }
+        }
+        var changed = false
+        var merged = incoming.map { server -> Entry in
+            guard let entryId = server.id, !entryId.isEmpty,
+                  let local = existingById[entryId],
+                  local.isLocalOnlyEntry
+            else { return server }
+            switch mergeDecision(local: local, server: server) {
+            case .local, .conflictLocalWins:
+                var winner = local
+                // 基线推进到当前服务端指纹：无基线老分叉补记、
+                // 双改本地胜认下服务端版已存快照，之后服务端
+                // 再改能判出新一轮双改，不恒胜。
+                if !local.isDeviceOnly {
+                    winner.serverBaselineFingerprint = contentFingerprint(server)
+                }
+                if contentFingerprint(winner) != contentFingerprint(server)
+                    || winner.serverBaselineFingerprint != server.serverBaselineFingerprint {
+                    changed = true
+                }
+                return winner
+            case .server, .conflictServerWins:
+                var winner = server
+                // 上锁／暗格是本地元标记：服务端版不带或带旧值时
+                // 叠回本地标记，刷新后遮罩／暗格不消失。暗格只在
+                // 本地标记不旧于服务端版时叠（对端移出暗格且更新
+                // 时以对端为准）。
+                if local.isFaceLocked, !winner.isFaceLocked {
+                    winner.faceLocked = local.faceLocked
+                    winner.faceLockedAt = local.faceLockedAt
+                    changed = true
+                }
+                if local.isArchived, !winner.isArchived,
+                   (local.updatedAt ?? 0) >= (server.updatedAt ?? 0) {
+                    winner.archived = local.archived
+                    winner.archivedAt = local.archivedAt
+                    changed = true
+                }
+                // 本地没改过、服务端已更新：写盘路径凭此刷新本地
+                // 副本（localOrigin 与基线一并带上）；双改服务端
+                // 胜同理认下新基线，本地输家版已由调用方存快照。
+                if local.isLocalOrigin {
+                    winner.localOrigin = true
+                    winner.serverBaselineFingerprint = contentFingerprint(server)
+                    if server.localOrigin != true
+                        || server.serverBaselineFingerprint != winner.serverBaselineFingerprint {
+                        changed = true
+                    }
+                }
+                return winner
+            }
+        }
+        var seenIds = Set(incoming.compactMap { $0.id })
+        for entry in existing where entry.isLocalOnlyEntry {
+            guard let entryId = entry.id, !entryId.isEmpty, !seenIds.contains(entryId) else { continue }
+            seenIds.insert(entryId)
+            merged.append(entry)
+            changed = true
+        }
+        guard changed else { return incoming }
         merged.sort { (a, b) in
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
@@ -1346,19 +1615,46 @@ enum BearyEntrySyncStore {
     }
 
     /// 时间线日缓存写盘专用入口：写盘前把盘上缺席于入盘集合的
-    /// 本地独有篇并回再 saveDay，服务端旧列表整日替换不再删新篇。
-    /// 只给时间线缓存路径用——删帖（removeEntry）与同步收尾
-    /// （finalizeDay／cleanupDaysNotIn）仍走 saveDay 原语义，
-    /// intentional 删除不受影响。调用方须在日记落盘串行队列上调，
-    /// 读盘合并与写盘才与发布 upsert／删帖互斥。
+    /// 本地独有篇并回再 saveDay，服务端旧列表整日替换不再删新篇；
+    /// 同 id 按基线判定（mergingLocalOnlyEntries），真双改先把
+    /// 输家版存冲突快照（暗格／上锁／只留本机不进快照的隐私
+    /// 白名单同 preserveConflictSnapshotIfNeeded——快照存不下时
+    /// 本地输家版保留在盘上不被整日替换盖掉，显示仍以服务端
+    /// 胜者为准、下一轮合并再判）。只给时间线缓存路径用——
+    /// 删帖（removeEntry）与同步收尾（finalizeDay／
+    /// cleanupDaysNotIn）仍走 saveDay 原语义，intentional 删除
+    /// 不受影响。调用方须在日记落盘串行队列上调，读盘合并与
+    /// 写盘才与发布 upsert／删帖互斥。
     @discardableResult
     static func saveDayPreservingLocalOnly(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
         let existing = loadDay(accountId: accountId, dayKey: dayKey) ?? []
-        return saveDay(
-            accountId: accountId,
-            dayKey: dayKey,
-            entries: mergingLocalOnlyEntries(into: entries, existing: existing)
-        )
+        var merged = mergingLocalOnlyEntries(into: entries, existing: existing)
+        var existingById: [String: Entry] = [:]
+        for entry in existing {
+            if let entryId = entry.id, !entryId.isEmpty { existingById[entryId] = entry }
+        }
+        for server in entries {
+            guard let entryId = server.id, !entryId.isEmpty,
+                  let local = existingById[entryId], local.isLocalOnlyEntry
+            else { continue }
+            let decision = mergeDecision(local: local, server: server)
+            guard decision == .conflictLocalWins || decision == .conflictServerWins
+            else { continue }
+            let loser = decision == .conflictLocalWins ? server : local
+            let snapshotAllowed = !local.isArchived && !server.isArchived
+                && !local.isFaceLocked && !server.isFaceLocked
+                && !local.isDeviceOnly && !server.isDeviceOnly
+            let saved = snapshotAllowed && BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                accountId: accountId, entryId: entryId,
+                content: loser.content ?? "", title: loser.title)
+            if !saved, decision == .conflictServerWins,
+               let index = merged.firstIndex(where: { $0.id == entryId }) {
+                // 快照存不下（隐私白名单／写盘失败）：本地输家版
+                // 原样留盘，不被服务端胜者整日替换盖掉真丢。
+                merged[index] = local
+            }
+        }
+        return saveDay(accountId: accountId, dayKey: dayKey, entries: merged)
     }
 
     /// 文件名是不是 YYYY-MM-DD 形的日文件。
@@ -2050,7 +2346,10 @@ enum BearySyncConflictSnapshotStore {
     private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
         var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
-        if let newest = snapshots.first, newest.content == content && newest.title == title { return true }
+        // 指纹去重（MCP 止血）：与任一已有快照正文＋标题相同即
+        // 不重复存——双改冲突每轮合并都会再判一次，只比最新一条
+        // 时两版轮流存会互相顶掉、把上限挤满。
+        if snapshots.contains(where: { $0.content == content && $0.title == title }) { return true }
         let snapshot = BearyEntrySnapshot(id: nil, entryId: entryId, content: content, title: title,
                                           createdAt: Date.nowMs, starred: 0)
         snapshots.insert(snapshot, at: 0)

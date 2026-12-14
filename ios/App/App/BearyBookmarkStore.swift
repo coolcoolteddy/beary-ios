@@ -66,6 +66,15 @@ enum BearyBookmarkStore {
             style: .default,
             handler: { [weak viewController] in
                 guard let viewController = viewController else { return }
+                // MCP 止血：收藏强制先落本地——篇只在服务端库时先把
+                // 显示版落成本地副本再记收藏，收藏列表读本地才看
+                // 得到；落本地失败不记收藏、不谎报成功。取消收藏
+                // 不落副本。
+                if !bookmarked,
+                   !BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: accountId, entry: entry) {
+                    BearyToast.show(in: viewController.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+                    return
+                }
                 let nowBookmarked = toggle(entryId: entryId)
                 // 收藏切换 selection（Li 2026-12-13 22:26）：toggle 落地后才震。
                 BearyHaptics.selection()
