@@ -35,11 +35,13 @@ extension BearyEntryImageViewerViewController {
         if BearyMotion.animated(animated) {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: initialSpringVelocity, options: .curveEaseOut, animations: {
                 self.imageView.transform = transform
+                self.tiledImageView.transform = transform
                 self.liveOverlay?.transform = transform
                 additionalAnimations?()
             })
         } else {
             imageView.transform = transform
+            tiledImageView.transform = transform
             liveOverlay?.transform = transform
             additionalAnimations?()
         }
@@ -56,6 +58,8 @@ extension BearyEntryImageViewerViewController {
 
     func resetZoom(animated: Bool, initialSpringVelocity: CGFloat = 0) {
         hideNeighbor()
+        // 缩回 1 倍撤分块层释放原图字节，基础档同图同框接手。
+        clearTiledZoom()
         scale = 1
         tx = 0
         ty = 0

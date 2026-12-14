@@ -235,6 +235,9 @@ extension BearySettingsViewController {
                     if report.videosNotIncluded > 0 {
                         parts.append(String(format: NSLocalizedString("settings.markdown_export.videos_not_included", comment: ""), report.videosNotIncluded))
                     }
+                    if report.missingAttachments > 0 {
+                        parts.append(String(format: NSLocalizedString("settings.markdown_export.missing_attachments", comment: ""), report.missingAttachments))
+                    }
                     if !parts.isEmpty {
                         self?.showToast(message: parts.joined(separator: ", "))
                     }
@@ -465,7 +468,7 @@ extension BearySettingsViewController {
                     data["truncation_reason"] = reason
                 }
             }
-            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false) }
+            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
             guard let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
@@ -644,7 +647,7 @@ extension BearySettingsViewController {
         return dict
     }
 
-    func exportEntryDict(entry: Entry, isPrivate: Bool) -> [String: Any] {
+    func exportEntryDict(entry: Entry, isPrivate: Bool, accountId: Int?) -> [String: Any] {
         var dict: [String: Any] = [:]
         if let value = entry.id { dict["id"] = value }
         if let value = entry.authorId { dict["author_id"] = value }
@@ -669,6 +672,34 @@ extension BearySettingsViewController {
                     "video": BearyImageURLs.imageURL(key: videoKey, thumb: false)?.absoluteString
                         ?? (BearyImageURLs.base + "/beary/api/images/" + (videoKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? videoKey)),
                 ] as [String: Any]
+            }
+        }
+        if let videoKey = entry.videoKey, !videoKey.isEmpty {
+            // 视频日记：key 与可下载链接、封面、时长一并导出（原样字节
+            // 在 Markdown 导出 zip 里，JSON 只带定位信息不带字节）。
+            var video: [String: Any] = ["key": videoKey]
+            if let value = entry.videoUrl { video["url"] = value }
+            if let posterKey = entry.videoPosterKey, !posterKey.isEmpty {
+                video["poster_key"] = posterKey
+                if let posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false) {
+                    video["poster_url"] = posterURL.absoluteString
+                }
+            }
+            if let value = entry.videoPosterUrl { video["poster_url"] = value }
+            if let value = entry.videoDuration { video["duration"] = value }
+            dict["video"] = video
+        }
+        if let tags = entry.tags, !tags.isEmpty { dict["tags"] = tags }
+        if let entryId = entry.id, !entryId.isEmpty {
+            // 文件附件只存本地：JSON 带文件名／大小／类型元数据，
+            // 原样字节在 Markdown 导出 zip 的 attachments/ 里。
+            let attachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId)
+            if !attachments.isEmpty {
+                dict["attachments"] = attachments.map { item -> [String: Any] in
+                    var attachment: [String: Any] = ["file_name": item.fileName, "size": item.size]
+                    if let mime = item.mimeType { attachment["mime_type"] = mime }
+                    return attachment
+                }
             }
         }
         if let value = entry.weather { dict["weather"] = value }

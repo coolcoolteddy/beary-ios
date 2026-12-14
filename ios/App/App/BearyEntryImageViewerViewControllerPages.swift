@@ -197,6 +197,7 @@ extension BearyEntryImageViewerViewController {
     /// 与快路径 commit 同口径清失败态、跟进 loadingKey 与代次，
     /// 不再走 loadCurrent 重新异步取图（回包只是同一张图）。
     func handoverWrapTarget(image: UIImage) {
+        clearTiledZoom()
         let targetKey = imageKeys[currentIndex]
         imageView.image = image
         displayedImageKey = targetKey
@@ -310,6 +311,7 @@ extension BearyEntryImageViewerViewController {
                 self.imageView.image = self.neighborImageView.image
                 self.displayedImageKey = self.imageKeys[resolvedIndex]
                 self.showingInitialThumbnail = false
+                self.clearTiledZoom()
                 self.imageView.transform = .identity
                 self.liveOverlay?.transform = .identity
                 self.hideNeighbor()
@@ -434,6 +436,7 @@ extension BearyEntryImageViewerViewController {
         scale = 1
         tx = 0
         ty = 0
+        clearTiledZoom()
         imageView.transform = .identity
         liveOverlay?.transform = .identity
         hideNeighbor()
