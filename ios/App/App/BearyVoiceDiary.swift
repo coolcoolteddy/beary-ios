@@ -231,6 +231,7 @@ final class BearyVoiceRecorder: NSObject {
             session.requestRecordPermission { [weak self] granted in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
+                    guard !self.finished else { return }
                     if granted {
                         self.beginRecording()
                     } else {
@@ -247,6 +248,7 @@ final class BearyVoiceRecorder: NSObject {
     }
 
     private func beginRecording() {
+        guard !finished else { return }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [])
@@ -336,8 +338,10 @@ final class BearyVoiceRecorder: NSObject {
 
     /// 取消录音：停表并删文件，不调 onFinish（调用方直接撤行）。
     func cancel() {
-        guard isRecording else { return }
+        // 权限未回时取消也要生效：finished 先置位，权限回调回来
+        // beginRecording 见 finished 直接放弃，不 resurrect 录音。
         finished = true
+        guard isRecording else { return }
         timer?.invalidate()
         timer = nil
         if let observer = interruptionObserver {
@@ -361,15 +365,182 @@ final class BearyVoiceRecorder: NSObject {
     }
 }
 
+/// 波形条（录音实时电平与播放进度共用）：26 根圆角条自绘，
+/// 不走 backgroundColor＋999 圆角的子视图堆叠——真机 143 录音条的
+/// 红点/电平条与播放条的黑圆钮同为该写法、位置留白却不渲染
+/// （2026-12-14 真机截图），自绘绕开该渲染路径，条高/颜色全在
+/// draw 里算，深浅切换经 traitCollectionDidChange 重绘。
+final class BearyVoiceWaveformView: UIView {
+    /// 每根条的相对高 0...1（录音时是滚动电平历史，播放时是
+    /// 按时长种子生成的确定性条高——本地文件不做波形分析，
+    /// 条高只作进度载体，不冒充真实波形数据）。
+    private var levels: [Float] = Array(repeating: 0, count: 26)
+    /// 已播比例 0...1：该比例之前的条变橙（播放态）；录音态恒 0。
+    private var playedFraction: Float = 0
+    /// 录音态条色（墨色）；播放态未播段走灰、已播段走橙。
+    private var isPlayback = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        setNeedsDisplay()
+    }
+
+    /// 录音电平入队：新电平进最右、整体左移（滚动历史）。
+    func pushLevel(_ level: Float) {
+        isPlayback = false
+        playedFraction = 0
+        levels.removeFirst()
+        levels.append(max(0, min(1, level)))
+        setNeedsDisplay()
+    }
+
+    func resetLevels() {
+        isPlayback = false
+        playedFraction = 0
+        levels = Array(repeating: 0, count: levels.count)
+        setNeedsDisplay()
+    }
+
+    /// 播放态条高：以时长为种子的确定性伪随机，同一录音每次一致。
+    func configurePlayback(duration: TimeInterval) {
+        isPlayback = true
+        playedFraction = 0
+        var seed = UInt64(max(1, Int(duration * 10))) &* 2654435761
+        levels = (0..<levels.count).map { _ in
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let unit = Float((seed >> 33) % 1000) / 1000
+            return 0.25 + unit * 0.75
+        }
+        setNeedsDisplay()
+    }
+
+    func setPlayedFraction(_ fraction: Float) {
+        let clamped = max(0, min(1, fraction))
+        guard abs(clamped - playedFraction) > 0.001 else { return }
+        playedFraction = clamped
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard bounds.width > 0, bounds.height > 0, !levels.isEmpty else { return }
+        let count = CGFloat(levels.count)
+        let barWidth: CGFloat = 3
+        let spacing = max(2, (bounds.width - barWidth * count) / max(1, count - 1))
+        let totalWidth = barWidth * count + spacing * (count - 1)
+        var x = (bounds.width - totalWidth) / 2
+        let playedCount = Int((playedFraction * Float(levels.count)).rounded())
+        for (index, level) in levels.enumerated() {
+            let height = max(4, CGFloat(level) * bounds.height)
+            let barRect = CGRect(x: x, y: (bounds.height - height) / 2, width: barWidth, height: height)
+            let color: UIColor
+            if isPlayback {
+                color = index < playedCount ? BearyColors.orange : BearyColors.gray.withAlphaComponent(0.45)
+            } else {
+                color = BearyColors.ink.withAlphaComponent(0.75)
+            }
+            color.setFill()
+            UIBezierPath(roundedRect: barRect, cornerRadius: barWidth / 2).fill()
+            x += barWidth + spacing
+        }
+    }
+}
+
+/// 动态图标圆徽（录音麦克风／播放暂停共用）：圆走 CAShapeLayer
+/// 自绘（精确半径、layout 时更新 path、trait 变化重解析动态色），
+/// 图标是居中 UIImageView；不依赖 backgroundColor＋999 圆角渲染
+/// （真机 143 黑圆钮不渲染，见波形条注释）。
+final class BearyVoiceIconBadgeView: UIView {
+    private let circleLayer = CAShapeLayer()
+    private let iconView = UIImageView()
+    private var fillColor: UIColor
+    private var iconTint: UIColor
+
+    init(fillColor: UIColor, iconTint: UIColor, iconName: String) {
+        self.fillColor = fillColor
+        self.iconTint = iconTint
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        layer.addSublayer(circleLayer)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.contentMode = .scaleAspectFit
+        iconView.image = UIImage(named: iconName)
+        iconView.tintColor = iconTint
+        addSubview(iconView)
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5),
+            iconView.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.5),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        circleLayer.frame = bounds
+        circleLayer.path = UIBezierPath(ovalIn: bounds).cgPath
+        circleLayer.fillColor = fillColor.resolvedColor(with: traitCollection).cgColor
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        iconView.tintColor = iconTint
+        setNeedsLayout()
+    }
+
+    /// 换图标（播放↔暂停）：交叉淡化＋缩放形变，减动效直切；
+    /// beginFromCurrentState 防连点时旧动画覆盖新态。
+    func setIcon(_ name: String, animated: Bool) {
+        guard iconView.image != UIImage(named: name) else { return }
+        iconView.image = UIImage(named: name)
+        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+            iconView.transform = .identity
+            iconView.alpha = 1
+            return
+        }
+        iconView.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+        iconView.alpha = 0.3
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.iconView.transform = .identity
+            self.iconView.alpha = 1
+        }
+    }
+}
+
 /// 录音条（VoiceButton 五态状态机，见文件头注释；Li 2026-12-08 定按
-/// 干净预览做）：贴在工具栏下方（见编辑器 setVoiceRecordingBarVisible）。
+/// 干净预览做，2026-12-14 补动态图标与波形）：贴在工具栏下方
+/// （见编辑器 setVoiceRecordingBarVisible）。
 /// idle 态是工具栏的麦克风钮（不在本行里）；本行只管
-/// recording（录音中：红点＋计时 00:12＋实时电平波形条＋完成钮）、
-/// processing（停表后保存中：转圈）、success（已保存：对勾，
-/// 短暂显示后调用方自动换成播放行）、error（失败：红字＋重试钮）。
-/// 视觉按 Beary 的干净版来（墨色、暖纸底、系统字体、精确布局），
-/// 不照搬库里的样式。波形条是最简的电平条：12 根细条的高度由真
-/// 麦克风电平驱动（0.25 秒一刷），不是完整波形渲染。
+/// recording（录音中：红圆麦克风动态图标随电平缩放＋计时＋26 根
+/// 滚动波形＋取消/完成）、processing（停表后保存中：转圈）、
+/// success（已保存：对勾，短暂显示后调用方自动换成播放行）、
+/// error（失败：红字＋重试钮）。
+/// 仓库无录音 Lottie 动态图标资产，动态走代码：麦克风徽随实时
+/// 电平缩放、波形条滚动电平历史（减动效徽静止、波形照常更新数据）。
 final class BearyVoiceRecordingView: UIView {
     /// 录音行状态（idle 在工具栏钮上，不进本行）。
     enum State {
@@ -379,10 +550,10 @@ final class BearyVoiceRecordingView: UIView {
         case error
     }
 
-    private let dotView = UIView()
+    private let cancelButton = BearyHit44Button(type: .custom)
+    private let micBadge = BearyVoiceIconBadgeView(fillColor: .systemRed, iconTint: .white, iconName: "icon_mic")
     private let elapsedLabel = UILabel()
-    private let levelStack = UIStackView()
-    private var levelBarHeights: [NSLayoutConstraint] = []
+    private let waveformView = BearyVoiceWaveformView()
     private let doneButton = BearyHit44Button(type: .system)
     private let recordingStack = UIStackView()
     private let statusStack = UIStackView()
@@ -394,6 +565,8 @@ final class BearyVoiceRecordingView: UIView {
 
     /// 点完成时调（调用方停录音器）。
     var onDone: (() -> Void)?
+    /// 点取消时调（调用方取消录音器并收条，不建项）。
+    var onCancel: (() -> Void)?
     /// error 态点重试时调（调用方重开录音）。
     var onRetry: (() -> Void)?
 
@@ -403,51 +576,39 @@ final class BearyVoiceRecordingView: UIView {
         clipsToBounds = true
         layer.cornerRadius = BearyCorners.single
         backgroundColor = BearyColors.surface2
-        dotView.translatesAutoresizingMaskIntoConstraints = false
-        dotView.backgroundColor = .systemRed
-        dotView.layer.cornerRadius = 999
-        dotView.clipsToBounds = true
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.setImage(UIImage(named: "icon_close"), for: .normal)
+        cancelButton.tintColor = BearyColors.ink
+        cancelButton.accessibilityLabel = NSLocalizedString("common.cancel", comment: "")
+        cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
+        cancelButton.bearyAddPressFeedback()
         elapsedLabel.translatesAutoresizingMaskIntoConstraints = false
         elapsedLabel.font = BearyDynamicType.secondaryFont()
         elapsedLabel.adjustsFontForContentSizeCategory = true
         elapsedLabel.textColor = BearyColors.ink
         elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-        levelStack.translatesAutoresizingMaskIntoConstraints = false
-        levelStack.axis = .horizontal
-        levelStack.spacing = BearySpace.xs
-        levelStack.alignment = .center
-        for _ in 0..<12 {
-            let bar = UIView()
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.backgroundColor = BearyColors.ink.withAlphaComponent(0.6)
-            bar.layer.cornerRadius = 999
-            bar.clipsToBounds = true
-            let height = bar.heightAnchor.constraint(equalToConstant: 4)
-            levelStack.addArrangedSubview(bar)
-            levelBarHeights.append(height)
-            NSLayoutConstraint.activate([
-                bar.widthAnchor.constraint(equalToConstant: 3),
-                height,
-            ])
-        }
+        elapsedLabel.setContentHuggingPriority(.required, for: .horizontal)
+        elapsedLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        waveformView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        waveformView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         doneButton.translatesAutoresizingMaskIntoConstraints = false
         doneButton.setTitle(NSLocalizedString("composer.voice.done", comment: ""), for: .normal)
-        doneButton.setTitleColor(BearyColors.ink, for: .normal)
+        doneButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         doneButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         doneButton.titleLabel?.adjustsFontForContentSizeCategory = true
         doneButton.accessibilityLabel = NSLocalizedString("composer.voice.done", comment: "")
         doneButton.addTarget(self, action: #selector(didTapDone), for: .touchUpInside)
         doneButton.bearyAddPressFeedback()
+        doneButton.setContentHuggingPriority(.required, for: .horizontal)
+        doneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         recordingStack.translatesAutoresizingMaskIntoConstraints = false
         recordingStack.axis = .horizontal
         recordingStack.spacing = BearySpace.sm
         recordingStack.alignment = .center
-        let spacer = UIView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        recordingStack.addArrangedSubview(dotView)
+        recordingStack.addArrangedSubview(cancelButton)
+        recordingStack.addArrangedSubview(micBadge)
         recordingStack.addArrangedSubview(elapsedLabel)
-        recordingStack.addArrangedSubview(levelStack)
-        recordingStack.addArrangedSubview(spacer)
+        recordingStack.addArrangedSubview(waveformView)
         recordingStack.addArrangedSubview(doneButton)
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = BearyColors.ink
@@ -476,10 +637,13 @@ final class BearyVoiceRecordingView: UIView {
         addSubview(recordingStack)
         addSubview(statusStack)
         NSLayoutConstraint.activate([
-            dotView.widthAnchor.constraint(equalToConstant: 10),
-            dotView.heightAnchor.constraint(equalToConstant: 10),
+            cancelButton.widthAnchor.constraint(equalToConstant: 44),
+            cancelButton.heightAnchor.constraint(equalToConstant: 44),
+            micBadge.widthAnchor.constraint(equalToConstant: 36),
+            micBadge.heightAnchor.constraint(equalToConstant: 36),
+            waveformView.heightAnchor.constraint(equalToConstant: 32),
             doneButton.heightAnchor.constraint(equalToConstant: 44),
-            recordingStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md),
+            recordingStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.sm),
             recordingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
             recordingStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusIconView.widthAnchor.constraint(equalToConstant: 22),
@@ -499,22 +663,18 @@ final class BearyVoiceRecordingView: UIView {
     }
 
     /// 切状态（VoiceButton 状态机）：processing 转圈、success 对勾、
-    /// error 红字＋重试；切走 recording 即停红点呼吸。
+    /// error 红字＋重试；切走 recording 即停麦克风徽缩放。
     func setState(_ state: State) {
         currentState = state
-        dotView.layer.removeAllAnimations()
-        dotView.alpha = 1
+        micBadge.layer.removeAllAnimations()
+        micBadge.transform = .identity
         switch state {
         case .recording:
             recordingStack.isHidden = false
             statusStack.isHidden = true
             elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-            for height in levelBarHeights { height.constant = 4 }
+            waveformView.resetLevels()
             accessibilityLabel = NSLocalizedString("composer.voice.recording", comment: "")
-            guard !UIAccessibility.isReduceMotionEnabled else { return }
-            UIView.animate(withDuration: 0.8, delay: 0, options: [.autoreverse, .repeat, .allowUserInteraction], animations: { // beary-lint: allow（录音红点呼吸，非转场动效）
-                self.dotView.alpha = 0.25
-            }, completion: nil)
         case .processing:
             recordingStack.isHidden = true
             statusStack.isHidden = false
@@ -552,22 +712,26 @@ final class BearyVoiceRecordingView: UIView {
         }
     }
 
-    /// 录音中每 0.25 秒刷一次：已录时长（00:12）＋波形条高度（由真电平驱动）。
+    /// 录音中每 0.25 秒刷一次：已录时长（00:12）＋波形滚动入新
+    /// 电平＋麦克风徽随电平缩放（动态图标，减动效静止）。
     func updateElapsed(_ seconds: TimeInterval, level: Float) {
         guard currentState == .recording else { return }
         elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
-        let clamped = max(0, min(1, level))
-        for (index, height) in levelBarHeights.enumerated() {
-            let phase = abs(sin(Float(index) * 1.3))
-            height.constant = 4 + CGFloat(clamped * (0.4 + 0.6 * phase) * 20)
+        waveformView.pushLevel(level)
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let scale = 1 + CGFloat(max(0, min(1, level))) * 0.18
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.micBadge.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
-            self.layoutIfNeeded()
-        }, completion: nil)
     }
 
     @objc private func didTapDone() {
         onDone?()
+    }
+
+    @objc private func didTapCancel() {
+        onCancel?()
     }
 
     @objc private func didTapRetry() {
@@ -576,19 +740,20 @@ final class BearyVoiceRecordingView: UIView {
 }
 
 /// 语音播放行（编辑器附件行与详情页共用，Audio Player 结构，见文件头注释；
-/// Li 2026-12-08 定按干净预览做）：黑色圆形播放钮＋录音名＋进度条＋
-/// 左右时长（当前在左、总时长在右，均 00:12）；播本地文件（AVAudioPlayer）。
-/// 播放态（播／停、进度、时长）集中在本行内部管理，编辑器与详情页
-/// 共用同一组件、不各自管态——对应 ElevenLabs Audio Player 由一个
-/// provider 集中管态的做法，只是 UIKit 里没有 provider，态收在组件内。
+/// Li 2026-12-08 定按干净预览做，2026-12-14 补动态图标与波形进度）：
+/// 黑色圆形播放钮（播放/暂停动态形变切换）＋26 根波形（已播变橙）
+/// ＋左右时长（当前在左、总时长在右，均 00:12）；播本地文件
+/// （AVAudioPlayer）。播放态（播／停、进度、时长）集中在本行内部
+/// 管理，编辑器与详情页共用同一组件、不各自管态。
 /// 视觉按 Beary 的干净版来：黑圆钮用墨色填（浅黑／深近白）、字形用底色
 /// （浅白／深近黑），两档都对比正确；行底 surface2、墨色字、系统字体。
+/// 圆与波形自绘，不走 backgroundColor＋999 圆角（真机 143 不渲染）。
 final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
-    // .custom：.system 钮在 iOS 26 会走系统 configuration 自绘，
-    // backgroundColor/layer 圆角被盖掉，黑圆与图标一起消失（2026-12-13 真机）。
+    // .custom 承接点按；圆与图标是子视图自绘（旧 .system 配置自绘
+    // 与 999 圆角背景在真机都不渲染，2026-12-13/14 两次实证）。
     private let playButton = UIButton(type: .custom)
-    private let nameLabel = UILabel()
-    private let progressView = UIProgressView(progressViewStyle: .default)
+    private let playBadge = BearyVoiceIconBadgeView(fillColor: BearyColors.ink, iconTint: BearyColors.bg, iconName: "icon_play")
+    private let waveformView = BearyVoiceWaveformView()
     private let currentLabel = UILabel()
     private let durationLabel = UILabel()
     private var player: AVAudioPlayer?
@@ -603,26 +768,12 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         layer.cornerRadius = BearyCorners.single
         backgroundColor = BearyColors.surface2
         playButton.translatesAutoresizingMaskIntoConstraints = false
-        playButton.backgroundColor = BearyColors.ink
-        playButton.layer.cornerRadius = 999 // 全圆放行值，44 钮上与半高 22 视觉全等
-        playButton.clipsToBounds = true
         playButton.adjustsImageWhenHighlighted = false
         playButton.adjustsImageWhenDisabled = false
-        playButton.tintColor = BearyColors.bg
-        playButton.setImage(UIImage(named: "icon_play"), for: .normal)
         playButton.accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
         playButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
         playButton.bearyAddPressFeedback()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.secondaryFont()
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.numberOfLines = 1
-        progressView.translatesAutoresizingMaskIntoConstraints = false
-        progressView.progressTintColor = BearyColors.ink
-        progressView.trackTintColor = BearyColors.line
-        progressView.progress = 0
+        playButton.addSubview(playBadge)
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
         currentLabel.font = BearyDynamicType.captionFont()
         currentLabel.adjustsFontForContentSizeCategory = true
@@ -647,7 +798,9 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         timeStack.axis = .horizontal
         timeStack.alignment = .center
         timeStack.spacing = BearySpace.xs
-        let middleStack = UIStackView(arrangedSubviews: [nameLabel, progressView, timeStack])
+        waveformView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        waveformView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let middleStack = UIStackView(arrangedSubviews: [waveformView, timeStack])
         middleStack.translatesAutoresizingMaskIntoConstraints = false
         middleStack.axis = .vertical
         middleStack.spacing = BearySpace.xs
@@ -659,6 +812,11 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             playButton.widthAnchor.constraint(equalToConstant: 44),
             playButton.heightAnchor.constraint(equalToConstant: 44),
+            playBadge.leadingAnchor.constraint(equalTo: playButton.leadingAnchor),
+            playBadge.trailingAnchor.constraint(equalTo: playButton.trailingAnchor),
+            playBadge.topAnchor.constraint(equalTo: playButton.topAnchor),
+            playBadge.bottomAnchor.constraint(equalTo: playButton.bottomAnchor),
+            waveformView.heightAnchor.constraint(equalToConstant: 24),
             middleStack.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: BearySpace.md),
             middleStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
             middleStack.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -679,7 +837,8 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     }
 
     /// 配本地录音文件＋录音名：成功返回 true 并显示；文件坏了返回 false
-    /// （调用方按无录音处理，不留空行）。
+    /// （调用方按无录音处理，不留空行）。录音名只进无障碍文案，
+    /// 行面按预览只留播放钮＋波形＋时长，不再单占一行。
     @discardableResult
     func configure(fileURL: URL, name: String) -> Bool {
         stopPlayback()
@@ -689,11 +848,10 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         player.prepareToPlay()
         self.player = player
         duration = player.duration
-        nameLabel.text = name
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(duration)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-        progressView.progress = 0
-        setPlaying(false)
+        waveformView.configurePlayback(duration: duration)
+        setPlaying(false, animated: false)
         isHidden = false
         return true
     }
@@ -706,9 +864,9 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         player?.stop()
         player?.currentTime = 0
         if isPlaying {
-            setPlaying(false)
+            setPlaying(false, animated: false)
         }
-        progressView.progress = 0
+        waveformView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
     }
 
@@ -724,7 +882,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         guard let player = player else { return }
         if isPlaying {
             player.pause()
-            setPlaying(false)
+            setPlaying(false, animated: true)
             progressTimer?.invalidate()
             progressTimer = nil
         } else {
@@ -738,25 +896,24 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                 player.currentTime = 0
             }
             guard player.play() else {
-                setPlaying(false)
+                setPlaying(false, animated: true)
                 return
             }
-            setPlaying(true)
+            setPlaying(true, animated: true)
             progressTimer?.invalidate()
             progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                 guard let self = self, let player = self.player, self.isPlaying else { return }
                 self.currentLabel.text = BearyVoiceStore.formattedRecordingTime(player.currentTime)
                 if self.duration > 0 {
-                    self.progressView.setProgress(Float(player.currentTime / self.duration), animated: true)
+                    self.waveformView.setPlayedFraction(Float(player.currentTime / self.duration))
                 }
             }
         }
     }
 
-    private func setPlaying(_ playing: Bool) {
+    private func setPlaying(_ playing: Bool, animated: Bool) {
         isPlaying = playing
-        let name = playing ? "icon_pause" : "icon_play"
-        playButton.setImage(UIImage(named: name), for: .normal)
+        playBadge.setIcon(playing ? "icon_pause" : "icon_play", animated: animated)
         playButton.accessibilityLabel = NSLocalizedString(playing ? "composer.voice.pause" : "composer.voice.play", comment: "")
         accessibilityLabel = NSLocalizedString(playing ? "composer.voice.pause" : "composer.voice.play", comment: "")
         accessibilityValue = BearyVoiceStore.formattedRecordingTime(player?.currentTime ?? 0)
@@ -765,11 +922,11 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     // MARK: - AVAudioPlayerDelegate
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        setPlaying(false)
+        setPlaying(false, animated: true)
         progressTimer?.invalidate()
         progressTimer = nil
         player.currentTime = 0
-        progressView.progress = 0
+        waveformView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
