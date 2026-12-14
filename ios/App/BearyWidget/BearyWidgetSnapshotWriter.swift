@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WidgetKit
 
 /// 小组件快照写盘（只在 App target 编；小组件只读快照，不写）。
@@ -6,17 +7,25 @@ import WidgetKit
 /// 刷新点（都是已有的状态变迁，不另起轮询）：
 /// - 回前台（SceneDelegate.sceneDidBecomeActive）；
 /// - /me 回包（SceneDelegate.onUserChanged 内调，含登录／切号／Plus 变化）；
+/// - Plus 权益翻转广播（bearyPlusStatusChanged，RevenueCat 购买／恢复／过期）；
 /// - 同步完成（本文件 startObserving 注册 bearySyncStateDidChange，.synced 才重算）；
-/// - 发布／编辑保存／删除成功（容器回调内调，写完回主屏幕即是新摘要）。
+/// - 发布／编辑保存／删除／改暗格／上锁／批量操作成功（容器与批量回调内调）；
+/// - 摘录开关变化（设置 → 隐私，立即重写并 reload）。
 /// 全程后台队列读盘（loadAllEntries 是同步读盘，调用方须在后台队列调）；写盘后
 /// 内容变了才调 WidgetCenter.reloadAllTimelines，避免无谓刷新。
-/// 内容口径与 App 内一致：今天按查看设备时区，条目月日按各篇自身时区
+/// 内容口径与 App 内一致：今天按查看设备时区，条目年月日按各篇自身时区
 /// （那年今日同款，见 BearyProfilePersonalLogic.thisDayHistoryByYear）。
+/// 统计与热力只计可见篇：暗格（isArchived）与上锁（isFaceLocked）源头排除，
+/// 全不计、不进回访池、不出缩略图。
 enum BearyWidgetSnapshotWriter {
     private static let queue = DispatchQueue(label: "com.beary.widget-snapshot", qos: .utility)
     private static var observing = false
     private static var syncObserver: NSObjectProtocol?
+    private static var plusObserver: NSObjectProtocol?
     private static var lastWritten: BearyWidgetSnapshot?
+    /// 缩略图异步拉取已尝试集（entryId＋图片 key）：失败不重试，防 refresh 自激循环；
+    /// 切号时清空。只在 queue 上读写。
+    private static var thumbnailAttempts: Set<String> = []
 
     static func startObserving() {
         guard !observing else { return }
@@ -28,91 +37,250 @@ enum BearyWidgetSnapshotWriter {
                 refresh()
             }
         }
+        plusObserver = NotificationCenter.default.addObserver(
+            forName: .bearyPlusStatusChanged, object: nil, queue: nil) { _ in
+            // Plus 开通／到期即重写：开通补付费字段，到期剥离并清缩略图。
+            refresh()
+        }
     }
 
     static func refresh() {
         queue.async {
-            guard let snapshot = buildSnapshot() else { return }
-            let previous = lastWritten ?? BearyWidgetShared.readSnapshot()
-            if snapshot == previous { return }
+            let user = SessionManager.shared.currentUser
+            let accountId = user?.id ?? SessionManager.localAccountId
+            var previous = lastWritten ?? BearyWidgetShared.readSnapshot()
+            if let existing = previous, existing.accountId != accountId {
+                // 登出／切号：先擦旧账号快照与缩略图，再写新账号（或游客）态，
+                // 中间不留旧内容可被小组件读到。
+                BearyWidgetShared.wipeSnapshotAndThumbnails()
+                lastWritten = nil
+                thumbnailAttempts = []
+                previous = nil
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            guard let built = buildSnapshot(user: user, accountId: accountId, previous: previous) else { return }
+            let snapshot = built.snapshot
+            if let previous = previous {
+                var normalized = snapshot
+                normalized.updatedAtMs = previous.updatedAtMs
+                if normalized == previous && !built.thumbnailChanged {
+                    return
+                }
+            }
             guard BearyWidgetShared.writeSnapshot(snapshot) else { return }
             lastWritten = snapshot
+            // 快照落盘后再清旧图：保留集只剩本快照引用的缩略图。
+            BearyWidgetShared.pruneThumbnails(keeping: built.thumbnailFileNames)
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
-    private static func buildSnapshot() -> BearyWidgetSnapshot? {
+    // MARK: - 构建
+
+    private struct Built {
+        var snapshot: BearyWidgetSnapshot
+        var thumbnailFileNames: Set<String>
+        var thumbnailChanged: Bool
+    }
+
+    private static func buildSnapshot(user: MeUser?, accountId: Int, previous: BearyWidgetSnapshot?) -> Built? {
         let now = Date()
         let calendar = BearyBeijingDay.deviceCalendar
         let parts = calendar.dateComponents([.year, .month, .day], from: now)
-        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        guard let year = parts.year, let month = parts.month, let day = parts.day,
+              let todayNumber = BearyBeijingDay.dayNumber(year: year, month: month, day: day) else { return nil }
         let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-        let updatedAtMs = Int(now.timeIntervalSince1970 * 1000)
+        let isPlus = BearyPlusGate.canUsePlusFeature(user: user)
+        let showExcerpts = BearyWidgetExcerpts.isEnabled
 
-        // 游客本地免登：游客读本地 -1 桶出 today/history，与登录同口径，
-        // 不再写未登录空快照催登录。游客桶无完整性标记、loadAllEntries
-        // 恒 nil，扫日文件直读（通知 rebuild 同款读法）。
-        let user = SessionManager.shared.currentUser
-        let accountId = user?.id ?? SessionManager.localAccountId
-        let isGuest = user == nil
+        // 游客本地免登：游客读本地 -1 桶，与登录同口径，不写未登录空快照催登录。
+        // 未全量同步（loadAllEntries 为 nil）时扫日文件直读（通知 rebuild 同款读法），
+        // 统计不因同步未完成而归零。
+        let corpus = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+            ?? loadLocalBucketEntries(accountId: accountId)
+        // 可见篇：暗格／上锁源头排除，统计、热力、回访、那年今日全走这一份。
+        let visible = corpus.filter { !$0.isFaceLocked && !$0.isArchived }
 
-        // 今天那篇：全量语料按各篇自身时区算日，与设备今天同年月日即算今天
-        // （与那年今日同口径）；未全量同步过时回落到今天的日文件直读。
-        let corpus = isGuest ? loadLocalBucketEntries(accountId: accountId)
-            : BearyEntrySyncStore.loadAllEntries(accountId: accountId)
-        let todayEntries: [Entry]
-        if let corpus = corpus {
-            // 上锁／暗格篇不进小组件（2026-12-11 日记上锁、2026-12-09
-            // 暗格）：今天那篇锁了或进了暗格就不出摘要（主屏／锁屏可见）。
-            todayEntries = corpus
-                .filter { isEntryOnDay($0, year: year, month: month, day: day) && !$0.isFaceLocked && !$0.isArchived }
-                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-        } else {
-            // 未全量同步的回落路同口径过滤——此前直读日文件不过滤，
-            // 上锁／暗格的今天篇摘要会直接上小组件。
-            todayEntries = (BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) ?? [])
-                .filter { !$0.isFaceLocked && !$0.isArchived }
-                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        // 按日计数（年月日按各篇自身时区，与设备今天的年月日比对）。
+        var dayCounts: [Int: Int] = [:]
+        var monthCount = 0
+        var yearCount = 0
+        var weekCount = 0
+        let mondayNumber: Int? = BearyBeijingDay.mondayOf(year: year, month: month, day: day)
+            .flatMap { BearyBeijingDay.dayNumber(year: $0.year, month: $0.month, day: $0.day) }
+        for entry in visible {
+            guard let createdAt = entry.createdAt else { continue }
+            let date = Date(millisecondsSince1970: createdAt)
+            let entryParts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
+            guard let entryYear = entryParts.year, let entryMonth = entryParts.month,
+                  let entryDay = entryParts.day,
+                  let number = BearyBeijingDay.dayNumber(year: entryYear, month: entryMonth, day: entryDay)
+            else { continue }
+            dayCounts[number, default: 0] += 1
+            if entryYear == year {
+                yearCount += 1
+                if entryMonth == month { monthCount += 1 }
+            }
+            if let mondayNumber = mondayNumber, number >= mondayNumber, number <= mondayNumber + 6 {
+                weekCount += 1
+            }
         }
-        let today = todayEntries.first.flatMap { entryRow(for: $0) }
 
-        // 那年今日：同月同日往年最近一年首篇（profile 那年今日同款逻辑）。
-        // 上锁／暗格篇不进小组件：先双过滤再算那年今日
-        // （thisDayInHistory 内部不做隐私过滤，调用方须先滤）。
+        func levelString(days: Int) -> String {
+            var chars: [Character] = []
+            chars.reserveCapacity(days)
+            for offset in stride(from: days - 1, through: 0, by: -1) {
+                let count = dayCounts[todayNumber - offset] ?? 0
+                chars.append(Character(String(min(count, 3))))
+            }
+            return String(chars)
+        }
+
+        // 当前连续：今天写了从今天往回数，今天没写但昨天写了从昨天往回数，都没写为 0
+        // （与 BearyProfilePersonalLogic.currentStreak 同口径，这里走日序号集合）。
+        var streak = 0
+        var cursor: Int?
+        if (dayCounts[todayNumber] ?? 0) > 0 {
+            cursor = todayNumber
+        } else if (dayCounts[todayNumber - 1] ?? 0) > 0 {
+            cursor = todayNumber - 1
+        }
+        while let current = cursor, (dayCounts[current] ?? 0) > 0 {
+            streak += 1
+            cursor = current - 1
+        }
+
+        var thumbnailFileNames: Set<String> = []
+        var thumbnailChanged = false
+
+        // 记忆回访与那年今日只在 Plus 写；非 Plus 整段剥离（骨架态不露真实卡片）。
+        var memory: BearyWidgetMemoryEntry?
         var history: BearyWidgetHistoryEntry?
-        if let corpus = corpus,
-           let recent = BearyProfilePersonalLogic.thisDayInHistory(entries: corpus.filter { !$0.isFaceLocked && !$0.isArchived }, today: now, calendar: calendar),
-           let first = recent.entries.first {
-            let row = entryRow(for: first)
-            history = BearyWidgetHistoryEntry(year: recent.year, entryId: first.id ?? "", excerpt: row?.excerpt ?? "", hasImages: row?.hasImages ?? false)
+        if isPlus {
+            if let entry = memoryEntry(visible: visible, todayNumber: todayNumber,
+                                       dayKey: dayKey, accountId: accountId, previous: previous) {
+                let thumb = showExcerpts ? thumbnail(for: entry, changed: &thumbnailChanged) : nil
+                if let thumb = thumb { thumbnailFileNames.insert(thumb) }
+                memory = memoryRow(for: entry, showExcerpts: showExcerpts, thumbnailFileName: thumb)
+            }
+            if let recent = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: now, calendar: calendar),
+               let first = recent.entries.first {
+                let thumb = showExcerpts ? thumbnail(for: first, changed: &thumbnailChanged) : nil
+                if let thumb = thumb { thumbnailFileNames.insert(thumb) }
+                history = historyRow(for: first, year: recent.year, showExcerpts: showExcerpts, thumbnailFileName: thumb)
+            }
         }
 
-        return BearyWidgetSnapshot(
+        let snapshot = BearyWidgetSnapshot(
             version: BearyWidgetShared.snapshotVersion,
-            updatedAtMs: updatedAtMs,
+            updatedAtMs: Int(now.timeIntervalSince1970 * 1000),
             dayKey: dayKey,
-            isLoggedIn: true,
-            isPlus: BearyPlusGate.canUsePlusFeature(user: user),
-            today: today,
+            accountId: accountId,
+            isPlus: isPlus,
+            showExcerpts: showExcerpts,
+            heatmap: levelString(days: 35),
+            rhythm: isPlus ? levelString(days: 28) : "",
+            monthCount: isPlus ? monthCount : 0,
+            currentStreak: streak,
+            yearCount: isPlus ? yearCount : 0,
+            weekCount: weekCount,
+            wroteToday: (dayCounts[todayNumber] ?? 0) > 0,
+            memory: memory,
             history: history)
+        return Built(snapshot: snapshot, thumbnailFileNames: thumbnailFileNames, thumbnailChanged: thumbnailChanged)
     }
 
-    /// 该篇在设备今天内：年月日按各篇自身时区算，与设备今天的年月日比对。
-    private static func isEntryOnDay(_ entry: Entry, year: Int, month: Int, day: Int) -> Bool {
-        guard let createdAt = entry.createdAt else { return false }
-        let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
+    // MARK: - 记忆回访选篇（确定性）
+
+    /// 当日冻结：同账号同 dayKey 的旧快照已选篇且该篇仍可见时沿用，
+    /// 当天新写／编辑不换篇（被删／改暗格／上锁才重选）。
+    /// 重选走 dayKey＋账号种子加权：权重 sqrt(min(年龄天数, 1095))，
+    /// 近 30 天排除、全近时放宽（与回顾页 memoryEntry 同权重口径，
+    /// 只是把随机 roll 换成种子哈希，同日同池结果恒定）。
+    private static func memoryEntry(visible: [Entry], todayNumber: Int, dayKey: String,
+                                    accountId: Int, previous: BearyWidgetSnapshot?) -> Entry? {
+        let pool = visible.filter { entry in
+            guard let id = entry.id, !id.isEmpty, entry.createdAt != nil else { return false }
+            return true
+        }
+        guard !pool.isEmpty else { return nil }
+        if let previous = previous, previous.dayKey == dayKey, previous.accountId == accountId,
+           let previousId = previous.memory?.entryId,
+           let frozen = pool.first(where: { $0.id == previousId }) {
+            return frozen
+        }
+        func ageDays(_ entry: Entry) -> Int {
+            guard let createdAt = entry.createdAt else { return 0 }
+            let date = Date(millisecondsSince1970: createdAt)
+            let parts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
+            guard let y = parts.year, let m = parts.month, let d = parts.day,
+                  let number = BearyBeijingDay.dayNumber(year: y, month: m, day: d) else { return 0 }
+            return max(todayNumber - number, 0)
+        }
+        let old = pool.filter { ageDays($0) >= 30 }
+        // 候选按 id 排序定序，池子读盘顺序变化不影响同日结果。
+        let candidates = (old.isEmpty ? pool : old).sorted { ($0.id ?? "") < ($1.id ?? "") }
+        let weights = candidates.map { sqrt(Double(max(min(ageDays($0), 1095), 1))) }
+        let totalWeight = weights.reduce(0, +)
+        guard totalWeight > 0 else { return candidates.first }
+        var roll = seedFraction(dayKey: dayKey, accountId: accountId) * totalWeight
+        for (entry, weight) in zip(candidates, weights) {
+            roll -= weight
+            if roll < 0 { return entry }
+        }
+        return candidates.last
+    }
+
+    /// FNV-1a 64 位种子哈希 → [0, 1) 分数（确定性，不用系统随机）。
+    private static func seedFraction(dayKey: String, accountId: Int) -> Double {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in "\(dayKey)|\(accountId)".utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return Double(hash % 1_000_000) / 1_000_000
+    }
+
+    // MARK: - 行构建（摘录开关剥离）
+
+    private static func entryDayKey(_ entry: Entry) -> String {
+        guard let createdAt = entry.createdAt else { return "" }
+        let date = Date(millisecondsSince1970: createdAt)
         let parts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
-        return parts.year == year && parts.month == month && parts.day == day
+        guard let y = parts.year, let m = parts.month, let d = parts.day else { return "" }
+        return BearyBeijingDay.dayKey(year: y, month: m, day: d)
     }
 
-    /// 日记行：正文开头纯文本；只有图片时 excerpt 为空串（小组件按 hasImages
-    /// 显示“只有图片”）；正文与标题都空且无图时返回 nil（不算一篇）。
-    private static func entryRow(for entry: Entry) -> BearyWidgetEntry? {
-        guard let id = entry.id, !id.isEmpty else { return nil }
-        let hasImages = !(entry.images ?? []).isEmpty
-        let text = plainExcerpt(entry.content ?? entry.title ?? "")
-        if text.isEmpty && !hasImages { return nil }
-        return BearyWidgetEntry(id: id, excerpt: text, hasImages: hasImages)
+    private static func memoryRow(for entry: Entry, showExcerpts: Bool, thumbnailFileName: String?) -> BearyWidgetMemoryEntry {
+        guard showExcerpts else {
+            // 摘录关：只写日期，标题／摘录／缩略图／篇 id 一律不写。
+            return BearyWidgetMemoryEntry(dayKey: entryDayKey(entry), entryId: nil, title: nil,
+                                          excerpt: nil, hasImages: false, thumbnailFileName: nil)
+        }
+        let title = plainExcerpt(entry.title ?? "")
+        return BearyWidgetMemoryEntry(
+            dayKey: entryDayKey(entry),
+            entryId: entry.id,
+            title: title.isEmpty ? nil : title,
+            excerpt: plainExcerpt(entry.content ?? ""),
+            hasImages: !(entry.images ?? []).isEmpty,
+            thumbnailFileName: thumbnailFileName)
+    }
+
+    private static func historyRow(for entry: Entry, year: Int, showExcerpts: Bool, thumbnailFileName: String?) -> BearyWidgetHistoryEntry {
+        guard showExcerpts else {
+            return BearyWidgetHistoryEntry(year: year, dayKey: entryDayKey(entry), entryId: nil,
+                                           title: nil, excerpt: nil, hasImages: false, thumbnailFileName: nil)
+        }
+        let title = plainExcerpt(entry.title ?? "")
+        return BearyWidgetHistoryEntry(
+            year: year,
+            dayKey: entryDayKey(entry),
+            entryId: entry.id,
+            title: title.isEmpty ? nil : title,
+            excerpt: plainExcerpt(entry.content ?? ""),
+            hasImages: !(entry.images ?? []).isEmpty,
+            thumbnailFileName: thumbnailFileName)
     }
 
     /// 剥 [mood:]/[gif:] 记号、空白折叠、截断（小组件只显开头，不存全文）。
@@ -127,8 +295,72 @@ enum BearyWidgetSnapshotWriter {
         return String(collapsed.prefix(400))
     }
 
-    /// 游客桶日文件直读（无完整性标记时的兜底，与通知重算同款）：
-    /// 枚举活盘与备份盘的日文件、逐日 loadDay，读不到的日子跳过。
+    // MARK: - 缩略图（独立文件，不塞 Base64）
+
+    /// 该篇首图缩略图：缓存命中即预缩放 ≤216px 重编码 JPEG（去 EXIF）写 App Group；
+    /// 未命中异步拉一次（每篇每图只试一次），到图后 refresh 补写。
+    /// 无图／拉不到返回 nil，小组件按无图排版，不编造占位图。
+    private static func thumbnail(for entry: Entry, changed: inout Bool) -> String? {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              let imageKey = (entry.images ?? []).first, !imageKey.isEmpty,
+              let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) else { return nil }
+        let fileName = BearyWidgetShared.thumbnailPrefix + sanitized(entryId) + ".jpg"
+        guard let fileURL = BearyWidgetShared.thumbnailURL(fileName: fileName) else { return nil }
+        if let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 216),
+           let data = jpegDataFitting(image, maxPixel: 216) {
+            let existing = try? Data(contentsOf: fileURL)
+            if existing != data {
+                do {
+                    try data.write(to: fileURL, options: .atomic)
+                    changed = true
+                } catch {
+                    return nil
+                }
+            }
+            return fileName
+        }
+        // 已有旧图文件且本轮拉不到新图时沿用旧图（同篇同文件，内容仍是这篇的图）。
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            return fileName
+        }
+        let attemptKey = entryId + "|" + imageKey
+        if !thumbnailAttempts.contains(attemptKey) {
+            thumbnailAttempts.insert(attemptKey)
+            BearyImageLoader.shared.load(url: url, downsampleToWidth: 216) { image in
+                if image != nil { refresh() }
+            }
+        }
+        return nil
+    }
+
+    private static func sanitized(_ value: String) -> String {
+        String(value.unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) || scalar.value == 45 || scalar.value == 95 {
+                return Character(scalar)
+            }
+            return "-"
+        })
+    }
+
+    /// 等比缩到 maxPixel×maxPixel 内并重编码 JPEG：重编码即去 EXIF，
+    /// 尺寸按像素算（scale 1），不带原图元数据进 App Group。
+    private static func jpegDataFitting(_ image: UIImage, maxPixel: CGFloat) -> Data? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(maxPixel / (size.width * image.scale), maxPixel / (size.height * image.scale), 1)
+        let target = CGSize(width: max((size.width * image.scale * scale).rounded(), 1),
+                            height: max((size.height * image.scale * scale).rounded(), 1))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return rendered.jpegData(compressionQuality: 0.8)
+    }
+
+    /// 游客桶／未同步时日文件直读（与通知重算同款）：枚举活盘与备份盘的
+    /// 日文件、逐日 loadDay，读不到的日子跳过。
     private static func loadLocalBucketEntries(accountId: Int) -> [Entry] {
         var dayKeys = Set<String>()
         for dir in [BearyEntrySyncStore.accountDir(accountId: accountId),

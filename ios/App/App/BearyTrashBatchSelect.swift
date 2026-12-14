@@ -52,6 +52,8 @@ extension BearyTrashViewController {
                 guard let self = self else { done(false); return }
                 if ok {
                     self.loadFirstPage()
+                    // 回收站批量恢复后小组件快照同步（恢复篇重新计入统计／回访池）。
+                    BearyWidgetSnapshotWriter.refresh()
                     BearyToast.show(in: self.view,
                                     message: String(format: NSLocalizedString("batch.restored_format", comment: ""),
                                                     items.count),
@@ -59,7 +61,7 @@ extension BearyTrashViewController {
                         guard let self = self else { return }
                         self.runTrashSequential(items: items, step: { item, completion in
                             self.deleteRestoredItem(item, completion: completion)
-                        }) { [weak self] _ in self?.loadFirstPage() }
+                        }) { [weak self] _ in self?.loadFirstPage(); BearyWidgetSnapshotWriter.refresh() }
                     }
                     done(true)
                 } else {

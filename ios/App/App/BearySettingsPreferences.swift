@@ -195,3 +195,19 @@ final class BearyLanguageBundle: Bundle {
         return super.localizedString(forKey: key, value: value, table: tableName)
     }
 }
+
+/// 小组件显示摘录（隐私页，默认关，2026-12-14 回顾三尺寸定版）。
+/// 关时小组件快照根本不写标题／摘录／缩略图／篇 id，只写日期与篇数类；
+/// 开时才写。纯本机偏好（小组件是本机表面），不走设置同步。
+/// 变化立即重写快照并 reload（调用点在隐私页开关回调）。
+enum BearyWidgetExcerpts {
+    private static let key = "beary_widget_show_excerpts"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: key)
+    }
+}
