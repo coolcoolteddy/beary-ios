@@ -271,6 +271,7 @@ final class BearyWebDAVTests: XCTestCase {
         defaults.removeObject(forKey: "beary.webdav.address")
         defaults.removeObject(forKey: "beary.webdav.account")
         BearyWebDAVEnabled.setEnabled(false)
+        UserDefaults.standard.removeObject(forKey: BearyWebDAVSync.propfindWarningKeyPrefix + String(accountId))
         BearySyncDecodeQuarantine.purge(accountId: accountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
         super.tearDown()
@@ -479,7 +480,8 @@ final class BearyWebDAVTests: XCTestCase {
         }
         // GET 计数按基线相对断言：发布流程本身可能已 GET 过正文，
         // 不假设首拉前计数为 0。
-        let entryPath = "/Beary/entries/\(result.id!).json"
+        let entryPath = BearyWebDAVStubURLProtocol.files.keys.first { $0.hasSuffix("/\(result.id!).json") } ?? ""
+        XCTAssertTrue(entryPath.hasPrefix("/Beary/entries/"), "published file should live under entries: \(entryPath)")
         let getBaseline = BearyWebDAVStubURLProtocol.counts["GET \(entryPath)"] ?? 0
         let first = fetchEntries()
         guard case .success(let list) = first, let entry = list.entries?.first else {
@@ -543,7 +545,7 @@ final class BearyWebDAVTests: XCTestCase {
             return XCTFail("fetchTrash failed: \(trashAfter)")
         }
         XCTAssertEqual(pageAfter.items.count, 0)
-        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/Beary/trash/\(id).json"])
+        XCTAssertFalse(BearyWebDAVStubURLProtocol.files.keys.contains { $0.hasPrefix("/Beary/trash/") && $0.hasSuffix("/\(id).json") })
     }
 
     // MARK: - 媒体
@@ -675,6 +677,85 @@ final class BearyWebDAVTests: XCTestCase {
         XCTAssertEqual(Set(page.items.map { $0.id }), ["trash-good", "trash-bad"])
         XCTAssertEqual(BearyWebDAVStubURLProtocol.files["/Beary/trash/trash-bad.json"]?.data,
                        Data("{broken".utf8))
+    }
+
+    // MARK: - 原始计数／700 预警／年月分片（本地化批4支15）
+
+    /// 新发布进年月分片目录，不再写旧扁平路径。
+    func testPublishWritesYearMonthShard() {
+        let published = publishEntry(clientReq: "req-shard", content: "sharded")
+        guard case .success(let result) = published, let id = result.id else {
+            return XCTFail("publish failed: \(published)")
+        }
+        let paths = BearyWebDAVStubURLProtocol.files.keys.filter { $0.hasSuffix("/\(id).json") }
+        XCTAssertEqual(paths.count, 1)
+        let path = paths.first ?? ""
+        let parts = path.split(separator: "/").map(String.init)
+        XCTAssertEqual(parts.count, 4, "expected /beary/entries/yyyy-MM/id.json, got \(path)")
+        XCTAssertTrue(BearyWebDAVSync.isShardName(parts[2]), "shard name: \(path)")
+        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/beary/entries/\(id).json"])
+    }
+
+    /// 旧扁平文件照常读、删时搬进 trash 分片且扁平份删除。
+    func testLegacyFlatEntryReadableAndDeletable() {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let entry = BearySyncTestHelpers.makeEntry(id: "legacy-1", createdAtMs: now, content: "legacy flat")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"] =
+            .init(data: try! encoder.encode(entry), etag: "l1", lastModified: Date())
+        guard case .success(let list) = fetchEntries() else {
+            return XCTFail("legacy flat fetch failed")
+        }
+        XCTAssertEqual(list.entries?.first?.content, "legacy flat")
+        guard case .success = awaitResult({ completion in
+            sync.deleteEntry(id: "legacy-1", completion: completion)
+        }) else {
+            return XCTFail("legacy flat delete failed")
+        }
+        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/beary/entries/legacy-1.json"])
+        let trashPaths = BearyWebDAVStubURLProtocol.files.keys
+            .filter { $0.hasPrefix("/Beary/trash/") && $0.hasSuffix("/legacy-1.json") }
+        XCTAssertEqual(trashPaths.count, 1)
+        XCTAssertEqual(trashPaths.first?.split(separator: "/").count, 4)
+    }
+
+    /// 750 按原始资源数判：749 个非 json＋目录自身＝750，整轮失败，
+    /// 不因 json 数为 0 就当清单完整。
+    func testPropfindCapCountsRawResourcesIncludingNonJSON() {
+        for i in 0..<749 {
+            BearyWebDAVStubURLProtocol.files["/beary/entries/junk-\(i).txt"] =
+                .init(data: Data("x".utf8), etag: "j\(i)", lastModified: Date())
+        }
+        guard case .failure = fetchEntries() else {
+            return XCTFail("raw count 750 should fail the round")
+        }
+    }
+
+    /// 700 原始数预警：本轮照常成功，标记落 UserDefaults。
+    func testPropfindWarnThresholdRecordsWarning() {
+        for i in 0..<699 {
+            BearyWebDAVStubURLProtocol.files["/beary/entries/junk-\(i).txt"] =
+                .init(data: Data("x".utf8), etag: "j\(i)", lastModified: Date())
+        }
+        guard case .success = fetchEntries() else {
+            return XCTFail("raw count 700 should warn but succeed")
+        }
+        let warning = UserDefaults.standard.string(
+            forKey: BearyWebDAVSync.propfindWarningKeyPrefix + String(accountId))
+        XCTAssertNotNil(warning)
+        XCTAssertTrue(warning?.contains("700") == true, "warning: \(warning ?? "nil")")
+    }
+
+    func testShardNameAndValidation() {
+        // 2026-12-14T00:00:00Z
+        XCTAssertEqual(BearyWebDAVSync.shardName(forMs: 1797206400000), "2026-12")
+        XCTAssertTrue(BearyWebDAVSync.isShardName("2026-01"))
+        XCTAssertFalse(BearyWebDAVSync.isShardName("2026-13"))
+        XCTAssertFalse(BearyWebDAVSync.isShardName("2026-1"))
+        XCTAssertFalse(BearyWebDAVSync.isShardName("entries"))
+        XCTAssertTrue(BearyWebDAVSync.propfindCapped(rawCount: 750))
+        XCTAssertFalse(BearyWebDAVSync.propfindCapped(rawCount: 749))
     }
 
     // MARK: - 选路
