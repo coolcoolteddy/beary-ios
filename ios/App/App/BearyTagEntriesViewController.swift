@@ -488,7 +488,7 @@ final class BearyTagEntriesViewController: UIViewController {
             stateLabel.isHidden = true
         } else if entries.isEmpty {
             tagStateView.isHidden = true
-            stateLabel.text = "这个标签下还没有日记"
+            stateLabel.text = NSLocalizedString("search.tag_empty", comment: "")
             stateLabel.isHidden = false
         } else {
             tagStateView.isHidden = true

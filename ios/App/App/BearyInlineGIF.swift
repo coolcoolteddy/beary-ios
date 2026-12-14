@@ -943,9 +943,9 @@ final class BearyInlineGIFOverlay: NSObject {
     /// “添加到我的表情”自定义操作与长按同一路（弹确认底 sheet 再入库）。
     private func applyGIFAccessibility(to view: UIImageView, rand: String, index: Int) {
         view.isAccessibilityElement = true
-        view.accessibilityLabel = "GIF，第 \(index) 个"
+        view.accessibilityLabel = String(format: NSLocalizedString("emote_picker.gif_indexed_accessibility", comment: ""), index)
         view.accessibilityTraits = [.image]
-        view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "添加到我的表情") { [weak self] _ in
+        view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("emote_picker.add_to_my_emotes", comment: "")) { [weak self] _ in
             guard let self = self, !rand.isEmpty else { return false }
             self.onLongPressGIF?(rand)
             return true

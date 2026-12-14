@@ -15,7 +15,7 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
         let provider = result.itemProvider
         guard provider.canLoadObject(ofClass: UIImage.self) else {
             picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                self?.presentSimpleAlert(message: "图片读取失败")
+                self?.presentSimpleAlert(message: NSLocalizedString("editprofile.image_read_failed", comment: ""))
             }
             return
         }
@@ -32,7 +32,7 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
             guard dismissFinished, loadFinished else { return }
             guard let strongSelf = self else { return }
             guard let image = loadedImage else {
-                strongSelf.presentSimpleAlert(message: "图片读取失败")
+                strongSelf.presentSimpleAlert(message: NSLocalizedString("editprofile.image_read_failed", comment: ""))
                 return
             }
             // 清单第 3 项（编辑资料部分）：选图后先过通用裁剪页，
@@ -95,7 +95,7 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
                     // （与 presentCropEditor 的丢弃同口径），不改待存标记、不换预览。
                     guard !strongSelf.isSaving else { return }
                     guard let jpegData = jpegData else {
-                        strongSelf.presentSimpleAlert(message: "头像太大了，换一张小一点的吧")
+                        strongSelf.presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_too_large", comment: ""))
                         return
                     }
                     strongSelf.pendingAvatarData = jpegData

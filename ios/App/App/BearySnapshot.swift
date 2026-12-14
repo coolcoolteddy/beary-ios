@@ -42,7 +42,7 @@ struct BearyEntrySnapshot: Codable {
     /// 回落到首句、再回落到固定文案（空快照沿用旧副行）。
     func listSubtitle(previousSnapshot: BearyEntrySnapshot? = nil) -> String {
         let sentences = bodySentences
-        guard let first = sentences.first else { return "纯文本 · 保存成功" }
+        guard let first = sentences.first else { return NSLocalizedString("snapshot.list_subtitle_fallback", comment: "") }
         guard let previousFirst = previousSnapshot?.bodySentences.first, previousFirst == first else { return first }
         return sentences.first(where: { $0 != previousFirst }) ?? first
     }

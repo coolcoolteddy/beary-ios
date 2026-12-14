@@ -265,22 +265,22 @@ class BearyProfileViewController: UIViewController {
         }
         var title: String {
             switch self {
-            case .none: return "默认"
+            case .none: return NSLocalizedString("depth_picker.theme_default", comment: "")
             case .halloween: return NSLocalizedString("emote_picker.festival.halloween", comment: "")
             case .spring: return NSLocalizedString("emote_picker.festival.spring", comment: "")
-            case .china: return "中国 · 归舟"
-            case .usa: return "美国 · 夜班车"
-            case .japan: return "日本 · 海风候车室"
-            case .germany: return "德国 · 莱茵缆车"
-            case .canada: return "加拿大 · 冰湖水上飞机"
-            case .korea: return "韩国 · 韩屋盾风筝"
-            case .qixi: return "七夕 · 鹊桥"
-            case .christmas: return "圣诞 · 壁炉"
-            case .newyear: return "元旦 · 烟花"
-            case .easter: return "复活节 · 彩蛋"
-            case .lantern: return "元宵 · 花灯"
-            case .midautumn: return "中秋 · 玉兔"
-            case .muertos: return "亡灵节 · 糖骷髅"
+            case .china: return NSLocalizedString("depth_picker.theme_china", comment: "")
+            case .usa: return NSLocalizedString("depth_picker.theme_usa", comment: "")
+            case .japan: return NSLocalizedString("depth_picker.theme_japan", comment: "")
+            case .germany: return NSLocalizedString("depth_picker.theme_germany", comment: "")
+            case .canada: return NSLocalizedString("depth_picker.theme_canada", comment: "")
+            case .korea: return NSLocalizedString("depth_picker.theme_korea", comment: "")
+            case .qixi: return NSLocalizedString("depth_picker.theme_qixi", comment: "")
+            case .christmas: return NSLocalizedString("depth_picker.theme_christmas", comment: "")
+            case .newyear: return NSLocalizedString("depth_picker.theme_newyear", comment: "")
+            case .easter: return NSLocalizedString("depth_picker.theme_easter", comment: "")
+            case .lantern: return NSLocalizedString("depth_picker.theme_lantern", comment: "")
+            case .midautumn: return NSLocalizedString("depth_picker.theme_midautumn", comment: "")
+            case .muertos: return NSLocalizedString("depth_picker.theme_muertos", comment: "")
             }
         }
     }
@@ -312,7 +312,7 @@ class BearyProfileViewController: UIViewController {
     }()
 
     /// 写作统计卡：2×2 小数字格 + 最常用心情 / 天气行（小数字，不做报表）。
-    let statsCard = BearyProfilePersonalModulesCard(title: "写作统计")
+    let statsCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.writing_stats_title", comment: ""))
     /// 写作热力图模块：GitHub 式 27 周 × 7 天格子，放写作统计卡上方（预览 v5 定版）。
     let heatmapView = BearyHeatmapView()
     let statsTotalValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
@@ -430,7 +430,7 @@ class BearyProfileViewController: UIViewController {
     /// 图标左侧 16pt + 文字，不用 icon_refresh 顶替）。
     /// 过去的自己对话（不新开页）：送达卡在模块栈顶，那年今日卡内留话区在卡内。
     /// 仅本人可见（isOwnProfile 门控）；游客 / 他人页整组隐藏，绝不渲染内容。
-    let pastSelfDeliveryCard = BearyProfilePersonalModulesCard(title: "去年的对话")
+    let pastSelfDeliveryCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("pastself.conversation_title", comment: ""))
     let pastSelfDeliveryStack: UIStackView = {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
@@ -450,7 +450,7 @@ class BearyProfileViewController: UIViewController {
     lazy var pastSelfEntryButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("给一年前的自己留一句话", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("pastself.leave_message_button", comment: ""), for: .normal)
         // 审计-个人页设置：橙色正文对比度约 2.20:1 低于 AA，改深橙文字 token；
         // 只改使用处颜色，不改橙色 token 值（橙底白字与图标 tint 不动）。
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
@@ -469,7 +469,7 @@ class BearyProfileViewController: UIViewController {
         stackValue.isHidden = true
         return stackValue
     }()
-    let pastSelfComposeView = PastSelfComposeView(placeholder: "写给一年前的自己，不使用 AI…")
+    let pastSelfComposeView = PastSelfComposeView(placeholder: NSLocalizedString("pastself.compose_placeholder", comment: ""))
     let pastSelfComposeHintLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
@@ -577,7 +577,7 @@ class BearyProfileViewController: UIViewController {
         return labelValue
     }()
     lazy var pastSelfRevokeButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: "撤回这句话")
+        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("pastself.withdraw_button", comment: ""))
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.addTarget(self, action: #selector(pastSelfRevokeTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
@@ -640,7 +640,7 @@ class BearyProfileViewController: UIViewController {
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（文字按钮——
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
-    let randomCard = BearyProfilePersonalModulesCard(title: "随机漫步")
+    let randomCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.random_walk_title", comment: ""))
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let randomTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let randomBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
@@ -683,7 +683,7 @@ class BearyProfileViewController: UIViewController {
     lazy var randomShuffleButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("换一篇", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("profile.random_walk_another", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         buttonValue.setImage(BearyIconImages.image(named: "icon_shuffle", pointSize: 14), for: .normal)
@@ -703,7 +703,7 @@ class BearyProfileViewController: UIViewController {
 
     /// 年度回顾入口卡：只本人可见；平时只显示今年已写篇数与连续天数，
     /// 点进年报最小版（BearyYearReviewViewController）。
-    let yearCard = BearyProfilePersonalModulesCard(title: "年度回顾")
+    let yearCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.year_review.title", comment: ""))
     /// 113 模块分页失败重试行：surface2 底圆角行 + 灰字说明 + 现成重试 pill；
     /// 只在 modulesLoadFailed 时显，成功态永不进栈视觉（isHidden）。
     lazy var modulesRetryLabel: UILabel = {
@@ -755,7 +755,7 @@ class BearyProfileViewController: UIViewController {
     lazy var yearOpenButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("查看年度回顾", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("profile.year_review.view_button", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         buttonValue.setImage(BearyIconImages.image(named: "icon_chevron_right", pointSize: 14), for: .normal)

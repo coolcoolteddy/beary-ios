@@ -651,7 +651,7 @@ final class PastSelfIconView: UIView {
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: 20),
             ])
-            accessibilityLabel = imagesetName + " 图标待官方注册"
+            accessibilityLabel = imagesetName + NSLocalizedString("common.icon_pending_registration_suffix", comment: "")
         }
     }
 

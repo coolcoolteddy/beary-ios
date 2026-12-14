@@ -23,17 +23,17 @@ extension BearySettingsViewController {
     /// 另加诊断日志折叠。各行跳转行为一字不动。
 
     func buildDataFeedbackSection() {
-        let tutorialContent = makeRow(title: "使用指南", iconName: "icon_compass", showChevron: true)
-        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
+        let tutorialContent = makeRow(title: NSLocalizedString("settings.guide.title", comment: ""), iconName: "icon_compass", showChevron: true)
+        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.title", comment: ""), target: self, action: #selector(tutorialButtonTapped))
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
         let devDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        devDetail.text = "已开启"
-        let devContent = makeRow(title: "开发者模式", detailLabel: devDetail, iconName: "icon_sliders")
+        devDetail.text = NSLocalizedString("settings.devmode_enabled_detail", comment: "")
+        let devContent = makeRow(title: NSLocalizedString("devmode.title", comment: ""), detailLabel: devDetail, iconName: "icon_sliders")
         let devButton = UIButton(type: .custom)
-        devButton.accessibilityLabel = "开发者模式，已开启"
+        devButton.accessibilityLabel = NSLocalizedString("settings.devmode_enabled_accessibility", comment: "")
         devButton.addTarget(self, action: #selector(openDeveloperModePage), for: .touchUpInside)
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
@@ -64,7 +64,7 @@ extension BearySettingsViewController {
         }
         // D2：诊断日志开关行（复用消息角标开关行样式：标题 + 说明 + UISwitch；
         // 放在诊断日志查看行正上方，开关关闭时 DiagFile 不再写入，默认开）。
-        let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: "记录诊断日志", detail: "关闭后不再写入日志文件", isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
+        let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
         // 94 包：诊断日志行（点进专门页面看全部日志，不再只给 20 行尾巴）。
         let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
         let diagButton = UIButton(type: .custom)

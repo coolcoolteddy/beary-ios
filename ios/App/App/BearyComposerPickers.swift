@@ -65,7 +65,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     }
 
     private func buildViews() {
-        headerTitle.text = "选择引用"
+        headerTitle.text = NSLocalizedString("composer.quote_picker_title", comment: "")
         headerTitle.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
         headerTitle.adjustsFontForContentSizeCategory = true
         headerTitle.textColor = BearyColors.ink

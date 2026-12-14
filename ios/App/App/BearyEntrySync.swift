@@ -90,9 +90,9 @@ enum BearySyncState: String {
 
     var displayText: String {
         switch self {
-        case .usingLocal: return "使用本地内容"
+        case .usingLocal: return NSLocalizedString("settings.sync.using_local", comment: "")
         case .syncing: return NSLocalizedString("settings.lan_sync.sync_started", comment: "")
-        case .synced: return "已同步"
+        case .synced: return NSLocalizedString("settings.sync.synced", comment: "")
         case .failed: return NSLocalizedString("settings.data_status.sync_failed", comment: "")
         }
     }

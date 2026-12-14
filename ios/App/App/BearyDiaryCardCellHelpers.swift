@@ -245,7 +245,7 @@ extension BearyDiaryCardCell {
                 makeButton: { BearyHit44Button(type: .system) }
             )
             chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            chip.accessibilityLabel = "标签 \(tag)"
+            chip.accessibilityLabel = String(format: NSLocalizedString("diary_card.tag_accessibility", comment: ""), tag)
             tagsStack.addArrangedSubview(chip)
         }
         tagsScrollView.isHidden = false

@@ -94,7 +94,7 @@ extension BearyDetailViewController {
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
                 let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
-                timeLabel.text = "\(createdText) · 编辑于 \(editedText)"
+                timeLabel.text = String(format: NSLocalizedString("detail.edited_at", comment: ""), createdText, editedText)
             } else {
                 timeLabel.text = createdText
             }

@@ -406,7 +406,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             }
         } else {
             let emptyLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
-            emptyLabel.text = "暂无登录设备"
+            emptyLabel.text = NSLocalizedString("settings.devices.empty", comment: "")
             rows.append(emptyLabel)
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
@@ -461,10 +461,10 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             BearySettingsUI.makeStatusPill(text: text, color: color)
         }
         if session.isCurrent == true {
-            lineParts.append(makeStatusPill("当前", BearyColors.deepGreenText))
+            lineParts.append(makeStatusPill(NSLocalizedString("settings.devices.current_pill", comment: ""), BearyColors.deepGreenText))
         }
         if session.expired == true {
-            lineParts.append(makeStatusPill("已过期", BearyColors.gray))
+            lineParts.append(makeStatusPill(NSLocalizedString("settings.devices.expired_pill", comment: ""), BearyColors.gray))
         }
         if session.isCurrent == true || session.expired == true {
             lineParts.append(UIView())
@@ -473,8 +473,8 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         lineRow.axis = .horizontal
         lineRow.spacing = 8
         lineRow.alignment = .center
-        let region = (session.region ?? "").isEmpty ? "未知地区" : (session.region ?? "")
-        let meta = region + " · 上次活跃 " + BearyAccountText.dateTimeString(ms: session.lastActive)
+        let region = (session.region ?? "").isEmpty ? NSLocalizedString("settings.devices.unknown_region", comment: "") : (session.region ?? "")
+        let meta = String(format: NSLocalizedString("settings.devices.last_active_format", comment: ""), region, BearyAccountText.dateTimeString(ms: session.lastActive))
         let metaLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         metaLabel.text = meta
         let rowStack = UIStackView(arrangedSubviews: [lineRow, metaLabel])
@@ -520,7 +520,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     /// 热区由 BearyHit44Button 扩到 44pt。
     private func setupLogoutOthersButton() {
         logoutOthersButton.translatesAutoresizingMaskIntoConstraints = false
-        logoutOthersButton.setTitle("退出其他设备", for: .normal)
+        logoutOthersButton.setTitle(NSLocalizedString("settings.devices.logout_others", comment: ""), for: .normal)
         logoutOthersButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         logoutOthersButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         logoutOthersButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -542,8 +542,8 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     @objc private func logoutOthersButtonTapped() {
         guard !isRevokingOthers else { return }
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案与退出流程不变）。
-        BearyConfirmSheet.show(from: self, title: "退出其他设备", message: "将退出除当前设备外的所有登录，确定继续？", actions: [
-            BearyConfirmSheet.Action(title: "退出", style: .destructive, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.devices.logout_others", comment: ""), message: NSLocalizedString("settings.devices.logout_others_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.devices.logout_action", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.confirmLogoutOthers()
             }),
         ])

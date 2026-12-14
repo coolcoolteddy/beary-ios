@@ -50,7 +50,7 @@ final class BearyAvatarView: UIView {
         // bearyAddPressFeedback 的 transform 缩放＋轻震，不叠加压暗。
         button.adjustsImageWhenHighlighted = false
         button.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
-        button.accessibilityHint = "重新加载头像"
+        button.accessibilityHint = NSLocalizedString("common.avatar_reload_hint", comment: "")
         button.isHidden = true
         button.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()

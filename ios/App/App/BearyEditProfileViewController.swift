@@ -272,7 +272,7 @@ class BearyEditProfileViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.addTarget(self, action: #selector(avatarButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
-        buttonValue.accessibilityLabel = "更换头像"
+        buttonValue.accessibilityLabel = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
         return buttonValue
     }()
 

@@ -297,7 +297,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         //（Li 2026-11-23 定：灯箱关闭改左上角返回箭头，见 closeButton 处）。
         // 文案／字号／颜色／位置一字不动，只换承载控件。
         retryButton.isAccessibilityElement = true
-        retryButton.accessibilityLabel = "图片加载失败，点按重试"
+        retryButton.accessibilityLabel = NSLocalizedString("detail.image_load_failed_retry_accessibility", comment: "")
         retryButton.accessibilityTraits = .button
         retryButton.titleLabel?.textAlignment = .center
         retryButton.translatesAutoresizingMaskIntoConstraints = false

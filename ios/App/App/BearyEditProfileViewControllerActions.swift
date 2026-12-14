@@ -29,7 +29,7 @@ extension BearyEditProfileViewController {
             return true
         }
         if presentedViewController == nil {
-            BearyConfirmSheet.show(from: self, title: "放弃未保存的改动？", message: nil, actions: [
+            BearyConfirmSheet.show(from: self, title: NSLocalizedString("editprofile.discard_changes_title", comment: ""), message: nil, actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
                     self?.onCancel?()

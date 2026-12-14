@@ -185,7 +185,7 @@ extension BearyChromeViewController {
         logo.imageView?.contentMode = .scaleAspectFit
         logo.addTarget(self, action: #selector(didTapLogo), for: .touchUpInside)
         logo.bearyAddPressFeedback()
-        logo.accessibilityLabel = "beary 首页"
+        logo.accessibilityLabel = NSLocalizedString("topbar.home_accessibility", comment: "")
         logo.translatesAutoresizingMaskIntoConstraints = false
         topLogoButton = logo
         NSLayoutConstraint.activate([
@@ -471,7 +471,7 @@ extension BearyChromeViewController {
         devBannerView = banner
 
         let label = UILabel()
-        label.text = "开发者模式已开启"
+        label.text = NSLocalizedString("devmode.enabled_banner", comment: "")
         label.font = BearyDynamicType.buttonCompactFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.onBrand
@@ -479,7 +479,7 @@ extension BearyChromeViewController {
         banner.addSubview(label)
 
         let enterButton = UIButton(type: .system)
-        enterButton.setTitle("进入", for: .normal)
+        enterButton.setTitle(NSLocalizedString("devmode.enter", comment: ""), for: .normal)
         enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
         enterButton.setTitleColor(BearyColors.onBrand, for: .normal)
@@ -490,7 +490,7 @@ extension BearyChromeViewController {
         let closeButton = BearyHit44Button(type: .system)
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         closeButton.tintColor = BearyColors.onBrand
-        closeButton.accessibilityLabel = "关闭开发者模式"
+        closeButton.accessibilityLabel = NSLocalizedString("devmode.close_accessibility", comment: "")
         closeButton.addTarget(self, action: #selector(devBannerCloseTapped), for: .touchUpInside)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(closeButton)

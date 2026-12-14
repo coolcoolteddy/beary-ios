@@ -468,7 +468,7 @@ extension BearyComposerViewController {
     /// 相册不过滤 GIF（.images 全选，见 handleGIFPickerResults）。
     func didTapUploadGIF() {
         if gifUploadInFlight {
-            showToast(message: "图片正在上传")
+            showToast(message: NSLocalizedString("composer.image_uploading", comment: ""))
             return
         }
         let presentPicker = { [weak self] in
@@ -554,7 +554,7 @@ extension BearyComposerViewController {
         // 在途占位先行：后台校验/编码期间再进上传仍按“上传中”拦，与旧实现
         // （主线程同步校验、期间无窗口）同口径；失败分支在主线程复位。
         guard gifUploadInFlight == false else {
-            showToast(message: "GIF 正在上传")
+            showToast(message: NSLocalizedString("composer.gif_uploading", comment: ""))
             return
         }
         gifUploadInFlight = true
@@ -624,7 +624,7 @@ extension BearyComposerViewController {
     /// 同款（编码在 imagePrepQueue，主线程只更新界面）。
     func finishImageUpload(image: UIImage) {
         guard gifUploadInFlight == false else {
-            showToast(message: "图片正在上传")
+            showToast(message: NSLocalizedString("composer.image_uploading", comment: ""))
             return
         }
         gifUploadInFlight = true
@@ -889,7 +889,7 @@ extension BearyComposerViewController {
         item.progressView.setProgress(0, animated: false)
         item.progressView.isHidden = true
         // 审计-编辑器详情：上传中 × 即取消入口，VoiceOver 明说。
-        item.removeButton.accessibilityLabel = "取消上传"
+        item.removeButton.accessibilityLabel = NSLocalizedString("composer.cancel_upload", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
 
@@ -954,7 +954,7 @@ extension BearyComposerViewController {
     /// 后都重算，序号始终与条内实际顺序一致，删除行为本身不动。
     func refreshAttachmentAccessibilityLabels() {
         for (index, item) in imageItems.enumerated() {
-            item.removeButton.accessibilityLabel = item.uploading ? "取消上传 \(index + 1)" : "删除图片 \(index + 1)"
+            item.removeButton.accessibilityLabel = item.uploading ? String(format: NSLocalizedString("composer.cancel_upload_indexed_accessibility", comment: ""), index + 1) : String(format: NSLocalizedString("composer.delete_image_indexed_accessibility", comment: ""), index + 1)
             guard let element = item.container.accessibilityElements?.first as? BearyComposerImageAccessibilityElement else { continue }
             element.accessibilityFrameInContainerSpace = item.container.bounds
             if item.failed {
@@ -1036,14 +1036,14 @@ extension BearyComposerViewController {
                     if let source = diskImage ?? item.imageView.image {
                         self.presentCropEditor(for: item, source: source)
                     } else {
-                        self.showToast(message: "图片还没加载好，稍后再试")
+                        self.showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: ""))
                     }
                 }
             }
         } else if let source = item.imageView.image {
             presentCropEditor(for: item, source: source)
         } else {
-            showToast(message: "图片还没加载好，稍后再试")
+            showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: ""))
         }
     }
 

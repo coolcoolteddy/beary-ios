@@ -104,7 +104,7 @@ final class BearyLegalTextViewController: UIViewController {
     private func applyVersionText(_ version: String?) {
         currentVersionText = version
         if let version = version, !version.isEmpty {
-            versionLabel.text = "更新日期：\(version)"
+            versionLabel.text = String(format: NSLocalizedString("settings.legal_updated_date", comment: ""), version)
             versionLabel.isHidden = false
             versionTopConstraint?.constant = 8
             versionHeightConstraint?.isActive = false

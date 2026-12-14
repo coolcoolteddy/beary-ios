@@ -153,11 +153,11 @@ enum BearyDiaryPin {
         case .unauthorized:
             return BearyRepeatedCopy.loginRequired
         case .notFound:
-            return "日记不存在"
+            return NSLocalizedString("diary.pin.not_found", comment: "")
         case .http(let status, _) where status == 403:
-            return "仅作者可以置顶"
+            return NSLocalizedString("diary.pin.author_only", comment: "")
         case .http(let status, _) where status == 503:
-            return "置顶功能暂不可用，请稍后再试"
+            return NSLocalizedString("diary.pin.unavailable", comment: "")
         case .server(let code, _) where code == "rate_limited":
             return BearyRepeatedCopy.tooFrequentRetryLater
         case .server(let code, _) where code == "pin_limit":
@@ -168,7 +168,7 @@ enum BearyDiaryPin {
         case .http(let status, _) where status == 429:
             return BearyRepeatedCopy.tooFrequentRetryLater
         default:
-            return pinning ? "置顶失败，请重试" : "取消置顶失败，请重试"
+            return pinning ? NSLocalizedString("diary.pin.failed", comment: "") : NSLocalizedString("diary.pin.unpin_failed", comment: "")
         }
     }
 }

@@ -486,8 +486,8 @@ extension BearyChromeViewController {
         // 取消行单独在下）。叉叉/遮罩/下滑关闭与点“取消”同义（不发请求）。
         BearyConfirmSheet.show(
             from: self,
-            title: "确认删除？",
-            message: "删除后会移入回收站，30 天内可在「回收站」里恢复。",
+            title: NSLocalizedString("diary.delete_confirm_title", comment: ""),
+            message: NSLocalizedString("diary.delete_confirm_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive) { [weak self] in
             guard let self = self else { return }
@@ -978,9 +978,9 @@ extension BearyChromeViewController {
         switch page {
         case .timeline: title = NSLocalizedString("memory.tab.timeline", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .memory: title = NSLocalizedString("memory.tab.memory", comment: ""); message = NSLocalizedString("memory.empty", comment: "")
-        case .me: title = "我"; message = "这里还没有内容"
+        case .me: title = NSLocalizedString("profile.me_title", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .search: title = NSLocalizedString("search.placeholder.diary_or_user", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
-        case .user: title = "个人主页"; message = "用户不存在，请重试"
+        case .user: title = NSLocalizedString("profile.page_title", comment: ""); message = NSLocalizedString("profile.user_not_found_retry", comment: "")
         }
         let vc = BearyPlaceholderViewController(title: title, message: message)
         addChild(vc)

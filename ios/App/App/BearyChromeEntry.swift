@@ -225,7 +225,7 @@ extension BearyChromeViewController {
     func presentDetail(entry: Entry, source: DetailReturnSource? = nil) -> BearyDetailViewController? {
         // 开发者模式假日记（仅内存）：点进详情被拦截——假篇没有真实后端记录，详情页的点赞等互动会发带假 id 的请求。
         if entry.id?.hasPrefix("dev-") == true {
-            BearyToast.show(in: view.window ?? view, message: "预览数据，无法打开详情")
+            BearyToast.show(in: view.window ?? view, message: NSLocalizedString("common.preview_data_no_detail", comment: ""))
             return nil
         }
         if topmostViewController() is BearyDetailViewController { return nil }

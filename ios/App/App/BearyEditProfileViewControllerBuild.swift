@@ -98,7 +98,7 @@ extension BearyEditProfileViewController {
             avatarCamBadge.bottomAnchor.constraint(equalTo: avatarWrap.bottomAnchor, constant: 2),
         ])
         // F15：表单（网页 ed-form 口径：顶边线 + 58 标签行 + 行分隔线）。
-        let nameRow = UIStackView(arrangedSubviews: [makeFormLabel("昵称"), nameField])
+        let nameRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.name_label", comment: "")), nameField])
         nameRow.translatesAutoresizingMaskIntoConstraints = false
         nameRow.axis = .horizontal
         nameRow.spacing = 14 // beary-lint: allow
@@ -108,14 +108,14 @@ extension BearyEditProfileViewController {
         handleInner.axis = .horizontal
         handleInner.spacing = 0
         handleInner.alignment = .center
-        let handleRow = UIStackView(arrangedSubviews: [makeFormLabel("用户名"), handleInner])
+        let handleRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.handle_label", comment: "")), handleInner])
         handleRow.translatesAutoresizingMaskIntoConstraints = false
         handleRow.axis = .horizontal
         handleRow.spacing = 14 // beary-lint: allow
         handleRow.alignment = .center
         // 批 D 签名行：位置在名字行下方（与个人页名字下方签名行对应）、
         // 用户名行上方；与名字/用户名行同款 58 标签 + 输入框结构。
-        let signatureRow = UIStackView(arrangedSubviews: [makeFormLabel("签名"), signatureField])
+        let signatureRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.signature_label", comment: "")), signatureField])
         signatureRow.translatesAutoresizingMaskIntoConstraints = false
         signatureRow.axis = .horizontal
         signatureRow.spacing = 14 // beary-lint: allow

@@ -15,21 +15,21 @@ extension BearyEditProfileViewController {
         let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let handleValue = (handleField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !nameValue.isEmpty && nameValue.utf16.count > 30 {
-            presentSimpleAlert(message: "显示名称最多 30 个字")
+            presentSimpleAlert(message: NSLocalizedString("editprofile.name_too_long", comment: ""))
             return
         }
         if !nameValue.isEmpty && nameValue.rangeOfCharacter(from: .alphanumerics) == nil {
-            presentSimpleAlert(message: "昵称需至少包含一个文字或数字")
+            presentSimpleAlert(message: NSLocalizedString("editprofile.name_no_text", comment: ""))
             return
         }
         let signatureValue = (signatureField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if signatureValue.utf16.count > 60 {
-            presentSimpleAlert(message: "签名最多 60 个字")
+            presentSimpleAlert(message: NSLocalizedString("editprofile.signature_too_long", comment: ""))
             return
         }
         if handleValue != effectiveHandle {
             if !isValidHandle(handleValue) {
-                presentSimpleAlert(message: "用户名需 3–20 位小写字母、数字或下划线")
+                presentSimpleAlert(message: NSLocalizedString("editprofile.handle_invalid", comment: ""))
                 return
             }
         }
@@ -437,12 +437,12 @@ extension BearyEditProfileViewController {
             return BearyRepeatedCopy.sessionExpiredRelogin
         case .server(let code, _):
             switch code {
-            case "taken": return "这个用户名已被占用"
-            case "bad_handle": return "用户名需 3–20 位小写字母、数字或下划线"
-            default: return "用户名修改失败，请重试"
+            case "taken": return NSLocalizedString("editprofile.handle_taken", comment: "")
+            case "bad_handle": return NSLocalizedString("editprofile.handle_invalid", comment: "")
+            default: return NSLocalizedString("editprofile.handle_change_failed", comment: "")
             }
         default:
-            return "用户名修改失败，请重试"
+            return NSLocalizedString("editprofile.handle_change_failed", comment: "")
         }
     }
 
@@ -454,15 +454,15 @@ extension BearyEditProfileViewController {
         case .server(let code, _):
             switch code {
             case "name_taken": return NSLocalizedString("editprofile.name_taken_hint", comment: "")
-            case "name_too_long": return "显示名称最多 30 个字"
-            case "name_no_text": return "昵称需至少包含一个文字或数字"
-            case "signature_too_long": return "签名最多 60 个字"
-            case "avatar_too_large": return "头像太大了，换一张小一点的吧"
+            case "name_too_long": return NSLocalizedString("editprofile.name_too_long", comment: "")
+            case "name_no_text": return NSLocalizedString("editprofile.name_no_text", comment: "")
+            case "signature_too_long": return NSLocalizedString("editprofile.signature_too_long", comment: "")
+            case "avatar_too_large": return NSLocalizedString("editprofile.avatar_too_large", comment: "")
             // 2026-11-14 换头像保存失败实证：服务端 BEARY_IMAGES（R2）绑定
             // 被缺绑定的部署清掉后，头像上传走 avatar_upload_failed；
             // 旧口径没映射这两个码，一律只显示“保存失败，请重试”。
-            case "avatar_upload_failed": return "头像上传失败，请重试"
-            case "invalid_avatar": return "头像格式不正确，换一张图试试"
+            case "avatar_upload_failed": return NSLocalizedString("editprofile.avatar_upload_failed", comment: "")
+            case "invalid_avatar": return NSLocalizedString("editprofile.avatar_invalid", comment: "")
             // 存储已满（服务端 413 storage_quota_exceeded）：头像
             // 上传被拦，文案与各上传入口共用同一 key（草稿，待 Li 定稿）。
             case "storage_quota_exceeded": return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")

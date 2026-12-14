@@ -269,19 +269,19 @@ final class BearyCalendarDayButton: UIButton {
         // 审计-时间线：三态区分——未加载/失败不再谎报“无日记”（重试入口在失败悬浮条与统计行，不在本格）；
         // 占位格报“非本月”，不报篇数；今天/已选中补 trait 与 label 后缀。
         if day.isOffMonth {
-            accessibilityLabel = "\(day.month)月\(day.day)日，非本月"
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_other_month_accessibility", comment: ""), day.month, day.day)
         } else if !day.dataLoaded {
-            accessibilityLabel = day.dataFailed ? "\(day.month)月\(day.day)日，日历加载失败" : "\(day.month)月\(day.day)日，加载中"
+            accessibilityLabel = day.dataFailed ? String(format: NSLocalizedString("timeline.calendar.day_load_failed_accessibility", comment: ""), day.month, day.day) : String(format: NSLocalizedString("timeline.calendar.day_loading_accessibility", comment: ""), day.month, day.day)
         } else if day.published + day.unpublished > 0 {
             accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
         } else {
-            accessibilityLabel = "\(day.month)月\(day.day)日，无日记"
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_no_diary_accessibility", comment: ""), day.month, day.day)
         }
         var dayTraits: UIAccessibilityTraits = [.button]
         if day.isSelected { dayTraits.insert(.selected) }
         accessibilityTraits = dayTraits
-        if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + "，今天" }
-        if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + "，已选中" }
+        if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.today_suffix", comment: "") }
+        if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.selected_suffix", comment: "") }
         markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished)
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
@@ -626,7 +626,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         calendarFailedRetryButton.translatesAutoresizingMaskIntoConstraints = false
         calendarFailedRetryButton.addTarget(self, action: #selector(didTapCalendarRetry), for: .touchUpInside)
         calendarFailedRetryButton.bearyAddPressFeedback()
-        calendarFailedRetryButton.accessibilityLabel = "日历加载失败，重试"
+        calendarFailedRetryButton.accessibilityLabel = NSLocalizedString("timeline.calendar.load_failed_retry_accessibility", comment: "")
         calendarFailedRow.translatesAutoresizingMaskIntoConstraints = false
         calendarFailedRow.axis = .horizontal
         calendarFailedRow.spacing = BearySpace.sm
@@ -720,7 +720,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         let shouldHide = !failed
         if failed {
             calendarFailedLabel.text = text
-            calendarFailedRetryButton.accessibilityLabel = text + "，重试"
+            calendarFailedRetryButton.accessibilityLabel = text + NSLocalizedString("timeline.calendar.retry_suffix", comment: "")
         }
         guard calendarFailedRow.isHidden != shouldHide else { return false }
         calendarFailedRow.isHidden = shouldHide

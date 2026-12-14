@@ -56,7 +56,7 @@ extension BearySettingsViewController {
             hapticsSwitchRow,
             makeSettingsTappableRow(content: notificationContent, button: notificationButton),
         ]
-        let group = BearySettingsUI.makeGroupCard(title: "通用", rows: rows)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.general_group", comment: ""), rows: rows)
         generalNotifyWrap.addArrangedSubview(group.card)
     }
 

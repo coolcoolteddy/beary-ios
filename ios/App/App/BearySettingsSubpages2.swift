@@ -229,7 +229,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         let usedText = m.map { BearyStorageMeter.formatted(bytes: $0.appTotal) } ?? "–"
         let totalText = m.map { BearyStorageMeter.formatted(bytes: $0.deviceTotal) } ?? "–"
         let usedTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        usedTitle.text = "已使用"
+        usedTitle.text = NSLocalizedString("settings.storage.used_label", comment: "")
         usedTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let usedValue = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         usedValue.text = "\(usedText) / \(totalText)"
@@ -604,7 +604,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         // 生物识别锁（设置主页同款：开关默认关，未录入置灰并给原因；
         // 开启/关闭都要先验一次生物识别，验证失败开关视觉回滚）。
         let lockAvailability = BearyAppLockSettings.availability
-        let lockTitleText = "\(BearyAppLockSettings.biometryName)解锁"
+        let lockTitleText = String(format: NSLocalizedString("settings.applock.biometry_unlock_title", comment: ""), BearyAppLockSettings.biometryName)
         let lockDetailText = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
         let lockRow = BearySettingsUI.makeSwitchRow(
             title: lockTitleText,
@@ -732,8 +732,8 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     @objc private func lockSwitchChanged(_ sender: UISwitch) {
         let desired = sender.isOn
         let name = BearyAppLockSettings.biometryName
-        let verb = desired ? "开启" : "关闭"
-        BearyAppLockSettings.evaluate(reason: "\(verb)\(name)解锁前请先验证") { [weak sender] success in
+        let reasonKey = desired ? "settings.applock.verify_before_on" : "settings.applock.verify_before_off"
+        BearyAppLockSettings.evaluate(reason: String(format: NSLocalizedString(reasonKey, comment: ""), name)) { [weak sender] success in
             guard let sender = sender else { return }
             if success {
                 BearyAppLockSettings.setEnabled(desired)
@@ -924,7 +924,7 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
-            (.pastSelfDelivery, "留给明年的自己", "留言送达当天早上 9:00（北京时间）提醒"),
+            (.pastSelfDelivery, NSLocalizedString("local_notifications.past_self.title", comment: ""), NSLocalizedString("settings.notifications.past_self_detail", comment: "")),
             (.trashExpiry, BearyLocalNotifications.Kind.trashExpiry.title, NSLocalizedString("local_notifications.trash_expiry.detail", comment: "")),
         ]
         var rows: [UIView] = []

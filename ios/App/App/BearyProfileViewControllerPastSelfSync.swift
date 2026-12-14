@@ -85,7 +85,7 @@ extension BearyProfileViewController {
                                 guard let strongSelf = self, strongSelf.isOwnProfile else { return }
                             }
                             if awaitingConfirmation, strongSelf.isOwnProfile {
-                                BearyToast.show(in: strongSelf.view, message: "已在本机撤回，等待同步")
+                                BearyToast.show(in: strongSelf.view, message: NSLocalizedString("pastself.withdrawn_local_waiting_sync", comment: ""))
                             }
                         }
                         if strongSelf.isOwnProfile {
@@ -147,7 +147,7 @@ extension BearyProfileViewController {
                     // 撤回未获确认：本地撤回仍保留，下次同步再补推；本会话
                     // 正在等的这次撤回才明示，不静默。
                     if strongSelf.pastSelfPendingRevokeLocalIds.remove(id) != nil, strongSelf.isOwnProfile {
-                        BearyToast.show(in: strongSelf.view, message: "撤回还没同步，之后会自动再试")
+                        BearyToast.show(in: strongSelf.view, message: NSLocalizedString("pastself.withdraw_sync_retry", comment: ""))
                     }
                 }
             }

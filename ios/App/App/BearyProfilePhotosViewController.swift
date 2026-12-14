@@ -118,7 +118,7 @@ final class BearyProfilePhotosViewController: UIViewController {
             return PhotoMonthSection(key: key, title: titles[key] ?? key, items: items)
         }
         if !unknown.isEmpty {
-            sections.append(PhotoMonthSection(key: "unknown", title: "日期未知", items: unknown))
+            sections.append(PhotoMonthSection(key: "unknown", title: NSLocalizedString("profile.photos.unknown_date", comment: ""), items: unknown))
         }
         return sections
     }

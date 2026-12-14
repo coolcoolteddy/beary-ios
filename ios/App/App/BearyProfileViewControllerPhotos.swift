@@ -38,10 +38,10 @@ extension BearyProfileViewController {
         titleLabel.font = BearyDynamicType.titleBoldFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
-        titleLabel.text = "照片"
+        titleLabel.text = NSLocalizedString("profile.photos.title", comment: "")
         let moreButton = BearyHit44Button(type: .custom)
         moreButton.translatesAutoresizingMaskIntoConstraints = false
-        moreButton.setTitle("更多", for: .normal)
+        moreButton.setTitle(NSLocalizedString("profile.photos.more", comment: ""), for: .normal)
         moreButton.setTitleColor(BearyColors.gray, for: .normal)
         moreButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
         moreButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -284,7 +284,7 @@ extension BearyProfileViewController {
 
     @objc func openDiaryMap() {
         guard viewerUserIdValue != nil else {
-            BearyToast.show(in: view, message: "主页信息还在加载，请稍后再试")
+            BearyToast.show(in: view, message: NSLocalizedString("profile.still_loading_retry", comment: ""))
             return
         }
         let mapVC = BearyDiaryMapViewController(

@@ -10,7 +10,7 @@ import UserNotifications
 final class BearyDeveloperModeViewController: BearySettingsSubpageViewController {
 
     init() {
-        super.init(title: "开发者模式")
+        super.init(title: NSLocalizedString("devmode.title", comment: ""))
     }
 
     required init?(coder: NSCoder) {
@@ -21,7 +21,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         super.viewDidLoad()
 
         let note = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        note.text = "以下全部只放内存预览，不写本地库、不上云；退出开发者模式即清掉。时间旅行只改显示，写操作一律走真实日期。Plus 权限开关除外：状态保存在本机，关掉即恢复真实状态。"
+        note.text = NSLocalizedString("devmode.note", comment: "")
         contentStack.addArrangedSubview(note)
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.master_switch.group", comment: ""), rows: [
@@ -36,8 +36,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "Plus 测试", rows: [
-            switchRow(title: "Plus 权限", detail: "仅本机测试用：打开后本机按 Plus 会员显示，关掉即恢复", isOn: BearyDeveloperMode.shared.plusOverride) { isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.plus_section", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.plus_override", comment: ""), detail: NSLocalizedString("devmode.plus_override_detail", comment: ""), isOn: BearyDeveloperMode.shared.plusOverride) { isOn in
                 BearyDeveloperMode.shared.setPlusOverride(isOn)
             },
         ]))
@@ -48,23 +48,23 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 self?.fireNotificationTest(kind: kind)
             })
         }
-        contentStack.addArrangedSubview(makeGroupCard(title: "通知测试", rows: notificationRows))
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.notifications_section", comment: ""), rows: notificationRows))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("widget.history.title", comment: ""), rows: [
-            switchRow(title: "假数据预览", detail: "模拟往年今日有日记", isOn: BearyDevPreviewState.pastDayPreview) { isOn in
+            switchRow(title: NSLocalizedString("devmode.fake_data_preview", comment: ""), detail: NSLocalizedString("devmode.fake_data_preview_detail", comment: ""), isOn: BearyDevPreviewState.pastDayPreview) { isOn in
                 BearyDevPreviewState.pastDayPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "preview")
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "过去的自己", rows: [
-            switchRow(title: "模拟送达卡", detail: "模拟明年今日的留话送达", isOn: BearyDevPreviewState.pastSelfDeliveryPreview) { isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.past_self_section", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.past_self_delivery_preview", comment: ""), detail: NSLocalizedString("devmode.past_self_delivery_preview_detail", comment: ""), isOn: BearyDevPreviewState.pastSelfDeliveryPreview) { isOn in
                 BearyDevPreviewState.pastSelfDeliveryPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "preview")
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "改日期（时间旅行）", rows: [
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.time_travel_section", comment: ""), rows: [
             datePickerRow(),
             actionRow(title: NSLocalizedString("timeline.today_button", comment: "")) { [weak self] in
                 BearyDevPreviewState.fakeDay = nil
@@ -73,10 +73,10 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "网络模拟", rows: [
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.network_section", comment: ""), rows: [
             segmentedRow(
-                title: "请求模拟",
-                options: ["正常", "断网", "弱网 2.5s", "接口 500"],
+                title: NSLocalizedString("devmode.request_simulation", comment: ""),
+                options: [NSLocalizedString("devmode.network_normal", comment: ""), NSLocalizedString("devmode.network_offline", comment: ""), NSLocalizedString("devmode.network_slow", comment: ""), NSLocalizedString("devmode.network_500", comment: "")],
                 selected: networkSimulationIndex()
             ) { index in
                 switch index {
@@ -88,48 +88,48 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "空态、报错态预览", rows: [
-            segmentedRow(title: "时间线", options: ["无", "空", "错", "加载"], selected: forcedIndex(BearyDevPreviewState.forcedTimeline)) { index in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.state_preview_section", comment: ""), rows: [
+            segmentedRow(title: NSLocalizedString("memory.tab.timeline", comment: ""), options: [NSLocalizedString("devmode.preview_option_none", comment: ""), NSLocalizedString("devmode.preview_option_empty", comment: ""), NSLocalizedString("devmode.preview_option_error", comment: ""), NSLocalizedString("devmode.preview_option_loading", comment: "")], selected: forcedIndex(BearyDevPreviewState.forcedTimeline)) { index in
                 BearyDevPreviewState.forcedTimeline = Self.forcedState(index)
                 BearyDeveloperMode.shared.postChange(kind: "forcedTimeline")
             },
-            segmentedRow(title: "回收站", options: ["无", "空", "错", "加载"], selected: forcedIndex(BearyDevPreviewState.forcedTrash)) { index in
+            segmentedRow(title: NSLocalizedString("timeline.drawer.trash", comment: ""), options: [NSLocalizedString("devmode.preview_option_none", comment: ""), NSLocalizedString("devmode.preview_option_empty", comment: ""), NSLocalizedString("devmode.preview_option_error", comment: ""), NSLocalizedString("devmode.preview_option_loading", comment: "")], selected: forcedIndex(BearyDevPreviewState.forcedTrash)) { index in
                 BearyDevPreviewState.forcedTrash = Self.forcedState(index)
                 BearyDeveloperMode.shared.postChange(kind: "forcedTrash")
             },
-            segmentedRow(title: "搜索", options: ["无", "空", "错", "加载"], selected: forcedIndex(BearyDevPreviewState.forcedSearch)) { index in
+            segmentedRow(title: NSLocalizedString("search.placeholder.diary_or_user", comment: ""), options: [NSLocalizedString("devmode.preview_option_none", comment: ""), NSLocalizedString("devmode.preview_option_empty", comment: ""), NSLocalizedString("devmode.preview_option_error", comment: ""), NSLocalizedString("devmode.preview_option_loading", comment: "")], selected: forcedIndex(BearyDevPreviewState.forcedSearch)) { index in
                 BearyDevPreviewState.forcedSearch = Self.forcedState(index)
                 BearyDeveloperMode.shared.postChange(kind: "forcedSearch")
             },
-            segmentedRow(title: "地图", options: ["无", "空", "错", "加载"], selected: forcedIndex(BearyDevPreviewState.forcedMap)) { index in
+            segmentedRow(title: NSLocalizedString("map.title", comment: ""), options: [NSLocalizedString("devmode.preview_option_none", comment: ""), NSLocalizedString("devmode.preview_option_empty", comment: ""), NSLocalizedString("devmode.preview_option_error", comment: ""), NSLocalizedString("devmode.preview_option_loading", comment: "")], selected: forcedIndex(BearyDevPreviewState.forcedMap)) { index in
                 BearyDevPreviewState.forcedMap = Self.forcedState(index)
                 BearyDeveloperMode.shared.postChange(kind: "forcedMap")
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "大字号", rows: [
-            switchRow(title: "大字号", detail: "走动态字号入口的字放大 1.3 倍", isOn: BearyDevPreviewState.fontScale > 1.0) { isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.large_text", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.large_text", comment: ""), detail: NSLocalizedString("devmode.large_text_detail", comment: ""), isOn: BearyDevPreviewState.fontScale > 1.0) { isOn in
                 BearyDevPreviewState.fontScale = isOn ? 1.3 : 1.0
                 BearyDeveloperMode.shared.postChange(kind: "font")
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "深浅色", rows: [
-            segmentedRow(title: "外观", options: ["跟随系统", "浅色", "深色"], selected: appearanceIndex()) { [weak self] index in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.appearance_section", comment: ""), rows: [
+            segmentedRow(title: NSLocalizedString("devmode.appearance", comment: ""), options: [NSLocalizedString("settings.theme.follow_system", comment: ""), NSLocalizedString("devmode.appearance_light", comment: ""), NSLocalizedString("devmode.appearance_dark", comment: "")], selected: appearanceIndex()) { [weak self] index in
                 let style: UIUserInterfaceStyle = index == 1 ? .light : (index == 2 ? .dark : .unspecified)
                 BearyDeveloperMode.shared.applyAppearance(style, on: self?.view.window)
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "账号、关系速切", rows: [
-            switchRow(title: "游客预览", detail: "已登录时也能复现游客门控", isOn: BearyDevPreviewState.guestPreview) { isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.account_section", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.guest_preview", comment: ""), detail: NSLocalizedString("devmode.guest_preview_detail", comment: ""), isOn: BearyDevPreviewState.guestPreview) { isOn in
                 BearyDevPreviewState.guestPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "account")
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "列表滑动", rows: [
-            switchRow(title: "塞 1000 篇假日记", detail: NSLocalizedString("devmode.fake_entries.detail", comment: ""), isOn: BearyDevPreviewState.fakeEntriesEnabled) { isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.list_scrolling_section", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.fake_entries", comment: ""), detail: NSLocalizedString("devmode.fake_entries.detail", comment: ""), isOn: BearyDevPreviewState.fakeEntriesEnabled) { isOn in
                 BearyDevPreviewState.fakeEntriesEnabled = isOn
                 BearyDeveloperMode.shared.postChange(kind: "fakeEntries")
             },
@@ -182,7 +182,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let spacer = UIView()
         row.addArrangedSubview(spacer)
         let button = UIButton(type: .system)
-        button.setTitle("发送", for: .normal)
+        button.setTitle(NSLocalizedString("devmode.send_test_notification", comment: ""), for: .normal)
         button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
@@ -305,7 +305,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                     return
                 }
                 BearyLocalNotifications.shared.testFire(kind: kind)
-                BearyToast.show(in: self.view, message: "已发送「\(kind.title)」测试通知")
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("devmode.test_notification_sent", comment: ""), kind.title))
             }
         }
     }

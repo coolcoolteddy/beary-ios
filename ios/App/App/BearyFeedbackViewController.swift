@@ -33,17 +33,17 @@ enum BearyFeedbackDeviceInfo {
         let batteryStateText: String
         switch batteryState {
         case .charging:
-            batteryStateText = "充电中"
+            batteryStateText = NSLocalizedString("feedback.battery_charging", comment: "")
         case .full:
-            batteryStateText = "已充满"
+            batteryStateText = NSLocalizedString("feedback.battery_full", comment: "")
         case .unplugged:
-            batteryStateText = "未充电"
+            batteryStateText = NSLocalizedString("feedback.battery_not_charging", comment: "")
         default:
-            batteryStateText = "未知"
+            batteryStateText = NSLocalizedString("feedback.unknown", comment: "")
         }
         let batteryLevelText: String
         if batteryLevel < 0 {
-            batteryLevelText = "未知"
+            batteryLevelText = NSLocalizedString("feedback.unknown", comment: "")
         } else {
             batteryLevelText = "\(Int(round(batteryLevel * 100)))%"
         }
@@ -53,21 +53,21 @@ enum BearyFeedbackDeviceInfo {
            let free = attrs[.systemFreeSize] as? NSNumber {
             diskText = String(format: "%.1f GB", free.doubleValue / 1_000_000_000.0)
         } else {
-            diskText = "未知"
+            diskText = NSLocalizedString("feedback.unknown", comment: "")
         }
         let appVersionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         let appVersionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         // 补缺 P3-34：设备信息补构建号（设置页脚注同款两值）；补缺 P3-35：设备名称行删除（用户自定名称进附件属隐私）。
-        let appVersion = "\(appVersionShort)（构建号 \(appVersionBuild)）"
+        let appVersion = String(format: NSLocalizedString("feedback.app_version_format", comment: ""), appVersionShort, appVersionBuild)
         return [
-            ("设备型号", machineIdentifier()),
-            ("系统名称", device.systemName),
-            ("系统版本", device.systemVersion),
-            ("应用版本", appVersion),
-            ("电池状态", batteryStateText),
-            ("电池电量", batteryLevelText),
-            ("总内存", memoryText),
-            ("可用磁盘空间", diskText),
+            (NSLocalizedString("feedback.device_model", comment: ""), machineIdentifier()),
+            (NSLocalizedString("feedback.system_name", comment: ""), device.systemName),
+            (NSLocalizedString("feedback.system_version", comment: ""), device.systemVersion),
+            (NSLocalizedString("feedback.app_version", comment: ""), appVersion),
+            (NSLocalizedString("feedback.battery_state", comment: ""), batteryStateText),
+            (NSLocalizedString("feedback.battery_level", comment: ""), batteryLevelText),
+            (NSLocalizedString("feedback.total_memory", comment: ""), memoryText),
+            (NSLocalizedString("feedback.free_disk_space", comment: ""), diskText),
         ]
     }
 
@@ -220,7 +220,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private let statusLabel = UILabel()
     private let statusBadge = UIView()
     // 审查批3条62：视觉保系统分段器现行（与 Plus pill 分段统一待预览），只换 Hit44 版扩热区到 44。
-    private let typeSegmented = BearyHit44SegmentedControl(items: ["问题反馈", "优化建议"])
+    private let typeSegmented = BearyHit44SegmentedControl(items: [NSLocalizedString("feedback.type_problem", comment: ""), NSLocalizedString("feedback.type_suggestion", comment: "")])
     private let textView = UITextView()
     private let placeholderLabel = UILabel()
     private let attachLabelButton = UIButton(type: .custom)
@@ -233,10 +233,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private var attachProgressTopConstraint: NSLayoutConstraint?
     // Hit44：行高由左钮 44 钉死、居中对齐，清除钮纵向扩区恰填满行高；横向各扩约 7，不及左间距 8 与右 inset 14，不抢左钮热区。
     private let attachClearButton = BearyHit44Button(type: .system)
-    private let submitButton = BearyButton.make(style: .primaryPill(.ink), title: "撰写反馈邮件")
+    private let submitButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("feedback.compose_email", comment: ""))
     private let submitHintLabel = UILabel()
-    private let shareButton = BearyButton.make(style: .secondaryOutline(.regular), title: "分享诊断日志")
-    private let logOnlyButton = BearyButton.make(style: .secondaryOutline(.regular), title: "仅发送日志")
+    private let shareButton = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("feedback.share_diagnostics", comment: ""))
+    private let logOnlyButton = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("feedback.send_log_only", comment: ""))
     /// 「诊断信息」折叠（任务 8）：设备信息与日志操作收进提交钮下方的可展开
     /// 区，默认收起；标题行 + 体栈，设置页折叠同款（icon_chevron_down 16 灰、
     /// 展开动效走局部状态 0.18s、箭头旋转 π）。
@@ -450,7 +450,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         statusLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .medium))
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = BearyColors.ink
-        statusLabel.text = "反馈数据准备中…"
+        statusLabel.text = NSLocalizedString("feedback.preparing", comment: "")
         // 补缺 P3-34：绿勾走官方包 icon_check，不用“✓”文本。
         let badgeCheck = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 16))
         badgeCheck.translatesAutoresizingMaskIntoConstraints = false
@@ -482,7 +482,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             statusRow.bottomAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: -14),
         ])
 
-        let descLabel = BearySettingsUI.makeSectionTitle("问题描述", font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
+        let descLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.description_label", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         let descCard = BearySettingsUI.makeCardView()
         typeSegmented.translatesAutoresizingMaskIntoConstraints = false
         typeSegmented.selectedSegmentIndex = 0
@@ -530,7 +530,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             descInner.bottomAnchor.constraint(equalTo: descCard.bottomAnchor, constant: -12),
         ])
 
-        let mediaLabel = BearySettingsUI.makeSectionTitle("图片或视频（可选，最多 5 个）", font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
+        let mediaLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.media_label", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         let attachCard = BearySettingsUI.makeCardView()
         attachLabelButton.translatesAutoresizingMaskIntoConstraints = false
         attachLabelButton.setTitle(NSLocalizedString("feedback.add_media", comment: ""), for: .normal)
@@ -552,7 +552,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号（与左钮同行高 44）。
         attachClearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         attachClearButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        attachClearButton.accessibilityLabel = "清除已选附件"
+        attachClearButton.accessibilityLabel = NSLocalizedString("feedback.clear_attachments_accessibility", comment: "")
         attachClearButton.addTarget(self, action: #selector(clearAttachmentsTapped), for: .touchUpInside)
         attachClearButton.bearyAddPressFeedback()
         attachClearButton.isHidden = true
@@ -598,7 +598,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             attachProgressHeightValue,
         ])
 
-        let deviceLabel = BearySettingsUI.makeSectionTitle("设备信息", font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
+        let deviceLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.device_info", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         let deviceCard = BearySettingsUI.makeCardView()
         let deviceStack = UIStackView()
         deviceStack.translatesAutoresizingMaskIntoConstraints = false
@@ -666,7 +666,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         helpButton.translatesAutoresizingMaskIntoConstraints = false
         helpButton.setImage(BearyIconImages.image(named: "icon_info", pointSize: 24), for: .normal)
         helpButton.tintColor = BearyColors.gray
-        helpButton.accessibilityLabel = "反馈发送说明"
+        helpButton.accessibilityLabel = NSLocalizedString("feedback.send_help_title", comment: "")
         helpButton.addTarget(self, action: #selector(helpTapped), for: .touchUpInside)
         helpButton.bearyAddPressFeedback()
         let submitHintRow = UIStackView(arrangedSubviews: [submitHintLabel, helpButton])
@@ -689,7 +689,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 标题行走共享组标题口径（BearySettingsUI.makeSectionTitle，13pt 无 kern）+ 行尾下箭头（官方包
         // icon_chevron_down 16 灰）；体默认收起（isHidden，栈自动归零高度），
         // 内含设备信息（标题 + 8 行卡）与两个日志操作钮。
-        let diagnosticsTitleLabel = BearySettingsUI.makeSectionTitle("诊断信息", font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
+        let diagnosticsTitleLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.diagnostics_label", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         diagnosticsChevron.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsChevron.image = BearyIconImages.image(named: "icon_chevron_down", pointSize: 16)
         diagnosticsChevron.tintColor = BearyColors.gray
@@ -707,7 +707,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         diagnosticsHeaderWrap.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsHeaderWrap.addSubview(diagnosticsHeaderContent)
         diagnosticsHeaderButton.translatesAutoresizingMaskIntoConstraints = false
-        diagnosticsHeaderButton.accessibilityLabel = "诊断信息"
+        diagnosticsHeaderButton.accessibilityLabel = NSLocalizedString("feedback.diagnostics_label", comment: "")
         diagnosticsHeaderButton.accessibilityValue = NSLocalizedString("settings.faq.collapsed", comment: "")
         diagnosticsHeaderButton.addTarget(self, action: #selector(diagnosticsToggleTapped), for: .touchUpInside)
         diagnosticsHeaderButton.bearyAddPressFeedback()
@@ -773,21 +773,21 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// ensureZip、cleanupZip、viewWillAppear）。
     private func refreshSubmitHint() {
         guard MFMailComposeViewController.canSendMail() else {
-            submitHintLabel.text = "未配置邮箱：只复制文字，不含附件，不用发邮件。"
+            submitHintLabel.text = NSLocalizedString("feedback.hint_no_mail", comment: "")
             return
         }
         var parts: [String] = []
         if !attachments.isEmpty {
-            parts.append("图片或视频 \(attachments.count) 个")
+            parts.append(String(format: NSLocalizedString("feedback.media_count", comment: ""), attachments.count))
         }
         if zipReady {
             parts.append(NSLocalizedString("feedback.log_bundle_one", comment: ""))
         }
         guard !parts.isEmpty else {
-            submitHintLabel.text = "将发送到 hi@teddyhn.com，还需在邮件里再按一次发送。"
+            submitHintLabel.text = NSLocalizedString("feedback.hint_send", comment: "")
             return
         }
-        submitHintLabel.text = "将发送到 hi@teddyhn.com（附件：\(parts.joined(separator: "＋"))），还需在邮件里再按一次发送。"
+        submitHintLabel.text = String(format: NSLocalizedString("feedback.hint_send_attachments", comment: ""), parts.joined(separator: "＋"))
     }
 
     /// 「诊断信息」折叠翻转——体显隐 + 箭头旋转 π 同在局部状态 0.18s 内
@@ -817,8 +817,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             attachClearButton.isHidden = true
         } else {
             // 审计 r2 D3：可见标题只留「已选 N 个」，点按重选的说明仍在无障碍名称里。
-            attachLabelButton.setTitle("已选 \(attachments.count) 个", for: .normal)
-            attachLabelButton.accessibilityLabel = "已选 \(attachments.count) 个，点按重选"
+            attachLabelButton.setTitle(String(format: NSLocalizedString("feedback.selected_count", comment: ""), attachments.count), for: .normal)
+            attachLabelButton.accessibilityLabel = String(format: NSLocalizedString("feedback.selected_count_accessibility", comment: ""), attachments.count)
             attachClearButton.isHidden = false
         }
         refreshSubmitHint()
@@ -831,7 +831,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachmentReading = true
         attachmentReadingTotal = total
         attachmentReadingDone = 0
-        let text = "正在读取 \(total) 个附件"
+        let text = String(format: NSLocalizedString("feedback.reading_attachments", comment: ""), total)
         attachProgressLabel.text = text
         attachProgressLabel.accessibilityLabel = text
         attachProgressRow.alpha = 1
@@ -846,7 +846,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachmentReadingDone += 1
         let done = attachmentReadingDone
         let total = attachmentReadingTotal
-        let text = "已读取 \(done)/\(total)"
+        let text = String(format: NSLocalizedString("feedback.read_attachments_progress", comment: ""), done, total)
         attachProgressLabel.text = text
         attachProgressLabel.accessibilityLabel = text
     }
@@ -882,12 +882,12 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     private func typePrefix() -> String {
-        return typeSegmented.selectedSegmentIndex == 1 ? "[优化建议]" : "[问题反馈]"
+        return typeSegmented.selectedSegmentIndex == 1 ? NSLocalizedString("feedback.subject_suggestion", comment: "") : NSLocalizedString("feedback.subject_problem", comment: "")
     }
 
     private func submitBodyText() -> String {
         let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return description + "\n\n--- 设备信息 ---\n" + deviceInfoText()
+        return description + NSLocalizedString("feedback.device_info_separator", comment: "") + deviceInfoText()
     }
 
     // MARK: - zip 生成（进页时生成一次；分享 / 仅发送日志按需重生成）
@@ -977,7 +977,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                 ready = true
             } else {
                 self.zipReady = false
-                self.setStatusTextFaded("反馈数据准备失败")
+                self.setStatusTextFaded(NSLocalizedString("feedback.prepare_failed", comment: ""))
                 self.statusBadge.isHidden = true
                 BearyAppLog.event("feedback zip failed")
                 ready = false
@@ -1047,8 +1047,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         guard presentedViewController == nil else { return }
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变；点“放弃反馈”
         // 先关 sheet 再关反馈页，不叠层）。
-        BearyConfirmSheet.show(from: self, title: "放弃这份反馈？", message: nil, actions: [
-            BearyConfirmSheet.Action(title: "放弃反馈", style: .destructive, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("feedback.discard_title", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("feedback.discard_action", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.dismiss(animated: BearyMotion.animated(true))
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
@@ -1058,7 +1058,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 审计 r2 D4：帮助入口——以本页已用的底部弹窗样式展示发送说明全文。
     @objc private func helpTapped() {
         guard presentedViewController == nil else { return }
-        BearyConfirmSheet.show(from: self, title: "反馈发送说明", message: Self.sendHelpText, actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("feedback.send_help_title", comment: ""), message: Self.sendHelpText, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .cancel),
         ])
     }
@@ -1090,7 +1090,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     @objc private func submitTapped() {
         let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !description.isEmpty else {
-            BearyToast.show(in: view, message: "请先填写问题描述")
+            BearyToast.show(in: view, message: NSLocalizedString("feedback.description_required", comment: ""))
             BearyHaptics.rejectionWarning()
             return
         }
@@ -1098,7 +1098,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 刚就绪的这批附件继续提交，不带走上一批。
         if attachmentReading {
             pendingSubmitAfterAttachments = true
-            BearyToast.show(in: view, message: "附件正在读取，读完后继续发送")
+            BearyToast.show(in: view, message: NSLocalizedString("feedback.attachments_reading_wait", comment: ""))
             return
         }
         proceedWithSubmit()
@@ -1109,7 +1109,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private func proceedWithSubmit() {
         let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !description.isEmpty else {
-            BearyToast.show(in: view, message: "请先填写问题描述")
+            BearyToast.show(in: view, message: NSLocalizedString("feedback.description_required", comment: ""))
             BearyHaptics.rejectionWarning()
             return
         }
@@ -1296,24 +1296,24 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             guard let self = self else { return }
             // 邮件流程结束即删 tmp zip（撰写框持有的是附件数据副本，不读文件）。
             self.cleanupZip()
-            let noun = kind == .logOnly ? "日志" : "反馈"
+            let noun = kind == .logOnly ? NSLocalizedString("feedback.noun_log", comment: "") : NSLocalizedString("feedback.noun_feedback", comment: "")
             switch result {
             case .sent:
-                BearyToast.show(in: self.view, message: "\(noun)已发送")
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.sent_format", comment: ""), noun))
                 BearyHaptics.publishSuccess()
                 BearyAppLog.event(kind == .logOnly ? "feedback log mail sent" : "feedback mail sent")
             case .saved:
-                BearyToast.show(in: self.view, message: "\(noun)已保存为草稿")
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.saved_draft_format", comment: ""), noun))
                 BearyAppLog.event(kind == .logOnly ? "feedback log mail saved" : "feedback mail saved")
             case .cancelled:
-                BearyToast.show(in: self.view, message: "已取消")
+                BearyToast.show(in: self.view, message: NSLocalizedString("feedback.cancelled", comment: ""))
                 BearyAppLog.event(kind == .logOnly ? "feedback log mail cancelled" : "feedback mail cancelled")
             case .failed:
-                BearyToast.show(in: self.view, message: "\(noun)发送失败，请重试")
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.send_failed_format", comment: ""), noun))
                 BearyHaptics.rejectionWarning()
                 BearyAppLog.event(kind == .logOnly ? "feedback log mail failed" : "feedback mail failed")
             @unknown default:
-                BearyToast.show(in: self.view, message: "\(noun)发送失败，请重试")
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.send_failed_format", comment: ""), noun))
                 BearyHaptics.rejectionWarning()
             }
         }
@@ -1377,7 +1377,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                                 : String(format: NSLocalizedString("feedback.attachments_failed", comment: ""), failures))
                         }
                         if budgetRejected > 0 {
-                            parts.append("附件总大小超过 50MB，已跳过 \(budgetRejected) 个附件")
+                            parts.append(String(format: NSLocalizedString("feedback.attachments_over_budget", comment: ""), budgetRejected))
                         }
                         BearyToast.show(in: self.view, message: parts.joined(separator: "；"))
                     }

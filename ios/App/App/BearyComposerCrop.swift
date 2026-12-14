@@ -49,7 +49,7 @@ extension BearyComposerViewController {
             guard let full = BearyImagePrep.jpegData(cropped, maxSide: 1600, quality: 0.92),
                   let thumb = BearyImagePrep.thumbData(cropped, maxSide: 480) else {
                 DispatchQueue.main.async {
-                    self?.showToast(message: "裁剪保存失败，原图未改")
+                    self?.showToast(message: NSLocalizedString("composer.crop_save_failed", comment: ""))
                 }
                 return
             }
@@ -110,7 +110,7 @@ extension BearyComposerViewController {
                 } else {
                     // P1-19：落盘失败时旧文件、旧 key、旧预览一律不动，只 toast，
                     // 不删原图、不走上传——失败的裁剪不丢原图。
-                    self.showToast(message: "裁剪保存失败，原图未改")
+                    self.showToast(message: NSLocalizedString("composer.crop_save_failed", comment: ""))
                     return
                 }
                 // 媒体迁移片4：裁剪只换本地文件，新建／编辑都不

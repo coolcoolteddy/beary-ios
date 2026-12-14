@@ -481,7 +481,7 @@ extension BearyComposerViewController {
         // 全 44×44 都在内容栈内可点；视觉钮只留样子，读屏元素只留命中钮。
         headlineClearHitButton.translatesAutoresizingMaskIntoConstraints = false
         headlineClearHitButton.addTarget(self, action: #selector(clearHeadline), for: .touchUpInside)
-        headlineClearHitButton.accessibilityLabel = "清除标题"
+        headlineClearHitButton.accessibilityLabel = NSLocalizedString("composer.clear_title_accessibility", comment: "")
         headlineClearButton.isAccessibilityElement = false
         contentStack.addSubview(headlineClearHitButton)
         NSLayoutConstraint.activate([

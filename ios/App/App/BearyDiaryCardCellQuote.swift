@@ -200,7 +200,7 @@ extension BearyDiaryCardCell {
         quoteTapId = nil
         quoteTapGoneOrLocked = false
         quoteTapLoadFailed = false
-        quoteView.showGone(message: "引用加载中…")
+        quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
         quoteView.isHidden = false
     }
 
@@ -330,7 +330,7 @@ extension BearyDiaryCardCell {
         if BearyDiaryCardCell.quoteFailedIds.contains(quoteIdValue) {
             quoteTapId = quoteIdValue
             quoteTapLoadFailed = true
-            quoteView.showLoadFailed(message: "引用加载失败，重试")
+            quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
             quoteView.isHidden = false
             return
         }
@@ -397,7 +397,7 @@ extension BearyDiaryCardCell {
                     strongSelf.quoteAwaitingId = nil
                     strongSelf.quoteTapId = quoteIdValue
                     strongSelf.quoteTapLoadFailed = true
-                    strongSelf.quoteView.showLoadFailed(message: "引用加载失败，重试")
+                    strongSelf.quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
                     strongSelf.onNeedsRowReload?()

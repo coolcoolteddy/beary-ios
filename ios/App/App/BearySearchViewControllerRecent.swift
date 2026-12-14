@@ -138,7 +138,7 @@ extension BearySearchViewController {
     func makeRecentHeaderRow() -> UIView {
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "最近搜索"
+        titleLabel.text = NSLocalizedString("search.recent.title", comment: "")
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold)) // beary-lint: allow
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.gray
@@ -155,7 +155,7 @@ extension BearySearchViewController {
         clearButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8) // beary-lint: allow
         clearButton.addTarget(self, action: #selector(clearRecentSearchesTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()
-        clearButton.accessibilityLabel = "清除最近搜索"
+        clearButton.accessibilityLabel = NSLocalizedString("search.recent.clear_accessibility", comment: "")
         let headerSpacer = UIView()
         headerSpacer.translatesAutoresizingMaskIntoConstraints = false
         headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)

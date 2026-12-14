@@ -35,7 +35,7 @@ func bearyMakeWordprintScopeBadge() -> UIView {
     label.font = BearyDynamicType.captionFont()
     label.adjustsFontForContentSizeCategory = true
     label.textColor = BearyColors.gray
-    label.text = "全部篇（含私密）"
+    label.text = NSLocalizedString("profile.wordprint.all_entries", comment: "")
     row.addArrangedSubview(label)
     return row
 }
@@ -126,7 +126,7 @@ final class BearyWordprintView: UIView {
         label.font = BearyDynamicType.sectionTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
-        label.text = "词汇指纹"
+        label.text = NSLocalizedString("profile.wordprint.title", comment: "")
         return label
     }()
 
@@ -212,7 +212,7 @@ final class BearyWordprintView: UIView {
     }
 
     func configure(with wordprint: BearyProfilePersonalLogic.Wordprint) {
-        yearLabel.text = "\(wordprint.year) 年"
+        yearLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""), wordprint.year)
         for arrangedView in scopeContainer.subviews {
             arrangedView.removeFromSuperview()
         }
@@ -271,7 +271,7 @@ final class BearyWordprintView: UIView {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.numberFont()
         countLabel.textColor = BearyColors.gray
-        countLabel.text = "\(item.docCount) 篇 · \(item.totalCount) 次"
+        countLabel.text = String(format: NSLocalizedString("profile.wordprint.counts", comment: ""), item.docCount, item.totalCount)
         // 审计 N3：计数已走 numberFont（scaled），补自动更新开关，与词语同行跟随。
         countLabel.adjustsFontForContentSizeCategory = true
         let wordRowSpacer = UIView()
@@ -331,8 +331,8 @@ final class BearyWordprintView: UIView {
             row.addGestureRecognizer(tap)
             row.isAccessibilityElement = true
             row.accessibilityTraits = .button
-            row.accessibilityLabel = "\(item.word)，出现 \(item.docCount) 篇，总计 \(item.totalCount) 次"
-            row.accessibilityHint = "点按查看篇数与月份分布"
+            row.accessibilityLabel = String(format: NSLocalizedString("profile.wordprint.row_accessibility", comment: ""), item.word, item.docCount, item.totalCount)
+            row.accessibilityHint = NSLocalizedString("profile.wordprint.row_hint", comment: "")
             // VoiceOver 双击走 accessibilityActivate，默认不触发 UITapGestureRecognizer：
             // 与点按共用同一选择动作，进相同月份详情。
             row.onActivate = { [weak self] in self?.selectItem(at: index) ?? false }
@@ -432,7 +432,7 @@ final class BearyWordprintDetailViewController: UIViewController {
         yearLabel.font = BearyDynamicType.secondaryFont()
         yearLabel.adjustsFontForContentSizeCategory = true
         yearLabel.textColor = BearyColors.gray
-        yearLabel.text = "\(year) 年"
+        yearLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
         stack.addArrangedSubview(yearLabel)
 
         stack.addArrangedSubview(bearyMakeWordprintScopeBadge())
@@ -442,14 +442,14 @@ final class BearyWordprintDetailViewController: UIViewController {
         countsLabel.font = BearyDynamicType.smallBodyFont()
         countsLabel.adjustsFontForContentSizeCategory = true
         countsLabel.textColor = BearyColors.ink
-        countsLabel.text = "出现 \(item.docCount) 篇 · 总计 \(item.totalCount) 次"
+        countsLabel.text = String(format: NSLocalizedString("profile.wordprint.detail_counts", comment: ""), item.docCount, item.totalCount)
         stack.addArrangedSubview(countsLabel)
 
         let monthsTitle = UILabel()
         monthsTitle.font = BearyDynamicType.sectionTitleFont()
         monthsTitle.adjustsFontForContentSizeCategory = true
         monthsTitle.textColor = BearyColors.ink
-        monthsTitle.text = "月份分布（按篇数）"
+        monthsTitle.text = NSLocalizedString("profile.wordprint.monthly_title", comment: "")
         stack.addArrangedSubview(monthsTitle)
 
         let maxMonthCount = item.monthDocCounts.values.max() ?? 0
@@ -464,7 +464,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             monthLabel.font = BearyDynamicType.secondaryFont()
             monthLabel.adjustsFontForContentSizeCategory = true
             monthLabel.textColor = BearyColors.ink
-            monthLabel.text = "\(month) 月"
+            monthLabel.text = String(format: NSLocalizedString("profile.wordprint.month_label", comment: ""), month)
             // S1：不定宽，内容自适应——XXXL／特大档下「12 月」也不截断；
             // 12 行标签等宽于最宽一行（见循环后等宽约束），横条左缘对齐，不再吸差。
             monthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -498,7 +498,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             // A10：计数已走 numberFont（scaled），补自动更新开关，与同行月份名同步跟随系统字号。
             countLabel.adjustsFontForContentSizeCategory = true
             countLabel.textColor = BearyColors.gray
-            countLabel.text = "\(monthCount) 篇"
+            countLabel.text = String(format: NSLocalizedString("profile.wordprint.month_count", comment: ""), monthCount)
             row.addArrangedSubview(monthLabel)
             row.addArrangedSubview(barBackground)
             row.addArrangedSubview(countLabel)
@@ -519,7 +519,7 @@ final class BearyWordprintDetailViewController: UIViewController {
         footnote.font = BearyDynamicType.captionFont()
         footnote.adjustsFontForContentSizeCategory = true
         footnote.textColor = BearyColors.gray
-        footnote.text = "只显示篇数与月份分布，不展示正文。"
+        footnote.text = NSLocalizedString("profile.wordprint.footnote", comment: "")
         stack.addArrangedSubview(footnote)
     }
 
