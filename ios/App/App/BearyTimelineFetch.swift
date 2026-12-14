@@ -56,6 +56,11 @@ extension BearyTimelineViewController {
         // 失败态会顶掉已落表的种子内容；静默对齐／下拉／重载都走这里，种子态一律跳过。
         // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
         if BearyScreenshotSeed.isSeedEnabled {
+            // 矩阵空／失败态（截图测试 53／54）：缓存快照已落表，
+            // 强制态在此顶掉种子内容置空／失败态；无强制态照旧跳过。
+            if BearyDevPreviewState.forcedTimeline != .none {
+                applyDevForcedTimeline()
+            }
             completion?()
             return
         }
