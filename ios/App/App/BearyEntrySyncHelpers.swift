@@ -93,6 +93,21 @@ extension BearyEntrySync {
         }
     }
 
+    /// 日记落盘写同步版：调用方后台串行逐篇写、需要当场知道成败时用
+    /// （导入补图／空篇不占去重键都依赖写结果）。与 runDiaryDiskWrite
+    /// 同队互斥、同样记写盘代际与退出清理复核；代次已变回 false 不写。
+    /// 不得在同步串行队列上调用（queue.sync 等自己死锁），也不得在
+    /// 主线程调用（等同步轮次会卡界面）。
+    @discardableResult
+    func runDiaryDiskWriteSync(accountId: Int, _ work: () -> Bool) -> Bool {
+        let generation = purgeGeneration(forAccountId: accountId)
+        return queue.sync {
+            guard generation == purgeGeneration(forAccountId: accountId) else { return false }
+            diaryWriteSequence += 1
+            return work()
+        }
+    }
+
     /// 回收站落盘写投递口：走同步队列，不卡主线程。代际不在此记——
     /// 各回收站写入口（prependDeleted／saveAll／removeItem）已在写锁内
     /// 记一次（见 noteTrashWrite），本入口再记会重复计数（回收站页

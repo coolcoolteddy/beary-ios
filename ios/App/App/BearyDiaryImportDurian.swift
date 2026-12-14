@@ -34,16 +34,16 @@ extension BearyDiaryImport {
             $0.name.components(separatedBy: "/").count < $1.name.components(separatedBy: "/").count
         }
         guard let dbEntry = dbCandidates.first,
-              let database = DurianDatabase(data: dbEntry.data) else { return nil }
+              let database = DurianDatabase(entry: dbEntry) else { return nil }
         let dbDir = (dbEntry.name.lowercased() as NSString).deletingLastPathComponent
         let imagePrefix = dbDir.isEmpty ? "image/" : dbDir + "/image/"
-        var imageFiles: [String: Data] = [:]
+        var imageFiles: [String: PhotoSource] = [:]
         for file in files {
             let lower = file.name.lowercased()
             if lower.hasPrefix(imagePrefix) {
-                imageFiles["image/" + String(lower.dropFirst(imagePrefix.count))] = file.data
+                imageFiles["image/" + String(lower.dropFirst(imagePrefix.count))] = file.photoSource
             } else if lower.hasPrefix("image/"), imageFiles[lower] == nil {
-                imageFiles[lower] = file.data
+                imageFiles[lower] = file.photoSource
             }
         }
         var tagNames: [String: String] = [:]
@@ -59,7 +59,7 @@ extension BearyDiaryImport {
                   let name = tagNames[tagId] else { continue }
             diaryTags[diaryId, default: []].append(name)
         }
-        var diaryPhotos: [String: [Data]] = [:]
+        var diaryPhotos: [String: [PhotoSource]] = [:]
         var diarySkippedMedia: [String: Int] = [:]
         for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") ?? [] {
             guard let diaryId = row["diary_id"] as? String,
@@ -68,11 +68,11 @@ extension BearyDiaryImport {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }
-            guard let data = imageFiles["image/" + name.lowercased()] else {
+            guard let photo = imageFiles["image/" + name.lowercased()] else {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }
-            diaryPhotos[diaryId, default: []].append(data)
+            diaryPhotos[diaryId, default: []].append(photo)
         }
         var entries: [ImportEntry] = []
         var skippedMedia = 0
@@ -125,26 +125,37 @@ extension BearyDiaryImport {
     }
 }
 
-/// 榴莲数据库只读打开器：库字节先写临时文件，再 SQLITE_OPEN_READONLY 打开；
-/// 释放时关闭并删掉临时文件。库本身绝不写入。
+/// 榴莲数据库只读打开器：ZIP 解压产物已有临时文件时直接
+/// SQLITE_OPEN_READONLY 打开（不整库读进内存再写一份）；只有内存
+/// 字节来源才先写临时文件。释放时关闭，自建临时文件一并删，解压
+/// 临时目录归 ParseResult 清理。库本身绝不写入。
 private final class DurianDatabase {
     private var db: OpaquePointer?
-    private let tempURL: URL
+    private let tempURL: URL?
 
-    init?(data: Data) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("durian-import-\(UUID().uuidString).db")
-        do {
-            try data.write(to: url)
-        } catch {
-            return nil
+    init?(entry: BearyDiaryImport.ZipReader.FileEntry) {
+        let url: URL
+        if let fileURL = entry.fileURL {
+            url = fileURL
+            tempURL = nil
+        } else {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("durian-import-\(UUID().uuidString).db")
+            do {
+                try entry.data.write(to: temp)
+            } catch {
+                return nil
+            }
+            url = temp
+            tempURL = temp
         }
-        tempURL = url
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               let opened = handle else {
             sqlite3_close(handle)
-            try? FileManager.default.removeItem(at: url)
+            if let tempURL = tempURL {
+                try? FileManager.default.removeItem(at: tempURL)
+            }
             return nil
         }
         db = opened
@@ -154,7 +165,9 @@ private final class DurianDatabase {
         if let db = db {
             sqlite3_close(db)
         }
-        try? FileManager.default.removeItem(at: tempURL)
+        if let tempURL = tempURL {
+            try? FileManager.default.removeItem(at: tempURL)
+        }
     }
 
     /// 只读查询：返回行字典（TEXT→String，INTEGER→Int64，REAL→Double）。
