@@ -11,7 +11,10 @@ import UIKit
 // 自定义图片走系统图片选择器（编辑资料同款 PHPicker）＋ Mantis 固定 1:1
 // 裁剪（App 唯一裁剪实现），缩到 512px 存本地；保存后后台上传 R2 拿 key
 // 随本同步（失败不拦保存，下轮同步自愈）；自定义纯色 #RRGGBB 存模型，
-// 随本同步。数据模型不变（coverTheme＋自定义图/纯色字段同前）。
+// 随本同步。封面字体（2026-12-09 Li 定 25 款、2026-12-14 实现）：
+// 封面网格下加字体选择（中文 10＋英文 15 两行横滑，字体名用自身字体
+// 显示），选完把本名按该字体印在封面上（选中格实时预览，抽屉／本内页
+// 同款封面视图自动生效）；从未选过不印、保持旧样子。
 // 输入框在页面里竖滚，与 Messages 同款标准做法；键盘升起时只垫 scrollView 底 inset。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
@@ -42,6 +45,9 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private var pendingCoverImageChanged = false
     /// 待存自定义纯色（#RRGGBB）；nil = 未选或已清掉。
     private var pendingCoverColorHex: String?
+    /// 待存封面字体 id（BearyBookCoverFont）；nil = 从未选过、不印本名。
+    /// 编辑存量本带入原值，点字体片才改；选系统字体是显式 id 不是 nil。
+    private var selectedCoverFont: String?
     /// 封面选项：一格自定义在前，15 款主题在后（默认格已去掉，只在编辑页
     /// 滤掉 none，不动 allThemeRawValues——播种逻辑与测试还在用它）。
     private var coverChoices: [CoverChoice] {
@@ -58,7 +64,16 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private let nameField = UITextField()
     private let coverLabel = UILabel()
     private let collectionView: UICollectionView
+    private let fontLabel = UILabel()
+    private let chineseFontLabel = UILabel()
+    private let englishFontLabel = UILabel()
+    private var fontChips: [UIButton] = []
+    private var fontScrollViews: [UIScrollView] = []
+    private var didScrollFontChipsToSelected = false
     private let saveButton: BearyButton
+
+    /// 字体片高（命中目标 44pt）。
+    private static let fontChipHeight: CGFloat = 44
 
     private var lastPreferredSheetHeight: CGFloat = 0
     private var pendingSheetHeight: CGFloat?
@@ -91,6 +106,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         self.saveButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("books.save", comment: ""))
+        self.selectedCoverFont = book?.coverFont
         super.init(nibName: nil, bundle: nil)
         nameField.text = book?.name
     }
@@ -118,6 +134,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         super.viewDidLayoutSubviews()
         updateGridItemSize()
         updatePreferredSheetHeight()
+        scrollFontChipsToSelectedIfNeeded()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -175,6 +192,22 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         collectionView.isScrollEnabled = false
         collectionView.register(BearyDiaryBookCoverCell.self, forCellWithReuseIdentifier: "BearyDiaryBookCoverCell")
 
+        fontLabel.translatesAutoresizingMaskIntoConstraints = false
+        fontLabel.font = BearyDynamicType.secondaryFont()
+        fontLabel.adjustsFontForContentSizeCategory = true
+        fontLabel.textColor = BearyColors.ink
+        fontLabel.text = NSLocalizedString("books.cover_font", comment: "")
+        for (label, key) in [(chineseFontLabel, "books.cover_font.chinese"), (englishFontLabel, "books.cover_font.english")] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.font = BearyDynamicType.captionFont()
+            label.adjustsFontForContentSizeCategory = true
+            label.textColor = BearyColors.gray
+            label.text = NSLocalizedString(key, comment: "")
+        }
+        let chineseFontRow = makeFontRow(fonts: BearyBookCoverFont.chinese)
+        let englishFontRow = makeFontRow(fonts: BearyBookCoverFont.english)
+        refreshFontChips()
+
         saveButton.translatesAutoresizingMaskIntoConstraints = false
         saveButton.addTarget(self, action: #selector(didTapSave), for: .touchUpInside)
         saveButton.bearyAddPressFeedback()
@@ -183,7 +216,15 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         stackView.addArrangedSubview(nameField)
         stackView.addArrangedSubview(coverLabel)
         stackView.addArrangedSubview(collectionView)
+        stackView.addArrangedSubview(fontLabel)
+        stackView.addArrangedSubview(chineseFontLabel)
+        stackView.addArrangedSubview(chineseFontRow)
+        stackView.addArrangedSubview(englishFontLabel)
+        stackView.addArrangedSubview(englishFontRow)
         stackView.setCustomSpacing(BearySpace.xl, after: nameField)
+        stackView.setCustomSpacing(BearySpace.xl, after: collectionView)
+        stackView.setCustomSpacing(BearySpace.sm, after: chineseFontLabel)
+        stackView.setCustomSpacing(BearySpace.sm, after: englishFontLabel)
         // 保存钮钉底不进滚动区：内容超 detent 88% 封顶时打开也看得见保存。
         view.addSubview(saveButton)
         NSLayoutConstraint.activate([
@@ -230,8 +271,93 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         }
     }
 
+    /// 一行横滑字体片：字体名用自身字体显示，选中态橙描边＋浅橙底＋
+    /// 墨色字（与封面格选中态同语言，不只靠颜色深浅，读屏带 selected）。
+    private func makeFontRow(fonts: [BearyBookCoverFont]) -> UIScrollView {
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.delaysContentTouches = false
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .center
+        scrollView.addSubview(row)
+        NSLayoutConstraint.activate([
+            scrollView.heightAnchor.constraint(equalToConstant: Self.fontChipHeight),
+            row.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            row.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            row.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
+        ])
+        for font in fonts {
+            let chip = UIButton(type: .custom)
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.tag = fontChips.count
+            chip.setTitle(font.displayName, for: .normal)
+            chip.titleLabel?.font = font.uiFont(size: BearyDynamicType.secondaryFont().pointSize + 2)
+            chip.titleLabel?.lineBreakMode = .byTruncatingTail
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+            chip.backgroundColor = BearyColors.surface2
+            chip.layer.cornerRadius = Self.fontChipHeight / 2
+            chip.accessibilityLabel = font.displayName
+            chip.addTarget(self, action: #selector(fontChipTapped(_:)), for: .touchUpInside)
+            chip.bearyAddPressFeedback()
+            chip.heightAnchor.constraint(equalToConstant: Self.fontChipHeight).isActive = true
+            row.addArrangedSubview(chip)
+            fontChips.append(chip)
+        }
+        fontScrollViews.append(scrollView)
+        return scrollView
+    }
+
+    private func refreshFontChips() {
+        for (index, chip) in fontChips.enumerated() {
+            let selected = BearyBookCoverFont.all[index].id == selectedCoverFont
+            chip.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
+            chip.backgroundColor = selected ? BearyColors.alpha(BearyColors.orange, 0.15) : BearyColors.surface2
+            chip.layer.borderWidth = selected ? 2 : 1
+            chip.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : BearyColors.line
+            if selected {
+                chip.accessibilityTraits.insert(.selected)
+            } else {
+                chip.accessibilityTraits.remove(.selected)
+            }
+        }
+    }
+
+    @objc private func fontChipTapped(_ sender: UIButton) {
+        guard fontChips.indices.contains(sender.tag) else { return }
+        selectedCoverFont = BearyBookCoverFont.all[sender.tag].id
+        refreshFontChips()
+        refreshCoverNamePreview()
+    }
+
+    /// 打开时把已选字体片滚进可见区（只做一次，不抢用户横滑）。
+    private func scrollFontChipsToSelectedIfNeeded() {
+        guard !didScrollFontChipsToSelected, let selectedCoverFont = selectedCoverFont,
+              let index = BearyBookCoverFont.all.firstIndex(where: { $0.id == selectedCoverFont }),
+              fontChips.indices.contains(index) else { return }
+        let chip = fontChips[index]
+        guard chip.bounds.width > 0, let scrollView = fontScrollViews.first(where: { chip.isDescendant(of: $0) }) else { return }
+        didScrollFontChipsToSelected = true
+        let rect = chip.convert(chip.bounds, to: scrollView)
+        scrollView.scrollRectToVisible(rect.insetBy(dx: -BearySpace.lg, dy: 0), animated: false)
+    }
+
+    /// 选中封面格上的本名预览随名字／字体即时更新（只刷那一格，
+    /// 不整表 reload 重建景深预览）。
+    private func refreshCoverNamePreview() {
+        guard let index = coverChoices.firstIndex(of: selectedChoice),
+              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? BearyDiaryBookCoverCell else { return }
+        cell.updateCoverNamePreview(name: nameField.text, fontId: selectedCoverFont)
+    }
+
     @objc private func nameChanged() {
         updateSaveEnabled()
+        refreshCoverNamePreview()
     }
 
     private func updateSaveEnabled() {
@@ -289,7 +415,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             hex = nil
             key = nil
         }
-        guard BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: hex) else {
+        guard BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: hex, coverFont: selectedCoverFont) else {
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
@@ -299,6 +425,9 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         updated.customCoverImageFileName = fileName
         updated.customCoverImageKey = key
         updated.customCoverColorHex = hex
+        if let selectedCoverFont = selectedCoverFont {
+            updated.coverFont = selectedCoverFont
+        }
         if let data = coverData {
             uploadCoverImageKey(data: data, bookId: book.id, fileName: fileName)
         }
@@ -316,7 +445,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             let accountId = SessionManager.shared.currentUser?.id ?? -1
             guard let current = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == bookId }),
                   current.customCoverImageFileName == fileName else { return }
-            _ = BearyDiaryBookStore.renameBook(accountId: accountId, bookId: bookId, name: current.name, coverTheme: current.coverTheme, customCoverImageFileName: current.customCoverImageFileName, customCoverImageKey: uploadedKey, customCoverColorHex: current.customCoverColorHex)
+            _ = BearyDiaryBookStore.renameBook(accountId: accountId, bookId: bookId, name: current.name, coverTheme: current.coverTheme, customCoverImageFileName: current.customCoverImageFileName, customCoverImageKey: uploadedKey, customCoverColorHex: current.customCoverColorHex, coverFont: current.coverFont)
         }
     }
 
@@ -329,7 +458,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         } else {
             hex = nil
         }
-        guard var created = BearyDiaryBookStore.createBook(accountId: accountId, name: name, coverTheme: selectedTheme.rawValue, customCoverColorHex: hex) else {
+        guard var created = BearyDiaryBookStore.createBook(accountId: accountId, name: name, coverTheme: selectedTheme.rawValue, customCoverColorHex: hex, coverFont: selectedCoverFont) else {
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
@@ -337,7 +466,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
            let image = pendingCoverImage,
            let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality),
            let saved = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: created.id, data: data),
-           BearyDiaryBookStore.renameBook(accountId: accountId, bookId: created.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: saved, customCoverColorHex: nil) {
+           BearyDiaryBookStore.renameBook(accountId: accountId, bookId: created.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: saved, customCoverColorHex: nil, coverFont: selectedCoverFont) {
             created.customCoverImageFileName = saved
             // 新图后台上传拿 key（同重命名口径：失败不拦、同步自愈）。
             uploadCoverImageKey(data: data, bookId: created.id, fileName: saved)
@@ -536,28 +665,46 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         applySelected(false)
     }
 
-    func configure(theme: BearyProfileViewController.FestivalTheme, selected: Bool) {
+    /// 本格封面种类决定的本名样式（选中格预览用，名字／字体变时重刷）。
+    private var coverNameStyle: BearyDiaryBookCoverView.CoverNameStyle = .onDefault
+
+    func configure(theme: BearyProfileViewController.FestivalTheme, selected: Bool, coverName: String?, coverFontId: String?) {
         // 只有选中格开景深视差：选了哪款哪款动，其余格静态海报防图集爆内存。
         coverView.configure(theme: theme, parallax: selected)
         plusImageView.isHidden = true
         titleLabel.text = theme.title
+        coverNameStyle = theme == .none ? .onDefault : .onImageOrTheme
+        if selected {
+            coverView.setCoverNamePreview(name: coverName, fontId: coverFontId, style: coverNameStyle)
+        }
         applySelected(selected)
+    }
+
+    /// 名字／字体变化时只刷选中格的本名预览，不重建封面。
+    func updateCoverNamePreview(name: String?, fontId: String?) {
+        coverView.setCoverNamePreview(name: name, fontId: fontId, style: coverNameStyle)
     }
 
     /// 自定义格：有图贴图、其次整格纯色，都没有只留纯底色＋加号
     /// （点按打开自定义封面页）。
-    func configureCustom(image: UIImage?, hex: String?, selected: Bool) {
+    func configureCustom(image: UIImage?, hex: String?, selected: Bool, coverName: String?, coverFontId: String?) {
         if let image = image {
             coverView.configure(image: image)
             plusImageView.isHidden = true
+            coverNameStyle = .onImageOrTheme
         } else if let hex = hex, let color = BearyDiaryBookCoverView.color(fromHex: hex) {
             coverView.configure(color: color)
             plusImageView.isHidden = true
+            coverNameStyle = .onSolid(color)
         } else {
             coverView.configure(theme: .none)
             plusImageView.isHidden = false
+            coverNameStyle = .onDefault
         }
         titleLabel.text = NSLocalizedString("books.cover_custom", comment: "")
+        if selected {
+            coverView.setCoverNamePreview(name: coverName, fontId: coverFontId, style: coverNameStyle)
+        }
         applySelected(selected)
     }
 }
@@ -574,10 +721,10 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
         }
         switch coverChoices[indexPath.item] {
         case .custom:
-            cell.configureCustom(image: pendingCoverImage, hex: pendingCoverColorHex, selected: selectedChoice == .custom)
+            cell.configureCustom(image: pendingCoverImage, hex: pendingCoverColorHex, selected: selectedChoice == .custom, coverName: nameField.text, coverFontId: selectedCoverFont)
             cell.accessibilityLabel = NSLocalizedString("books.cover_custom", comment: "")
         case .theme(let theme):
-            cell.configure(theme: theme, selected: selectedChoice == .theme(theme))
+            cell.configure(theme: theme, selected: selectedChoice == .theme(theme), coverName: nameField.text, coverFontId: selectedCoverFont)
             cell.accessibilityLabel = theme.title
         }
         return cell

@@ -42,6 +42,11 @@ struct BearyDiaryBook: Codable, Equatable {
     var customCoverImageKey: String? = nil
     /// 自定义纯色封面（#RRGGBB）；nil = 未设置。老文件无此字段时缺省 nil。
     var customCoverColorHex: String? = nil
+    /// 封面字体（2026-12-09 Li 定 25 款，2026-12-14 实现）：字体目录 id
+    /// （见 BearyBookCoverFont，如 "songti"／"georgia"；"system"／"sf" 为
+    /// 显式选的系统字体）。nil = 从未选过，封面不印本名、保持旧样子；
+    /// 选过（含系统）才把本名按该字体印在封面上。老文件无此字段缺省 nil。
+    var coverFont: String? = nil
     var createdAt: Double
     /// 最后改动（秒；0 = 老文件无此字段，同步时退回 createdAt）。
     /// 建本时与 createdAt 相同，改名时刷新；同步 last-write-wins 按它判定。
@@ -241,7 +246,7 @@ enum BearyDiaryBookStore {
     }
 
     @discardableResult
-    static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, fixedId: String? = nil) -> BearyDiaryBook? {
+    static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, fixedId: String? = nil, coverFont: String? = nil) -> BearyDiaryBook? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var state = loadState(accountId: accountId)
@@ -254,6 +259,7 @@ enum BearyDiaryBookStore {
         book.customCoverImageFileName = customCoverImageFileName
         book.customCoverImageKey = customCoverImageKey
         book.customCoverColorHex = customCoverColorHex
+        book.coverFont = coverFont
         book.updatedAt = now
         book.sortOrder = state.books.count
         state.books.append(book)
@@ -372,7 +378,7 @@ enum BearyDiaryBookStore {
     }
 
     @discardableResult
-    static func renameBook(accountId: Int, bookId: String, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil) -> Bool {
+    static func renameBook(accountId: Int, bookId: String, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, coverFont: String? = nil) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         var state = loadState(accountId: accountId)
@@ -383,6 +389,11 @@ enum BearyDiaryBookStore {
         state.books[index].customCoverImageFileName = customCoverImageFileName
         state.books[index].customCoverImageKey = customCoverImageKey
         state.books[index].customCoverColorHex = customCoverColorHex
+        // 封面字体 nil = 保留原值：同步回写（补 R2 key 等）不传字体时不
+        // 把已选字体清掉；清回不印没有入口，选系统字体是显式 "system"。
+        if let coverFont = coverFont {
+            state.books[index].coverFont = coverFont
+        }
         state.books[index].updatedAt = Date().timeIntervalSince1970
         guard saveState(accountId: accountId, state: state) else { return false }
         // 封面换成主题／纯色时，旧自定义图片文件随之清掉，不留孤儿文件；
@@ -463,6 +474,12 @@ enum BearyDiaryBookStore {
                 // 推本时自愈上传；本地 key 一旦有值，远端即为真相。
                 let local = state.books[index]
                 var merged = book
+                // 封面字体：远端无此字段（服务端尚未带／旧版设备推的本）
+                // 只是不知情，不是清除——保留本地已选字体；远端显式值
+                // （含 "system"）以远端为准，iCloud 带得过来。
+                if merged.coverFont == nil {
+                    merged.coverFont = local.coverFont
+                }
                 if let localKey = local.customCoverImageKey, localKey == book.customCoverImageKey,
                    let fileName = local.customCoverImageFileName {
                     merged.customCoverImageFileName = fileName

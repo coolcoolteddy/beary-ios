@@ -245,6 +245,10 @@ enum BearyCloudKitRecord {
         record["bookId"] = book.id as CKRecordValue
         record["name"] = book.name as CKRecordValue
         record["coverTheme"] = book.coverTheme as CKRecordValue
+        // 封面字体 id；未选过不占字段，解回 nil 与未选同义。
+        // 注意：生产 CloudKit schema 须先在 Dashboard 部署 coverFont
+        // 字段，否则带此字段的保存会被生产环境拒（见 PR 说明）。
+        if let coverFont = book.coverFont { record["coverFont"] = coverFont as CKRecordValue }
         record["sortOrder"] = book.sortOrder as CKRecordValue
         record["updatedAt"] = BearyBookSync.updatedAtMs(of: book) as CKRecordValue
         record["deleted"] = 0 as CKRecordValue
@@ -263,6 +267,7 @@ enum BearyCloudKitRecord {
             bookId: bookId,
             name: name,
             coverTheme: coverTheme,
+            coverFont: string(record, "coverFont"),
             sortOrder: Int(sortOrder),
             updatedAt: updatedAt,
             deleted: int64(record, "deleted").map(Int.init) ?? 0)
