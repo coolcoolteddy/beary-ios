@@ -695,7 +695,8 @@ struct AnnualReportData {
         var tagFirstSeen: [String: Int] = [:]
         var tagOrder = 0
         for entry in yearEntries {
-            for tag in entry.tags ?? [] {
+            var seenTags = Set<String>()
+            for tag in entry.tags ?? [] where seenTags.insert(tag).inserted {
                 tagOrder += 1
                 if tagFirstSeen[tag] == nil { tagFirstSeen[tag] = tagOrder }
                 tagCounts[tag, default: 0] += 1
@@ -706,13 +707,12 @@ struct AnnualReportData {
             return (tagFirstSeen[$0.name] ?? 0) < (tagFirstSeen[$1.name] ?? 0)
         }.prefix(3).map { $0 }
 
-        // 城市：locationCity 为主、locationName 兜底；平手按先出现。
+        // 城市：只认市级归一结果，精确地点名不进城市榜；平手按先出现。
         var cityCounts: [String: Int] = [:]
         var cityFirstSeen: [String: Int] = [:]
         var cityOrder = 0
         for entry in yearEntries {
-            let rawCity = entry.locationCity ?? entry.locationName
-            guard let city = rawCity?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty else { continue }
+            guard let city = BearyLocationDisplay.normalizedCityName(city: entry.locationCity, name: entry.locationName) else { continue }
             cityOrder += 1
             if cityFirstSeen[city] == nil { cityFirstSeen[city] = cityOrder }
             cityCounts[city, default: 0] += 1

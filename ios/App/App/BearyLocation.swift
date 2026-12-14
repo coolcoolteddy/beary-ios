@@ -122,6 +122,40 @@ enum BearyLocationDisplay {
         return nil
     }
 
+    /// 年度回顾/报告城市榜归一：只认市级名，精确地点（街道门牌、社区、
+    /// 店名）绝不进城市榜。locationCity 来自 placemark.locality 本应是市级，
+    /// 但存量数据可能被精确名污染，含数字或地址/POI 标记的一律拒绝；
+    /// 无 city 时仅当 locationName 整串本身是市/自治州/地区/盟级才采用。
+    /// 返回规范名（去空白、去重复市尾缀），同城不同写法归一去重。
+    static func normalizedCityName(city: String?, name: String?) -> String? {
+        func clean(_ value: String?) -> String? {
+            let t = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        // 标记字面量用 unicode 转义：是匹配数据不是界面文案，不进本地化目录。
+        let addressMarkers = ["\u{53F7}", "\u{5F04}", "\u{5DF7}", "\u{793E}\u{533A}", "\u{5C0F}\u{533A}", "\u{6751}", "\u{5E7F}\u{573A}", "\u{5927}\u{53A6}", "\u{5546}\u{573A}", "\u{5496}\u{5561}", "\u{9152}\u{5E97}", "\u{5B66}\u{6821}", "\u{533B}\u{9662}", "\u{516C}\u{56ED}", "\u{8F66}\u{7AD9}", "\u{673A}\u{573A}"]
+        func looksLikeAddress(_ value: String) -> Bool {
+            if value.contains(where: { $0.isNumber }) { return true }
+            if addressMarkers.contains(where: { value.contains($0) }) { return true }
+            if (value.contains("\u{8DEF}") || value.contains("\u{8857}")) && value.count > 4 { return true }
+            if !value.hasSuffix("\u{5E02}") && ["\u{533A}", "\u{53BF}", "\u{8857}\u{9053}", "\u{4E61}", "\u{9053}", "\u{6BB5}"].contains(where: { value.hasSuffix($0) }) { return true }
+            return false
+        }
+        func canonical(_ value: String) -> String {
+            var result = value.replacingOccurrences(of: " ", with: "")
+            while result.hasSuffix("\u{5E02}\u{5E02}") { result = String(result.dropLast()) }
+            return result
+        }
+        if let city = clean(city), city.count <= 16, !looksLikeAddress(city) {
+            return canonical(city)
+        }
+        if let name = clean(name), name.count <= 12, !looksLikeAddress(name),
+           ["\u{5E02}", "\u{81EA}\u{6CBB}\u{5DDE}", "\u{5730}\u{533A}", "\u{76DF}"].contains(where: { name.hasSuffix($0) }) {
+            return canonical(name)
+        }
+        return nil
+    }
+
     /// 写路径地名派生（搜索结果/逆地理编码/附近 POI 共用）：优先用
     /// placemark.name，缺失时拼路名＋门牌号；结果统一过地址去重
     /// （见 dedupedAddressName），不把重复段存进日记。
