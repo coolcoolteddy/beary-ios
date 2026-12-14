@@ -466,7 +466,8 @@ enum BearyScrollAnchor {
 // MARK: - Sheet/居中模态统一口径（B 批）
 
 /// 底 sheet 与居中模态的共享 chrome：悬浮圆角上 28／下跟屏幕角同心（2026-12-13 Li 定，见下 token）、抓手 40×4（顶距 10、圆角 2）、
-/// 遮罩 scrim 0.45。B 批前四处各写各的数值（恰好同值），改一处即全跟走，防再分裂。
+/// 遮罩 scrim 浅 0.32／深 0.45（2026-12-14 Li 定调暗融合：浅色遮罩加深
+/// 反而拉大与卡的明度差更脱离，浅色减淡、深色不动）。改一处即全跟走。
 /// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
 /// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 0.26s 淡入。
 /// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 scrimColor 等值
@@ -548,8 +549,12 @@ enum BearySheetChrome {
     static let listTopPadding: CGFloat = 6
     static let listBottomPadding: CGFloat = 10
     static let listRowElementSpacing: CGFloat = 8
-    static let scrimAlpha: CGFloat = 0.45
-    static var scrimColor: UIColor { BearyColors.scrim.withAlphaComponent(scrimAlpha) }
+    /// 遮罩 alpha 分深浅（2026-12-14 Li 定）：浅 0.32／深 0.45。
+    /// 动态色按 trait 解析，深浅切换跟随；勿对动态色直接
+    /// withAlphaComponent 固化当前 trait（见 BearyColors.alpha 注释）。
+    static var scrimColor: UIColor { UIColor { t in
+        UIColor(white: 0, alpha: t.userInterfaceStyle == .dark ? 0.45 : 0.32)
+    } }
     /// 影色与 BearyShadow 同口径（2026-12-14 批1暖灰）：旧三档已直走
     /// BearyShadow.warmGrayColor，本入口保留转发，免外部引用断裂。
     static var shadowColor: CGColor { BearyShadow.warmGrayColor }

@@ -112,7 +112,8 @@ enum BearyColors {
     /// 页面分层（2026-11-07 微明度定版，2026-12-14 统一优化批1改值）：
     /// surface0 页面底（与 bg 同值）、surface1 页上卡片（深 #17171B／浅 #F2F2F7）、
     /// surface2 输入框／chip／嵌块（深 #1F1F24／浅 #EAEAEA 不变）、
-    /// surface3 sheet／弹窗（深 #26262C／浅纯白，旧与 surface1 同值使「弹窗高一档」不存在）。
+    /// surface3 sheet／弹窗（深 #1F1F25／浅 #F2F2F7，2026-12-14 Li 定调暗：
+    /// 旧深 #26262C／浅纯白太亮、与背景脱离，压暗一档与页面融合）。
     /// 高对比分支等比拉大阶差（深色按与 bg 的明度差 ×1.7、浅色逐档加深），
     /// 且 surface3 高对比不再与 surface1 同值。
     static var surface0: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 11.0/255.0, green: 11.0/255.0, blue: 13.0/255.0, alpha: 1) : .white } }
@@ -135,29 +136,31 @@ enum BearyColors {
             // 浅色高对比仍纯白：与加深后的 surface1 阶差反而拉大，不再压灰。
             return t.userInterfaceStyle == .dark ? UIColor(red: 57.0/255.0, green: 57.0/255.0, blue: 66.0/255.0, alpha: 1) : .white
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 38.0/255.0, green: 38.0/255.0, blue: 44.0/255.0, alpha: 1) : .white
+        return t.userInterfaceStyle == .dark ? UIColor(red: 31.0/255.0, green: 31.0/255.0, blue: 37.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 242.0/255.0, blue: 247.0/255.0, alpha: 1)
     } }
     /// 顶栏底（unslop 06：标签页顶栏灰底统一口径）：浅色纯白／深色 surface1。
     /// 浅色与页面底同值（白），深色比页面底高一档、与卡片同值。
     static var topBar: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white } }
-    /// 底部弹窗内分组卡片底（Threads 式分组，2026-11-30 Li 定；
-    /// 2026-12-14 批1随 surface 改值跟随）：弹窗底 surface3 现为浅纯白／
-    /// 深 #26262C，卡片须与弹窗底错开一档——浅色走 surface1 #F2F2F7
-    /// （旧纯白卡压纯白弹窗底边界全失）、深色走 surface2 #1F1F24
-    /// （比弹窗底暗一档）。直接 resolved 跟随两档 token（含高对比分支），
+    /// 底部弹窗内卡片底兜底（Threads 式分组，2026-11-30 Li 定）：
+    /// 分组弹窗实际卡色由 groupedSheetCard 覆盖（见下），本值只作
+    /// BearySheetCardView 未覆盖时的兜底——浅 surface1／深 surface2，
+    /// 与调暗后弹窗底同档相近，新增用处须显式选 groupedSheetCard
+    /// 或与底错开一档。直接 resolved 跟随两档 token（含高对比分支），
     /// 不再写死数值。卡片无描边（2026-12-06 Li 定：分层只用颜色
     /// 微明度区分，不加描边框）；边界靠底色差＋圆角剪影＋16pt 边距认出。
     static var sheetCard: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark ? BearyColors.surface2.resolvedColor(with: t) : BearyColors.surface1.resolvedColor(with: t)
     } }
-    /// 选项弹窗微明度分组专用底/卡（2026-12-14 Li 定，Threads 式灰底白卡）：
-    /// 弹窗底两档都走 surface1（浅 #F2F2F7／深 #17171B），分组卡浅纯白／
-    /// 深 surface3 #26262C（深色拉开两档，卡边才认得出）。不全局翻
-    /// surface3/sheetCard——输入/网格/公告等第二期再统一，过渡期两套底并存。
-    static var groupedSheetBackground: UIColor { BearyColors.surface1 }
-    static var groupedSheetCard: UIColor { UIColor { t in
-        t.userInterfaceStyle == .dark ? BearyColors.surface3.resolvedColor(with: t) : .white
+    /// 选项弹窗微明度分组专用底/卡（2026-12-14 Li 定，Threads 式灰底白卡；
+    /// 同日 Li 再定调暗：旧浅底 #F2F2F7／白卡、深底 #17171B／卡 #26262C
+    /// 太亮与背景脱离，底卡各压暗一档、微明度差保留）：底浅 #E5E5EB／
+    /// 深 #13131A，卡浅 #F2F2F7／深 #1F1F25（卡与普通弹窗 surface3 同档）。
+    /// 普通弹窗（含网格/公告/草稿等未分组者）底走 surface3 同值，
+    /// 两套底已对齐同档，不再并存两套亮度。
+    static var groupedSheetBackground: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 19.0/255.0, green: 19.0/255.0, blue: 26.0/255.0, alpha: 1) : UIColor(red: 229.0/255.0, green: 229.0/255.0, blue: 235.0/255.0, alpha: 1)
     } }
+    static var groupedSheetCard: UIColor { BearyColors.surface3 }
     /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
     /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
