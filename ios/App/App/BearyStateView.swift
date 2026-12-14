@@ -85,6 +85,10 @@ final class BearyStateView: UIView {
     private var fadeOutInFlight = false
     /// polish-p3-31：错误态播报去重（同一文案重复 configure 不重复播报）。
     private var lastAnnouncedErrorText: String?
+    /// configure 时还没挂进 window 的错误文案：挂窗后补播报一次。
+    /// 时间线失败态先 configure 再赋给 tableView.backgroundView，
+    /// configure 当刻 window 为 nil，只靠当刻播报会被整段吞掉。
+    private var pendingErrorAnnouncement: String?
 
     /// 状态切换淡入淡出（视觉清单 Grok 项 5.2）：只动本视图 alpha（0.18s
     /// curveEaseOut，BearyMotion.localStateDuration），各页显隐条件一字不动。减动效时直接设终值。
@@ -185,8 +189,8 @@ final class BearyStateView: UIView {
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
-        subtitleLabel.numberOfLines = 2
-        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
@@ -238,6 +242,16 @@ final class BearyStateView: UIView {
         actionButton.layer.cornerRadius = actionButton.bounds.height / 2
     }
 
+    /// configure 时未挂窗的错误态，挂进 window 后补播报一次（去重口径同 configure）。
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let pending = pendingErrorAnnouncement,
+              pending != lastAnnouncedErrorText else { return }
+        pendingErrorAnnouncement = nil
+        lastAnnouncedErrorText = pending
+        UIAccessibility.post(notification: .announcement, argument: pending)
+    }
+
     /// 一次配齐。kind 只决定加载转圈与否（loading 时图标换转圈、动作钮隐藏）；
     /// 其余行一律按参数有无显隐：iconName 为 nil 则图标圆整行隐藏，actionTitle 为 nil
     /// 则动作钮隐藏；actionStyle 变化时动作钮按新样式重建（工厂钮样式在 init 后不可换）。
@@ -287,11 +301,17 @@ final class BearyStateView: UIView {
             subtitleLabel.isAccessibilityElement = true
             subtitleLabel.accessibilityLabel = combinedText.isEmpty ? nil : combinedText
         }
-        if kind == .error, !combinedText.isEmpty, combinedText != lastAnnouncedErrorText, window != nil {
-            lastAnnouncedErrorText = combinedText
-            UIAccessibility.post(notification: .announcement, argument: combinedText)
+        if kind == .error, !combinedText.isEmpty, combinedText != lastAnnouncedErrorText {
+            if window != nil {
+                lastAnnouncedErrorText = combinedText
+                pendingErrorAnnouncement = nil
+                UIAccessibility.post(notification: .announcement, argument: combinedText)
+            } else {
+                pendingErrorAnnouncement = combinedText
+            }
         } else if kind != .error {
             lastAnnouncedErrorText = nil
+            pendingErrorAnnouncement = nil
         }
         self.actionHandler = onAction
         if let actionTitle = actionTitle, isLoading == false {
@@ -433,13 +453,13 @@ final class BearyEmptyStateView: UIView {
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
-        subtitleLabel.numberOfLines = 2
-        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         subtitleButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        subtitleButton.titleLabel?.numberOfLines = 2
+        subtitleButton.titleLabel?.numberOfLines = 0
         subtitleButton.titleLabel?.lineBreakMode = .byTruncatingTail
         subtitleButton.titleLabel?.textAlignment = .center
         subtitleButton.setTitleColor(BearyColors.gray, for: .normal)

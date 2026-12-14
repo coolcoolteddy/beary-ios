@@ -235,9 +235,12 @@ extension BearyTimelineViewController {
                 newBackgroundKind = "empty"
             } else {
                 // W10：加载失败空态副标题为「检查网络连接后重试」（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
-                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString("timeline.load_failed_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
+                // 错误分流：只有真网络错误才说检查网络、配 wifi 图标；服务器／
+                // 解析等其余失败说服务器出错、配刷新图标，不误导用户查网络。
+                let isNetworkFailure = timelineFailureIsNetwork
+                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString(isNetworkFailure ? "timeline.load_failed_retry" : "timeline.load_failed_server_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
                     self?.reloadTimeline()
-                }, iconName: "icon_wifi_off", kind: .error)
+                }, iconName: isNetworkFailure ? "icon_wifi_off" : "icon_refresh", kind: .error)
                 newBackgroundKind = "failed"
             }
         } else if selectedTagFilter != nil && !hasRows {

@@ -337,7 +337,7 @@ private final class BearyToastView: UIView {
         }
         translatesAutoresizingMaskIntoConstraints = false
         label.text = message
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .medium))
+        label.font = BearyDynamicType.toastFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.textAlignment = .center
@@ -509,7 +509,7 @@ final class BearyPublishPillView: UIView {
         translatesAutoresizingMaskIntoConstraints = false
 
         label.text = NSLocalizedString("publish.publishing", comment: "")
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .medium))
+        label.font = BearyDynamicType.toastFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.textAlignment = .center

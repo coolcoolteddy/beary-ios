@@ -200,6 +200,11 @@ extension BearyTimelineViewController {
                     if case .unauthorized = error {
                         strongSelf.timelineUnauthorized = true
                     }
+                    if case .network = error {
+                        strongSelf.timelineFailureIsNetwork = true
+                    } else {
+                        strongSelf.timelineFailureIsNetwork = false
+                    }
                     // 112：首屏失败时暂存的当日面板仍需刷新——回落正向拉取，
                     // 面板失败态与旧口径一致（面板不被首屏失败拖空）。
                     // 选区已切走时不回落（新日的正向拉取自有面板归属）。

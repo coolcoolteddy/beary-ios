@@ -197,6 +197,12 @@ extension BearyDynamicType {
     }
 
     /// 语义：按钮（紧凑款）。沿用值：14 semibold，scaled 不封顶（与 BearyButton.titleFont 一致）。
+    /// 语义：瞬时提示（Toast／发布 pill）正文。定版值：14 medium，scaled；
+    /// 此前两处内联 scaledFont(systemFont 14 medium)，收成 token 后数值不变。
+    static func toastFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .medium))
+    }
+
     static func buttonCompactFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
     }
