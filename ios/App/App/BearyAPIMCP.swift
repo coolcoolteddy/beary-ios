@@ -14,8 +14,10 @@ struct MCPKeyListResponse: Decodable {
 }
 
 /// MCP key（一行）：id 为整数主键；created_at／last_used_at／revoked_at
-/// 均为毫秒时间戳；revoked_at 非空即已作废。
-struct MCPKeyItem: Decodable {
+/// 均为毫秒时间戳；revoked_at 非空即已作废。只含元数据（前缀／名字／
+/// 时间／次数），完整 key 永不在此结构里（本地化批4支21 落盘缓存
+/// 只存本结构，完整 key 永不落盘）。
+struct MCPKeyItem: Codable {
     var id: Int?
     var keyPrefix: String?
     var name: String?
@@ -44,6 +46,36 @@ struct MCPKeyRevokeResponse: Decodable {
     var message: String?
 }
 
+/// MCP key 元数据按账号缓存（本地化批4支21）：进页先画上次列表、
+/// 后台刷新回填，离线也能看已有 key 元数据。只存 MCPKeyItem 元数据
+/// （id／前缀／名字／时间／次数／作废态），完整 key 只在新建回包里
+/// 出现一次、永不进本缓存。按账号分文件，切号不串；新建／作废成功
+/// 后由调用方失效，下次进页以服务端为准重拉。
+enum BearyMCPKeyMetadataCache {
+    private static func fileURL(accountId: Int) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("beary_mcp_keys_\(accountId).json")
+    }
+
+    static func load(accountId: Int?) -> [MCPKeyItem]? {
+        guard let accountId = accountId, let url = fileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let items = try? JSONDecoder().decode([MCPKeyItem].self, from: data) else { return nil }
+        return items
+    }
+
+    static func save(items: [MCPKeyItem], accountId: Int?) {
+        guard let accountId = accountId, let url = fileURL(accountId: accountId),
+              let data = try? JSONEncoder().encode(items) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func invalidate(accountId: Int?) {
+        guard let accountId = accountId, let url = fileURL(accountId: accountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 extension BearyAPI {
 
     /// MCP key 列表：GET /mcp/api/keys（需登录；按 created_at 倒序）。
@@ -60,7 +92,12 @@ extension BearyAPI {
                 return
             }
             if let data = data, let resp = try? self.decoder.decode(MCPKeyListResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
+                if resp.ok == true {
+                    // 元数据落盘（完整 key 不在列表回包里，永不落盘）。
+                    BearyMCPKeyMetadataCache.save(items: resp.keys ?? [], accountId: self.authAccountId)
+                    completion(.success(resp))
+                    return
+                }
                 let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_list_failed", comment: "")
                 completion(.failure(.server(message, nil)))
                 return
