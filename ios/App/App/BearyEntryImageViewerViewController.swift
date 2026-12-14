@@ -53,6 +53,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         return imageKeys[currentIndex]
     }
     let imageView = UIImageView()
+    /// 原画质分块层（SDR 大图放大时盖在 imageView 上分块渲染原图，
+    /// 见 BearyTiledImageView）；平时隐藏，tiledZoomKey 记它正显的图。
+    let tiledImageView = BearyTiledImageView()
+    var tiledZoomKey: String?
     // 灯箱相邻图：拖动时贴在当前图边上同步跟手的那一张（见 updateNeighbor）。
     // 单图轨道没有分页容器，旧路径是当前图先滑出、再换图滑入，两图从不同时
     // 在屏、中间只剩黑底——即“不连贯、中间有间隙”的根因。
@@ -274,6 +278,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         neighborImageView.translatesAutoresizingMaskIntoConstraints = false
         neighborImageView.isHidden = true
         view.addSubview(neighborImageView)
+        tiledImageView.translatesAutoresizingMaskIntoConstraints = false
+        tiledImageView.isHidden = true
+        view.addSubview(tiledImageView)
         // HDR 上屏（与 bearySetImage 同口径）：iOS 17+ 须显式开 .high，灯箱大图才真亮起来；
         // SDR 内容开 .high 与不开视觉一致（WWDC 2023）。
         if #available(iOS 17.0, *) {
@@ -391,6 +398,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             neighborImageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             neighborImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             neighborImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tiledImageView.topAnchor.constraint(equalTo: view.topAnchor),
+            tiledImageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tiledImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tiledImageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             liveOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             liveOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             liveOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),

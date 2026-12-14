@@ -1,10 +1,12 @@
 import Foundation
 import UIKit
 
-/// Markdown 导出：本地日记 → 每篇一个 .md 文件＋图片 → zip → 分享。
+/// Markdown 导出：本地日记 → 每篇一个 .md 文件＋图片／视频／实况视频／
+/// 文件附件／语音 → zip → 分享。媒体一律原样字节（Li 定版：发布时什么样
+/// 导出就什么样，HDR／4K 不降），不转码不压缩。
 /// 只读本地落盘（BearyDiaryBookStore.localEntries），不走登录、不走服务端；
-/// 未登录也能导（游客读 -1 号桶）。JSON 导出（设置里“导出我的数据”）不动。
-/// 视频日记 v1 不导出（只导文字＋图片）；编辑器不加 Markdown 功能。
+/// 未登录也能导（游客读 -1 号桶）。JSON 导出（设置里“导出我的数据”）另行
+/// 补视频与附件元数据（字节只进本 zip）。编辑器不加 Markdown 功能。
 enum BearyMarkdownExport {
 
     enum ExportError: Error {
@@ -12,12 +14,13 @@ enum BearyMarkdownExport {
         case buildFailed
     }
 
-    /// 导出结果：zip URL＋完整度（缺图数、未包含视频的篇数），
+    /// 导出结果：zip URL＋完整度（缺图数、视频未包含的篇数、缺附件数），
     /// 调用方须把不完整说清，备份场景不静默缺失。
     struct ExportReport {
         var zipURL: URL
         var missingImages: Int
         var videosNotIncluded: Int
+        var missingAttachments: Int
     }
 
     /// 导出全部本地日记，打成一个 zip；完成时在主线程回调结果报告。
@@ -31,7 +34,7 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
             }
-            Builder(entries: entries).run { result in
+            Builder(entries: entries, accountId: accountId).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
         }
@@ -49,25 +52,34 @@ enum BearyMarkdownExport {
     /// 图片先落暂存盘再读回打包，不常驻内存；.md 只在内存里拼。
     private final class Builder {
         let entries: [Entry]
+        let accountId: Int
         let stagingDir: URL
         let imagesDir: URL
-        /// 串行队列：图片写盘、计数、map 与收尾全走这里，不另加锁。
+        let videosDir: URL
+        /// 串行队列：媒体写盘、计数、map 与收尾全走这里，不另加锁。
         let ioQueue = DispatchQueue(label: "beary.markdown-export.io")
         var imageFileByKey: [String: String] = [:]
         var imageCounter = 0
         var requestedImageKeys: Set<String> = []
+        /// 视频 key → (zip 内相对路径, 源文件)。源文件可能是本地媒体
+        /// 原文件（直接引用不拷贝，大视频不占双份盘）或下载暂存文件。
+        var videoFileByKey: [String: (relativePath: String, fileURL: URL)] = [:]
+        var videoCounter = 0
 
-        init(entries: [Entry]) {
+        init(entries: [Entry], accountId: Int) {
             self.entries = entries
+            self.accountId = accountId
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
                 "beary-markdown-" + UUID().uuidString, isDirectory: true)
             stagingDir = dir
             imagesDir = dir.appendingPathComponent("images", isDirectory: true)
+            videosDir = dir.appendingPathComponent("videos", isDirectory: true)
         }
 
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
             do {
                 try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: videosDir, withIntermediateDirectories: true)
             } catch {
                 completion(.failure(ExportError.buildFailed))
                 return
@@ -89,11 +101,49 @@ enum BearyMarkdownExport {
                     self.ioQueue.async {
                         if case .success(let data) = result {
                             self.imageCounter += 1
-                            let name = String(format: "%03d.%@", self.imageCounter, Self.fileExtension(forImageKey: key))
+                            let name = String(format: "%03d.%@", self.imageCounter, Self.fileExtension(forImageData: data, key: key))
                             let fileURL = self.imagesDir.appendingPathComponent(name)
                             if (try? data.write(to: fileURL, options: .atomic)) != nil {
                                 self.imageFileByKey[key] = "images/" + name
                             }
+                        }
+                        group.leave()
+                    }
+                }
+            }
+            // 视频与实况视频：日记视频（videoKey）＋实况配对视频
+            // （liveVideos 的值）去重后逐个取原样字节——本地媒体文件
+            // 直接引用，服务端历史视频走签名链接／图片端口下载暂存。
+            // 取不到的计入 videosNotIncluded，不静默缺失。
+            var videoJobs: [(key: String, remoteURL: URL?)] = []
+            var seenVideoKeys = Set<String>()
+            for entry in entries {
+                if let videoKey = entry.videoKey, !videoKey.isEmpty, seenVideoKeys.insert(videoKey).inserted {
+                    let remote = entry.videoUrl.flatMap { URL(string: $0) }
+                        ?? BearyImageURLs.imageURL(key: videoKey, thumb: false)
+                    videoJobs.append((key: videoKey, remoteURL: remote))
+                }
+                for liveKey in (entry.liveVideos ?? [:]).values where !liveKey.isEmpty && seenVideoKeys.insert(liveKey).inserted {
+                    videoJobs.append((key: liveKey, remoteURL: BearyImageURLs.imageURL(key: liveKey, thumb: false)))
+                }
+            }
+            for job in videoJobs {
+                group.enter()
+                Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
+                    self.ioQueue.async {
+                        if let fileURL = fileURL {
+                            self.videoCounter += 1
+                            let ext = Self.fileExtension(forVideoFile: fileURL, key: job.key)
+                            let name = String(format: "%03d.%@", self.videoCounter, ext)
+                            // 下载暂存文件改名到编号名；本地原文件只引用不搬动。
+                            var sourceURL = fileURL
+                            if fileURL.deletingLastPathComponent() == self.videosDir {
+                                let renamed = self.videosDir.appendingPathComponent(name)
+                                if (try? FileManager.default.moveItem(at: fileURL, to: renamed)) != nil {
+                                    sourceURL = renamed
+                                }
+                            }
+                            self.videoFileByKey[job.key] = (relativePath: "videos/" + name, fileURL: sourceURL)
                         }
                         group.leave()
                     }
@@ -104,16 +154,77 @@ enum BearyMarkdownExport {
             }
         }
 
-        /// 收尾（ioQueue 上跑）：先读回图片验可读，再拼 .md、打包、清暂存。
-        /// 读盘失败的图片从引用表里剔掉，.md 里不留断链。
+        /// 收尾（ioQueue 上跑）：先验媒体文件可读，再拼 .md、流式打包、
+        /// 清暂存。读盘失败的媒体从引用表里剔掉，.md 里不留断链。
+        /// zip 流式写出（逐文件读块算 CRC 再写块），原图／原视频再大
+        /// 也不整份进内存。
         private func finish() -> Result<ExportReport, Error> {
-            var files: [(name: String, data: Data)] = []
+            var files: [(name: String, source: ZipSource)] = []
             var availableImageFileByKey: [String: String] = [:]
             for (key, relativePath) in imageFileByKey {
                 let fileURL = stagingDir.appendingPathComponent(relativePath)
-                guard let data = try? Data(contentsOf: fileURL) else { continue }
+                guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
                 availableImageFileByKey[key] = relativePath
-                files.append((name: relativePath, data: data))
+                files.append((name: relativePath, source: .file(fileURL)))
+            }
+            var availableVideoFileByKey: [String: String] = [:]
+            for (key, video) in videoFileByKey {
+                let size = (try? FileManager.default.attributesOfItem(atPath: video.fileURL.path))?[.size] as? NSNumber
+                guard let size = size, size.int64Value > 0 else { continue }
+                availableVideoFileByKey[key] = video.relativePath
+                files.append((name: video.relativePath, source: .file(video.fileURL)))
+            }
+            // 文件附件与语音（本地文件，原样字节拷贝进暂存再打包）：
+            // 附件按 entryId 读 BearyDiaryAttachmentStore，语音读
+            // BearyVoiceStore；meta 有、文件没的附件计入缺失数。
+            var attachmentRefsByEntryId: [String: [(relativePath: String, displayName: String)]] = [:]
+            var voiceRefByEntryId: [String: String] = [:]
+            var missingAttachments = 0
+            var attachmentCounter = 0
+            var voiceCounter = 0
+            let attachmentsDir = stagingDir.appendingPathComponent("attachments", isDirectory: true)
+            let audioDir = stagingDir.appendingPathComponent("audio", isDirectory: true)
+            for entry in entries {
+                guard let entryId = entry.id, !entryId.isEmpty else { continue }
+                for item in BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId) {
+                    guard let source = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId),
+                          FileManager.default.fileExists(atPath: source.path) else {
+                        missingAttachments += 1
+                        continue
+                    }
+                    attachmentCounter += 1
+                    let safeName = Self.sanitizedFileNameComponent((item.fileName as NSString).deletingPathExtension)
+                    let ext = (item.fileName as NSString).pathExtension.lowercased()
+                    let name = String(format: "%03d-%@%@", attachmentCounter,
+                                      safeName.isEmpty ? "file" : safeName,
+                                      ext.isEmpty ? "" : "." + ext)
+                    let dest = attachmentsDir.appendingPathComponent(name)
+                    do {
+                        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: source, to: dest)
+                    } catch {
+                        missingAttachments += 1
+                        continue
+                    }
+                    files.append((name: "attachments/" + name, source: .file(dest)))
+                    attachmentRefsByEntryId[entryId, default: []].append(
+                        (relativePath: "attachments/" + name, displayName: item.fileName))
+                }
+                if let voiceURL = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: accountId),
+                   FileManager.default.fileExists(atPath: voiceURL.path) {
+                    voiceCounter += 1
+                    let ext = voiceURL.pathExtension.lowercased()
+                    let name = String(format: "%03d-%@.%@", voiceCounter, String(entryId.prefix(8)), ext.isEmpty ? "m4a" : ext)
+                    let dest = audioDir.appendingPathComponent(name)
+                    do {
+                        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: voiceURL, to: dest)
+                        files.append((name: "audio/" + name, source: .file(dest)))
+                        voiceRefByEntryId[entryId] = "audio/" + name
+                    } catch {
+                        // 语音拷贝失败不拦整单，.md 里不留它的引用。
+                    }
+                }
             }
             let dateTimeFormatter = DateFormatter()
             dateTimeFormatter.locale = Locale(identifier: "en_US_POSIX")
@@ -144,40 +255,49 @@ enum BearyMarkdownExport {
                 usedNames.insert(fileName)
                 let text = markdownDocument(for: entry, date: date, title: title,
                                             dateTimeFormatter: dateTimeFormatter,
-                                            imageFileByKey: availableImageFileByKey)
+                                            imageFileByKey: availableImageFileByKey,
+                                            videoFileByKey: availableVideoFileByKey,
+                                            attachmentRefs: entry.id.flatMap { attachmentRefsByEntryId[$0] } ?? [],
+                                            voiceRef: entry.id.flatMap { voiceRefByEntryId[$0] })
                 guard let data = text.data(using: .utf8) else {
                     cleanup()
                     return .failure(ExportError.buildFailed)
                 }
-                files.append((name: fileName, data: data))
-            }
-            guard let zip = Self.zip(files: files) else {
-                cleanup()
-                return .failure(ExportError.buildFailed)
+                files.append((name: fileName, source: .data(data)))
             }
             let zipURL = Self.zipFileURL()
-            do {
-                try zip.write(to: zipURL, options: .atomic)
-            } catch {
+            guard Self.writeZip(files: files, to: zipURL) else {
+                try? FileManager.default.removeItem(at: zipURL)
                 cleanup()
                 return .failure(ExportError.buildFailed)
             }
             cleanup()
             let missingImages = requestedImageKeys.subtracting(availableImageFileByKey.keys).count
-            let videosNotIncluded = entries.filter { !($0.videoKey ?? "").isEmpty }.count
+            let videosNotIncluded = entries.filter { entry in
+                if let videoKey = entry.videoKey, !videoKey.isEmpty,
+                   availableVideoFileByKey[videoKey] == nil { return true }
+                return (entry.liveVideos ?? [:]).values.contains {
+                    !$0.isEmpty && availableVideoFileByKey[$0] == nil
+                }
+            }.count
             return .success(ExportReport(
                 zipURL: zipURL, missingImages: missingImages,
-                videosNotIncluded: videosNotIncluded))
+                videosNotIncluded: videosNotIncluded,
+                missingAttachments: missingAttachments))
         }
 
         private func cleanup() {
             try? FileManager.default.removeItem(at: stagingDir)
         }
 
-        /// 一篇的 .md 全文：标题、日期、正文、图片、标签五段，空段不留空行。
+        /// 一篇的 .md 全文：标题、日期、正文、图片、视频／实况、语音、
+        /// 附件、标签，空段不留空行。媒体引用一律相对路径指 zip 内原文件。
         private func markdownDocument(for entry: Entry, date: Date, title: String,
                                       dateTimeFormatter: DateFormatter,
-                                      imageFileByKey: [String: String]) -> String {
+                                      imageFileByKey: [String: String],
+                                      videoFileByKey: [String: String],
+                                      attachmentRefs: [(relativePath: String, displayName: String)],
+                                      voiceRef: String?) -> String {
             dateTimeFormatter.timeZone = entry.diaryTimeZone
             let dateLine = dateTimeFormatter.string(from: date)
             var blocks: [String] = []
@@ -193,6 +313,24 @@ enum BearyMarkdownExport {
             let photoRefs = (entry.images ?? []).compactMap { imageFileByKey[$0] }.map { "![](\($0))" }
             if !photoRefs.isEmpty {
                 blocks.append(photoRefs.joined(separator: "\n"))
+            }
+            var mediaRefs: [String] = []
+            if let videoKey = entry.videoKey, let path = videoFileByKey[videoKey] {
+                mediaRefs.append(Self.markdownLink(displayName: (path as NSString).lastPathComponent, relativePath: path))
+            }
+            for liveKey in (entry.liveVideos ?? [:]).values.sorted() {
+                if let path = videoFileByKey[liveKey] {
+                    mediaRefs.append(Self.markdownLink(displayName: (path as NSString).lastPathComponent, relativePath: path))
+                }
+            }
+            if let voiceRef = voiceRef {
+                mediaRefs.append(Self.markdownLink(displayName: (voiceRef as NSString).lastPathComponent, relativePath: voiceRef))
+            }
+            for attachment in attachmentRefs {
+                mediaRefs.append(Self.markdownLink(displayName: attachment.displayName, relativePath: attachment.relativePath))
+            }
+            if !mediaRefs.isEmpty {
+                blocks.append(mediaRefs.joined(separator: "\n"))
             }
             let tagLine = (entry.tags ?? []).filter { !$0.isEmpty }.map { "#\($0)" }.joined(separator: " ")
             if !tagLine.isEmpty {
@@ -246,14 +384,91 @@ enum BearyMarkdownExport {
             return result
         }
 
-        private static func fileExtension(forImageKey key: String) -> String {
+        /// 图片扩展名：先嗅字节头（内容哈希 key 无扩展名，HEIC／PNG 原图
+        /// 不能一律叫 .jpg），嗅不到再看 key 后缀，最后回落 jpg。
+        private static func fileExtension(forImageData data: Data, key: String) -> String {
+            let head = [UInt8](data.prefix(12))
+            if head.count >= 3, head[0] == 0xFF, head[1] == 0xD8, head[2] == 0xFF { return "jpg" }
+            if head.count >= 4, head[0] == 0x89, head[1] == 0x50, head[2] == 0x4E, head[3] == 0x47 { return "png" }
+            if head.count >= 4, head[0] == 0x47, head[1] == 0x49, head[2] == 0x46, head[3] == 0x38 { return "gif" }
+            if head.count >= 12, head[4] == 0x66, head[5] == 0x74, head[6] == 0x79, head[7] == 0x70 {
+                let brand = String(bytes: head[8..<12], encoding: .ascii) ?? ""
+                if brand.hasPrefix("hei") || brand.hasPrefix("mif") || brand.hasPrefix("msf") { return "heic" }
+                if brand.hasPrefix("avif") { return "avif" }
+            }
+            if head.count >= 12, head[0] == 0x52, head[1] == 0x49, head[2] == 0x46, head[3] == 0x46,
+               head[8] == 0x57, head[9] == 0x45, head[10] == 0x42, head[11] == 0x50 { return "webp" }
             let ext = (key as NSString).pathExtension.lowercased()
             switch ext {
-            case "jpg", "jpeg", "png", "gif", "heic", "webp":
+            case "jpg", "jpeg", "png", "gif", "heic", "webp", "avif":
                 return ext
             default:
                 return "jpg"
             }
+        }
+
+        /// 视频扩展名：嗅 ftyp 品牌（qt 为 mov，其余 mp4），嗅不到看 key 后缀。
+        private static func fileExtension(forVideoFile fileURL: URL, key: String) -> String {
+            if let handle = try? FileHandle(forReadingFrom: fileURL) {
+                let head = [UInt8](handle.readData(ofLength: 12))
+                try? handle.close()
+                if head.count >= 12, head[4] == 0x66, head[5] == 0x74, head[6] == 0x79, head[7] == 0x70 {
+                    let brand = String(bytes: head[8..<12], encoding: .ascii) ?? ""
+                    return brand.hasPrefix("qt") ? "mov" : "mp4"
+                }
+            }
+            let ext = (key as NSString).pathExtension.lowercased()
+            return ["mov", "mp4", "m4v"].contains(ext) ? ext : "mov"
+        }
+
+        /// .md 媒体链接：显示名去方括号防断链，路径逐段百分号编码。
+        private static func markdownLink(displayName: String, relativePath: String) -> String {
+            let label = displayName
+                .replacingOccurrences(of: "[", with: "(")
+                .replacingOccurrences(of: "]", with: ")")
+            let encoded = relativePath
+                .split(separator: "/", omittingEmptySubsequences: false)
+                .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+                .joined(separator: "/")
+            return "[\(label)](\(encoded))"
+        }
+
+        /// 取一份视频原文件：本地媒体命中直接引用原文件；否则下载到
+        /// 暂存（downloadTask 落盘，不整份进内存），验 HTTP 2xx 与
+        /// video/*（或 octet-stream）MIME，错误页不冒充视频入包。
+        /// 回调在任意队列，调用方自行切 ioQueue。失败回 nil 计缺失。
+        private static func fetchVideoFile(key: String, remoteURL: URL?, stagingDir: URL,
+                                           completion: @escaping (URL?) -> Void) {
+            if let local = BearyCloudKitSync.localMediaFileURL(forKey: key) {
+                completion(local)
+                return
+            }
+            guard let remoteURL = remoteURL, remoteURL.scheme?.lowercased() == "https" else {
+                completion(nil)
+                return
+            }
+            let config = URLSessionConfiguration.default
+            config.urlCache = nil
+            let session = URLSession(configuration: config)
+            let task = session.downloadTask(with: remoteURL) { tempURL, response, _ in
+                defer { session.finishTasksAndInvalidate() }
+                guard let tempURL = tempURL,
+                      let http = response as? HTTPURLResponse,
+                      (200...299).contains(http.statusCode),
+                      let mime = http.mimeType,
+                      mime.hasPrefix("video/") || mime == "application/octet-stream" else {
+                    completion(nil)
+                    return
+                }
+                let dest = stagingDir.appendingPathComponent("dl-" + UUID().uuidString)
+                do {
+                    try FileManager.default.moveItem(at: tempURL, to: dest)
+                    completion(dest)
+                } catch {
+                    completion(nil)
+                }
+            }
+            task.resume()
         }
 
         /// zip 文件名：beary-导出-YYYY-MM-DD-HHmmss-<uuid8>.zip（时间戳＋uuid
@@ -267,66 +482,123 @@ enum BearyMarkdownExport {
             return FileManager.default.temporaryDirectory.appendingPathComponent(name)
         }
 
-        // MARK: - 最小 zip 写出（STORED 不压缩）
+        // MARK: - 最小 zip 写出（STORED 不压缩，流式）
 
-        /// 只有标准库可用时的最小 zip：本地头＋中央目录＋结束记录，文件名一律
-        /// 标 UTF-8（bit 11），中文文件名不乱码；条目超上限返回 nil。
-        private static func zip(files: [(name: String, data: Data)]) -> Data? {
-            guard files.count < 65535 else { return nil }
-            var out = Data()
+        /// zip 条目来源：.md 在内存、媒体在盘上流式读，永不整份进内存。
+        enum ZipSource {
+            case data(Data)
+            case file(URL)
+        }
+
+        /// 只有标准库可用时的最小 zip：本地头＋中央目录＋结束记录，文件名
+        /// 一律标 UTF-8（bit 11），中文文件名不乱码。逐文件先流式算
+        /// CRC＋大小、再流式写出；条目超上限或单文件／总偏移超 4GB
+        /// （非 ZIP64 格式上限）返回 false，调用方删半成品报失败，
+        /// 不写出截断的坏包冒充完整备份。
+        private static func writeZip(files: [(name: String, source: ZipSource)], to zipURL: URL) -> Bool {
+            guard files.count < 65535 else { return false }
+            guard FileManager.default.createFile(atPath: zipURL.path, contents: nil),
+                  let out = try? FileHandle(forWritingTo: zipURL) else { return false }
+            defer { try? out.close() }
             var central: [(name: Data, crc: UInt32, size: UInt32, offset: UInt32, time: UInt16, date: UInt16)] = []
             let (dosTime, dosDate) = dosDateTime(Date())
+            var offset: UInt64 = 0
+            func write(_ data: Data) -> Bool {
+                do {
+                    try out.write(contentsOf: data)
+                    offset += UInt64(data.count)
+                    return true
+                } catch {
+                    return false
+                }
+            }
             for file in files {
-                guard let nameData = file.name.data(using: .utf8) else { return nil }
-                let crc = crc32(file.data)
-                let offset = UInt32(out.count)
-                out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
-                out.appendZipUInt16(20)
-                out.appendZipUInt16(0x0800)
-                out.appendZipUInt16(0)
-                out.appendZipUInt16(dosTime)
-                out.appendZipUInt16(dosDate)
-                out.appendZipUInt32(crc)
-                out.appendZipUInt32(UInt32(file.data.count))
-                out.appendZipUInt32(UInt32(file.data.count))
-                out.appendZipUInt16(UInt16(nameData.count))
-                out.appendZipUInt16(0)
-                out.append(nameData)
-                out.append(file.data)
-                central.append((name: nameData, crc: crc, size: UInt32(file.data.count),
-                                offset: offset, time: dosTime, date: dosDate))
+                guard let nameData = file.name.data(using: .utf8),
+                      offset <= UInt64(UInt32.max) else { return false }
+                let entryOffset = UInt32(offset)
+                let crc: UInt32
+                let size: UInt64
+                switch file.source {
+                case .data(let data):
+                    crc = crc32(data)
+                    size = UInt64(data.count)
+                case .file(let fileURL):
+                    guard let measured = crc32(fileURL: fileURL) else { return false }
+                    crc = measured.crc
+                    size = measured.size
+                }
+                guard size <= UInt64(UInt32.max) else { return false }
+                var header = Data()
+                header.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+                header.appendZipUInt16(20)
+                header.appendZipUInt16(0x0800)
+                header.appendZipUInt16(0)
+                header.appendZipUInt16(dosTime)
+                header.appendZipUInt16(dosDate)
+                header.appendZipUInt32(crc)
+                header.appendZipUInt32(UInt32(size))
+                header.appendZipUInt32(UInt32(size))
+                header.appendZipUInt16(UInt16(nameData.count))
+                header.appendZipUInt16(0)
+                header.append(nameData)
+                guard write(header) else { return false }
+                switch file.source {
+                case .data(let data):
+                    guard write(data) else { return false }
+                case .file(let fileURL):
+                    guard let input = try? FileHandle(forReadingFrom: fileURL) else { return false }
+                    var written: UInt64 = 0
+                    var ok = true
+                    while true {
+                        let chunk = input.readData(ofLength: 1024 * 1024)
+                        if chunk.isEmpty { break }
+                        if !write(chunk) { ok = false; break }
+                        written += UInt64(chunk.count)
+                    }
+                    try? input.close()
+                    // 写出字节数与预先测得不一致（文件在导出中被改／删）
+                    // 即整包作废，不留 CRC 对不上的条目。
+                    guard ok, written == size else { return false }
+                }
+                central.append((name: nameData, crc: crc, size: UInt32(size),
+                                offset: entryOffset, time: dosTime, date: dosDate))
             }
-            let centralOffset = UInt32(out.count)
+            guard offset <= UInt64(UInt32.max) else { return false }
+            let centralOffset = UInt32(offset)
             for entry in central {
-                out.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
-                out.appendZipUInt16(20)
-                out.appendZipUInt16(20)
-                out.appendZipUInt16(0x0800)
-                out.appendZipUInt16(0)
-                out.appendZipUInt16(entry.time)
-                out.appendZipUInt16(entry.date)
-                out.appendZipUInt32(entry.crc)
-                out.appendZipUInt32(entry.size)
-                out.appendZipUInt32(entry.size)
-                out.appendZipUInt16(UInt16(entry.name.count))
-                out.appendZipUInt16(0)
-                out.appendZipUInt16(0)
-                out.appendZipUInt16(0)
-                out.appendZipUInt16(0)
-                out.appendZipUInt32(0)
-                out.appendZipUInt32(entry.offset)
-                out.append(entry.name)
+                var record = Data()
+                record.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+                record.appendZipUInt16(20)
+                record.appendZipUInt16(20)
+                record.appendZipUInt16(0x0800)
+                record.appendZipUInt16(0)
+                record.appendZipUInt16(entry.time)
+                record.appendZipUInt16(entry.date)
+                record.appendZipUInt32(entry.crc)
+                record.appendZipUInt32(entry.size)
+                record.appendZipUInt32(entry.size)
+                record.appendZipUInt16(UInt16(entry.name.count))
+                record.appendZipUInt16(0)
+                record.appendZipUInt16(0)
+                record.appendZipUInt16(0)
+                record.appendZipUInt16(0)
+                record.appendZipUInt32(0)
+                record.appendZipUInt32(entry.offset)
+                record.append(entry.name)
+                guard write(record) else { return false }
             }
-            let centralSize = UInt32(out.count) - centralOffset
-            out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
-            out.appendZipUInt16(0)
-            out.appendZipUInt16(0)
-            out.appendZipUInt16(UInt16(central.count))
-            out.appendZipUInt16(UInt16(central.count))
-            out.appendZipUInt32(centralSize)
-            out.appendZipUInt32(centralOffset)
-            out.appendZipUInt16(0)
-            return out
+            let centralSize = UInt64(offset) - UInt64(centralOffset)
+            guard centralSize <= UInt64(UInt32.max) else { return false }
+            var end = Data()
+            end.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+            end.appendZipUInt16(0)
+            end.appendZipUInt16(0)
+            end.appendZipUInt16(UInt16(central.count))
+            end.appendZipUInt16(UInt16(central.count))
+            end.appendZipUInt32(UInt32(centralSize))
+            end.appendZipUInt32(centralOffset)
+            end.appendZipUInt16(0)
+            return write(end)
         }
 
         private static let crcTable: [UInt32] = {
@@ -339,13 +611,33 @@ enum BearyMarkdownExport {
             }
         }()
 
-        private static func crc32(_ data: Data) -> UInt32 {
-            var crc: UInt32 = 0xFFFFFFFF
-            for byte in data {
-                let index = Int((crc ^ UInt32(byte)) & 0xFF)
-                crc = crcTable[index] ^ (crc >> 8)
+        private static func crc32Update(_ crc: UInt32, bytes: UnsafeRawBufferPointer) -> UInt32 {
+            var value = crc
+            for byte in bytes {
+                let index = Int((value ^ UInt32(byte)) & 0xFF)
+                value = crcTable[index] ^ (value >> 8)
             }
+            return value
+        }
+
+        private static func crc32(_ data: Data) -> UInt32 {
+            let crc = data.withUnsafeBytes { crc32Update(0xFFFFFFFF, bytes: $0) }
             return crc ^ 0xFFFFFFFF
+        }
+
+        /// 流式算文件 CRC＋大小（1MB 一块），大视频不进内存。
+        private static func crc32(fileURL: URL) -> (crc: UInt32, size: UInt64)? {
+            guard let input = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+            defer { try? input.close() }
+            var crc: UInt32 = 0xFFFFFFFF
+            var size: UInt64 = 0
+            while true {
+                let chunk = input.readData(ofLength: 1024 * 1024)
+                if chunk.isEmpty { break }
+                crc = chunk.withUnsafeBytes { crc32Update(crc, bytes: $0) }
+                size += UInt64(chunk.count)
+            }
+            return (crc ^ 0xFFFFFFFF, size)
         }
 
         private static func dosDateTime(_ date: Date) -> (time: UInt16, date: UInt16) {
