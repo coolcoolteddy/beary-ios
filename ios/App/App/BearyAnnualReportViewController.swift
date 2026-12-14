@@ -777,17 +777,25 @@ struct AnnualReportData {
         return beijingDayNumber(of: date)
     }
 
-    /// 农历某日 → 北京时间日序号（农历年取公历年；正月／五月／七月／八月／九月的节日均落在同公历年内）。
+    /// 农历某日 → 北京时间日序号。农历历法的 year 分量是干支纪年（1–60 循环），
+    /// 把公历年直接塞进去换算不出目标日期；改为在目标公历年内逐日扫描农历月日
+    /// （正月／五月／七月／八月／九月的节日均落在同公历年内，闰月不算）。
     private static func lunarDayNumber(year: Int, month: Int, day: Int) -> Int? {
         var chinese = Calendar(identifier: .chinese)
         chinese.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
-        var comps = DateComponents()
-        comps.year = year
-        comps.month = month
-        comps.day = day
-        comps.isLeapMonth = false
-        guard let date = chinese.date(from: comps) else { return nil }
-        return beijingDayNumber(of: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        guard var date = gregorian.date(from: DateComponents(year: year, month: 1, day: 1)) else { return nil }
+        for _ in 0..<366 {
+            let comps = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
+            if comps.month == month, comps.day == day, comps.isLeapMonth != true {
+                return beijingDayNumber(of: date)
+            }
+            guard let next = gregorian.date(byAdding: .day, value: 1, to: date) else { return nil }
+            date = next
+            if gregorian.component(.year, from: date) != year { break }
+        }
+        return nil
     }
 
     /// 复活节（Computus，Anonymous Gregorian 算法）→ 北京时间日序号。
@@ -1343,6 +1351,7 @@ private final class LineChartView: UIView {
     private let band2Layer = CAShapeLayer()
     private var dotLayers: [CAShapeLayer] = []
     private let reduceMotion: Bool
+    private var hasAnimated = false
 
     init(values: [Int]) {
         self.values = values
@@ -1434,26 +1443,40 @@ private final class LineChartView: UIView {
             dot.fillColor = (isBest ? AnnualReportPalette.orange : AnnualReportPalette.paper).cgColor
             dot.strokeColor = AnnualReportPalette.orange.cgColor
             dot.lineWidth = 2.5
-            dot.opacity = 0
+            dot.opacity = (hasAnimated || reduceMotion) ? 1 : 0
+            dot.name = isBest ? "best" : "normal"
             dot.frame = bounds
             layer.addSublayer(dot)
             dotLayers.append(dot)
         }
-        if reduceMotion {
+        if reduceMotion || hasAnimated {
             lineLayer.strokeEnd = 1
-            for dot in dotLayers { dot.opacity = 1 }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        band1Layer.fillColor = AnnualReportPalette.paleGold.withAlphaComponent(0.65).cgColor
+        band2Layer.fillColor = AnnualReportPalette.peach.withAlphaComponent(0.55).cgColor
+        areaLayer.fillColor = AnnualReportPalette.orangeLight.withAlphaComponent(0.14).cgColor
+        for dot in dotLayers {
+            dot.fillColor = (dot.name == "best" ? AnnualReportPalette.orange : AnnualReportPalette.paper).cgColor
+            dot.strokeColor = AnnualReportPalette.orange.cgColor
         }
     }
 
     /// 入场：折线 1.4s 描边（0.15s 延迟）＋圆点依次淡入；减动效直接到终态。
     func animateIn() {
         guard !reduceMotion else { return }
+        hasAnimated = true
         lineLayer.strokeEnd = 1
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = 0
         draw.toValue = 1
         draw.duration = AnnualReportMetrics.lineDrawDuration
         draw.beginTime = CACurrentMediaTime() + AnnualReportMetrics.lineDrawDelay
+        draw.fillMode = .backwards
         lineLayer.add(draw, forKey: "annualReportLineDraw")
         for (index, dot) in dotLayers.enumerated() {
             dot.opacity = 1
@@ -1462,6 +1485,7 @@ private final class LineChartView: UIView {
             fade.toValue = 1
             fade.duration = 0.3
             fade.beginTime = CACurrentMediaTime() + AnnualReportMetrics.lineDrawDelay + Double(index) * 0.04
+            fade.fillMode = .backwards
             dot.add(fade, forKey: "annualReportDotFade")
         }
     }
@@ -1507,6 +1531,12 @@ private final class DotGridView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        layer.borderColor = AnnualReportPalette.dotCardBorder.cgColor
+    }
 
     private func color(for count: Int) -> UIColor {
         switch count {
@@ -1612,6 +1642,8 @@ private final class CountUpAnimator {
     func stop() {
         displayLink?.invalidate()
         displayLink = nil
+        // 停在半途直设终值，不残留滚动中间值（start 会先 stop 再归零重滚，不受影响）。
+        label.text = Self.grouped(target)
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -1649,6 +1681,7 @@ private func bobAnimation(stagger: TimeInterval) -> CAAnimationGroup {
     group.duration = AnnualReportMetrics.bobDuration
     group.repeatCount = .infinity
     group.beginTime = CACurrentMediaTime() + stagger
+    group.fillMode = .backwards
     return group
 }
 
@@ -1679,6 +1712,9 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private var segRow: AnnualReportPageControlView?
     private var segFills: [UIView] = []
     private var currentIndex = 0
+    /// 翻页动画的目标页：动画中 currentIndex 仍是出发页，落定才切换；
+    /// 点按方向与连点都按目标页算，不会判反。
+    private var targetIndex: Int?
     private var lastLaidOutWidth: CGFloat = 0
     private var wordprint: BearyProfilePersonalLogic.Wordprint?
     private var wordRowsStack: UIStackView?
@@ -1698,21 +1734,27 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     // MARK: 页面清单（没数据的页跳过，不留空态）
 
-    private static func computePages(data: AnnualReportData) -> [PageKind] {
-        var pages: [PageKind] = [.cover, .quote, .days, .dots]
-        if data.totalChars > 0 { pages.append(.words) }
-        pages.append(.bars)
-        pages.append(.streak)
+    private static func computePages(data: AnnualReportData, excludeWordsTags: Bool = false) -> [PageKind] {
+        var pages: [PageKind] = [.cover, .quote]
+        // 无篇的年份只出封面＋金句＋结尾，不出全零假结论页（入口本已拦 total=0，这里兜底）。
+        if data.total > 0 {
+            pages.append(.days)
+            pages.append(.dots)
+            if data.totalChars > 0 { pages.append(.words) }
+            pages.append(.bars)
+            pages.append(.streak)
+        }
         if data.lateNight != nil { pages.append(.night) }
         if data.totalPhotos > 0 { pages.append(.photos) }
         if !data.cities.isEmpty { pages.append(.cities) }
-        if !data.topTags.isEmpty || data.totalChars > 0 { pages.append(.wordsTags) }
-        pages.append(.hours)
+        if !excludeWordsTags, !data.topTags.isEmpty || data.totalChars > 0 { pages.append(.wordsTags) }
+        if data.peakHour != nil { pages.append(.hours) }
         if data.longestEntry != nil { pages.append(.longest) }
-        pages.append(.seasons)
+        if data.total > 0 { pages.append(.seasons) }
         if !data.moodTop3.isEmpty { pages.append(.moods) }
-        pages.append(.monthly)
-        if data.firstEntry != nil, data.lastEntry != nil { pages.append(.firstLast) }
+        if data.total > 0 { pages.append(.monthly) }
+        // 只写 1 篇时首末是同一篇，不出重复双卡。
+        if data.total > 1, data.firstEntry != nil, data.lastEntry != nil { pages.append(.firstLast) }
         if data.bestWeekday != nil { pages.append(.weekday) }
         if data.triviaFactsPresent { pages.append(.trivia) }
         pages.append(.final)
@@ -1746,6 +1788,12 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         showPage(0)
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // 退后台/关闭时停掉表情与数字滚动，不在离屏继续跑。
+        stopAllEmotes()
+    }
+
     /// 深浅切换时重贴当前页底色（插值色是解析后的静态色，不跟随 trait 自动变）。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
@@ -1773,6 +1821,10 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func buildPages() {
         builtPages = pages.map { buildPage($0) }
         for built in builtPages { scrollView.addSubview(built.view) }
+        // 表情建好即播，全部页一次建完会让离屏页一直播；先全停，进页再播。
+        for built in builtPages {
+            for (emote, _) in built.emotes { emote.stop() }
+        }
     }
 
     private func buildTopBar() {
@@ -1834,11 +1886,11 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         row.accessibilityLabel = NSLocalizedString("annual_report.page_label", comment: "")
         row.onIncrement = { [weak self] in
             guard let self = self else { return }
-            self.goToPage(min(self.currentIndex + 1, self.pages.count - 1))
+            self.goToPage(min((self.targetIndex ?? self.currentIndex) + 1, self.pages.count - 1))
         }
         row.onDecrement = { [weak self] in
             guard let self = self else { return }
-            self.goToPage(max(self.currentIndex - 1, 1))
+            self.goToPage(max((self.targetIndex ?? self.currentIndex) - 1, 0))
         }
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
@@ -1899,19 +1951,26 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         }
         let pageWidth = scrollView.bounds.width
         guard pageWidth > 0 else { return }
-        let xInPage = location.x - CGFloat(currentIndex) * pageWidth
-        if xInPage < pageWidth * 0.34 {
-            goToPage(currentIndex - 1)
+        // 左右区按可见位置判断：location 是内容坐标，减当前 offset 才是手指在屏幕上的位置；
+        // 目标页只算下一页基准，动画未落定时连点右侧继续前进、不判反退回。
+        let baseIndex = targetIndex ?? currentIndex
+        let xInVisiblePage = location.x - scrollView.contentOffset.x
+        if xInVisiblePage < pageWidth * 0.34 {
+            goToPage(baseIndex - 1)
         } else {
-            goToPage(currentIndex + 1)
+            goToPage(baseIndex + 1)
         }
     }
 
     private func goToPage(_ index: Int) {
         let clamped = min(max(index, 0), pages.count - 1)
-        guard clamped != currentIndex else { return }
-        scrollView.setContentOffset(CGPoint(x: CGFloat(clamped) * scrollView.bounds.width, y: 0), animated: BearyMotion.animated(true))
-        pageChanged(to: clamped)
+        guard clamped != (targetIndex ?? currentIndex) else { return }
+        targetIndex = clamped
+        // 目标一确定就启动入场，页面滑入过程中动画同步进行，不等落定才从空白播。
+        if clamped != currentIndex { startPage(clamped) }
+        let animated = BearyMotion.animated(true)
+        scrollView.setContentOffset(CGPoint(x: CGFloat(clamped) * scrollView.bounds.width, y: 0), animated: animated)
+        if !animated { pageChanged(to: clamped) }
     }
 
     @objc private func closeTapped() {
@@ -1943,6 +2002,28 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         )
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // 抓停/改向时作废旧目标，点按基准回到当前页。
+        targetIndex = nil
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        let width = scrollView.bounds.width
+        guard width > 0 else { return }
+        let target = min(max(Int((targetContentOffset.pointee.x / width).rounded()), 0), pages.count - 1)
+        targetIndex = target
+        if target != currentIndex { startPage(target) }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        // 慢拖停稳松手没有减速回调，这里直接落定，避免状态停在上一页。
+        guard !decelerate else { return }
+        let width = scrollView.bounds.width
+        guard width > 0 else { return }
+        pageChanged(to: Int((scrollView.contentOffset.x / width).rounded()))
+        view.backgroundColor = pageBackgroundColor(for: pages[currentIndex])
+    }
+
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         let width = scrollView.bounds.width
         guard width > 0 else { return }
@@ -1959,17 +2040,28 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     private func pageChanged(to index: Int) {
         let clamped = min(max(index, 0), pages.count - 1)
+        targetIndex = nil
         guard clamped != currentIndex else { return }
         stopPage(currentIndex)
         currentIndex = clamped
         updateTopBar()
-        startPage(clamped)
+        updatePageAccessibility()
+        // 入场已在目标确定时启动；这里不重复启动，避免动画重播一遍。
+    }
+
+    /// 离屏页对 VoiceOver 隐藏，只读当前页。
+    private func updatePageAccessibility() {
+        for (index, built) in builtPages.enumerated() {
+            built.view.accessibilityElementsHidden = index != currentIndex
+        }
     }
 
     private func showPage(_ index: Int) {
         currentIndex = min(max(index, 0), pages.count - 1)
+        targetIndex = nil
         view.backgroundColor = pageBackgroundColor(for: pages[currentIndex])
         updateTopBar()
+        updatePageAccessibility()
         startPage(currentIndex)
     }
 
@@ -1977,9 +2069,12 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         guard builtPages.indices.contains(index) else { return }
         let built = builtPages[index]
         for (emote, stagger) in built.emotes {
-            emote.replayFromStart()
             if BearyMotion.animated(true) {
+                emote.replayFromStart()
                 emote.layer.add(bobAnimation(stagger: stagger), forKey: "annualReportBob")
+            } else {
+                // 减动效：表情停在首帧，不播 Lottie 也不浮动。
+                emote.stop()
             }
         }
         built.animateIn?()
@@ -2016,20 +2111,26 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         // 词表到了为空且无标签：整页移除并重建（下标 clamp）。
         if wordprint.items.isEmpty, data.topTags.isEmpty, pages.contains(.wordsTags), !hasRebuiltForWordprint {
             hasRebuiltForWordprint = true
-            rebuildPages()
+            rebuildPages(excludingWordsTags: true)
             return
         }
         fillWordRows(with: wordprint)
         fillSeasonWords(with: wordprint)
     }
 
-    private func rebuildPages() {
+    private func rebuildPages(excludingWordsTags: Bool) {
+        // 删页在当前页之前时下标前移一格，停留在同一内容页。
+        let removedIndex = pages.firstIndex(of: .wordsTags)
         stopAllEmotes()
         for built in builtPages { built.view.removeFromSuperview() }
         wordRowsStack = nil
         wordPlaceholder = nil
         seasonWordPills = []
-        pages = Self.computePages(data: data)
+        pages = Self.computePages(data: data, excludeWordsTags: excludingWordsTags)
+        if let removedIndex = removedIndex, removedIndex < currentIndex {
+            currentIndex -= 1
+        }
+        targetIndex = nil
         buildPages()
         // 顶栏段数跟着新页数走（只重建段行）。
         buildSegments()
@@ -2041,6 +2142,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         scrollView.contentOffset = CGPoint(x: CGFloat(clamped) * scrollView.bounds.width, y: 0)
         view.backgroundColor = pageBackgroundColor(for: pages[clamped])
         updateTopBar()
+        updatePageAccessibility()
         startPage(clamped)
         if let wordprint = wordprint {
             fillWordRows(with: wordprint)
@@ -2053,6 +2155,14 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         guard let stack = wordRowsStack else { return }
         wordPlaceholder?.removeFromSuperview()
         wordPlaceholder = nil
+        // 词表为空但有标签：隐藏词节标题与分隔线，不留空白节。
+        if wordprint.items.isEmpty {
+            stack.isHidden = true
+            stack.superview?.viewWithTag(9101)?.isHidden = true
+            if !data.topTags.isEmpty {
+                stack.superview?.viewWithTag(9102)?.isHidden = true
+            }
+        }
         for subview in stack.arrangedSubviews { stack.removeArrangedSubview(subview); subview.removeFromSuperview() }
         let maxDoc = wordprint.items.map({ $0.docCount }).max() ?? 0
         for item in wordprint.items {
@@ -2390,7 +2500,7 @@ private extension BearyAnnualReportViewController {
     /// 日记标题或首句（标题优先；首句去 [mood:]/[gif:] 记号、超 60 字截断）。
     func entryHeadline(_ entry: Entry) -> String? {
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            return title
+            return title.count > 60 ? String(title.prefix(60)) + "…" : title
         }
         guard let content = entry.content else { return nil }
         let stripped = content
@@ -2819,7 +2929,7 @@ private extension BearyAnnualReportViewController {
             festLine.axis = .horizontal
             festLine.spacing = AnnualReportMetrics.festItemGap
             festLine.alignment = .top
-            for (index, festival) in data.writtenFestivals.enumerated() {
+            for (index, festival) in data.writtenFestivals.prefix(8).enumerated() {
                 let item = UIStackView()
                 item.translatesAutoresizingMaskIntoConstraints = false
                 item.axis = .vertical
@@ -2835,7 +2945,7 @@ private extension BearyAnnualReportViewController {
                 name.text = NSLocalizedString(festival.nameKey, comment: "")
                 item.addArrangedSubview(name)
                 festLine.addArrangedSubview(item)
-                emotes.append((emote, Double(index) * AnnualReportMetrics.festStagger))
+                emotes.append((emote, Double(min(index, 5)) * AnnualReportMetrics.festStagger))
             }
             festRow.addArrangedSubview(festLine)
             column.addArrangedSubview(festRow)
@@ -3138,7 +3248,7 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(nightNum)
         column.setCustomSpacing(14, after: column.arrangedSubviews[2])
-        let note = noteLabel(String(format: NSLocalizedString("annual_report.night_note", comment: ""), monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone), lateNight.lateDays), color: AnnualReportPalette.bandSub)
+        let note = noteLabel(String(format: NSLocalizedString("annual_report.night_note", comment: ""), monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone), lateNight.lateDays), color: AnnualReportPalette.nightPaper.withAlphaComponent(0.75))
         column.addArrangedSubview(note)
         NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: nightNum)
@@ -3216,8 +3326,8 @@ private extension BearyAnnualReportViewController {
             NSLayoutConstraint.activate([
                 retry.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
                 retry.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                retry.widthAnchor.constraint(equalToConstant: 28),
-                retry.heightAnchor.constraint(equalToConstant: 28),
+                retry.widthAnchor.constraint(equalToConstant: 44),
+                retry.heightAnchor.constraint(equalToConstant: 44),
             ])
             bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 160)
         } else {
@@ -3323,9 +3433,13 @@ private extension BearyAnnualReportViewController {
         let cityWave = SquiggleView()
         cityWave.translatesAutoresizingMaskIntoConstraints = false
         cityContainer.addSubview(cityWave)
+        cityLabel.adjustsFontSizeToFitWidth = true
+        cityLabel.minimumScaleFactor = 0.5
+        cityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             cityRow.topAnchor.constraint(equalTo: cityContainer.topAnchor),
             cityRow.leadingAnchor.constraint(equalTo: cityContainer.leadingAnchor),
+            cityRow.trailingAnchor.constraint(lessThanOrEqualTo: cityContainer.trailingAnchor),
             cityWave.topAnchor.constraint(equalTo: cityRow.bottomAnchor, constant: -4),
             cityWave.leadingAnchor.constraint(equalTo: cityContainer.leadingAnchor, constant: 2),
             cityWave.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.cityWaveWidth),
@@ -3346,15 +3460,12 @@ private extension BearyAnnualReportViewController {
             column.setCustomSpacing(AnnualReportMetrics.cityRuleTop, after: note1)
             let flow = ChipFlowView()
             flow.translatesAutoresizingMaskIntoConstraints = false
-            for city in data.cities.dropFirst() {
+            // chips 封顶 8 个，城市再多也不撑爆页面（总数在标题里已报）。
+            for city in data.cities.dropFirst().prefix(8) {
                 flow.addChip(city.name)
             }
             column.addArrangedSubview(flow)
             column.setCustomSpacing(AnnualReportMetrics.chipsTop, after: rule)
-            let others = data.cities.dropFirst().map { $0.name }.joined(separator: "、")
-            let note2 = noteLabel(String(format: NSLocalizedString("annual_report.cities_note2", comment: ""), others))
-            column.addArrangedSubview(note2)
-            column.setCustomSpacing(14, after: flow)
         }
         return BuiltPage(view: page, emotes: [], countUps: [], animateIn: nil)
     }
@@ -3363,7 +3474,9 @@ private extension BearyAnnualReportViewController {
     private func buildWordsTags() -> BuiltPage {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
-        column.addArrangedSubview(sectionTitle(NSLocalizedString("year_review.fancy.top_words_title", comment: "")))
+        let wordsTitle = sectionTitle(NSLocalizedString("year_review.fancy.top_words_title", comment: ""))
+        wordsTitle.tag = 9101
+        column.addArrangedSubview(wordsTitle)
         let rowsStack = UIStackView()
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
         rowsStack.axis = .vertical
@@ -3379,33 +3492,45 @@ private extension BearyAnnualReportViewController {
         }
         // 两节间波浪分隔（上 36、波浪 8、下 14）。
         let divider = SquiggleDividerView()
+        divider.tag = 9102
         divider.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([divider.heightAnchor.constraint(equalToConstant: 8)])
         column.addArrangedSubview(divider)
         column.setCustomSpacing(36, after: wordPlaceholder ?? rowsStack)
-        column.addArrangedSubview(sectionTitle(NSLocalizedString("year_review.fancy.top_tags_title", comment: "")))
+        let tagsTitle = sectionTitle(NSLocalizedString("year_review.fancy.top_tags_title", comment: ""))
+        tagsTitle.isHidden = data.topTags.isEmpty
+        divider.isHidden = data.topTags.isEmpty
+        column.addArrangedSubview(tagsTitle)
         column.setCustomSpacing(14, after: divider)
-        var tagFills: [(UIView, NSLayoutConstraint, CGFloat)] = []
+        var tagFills: [(UIView, CGFloat)] = []
         let peak = data.topTags.map { $0.count }.max() ?? 1
         for tag in data.topTags {
-            let (row, fill, fillWidth) = tagRow(tag: tag, peak: peak)
+            let (row, fill, _) = tagRow(tag: tag, peak: peak)
             column.addArrangedSubview(row)
-            tagFills.append((fill, fillWidth, CGFloat(tag.count) / CGFloat(peak)))
+            tagFills.append((fill, CGFloat(tag.count) / CGFloat(peak)))
         }
         let wink = cornerEmote(on: page, key: "wink", right: 24, bottom: 20)
         return BuiltPage(view: page, emotes: [(wink, 0)], countUps: [], animateIn: {
-            for (fill, fillWidth, ratio) in tagFills {
+            for (fill, ratio) in tagFills {
                 guard let track = fill.superview else { continue }
+                // 填充宽用比例约束（fill 宽 = 轨道宽 × ratio），不写绝对值快照：
+                // 入场时布局未完成或之后改宽都不会错位/溢出。
+                for constraint in track.constraints + fill.constraints where constraint.firstItem === fill && constraint.firstAttribute == .width {
+                    constraint.isActive = false
+                }
+                let target = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: ratio)
                 // 审查批2-32：减动效直设终值，不生长。
                 guard BearyMotion.animated(true) else {
-                    fillWidth.constant = track.bounds.width * ratio
+                    target.isActive = true
                     track.layoutIfNeeded()
                     continue
                 }
-                fillWidth.constant = 0
+                let zero = fill.widthAnchor.constraint(equalToConstant: 0)
+                zero.isActive = true
                 track.layoutIfNeeded()
                 UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: 0, options: [.curveEaseOut], animations: {
-                    fillWidth.constant = track.bounds.width * ratio
+                    zero.isActive = false
+                    target.isActive = true
                     track.layoutIfNeeded()
                 }, completion: nil)
             }
@@ -3559,7 +3684,7 @@ private extension BearyAnnualReportViewController {
         let sub2 = noteLabel(NSLocalizedString("annual_report.hours_sub", comment: ""))
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(14, after: column.arrangedSubviews[0])
-        let peakHour = data.peakHour ?? 21
+        guard let peakHour = data.peakHour else { return buildQuote() }
         let numberLabel = bignumNumberLabel()
         column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("annual_report.unit_hour", comment: "")))
         column.setCustomSpacing(8, after: sub2)
@@ -3968,7 +4093,7 @@ private extension BearyAnnualReportViewController {
             countLabel.translatesAutoresizingMaskIntoConstraints = false
             countLabel.font = BearyDynamicType.annualReportMoodCountFont()
             countLabel.adjustsFontForContentSizeCategory = true
-            countLabel.textColor = AnnualReportPalette.orange
+            countLabel.textColor = AnnualReportPalette.orangeText
             countLabel.text = String(format: NSLocalizedString("annual_report.occ_format", comment: ""), mood.count)
             item.addArrangedSubview(countLabel)
             item.setCustomSpacing(AnnualReportMetrics.moodCountTop, after: name)
@@ -4427,10 +4552,10 @@ private extension BearyAnnualReportViewController {
             cluster.translatesAutoresizingMaskIntoConstraints = false
             cluster.axis = .horizontal
             cluster.spacing = AnnualReportMetrics.festClusterGap
-            for (index, festival) in data.writtenFestivals.enumerated() {
+            for (index, festival) in data.writtenFestivals.prefix(9).enumerated() {
                 let emote = emoteView(key: festival.emoteKey, size: AnnualReportMetrics.festClusterEmoteSize)
                 cluster.addArrangedSubview(emote)
-                emotes.append((emote, Double(index) * AnnualReportMetrics.clusterStagger))
+                emotes.append((emote, Double(min(index, 5)) * AnnualReportMetrics.clusterStagger))
             }
             column.addArrangedSubview(cluster)
             column.setCustomSpacing(AnnualReportMetrics.festClusterTop, after: bear)
@@ -4473,6 +4598,7 @@ private extension BearyAnnualReportViewController {
         let ghostButton = UIButton(configuration: ghostConfig)
         ghostButton.translatesAutoresizingMaskIntoConstraints = false
         ghostButton.addTarget(self, action: #selector(replayTapped), for: .touchUpInside)
+        NSLayoutConstraint.activate([ghostButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
         column.addArrangedSubview(ghostButton)
         column.setCustomSpacing(12, after: shareButton)
         // 页脚（底 40）：迷你年份＋「 · 把日子留在这里」。
@@ -4526,6 +4652,10 @@ private extension BearyAnnualReportViewController {
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
+        // 柱列总高（星＋篇数＋柱＋月名）不得超图区高：先预留标签区再压柱高上限。
+        let labelReserve: CGFloat = (showStar ? AnnualReportMetrics.barStarSize + 8 : 0)
+            + (showCountLabels ? 21 : 0) + 27
+        let effectiveMaxBarHeight = max(min(maxBarHeight, areaHeight - labelReserve), AnnualReportMetrics.barMinHeight)
         var barTargets: [(NSLayoutConstraint, CGFloat)] = []
         for (index, count) in values.enumerated() {
             let month = index + 1
@@ -4569,7 +4699,7 @@ private extension BearyAnnualReportViewController {
             let barHeight = bar.heightAnchor.constraint(equalToConstant: 0)
             barHeight.isActive = true
             col.addArrangedSubview(bar)
-            let target = max(CGFloat(count) * maxBarHeight / CGFloat(max(peak, 1)), AnnualReportMetrics.barMinHeight)
+            let target = max(CGFloat(count) * effectiveMaxBarHeight / CGFloat(max(peak, 1)), AnnualReportMetrics.barMinHeight)
             barTargets.append((barHeight, target))
             let monthLabel = UILabel()
             monthLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -4627,6 +4757,12 @@ private final class BarView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        shapeLayer.fillColor = fillColor.resolvedColor(with: traitCollection).cgColor
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -4719,6 +4855,12 @@ private final class ChipView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        layer.borderColor = AnnualReportPalette.cardBorder.resolvedColor(with: traitCollection).cgColor
+    }
 }
 
 /// chips 流式布局（多行换行，行间距与列间距均为 10）。
@@ -4778,10 +4920,16 @@ private final class DashedBorderView: UIView {
 
     required init?(coder: NSCoder) { return nil }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         shapeLayer.frame = bounds
-        shapeLayer.strokeColor = strokeColor.cgColor
+        shapeLayer.strokeColor = strokeColor.resolvedColor(with: traitCollection).cgColor
         shapeLayer.lineWidth = lineWidth
         shapeLayer.path = UIBezierPath(
             roundedRect: bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2),
@@ -4830,6 +4978,14 @@ private final class GradientFillView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection),
+              let layer = self.layer as? CAGradientLayer else { return }
+        layer.colors = [AnnualReportPalette.orangeLight.resolvedColor(with: traitCollection).cgColor,
+                        AnnualReportPalette.orange.resolvedColor(with: traitCollection).cgColor]
+    }
 }
 
 /// 胶囊字（当季词用）：UILabel 自带内边距（左右 11、上下 3），边框与圆角由调用方配。
