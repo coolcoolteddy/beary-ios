@@ -21,10 +21,11 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     /// 时间线行高估算（正文行距 pitch 约 26pt、lineSpacing 口径，不折叠，与卡片
-    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：内容列左 36 + 栈左右各 16，
-    /// 右 16，共 84。引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
+    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：内容列左 20
+    /// （2026-12-14 轨道收窄、文字线 52→36）+ 栈左右各 16，右 16，共 68。
+    /// 引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
-        let contentWidth = max(0, tableWidth - 84)
+        let contentWidth = max(0, tableWidth - 68)
         let text = entry.content ?? ""
         let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.26, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
@@ -193,9 +194,9 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let holder = UIView()
         holder.addSubview(label)
         label.translatesAutoresizingMaskIntoConstraints = false
-        // TL-1：时间线日期头与行左缩进对齐（网页 .date-h padding-left 36px）；
-        // 当日面板头按网页 .cal-day-t 取 16。
-        let leading: CGFloat = isDayPanel ? 16 : 36
+        // TL-1：时间线日期头与内容列左缘对齐（2026-12-14 轨道收窄后取 20，
+        // 文字线 36）；当日面板头按网页 .cal-day-t 取 16，不随轨道动。
+        let leading: CGFloat = isDayPanel ? 16 : 20
         var bottomView: UIView = label
         // B-G8: day header uses web .cal-day-t (top 16, bottom 4); timeline section
         // headers keep .date-h (top 18, bottom 2 since 2026-12-13 Li 定蓝点上方

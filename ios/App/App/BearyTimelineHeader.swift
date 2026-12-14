@@ -109,7 +109,8 @@ extension BearyTimelineViewController {
 
 
     /// 追加项二：悬浮日期头搭建。样式与现有时间线组头一致（13 粗体灰、
-    /// 左缩进 36、上下边距 18/8）；不透明底（BearyColors.bg 动态色）；
+    /// 左缩进 20（2026-12-14 轨道收窄，与组头／内容列左缘对齐）、
+    /// 上下边距 18/8）；不透明底（BearyColors.bg 动态色）；
     /// 落在安全区下方（top 锚 safeAreaLayoutGuide）；本身不拦截触摸。
     func setupStickyHeader() {
         // 容器钉在安全区顶沿、裁掉上滑出界的部分；显隐统一走容器，
@@ -142,7 +143,7 @@ extension BearyTimelineViewController {
             stickyHeaderView.trailingAnchor.constraint(equalTo: stickyHeaderContainer.trailingAnchor),
             stickyHeaderView.bottomAnchor.constraint(equalTo: stickyHeaderContainer.bottomAnchor),
             stickyHeaderLabel.topAnchor.constraint(equalTo: stickyHeaderView.topAnchor, constant: 18),
-            stickyHeaderLabel.leadingAnchor.constraint(equalTo: stickyHeaderView.leadingAnchor, constant: 36),
+            stickyHeaderLabel.leadingAnchor.constraint(equalTo: stickyHeaderView.leadingAnchor, constant: 20),
             stickyHeaderLabel.trailingAnchor.constraint(equalTo: stickyHeaderView.trailingAnchor, constant: -16),
             stickyHeaderLabel.bottomAnchor.constraint(equalTo: stickyHeaderView.bottomAnchor, constant: -8),
         ])
