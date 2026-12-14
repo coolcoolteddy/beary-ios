@@ -277,7 +277,8 @@ enum BearyDiaryLock {
 /// 各一层，区域间留白清晰，时间／菜单／操作行不糊），每层 =
 /// systemThinMaterial 真模糊兜底（现行已验读不出笔画）＋一层半透明纱
 /// 再降对比＋预渲染泡沫纹理平铺做质感。泡沫只是质感、不可读靠模糊＋纱，
-/// 不靠粒子密度硬遮。纹理代码生成、环绕绘制无接缝，静态平铺零逐帧成本；
+/// 不靠粒子密度硬遮。纹理代码生成、环绕绘制无接缝；静息时泡沫层缓慢漂移＋呼吸微动
+/// （2026-12-14 Li 定），只在可见卡跑，离屏／退后台／低电量／减动效停；
 /// 区域数 ≤4（通常 2–3），backdrop blur 次数随区域数走，真机滚动帧率待验。
 /// 圆角裁切的四角必须落在字形外的空白区：cell 传区域 rect 时四边外扩到
 /// 内容周围的留白里，圆角切掉的只是空白，不露未模糊的笔画尖。
@@ -301,15 +302,60 @@ final class BearyDiaryLockBlurView: UIView {
             clipView.layer.cornerCurve = .continuous
             clipView.clipsToBounds = true
             addSubview(clipView)
-            for sub in [blurView, veilView, foamView] {
+            for sub in [blurView, veilView] {
                 sub.frame = clipView.bounds
                 sub.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 sub.isUserInteractionEnabled = false
                 clipView.addSubview(sub)
             }
+            foamView.isUserInteractionEnabled = false
+            clipView.addSubview(foamView)
+        }
+
+        /// 静息微动：泡沫缓慢漂移＋透明度呼吸，极 subtle，
+        /// Threads 剧透同款质感。phase 错开各区域相位，避免整卡同频。
+        /// 帧率压到 15fps 档：位移约 2pt/s，低帧率足够且省电
+        /// （Muse 核对指出无限 CA 动画会持续唤醒渲染服务）。
+        func startDrift(phase: TimeInterval) {
+            guard foamView.layer.animation(forKey: "foamDrift") == nil else { return }
+            let drift = CABasicAnimation(keyPath: "transform")
+            drift.fromValue = CATransform3DMakeTranslation(-9, -5, 0)
+            drift.toValue = CATransform3DMakeTranslation(9, 5, 0)
+            drift.duration = 9
+            drift.autoreverses = true
+            drift.repeatCount = .infinity
+            drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            drift.timeOffset = phase
+            drift.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
+            let breathe = CABasicAnimation(keyPath: "opacity")
+            breathe.fromValue = 0.85
+            breathe.toValue = 1
+            breathe.duration = 5.5
+            breathe.autoreverses = true
+            breathe.repeatCount = .infinity
+            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            breathe.timeOffset = phase
+            breathe.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
+            foamView.layer.add(drift, forKey: "foamDrift")
+            foamView.layer.add(breathe, forKey: "foamBreathe")
+        }
+
+        func stopDrift() {
+            foamView.layer.removeAnimation(forKey: "foamDrift")
+            foamView.layer.removeAnimation(forKey: "foamBreathe")
         }
 
         required init?(coder: NSCoder) { return nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            clipView.frame = bounds
+            blurView.frame = clipView.bounds
+            veilView.frame = clipView.bounds
+            // 泡沫层四边扩出漂移余量（±9/±5pt），微动时不露边；
+            // 纹理平铺，扩边只是多画一圈砖。
+            foamView.frame = clipView.bounds.insetBy(dx: -12, dy: -8)
+        }
 
         func applyAppearance(dark: Bool) {
             if UIAccessibility.isReduceTransparencyEnabled {
@@ -335,6 +381,46 @@ final class BearyDiaryLockBlurView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         clipsToBounds = false
+        // 微动守卫：退后台／低电量／减动效变化时统一重判启停。
+        let center = NotificationCenter.default
+        for name in [UIApplication.didBecomeActiveNotification,
+                     UIApplication.willResignActiveNotification,
+                     Notification.Name("NSProcessInfoPowerStateDidChangeNotification"),
+                     UIAccessibility.reduceMotionStatusDidChangeNotification] {
+            center.addObserver(self, selector: #selector(driftGuardChanged),
+                               name: name, object: nil)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func driftGuardChanged() {
+        refreshDrift()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 离屏 cell 被移出层级 window 变 nil，微动随之停；
+        // 滚回屏上 window 恢复再起。只在可见卡上跑。
+        refreshDrift()
+    }
+
+    /// 微动启停总闸：上屏＋上锁可见＋非减动效＋非低电量
+    /// ＋App 在前台，五条全过才跑；任一不过全停回静态纹理。
+    private func refreshDrift() {
+        let shouldDrift = window != nil && !isHidden && lockedState == true
+            && !UIAccessibility.isReduceMotionEnabled
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && UIApplication.shared.applicationState == .active
+        for (index, region) in regionViews.enumerated() {
+            if shouldDrift && !region.isHidden {
+                region.startDrift(phase: TimeInterval(index) * 2.7)
+            } else {
+                region.stopDrift()
+            }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -410,6 +496,7 @@ final class BearyDiaryLockBlurView: UIView {
                 region.isHidden = true
             }
         }
+        refreshDrift()
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -467,6 +554,7 @@ final class BearyDiaryLockBlurView: UIView {
         guard changed, sameEntry, window != nil,
               !UIAccessibility.isReduceMotionEnabled else {
             applyFinalLocked(locked)
+            refreshDrift()
             return
         }
         isHidden = false
@@ -481,6 +569,7 @@ final class BearyDiaryLockBlurView: UIView {
         }
         blurAnimator = animator
         animator.startAnimation()
+        refreshDrift()
     }
 
     /// 验锁通过后逐行消散：每区域 mask 分带（约 24pt 一带），自上而下
@@ -500,6 +589,8 @@ final class BearyDiaryLockBlurView: UIView {
         dissolveCompletions.append(completion)
         guard !dissolving else { return }
         dissolving = true
+        // 微动不提前停：remove 动画会让泡沫瞬间弹回原位，
+        // 消散播完 applyFinalLocked 藏起时一并停。
         blurGeneration += 1
         let generation = blurGeneration
         blurAnimator?.stopAnimation(true)
@@ -560,6 +651,7 @@ final class BearyDiaryLockBlurView: UIView {
     /// 复用复位：停动画、清 mask 与锁态记忆、注销注册表、遮罩藏起，
     /// 下一篇首配直接定终值、不串动画不串篇。
     func resetForReuse() {
+        for region in regionViews { region.stopDrift() }
         blurGeneration += 1
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil
@@ -581,5 +673,6 @@ final class BearyDiaryLockBlurView: UIView {
             alpha = 1
             isHidden = !locked
         }
+        refreshDrift()
     }
 }
