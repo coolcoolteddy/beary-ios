@@ -66,11 +66,14 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         updatePreferredContentSize()
     }
 
-    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与选地点同款公式：
-    /// 滚动内容高＋安全区底边；系统 sheet 封顶 88%）。
+    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（滚动内容高
+    /// ＋钉底「存为模板」行高与上下间距＋安全区底边；系统 sheet
+    /// 封顶 88%，超封顶时滚动区自己滚、存为行始终可见）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyFittingContentSize(
-            for: self, contentViews: [scrollContentView], extraBottomInset: extraBottomInset
+            for: self, contentViews: [scrollContentView],
+            bottomPadding: BearySpace.lg + Self.rowHeight + BearySpace.sm,
+            extraBottomInset: extraBottomInset
         )
     }
 
@@ -82,11 +85,23 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         view.addSubview(scrollView)
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
+        // 「存为模板」行钉底不进滚动区（同 #3463 日记本保存钮口径）：
+        // 自定义模板多了内容超 detent 88% 封顶时，打开也看得见存为行，
+        // 滚动区只滚模板列表。与模板行同款 56 高，图标走 icon_file_add。
+        let saveRow = makeRowButton(iconName: "icon_file_add", title: NSLocalizedString("template.picker.save_as", comment: ""), subtitle: nil, showsMore: false)
+        saveRow.translatesAutoresizingMaskIntoConstraints = false
+        saveRow.addAction(UIAction { [weak self] _ in self?.didTapSaveAsTemplate() }, for: .touchUpInside)
+        saveRow.bearyAddPressFeedback()
+        view.addSubview(saveRow)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: saveRow.topAnchor, constant: -BearySpace.lg),
+            saveRow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            saveRow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            saveRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
+            saveRow.heightAnchor.constraint(equalToConstant: Self.rowHeight),
             scrollContentView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
             scrollContentView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             scrollContentView.topAnchor.constraint(equalTo: scrollView.topAnchor),
@@ -96,7 +111,9 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
 
         contentStack.axis = .vertical
         contentStack.isLayoutMarginsRelativeArrangement = true
-        contentStack.layoutMargins = UIEdgeInsets(top: BearySpace.lg, left: 0, bottom: BearySpace.lg, right: 0)
+        // 底边距归零：列表末尾与钉底存为行之间的 lg 间距由滚动区
+        // 底约束给出（见 saveRow），不在栈里再留一份。
+        contentStack.layoutMargins = UIEdgeInsets(top: BearySpace.lg, left: 0, bottom: 0, right: 0)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         scrollContentView.addSubview(contentStack)
         NSLayoutConstraint.activate([
@@ -130,14 +147,6 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
 
         customStack.axis = .vertical
         contentStack.addArrangedSubview(customStack)
-        contentStack.setCustomSpacing(BearySpace.lg, after: customStack)
-
-        // 存为模板行：与模板行同款 56 高，图标走 icon_file_add。
-        let saveRow = makeRowButton(iconName: "icon_file_add", title: NSLocalizedString("template.picker.save_as", comment: ""), subtitle: nil, showsMore: false)
-        saveRow.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
-        saveRow.addAction(UIAction { [weak self] _ in self?.didTapSaveAsTemplate() }, for: .touchUpInside)
-        saveRow.bearyAddPressFeedback()
-        contentStack.addArrangedSubview(saveRow)
     }
 
     // audit batch3 H: section header single path (unchanged values)
@@ -224,6 +233,9 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         let hasCustoms = !customs.isEmpty
         customSectionContainer.isHidden = !hasCustoms
         customStack.isHidden = !hasCustoms
+        // 空自定义时预置段后不再留 lg 间距（存为行已钉底出栈，
+        // 栈尾隐藏段不该再撑出一截空白）。
+        contentStack.setCustomSpacing(hasCustoms ? BearySpace.lg : 0, after: presetStack)
         for template in customs {
             customStack.addArrangedSubview(makeRow(template: template, isCustom: true))
         }
