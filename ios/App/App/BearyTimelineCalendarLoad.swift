@@ -547,7 +547,7 @@ extension BearyTimelineViewController {
     /// 不在则用锚点号数截到月末），上限今天（未来日格子禁用同口径，
     /// 不选未来空日）。完成即切到该日：先同步锚点与显示月再 selectDay
     /// （同 goToToday 路径，月模式标题才跟得上），月份数据随切日补拉。
-    /// 取消/下滑/点外关闭不改任何状态。
+    /// 下滑/点外关闭不改任何状态（无取消钮，弹窗定版）。
     func presentCalendarDatePicker() {
         guard let today = BearyBeijingDay.todayComponents(),
               let todayDate = BearyBeijingDay.date(year: today.year, month: today.month, day: today.day) else { return }
@@ -645,10 +645,10 @@ extension BearyTimelineViewController {
 
 // MARK: - 选择日期弹窗（点年月标题出，滚轮选年月日）
 
-/// 选择日期底 sheet：标题＋滚轮日期＋取消/完成两钮，走 BearySystemSheet
-/// 悬浮弹窗（下滑/点外关闭同取消，不改状态）。滚轮固定北京日界
-/// （calendar/timeZone 与 BearyBeijingDay 同口径），选完回传 Date，
-/// 年月日换算归调用方。无 ×（弹窗定版），取消钮给读屏明确出口。
+/// 选择日期底 sheet：标题＋滚轮日期＋完成钮，走 BearySystemSheet
+/// 悬浮弹窗（无取消钮，弹窗定版：下滑/点外关闭不改状态）。滚轮固定
+/// 北京日界（calendar/timeZone 与 BearyBeijingDay 同口径），选完回传
+/// Date，年月日换算归调用方。
 final class BearyCalendarDatePickerSheetViewController: UIViewController, BearySystemSheetSizing {
     var onPick: ((Date) -> Void)?
 
@@ -656,7 +656,6 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
     private let maximumDate: Date
     private let titleLabel = UILabel()
     private let datePicker = UIDatePicker()
-    private let cancelButton = BearyButton(style: .secondaryOutline(.regular))
     private let doneButton = BearyButton.sheetPrimary()
 
     init(initialDate: Date, maximumDate: Date) {
@@ -688,15 +687,11 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         datePicker.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "")
         view.addSubview(datePicker)
 
-        cancelButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
-        cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
-        cancelButton.bearyAddPressFeedback()
         doneButton.translatesAutoresizingMaskIntoConstraints = false
         doneButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         doneButton.addTarget(self, action: #selector(didTapDone), for: .touchUpInside)
         doneButton.bearyAddPressFeedback()
-        let buttonRow = UIStackView(arrangedSubviews: [cancelButton, doneButton])
+        let buttonRow = UIStackView(arrangedSubviews: [doneButton])
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
         buttonRow.axis = .horizontal
         buttonRow.spacing = BearySpace.md
@@ -715,7 +710,6 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
             buttonRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             buttonRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
-            cancelButton.heightAnchor.constraint(equalToConstant: cancelButton.style.height),
             doneButton.heightAnchor.constraint(equalToConstant: doneButton.style.height),
         ])
     }
@@ -731,10 +725,6 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let preferred = CGSize(width: width, height: ceil(size.height) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset)
         BearySystemSheet.applyPreferredContentSize(preferred, for: self)
-    }
-
-    @objc private func didTapCancel() {
-        dismiss(animated: BearyMotion.animated(true))
     }
 
     @objc private func didTapDone() {
