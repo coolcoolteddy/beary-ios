@@ -75,55 +75,17 @@ extension BearyProfileViewController {
         callReturned = true
     }
 
-    /// 写作统计回填：填数、心情／天气行、VoiceOver 读出文案与词汇指纹。
+    /// 写作统计回填：填数（总篇数／总字数／本月篇数／当前连续／四周节奏）。
     /// syncContainerVisibility 只在异步回填时为真（见 renderStats 内说明）。
     func applyWritingStats(_ stats: BearyProfilePersonalLogic.WritingStats, visible: [Entry], syncContainerVisibility: Bool) {
         guard stats.total > 0 else {
             statsCard.isHidden = true
-            statsWordprintYear = nil
             if syncContainerVisibility {
                 syncModulesContainerVisibilityAfterAsyncStats()
             }
             return
         }
         applyStatsLabels(stats)
-        // 紧凑版词汇指纹：当年 top 4；当年无词条目时取最近有词条目的年，
-        // 年份由词视图标题行明示；当年有篇但无可计词时整节隐藏，不留空标题。
-        // 口径与年报首屏同源：visible 已过滤，wordprint 内部再过滤一次。
-        // 不在此处同步算（指纹遍历与 NLTokenizer 逐篇分词会卡住个人页渲染）：
-        // 先藏旧词——旧年 / 旧号的词绝不在新年份名下多留一帧；命中与未命中
-        // 一律后台算完回主线程一次性呈现。
-        let currentYear = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
-        let availableYears = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
-        let resolvedYear = availableYears.contains(currentYear) ? currentYear : availableYears.first
-        statsWordprintYear = resolvedYear
-        statsWordprintView.isHidden = true
-        if let resolvedYear = resolvedYear {
-            statsWordprintRequest += 1
-            let request = statsWordprintRequest
-            let accountKey = "profile:\(viewerUserIdValue ?? -1)"
-            BearyProfilePersonalLogic.wordprintAsync(
-                accountKey: accountKey,
-                entries: visible,
-                year: resolvedYear,
-                isOwn: isOwnProfile,
-                calendar: BearyBeijingDay.deviceCalendar
-            ) { [weak self] wordprintValue in
-                guard let self = self,
-                      self.statsWordprintRequest == request,
-                      self.statsWordprintYear == wordprintValue.year else { return }
-                if wordprintValue.items.isEmpty {
-                    self.statsWordprintView.isHidden = true
-                } else {
-                    self.statsWordprintView.isHidden = false
-                    self.statsWordprintView.configure(with: wordprintValue)
-                    // 词行在脚部容器内：脚部高度在 renderModules 末尾已按
-                    // 无词行定死，词到后须重算脚部，否则新行被裁掉。
-                    // refreshFooter 不回调 renderModules，无递归。
-                    self.refreshFooter()
-                }
-            }
-        }
         if syncContainerVisibility {
             syncModulesContainerVisibilityAfterAsyncStats()
         }
@@ -135,7 +97,7 @@ extension BearyProfileViewController {
     /// 同步回填（缓存命中）不走本函数，容器由 renderModules 统一算。
     func syncModulesContainerVisibilityAfterAsyncStats() {
         guard !modulesLoadFailed else { return }
-        let anyVisible = [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         if anyVisible, modulesContainer.isHidden {
             modulesContainer.isHidden = false
             modulesHeightConstraint.isActive = false
@@ -154,13 +116,10 @@ extension BearyProfileViewController {
         }
     }
 
-    /// 写作热力图：与写作统计卡同一口径——只算可见篇；无篇时整模块隐藏。
-    /// 部分语料（失败态）下按已加载部分画，重试行明示未完整，不冒充全量。
+    /// 写作热力图：与写作统计卡同一口径——只算可见篇；零篇出静水涟漪
+    /// 全图（2026-12-14 Li 定，不藏卡）。部分语料（失败态）下按已加载
+    /// 部分画，重试行明示未完整，不冒充全量。
     func renderHeatmap(visible: [Entry]) {
-        guard !visible.isEmpty else {
-            heatmapView.isHidden = true
-            return
-        }
         heatmapView.isHidden = false
         heatmapView.configure(entries: visible)
     }
@@ -174,12 +133,8 @@ extension BearyProfileViewController {
         formatter.numberStyle = .decimal
         let charsText = formatter.string(from: NSNumber(value: stats.totalChars)) ?? "\(stats.totalChars)"
         statsCharsValueLabel.text = charsText
-        if let slot = stats.bestSlotStartHour {
-            statsSlotValueLabel.text = String(format: "%02d:00–%02d:00", slot, slot + 2)
-        } else {
-            statsSlotValueLabel.text = "—"
-        }
-        statsStreakValueLabel.text = String(format: NSLocalizedString("profile.stats.longest_streak_value", comment: ""), stats.longestStreakDays)
+        statsMonthValueLabel.text = String(format: NSLocalizedString("profile.stats.total_value", comment: ""), stats.thisMonthCount)
+        statsStreakValueLabel.text = String(format: NSLocalizedString("profile.stats.longest_streak_value", comment: ""), stats.currentStreakDays)
         let rhythmNumber: String
         if stats.rhythmDaysPerWeek.truncatingRemainder(dividingBy: 1) == 0 {
             rhythmNumber = "\(Int(stats.rhythmDaysPerWeek))"
@@ -187,18 +142,5 @@ extension BearyProfileViewController {
             rhythmNumber = String(format: "%.1f", stats.rhythmDaysPerWeek)
         }
         statsRhythmValueLabel.text = String(format: NSLocalizedString("profile.stats.rhythm_value", comment: ""), rhythmNumber)
-        var parts: [String] = []
-        if let moodKey = stats.topMoodKey, let moodName = BearyText.moodNames[moodKey] {
-            parts.append(String(format: NSLocalizedString("profile.stats.top_mood", comment: ""), moodName))
-        }
-        if let weatherKey = stats.topWeatherKey, let weatherName = BearyText.weatherNames[weatherKey] {
-            parts.append(String(format: NSLocalizedString("profile.stats.top_weather", comment: ""), weatherName))
-        }
-        if parts.isEmpty {
-            statsMoodWeatherLabel.isHidden = true
-        } else {
-            statsMoodWeatherLabel.isHidden = false
-            statsMoodWeatherLabel.text = parts.joined(separator: " · ")
-        }
     }
 }

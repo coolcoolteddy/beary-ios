@@ -173,7 +173,7 @@ class BearyProfileViewController: UIViewController {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.text = NSLocalizedString("memory.tab.review", comment: "")
-        labelValue.font = BearyDynamicType.pageTitleFont()
+        labelValue.font = BearyDynamicType.reviewTitleFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.accessibilityTraits = .header
@@ -317,36 +317,12 @@ class BearyProfileViewController: UIViewController {
     let heatmapView = BearyHeatmapView()
     let statsTotalValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsCharsValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
-    let statsSlotValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
+    let statsMonthValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsStreakValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsRhythmValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
-    let statsMoodWeatherLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        return labelValue
-    }()
-
     /// 写作统计 2×2 网格的两行：超大字号时改单列（见 updateStatsGridLayout）。
     var statsGridRowTop: UIStackView?
     var statsGridRowBottom: UIStackView?
-    /// 写作统计网格分隔线：横竖各一根 0.5pt 细线（BearyColors.line）；超大字号
-    /// 单列时竖线隐藏、横线仍隔开上下两组（见 updateStatsGridLayout）。
-    var statsGridVerticalDivider: UIView?
-    var statsGridHorizontalDivider: UIView?
-
-    /// 写作统计卡内词汇指纹紧凑版：当年 top 4 + 口径徽标行（只本人可见）。
-    /// 词行本身不点；点词看篇数只在年报首屏主视觉里。年份取当年，缺当年时取最近有词条目的年，
-    /// 词视图标题行自带年份，绝不把别年的词顶在当年名下。
-    let statsWordprintView = BearyWordprintView(mode: .compact)
-    var statsWordprintYear: Int?
-    /// 词汇指纹在途代次：renderStats 每调一次即 +1；过期回调（旧语料 /
-    /// 旧年份 / 旧账号）到达时凭此丢弃，绝不覆盖新结果。切号建新 VC 时
-    /// 实例本身即换，代次另由 statsWordprintYear 复核年份。
-    var statsWordprintRequest = 0
     /// 写作统计在途代次：renderStats 每调一次即 +1；过期回调（旧语料 /
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
@@ -357,6 +333,18 @@ class BearyProfileViewController: UIViewController {
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
+    /// 那年今日右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
+    let thisDayThumbView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = BearyColors.surface2
+        imageView.layer.cornerRadius = BearyCorners.single
+        imageView.isHidden = true
+        imageView.isAccessibilityElement = false
+        return imageView
+    }()
     /// 那年今日/随机一篇卡片标题/正文内联 GIF 覆盖层（卡片同款）：
     /// 无本层时 [gif:] 只显首帧静图。
     let thisDayTitleGIFOverlay = BearyInlineGIFOverlay()
@@ -644,6 +632,18 @@ class BearyProfileViewController: UIViewController {
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let randomTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let randomBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
+    /// 记忆回访右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
+    let randomThumbView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = BearyColors.surface2
+        imageView.layer.cornerRadius = BearyCorners.single
+        imageView.isHidden = true
+        imageView.isAccessibilityElement = false
+        return imageView
+    }()
     let randomContentStack: BearyAccessibleContentStackView = {
         let stackValue = BearyAccessibleContentStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false

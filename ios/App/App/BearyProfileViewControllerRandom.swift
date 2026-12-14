@@ -1,6 +1,6 @@
 import UIKit
 
-// O-2 拆分：随机漫步＋标签行＋年度回顾渲染（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：记忆回访（原随机漫步）＋标签行＋年度回顾渲染（自 BearyProfileViewController.swift 纯搬移）
 
 extension BearyProfileViewController {
 
@@ -22,7 +22,7 @@ extension BearyProfileViewController {
         guard let fresh = pool.first(where: { $0.id == entryId }) else {
             // 旧篇已不在池里（已删 / 翻回私密 / 语料已换目标）：不进详情，
             // 就地按现行口径重抽，池空则藏卡并明示，不静默无反应。
-            if let next = BearyProfilePersonalLogic.randomEntry(pool: pool, excludingId: lastWalkId) ?? pool.first {
+            if let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: lastWalkId) ?? pool.first {
                 currentWalkEntry = next
                 lastWalkId = next.id
                 renderRandom(visible: pool)
@@ -56,17 +56,16 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("profile.random.only_one", comment: ""))
             return
         }
-        guard let next = BearyProfilePersonalLogic.randomEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
+        guard let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
         currentWalkEntry = next
         lastWalkId = next.id
         animateRandomSwap(to: next)
         if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
     }
 
-    /// 换篇内容过渡：新篇在原卡内 0.18 秒淡变（0.09 淡出换文 + 0.09 淡入），
-    /// 按钮本身的按压反馈不动（bearyAddPressFeedback 已接在按钮上）。
-    /// 以目标篇 id 为令牌：连续点按改写令牌，旧过渡完成时凭令牌丢弃，
-    /// beginFromCurrentState 让新过渡从当前呈现态接手，随时可打断、不串内容。
+    /// 换篇过渡（2026-12-14 记忆回访定版）：新篇内容淡入，卡高以弹簧
+    /// （0.25 秒、damping 0.7）同步脚部高度，不跳。减动效直接换。
+    /// 以目标篇 id 为令牌：连续点按改写令牌，旧过渡完成时凭令牌丢弃。
     func animateRandomSwap(to entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else {
             renderRandom(visible: BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend))
@@ -77,35 +76,29 @@ extension BearyProfileViewController {
         guard !UIAccessibility.isReduceMotionEnabled, randomContentStack.window != nil else {
             applyRandomEntryContent(entry)
             randomContentStack.alpha = 1
-            // 直换路径：内容已换，脚部高度须立即重算（无淡变遮挡）。
+            randomThumbView.alpha = 1
             pastSelfRefreshLayout()
             randomWalkSwapEntryId = nil
-            // polish-p1-6：换篇后播报新篇（复用整组读屏名，不抢焦点）。
             UIAccessibility.post(notification: .announcement, argument: randomContentStack.accessibilityLabel)
             return
         }
-        UIView.animate(withDuration: 0.09, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { // beary-lint: allow
-            self.randomContentStack.alpha = 0
+        applyRandomEntryContent(entry)
+        randomContentStack.alpha = 0
+        randomThumbView.alpha = 0
+        // 先量新高再弹簧落位：脚部高度重算与淡入同动画，高度变化不跳。
+        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: { // beary-lint: allow —— 2026-12-14 Li 定换篇弹簧 0.25/damping 0.7
+            self.randomContentStack.alpha = 1
+            self.randomThumbView.alpha = 1
+            self.pastSelfRefreshLayout()
+            self.view.layoutIfNeeded()
         }, completion: { [weak self] _ in
             guard let self = self, self.randomWalkSwapEntryId == entryId else { return }
-            self.applyRandomEntryContent(entry)
-            // 淡出间隙（卡片正不可见）：新内容已落位、旧脚部高度仍钉着
-            // 上一篇的量——此时重算脚部，高度变化不露在用户眼前，
-            // 再淡入新篇；否则多余高度会被最低吸附的词行区吃掉，
-            // 在词汇指纹卡内留出异常空隙。
-            self.pastSelfRefreshLayout()
-            UIView.animate(withDuration: 0.09, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { // beary-lint: allow
-                self.randomContentStack.alpha = 1
-            }, completion: { [weak self] _ in
-                guard let self = self, self.randomWalkSwapEntryId == entryId else { return }
-                self.randomWalkSwapEntryId = nil
-                // polish-p1-6：淡入落定后播报新篇（复用整组读屏名）。
-                UIAccessibility.post(notification: .announcement, argument: self.randomContentStack.accessibilityLabel)
-            })
+            self.randomWalkSwapEntryId = nil
+            UIAccessibility.post(notification: .announcement, argument: self.randomContentStack.accessibilityLabel)
         })
     }
 
-    /// 随机卡内容赋值（日期 / 标题 / 正文三行）：换篇过渡与直接渲染共用，
+    /// 回访卡内容赋值（日期 / 标题 / 正文三行 + 右侧缩略图）：换篇过渡与直接渲染共用，
     /// 直接渲染（语料刷新、切号复位等）不走淡变，见 renderRandom。
     /// 模块卡标签行（卡片 refreshTagsRow 同款）：清旧 chips 后按 tags 重建；
     /// 无标签时隐藏整行并停用定高约束，不占位。chip 点按进标签聚合页。
@@ -169,6 +162,15 @@ extension BearyProfileViewController {
         randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         randomBodyLabel.isHidden = body.length == 0
         randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        // 右侧 72×72 缩略图：取首图，加载器失败回退原图（照片墙同口径）；
+        // 无图整块隐藏不占位，正文满宽。
+        if let firstKey = entry.images?.first, !firstKey.isEmpty {
+            randomThumbView.isHidden = false
+            randomThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+        } else {
+            randomThumbView.isHidden = true
+            randomThumbView.bearySetImage(url: nil)
+        }
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
     }
 
@@ -183,7 +185,7 @@ extension BearyProfileViewController {
         randomCard.isHidden = false
         if let current = currentWalkEntry, visible.contains(where: { $0.id == current.id }) {
             // 语料刷新后当前卡仍在池内：保留，不在用户眼皮底下换卡。
-        } else if let next = BearyProfilePersonalLogic.randomEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
+        } else if let next = BearyProfilePersonalLogic.memoryEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
             currentWalkEntry = next
             lastWalkId = next.id
         } else {
