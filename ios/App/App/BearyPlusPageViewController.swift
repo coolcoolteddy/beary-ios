@@ -81,7 +81,7 @@ final class BearyPlusPageViewController: UIViewController {
         return stackValue
     }()
 
-    /// 页尾 CTA：橙底白字（截图版）；已开通按 v32 定版置灰“已开通”（不可点）。
+    /// 页尾 CTA：橙底黑字（A 版，2026-12-14 Li 定，橙底与硬阴影不变）；已开通按 v32 定版置灰“已开通”（不可点）。
     /// 标题带皇冠附件，走 attributedTitle；字号与 plain 标题同为 17 bold。
     private lazy var mainButton: UIButton = {
         let buttonValue = UIButton(type: .custom)
@@ -204,7 +204,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// 文案里的 {crown} 占位换成皇冠附件。tinted 为 true 时皇冠染成
-    /// 指定色（CTA 白字上的白皇冠，截图版）；否则用原图（黑线＋橙宝石）。
+    /// 指定色（CTA 黑字上的黑皇冠，A 版）；否则用原图（黑线＋橙宝石）。
     private func attributedWithCrown(_ text: String, font: UIFont, color: UIColor, crownSize: CGFloat, crownTint: UIColor? = nil) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         guard let range = text.range(of: "{crown}") else { return attributed }
@@ -973,7 +973,7 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.backgroundColor = BearyColors.disabledCTAButtonBackground
             mainButton.isEnabled = false
         } else {
-            mainButton.setTitleColor(.white, for: .normal)
+            mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
             mainButton.backgroundColor = BearyColors.orange
             mainButton.isEnabled = !isPurchasing && !isRestoring
             updateCTA()
@@ -988,9 +988,9 @@ final class BearyPlusPageViewController: UIViewController {
         guard !isPlusValue else { return }
         let priceText = priceText(for: selectedPlan, useEffective: true)
         let text = String(format: NSLocalizedString("plus.paywall.cta", comment: ""), priceText)
-        // 截图版 CTA 是橙底白字，皇冠也染白（与 onBrand 黑字口径不同，以截图为准）。
+        // A 版 CTA 橙底黑字，皇冠也染黑（与 onBrand 橙底前景口径一致）。
         mainButton.setAttributedTitle(
-            attributedWithCrown(text, font: BearyDynamicType.pageTitleFont(), color: .white, crownSize: 20, crownTint: .white),
+            attributedWithCrown(text, font: BearyDynamicType.pageTitleFont(), color: BearyColors.onBrand, crownSize: 20, crownTint: BearyColors.onBrand),
             for: .normal
         )
     }
