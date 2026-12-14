@@ -1091,4 +1091,32 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         BearySyncOutbox.purge(accountId: testAccountId)
         XCTAssertTrue(BearySyncOutbox.load(accountId: testAccountId).isEmpty)
     }
+
+    // MARK: - 断网回落本地篇判定（本地化批2支6）
+
+    func testFallbackToLocalPublishOnlyForNetworkWithTransportAndAccount() {
+        // 配路断网：回落本地待同步篇。
+        XCTAssertTrue(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true, deviceOnly: false, localBucket: false,
+            hasTransport: true, accountId: 42))
+        // 非网络失败不回落（401／服务端拒绝等真问题不藏成已发布）。
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: false, deviceOnly: false, localBucket: false,
+            hasTransport: true, accountId: 42))
+        // 只留本机／游客本地桶本就走本地发布，不经失败回落。
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true, deviceOnly: true, localBucket: false,
+            hasTransport: true, accountId: 42))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true, deviceOnly: false, localBucket: true,
+            hasTransport: true, accountId: -1))
+        // 无 transport 时 start 已直接本地待同步，不经失败回落。
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true, deviceOnly: false, localBucket: false,
+            hasTransport: false, accountId: 42))
+        // 无发起账号不落桶（防待同步篇误绑游客桶）。
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFallbackToLocalPublish(
+            isNetworkError: true, deviceOnly: false, localBucket: false,
+            hasTransport: true, accountId: nil))
+    }
 }

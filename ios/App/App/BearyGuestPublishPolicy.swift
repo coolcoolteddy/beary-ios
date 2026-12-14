@@ -74,6 +74,23 @@ enum BearyGuestPublishPolicy {
         !deviceOnly && !localBucket && !hasTransport
     }
 
+    /// 配了同步路但发布撞网络错误时是否回落本地待同步篇
+    /// （本地化批2支6）：选路只看配置（WebDAV／iCloud／LAN
+    /// 配好即选），断网／对端不可达时旧口径只留草稿，用户以为
+    /// 发了、时间线却没有这篇。回落条件：确是网络类失败
+    /// （.network，含 iCloud 不可用映射）、非只留本机、非游客
+    /// 本地桶、本轮确有 transport（无路时 start 已直接本地
+    /// 待同步，不经失败回落）、且有发起账号可落桶。回落走
+    /// publishLocalOnly 同一 clientReq 落本地篇：成功即删草稿、
+    /// 失败保留草稿，草稿与本地篇二选一、不同时存在两份正文。
+    /// 非网络失败（401／服务端拒绝／媒体缺失等）不回落——那类
+    /// 失败落本地篇会把真问题藏成「已发布」。
+    static func shouldFallbackToLocalPublish(isNetworkError: Bool, deviceOnly: Bool,
+                                             localBucket: Bool, hasTransport: Bool,
+                                             accountId: Int?) -> Bool {
+        isNetworkError && !deviceOnly && !localBucket && hasTransport && accountId != nil
+    }
+
     /// 本地条目的 deviceOnly 标记：只随用户开关写；游客篇回
     /// nil（不写假值，saveDay「nil 沿用旧值」口径不洗已有
     /// 标记）。
