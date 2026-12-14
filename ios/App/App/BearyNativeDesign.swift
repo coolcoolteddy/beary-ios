@@ -809,23 +809,25 @@ enum BearyGlass {
 
 
 /// 渐进模糊（规范 §6 滚动交界）：毛玻璃＋渐变遮罩，模糊从贴体处最强、向内容方向渐弱至透明。
-/// 强度取轻量（超薄材质，内容隐约可见、不断层；2026-11-19 起不用液态玻璃——
-/// 无 tint 的 UIGlassEffect 在深色下自带亮面、整条垫片泛白，见本类 init 注释）。
-/// 现行只剩底栏一处垫片（.up）：自屏幕底缘向上整高平滑渐变，底部满强度、顶端完全透明
-/// （2026-11-14 Li 定；此前满强度保持到距顶边 12pt 处再淡，整块均匀厚模糊，见 #903）。
-/// 其余 10 处垫片已随 125 移除，不再新增。
-/// 垫片永不拦截触摸（与 BearyGlass 同口径）；遮罩只用白／透明，不缓存主题色；
-/// 尺寸变化（转屏／大字号）时 layoutSubviews 重算遮罩，不依赖调用点手动刷新。
+/// 底栏垫 v2（Li 2026-12-14 19:20 点头）：只留分段胶囊后方一小块——宽为胶囊宽＋两侧
+/// 羽化边距，底边贴屏幕底边强度 1、向上 smoothstep 渐弱约 150pt 消失，横向两侧
+/// 40pt 羽化、胶囊宽内平台，两侧内容保持清晰；深色叠黑 tint 压暗、浅色叠白 tint，
+/// 不再全宽横贯（旧全宽垫在深色下把亮内容扩散成横贯亮带、读作发光）。
+/// 材质 systemUltraThinMaterial（小半径模糊，扩散不远）；Reduce Transparency 开启
+/// 直接隐藏垫片（不回退实色，免深色再成亮带）。
+/// 垫片永不拦截触摸；遮罩烘焙为静态 alpha 图（纵横 smoothstep 相乘），尺寸/缩放
+/// 变化时 layoutSubviews 重烘，不动画遮罩、不带阴影。
 /// 124 实证（iOS 27 真机）：渐变遮罩绝不能直接挂毛玻璃自己身上——layer.mask 不裁
-/// UIVisualEffectView 的 backdrop 模糊，垫片整块硬边显示（顶栏条／底栏条／FAB 方块）；
-/// 本类改普通容器包毛玻璃、遮罩挂容器层上，容器遮罩裁的是合成后的整棵子树，渐变才生效。
+/// UIVisualEffectView 的 backdrop 模糊，垫片整块硬边显示；本类改普通容器包毛玻璃、
+/// 遮罩挂容器层上，容器遮罩裁的是合成后的整棵子树，渐变才生效。
 enum BearyProgressiveBlur {
-    /// 垫片顶缘在衬底顶沿上方的距离（规范 8–20pt，统一取 12）；不再是渐变带宽——
-    /// 渐变现为整高平滑过渡（2026-11-14 Li 定）。
-    static let band: CGFloat = 12
+    /// 垫片高：底边最强、向上渐弱至此高度完全消失。
+    static let padHeight: CGFloat = 150
+    /// 横向羽化宽：垫宽＝胶囊宽＋两侧各一份羽化。
+    static let featherWidth: CGFloat = 40
 
     enum Fade {
-        /// 贴体边在下、向上方内容渐弱（底栏的上沿）。现行唯一方向。
+        /// 贴体边在下、向上方内容渐弱（底栏）。现行唯一方向。
         case up
     }
 
@@ -835,21 +837,17 @@ enum BearyProgressiveBlur {
 }
 
 
-/// 渐进模糊垫片：普通容器 UIView 包一层毛玻璃，渐变遮罩挂容器层上。
+/// 渐进模糊垫片：普通容器 UIView 包一层毛玻璃＋tint，烘焙遮罩挂容器层上。
 /// 结构不可改回毛玻璃子类（见上方 124 实证：遮罩挂毛玻璃身上不生效）。
 final class BearyProgressiveBlurView: UIView {
     let fade: BearyProgressiveBlur.Fade
-    private let maskLayer = CAGradientLayer()
+    private let maskLayer = CALayer()
     private let effectView: UIVisualEffectView
+    private var bakedSize: CGSize = .zero
+    private var bakedScale: CGFloat = 0
 
     init(fade: BearyProgressiveBlur.Fade) {
         self.fade = fade
-        // 2026-11-19 Li 定：垫片只要纯渐变模糊、不带任何颜色。
-        // 无 tint 的 UIGlassEffect 在深色下自带亮面、整条垫片泛白（iOS 27 实机），
-        // 故全版本统一用 .systemUltraThinMaterial（随深浅自适应、无 tint、无亮面），
-        // 与低版本分支及 init(coder:) 同口径；渐变遮罩与强度口径不动。
-        // 审查批2-29：Reduce Transparency 开启时与 BearyGlass 同口径回退实色
-        // （effect=nil＋实色 bg，渐变遮罩保留，底栏后不再透出内容）。
         let effectView = Self.makeEffectView()
         effectView.isUserInteractionEnabled = false
         self.effectView = effectView
@@ -857,6 +855,12 @@ final class BearyProgressiveBlurView: UIView {
         isUserInteractionEnabled = false
         pinEffectView()
         layer.mask = maskLayer
+        applyReduceTransparency()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceTransparencyChanged),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -868,15 +872,42 @@ final class BearyProgressiveBlurView: UIView {
         isUserInteractionEnabled = false
         pinEffectView()
         layer.mask = maskLayer
+        applyReduceTransparency()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceTransparencyChanged),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil)
     }
 
     private static func makeEffectView() -> UIVisualEffectView {
-        if UIAccessibility.isReduceTransparencyEnabled {
-            let view = UIVisualEffectView(effect: nil)
-            view.contentView.backgroundColor = BearyColors.bg
-            return view
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        // tint 均匀纯色放 contentView，统一由遮罩控制渐变：深色黑压暗、
+        // 浅色白提亮，动态色随深浅自动跟随、无需 trait 回调。
+        let tint = UIView()
+        tint.isUserInteractionEnabled = false
+        tint.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.black.withAlphaComponent(0.45)
+                : UIColor.white.withAlphaComponent(0.18)
         }
-        return UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        tint.translatesAutoresizingMaskIntoConstraints = false
+        view.contentView.addSubview(tint)
+        NSLayoutConstraint.activate([
+            tint.topAnchor.constraint(equalTo: view.contentView.topAnchor),
+            tint.bottomAnchor.constraint(equalTo: view.contentView.bottomAnchor),
+            tint.leadingAnchor.constraint(equalTo: view.contentView.leadingAnchor),
+            tint.trailingAnchor.constraint(equalTo: view.contentView.trailingAnchor),
+        ])
+        return view
+    }
+
+    @objc private func reduceTransparencyChanged() {
+        applyReduceTransparency()
+    }
+
+    private func applyReduceTransparency() {
+        isHidden = UIAccessibility.isReduceTransparencyEnabled
     }
 
     private func pinEffectView() {
@@ -895,16 +926,54 @@ final class BearyProgressiveBlurView: UIView {
         let size = bounds.size
         guard size.width > 0, size.height > 0 else { return }
         maskLayer.frame = bounds
-        // 2026-11-14 Li 定：整高平滑渐变——底部满强度、向上渐弱、顶端完全透明；
-        // 不再满强度保持到顶边 12pt 处再淡（那版整块均匀厚模糊，见 #903）。
-        maskLayer.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
-        maskLayer.locations = [0, 1]
-        switch fade {
-        case .up:
-            maskLayer.type = .axial
-            maskLayer.startPoint = CGPoint(x: 0.5, y: 1)
-            maskLayer.endPoint = CGPoint(x: 0.5, y: 0)
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+        guard size != bakedSize || scale != bakedScale else { return }
+        bakedSize = size
+        bakedScale = scale
+        maskLayer.contents = Self.bakeMask(size: size, scale: scale)
+        maskLayer.contentsGravity = .resize
+    }
+
+    /// 烘焙遮罩：纵向底边强度 1、向上 smoothstep 渐弱至顶边 0；
+    /// 横向两侧 featherWidth 内 smoothstep 羽化、中间平台；两者相乘。
+    private static func bakeMask(size: CGSize, scale: CGFloat) -> CGImage? {
+        let width = max(1, Int((size.width * scale).rounded()))
+        let height = max(1, Int((size.height * scale).rounded()))
+        // CALayer.mask 只认 alpha：强度写进 RGBA 的 alpha 通道（预乘白）。
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let feather = Double(BearyProgressiveBlur.featherWidth * scale)
+        func smoothstep(_ t: Double) -> Double {
+            let x = min(max(t, 0), 1)
+            return x * x * (3 - 2 * x)
         }
+        for row in 0..<height {
+            // row 0 在顶：距底边越近越强，底边行强度 1。
+            let vertical = smoothstep(Double(row + 1) / Double(height))
+            for column in 0..<width {
+                let left = smoothstep(Double(column + 1) / feather)
+                let right = smoothstep(Double(width - column) / feather)
+                let alpha = vertical * min(left, right)
+                let value = UInt8((alpha * 255).rounded())
+                let offset = (row * width + column) * 4
+                pixels[offset] = value
+                pixels[offset + 1] = value
+                pixels[offset + 2] = value
+                pixels[offset + 3] = value
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent)
     }
 }
 

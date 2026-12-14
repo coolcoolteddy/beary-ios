@@ -434,6 +434,9 @@ final class BearyChromeViewController: UIViewController {
     /// 底栏：官方分段选择器本体（BearyHit44SegmentedControl 仅扩热区至
     /// 44pt；Li 2026-12-14 定拆三层自绘，只留系统玻璃与选中 pill）。
     var bottomSegmented: BearyHit44SegmentedControl!
+    /// 底栏渐变模糊垫（Li 2026-12-14 19:20 定 v2）：只在分段胶囊后方，
+    /// 底边最强向上渐弱；显隐/位移与分段器同口径，见 buildChrome。
+    var bottomBlurPad: BearyProgressiveBlurView?
     /// 分段器后方的模糊衬底（Li 2026-10-26：分段器太透，加一层模糊）：
     /// 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
     /// 跟 X 的发帖钮一样；2026-12-14 Li 定外层圆走官方液态玻璃橙 tint，
