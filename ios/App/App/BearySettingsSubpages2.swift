@@ -408,6 +408,12 @@ final class BearyImportExportSettingsViewController: BearySettingsSubpageViewCon
         let exportRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.markdown_export.title", comment: ""), target: self, action: #selector(exportRowTapped), pressStyle: .buttonAlpha)
         let importRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.import.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.import.title", comment: ""), target: self, action: #selector(importRowTapped), pressStyle: .buttonAlpha)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [exportRow, importRow]))
+        // 导出范围说明（上架审计）：导出不含什么须在入口处说清，
+        // 与 BearyMarkdownExport 实际口径一致（暗格排除、视频文件不导、
+        // 上锁篇验证后含明文）；完整备份引导 iCloud 设备备份。
+        let scopeNote = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+        scopeNote.text = NSLocalizedString("settings.markdown_export.scope_note", comment: "")
+        contentStack.addArrangedSubview(scopeNote)
     }
 
     @objc private func exportRowTapped() {
