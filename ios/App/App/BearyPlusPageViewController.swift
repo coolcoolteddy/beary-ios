@@ -38,6 +38,8 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 价格卡皇冠图（解锁动效锚点）。
     private weak var priceCrownImageView: UIView?
+    /// 价格卡小熊（深浅切换换图用）。
+    private weak var priceBearImageView: UIImageView?
     /// 三档切换共用件（审查批3条62；选中态由 selectPlan 回写）。
     private weak var segmentControl: BearyPillSegmentedControl?
     /// 购买成功后藏起三档切换；价格卡留着，显示已购档位。
@@ -190,6 +192,14 @@ final class BearyPlusPageViewController: UIViewController {
             roundedRect: mainButton.bounds, cornerRadius: mainButton.layer.cornerRadius).cgPath
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 小熊深浅两套资产手动切（emote_happy / emote_happy_dark）。
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            priceBearImageView?.image = UIImage(named: traitCollection.userInterfaceStyle == .dark ? "emote_happy_dark" : "emote_happy")
+        }
+    }
+
     /// 页边距（截图版：标题／卡片／CTA 左右各 20pt）。
     private var pageMargin: CGFloat { BearySpace.xl }
 
@@ -288,10 +298,10 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(titleLabel)
         wrap.addSubview(subtitleLabel)
         NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
+            titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
             titleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             titleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 17),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
             subtitleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             subtitleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             subtitleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -323,7 +333,7 @@ final class BearyPlusPageViewController: UIViewController {
         let control = BearyPillSegmentedControl(
             titles: plans.map { NSLocalizedString(planNameKey($0), comment: "") },
             selectedIndex: plans.firstIndex(of: selectedPlan) ?? 0,
-            height: 45, cornerRadius: 22, selectedCornerRadius: 18 // beary-lint: allow 截图一比一分段器圆角
+            height: 45, cornerRadius: 18, selectedCornerRadius: 14 // beary-lint: allow 截图一比一分段器圆角
         )
         control.onSelect = { [weak self] index in
             guard let self = self, plans.indices.contains(index) else { return }
@@ -332,7 +342,7 @@ final class BearyPlusPageViewController: UIViewController {
         segmentControl = control
         wrap.addSubview(control)
         NSLayoutConstraint.activate([
-            control.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
+            control.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
             control.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             control.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             control.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -415,8 +425,8 @@ final class BearyPlusPageViewController: UIViewController {
         bubble.transform = CGAffineTransform(rotationAngle: -0.06)
         bubble.isUserInteractionEnabled = false
         bubble.isAccessibilityElement = false
-        // 小熊涂鸦：右上，半个身子压在卡片顶边外。
-        let bear = UIImageView(image: UIImage(named: "emote_happy"))
+        // 小熊涂鸦：右上探头，头顶高出卡顶约 20、右耳贴卡右上角（预览量测）。
+        let bear = UIImageView(image: UIImage(named: traitCollection.userInterfaceStyle == .dark ? "emote_happy_dark" : "emote_happy"))
         bear.translatesAutoresizingMaskIntoConstraints = false
         bear.contentMode = .scaleAspectFit
         bear.isAccessibilityElement = false
@@ -424,18 +434,19 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(bubble)
         wrap.addSubview(bear)
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl + 11),
+            card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl + 11),
             card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            bubble.centerXAnchor.constraint(equalTo: card.centerXAnchor, constant: -8),
+            bubble.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 115),
             bubble.centerYAnchor.constraint(equalTo: card.topAnchor),
             bubble.heightAnchor.constraint(equalToConstant: 22),
-            bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -52),
-            bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -35),
-            bear.widthAnchor.constraint(equalToConstant: 72),
-            bear.heightAnchor.constraint(equalToConstant: 72),
+            bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -34),
+            bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -20),
+            bear.widthAnchor.constraint(equalToConstant: 55),
+            bear.heightAnchor.constraint(equalToConstant: 55),
         ])
+        priceBearImageView = bear
         buildPriceCardContent(in: card)
         contentStack.addArrangedSubview(wrap)
     }
@@ -504,9 +515,9 @@ final class BearyPlusPageViewController: UIViewController {
         renewColumn.alignment = .center
         let autoRenewLabel = UILabel()
         autoRenewLabel.translatesAutoresizingMaskIntoConstraints = false
-        autoRenewLabel.font = BearyDynamicType.plusTicketSecondarySemiboldFont()
+        autoRenewLabel.font = BearyDynamicType.plusTicketSecondaryFont()
         autoRenewLabel.adjustsFontForContentSizeCategory = true
-        autoRenewLabel.textColor = BearyColors.ink
+        autoRenewLabel.textColor = BearyColors.gray
         autoRenewLabel.textAlignment = .center
         autoRenewLabel.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
         let cancelLabel = UILabel()
@@ -522,10 +533,10 @@ final class BearyPlusPageViewController: UIViewController {
         content.addSubview(divider)
         content.addSubview(renewColumn)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
+            content.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.xl),
             content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
             content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
-            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
+            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.xl),
             leftStack.topAnchor.constraint(equalTo: content.topAnchor),
             leftStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             leftStack.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -BearySpace.md),
@@ -651,19 +662,20 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 省钱行：只包年有（包月价 ×12 − 包年价）；省出 0 或负数时不显示。
+    /// 省钱行：只包年有（包月价 ×12 − 包年价）；省出 0 或负数时不显示文案。
+    /// 三档切换卡高恒定（2026-12-14 对预览修）：不用时留一行占位，
+    /// 不隐藏收缩，整页不跳。
     private func updateSaveLine() {
         guard let priceSaveLabel else { return }
-        guard selectedPlan == .yearly else {
-            priceSaveLabel.isHidden = true
-            return
-        }
-        let savings = effectivePrice(for: .monthly).value * 12 - effectivePrice(for: .yearly).value
+        let savings = selectedPlan == .yearly
+            ? effectivePrice(for: .monthly).value * 12 - effectivePrice(for: .yearly).value
+            : 0
         guard savings > 0 else {
-            priceSaveLabel.isHidden = true
+            priceSaveLabel.text = " "
+            priceSaveLabel.isAccessibilityElement = false
             return
         }
-        priceSaveLabel.isHidden = false
+        priceSaveLabel.isAccessibilityElement = true
         priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.save_yearly", comment: ""), formatPrice(savings, for: .yearly))
     }
 
@@ -699,7 +711,7 @@ final class BearyPlusPageViewController: UIViewController {
         let grid = UIStackView()
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.axis = .vertical
-        grid.spacing = BearySpace.lg
+        grid.spacing = BearySpace.md
         grid.alignment = .fill
         let firstRowItems = Array(visibleBenefits.prefix(3)).map { (icon: $0.icon, name: $0.title) }
         let secondRowItems = Array(visibleBenefits.dropFirst(3).prefix(3)).map { (icon: $0.icon, name: $0.title) }
@@ -711,10 +723,10 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(grid)
         wrap.addSubview(entry)
         NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
+            grid.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
             grid.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             grid.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            entry.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.xl),
+            entry.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.lg),
             entry.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
             entry.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
             entry.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -843,13 +855,13 @@ final class BearyPlusPageViewController: UIViewController {
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = BearyDynamicType.plusKeepLineFont()
         label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.ink
+        label.textColor = BearyColors.gray
         label.textAlignment = .center
         label.numberOfLines = 0
         label.text = NSLocalizedString("plus.paywall.keep_line", comment: "")
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
+            label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.lg),
             label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             label.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             label.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -921,7 +933,7 @@ final class BearyPlusPageViewController: UIViewController {
         foot.addSubview(renewNoteLabel)
         foot.addSubview(legalLinksRow)
         NSLayoutConstraint.activate([
-            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xxl),
+            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xl),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
             mainButton.heightAnchor.constraint(equalToConstant: 55),
@@ -935,7 +947,7 @@ final class BearyPlusPageViewController: UIViewController {
             // 三钮标题允许多行换行（见 buildFoot 末尾统一设置）。
             legalLinksRow.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
             legalLinksRow.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
-            legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -30),
+            legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -BearySpace.md),
             legalPrivacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
