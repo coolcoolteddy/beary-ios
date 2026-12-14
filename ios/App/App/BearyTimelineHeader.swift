@@ -110,7 +110,8 @@ extension BearyTimelineViewController {
 
     /// 追加项二：悬浮日期头搭建。样式与现有时间线组头一致（13 粗体灰、
     /// 左缩进 20（2026-12-14 轨道收窄，与组头／内容列左缘对齐）、
-    /// 上下边距 18/8）；不透明底（BearyColors.bg 动态色）；
+    /// 上下边距 18/2，与组头同高——2026-12-13 组头下边距 8→2 后吸顶
+    /// 没跟，高出 6pt，顶替贴合点错位，2026-12-14 对齐）；不透明底；
     /// 落在安全区下方（top 锚 safeAreaLayoutGuide）；本身不拦截触摸。
     func setupStickyHeader() {
         // 容器钉在安全区顶沿、裁掉上滑出界的部分；显隐统一走容器，
@@ -145,7 +146,7 @@ extension BearyTimelineViewController {
             stickyHeaderLabel.topAnchor.constraint(equalTo: stickyHeaderView.topAnchor, constant: 18),
             stickyHeaderLabel.leadingAnchor.constraint(equalTo: stickyHeaderView.leadingAnchor, constant: 20),
             stickyHeaderLabel.trailingAnchor.constraint(equalTo: stickyHeaderView.trailingAnchor, constant: -16),
-            stickyHeaderLabel.bottomAnchor.constraint(equalTo: stickyHeaderView.bottomAnchor, constant: -8),
+            stickyHeaderLabel.bottomAnchor.constraint(equalTo: stickyHeaderView.bottomAnchor, constant: -2),
         ])
         statusBarBgView.translatesAutoresizingMaskIntoConstraints = false
         statusBarBgView.backgroundColor = BearyColors.bg
@@ -171,15 +172,12 @@ extension BearyTimelineViewController {
     /// 当前分区 = 组头已越过悬浮区顶沿、且分区底仍在顶沿下方的最末分区；
     /// 当日面板分区是当前分区时悬浮头全程不出现（面板组头可见时不重复，
     /// 面板行仍占顶时也不抢；面板整体滚出、后续分区接管时才出现）。
-    /// 112：组头可见时悬浮头不叠加——current 只看组头顶沿是否越过悬浮区
-    /// 顶沿，但组头本身仍占悬浮区时（组头正滑出悬浮区，或 rectForHeader
-    /// 估算位置与实测位置有差、悬浮头提前亮起），悬浮头与组头会同屏显示
-    /// 同一日期（如顶部悬浮“10 月 31 日”下方组头又显一次“10 月 31 日”）。
-    /// 故加实测门控：能拿到 headerView 时用其 frame，否则回落
-    /// rectForHeader；组头底沿仍在悬浮区顶沿下方（即组头仍与悬浮区重叠）
-    /// 时隐藏悬浮头，组头底沿滑出悬浮区顶沿后悬浮头再接替显示（组头残影
-    /// 若落在状态栏区，由随悬浮头同显的状态栏底色盖住）。日期文案与
-    /// 分组/排序/分页逻辑不动，悬浮头本身不删。
+    /// 接替口径（2026-12-14 Li 真机改）：组头顶沿一到悬浮区顶沿，悬浮头
+    /// 立即同位接替——两者同高同样式同文案，悬浮头不透明底盖住真实组头，
+    /// 重叠不可见。旧 112 门控（组头底沿滑出顶沿才亮）防双显，却在下一组
+    /// 头顶替完成后再留一整组头高的空档：current 已切下一组、其组头仍占
+    /// 悬浮区被门控藏起，须再推到组头快消失吸顶才出现。删门控后顶替与
+    /// 接替同帧衔接。日期文案与分组/排序/分页逻辑不动。
     /// 下一分区组头顶进悬浮区时，吸顶条 transform.ty 随之变负、被顶上去
     /// （标准顶替；滑出容器顶沿的部分被裁掉，不改高度、不改约束）。
     func updateStickyHeader() {
@@ -194,7 +192,7 @@ extension BearyTimelineViewController {
         // 顶替贴合点取吸顶条实测高度（布局后即准），未布局时回落字体算式。
         let headerHeight = stickyHeaderView.bounds.height > 0
             ? stickyHeaderView.bounds.height
-            : 18 + ceil(stickyHeaderLabel.font.lineHeight) + 8
+            : 18 + ceil(stickyHeaderLabel.font.lineHeight) + 2
         let bottom = top + headerHeight
         var current: Int?
         for index in 0..<count {
@@ -207,25 +205,14 @@ extension BearyTimelineViewController {
         guard let current = current, current < sections.count else { hideStickyHeader(); return }
         // 当日面板分区永不进悬浮头；置顶区无标题，也不进悬浮头。
         if isDayPanelSection(current, in: sections) || isPinnedSection(current, in: sections) { hideStickyHeader(); return }
-        // 112 组头可见门控：当前分区自己的组头仍与悬浮区重叠时不亮悬浮头，
-        // 组头底沿滑出悬浮区顶沿后才接替。实测 frame 优先（headerView 仅在
-        // 组头真实显示时返回，不受估算行高影响）；取不到时回落 rectForHeader。
-        // 坐标均为表内容坐标：top 即悬浮区顶沿对应的内容坐标。
+        // 当前组头实测 frame 优先（headerView 仅在组头真实显示时返回，
+        // 不受估算行高影响）；取不到时回落 rectForHeader。组头仍与悬浮区
+        // 重叠即同位接替时刻（见上接替口径），不藏悬浮头。
         let currentHeaderRect: CGRect
         if let headerView = tableView.headerView(forSection: current) {
             currentHeaderRect = headerView.frame
         } else {
             currentHeaderRect = tableView.rectForHeader(inSection: current)
-        }
-        if currentHeaderRect.maxY > top {
-            hideStickyHeader()
-            return
-        }
-        let title = sections[current].title
-        if stickyHeaderCurrentSection != current || stickyHeaderCurrentTitle != title {
-            animateStickyDateChange(to: title)
-            stickyHeaderCurrentSection = current
-            stickyHeaderCurrentTitle = title
         }
         var offset: CGFloat = 0
         let next = current + 1
@@ -234,6 +221,22 @@ extension BearyTimelineViewController {
             if nextHeaderTop < bottom {
                 offset = nextHeaderTop - bottom
             }
+        }
+        let title = sections[current].title
+        if stickyHeaderCurrentSection != current || stickyHeaderCurrentTitle != title {
+            // 滚动接替（真实组头仍在悬浮区内同位、或正被下一组头顶替）
+            // 直接换字：滑入淡入会与同位真实组头错位双显、接替跳一截。
+            // 非接替的换日（跳滚/数据刷新后标题变）保留两段动效。
+            if currentHeaderRect.maxY > top || offset < 0 {
+                stickyHeaderLabel.layer.removeAllAnimations()
+                stickyHeaderLabel.transform = .identity
+                stickyHeaderLabel.alpha = 1
+                stickyHeaderLabel.text = title
+            } else {
+                animateStickyDateChange(to: title)
+            }
+            stickyHeaderCurrentSection = current
+            stickyHeaderCurrentTitle = title
         }
         // 顶替只动 transform：立即生效、不触发布局，滚动回调不改约束；
         // 滑出容器顶沿的部分由容器裁掉，不进状态栏区。换日时旧条已被全裁
