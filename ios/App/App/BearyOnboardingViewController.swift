@@ -728,12 +728,12 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         switch page {
         case 0: return NSLocalizedString("settings.import.manual_next", comment: "")
         case 1: return NSLocalizedString("plus.cta.continue", comment: "")
-        default: return SessionManager.shared.isLoggedIn ? NSLocalizedString("onboarding.primary_button.write_first", comment: "") : NSLocalizedString("onboarding.primary_button.login_to_start", comment: "")
+        default: return NSLocalizedString("onboarding.primary_button.write_first", comment: "")
         }
     }
 
     private func pageSecondaryTitle() -> String {
-        return NSLocalizedString("onboarding.browse_first", comment: "")
+        return SessionManager.shared.isLoggedIn ? NSLocalizedString("onboarding.browse_first", comment: "") : NSLocalizedString("onboarding.login_optional", comment: "")
     }
 
     // MARK: - 顶栏与标题区刷新
@@ -1145,16 +1145,16 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     private func firePageFourPrimary() {
-        if SessionManager.shared.isLoggedIn {
-            if let action = onRequestCompose { action() } else { finish() }
-        } else {
-            if let action = onRequestLogin { action() } else { finish() }
-        }
+        if let action = onRequestCompose { action() } else { finish() }
     }
 
     @objc private func secondaryTapped() {
         if currentPage == 2 {
-            if let action = onRequestBrowse { action() } else { finish() }
+            if SessionManager.shared.isLoggedIn {
+                if let action = onRequestBrowse { action() } else { finish() }
+            } else {
+                if let action = onRequestLogin { action() } else { finish() }
+            }
         }
     }
 
