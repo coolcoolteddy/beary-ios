@@ -170,6 +170,12 @@ enum BearyTranscriptService {
         /// 服务端结果缓存已过期（410）：同 job 重放永远 410，
         /// 须换新幂等键整段重转，不能原样重试。
         case expired
+        /// 本地 WAV 导出失败（源文件读不出/转换失败）：请求根本没发，
+        /// 与服务端失败分开报，用户才知道重试前先确认录音还在。
+        case exportFailed
+        /// 同 key 已有转录在途（编辑器与详情同篇）：不是失败，
+        /// 调用方保持转录中态并等它落盘，不许闪回失败。
+        case busy
         case other
     }
 
@@ -195,7 +201,7 @@ enum BearyTranscriptService {
         inFlightLock.lock()
         guard !inFlightKeys.contains(key) else {
             inFlightLock.unlock()
-            completion(.failure(.other))
+            completion(.failure(.busy))
             return
         }
         inFlightKeys.insert(key)
@@ -240,9 +246,9 @@ enum BearyTranscriptService {
                     // 定版只传 16k 单声道 WAV：导出失败即失败态重试，
                     // 不拿原格式直传（服务端按字节算秒，格式须一致）。
                     record.state = .failed
-                    record.failureCode = "other"
+                    record.failureCode = "export"
                     publish()
-                    finish(.failure(.other))
+                    finish(.failure(.exportFailed))
                     return
                 }
                 let result = await uploadSegment(fileURL: exportURL,
@@ -264,7 +270,7 @@ enum BearyTranscriptService {
                         record.idempotencyKey = UUID().uuidString
                         record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
                     }
-                    record.failureCode = failure == .quotaExceeded ? "quota" : (failure == .tooLong ? "too_long" : "other")
+                    record.failureCode = failure == .quotaExceeded ? "quota" : (failure == .tooLong ? "too_long" : (failure == .unauthorized ? "unauthorized" : "other"))
                     publish()
                     finish(.failure(failure))
                     return
@@ -563,6 +569,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private var record = BearyTranscriptRecord()
     private var expanded = false
     private var saveWorkItem: DispatchWorkItem?
+    /// 同 key 在途转录的等待轮询（busy 时等它落盘再刷本行）。
+    private var busyPollWorkItem: DispatchWorkItem?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -650,6 +658,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     /// presenter 用于首次同意框。杀进程时转录中的记录在此自动续跑
     /// （同幂等键、只补未成功段，不重复扣）。
     func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?) {
+        let previousKey = self.key
+        busyPollWorkItem?.cancel()
         self.key = key
         self.audioURL = audioURL
         self.durationSeconds = durationSeconds
@@ -662,12 +672,19 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             loaded = BearyTranscriptRecord()
         }
         loaded.sourceFingerprint = fingerprint
-        if key == self.key, record.state == .done, loaded.state == .done {
+        if loaded.failureCode == "unauthorized", key != previousKey,
+           SessionManager.shared.isLoggedIn {
+            // 换一篇/重新进页时放行重试：登录已恢复就能转，会话仍
+            // 过期则再 401 并 toast+登录门；同篇重配不清码，
+            // 需登录文案留得住，不卡死也不反复横跳。
+            loaded.failureCode = nil
+        }
+        if key == previousKey, record.state == .done, loaded.state == .done {
             // 同篇重配（详情 renderAll）：保留展开态与未落盘的编辑文本，
             // 插入后不收起（定版）。
             loaded.transcriptText = record.transcriptText
             loaded.inserted = record.inserted
-        } else if key != self.key {
+        } else if key != previousKey {
             expanded = false
         }
         record = loaded
@@ -693,6 +710,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
 
     func clear() {
         saveWorkItem?.cancel()
+        busyPollWorkItem?.cancel()
         key = nil
         audioURL = nil
         expanded = false
@@ -717,7 +735,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         let text: String
         var chevronHidden = true
         var rowEnabled = true
-        if !SessionManager.shared.isLoggedIn {
+        if !SessionManager.shared.isLoggedIn || record.failureCode == "unauthorized" {
+            // 会话过期（服务端 401）与未登录同文案：本地 isLoggedIn
+            // 可能仍为 true，不说清就会点一次失败一次、像没反应。
             text = NSLocalizedString("transcript.need_login", comment: "")
         } else if record.state == .done {
             text = NSLocalizedString("transcript.done_view", comment: "")
@@ -764,7 +784,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     // MARK: - 动作
 
     @objc private func didTapRow() {
-        guard SessionManager.shared.isLoggedIn else {
+        guard SessionManager.shared.isLoggedIn, record.failureCode != "unauthorized" else {
             onRequireLogin?()
             return
         }
@@ -773,9 +793,12 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             expanded.toggle()
             refresh()
         case .transcribing:
-            break
+            showToast(NSLocalizedString("transcript.transcribing", comment: ""))
         case .none, .failed:
-            guard !isTooLong, record.failureCode != "too_long" else { return }
+            guard !isTooLong, record.failureCode != "too_long" else {
+                showToast(String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit))
+                return
+            }
             if BearyTranscriptConsent.hasConsented(accountId: accountId) {
                 startTranscription()
             } else {
@@ -786,8 +809,29 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
 
     /// 首次同意框：独立一框说清录音离开设备发送转录、我们不留存；
     /// 同意才发起，取消不发起也不记同意。
+    /// 行内提示：挂窗口根视图，编辑器与详情同款；无窗口时退回自身。
+    private func showToast(_ message: String) {
+        BearyToast.show(in: window ?? self, message: message)
+    }
+
+    /// 同意框宿主：优先 configure 传入的 presenter；它已释放或不在
+    /// 窗口层级时现场取最顶层 VC，绝不静默 return 让点按没反应。
+    private func consentPresenter() -> UIViewController? {
+        if let presenter = presenter, presenter.view.window != nil {
+            var top = presenter
+            while let presented = top.presentedViewController { top = presented }
+            return top
+        }
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
     private func presentConsent() {
-        guard let presenter = presenter else { return }
+        guard let presenter = consentPresenter() else {
+            showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+            return
+        }
         let alert = UIAlertController(
             title: NSLocalizedString("transcript.consent_title", comment: ""),
             message: NSLocalizedString("transcript.consent_message", comment: ""),
@@ -802,7 +846,14 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     private func startTranscription() {
-        guard let key = key, let audioURL = audioURL else { return }
+        guard let key = key, let audioURL = audioURL else {
+            // 录音项已撤但行还挂着：说清，不许点按静默无反应。
+            record.state = .failed
+            record.failureCode = "export"
+            refresh()
+            showToast(NSLocalizedString("transcript.audio_missing_toast", comment: ""))
+            return
+        }
         // 幂等键与状态先落盘再发起：杀进程后靠它续跑、不重复扣。
         record.state = .transcribing
         record.failureCode = nil
@@ -823,10 +874,62 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                 self.persist()
                 self.refresh()
             },
-            completion: { [weak self] _ in
+            completion: { [weak self] result in
                 guard let self = self, self.key == key else { return }
+                // 失败必须有可见反馈：快速失败（导出/早退）spinner
+                // 一闪就回失败态，不弹一句用户只会觉得点了没用。
+                // 配额/超限行内文案已说清，不再叠 toast。
+                if case .failure(let failure) = result {
+                    switch failure {
+                    case .busy:
+                        self.record.state = .transcribing
+                        self.showToast(NSLocalizedString("transcript.transcribing", comment: ""))
+                        self.pollBusyTranscription(key: key)
+                    case .exportFailed:
+                        self.showToast(NSLocalizedString("transcript.export_failed_toast", comment: ""))
+                    case .unauthorized:
+                        self.showToast(NSLocalizedString("transcript.need_login", comment: ""))
+                        self.onRequireLogin?()
+                    case .expired, .other:
+                        self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+                    case .quotaExceeded, .tooLong:
+                        break
+                    }
+                }
                 self.refresh()
             })
+    }
+
+    /// 同 key 转录在途（另一处入口在跑）：等它结束读 sidecar 刷新，
+    /// 不把本行卡在转录中、也不闪回失败。轮询上限约 5 分钟，
+    /// 超时按失败收尾并提示（服务端单片租约 90 秒，不会更久）。
+    private func pollBusyTranscription(key: String, attemptsLeft: Int = 150, restarted: Bool = false) {
+        busyPollWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.key == key else { return }
+            if BearyTranscriptService.isInFlight(key: key), attemptsLeft > 0 {
+                self.pollBusyTranscription(key: key, attemptsLeft: attemptsLeft - 1, restarted: restarted)
+                return
+            }
+            if let loaded = BearyTranscriptStore.load(forKey: key, accountId: self.accountId) {
+                self.record = loaded
+            }
+            if self.record.state == .transcribing {
+                if !restarted, !BearyTranscriptService.isInFlight(key: key) {
+                    // 在途那路已结束却没落终态（被杀/异常）：本行续跑
+                    // 一次（同意此前已过、幂等键不变），不直接判失败。
+                    self.startTranscription()
+                    return
+                }
+                self.record.state = .failed
+                self.record.failureCode = "other"
+                self.persist()
+                self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+            }
+            self.refresh()
+        }
+        busyPollWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
     @objc private func didTapInsert() {
