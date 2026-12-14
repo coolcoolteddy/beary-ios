@@ -96,7 +96,15 @@ extension BearyEditProfileViewController {
     @objc func avatarButtonTapped() {
         // 冻结期纵深防御：按钮已禁用，万一经其他路径触发仍直接拦住。
         guard !isSaving else { return }
-        presentImagePicker()
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("editprofile.change_avatar_accessibility", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] in
+                self?.presentImagePicker()
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("editprofile.default_avatar", comment: ""), style: .default) { [weak self] in
+                self?.presentWinkfoldAvatarPicker()
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
     }
 
     /// 2026-10-29 第 13 项：老式 UIImagePickerController 进程内加载图库才出界面，
@@ -111,5 +119,22 @@ extension BearyEditProfileViewController {
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
         present(picker, animated: BearyMotion.animated(true), completion: nil)
+    }
+}
+
+extension BearyEditProfileViewController {
+    func presentWinkfoldAvatarPicker() {
+        guard !isSaving, presentedViewController == nil else { return }
+        let picker = BearyWinkfoldAvatarPickerViewController()
+        picker.onPick = { [weak self] image, data in
+            guard let self = self, !self.isSaving else { return }
+            self.pendingAvatarData = data
+            self.avatarChanged = true
+            self.avatarImageView.image = image
+            self.avatarImageView.contentMode = .scaleAspectFit
+        }
+        let nav = UINavigationController(rootViewController: picker)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: BearyMotion.animated(true))
     }
 }

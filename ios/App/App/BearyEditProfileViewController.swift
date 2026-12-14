@@ -413,6 +413,9 @@ class BearyEditProfileViewController: UIViewController {
             } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
                 avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil)
             }
+        } else {
+            avatarImageView.contentMode = .scaleAspectFit
+            avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
         }
         updateDynamicLayerColors()
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名——首屏直接带初值，

@@ -182,6 +182,9 @@ final class BearyAvatarView: UIView {
         iconView.image = nil
         iconView.isHidden = true
         backgroundColor = .clear
+        clipsToBounds = true
+        layer.cornerRadius = diameter / 2
+        imageView.contentMode = .scaleAspectFill
         let name = displayName.isEmpty ? NSLocalizedString("emote.posters.fallback_display_name", comment: "") : displayName
         fallbackName = name
         self.ownerID = ownerID
@@ -191,9 +194,7 @@ final class BearyAvatarView: UIView {
         generation += 1
         currentURL = nil
         guard let url = avatarURL else {
-            imageView.isHidden = true
-            fallbackLabel.isHidden = false
-            fallbackLabel.text = String(name.prefix(1)).uppercased()
+            showWinkfoldDefault()
             return
         }
         // 换绑定先显首字母占位：清掉旧位图，加载期间不留上一任头像；
@@ -212,6 +213,19 @@ final class BearyAvatarView: UIView {
             retryButton.isHidden = true
         }
         load(url: url, displayName: name)
+    }
+
+    /// 无头像默认图：Winkfold 按账号种子一款，原样形状不裁圆。
+    private func showWinkfoldDefault() {
+        clipsToBounds = false
+        layer.cornerRadius = 0
+        imageView.contentMode = .scaleAspectFit
+        imageView.image = BearyWinkfoldAvatars.defaultImage(accountId: ownerID ?? BearyAvatarLocal.accountId)
+        imageView.isHidden = imageView.image == nil
+        fallbackLabel.isHidden = imageView.image != nil
+        if imageView.image == nil {
+            fallbackLabel.text = String(fallbackName.prefix(1)).uppercased()
+        }
     }
 
     private func load(url: URL, displayName: String) {
@@ -235,16 +249,12 @@ final class BearyAvatarView: UIView {
                     // 无动画、不亮重试——重试也变不出字节，等同步到达
                     // 后重配（头像本地化口径，与日记图模糊占位不同）。
                     if case .notSynced = err {
-                        self.imageView.isHidden = true
-                        self.fallbackLabel.isHidden = false
-                        self.fallbackLabel.text = String(displayName.prefix(1)).uppercased()
+                        self.showWinkfoldDefault()
                         self.retryButton.isHidden = true
                         return
                     }
                     // 失败不再留空白圆圈：回首字母占位＋点按重试（好友/会话原口径）。
-                    self.imageView.isHidden = true
-                    self.fallbackLabel.isHidden = false
-                    self.fallbackLabel.text = String(displayName.prefix(1)).uppercased()
+                    self.showWinkfoldDefault()
                     self.retryButton.isHidden = false
                 }
             }
