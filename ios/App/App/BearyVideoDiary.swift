@@ -335,6 +335,11 @@ final class BearyVideoPlayerView: UIView {
     private let durationLabel = UILabel()
     private var aspectConstraint: NSLayoutConstraint?
     private var videoURL: URL?
+    /// 本地化批4支17：签名链接失效（播放失败）时回调调用方重拉条目
+    /// 只刷新签名；本地文件播放失败不回调。只回调一次，防失败循环。
+    var onSignedURLExpired: (() -> Void)?
+    private var signedRefreshAttempted = false
+    private var itemStatusObservation: NSKeyValueObservation?
     private var player: AVPlayer?
     private weak var presentedPlayerVC: AVPlayerViewController?
 
@@ -422,6 +427,7 @@ final class BearyVideoPlayerView: UIView {
     /// videoURL 缺失时整区由调用方隐藏（本视图不自行决定显隐）。
     func configure(posterURL: URL?, videoURL: URL?, duration: TimeInterval?) {
         stopPlayback()
+        signedRefreshAttempted = false
         self.videoURL = videoURL
         isHidden = false
         if let duration = duration {
@@ -440,6 +446,9 @@ final class BearyVideoPlayerView: UIView {
         })
     }
 
+    /// 签名刷新后自动续播（调用方重拉条目、重新 configure 后调）。
+    func playNow() { didTapPlay() }
+
     @objc private func didTapPlay() {
         guard let url = videoURL else { return }
         var responder: UIResponder? = self
@@ -448,8 +457,21 @@ final class BearyVideoPlayerView: UIView {
         }
         guard let viewController = responder as? UIViewController else { return }
         stopPlayback()
-        let player = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
         self.player = player
+        // 本地化批4支17：远程签名链接过期时播放项失败——回调调用方
+        // 重拉条目只换新签名（已落盘的走本地文件、根本不进这里）。
+        if !url.isFileURL {
+            itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                guard item.status == .failed else { return }
+                DispatchQueue.main.async {
+                    guard let self = self, !self.signedRefreshAttempted else { return }
+                    self.signedRefreshAttempted = true
+                    self.onSignedURLExpired?()
+                }
+            }
+        }
         let playerVC = AVPlayerViewController()
         playerVC.player = player
         presentedPlayerVC = playerVC
@@ -460,6 +482,8 @@ final class BearyVideoPlayerView: UIView {
 
     /// 停播：复用／离页时调；已弹出的系统播放器一并收起。
     func stopPlayback() {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
         player?.pause()
         player = nil
         if let presented = presentedPlayerVC, presented.presentingViewController != nil {
@@ -471,6 +495,7 @@ final class BearyVideoPlayerView: UIView {
     /// 复用清理：停播＋清封面＋回默认比，调用方再配新视频。
     func clear() {
         stopPlayback()
+        onSignedURLExpired = nil
         videoURL = nil
         posterImageView.bearySetImage(url: nil)
         durationBadge.isHidden = true

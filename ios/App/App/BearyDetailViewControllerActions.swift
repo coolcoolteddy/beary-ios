@@ -263,6 +263,13 @@ extension BearyDetailViewController {
         BearyDiaryVaultSheetViewController.show(from: self, entry: entry) { [weak self] updated in
             guard let self = self else { return }
             self.entry = updated
+            // 本地化批4支17：转入暗格即逐出本人媒体持久库（图＋封面
+            // ＋视频）；移出暗格重新登记，后续渲染按需取回落盘。
+            if updated.isArchived {
+                BearyImageLoader.shared.evictEntryImages(keys: updated.images ?? [], videoKey: updated.videoKey, posterKey: updated.videoPosterKey)
+            } else {
+                BearyOwnMediaStore.register(entry: updated, accountId: BearyImageLoader.shared.currentAccountId)
+            }
             self.onVaultChanged?(updated)
         }
     }

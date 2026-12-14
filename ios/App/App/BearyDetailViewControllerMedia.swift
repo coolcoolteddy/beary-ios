@@ -13,6 +13,7 @@ extension BearyDetailViewController {
     /// 服务端下发的 video_poster_url，没有时用 poster key 走现有图片
     /// 加载器；长宽比取封面图实际尺寸，回落 16:9（见 BearyVideoPlayerView）。
     func renderVideo() {
+        BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
         guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
             videoPlayerView.clear()
             return
@@ -20,6 +21,12 @@ extension BearyDetailViewController {
         // 只留本机：内容哈希 key 且本地有字节时播本地文件，不等服务器
         //（验收 2026-12-11 13:54：看图读本地）；封面走图片加载器、
         // 哈希 key 同样先查本地缓存。
+        if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
+            let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+            let duration = entry.videoDuration.map { TimeInterval($0) }
+            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration)
+            return
+        }
         if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
             let posterURL: URL?
             if let posterKey = entry.videoPosterKey {
@@ -45,6 +52,22 @@ extension BearyDetailViewController {
         }
         let duration = entry.videoDuration.map { TimeInterval($0) }
         videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+        // 本地化批4支17：本人视频后台落盘；签名过期重拉条目只刷新
+        // 签名（条目 id 核对后才换），刷新后自动续播。
+        BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
+        let entryId = entry.id
+        videoPlayerView.onSignedURLExpired = { [weak self] in
+            guard let entryId = entryId, !entryId.isEmpty else { return }
+            BearyAPI.shared.fetchEntry(id: entryId) { result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.entry.id == entryId,
+                          case .success(let fetched) = result else { return }
+                    self.entry = fetched
+                    self.renderVideo()
+                    self.videoPlayerView.playNow()
+                }
+            }
+        }
     }
 
     /// 语音日记区（视频区之后）：本地有该篇录音才显示（否则整区隐藏、

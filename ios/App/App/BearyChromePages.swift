@@ -519,7 +519,7 @@ extension BearyChromeViewController {
                     return
                 }
                 BearyTombstonePropagation.noteDeleted(entryId: entryId, accountId: accountId, propagate: propagate)
-                BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [])
+                BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [], videoKey: entry.videoKey, posterKey: entry.videoPosterKey)
                 BearySoundPlayer.play(.deleteSwoosh)
                 BearyDiaryCardCell.invalidateQuote(id: entryId)
                 BearyDetailCache.invalidate(bucket: deleteBucket, entryId: entryId)
