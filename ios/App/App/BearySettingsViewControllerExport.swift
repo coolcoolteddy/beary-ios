@@ -40,7 +40,17 @@ extension BearySettingsViewController {
         // 先 toast“正在导出…”再失败+弹登录，本处直接弹登录、不留
         // “导出失败”的误导 toast）。
         guard let token = SessionManager.shared.currentSessionToken(), !token.isEmpty else {
-            onRequireLogin?()
+            // 游客纯本地导出（本地化批4支13）：身份已确认未登录、且
+            // 从未登录过（保管库无会话）才读 -1 游客桶；身份未确认
+            // （冷启动 /me 未回）或登录过已退出，一律走登录门，不把
+            // 游客桶冒充本人数据、也不漏读旧账号桶。
+            if SessionManager.shared.identityResolved,
+               SessionManager.shared.currentUser == nil,
+               !SessionManager.shared.hasPriorSession {
+                exportGuestLocal()
+            } else {
+                onRequireLogin?()
+            }
             return
         }
         let startEpoch = BearyAPI.shared.authEpoch
@@ -70,6 +80,56 @@ extension BearySettingsViewController {
                 }
             }
         }
+    }
+
+    /// 游客 JSON 导出：只读 -1 桶本地篇，不发任何网络请求。完整性
+    /// 与登录版同口径——本地存档部分态走部分导出确认、文件标
+    /// complete=false；真空才提示没有可导出的日记。
+    func exportGuestLocal() {
+        let startEpoch = BearyAPI.shared.authEpoch
+        isExporting = true
+        exportRowButton.isEnabled = false
+        showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
+        setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let local = BearyDiaryBookStore.localExportEntries(accountId: SessionManager.localAccountId)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 读盘期间登录／切号推了 epoch：游客导出作废，不出文件。
+                guard BearyAPI.shared.authEpoch == startEpoch,
+                      SessionManager.shared.currentUser == nil else {
+                    self.cancelExportForAccountChange()
+                    return
+                }
+                if local.entries.isEmpty && local.complete {
+                    self.isExporting = false
+                    self.exportRowButton.isEnabled = true
+                    self.setExportProgress(nil)
+                    self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                    return
+                }
+                let guest = MeUser(id: SessionManager.localAccountId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
+                let pin: BearyExportPin = (userId: SessionManager.localAccountId, token: "", epoch: startEpoch)
+                if local.complete {
+                    self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries)
+                } else {
+                    self.isExporting = false
+                    self.exportRowButton.isEnabled = true
+                    self.setExportProgress(nil)
+                    self.presentPartialExportConfirm(totalCount: local.entries.count) { [weak self] in
+                        self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: ["local_entries"], truncatedReason: "local_archive_incomplete")
+                    }
+                }
+            }
+        }
+    }
+
+    /// 部分导出确认（触顶／本地存档部分态共用）：点继续才拼文件，
+    /// 取消不出文件。文案与原触顶确认一致。
+    func presentPartialExportConfirm(totalCount: Int, onContinue: @escaping () -> Void) {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: String(format: NSLocalizedString("settings.export.partial_message", comment: ""), totalCount), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { onContinue() }),
+        ])
     }
 
     func finishExportFailed() {
@@ -247,25 +307,51 @@ extension BearySettingsViewController {
                 self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 return
             }
-            // 触顶：分享前先弹明确标注，用户点“继续分享”才拼文件、出分享面板；
-            // 点取消则不出文件。N = 我的日记已取篇数（即文件内总篇数）。
-            // 确认前先复原（与旧口径一致）；确认后 buildAndShareExport 会重新
-            // 置“正在生成文件…”并在文件写完后复原，取消则保持复原态。
-            if exportTruncated {
-                self.isExporting = false
-                self.exportRowButton.isEnabled = true
-                self.setExportProgress(nil)
-                let totalCount = mineEntries.count
-                // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变；点“继续分享”
-                // 先关 sheet 再拼文件出分享面板，不叠层）。
-                BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: String(format: NSLocalizedString("settings.export.partial_message", comment: ""), totalCount), actions: [
-                    BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { [weak self] in
-                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: exportTruncatedScopes, truncatedReason: exportTruncatedReason)
-                    }),
-                ])
-                return
+            // 合并本地篇（本地化批4支13）：服务端分页只含已同步篇，
+            // 只留本机／离线编辑未同步／游客并入的篇只在本地存档里。
+            // 后台读盘合并、按 id 去重本地版胜；本地存档部分态与
+            // 服务端触顶同走部分导出确认，complete 如实标 false，
+            // 不让半截本地盘冒充完整备份。
+            let serverEntries = mineEntries
+            let accountId = pin.userId ?? SessionManager.localAccountId
+            let serverTruncated = exportTruncated
+            let serverScopes = exportTruncatedScopes
+            let serverReason = exportTruncatedReason
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let local = BearyDiaryBookStore.localExportEntries(accountId: accountId)
+                let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: serverEntries, localEntries: local.entries)
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if self.exportPinChanged(pin) {
+                        self.cancelExportForAccountChange()
+                        return
+                    }
+                    var truncated = serverTruncated
+                    var scopes = serverScopes
+                    var reason = serverReason
+                    if !local.complete {
+                        truncated = true
+                        scopes.append("local_entries")
+                        if reason == nil { reason = "local_archive_incomplete" }
+                    }
+                    // 触顶／本地部分态：分享前先弹明确标注，用户点
+                    // “继续分享”才拼文件、出分享面板；点取消则不出
+                    // 文件。N = 合并后文件内总篇数。确认前先复原
+                    // （与旧口径一致）；确认后 buildAndShareExport
+                    // 会重新置“正在生成文件…”并在文件写完后复原，
+                    // 取消则保持复原态。
+                    if truncated {
+                        self.isExporting = false
+                        self.exportRowButton.isEnabled = true
+                        self.setExportProgress(nil)
+                        self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
+                            self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: reason)
+                        }
+                        return
+                    }
+                    self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged)
+                }
             }
-            self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries)
         }
         setExportProgress(NSLocalizedString("settings.export.step1_sessions", comment: ""))
         // 账号隔离改造：会话步走钉住 token 的隔离请求；回包先回主线程
@@ -358,6 +444,9 @@ extension BearySettingsViewController {
             data["exported_at"] = ISO8601DateFormatter().string(from: Date())
             data["site"] = "teddyhn.com"
             data["profile"] = self.exportProfileDict(user: user)
+            if pin.userId == SessionManager.localAccountId {
+                data["guest"] = true
+            }
             if let resp = sessionsResp, let list = resp.sessions {
                 data["sessions"] = list.map { self.exportSessionDict(session: $0) }
             }
@@ -586,6 +675,47 @@ extension BearySettingsViewController {
         if let value = entry.temperatureC { dict["temperature_c"] = value }
         if let value = entry.locationName { dict["location_name"] = value }
         if let value = entry.locationDistrict { dict["location_district"] = value }
+        if let value = entry.locationLatitude { dict["location_latitude"] = value }
+        if let value = entry.locationLongitude { dict["location_longitude"] = value }
+        if let value = entry.locationCountry { dict["location_country"] = value }
+        if let value = entry.locationRegion { dict["location_region"] = value }
+        if let value = entry.locationCity { dict["location_city"] = value }
+        if let value = entry.locationStreet { dict["location_street"] = value }
+        if let value = entry.visibility { dict["visibility"] = value }
+        if let value = entry.tzName { dict["tz_name"] = value }
+        if let value = entry.archived { dict["archived"] = value == 1 }
+        if let value = BearyAccountText.isoString(ms: entry.archivedAt) { dict["archived_at"] = value }
+        if let value = entry.faceLocked { dict["face_locked"] = value == 1 }
+        if let value = BearyAccountText.isoString(ms: entry.faceLockedAt) { dict["face_locked_at"] = value }
+        if let value = entry.deviceOnly { dict["device_only"] = value }
+        if let value = entry.localOrigin { dict["local_origin"] = value }
+        if let value = entry.transcriptText, !value.isEmpty { dict["transcript_text"] = value }
+        if let value = entry.pinned { dict["pinned"] = value == 1 }
+        if let value = BearyAccountText.isoString(ms: entry.pinnedAt) { dict["pinned_at"] = value }
+        if let value = entry.quoteId { dict["quote_id"] = value }
+        if let quote = entry.quote {
+            var quoteDict: [String: Any] = [:]
+            if let value = quote.id { quoteDict["id"] = value }
+            if let value = quote.content { quoteDict["content"] = value }
+            if let images = quote.images {
+                quoteDict["images"] = images.map { key in
+                    BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key))
+                }
+            }
+            if let value = BearyAccountText.isoString(ms: quote.createdAt) { quoteDict["created_at"] = value }
+            if let value = quote.isPublic { quoteDict["is_public"] = value }
+            if let value = quote.gone { quoteDict["gone"] = value }
+            if let value = quote.locked { quoteDict["locked"] = value }
+            if let value = quote.authorId { quoteDict["author_id"] = value }
+            if let value = quote.authorName { quoteDict["author_name"] = value }
+            if let value = quote.authorHandle { quoteDict["author_handle"] = value }
+            if let value = quote.visibility { quoteDict["visibility"] = value }
+            if let value = quote.tzName { quoteDict["tz_name"] = value }
+            dict["quote"] = quoteDict
+        }
+        if let value = BearyAccountText.isoString(ms: entry.updatedAt) { dict["updated_at"] = value }
+        if let value = BearyAccountText.isoString(ms: entry.publishedAt) { dict["published_at"] = value }
         if let value = BearyAccountText.isoString(ms: entry.createdAt) { dict["created_at"] = value }
         if let value = BearyAccountText.isoString(ms: entry.publishAt) { dict["publish_at"] = value }
         if let value = BearyAccountText.isoString(ms: entry.editDeadline) { dict["edit_deadline"] = value }

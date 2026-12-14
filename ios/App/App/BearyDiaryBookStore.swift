@@ -548,6 +548,55 @@ enum BearyDiaryBookStore {
         return BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
     }
 
+    /// JSON 导出用本地篇与完整性（本地化批4支13）：完整存档
+    /// （loadAllEntries 认）才算 complete；只读得出可读日并集、或
+    /// 盘上有文件却读不出来（hasUnreadableLocalArchive 含标记缺失），
+    /// 都是部分态，导出文件须如实标 complete=false；目录与标记全无
+    /// 是真空（本机没有本地篇可并），算完整。同步读盘，后台队列调。
+    /// 暗格／上锁篇不滤：JSON 导出是本人整库备份，archived／
+    /// face_locked 字段随篇导出标明（Markdown 导出另有暗格排除与
+    /// 上锁 Face ID 门，口径不同、不互相套用）。
+    static func localExportEntries(accountId: Int) -> (entries: [Entry], complete: Bool) {
+        if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+            return (all, true)
+        }
+        if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
+            return (readable, false)
+        }
+        if BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true) {
+            return ([], false)
+        }
+        return ([], true)
+    }
+
+    /// JSON 导出合并（本地化批4支13）：服务端篇与本地篇按 id 去重，
+    /// 同 id 本地版胜——本地版带 deviceOnly／faceLocked／transcript
+    /// 等服务端没有的字段，且离线编辑未同步的正文只在本地。无 id 的
+    /// 篇无法判重，两边都保留。结果按 createdAt 降序、id 降序
+    /// （与服务端分页序一致）。
+    static func mergedExportEntries(serverEntries: [Entry], localEntries: [Entry]) -> [Entry] {
+        var byId: [String: Entry] = [:]
+        var noId: [Entry] = []
+        for entry in serverEntries {
+            if let id = entry.id, !id.isEmpty {
+                if byId[id] == nil { byId[id] = entry }
+            } else {
+                noId.append(entry)
+            }
+        }
+        for entry in localEntries {
+            if let id = entry.id, !id.isEmpty {
+                byId[id] = entry
+            } else {
+                noId.append(entry)
+            }
+        }
+        return (Array(byId.values) + noId).sorted { a, b in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+    }
+
     /// 展示用本地日记：过滤暗格（isArchived）与上锁（isFaceLocked）篇，
     /// 与记忆页、搜索的过滤口径一致。合集计数、本内列表、标签统计走
     /// 这里，暗格/上锁篇的正文与篇数都不在这些页面露出；导出等需要
