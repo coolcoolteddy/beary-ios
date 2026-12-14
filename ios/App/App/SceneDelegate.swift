@@ -430,90 +430,20 @@ final class BearyChromeViewController: UIViewController {
     let topGlassTopOvershoot: CGFloat = 12
     var topTopConstraint: NSLayoutConstraint?
     var pageTopConstraints: [ContainerPage: NSLayoutConstraint] = [:]
-    /// 底栏：官方分段选择器（BearyHit44SegmentedControl 仅扩热区至 44pt，
-    /// 与已拆除的时间线筛选条同款热区扩类；系统自绘玻璃与选中 pill，不再自绘 pill）。
+    /// 底栏：官方分段选择器本体（BearyHit44SegmentedControl 仅扩热区至
+    /// 44pt；Li 2026-12-14 定拆三层自绘，只留系统玻璃与选中 pill）。
     var bottomSegmented: BearyHit44SegmentedControl!
     /// 分段器后方的模糊衬底（Li 2026-10-26：分段器太透，加一层模糊）：
-    /// systemMaterial，随深浅自适应；与分段器同中心同尺寸（192×58，见下方约束），
-    /// 保证盖住分段器全幅与边缘抗锯齿；永不拦截触摸（isUserInteractionEnabled 恒 false，
-    /// 不会吞触摸），藏显与位移只跟 setBarsVisible 走。
-    var bottomBlurView: UIVisualEffectView?
-    /// 底座交互形变（Li 2026-12-13 定：选中胶囊已是官方液态玻璃，他说的是
-    /// 整条底座交互时没反应）：pressProgress 0 静止…1 按住，pressX 为手指
-    /// 在栏内的 x（分段器坐标）；形变只叠在底座 blur 上，分段器与选中胶囊
-    /// 逻辑不动。动画走 displayLink 插值 progress，transform 统一由
-    /// chromeBottomBaseTransform 合成（抽屉跟移／收起下移不被形变覆盖）。
-    var bottomBasePressProgress: CGFloat = 0
-    var bottomBasePressX: CGFloat = BearyChromeMetrics.bottomSegmentWidth
-    var bottomBaseAnimFrom: CGFloat = 0
-    var bottomBaseAnimTo: CGFloat = 0
-    var bottomBaseAnimStart: CFTimeInterval = 0
-    var bottomBaseDisplayLink: CADisplayLink?
-    /// 底座高光层（挂 blur.contentView，随底座形变；不拦截触摸）。
-    var bottomBaseHighlightView: UIView?
-    /// 渐进模糊垫（规范 §6，统一 12pt 带）：仅保留底栏上沿带；本体布局／尺寸一字不动。
-    var bottomFadePad: BearyProgressiveBlurView?
-    /// 底栏填色跟手指一起走（Threads 式，Li 2026-12-09 定，覆盖 2026-12-06
-    /// 「只跟已提交选段」）：填色遮罩用驱动值 capsuleSliderX——拖动时
-    /// 直接取手指 x（见 bottomSegmentTrackingChanged），抬手后随
-    /// animateCapsuleFill 落稳；抬手落点由系统选段决定（手指过段中点即提交新段，
-    /// 否则弹回旧段，与右滑返回“过半完成”同口径）。系统指示器位置 UIKit 不
-    /// 暴露、且不碰私有视图，故填色遮罩按系统指示器同几何估算（宽 93、纵向
-    /// inset 约 1.5、全圆角）；选中指示器与阴影只用系统自带的那一层
-    /// （Li 2026-12-13 定，去掉自绘胶囊，避免两层选中阴影）。每段图标画两层——下面描边版（分段器自身
-    /// 常驻）、上面填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出
-    /// 胶囊内的部分；图标一半在胶囊内一半在外时只有那一半填色。滑块位置不用
-    /// 私有视图探测：分段器两段等宽（apportionsSegmentWidthsByContent=false，
-    /// 栏宽 192 恒定），段中心可直接由段号算出；滑块中心在段中心之间插值
-    /// （点按／程序化切换约 0.26s、BearyMotion.normal，余弦缓动），手指拖动
-    /// 时直接取手指 x；连续点按从当前位置重开插值，不跳回起点。滑块半宽
-    /// capsuleHalfWidth 由 Li 22:20 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro
-    /// 3x 截图，滑块停在首页与消息之间时左缘 x≈420px、右缘 x≈699px），段宽
-    /// 96pt，滑块宽 93pt、每侧比段窄约 1.5pt。capsuleSliderX 为当前滑块中心 x
-    /// （分段器坐标，nil = 无滑块／两段全描边，对应 noSegment）；落稳后与
-    /// selectedSegmentIndex 的段中心一致。读屏 .selected 仍以
-    /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
-    var capsuleSliderX: CGFloat? = BearyChromeMetrics.bottomSegmentWidth / 2
-    var capsuleAnimFromX: CGFloat = BearyChromeMetrics.bottomSegmentWidth / 2
-    var capsuleAnimTo: Int = 0
-    var capsuleAnimStart: CFTimeInterval = 0
-    var capsuleDisplayLink: CADisplayLink?
-    /// 长按拖动抓取偏移（Li 2026-12-13 真机：跟手进度与实际不一样）：按下时
-    /// 记 capsuleSliderX 与手指 x 之差，拖动中胶囊中心 = 手指 x + 偏移，
-    /// 1:1 跟位移走，不因按下点偏离段中心而瞬间跳前／跳后；抬手清掉。
-    var capsuleDragOffset: CGFloat?
-    /// 水珠左右边缘模型（Li 2026-12-14 定：水珠覆盖到的地方实时填色）：
-    /// 系统水珠拖动时前缘追手指、后缘滞后、整体拉伸，固定半宽的矩形
-    /// 对不上真实覆盖范围。左右边缘各走一根二阶弹簧追目标边缘
-    /// （中心±半宽），前缘快、后缘慢，静止收敛回 93 宽；填色遮罩
-    /// 按边缘矩形与图标求交，覆盖到哪填到哪。nil = 未初始化，
-    /// 首帧按当前中心±半宽落位。速度与上帧时刻供弹簧积分。
-    var capsuleEdgeLeft: CGFloat?
-    var capsuleEdgeRight: CGFloat?
-    var capsuleEdgeLeftVelocity: CGFloat = 0
-    var capsuleEdgeRightVelocity: CGFloat = 0
-    var capsuleEdgeLastTime: CFTimeInterval = 0
-    var capsuleEdgePrevCenterX: CGFloat?
-    var capsuleEdgeDisplayLink: CADisplayLink?
-    /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，与分段器同级
-    /// 挂在栏宿主、盖在各段描边图标正上方（随栏同显隐、同位移靠镜像同步，
-    /// 不拦截触摸；不进分段器内部，免被系统选中 pill 压淡，见
-    /// setupBottomFillOverlays）；
-    /// 每层挂一个矩形遮罩，遮罩框 = 滑块矩形与该段图标框的交集，随滑块实时更新。
-    /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
-    /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。
-    var bottomFillOverlays: [UIImageView] = []
     /// 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
     /// 跟 X 的发帖钮一样；2026-12-14 Li 定外层圆走官方液态玻璃橙 tint，
     /// 见 buildChrome）：56 圆、onBrand ＋；点按与旧中间段同去向
     /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
-    /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
-    let capsuleHalfWidth: CGFloat = BearyChromeMetrics.capsuleHalfWidth
     /// 底栏两段图标名（描边版／填色版一一对应，顺序：时间线、回顾；
     /// Li 2026-12-13 定去掉记忆页，记忆页代码保留、入口移除）。
-    /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
+    /// 填色版是线条本身颜色的黑色剪影 template 图（选中段静态换图、
+    /// 颜色烘进图：浅色黑、深色白，见 refreshBottomSegmentIcons），
     /// 外轮廓与描边版一致（回顾的四格图标无单独填色版，填色复用同一图；
     /// 时间线是折线加圆点、
     /// 无封闭面可填，填色即加粗）。
@@ -928,6 +858,8 @@ final class BearyChromeViewController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             updateStatusBarFromTrait()
+            // 底栏填色图标颜色烘在图里，深浅切换重烘。
+            refreshBottomSegmentIcons()
         }
     }
 
@@ -948,9 +880,6 @@ final class BearyChromeViewController: UIViewController {
         }
         // 开发者模式横幅：安全区顶变了（旋转/分屏），位置跟变。
         updateDevBannerPosition()
-        // 底栏填色遮罩：首次布局后分段器 bounds 才有宽（搭建时为 0，遮罩算不出），
-        // 旋转／分屏改 bounds 时段中心也变；此处每布局一次重算，是无害 no-op。
-        updateBottomFillMasks()
         // 悬浮写日记钮：56 固定尺寸，圆角取半高（布局后 bounds 已定，不写字面量；
         // 官方玻璃靠 cornerConfiguration 定形，此圆角只作低版本／减透明度回退）。
         if let fab = composeFabButton {
