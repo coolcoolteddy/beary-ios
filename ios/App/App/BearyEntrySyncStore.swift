@@ -1784,6 +1784,9 @@ enum BearyEntrySyncStore {
         if let stateURL = stateFileURL(accountId: accountId) {
             try? FileManager.default.removeItem(at: stateURL)
         }
+        // outbox 脏表与状态文件同为桶外平行文件，清账号一并删，
+        // 不留旧账号的待推登记给下个登录者（本地化批2支5）。
+        BearySyncOutbox.purge(accountId: accountId)
     }
 
     /// 删帖：从全部落盘日里清除该 id。空了的日写空数组文件（= 已同步、该日为空），

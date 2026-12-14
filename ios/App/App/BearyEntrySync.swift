@@ -216,6 +216,11 @@ final class BearyEntrySync {
     /// （只在同步串行队列上读写）；重拉按入队快照逐条跑完一轮即停，
     /// 不无限循环、不重复触发。
     var refetchDrainingAccountIds = Set<Int>()
+    /// outbox 退避定时器（本地化批2支5）：按账号一支，到期在同步
+    /// 队列上再 kick。只在同步串行队列上读写；登出全取消，成功
+    /// 摘空脏表时取消该账号一支。进程被杀即丢——重启后首个 kick
+    /// 读持久脏表重新判定退避并重设定时器，不靠内存恢复。
+    var outboxRetryWorkItems: [Int: DispatchWorkItem] = [:]
     /// 待办日集合（主线程读）：当前账号下有补拉待办的北京日；时间线凭它
     /// 在当日面板表头标“同步中”。只在主线程更新，随待办变化广播
     /// bearyPendingRefetchDidChange。

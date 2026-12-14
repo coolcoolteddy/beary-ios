@@ -1,0 +1,202 @@
+import Foundation
+
+/// 持久同步脏表（outbox，本地化批2支5）：本机已改、尚未确认推到
+/// 同步路对端的条目登记。旧口径没有显式脏表——推集合每轮靠
+/// localOrigin／回收站／deviceOnly 现场重算，iCloud 待发集只活在
+/// 内存（stateSerialization 为 nil），失败也没有退避时刻，重启后
+/// attempts 与下次重试时间全丢。本表把「哪篇脏、什么操作、失败
+/// 几次、何时再试、最近一次错」落盘，重启后原样恢复：kick 先
+/// reconcile（重算集合只作播种与兜底，不再是唯一真相），退避
+/// 未到期且无到期项时日记腿不跑、由定时器到期再 kick。
+///
+/// 文件与同步状态文件同款：Application Support 下与账号桶平行的
+/// 单文件 beary_entry_sync_<uid>_outbox.json、原子写。不进账号桶
+/// 目录——commitFullSync 换盘（staging→活盘）会把桶内非日文件
+/// 一并换掉，脏表不能随换盘消失。退出清账号时随 purgeAccount
+/// 一并删（见 BearyEntrySyncStore.purgeAccount）。
+/// 损坏按空表处理：reconcile 会按 localOrigin／回收站重新播种，
+/// 丢的只是 attempts／退避时刻，不丢条目本身。
+enum BearySyncOutbox {
+
+    /// 脏操作：save = 本机新版待推；delete = 对端副本待删
+    /// （回收站条目、只留本机篇的旧对端副本）。
+    enum Op: String, Codable, Equatable {
+        case save
+        case delete
+    }
+
+    struct Item: Codable, Equatable {
+        var entryId: String
+        var op: Op
+        /// 已失败轮次（成功确认即摘表，不留成功计数）。
+        var attempts: Int
+        /// 下次可重试时刻（毫秒戳）；新登记即登记时刻（立即可试）。
+        var nextRetryAtMs: Int
+        /// 最近一次失败摘要（内部排障用，不展示给用户，截断落盘）。
+        var lastError: String?
+        var updatedAtMs: Int
+    }
+
+    /// 首退避秒数：失败后半分钟再试，给断网／对端重启留恢复窗，
+    /// 又不让用户等太久；之后指数翻倍、封顶半小时。
+    static let baseBackoffSeconds: Double = 30
+    static let maxBackoffSeconds: Double = 30 * 60
+
+    private static let lock = NSLock()
+
+    static func fileURL(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("beary_entry_sync_\(accountId)_outbox.json")
+    }
+
+    // MARK: - 退避口径（纯函数，单测直测）
+
+    /// 第 attempts 次失败后的退避秒数：30s 起指数翻倍、封顶
+    /// 30 分钟，再乘 0.8–1.2 的 jitter（jitterUnit 由调用方给
+    /// 0...1，生产传随机、单测传定值）——多设备同刻失败不齐步
+    /// 重试撞对端。封顶在 jitter 之后再钳一次，永不超半小时。
+    static func backoffSeconds(attempts: Int, jitterUnit: Double) -> Double {
+        let exponent = Double(max(0, min(attempts - 1, 10)))
+        let base = min(maxBackoffSeconds, baseBackoffSeconds * pow(2, exponent))
+        let jitter = 0.8 + 0.4 * min(1, max(0, jitterUnit))
+        return min(maxBackoffSeconds, base * jitter)
+    }
+
+    /// 退避门判定：表非空、每一项都失败过且未到期时回最早到期
+    /// 时刻（调用方据此跳过本轮并设定时器）；有任一项到期
+    /// （含新登记 attempts 为 0 的项）即回 nil——新脏篇不被旧
+    /// 失败的退避拖住，整轮照常跑（推集合本就整批重算）。
+    static func backoffUntilMs(items: [Item], nowMs: Int) -> Int? {
+        guard !items.isEmpty else { return nil }
+        var earliest: Int?
+        for item in items {
+            if item.attempts == 0 || item.nextRetryAtMs <= nowMs { return nil }
+            earliest = min(earliest ?? item.nextRetryAtMs, item.nextRetryAtMs)
+        }
+        return earliest
+    }
+
+    // MARK: - 读写（锁内读-改-写，文件小、原子写）
+
+    static func load(accountId: Int) -> [Item] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadLocked(accountId: accountId)
+    }
+
+    private static func loadLocked(accountId: Int) -> [Item] {
+        guard let url = fileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
+        // 同 id 重复只认首条（写侧恒去重，这里防手工改坏的文件）。
+        var seen = Set<String>()
+        return items.filter { !$0.entryId.isEmpty && seen.insert($0.entryId).inserted }
+    }
+
+    @discardableResult
+    private static func saveLocked(accountId: Int, items: [Item]) -> Bool {
+        guard let url = fileURL(accountId: accountId) else { return false }
+        let sorted = items.sorted { $0.entryId < $1.entryId }
+        guard let data = try? JSONEncoder().encode(sorted) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 登记／更新一项：同 id 同 op 只刷 updatedAtMs，attempts 与
+    /// 退避时刻保留（重复播种不清失败计数）；op 翻转（删后恢复、
+    /// 改只留本机等）是新意图，attempts 清零、立即可试。
+    @discardableResult
+    static func upsert(accountId: Int, entryId: String, op: Op, nowMs: Int) -> Bool {
+        guard !entryId.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        var items = loadLocked(accountId: accountId)
+        upsertLocked(&items, entryId: entryId, op: op, nowMs: nowMs)
+        return saveLocked(accountId: accountId, items: items)
+    }
+
+    private static func upsertLocked(_ items: inout [Item], entryId: String, op: Op, nowMs: Int) {
+        if let index = items.firstIndex(where: { $0.entryId == entryId }) {
+            if items[index].op != op {
+                items[index] = Item(entryId: entryId, op: op, attempts: 0,
+                                    nextRetryAtMs: nowMs, lastError: nil, updatedAtMs: nowMs)
+            } else {
+                items[index].updatedAtMs = nowMs
+            }
+        } else {
+            items.append(Item(entryId: entryId, op: op, attempts: 0,
+                              nextRetryAtMs: nowMs, lastError: nil, updatedAtMs: nowMs))
+        }
+    }
+
+    /// 按现场重算集合播种：saves = localOrigin 非只留本机篇，
+    /// deletes = 回收站 id＋只留本机篇（对端旧副本待删）；同 id
+    /// 两边都在时 delete 胜（已删／已转只留本机不再推新版）。
+    /// 表里有、现场没有的项保留不动——可能是上轮推成功但收尾
+    /// 前被杀 App 的残留，下轮成功确认时摘，不凭「现场没有」
+    /// 猜它已同步。回播种后的全表（退避门判定用）。
+    @discardableResult
+    static func reconcile(accountId: Int, saves: Set<String>, deletes: Set<String>, nowMs: Int) -> [Item] {
+        lock.lock()
+        defer { lock.unlock() }
+        var items = loadLocked(accountId: accountId)
+        for entryId in saves.subtracting(deletes) where !entryId.isEmpty {
+            upsertLocked(&items, entryId: entryId, op: .save, nowMs: nowMs)
+        }
+        for entryId in deletes where !entryId.isEmpty {
+            upsertLocked(&items, entryId: entryId, op: .delete, nowMs: nowMs)
+        }
+        _ = saveLocked(accountId: accountId, items: items)
+        return items
+    }
+
+    /// 一轮失败记账：命中项（entryIds 为 nil 即全表）attempts
+    /// +1、按退避口径排 nextRetryAtMs、记 lastError。回命中项
+    /// 里最早的下次重试时刻（定时器用）；无命中回 nil。
+    @discardableResult
+    static func markFailure(accountId: Int, entryIds: Set<String>? = nil,
+                            error: String, nowMs: Int, jitterUnit: Double) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        var items = loadLocked(accountId: accountId)
+        var earliest: Int?
+        for index in items.indices {
+            if let entryIds, !entryIds.contains(items[index].entryId) { continue }
+            items[index].attempts += 1
+            let delayMs = Int(backoffSeconds(attempts: items[index].attempts, jitterUnit: jitterUnit) * 1000)
+            items[index].nextRetryAtMs = nowMs + delayMs
+            items[index].lastError = String(error.prefix(200))
+            items[index].updatedAtMs = nowMs
+            earliest = min(earliest ?? items[index].nextRetryAtMs, items[index].nextRetryAtMs)
+        }
+        guard earliest != nil else { return nil }
+        _ = saveLocked(accountId: accountId, items: items)
+        return earliest
+    }
+
+    /// 成功确认摘表：只摘 id 与 op 都对得上的项（save 成功不摘
+    /// 同 id 后来翻转的 delete，反之亦然）。回摘后是否已空。
+    @discardableResult
+    static func clear(accountId: Int, entryIds: Set<String>, op: Op) -> Bool {
+        guard !entryIds.isEmpty else { return load(accountId: accountId).isEmpty }
+        lock.lock()
+        defer { lock.unlock() }
+        var items = loadLocked(accountId: accountId)
+        items.removeAll { $0.op == op && entryIds.contains($0.entryId) }
+        _ = saveLocked(accountId: accountId, items: items)
+        return items.isEmpty
+    }
+
+    /// 退出／注销清表（随账号桶一并删，见 purgeAccount）。
+    static func purge(accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let url = fileURL(accountId: accountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
