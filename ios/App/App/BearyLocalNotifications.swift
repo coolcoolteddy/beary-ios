@@ -59,8 +59,9 @@ final class BearyLocalNotifications: NSObject {
     private static let pastSelfPrefix = "beary.local.pastself-"
     /// 回收站到期提醒按触发日分条：标识 = 前缀 + 到期前一天的本地日（YYYY-MM-DD）。
     private static let trashExpiryIdentifierPrefix = "beary.local.trash-expiry-"
-    /// 回收站保留期天数：服务端 trashRetentionMs 同款 30 天单档（2026-12-06 Li 定）。
-    private static let trashRetentionDays = 30
+    /// 回收站保留期天数不在本文件写死：重算时按
+    /// BearyPlusGate.trashRetentionDays(user:) 取（Plus 90／免费 30／
+    /// 已登录未知态 fail-safe 90），与本地过期清理同一口径。
 
     private static let dailyHour = 21
     /// 每晚提醒提前排几晚：7 晚（覆盖一周）。久未打开的 App 后台刷新会被
@@ -111,6 +112,11 @@ final class BearyLocalNotifications: NSObject {
         super.init()
         // 切号时按新号重算（SceneDelegate onUserChanged 在 id 真变时广播）。
         NotificationCenter.default.addObserver(forName: .bearyUserDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshAll(force: true)
+        }
+        // Plus 态翻转时强制重排（本地化批1止血）：回收站保留期随档位
+        // 变（30↔90），到期提醒须按新天数重算，不等下次回前台刷新。
+        NotificationCenter.default.addObserver(forName: .bearyPlusStatusChanged, object: nil, queue: .main) { [weak self] _ in
             self?.refreshAll(force: true)
         }
         // 发布后单篇补拉落盘：按广播里的账号与本地日撤掉当晚提醒
@@ -355,8 +361,11 @@ final class BearyLocalNotifications: NSObject {
                 let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
                 self.setLatestAccountId(accountId)
                 let enabled = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, self.isEnabled($0)) })
+                // 回收站保留天数在主线程随账号一起拍下再进后台重算，
+                // 免得切号／Plus 翻转后按新档位排旧账号的到期提醒。
+                let trashRetentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
                 DispatchQueue.global(qos: .utility).async {
-                    self.rebuild(center: center, accountId: accountId, enabled: enabled, generation: gen)
+                    self.rebuild(center: center, accountId: accountId, enabled: enabled, trashRetentionDays: trashRetentionDays, generation: gen)
                 }
             }
         }
@@ -408,7 +417,7 @@ final class BearyLocalNotifications: NSObject {
     /// 重算时重新尝试添加，即恢复路径）。
     static private(set) var lastScheduleError: String?
 
-    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], generation gen: UInt64) {
+    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, generation gen: UInt64) {
         // 第 4 项：先取消已关种类的待发送——这一步不需要归档；归档读不到时
         // 下面直接 return，但已关提醒不会再响。取消走串行提交队列，代次过期即丢弃。
         let disabledKinds = Kind.allCases.filter { enabled[$0] != true }
@@ -509,9 +518,10 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
-        // 5. 回收站到期提醒：每篇按 deletedAt + 30 天算到期（服务端 trashRetentionMs
-        // 同款 30 天单档，2026-12-06 Li 定；真删由服务端在下次拉回收站／时间线
-        // 时懒执行 purgeTrash，所以提醒日（到期前一天 9:00）一定在真删之前）。
+        // 5. 回收站到期提醒：每篇按 deletedAt + 门控保留天数算到期
+        // （trashRetentionDays 由 refreshAll 按 BearyPlusGate 拍下传入：
+        // Plus 90／免费 30／未知态 90；提醒日为到期前一天 9:00，
+        // Plus 翻转广播触发强制重排按新天数校正）。
         // 同一天到期的并成一条（标识按触发日）；恢复／彻底删除后下次重算即撤掉
         // （恢复／彻底删除成功落盘后各调一次 refreshAll，见 BearyTrashViewController）。
         // trash.json 未同步过（nil）按空处理：回收站腿随日记腿每启动同步一次，
@@ -522,7 +532,7 @@ final class BearyLocalNotifications: NSObject {
             for item in trashItems {
                 guard let deletedAt = item.deletedAt else { continue }
                 let deletedDate = Date(timeIntervalSince1970: TimeInterval(deletedAt) / 1000)
-                guard let expiryDate = localCalendar.date(byAdding: .day, value: Self.trashRetentionDays, to: deletedDate),
+                guard let expiryDate = localCalendar.date(byAdding: .day, value: trashRetentionDays, to: deletedDate),
                       let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
                 let fireParts = localCalendar.dateComponents([.year, .month, .day], from: fireDay)
                 guard let year = fireParts.year, let month = fireParts.month, let day = fireParts.day else { continue }

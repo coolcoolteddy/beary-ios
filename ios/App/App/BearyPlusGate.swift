@@ -46,12 +46,16 @@ enum BearyPlusGate {
     /// 真实 Plus（三态）：true 已确认是 Plus；false 已确认不是；
     /// nil 未确认——plus、plusUntil 与 plusFree 三个字段都缺失，
     /// 调用方不得直接判非 Plus。
+    /// 永久 Plus 阈值（2100-01-01 毫秒）：plusUntil 达到即永久档，
+    /// 不按到期收回。保管库快照恢复的到期判断共用本值。
+    static let permanentPlusUntilMs = 4102444800000
+
     static func realPlusState(user: MeUser?) -> Bool? {
         if user?.plus == true { return true }
         if user?.plusFree == true { return true }
         if let until = user?.plusUntil {
             let now = Int(Date().timeIntervalSince1970 * 1000)
-            return until >= 4102444800000 || until > now
+            return until >= permanentPlusUntilMs || until > now
         }
         if user?.plus == false { return false }
         return nil
@@ -93,10 +97,20 @@ enum BearyPlusGate {
     static let plusTrashRetentionDays = 90
 
     /// 回收站保留天数（门控口径唯一出处）：Plus 90 天、免费（含游客）30 天。
-    /// 倒计时显示、本地过期清理、删帖进桶的 daysLeft 快照都走这里，
-    /// 不各自写死天数。
+    /// 倒计时显示、本地过期清理、删帖进桶的 daysLeft 快照、回收站到期
+    /// 通知都走这里，不各自写死天数。
+    /// fail-safe（本地化批1止血）：已登录但 Plus 态未知（三字段都缺失、
+    /// RevenueCat 也无权益，如冷启动 /me 未回且保管库无 Plus 快照）按
+    /// 90 天计，绝不按 30 天——本地过期清理是真删，未知态按免费档清
+    /// 会把 Plus 用户 31–90 天的回收站条目删掉；多留到 /me 确认后再
+    /// 按真实档位清，只晚清、不误删。游客（user 为 nil）与已确认免费
+    /// 仍 30 天。
     static func trashRetentionDays(user: MeUser?) -> Int {
-        canUsePlusFeature(user: user) ? plusTrashRetentionDays : freeTrashRetentionDays
+        if canUsePlusFeature(user: user) { return plusTrashRetentionDays }
+        if user != nil, realPlusState(user: user) == nil {
+            return plusTrashRetentionDays
+        }
+        return freeTrashRetentionDays
     }
 
     /// 呈现链顶：presenter 已有 modal 时改走链顶呈现，不静默吞点按（opt-B13）。

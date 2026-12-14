@@ -25,6 +25,16 @@ struct BearyStoredAccount: Codable {
     var token: String
     var tokenExpiresAtMs: Double?
     var savedAtMs: Double
+    /// Plus 三字段快照（本地化批1止血）：冷启动恢复时回填 currentUser，
+    /// 免得 /me 回包前 Plus 态未知、回收站按免费 30 天真删。旧记录无此
+    /// 三键，解码走 decodeIfPresent 按 nil（未知）兼容。到期以 plusUntil
+    /// 为准（恢复时已过期按非 Plus 回填，见 SessionManager）。
+    var plus: Bool? = nil
+    var plusUntil: Int? = nil
+    var plusFree: Bool? = nil
+    /// Plus 快照保存时刻（毫秒）：只在三字段有新值落盘时刷新，
+    /// 三字段全 nil 的未知态 save 不覆盖旧快照、也不刷新本值。
+    var plusSavedAtMs: Double? = nil
 
     /// r25-7：Keychain 删除失败后置旗——凭据删不掉、账号无法移除，
     /// 冷启动不再把它当有效账号；下次 save 成功重建记录时清掉标记（自愈）。
@@ -58,6 +68,10 @@ extension BearyStoredAccount {
         token = try container.decode(String.self, forKey: .token)
         tokenExpiresAtMs = try container.decodeIfPresent(Double.self, forKey: .tokenExpiresAtMs)
         savedAtMs = try container.decode(Double.self, forKey: .savedAtMs)
+        plus = try container.decodeIfPresent(Bool.self, forKey: .plus)
+        plusUntil = try container.decodeIfPresent(Int.self, forKey: .plusUntil)
+        plusFree = try container.decodeIfPresent(Bool.self, forKey: .plusFree)
+        plusSavedAtMs = try container.decodeIfPresent(Double.self, forKey: .plusSavedAtMs)
         unrecoverable = try container.decodeIfPresent(Bool.self, forKey: .unrecoverable) ?? false
     }
 }
@@ -95,13 +109,31 @@ final class BearyAccountVault {
             avatarURL: Self.storableAvatarURL(user.avatar),
             token: token,
             tokenExpiresAtMs: tokenExpiresAtMs,
-            savedAtMs: nowMs
+            savedAtMs: nowMs,
+            plus: user.plus,
+            plusUntil: user.plusUntil,
+            plusFree: user.plusFree,
+            plusSavedAtMs: (user.plus == nil && user.plusUntil == nil && user.plusFree == nil) ? nil : nowMs
         )
         var existingStored: BearyStoredAccount?
         if let existing = load(userId: userId) {
             stored.savedAtMs = existing.savedAtMs
             if tokenExpiresAtMs == nil {
                 stored.tokenExpiresAtMs = existing.tokenExpiresAtMs
+            }
+            // Plus 三字段全 nil 是未知态（冷启动恢复态编辑资料等路径的
+            // snapshot 即属此类），不是已确认非 Plus：保留旧快照与保存
+            // 时刻，不拿未知覆盖已知。任一字段有值即权威新值，整组替换。
+            if user.plus == nil, user.plusUntil == nil, user.plusFree == nil {
+                stored.plus = existing.plus
+                stored.plusUntil = existing.plusUntil
+                stored.plusFree = existing.plusFree
+                stored.plusSavedAtMs = existing.plusSavedAtMs
+            } else if existing.plus == stored.plus,
+                      existing.plusUntil == stored.plusUntil,
+                      existing.plusFree == stored.plusFree {
+                // 三字段未变：保存时刻不刷新，与下方跳过写盘口径对齐。
+                stored.plusSavedAtMs = existing.plusSavedAtMs
             }
             existingStored = existing
         }
@@ -116,6 +148,10 @@ final class BearyAccountVault {
            existing.avatarURL == stored.avatarURL,
            existing.token == stored.token,
            existing.tokenExpiresAtMs == stored.tokenExpiresAtMs,
+           existing.plus == stored.plus,
+           existing.plusUntil == stored.plusUntil,
+           existing.plusFree == stored.plusFree,
+           existing.plusSavedAtMs == stored.plusSavedAtMs,
            existing.unrecoverable == stored.unrecoverable {
             return true
         }
