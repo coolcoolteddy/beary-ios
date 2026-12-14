@@ -69,11 +69,19 @@ extension BearyChromeViewController {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
         guard bottomFillOverlays.count == 2 else { return }
         let segmentWidth = seg.bounds.width / 2
+        // 填色区域 = 水珠当前覆盖范围（Li 2026-12-14 定）：遮罩矩形取
+        // 边缘弹簧模型的水珠左右缘，不再用固定半宽——拖动拉伸时水珠
+        // 盖到哪、填色到哪，逐帧同步。
         let pillRect: CGRect?
-        if let sliderX = capsuleSliderX {
-            pillRect = CGRect(x: sliderX - capsuleHalfWidth, y: 0, width: capsuleHalfWidth * 2, height: seg.bounds.height)
+        if capsuleSliderX != nil {
+            pillRect = capsuleDropletRect(in: seg)
         } else {
             pillRect = nil
+            capsuleEdgeLeft = nil
+            capsuleEdgeRight = nil
+            capsuleEdgePrevCenterX = nil
+            capsuleEdgeDisplayLink?.invalidate()
+            capsuleEdgeDisplayLink = nil
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -101,6 +109,83 @@ extension BearyChromeViewController {
             overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
         }
         CATransaction.commit()
+    }
+
+    /// 水珠当前覆盖矩形：左右边缘各一根二阶弹簧追目标边缘
+    /// （中心±半宽）。移动方向上前缘 ω 大（追得快）、后缘 ω 小
+    /// （滞后拉伸），方向用中心速度 tanh 平滑混合，反向不抖；
+    /// 静止收敛回 93 宽与段对齐。减动效时边缘直达目标、不拉伸。
+    /// 边缘未收敛时挂 displayLink 逐帧重算遮罩（手指停住不发
+    /// tracking 回调，水珠回弹期间填色也要跟），收敛且不在拖动/
+    /// 落稳动画中即停表。
+    func capsuleDropletRect(in seg: UISegmentedControl) -> CGRect {
+        let center = capsuleSliderX ?? segmentCenterX(0, in: seg)
+        let targetLeft = center - capsuleHalfWidth
+        let targetRight = center + capsuleHalfWidth
+        let now = CACurrentMediaTime()
+        if capsuleEdgeLeft == nil || capsuleEdgeRight == nil
+            || UIAccessibility.isReduceMotionEnabled {
+            capsuleEdgeLeft = targetLeft
+            capsuleEdgeRight = targetRight
+            capsuleEdgeLeftVelocity = 0
+            capsuleEdgeRightVelocity = 0
+            capsuleEdgeLastTime = now
+            capsuleEdgePrevCenterX = center
+            capsuleEdgeDisplayLink?.invalidate()
+            capsuleEdgeDisplayLink = nil
+            return CGRect(x: targetLeft, y: 0,
+                          width: capsuleHalfWidth * 2, height: seg.bounds.height)
+        }
+        var left = capsuleEdgeLeft ?? targetLeft
+        var right = capsuleEdgeRight ?? targetRight
+        let dt = min(max(now - capsuleEdgeLastTime, 0), 1.0 / 30.0)
+        if dt > 0 {
+            let centerVelocity = (center - (capsuleEdgePrevCenterX ?? center)) / CGFloat(dt)
+            // 方向混合：向右时右缘是前缘，向左时左缘是前缘。
+            let blend = tanh(centerVelocity / 50)
+            let frontOmega: CGFloat = 34
+            let rearOmega: CGFloat = 13
+            let leftOmega = (frontOmega + rearOmega) / 2 - (frontOmega - rearOmega) / 2 * blend
+            let rightOmega = (frontOmega + rearOmega) / 2 + (frontOmega - rearOmega) / 2 * blend
+            let zeta: CGFloat = 0.9
+            let steps = max(1, Int((dt * 240).rounded(.up)))
+            let h = CGFloat(dt) / CGFloat(steps)
+            for _ in 0..<steps {
+                capsuleEdgeLeftVelocity += (leftOmega * leftOmega * (targetLeft - left)
+                    - 2 * zeta * leftOmega * capsuleEdgeLeftVelocity) * h
+                left += capsuleEdgeLeftVelocity * h
+                capsuleEdgeRightVelocity += (rightOmega * rightOmega * (targetRight - right)
+                    - 2 * zeta * rightOmega * capsuleEdgeRightVelocity) * h
+                right += capsuleEdgeRightVelocity * h
+            }
+            capsuleEdgeLastTime = now
+            capsuleEdgePrevCenterX = center
+        }
+        capsuleEdgeLeft = left
+        capsuleEdgeRight = right
+        let settled = abs(left - targetLeft) < 0.05 && abs(right - targetRight) < 0.05
+            && abs(capsuleEdgeLeftVelocity) < 1 && abs(capsuleEdgeRightVelocity) < 1
+        if settled {
+            capsuleEdgeLeft = targetLeft
+            capsuleEdgeRight = targetRight
+            capsuleEdgeLeftVelocity = 0
+            capsuleEdgeRightVelocity = 0
+            // 收敛即停表：再动时 tracking/落稳动画的逐帧更新会重挂。
+            capsuleEdgeDisplayLink?.invalidate()
+            capsuleEdgeDisplayLink = nil
+        } else if capsuleEdgeDisplayLink == nil {
+            let link = CADisplayLink(target: self, selector: #selector(capsuleEdgeDisplayLinkTick(_:)))
+            link.add(to: .main, forMode: .common)
+            capsuleEdgeDisplayLink = link
+        }
+        let x = capsuleEdgeLeft ?? targetLeft
+        return CGRect(x: x, y: 0,
+                      width: (capsuleEdgeRight ?? targetRight) - x,
+                      height: seg.bounds.height)
+    }
+
+    @objc func capsuleEdgeDisplayLinkTick(_ link: CADisplayLink) {
+        updateBottomFillMasks()
     }
 
     /// 填色层与分段器同级（见 setupBottomFillOverlays），分段器的 alpha／
