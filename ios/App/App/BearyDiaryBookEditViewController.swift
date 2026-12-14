@@ -444,7 +444,7 @@ extension BearyDiaryBookEditViewController: UITextFieldDelegate {
     }
 }
 
-/// 封面格：缩略图＋主题名；选中态橙描边＋右上角橙圆白勾，不只靠颜色深浅区分。
+/// 封面格：缩略图＋主题名；选中态橙描边＋右上角橙圆黑勾，不只靠颜色深浅区分。
 private final class BearyDiaryBookCoverCell: UICollectionViewCell {
 
     /// 选中勾徽标边长与勾图标边长。
@@ -463,7 +463,7 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         badge.isAccessibilityElement = false
         badge.isHidden = true
         let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyDiaryBookCoverCell.checkIconSize))
-        check.tintColor = .white
+        check.tintColor = BearyColors.onBrand
         check.contentMode = .scaleAspectFit
         check.translatesAutoresizingMaskIntoConstraints = false
         badge.addSubview(check)

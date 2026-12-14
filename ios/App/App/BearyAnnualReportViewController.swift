@@ -4452,12 +4452,12 @@ private extension BearyAnnualReportViewController {
         let shareButton = makeCapsuleButton(
             title: String(format: NSLocalizedString("annual_report.share_button", comment: ""), data.year),
             backgroundColor: AnnualReportPalette.orange,
-            foregroundColor: .white,
+            foregroundColor: BearyColors.onBrand,
             horizontalInset: AnnualReportMetrics.shareButtonHorizontalInset,
             shadowColor: UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1),
             shadowOpacity: 0.35,
             image: BearyIconImages.image(named: "icon_share", pointSize: 20))
-        shareButton.tintColor = .white
+        shareButton.tintColor = BearyColors.onBrand
         shareButton.addTarget(self, action: #selector(shareTapped(_:)), for: .touchUpInside)
         column.addArrangedSubview(shareButton)
         column.setCustomSpacing(44, after: finalLine)
