@@ -13,7 +13,7 @@ extension Notification.Name {
     static let bearyAnnouncementListDidChange = Notification.Name("bearyAnnouncementListDidChange")
 }
 
-struct BearyAnnouncement: Decodable {
+struct BearyAnnouncement: Codable {
     let id: Int
     let title: String
     let content: String
@@ -39,6 +39,13 @@ private struct BearyAnnouncementListResponse: Decodable {
     let config: BearyAppConfig?
 }
 
+/// 公告列表落盘快照：列表与拉取时刻同文件同写（.atomic），
+/// 冷启动先载入呈现、后台再刷新，断网也不丢公告与更新说明。
+private struct BearyAnnouncementPersistedCache: Codable {
+    let list: [BearyAnnouncement]
+    let cachedAt: TimeInterval
+}
+
 final class BearyAnnouncementCenter {
     static let shared = BearyAnnouncementCenter()
 
@@ -54,6 +61,9 @@ final class BearyAnnouncementCenter {
     /// 时重拉（config 随重拉更新），失败后 15 分钟内不重试防打转。
     private var cachedAt: Date?
     private var lastFetchAttemptAt: Date?
+    /// 本进程是否已后台刷新过：落盘缓存再新，冷启动也后台拉一次
+    /// （新强制更新 config 不等 6 小时 TTL），一进程只拉这一次。
+    private var didBackgroundRefreshThisProcess = false
     private var cacheIsStale: Bool {
         guard let cachedAt = cachedAt else { return true }
         return Date().timeIntervalSince(cachedAt) > 6 * 60 * 60
@@ -63,21 +73,87 @@ final class BearyAnnouncementCenter {
         return Date().timeIntervalSince(last) > 15 * 60
     }
 
-    private init() {}
+    private let cacheFileName = "beary_announcement_cache.json"
+    private let cacheIOQueue = DispatchQueue(label: "beary.announcementCache.io", qos: .utility)
+
+    private init() {
+        loadPersistedCache()
+    }
+
+    private func cacheFileURL() -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent(cacheFileName)
+    }
+
+    /// 冷启动载入上次拉到的列表：文件小（公告数条）同步读即可，
+    /// 呈现不等网络；过期活动公告载入时即剔除（时间窗复核），
+    /// cachedAt 原样恢复，6 小时时效判断照旧走。
+    private func loadPersistedCache() {
+        guard let url = cacheFileURL(),
+              let data = try? Data(contentsOf: url) else { return }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let snapshot = try? decoder.decode(BearyAnnouncementPersistedCache.self, from: data) else { return }
+        cachedList = droppingExpired(snapshot.list)
+        cachedAt = Date(timeIntervalSince1970: snapshot.cachedAt)
+    }
+
+    /// 列表与 cachedAt 打包同一 JSON 原子落盘（写临时文件再换名），
+    /// 不会出现列表新、时刻旧（或反之）的撕裂状态；写盘走 IO 队列，
+    /// 调用方不等。串行队列保证后拉到的不被先排队的旧写盖掉。
+    private func persistCache(list: [BearyAnnouncement], at date: Date) {
+        guard let url = cacheFileURL() else { return }
+        let snapshot = BearyAnnouncementPersistedCache(list: list, cachedAt: date.timeIntervalSince1970)
+        cacheIOQueue.async {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 时间窗复核（过期侧）：服务端已按时间窗过滤，但落盘列表会
+    /// 跨进程活过 endsAt，载入／呈现／轮播取用前再剔一次过期活动
+    /// 公告；未到 startsAt 的留着（呈现候选判断会拦，到了时刻
+    /// 下次 checkOnLaunch 还能弹），更新后公告无时间窗、不剔。
+    private func droppingExpired(_ list: [BearyAnnouncement]) -> [BearyAnnouncement] {
+        let nowMs = Date.nowMs
+        return list.filter { ann in
+            if ann.isAfterUpdate { return true }
+            if let end = ann.endsAt, nowMs > end { return false }
+            return true
+        }
+    }
 
     /// 轮播公告页用：缓存里的最新一条有效公告（服务端已按时间窗过滤、按 created_at 倒序）。
     /// 未拉取过时返回 nil（调用方不建公告页，由 fetchList 补拉后重建）。
     func latestAnnouncement() -> BearyAnnouncement? {
-        return cachedList?.first
+        // 时间窗复核：进程活过 endsAt／未到 startsAt 的活动公告
+        // 不上轮播（落盘载入时已剔过期，这里再挡进程内过期）。
+        let nowMs = Date.nowMs
+        return cachedList?.first { ann in
+            if ann.isAfterUpdate { return true }
+            if let start = ann.startsAt, nowMs < start { return false }
+            if let end = ann.endsAt, nowMs > end { return false }
+            return true
+        }
     }
 
     /// 拉取公告列表（只填缓存，不弹 sheet）：轮播重建时用；失败静默。
     /// 拉到后发 .bearyAnnouncementListDidChange；回调一律主线程。
     /// 在途去重：多次调用只发一条请求，回包分发给所有等在途者。
     func fetchList(completion: (([BearyAnnouncement]?) -> Void)? = nil) {
-        if let list = cachedList, !cacheIsStale || !canRetryFetch {
+        fetchList(forceRefresh: false, completion: completion)
+    }
+
+    /// forceRefresh=true 跳过 6 小时 TTL 真发请求（冷启动后台刷新用）；
+    /// 在途去重、失败回旧缓存、15 分钟失败节流由调用方条件守着。
+    private func fetchList(forceRefresh: Bool, completion: (([BearyAnnouncement]?) -> Void)?) {
+        if !forceRefresh, let list = cachedList, !cacheIsStale || !canRetryFetch {
             if let completion = completion {
-                DispatchQueue.main.async { completion(list) }
+                let effective = droppingExpired(list)
+                DispatchQueue.main.async { completion(effective) }
             }
             return
         }
@@ -103,20 +179,25 @@ final class BearyAnnouncementCenter {
                 switch result {
                 case .success(let response):
                     guard response.ok else {
-                        waiting.forEach { $0(self.cachedList) }
+                        let effective = self.cachedList.map { self.droppingExpired($0) }
+                        waiting.forEach { $0(effective) }
                         return
                     }
                     if let config = response.config {
                         BearyForceUpdateCenter.shared.store(config: config)
                     }
-                    self.cachedList = response.list
-                    self.cachedAt = Date()
+                    let effective = self.droppingExpired(response.list)
+                    let fetchedAt = Date()
+                    self.cachedList = effective
+                    self.cachedAt = fetchedAt
+                    self.persistCache(list: effective, at: fetchedAt)
                     NotificationCenter.default.post(name: .bearyAnnouncementListDidChange, object: nil)
-                    waiting.forEach { $0(response.list) }
+                    waiting.forEach { $0(effective) }
                 case .failure:
                     // 弱网/失败静默：有旧缓存先回旧缓存（公告不丢、
                     // config 不动），没有才回 nil，下次再拉。
-                    waiting.forEach { $0(self.cachedList) }
+                    let effective = self.cachedList.map { self.droppingExpired($0) }
+                    waiting.forEach { $0(effective) }
                 }
             }
         }
@@ -126,8 +207,22 @@ final class BearyAnnouncementCenter {
     /// 拉取每进程只发一次，重复调用直接用缓存再试呈现）。
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
     func checkOnLaunch(from presenter: UIViewController) {
-        if let list = cachedList, !cacheIsStale || !canRetryFetch {
-            tryPresent(list: list, from: presenter)
+        if let list = cachedList {
+            // 有缓存（含冷启动刚从盘上载入的）先按缓存呈现、不等网络：
+            // 强制/柔性更新优先，弹了更新就不弹公告。
+            presentUpdateOrAnnouncement(list: droppingExpired(list), from: presenter)
+            // 后台刷新（缓存过期、或本进程冷启动首刷）：拉到新 config/新公告后
+            // 再试呈现一次（更新仍优先）；已有 modal 在上时两边
+            // 守卫都会拦下，不叠弹。失败回旧缓存同样再试——首试
+            // 被冷启动锁/modal 挡下时这是第二次机会。
+            if canRetryFetch && (cacheIsStale || !didBackgroundRefreshThisProcess) {
+                didBackgroundRefreshThisProcess = true
+                fetchList(forceRefresh: true) { [weak self, weak presenter] refreshed in
+                    guard let self = self, let presenter = presenter,
+                          let refreshed = refreshed else { return }
+                    self.presentUpdateOrAnnouncement(list: refreshed, from: presenter)
+                }
+            }
             return
         }
         fetchList { [weak self, weak presenter] list in
@@ -138,8 +233,28 @@ final class BearyAnnouncementCenter {
                 BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: self.cachedList ?? [])
                 return
             }
-            self.tryPresent(list: list, from: presenter)
+            // 在线拉到（含刚存下的新 config）：先试强制/柔性更新，
+            // 弹了更新就不弹公告——此前成功分支只弹公告，config
+            // 存了却从不呈现，强制更新在线永远弹不出来。
+            self.presentUpdateOrAnnouncement(list: list, from: presenter)
         }
+    }
+
+    /// 呈现优先级统一入口：强制/柔性更新 > 公告。tryPresentUpdate
+    /// 返回 true（已弹出更新 UI）时不再弹公告；被冷启动锁/modal
+    /// 挡下返回 false 时公告侧守卫同样会拦，不记状态、下次再试。
+    private func presentUpdateOrAnnouncement(list: [BearyAnnouncement], from presenter: UIViewController) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self, weak presenter] in
+                guard let self = self, let presenter = presenter else { return }
+                self.presentUpdateOrAnnouncement(list: list, from: presenter)
+            }
+            return
+        }
+        if BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: list) {
+            return
+        }
+        tryPresent(list: list, from: presenter)
     }
 
     private func currentBuild() -> Int {
