@@ -31,6 +31,26 @@ public final class ProfileCoverView: UIView {
         didSet { refreshActivity() }
     }
 
+    /// 宿主过渡期冻结（抽屉揭露/关闭）：与 isPlaying 分开——暂停不等于
+    /// 静态档，冻结期底图回填不启动海报交叉淡入，恢复时 neutral 已清、
+    /// 按落位后姿态重新校准，揭露途中不异动。
+    public var isMotionSuspended = false {
+        didSet {
+            guard isMotionSuspended != oldValue else { return }
+            if isMotionSuspended {
+                fadeLink?.invalidate()
+                fadeLink = nil
+                layeredBlend = 1
+                overlayView.setNeedsDisplay()
+            }
+            refreshActivity()
+        }
+    }
+
+    public override var isHidden: Bool {
+        didSet { refreshActivity() }
+    }
+
     private static let artSize = CGSize(width: 1230, height: 385)
     private static let gold = UIColor(red: 1, green: 0.69, blue: 0.34, alpha: 1)
     /// art 图：init 先按原样加载（只建对象不解码，首帧不阻塞）；后台预解码完
@@ -170,7 +190,7 @@ public final class ProfileCoverView: UIView {
             self.updateBackdropLayers()
             // 海报已按零倾斜帧构图画着：有海报时分层内容短交叉淡入，
             // 无海报时直接切分层帧（淡入无物可衬会透出底色）。
-            if self.art[theme.rawValue + "-poster"] != nil {
+            if self.art[theme.rawValue + "-poster"] != nil, !self.isMotionSuspended {
                 self.startLayeredFade()
             } else {
                 self.layeredBlend = 1
@@ -262,7 +282,7 @@ public final class ProfileCoverView: UIView {
     @objc private func willResignActive(_ notification: Notification) { stop() }
 
     private func refreshActivity() {
-        guard isPlaying, window != nil, UIApplication.shared.applicationState == .active,
+        guard isPlaying, !isMotionSuspended, !isHidden, window != nil, UIApplication.shared.applicationState == .active,
               !UIAccessibility.isReduceMotionEnabled else {
             CoverMotionDriver.shared.detach(self)
             freeze()
