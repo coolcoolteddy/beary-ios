@@ -9,47 +9,79 @@ import Foundation
 ///   isPlus 写进快照（见 BearyWidgetSnapshotWriter），小组件只按快照里的值
 ///   决定锁态／内容态——Widget extension 的 Bundle.main 里没有
 ///   BearyDistributionChannel，门逻辑放 App 侧才是对的。
-/// - 快照带 dayKey：小组件按快照的日期标头；App 一天没开、快照过期时仍照实
-///   显示快照那天的那篇（带那天日期），不编造“今天”的内容。
+/// - 快照带 dayKey：条目日期与 dayKey 不符（次日预生成条目、久未开 App）时
+///   小组件按降级渲染——热力窗口滚动、无橙圈，中／大号骨架，不露旧摘录。
+/// - 隐私剥离在写盘源头做（2026-12-14 回顾三尺寸定版）：非 Plus 不写
+///   memory／history 与付费统计；摘录开关关时不写标题／摘录／缩略图／篇 id，
+///   只写日期与篇数类。快照里没有的东西，无障碍也读不到。
+/// - 缩略图是 App Group 内独立 JPEG 文件（预缩放 ≤216px、去 EXIF），
+///   快照只存文件名，不塞 Base64；旧图由写盘方清理。
 struct BearyWidgetSnapshot: Codable, Equatable {
     /// 快照结构版本（以后改字段即 +1，旧快照读到版本不对即丢弃）。
     var version: Int
     /// 快照写盘时刻（毫秒）。
     var updatedAtMs: Int
-    /// 快照对应的本地日（YYYY-MM-DD，设备日历）。
+    /// 快照对应的本地日（YYYY-MM-DD，设备日历）；热力／节奏串以此日为末日锚点。
     var dayKey: String
-    /// 是否已登录（游客态无内容可写）。
-    var isLoggedIn: Bool
+    /// 快照所属账号桶（游客 -1）；切号／登出时写盘方先擦旧快照再写新态。
+    var accountId: Int
     /// App 侧求好的 Plus 门结果（见文件头）。
     var isPlus: Bool
-    /// 今天那篇（createdAt 最新一篇；没有为 nil）。
-    var today: BearyWidgetEntry?
-    /// 那年今日（同月同日往年最近一年首篇；没有为 nil）。
+    /// 摘录 opt-in 开关（设置 → 隐私，默认关）；关时 memory／history 只有日期。
+    var showExcerpts: Bool
+    /// 近 35 天写作热力：35 字符等级串（'0'...'3'，最旧→今天，今天是末字符）。
+    var heatmap: String
+    /// 最近四周节奏：28 字符等级串（最旧→今天）；非 Plus 为空串。
+    var rhythm: String
+    /// 本月篇数（可见篇）；非 Plus 为 0（付费统计剥离）。
+    var monthCount: Int
+    /// 当前连续天数（今天或昨天起连续；小号免费，与 Plus 无关）。
+    var currentStreak: Int
+    /// 今年篇数（可见篇）；非 Plus 为 0。
+    var yearCount: Int
+    /// 本周篇数（周一起，小号免费）。
+    var weekCount: Int
+    /// 今天是否已写（可见篇）。
+    var wroteToday: Bool
+    /// 记忆回访（中号主卡、大号那年今日缺席时回落）；非 Plus 为 nil，
+    /// 无合格篇为 nil（小组件显空态，不编造）。
+    var memory: BearyWidgetMemoryEntry?
+    /// 那年今日（同月同日往年最近一年首篇）；非 Plus 为 nil。
     var history: BearyWidgetHistoryEntry?
 }
 
-/// 小组件用日记行（只带渲染要的字段，不带全文附件与图片原 key——
-/// 小组件不显示图片，只显示正文开头）。
-struct BearyWidgetEntry: Codable, Equatable {
-    var id: String
-    /// 正文开头纯文本（[mood:]/[gif:] 记号已剥掉、空白已折叠；只有图片时为空串，
-    /// 小组件按 hasImages 显示“只有图片”）。
-    var excerpt: String
+/// 记忆回访行。摘录开关关时只有 dayKey，其余字段一律 nil。
+struct BearyWidgetMemoryEntry: Codable, Equatable {
+    /// 该篇本地日（YYYY-MM-DD，按该篇自身时区）。
+    var dayKey: String
+    var entryId: String?
+    /// 标题（无标题为 nil，小组件以摘录顶替主行）。
+    var title: String?
+    /// 正文开头纯文本（记号已剥、空白已折叠）；只有图片时为空串。
+    var excerpt: String?
     var hasImages: Bool
+    /// 缩略图文件名（App Group 内，basename）；无图／未就绪为 nil。
+    var thumbnailFileName: String?
 }
 
-/// 那年今日行。
+/// 那年今日行。摘录开关关时只有 year／dayKey，其余字段一律 nil。
 struct BearyWidgetHistoryEntry: Codable, Equatable {
     var year: Int
-    var entryId: String
-    var excerpt: String
+    /// 该篇本地日（YYYY-MM-DD，按该篇自身时区）。
+    var dayKey: String
+    var entryId: String?
+    var title: String?
+    var excerpt: String?
     var hasImages: Bool
+    var thumbnailFileName: String?
 }
 
 enum BearyWidgetShared {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     static let snapshotFileName = "beary-widget-snapshot.json"
-    static let snapshotVersion = 1
+    static let snapshotVersion = 2
+    /// 缩略图文件名前缀（清理时只删此前缀的 .jpg，不碰容器内其他文件）。
+    static let thumbnailPrefix = "widget-thumb-"
 
     static func containerURL() -> URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
@@ -77,6 +109,33 @@ enum BearyWidgetShared {
             return true
         } catch {
             return false
+        }
+    }
+
+    /// 擦快照与全部缩略图（登出／切号先擦再写新态，旧账号内容不残留）。
+    static func wipeSnapshotAndThumbnails() {
+        if let url = snapshotURL() {
+            try? FileManager.default.removeItem(at: url)
+        }
+        pruneThumbnails(keeping: [])
+    }
+
+    /// 缩略图文件 URL：只认 basename 且须带前缀，防快照被改后路径穿越。
+    static func thumbnailURL(fileName: String) -> URL? {
+        guard fileName.hasPrefix(thumbnailPrefix),
+              !fileName.contains("/"), !fileName.contains(".."),
+              fileName.hasSuffix(".jpg") else { return nil }
+        return containerURL()?.appendingPathComponent(fileName)
+    }
+
+    /// 清理不在保留集里的旧缩略图（无图／摘录关／非 Plus／删篇改暗格后调用）。
+    static func pruneThumbnails(keeping fileNames: Set<String>) {
+        guard let dir = containerURL() else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in names where name.hasPrefix(thumbnailPrefix) && name.hasSuffix(".jpg") {
+            if !fileNames.contains(name) {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+            }
         }
     }
 }

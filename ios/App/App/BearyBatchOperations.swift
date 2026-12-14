@@ -105,9 +105,11 @@ enum BearyBatchOperations {
                                successMessage: String, undo: (() -> Void)? = nil) {
         if ok {
             reload()
+            // 批量删除／改暗格／恢复后小组件快照同步（单篇路径已有触发，批量此前缺）。
+            BearyWidgetSnapshotWriter.refresh()
             BearyToast.show(in: host.view, message: successMessage,
                             actionTitle: undo == nil ? nil : NSLocalizedString("common.undo", comment: ""),
-                            action: undo.map { action in { action(); reload() } })
+                            action: undo.map { action in { action(); reload(); BearyWidgetSnapshotWriter.refresh() } })
             done(true)
         } else {
             BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)

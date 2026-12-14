@@ -1,13 +1,23 @@
 import SwiftUI
 import WidgetKit
 
-/// beary 主屏幕小组件（WidgetKit，静态配置，无配置页）。
+/// beary 主屏幕小组件「回顾」三尺寸（WidgetKit，静态配置，无配置页）。
 ///
 /// 内容只读共享快照（BearyWidgetShared.readSnapshot），不调网络、不读 App 沙盒：
-/// 今天那篇开头 → 没写显示那年今日 → 都没有显示空态；非 Plus 显示锁态，
-/// 未登录显示登录态空态。点按走 beary:// 深链（详情／编辑器／Plus 页）。
-/// 样式跟 App 同一套 token（BearyColors；图标走手绘包，不自绘）。
-/// 深色模式靠 BearyColors 的动态色自然跟随。
+/// - 小号免费：写作热力近 35 天手绘点（等级深浅、今天橙圈）＋连写天数
+///   ＋本周篇数／今天写没写；
+/// - 中号 Plus：记忆回访卡（日期／标题／摘录两行／右侧 72 缩略图）
+///   ＋最近四周节奏 28 迷你点；
+/// - 大号 Plus：标题「回顾」＋统计小块（本月篇数／当前连续／今年篇数）
+///   ＋那年今日（缺席回落记忆回访）＋写作热力＋最近四周。
+/// 非 Plus 中／大号是骨架轮廓（灰块点阵示意）＋开通 Plus 入口，
+/// 绝不模糊真实卡片——快照源头已剥离付费字段，这里也没有真实内容可露。
+/// 摘录开关关时快照只有日期，中／大号显日期＋轻文案。
+/// 条目日期与快照 dayKey 不符（次日预生成、久未开 App）按降级渲染：
+/// 小号热力窗口滚动（新日未知灰点、无橙圈、标截至口径），中／大号骨架，
+/// 过期不渲染旧摘录。
+/// 样式跟 App 同一套 token（BearyColors）；深色靠动态色自然跟随。
+/// 点按走 beary:// 深链（详情／时间线／Plus 页）。
 
 @main
 struct BearyWidgetBundle: WidgetBundle {
@@ -23,7 +33,7 @@ struct BearyWidget: Widget {
         }
         .configurationDisplayName("Beary")
         .description(Text(NSLocalizedString("widget.gallery.description", comment: "")))
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -34,25 +44,33 @@ struct BearyWidgetTimelineEntry: TimelineEntry {
 
 struct BearyWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> BearyWidgetTimelineEntry {
-        // 占位态会出现在小组件画廊与加载占位里，不放真实摘要（隐私）。
+        // 占位态会出现在小组件画廊与加载占位里，不放真实内容（隐私）。
         BearyWidgetTimelineEntry(date: Date(), snapshot: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (BearyWidgetTimelineEntry) -> Void) {
-        // 画廊预览（isPreview）同样不露真实摘要；真机快照才读共享快照。
+        // 画廊预览（isPreview）同样不露真实内容；真机快照才读共享快照。
         let snapshot = context.isPreview ? nil : BearyWidgetShared.readSnapshot()
         completion(BearyWidgetTimelineEntry(date: Date(), snapshot: snapshot))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BearyWidgetTimelineEntry>) -> Void) {
-        let entry = BearyWidgetTimelineEntry(date: Date(), snapshot: BearyWidgetShared.readSnapshot())
-        // 下次刷新：明天 0 点（设备时区）；App 写新快照时会调 reloadAllTimelines 主动刷。
-        let nextMidnight = Calendar.current.nextDate(
-            after: Date(),
-            matching: DateComponents(hour: 0, minute: 0),
-            matchingPolicy: .nextTime
-        ) ?? Date(timeIntervalSinceNow: 60 * 60)
-        completion(Timeline(entries: [entry], policy: .after(nextMidnight)))
+        let snapshot = BearyWidgetShared.readSnapshot()
+        let calendar = Calendar.current
+        let now = Date()
+        let todayStart = calendar.startOfDay(for: now)
+        // 预生成今日＋次日两条：次日条目日期落在明天，视图按日期不符降级渲染
+        // （热力滚动、中／大号骨架），午夜翻日不露昨日回访摘录。
+        // policy 在次日午夜（明天结束）后重新取时间线；App 写新快照时
+        // reloadAllTimelines 主动刷，不等 policy。
+        let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? now
+        let dayAfterTomorrowStart = calendar.date(byAdding: .day, value: 2, to: todayStart)
+            ?? Date(timeIntervalSinceNow: 60 * 60)
+        let entries = [
+            BearyWidgetTimelineEntry(date: now, snapshot: snapshot),
+            BearyWidgetTimelineEntry(date: tomorrowStart, snapshot: snapshot),
+        ]
+        completion(Timeline(entries: entries, policy: .after(dayAfterTomorrowStart)))
     }
 }
 
@@ -62,207 +80,557 @@ struct BearyWidgetEntryView: View {
     var entry: BearyWidgetTimelineEntry
     @Environment(\.widgetFamily) private var family
 
+    /// 快照相对条目日期过期天数（0＝当日；>0 降级；快照缺失为 0 走骨架）。
+    private var staleDays: Int {
+        guard let snapshot = entry.snapshot,
+              let snapshotDate = Self.parseDayKey(snapshot.dayKey) else { return 0 }
+        let calendar = Calendar.current
+        let entryDay = calendar.startOfDay(for: entry.date)
+        let snapshotDay = calendar.startOfDay(for: snapshotDate)
+        let diff = calendar.dateComponents([.day], from: snapshotDay, to: entryDay).day ?? 0
+        return max(diff, 0)
+    }
+
     var body: some View {
         Group {
-            switch widgetState {
-            case .guest:
-                guestView
-            case .locked:
-                lockedView
-            case .today(let row):
-                todayView(row: row)
-            case .history(let row, let year):
-                historyView(row: row, year: year)
-            case .empty:
-                emptyView
+            switch family {
+            case .systemMedium:
+                mediumView
+            case .systemLarge:
+                largeView
+            default:
+                smallView
             }
         }
         .bearyWidgetBackground()
     }
 
-    /// 渲染态：快照缺失按游客态空态（App 还没写过快照，不编造内容）。
-    private enum WidgetState {
-        case guest
-        case locked
-        case today(BearyWidgetEntry)
-        case history(BearyWidgetHistoryEntry, Int)
-        case empty
-    }
+    // MARK: 小号（免费）
 
-    private var widgetState: WidgetState {
-        guard let snapshot = entry.snapshot else { return .guest }
-        guard snapshot.isLoggedIn else { return .guest }
-        guard snapshot.isPlus else { return .locked }
-        if let today = snapshot.today { return .today(today) }
-        if let history = snapshot.history { return .history(history, history.year) }
-        return .empty
-    }
-
-    private var dayLabel: String {
-        guard let snapshot = entry.snapshot else { return "" }
-        return Self.displayDateLabel(dayKey: snapshot.dayKey)
-    }
-
-    // MARK: - 各态
-
-    private var guestView: some View {
-        centeredStateView(
-            icon: AnyView(Image("icon_diary").resizable().scaledToFit().foregroundColor(Color(BearyColors.gray))),
-            title: NSLocalizedString("widget.guest.title", comment: ""),
-            titleColor: Color(BearyColors.gray),
-            subtitle: nil
-        )
-        .widgetURL(URL(string: "beary://timeline"))
-    }
-
-    private var lockedView: some View {
-        centeredStateView(
-            icon: AnyView(Image("crown").resizable().scaledToFit()),
-            title: NSLocalizedString("widget.locked.title", comment: ""),
-            titleColor: Color(BearyColors.ink),
-            subtitle: NSLocalizedString("widget.locked.action", comment: "")
-        )
-        .widgetURL(URL(string: "beary://plus"))
-    }
-
-    private var emptyView: some View {
-        centeredStateView(
-            icon: AnyView(Image("icon_edit").resizable().scaledToFit().foregroundColor(Color(BearyColors.gray))),
-            title: NSLocalizedString("widget.empty.title", comment: ""),
-            titleColor: Color(BearyColors.ink),
-            subtitle: NSLocalizedString("widget.empty.hint", comment: "")
-        )
-        .widgetURL(URL(string: "beary://editor"))
-    }
-
-    private func todayView(row: BearyWidgetEntry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image("icon_diary")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 14, height: 14)
-                    .foregroundColor(Color(BearyColors.gray))
-                    .accessibilityHidden(true)
-                Text(dayLabel)
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Color(BearyColors.gray))
-            }
-            Text(excerptText(row: row))
-                .font(.subheadline)
-                .foregroundColor(Color(BearyColors.ink))
-                .lineLimit(family == .systemMedium ? 4 : 5)
-            if family == .systemMedium, let history = entry.snapshot?.history {
-                Divider()
-                historyRow(history: history)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding()
-        .widgetURL(URL(string: "beary://d/\(row.id)"))
-    }
-
-    private func historyView(row: BearyWidgetHistoryEntry, year: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image("icon_past_present")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 14, height: 14)
-                    .foregroundColor(Color(BearyColors.gray))
-                    .accessibilityHidden(true)
-                Text("\(NSLocalizedString("widget.history.title", comment: "")) · \(year)")
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Color(BearyColors.gray))
-            }
-            Text(excerptText(entryId: row.entryId, excerpt: row.excerpt, hasImages: row.hasImages))
-                .font(.subheadline)
-                .foregroundColor(Color(BearyColors.ink))
-                .lineLimit(family == .systemMedium ? 4 : 5)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding()
-        .widgetURL(URL(string: "beary://d/\(row.entryId)"))
-    }
-
-    @ViewBuilder
-    private func historyRow(history: BearyWidgetHistoryEntry) -> some View {
-        // 非交互组件只有一个 widgetURL（今天那篇），子视图再挂会被忽略，
-        // 那年今日行点按就进了今天篇。iOS 17 中号组件支持 Link，
-        // 那年今日行用 Link 进它自己那篇；iOS 16 回落整组件点按。
-        if #available(iOS 17.0, *), let url = URL(string: "beary://d/\(history.entryId)") {
-            Link(destination: url) { historyRowContent(history: history) }
-        } else {
-            historyRowContent(history: history)
-        }
-    }
-
-    private func historyRowContent(history: BearyWidgetHistoryEntry) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image("icon_past_present")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 14, height: 14)
-                .foregroundColor(Color(BearyColors.gray))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(NSLocalizedString("widget.history.title", comment: "")) · \(history.year)")
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Color(BearyColors.gray))
-                Text(excerptText(entryId: history.entryId, excerpt: history.excerpt, hasImages: history.hasImages))
-                    .font(.footnote)
+    private var smallView: some View {
+        let snapshot = entry.snapshot
+        let heatmap = rolledHeatmap(snapshot?.heatmap ?? "", staleDays: staleDays)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(NSLocalizedString("widget.heatmap.title", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
+                Spacer()
+                if let snapshot = snapshot {
+                    Text(String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak))
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundColor(Color(BearyColors.orange))
+                }
+            }
+            HeatDots(levels: heatmap, columns: 7, dotSize: 9, spacing: 6,
+                     todayRing: staleDays == 0 && snapshot != nil)
+            Spacer(minLength: 0)
+            if let snapshot = snapshot {
+                Text(smallFooter(snapshot: snapshot))
+                    .font(.caption)
+                    .foregroundColor(Color(BearyColors.gray))
                     .lineLimit(1)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+        .widgetURL(URL(string: "beary://timeline"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(smallAccessibilityLabel)
     }
 
-    // MARK: - 小件
+    private func smallFooter(snapshot: BearyWidgetSnapshot) -> String {
+        let week = String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount)
+        if staleDays > 0 {
+            // 降级：连写／本周是快照那天的口径，标截至日期，不冒充今天。
+            let asOf = String(format: NSLocalizedString("widget.as_of.format", comment: ""),
+                              Self.displayDateLabel(dayKey: snapshot.dayKey))
+            return "\(week) · \(asOf)"
+        }
+        let today = NSLocalizedString(snapshot.wroteToday ? "widget.today.written" : "widget.today.not_written", comment: "")
+        return "\(week) · \(today)"
+    }
 
-    private func centeredStateView(icon: AnyView, title: String, titleColor: Color, subtitle: String?) -> some View {
-        VStack(spacing: 8) {
-            // 审查批2-38：装饰图标关读屏，只读标题／副题。
-            icon.frame(width: 40, height: 40).accessibilityHidden(true)
-            Text(title)
+    private var smallAccessibilityLabel: String {
+        guard let snapshot = entry.snapshot else {
+            return NSLocalizedString("widget.heatmap.title", comment: "")
+        }
+        let streak = String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak)
+        return "\(NSLocalizedString("widget.heatmap.title", comment: "")), \(streak), \(smallFooter(snapshot: snapshot))"
+    }
+
+    /// 热力串按过期天数滚动：丢最旧、尾部补未知灰点（'0'），窗口恒 35。
+    private func rolledHeatmap(_ heatmap: String, staleDays: Int) -> String {
+        var chars = Array(heatmap)
+        if chars.count < 35 {
+            chars = Array(repeating: "0", count: 35 - chars.count) + chars
+        }
+        if staleDays > 0 {
+            let roll = min(staleDays, 35)
+            chars = Array(chars.dropFirst(roll)) + Array(repeating: "0", count: roll)
+        }
+        return String(chars.suffix(35))
+    }
+
+    // MARK: 中号（Plus 记忆回访）
+
+    @ViewBuilder
+    private var mediumView: some View {
+        if let snapshot = entry.snapshot, snapshot.isPlus, staleDays == 0 {
+            mediumContent(snapshot: snapshot)
+        } else if entry.snapshot?.isPlus == true {
+            // Plus 但快照过期：骨架＋点开看看，不露昨日回访摘录，也不催开通。
+            skeletonView(title: NSLocalizedString("widget.memory.title", comment: ""),
+                         hint: NSLocalizedString("widget.excerpt.hidden.hint", comment: ""),
+                         url: URL(string: "beary://timeline"), large: false)
+        } else {
+            skeletonView(title: NSLocalizedString("widget.memory.title", comment: ""),
+                         hint: NSLocalizedString("widget.locked.action", comment: ""),
+                         url: URL(string: "beary://plus"), large: false)
+        }
+    }
+
+    private func mediumContent(snapshot: BearyWidgetSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NSLocalizedString("widget.memory.title", comment: ""))
+                .font(.subheadline)
+                .fontWeight(.bold)
+                .foregroundColor(Color(BearyColors.ink))
+            if let memory = snapshot.memory {
+                memoryCard(dayKey: memory.dayKey, title: memory.title, excerpt: memory.excerpt,
+                           hasImages: memory.hasImages, thumbnailFileName: memory.thumbnailFileName,
+                           showExcerpts: snapshot.showExcerpts)
+            } else {
+                emptyMemoryView
+            }
+            Spacer(minLength: 0)
+            rhythmRow(levels: snapshot.rhythm)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+        .widgetURL(entryURL(id: snapshot.memory?.entryId))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(memoryAccessibilityLabel(snapshot: snapshot))
+    }
+
+    private var emptyMemoryView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(NSLocalizedString("widget.memory.empty.title", comment: ""))
                 .font(.subheadline)
                 .fontWeight(.semibold)
-                .foregroundColor(titleColor)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-            if let subtitle = subtitle {
-                Text(subtitle)
-                    .font(.footnote)
+                .foregroundColor(Color(BearyColors.ink))
+            Text(NSLocalizedString("widget.memory.empty.hint", comment: ""))
+                .font(.caption)
+                .foregroundColor(Color(BearyColors.gray))
+        }
+    }
+
+    private func memoryAccessibilityLabel(snapshot: BearyWidgetSnapshot) -> String {
+        let title = NSLocalizedString("widget.memory.title", comment: "")
+        guard let memory = snapshot.memory else {
+            return "\(title), \(NSLocalizedString("widget.memory.empty.title", comment: ""))"
+        }
+        let date = Self.displayDateLabel(dayKey: memory.dayKey)
+        guard snapshot.showExcerpts else {
+            return "\(title), \(date), \(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))"
+        }
+        let body = [memory.title, memory.excerpt].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return body.isEmpty ? "\(title), \(date)" : "\(title), \(date), \(body)"
+    }
+
+    // MARK: 大号（Plus 回顾）
+
+    @ViewBuilder
+    private var largeView: some View {
+        if let snapshot = entry.snapshot, snapshot.isPlus, staleDays == 0 {
+            largeContent(snapshot: snapshot)
+        } else if entry.snapshot?.isPlus == true {
+            skeletonView(title: NSLocalizedString("widget.review.title", comment: ""),
+                         hint: NSLocalizedString("widget.excerpt.hidden.hint", comment: ""),
+                         url: URL(string: "beary://timeline"), large: true)
+        } else {
+            skeletonView(title: NSLocalizedString("widget.review.title", comment: ""),
+                         hint: NSLocalizedString("widget.locked.action", comment: ""),
+                         url: URL(string: "beary://plus"), large: true)
+        }
+    }
+
+    private func largeContent(snapshot: BearyWidgetSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(NSLocalizedString("widget.review.title", comment: ""))
+                .font(.headline)
+                .fontWeight(.bold)
+                .foregroundColor(Color(BearyColors.ink))
+            HStack(spacing: 10) {
+                statBlock(value: snapshot.monthCount, label: NSLocalizedString("widget.stats.month", comment: ""))
+                statBlock(value: snapshot.currentStreak, label: NSLocalizedString("widget.stats.streak", comment: ""))
+                statBlock(value: snapshot.yearCount, label: NSLocalizedString("widget.stats.year", comment: ""))
+            }
+            largeHistorySection(snapshot: snapshot)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(NSLocalizedString("widget.heatmap.title", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                HeatDots(levels: rolledHeatmap(snapshot.heatmap, staleDays: 0), columns: 18,
+                         dotSize: 11, spacing: 6, todayRing: true)
+            }
+            Spacer(minLength: 0)
+            rhythmRow(levels: snapshot.rhythm)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(18)
+        .widgetURL(entryURL(id: snapshot.history?.entryId ?? snapshot.memory?.entryId))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(largeAccessibilityLabel(snapshot: snapshot))
+    }
+
+    /// 那年今日段：有那年今日显它，缺席回落记忆回访，都没有显空态轻文案。
+    @ViewBuilder
+    private func largeHistorySection(snapshot: BearyWidgetSnapshot) -> some View {
+        if let history = snapshot.history {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("widget.history.title", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                historyCard(history: history, snapshot: snapshot)
+            }
+        } else if let memory = snapshot.memory {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("widget.memory.title", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                memoryCard(dayKey: memory.dayKey, title: memory.title, excerpt: memory.excerpt,
+                           hasImages: memory.hasImages, thumbnailFileName: memory.thumbnailFileName,
+                           showExcerpts: snapshot.showExcerpts)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("widget.history.title", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                Text(NSLocalizedString("widget.history.empty", comment: ""))
+                    .font(.caption)
                     .foregroundColor(Color(BearyColors.gray))
-                    .multilineTextAlignment(.center)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
     }
 
-    private func excerptText(row: BearyWidgetEntry) -> String {
-        excerptText(entryId: row.id, excerpt: row.excerpt, hasImages: row.hasImages)
+    private func historyCard(history: BearyWidgetHistoryEntry, snapshot: BearyWidgetSnapshot) -> some View {
+        let snapshotYear = Int(snapshot.dayKey.prefix(4)) ?? history.year
+        let yearsAgo = snapshotYear - history.year
+        let when = yearsAgo <= 1
+            ? NSLocalizedString("widget.history.last_year", comment: "")
+            : String(format: NSLocalizedString("widget.history.years_ago.format", comment: ""), yearsAgo)
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(when)
+                    .font(.caption)
+                    .foregroundColor(Color(BearyColors.gray))
+                if snapshot.showExcerpts {
+                    if let title = history.title, !title.isEmpty {
+                        Text(title)
+                            .font(.subheadline)
+                            .fontWeight(.bold)
+                            .foregroundColor(Color(BearyColors.ink))
+                            .lineLimit(1)
+                    }
+                    Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
+                        .font(.footnote)
+                        .foregroundColor(Color(BearyColors.gray))
+                        .lineLimit(2)
+                } else {
+                    Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
+                        .font(.subheadline)
+                        .foregroundColor(Color(BearyColors.gray))
+                }
+            }
+            Spacer(minLength: 0)
+            if snapshot.showExcerpts, let thumbnail = thumbnailImage(fileName: history.thumbnailFileName) {
+                thumbnailView(thumbnail)
+            }
+        }
     }
 
-    private func excerptText(entryId: String, excerpt: String, hasImages: Bool) -> String {
-        if !excerpt.isEmpty { return excerpt }
+    private func largeAccessibilityLabel(snapshot: BearyWidgetSnapshot) -> String {
+        let stats = [
+            "\(NSLocalizedString("widget.stats.month", comment: "")) \(snapshot.monthCount)",
+            "\(NSLocalizedString("widget.stats.streak", comment: "")) \(snapshot.currentStreak)",
+            "\(NSLocalizedString("widget.stats.year", comment: "")) \(snapshot.yearCount)",
+        ].joined(separator: ", ")
+        return "\(NSLocalizedString("widget.review.title", comment: "")), \(stats)"
+    }
+
+    private func statBlock(value: Int, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)")
+                .font(.title)
+                .fontWeight(.bold)
+                .foregroundColor(Color(BearyColors.ink))
+            Text(label)
+                .font(.caption)
+                .foregroundColor(Color(BearyColors.gray))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color(BearyColors.surface2))
+        .cornerRadius(BearyCorners.single)
+    }
+
+    // MARK: - 共用卡片与节奏
+
+    /// 记忆回访卡：日期／标题／摘录两行，右侧 72 缩略图；
+    /// 摘录关时只有日期＋轻文案（快照里本就没有标题摘录）。
+    private func memoryCard(dayKey: String, title: String?, excerpt: String?,
+                            hasImages: Bool, thumbnailFileName: String?, showExcerpts: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Self.displayDateLabel(dayKey: dayKey))
+                    .font(.caption)
+                    .foregroundColor(Color(BearyColors.gray))
+                if showExcerpts {
+                    if let title = title, !title.isEmpty {
+                        Text(title)
+                            .font(.subheadline)
+                            .fontWeight(.bold)
+                            .foregroundColor(Color(BearyColors.ink))
+                            .lineLimit(1)
+                        Text(excerptText(excerpt: excerpt, hasImages: hasImages))
+                            .font(.footnote)
+                            .foregroundColor(Color(BearyColors.gray))
+                            .lineLimit(2)
+                    } else {
+                        Text(excerptText(excerpt: excerpt, hasImages: hasImages))
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(Color(BearyColors.ink))
+                            .lineLimit(3)
+                    }
+                } else {
+                    Text(NSLocalizedString("widget.excerpt.hidden.memory", comment: ""))
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundColor(Color(BearyColors.ink))
+                        .lineLimit(2)
+                    Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
+                        .font(.caption)
+                        .foregroundColor(Color(BearyColors.gray))
+                }
+            }
+            Spacer(minLength: 0)
+            if showExcerpts, let thumbnail = thumbnailImage(fileName: thumbnailFileName) {
+                thumbnailView(thumbnail)
+            }
+        }
+    }
+
+    private func thumbnailView(_ image: UIImage) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: 72, height: 72)
+            .cornerRadius(BearyCorners.single)
+            .clipped()
+            .accessibilityHidden(true)
+    }
+
+    private func thumbnailImage(fileName: String?) -> UIImage? {
+        guard let fileName = fileName,
+              let url = BearyWidgetShared.thumbnailURL(fileName: fileName) else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private func excerptText(excerpt: String?, hasImages: Bool) -> String {
+        if let excerpt = excerpt, !excerpt.isEmpty { return excerpt }
         if hasImages { return NSLocalizedString("widget.entry.photos_only", comment: "") }
-        // 审查批2-38：空正文给有意空态文案，不留大片空白。
         return NSLocalizedString("widget.entry.empty_text", comment: "")
     }
 
-    /// 快照 dayKey（YYYY-MM-DD）→ 本地化日期行（如“11月29日 星期六”）。
-    private static func displayDateLabel(dayKey: String) -> String {
+    /// 最近四周节奏：28 迷你点按周分组（4 组×7），写过的日子橙点。
+    private func rhythmRow(levels: String) -> some View {
+        let chars = Array(levels)
+        let padded = chars.count >= 28 ? Array(chars.suffix(28))
+            : Array(repeating: Character("0"), count: 28 - chars.count) + chars
+        return HStack(spacing: 10) {
+            Text(NSLocalizedString("widget.rhythm.title", comment: ""))
+                .font(.caption)
+                .foregroundColor(Color(BearyColors.gray))
+            ForEach(0..<4, id: \.self) { week in
+                HStack(spacing: 3) {
+                    ForEach(0..<7, id: \.self) { day in
+                        Circle()
+                            .fill(dotColor(level: padded[week * 7 + day]))
+                            .frame(width: 5, height: 5)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func dotColor(level: Character) -> Color {
+        switch level {
+        case "1": return Color(BearyColors.orange).opacity(0.35)
+        case "2": return Color(BearyColors.orange).opacity(0.65)
+        case "3": return Color(BearyColors.orange)
+        default: return Color(BearyColors.surface2)
+        }
+    }
+
+    private func entryURL(id: String?) -> URL? {
+        if let id = id, !id.isEmpty {
+            return URL(string: "beary://d/\(id)")
+        }
+        return URL(string: "beary://timeline")
+    }
+
+    // MARK: - 骨架（非 Plus／过期／画廊预览）
+
+    /// 骨架轮廓：灰块＋点阵示意＋一句入口文案。画的是形状示意，
+    /// 不是真实卡片模糊——快照里没有付费字段，无障碍也只读标题与入口。
+    private func skeletonView(title: String, hint: String, url: URL?, large: Bool) -> some View {
+        VStack(alignment: .leading, spacing: large ? 14 : 10) {
+            HStack {
+                Text(title)
+                    .font(large ? .headline : .subheadline)
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                Spacer()
+                Image("crown")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+            }
+            if large {
+                HStack(spacing: 10) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: BearyCorners.single)
+                            .fill(Color(BearyColors.surface2))
+                            .frame(height: 64)
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    skeletonBar(width: 96)
+                    skeletonBar(width: 150)
+                    skeletonBar(width: 120)
+                }
+                Spacer(minLength: 0)
+                RoundedRectangle(cornerRadius: BearyCorners.single)
+                    .fill(Color(BearyColors.surface2))
+                    .frame(width: 72, height: 72)
+            }
+            if large {
+                HeatDots(levels: String(repeating: "0", count: 35), columns: 18,
+                         dotSize: 8, spacing: 6, todayRing: false)
+            }
+            Spacer(minLength: 0)
+            Text(hint)
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundColor(Color(BearyColors.orange))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(large ? 18 : 16)
+        .widgetURL(url)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(hint)")
+    }
+
+    private func skeletonBar(width: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(Color(BearyColors.surface2))
+            .frame(width: width, height: 12)
+    }
+
+    // MARK: - 日期
+
+    private static func parseDayKey(_ dayKey: String) -> Date? {
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
         parser.dateFormat = "yyyy-MM-dd"
-        let date = parser.date(from: dayKey) ?? Date()
+        return parser.date(from: dayKey)
+    }
+
+    /// dayKey（YYYY-MM-DD）→ 本地化日期行（如“2025年12月14日”）。
+    private static func displayDateLabel(dayKey: String) -> String {
+        guard let date = parseDayKey(dayKey) else { return dayKey }
         let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("MMMMdEEEE")
+        formatter.setLocalizedDateFormatFromTemplate("yMMMMd")
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - 手绘热力点
+
+/// 手绘墨点阵：等级定深浅，点径与纵向位置带确定性微抖（同串同形，不随机跳）。
+/// 末点为今天，todayRing 时套橙圈。纯装饰，无障碍由容器标签承担。
+private struct HeatDots: View {
+    var levels: String
+    var columns: Int
+    var dotSize: CGFloat
+    var spacing: CGFloat
+    var todayRing: Bool
+
+    var body: some View {
+        let chars = Array(levels)
+        let rows = (chars.count + columns - 1) / columns
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(0..<rows, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        cell(chars: chars, index: row * columns + column)
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func cell(chars: [Character], index: Int) -> some View {
+        if index < chars.count {
+            dot(level: chars[index], index: index, isToday: index == chars.count - 1)
+        } else {
+            Color.clear.frame(width: dotSize, height: dotSize)
+        }
+    }
+
+    private func dot(level: Character, index: Int, isToday: Bool) -> some View {
+        // 确定性微抖：正弦哈希取点径 0.82...1.0、纵偏 ±1，营造手绘感。
+        let hash = abs(sin(Double(index) * 12.9898) * 43758.5453)
+        let fraction = hash - floor(hash)
+        let size = dotSize * (0.82 + 0.18 * CGFloat(fraction))
+        let yOffset = CGFloat(fraction - 0.5) * 2
+        return ZStack {
+            Circle()
+                .fill(color(level: level))
+                .frame(width: size, height: size)
+                .offset(y: yOffset)
+            if isToday && todayRing {
+                Circle()
+                    .stroke(Color(BearyColors.orange), lineWidth: 1.5)
+                    .frame(width: dotSize + 3, height: dotSize + 3)
+            }
+        }
+        .frame(width: dotSize, height: dotSize)
+    }
+
+    private func color(level: Character) -> Color {
+        switch level {
+        case "1": return Color(BearyColors.orange).opacity(0.35)
+        case "2": return Color(BearyColors.orange).opacity(0.65)
+        case "3": return Color(BearyColors.orange)
+        default: return Color(BearyColors.surface2)
+        }
     }
 }
 
