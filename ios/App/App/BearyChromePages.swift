@@ -692,7 +692,18 @@ extension BearyChromeViewController {
             pageColumns.removeValue(forKey: .me)
         }
         profileVC = nil
-        ensureProfileVC().view.isHidden = (currentPage != .me)
+        guard let newView = ensureProfileVC().view else { updateDesktopLayout(); return }
+        newView.isHidden = (currentPage != .me)
+        // 硬蹦补：登录态翻转整页替换，当前在我页时新页整级淡入一次
+        // （子控件不加；非我页保持隐藏直设；减动效/未进窗口直达终值）。
+        if currentPage == .me, BearyMotion.animated(true), newView.window != nil {
+            newView.alpha = 0
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: { newView.alpha = 1 })
+        } else {
+            newView.alpha = 1
+        }
         updateDesktopLayout()
     }
 

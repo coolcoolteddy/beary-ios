@@ -629,7 +629,10 @@ extension BearyChromeViewController {
 
     /// 离线横幅显隐（P0-3）：只由 handleReachabilityChanged 按 isOnline 驱动。
     func setOfflineBannerVisible(_ visible: Bool) {
-        offlineBannerView?.isHidden = !visible
+        // 硬蹦补：离线横幅成组渐显（只 opacity；同态 setHidden 内部不重播，
+        // 减动效/未进窗口直达终值；网络抖动反复翻转以最后一次为准）。
+        guard let banner = offlineBannerView else { return }
+        BearyMotion.setHidden(!visible, on: banner)
     }
 
     /// P0-3：离线横幅跟 App 级 reachability 走；广播恒在主队列发出，
