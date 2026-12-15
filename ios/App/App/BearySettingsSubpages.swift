@@ -515,7 +515,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     }
 
     /// 退出其他设备钮配置（只在 viewDidLoad 做一次：36 高、13/600、
-    /// destructiveText 字／边 45%、圆角 12；忙碌图标挂在钮内右侧）。
+    /// destructiveText 字、无外线 surface2 微明度底、圆角 12；忙碌图标挂在钮内右侧）。
     /// F10 网页 .btn.danger 口径与旧设置页同款；视觉高仍钉死 36，
     /// 热区由 BearyHit44Button 扩到 44pt。
     private func setupLogoutOthersButton() {
@@ -524,8 +524,8 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         logoutOthersButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         logoutOthersButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         logoutOthersButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        logoutOthersButton.layer.borderWidth = 1
-        logoutOthersButton.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
+        logoutOthersButton.layer.borderWidth = 0
+        logoutOthersButton.backgroundColor = BearyColors.surface2
         logoutOthersButton.layer.cornerRadius = BearyCorners.single
         logoutOthersButton.addTarget(self, action: #selector(logoutOthersButtonTapped), for: .touchUpInside)
         logoutOthersButton.bearyAddPressFeedback()

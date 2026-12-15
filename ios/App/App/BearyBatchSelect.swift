@@ -331,15 +331,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             let button = UIButton(type: .system)
             button.tag = actionButtons.count
             let color = action.isDestructive ? BearyColors.destructiveText : BearyColors.ink
-            button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 22), for: .normal)
+            button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 24), for: .normal)
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.captionFont()
             button.tintColor = color
             button.setTitleColor(color, for: .normal)
             button.accessibilityLabel = action.title
             // 图标在上、文字在下。
-            button.titleEdgeInsets = UIEdgeInsets(top: 26, left: -22, bottom: 0, right: 0) // beary-lint: allow
-            button.imageEdgeInsets = UIEdgeInsets(top: -14, left: 0, bottom: 0, right: -22) // beary-lint: allow
+            button.titleEdgeInsets = UIEdgeInsets(top: 28, left: -24, bottom: 0, right: 0) // beary-lint: allow
+            button.imageEdgeInsets = UIEdgeInsets(top: -16, left: 0, bottom: 0, right: -24) // beary-lint: allow
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             stack.addArrangedSubview(button)
             actionButtons.append(button)

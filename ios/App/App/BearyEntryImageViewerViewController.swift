@@ -358,9 +358,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         view.addSubview(dotsStack)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         // Li 2026-11-23 定（第三批第 46 题）：灯箱是全屏页，关闭走全屏口径——
-        // 左上角返回箭头（icon_back 18pt；资产缺失时文字“返回”兜底）。
+        // 左上角返回箭头（icon_back 24pt；资产缺失时文字“返回”兜底）。
         // 2026-12-11 改返回玻璃圆：工厂关闭钮同款玻璃、尺寸 32 放大到 40。
-        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
+        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
             closeButton.setImage(backImage, for: .normal)
         } else {
             // I14：资产缺失时补文字回退，不留空白热区。

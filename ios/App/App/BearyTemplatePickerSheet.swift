@@ -197,7 +197,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         button.bearyAddPressFeedback()
         if isCustom {
             let moreButton = BearyHit44Button(type: .system)
-            moreButton.setImage(BearyIconImages.image(named: "icon_more", pointSize: 24), for: .normal)
+            moreButton.setImage(BearyIconImages.image(named: "icon_more", pointSize: 21), for: .normal)
             moreButton.tintColor = BearyColors.ink
             moreButton.accessibilityLabel = NSLocalizedString("template.picker.manage_template", comment: "")
             moreButton.translatesAutoresizingMaskIntoConstraints = false

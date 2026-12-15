@@ -98,7 +98,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         view.addSubview(titleLabel)
 
         starButton.translatesAutoresizingMaskIntoConstraints = false
-        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 20), for: .normal)
+        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 24), for: .normal)
         starButton.addTarget(self, action: #selector(starTapped), for: .touchUpInside)
         starButton.bearyAddPressFeedback()
         // 本地冲突副本无服务端 id、不能星标：藏星标钮，不留点了没反应的钮。
@@ -524,7 +524,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     }
 
     private func refreshStarButton() {
-        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 20), for: .normal)
+        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 24), for: .normal)
         starButton.tintColor = snapshot.isStarred ? BearyColors.bookmarkGold : BearyColors.gray
         // 动词标签＋selected trait：听得出点按是加还是取消。
         starButton.accessibilityLabel = NSLocalizedString(
