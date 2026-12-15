@@ -272,7 +272,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.image = BearyFeedIconCache.image(named: "icon_at", pointSize: 13)
-        v.tintColor = BearyColors.iconSubtle
+        v.tintColor = BearyColors.timelineIconGray
         v.contentMode = .scaleAspectFit
         return v
     }()
@@ -299,7 +299,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 下无区级、或公开篇无区级时整组隐藏，不留空行。
     let locationIconView: UIImageView = {
         let v = BearyIconImageView.make(image: BearyLocationIcon.image(pointSize: 13))
-        v.tintColor = BearyColors.iconSubtle
+        v.tintColor = BearyColors.timelineIconGray
         return v
     }()
 
@@ -435,7 +435,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     let weatherImageView: UIImageView = {
         let v = BearyIconImageView.make(isHidden: true)
-        v.tintColor = BearyColors.iconSubtle
+        v.tintColor = BearyColors.timelineIconGray
         return v
     }()
 

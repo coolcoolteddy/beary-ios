@@ -23,7 +23,8 @@ enum BearyNavigation {
 /// hairline 用于搜索框、callout；raised 用于 FAB、新内容条、居中弹层、底 sheet；
 /// focused 为聚焦态。旧三档签名与数值（opacity／radius／offset）不动，
 /// 只把影色由纯黑改暖灰 rgb(68,64,60)——纯黑影压在暖白底上发脏。
-/// 新增 L1（卡片／悬浮件）／L2（弹窗）三层档见 applyL1／applyL2。
+/// 新增 L1（卡片／悬浮件）三层档见 applyL1；旧单层档仍有调用（搜索框／聚焦／
+/// 登录卡／系统 sheet），且列表 cell 禁用三层档，故旧档保留不删。
 /// CALayer shadowRadius 取 CSS blur 一半（本仓既有口径，见 BearySheetChrome
 /// 注释）：统一口径三层写作 y/blur/spread/opacity，落到 radius 时除以 2。
 enum BearyShadow {
@@ -79,12 +80,6 @@ enum BearyShadow {
         LayerSpec(offsetY: 4, blur: 8, spread: -2, opacity: 0.05),
         LayerSpec(offsetY: 10, blur: 20, spread: -6, opacity: 0.06),
     ]
-    /// L2 三层：2/4/0/.04、8/16/-4/.06、20/40/-10/.09。
-    private static let l2Specs: [LayerSpec] = [
-        LayerSpec(offsetY: 2, blur: 4, spread: 0, opacity: 0.04),
-        LayerSpec(offsetY: 8, blur: 16, spread: -4, opacity: 0.06),
-        LayerSpec(offsetY: 20, blur: 40, spread: -10, opacity: 0.09),
-    ]
 
     /// 子层 name 前缀，兼存 spread 与 cornerRadius 供 updateLayeredShadow
     /// 重算 shadowPath（格式 bearyLayeredShadow|<spread>|<cornerRadius>），
@@ -108,11 +103,6 @@ enum BearyShadow {
     /// - 重复 apply 先清旧子层再建，不叠加；不用时 removeLayeredShadow(from:)。
     static func applyL1(to view: UIView, cornerRadius: CGFloat) {
         applyLayered(specs: l1Specs, to: view, cornerRadius: cornerRadius)
-    }
-
-    /// L2 三层暖灰影（弹窗／底 sheet 悬浮卡）。调用方须知同 applyL1。
-    static func applyL2(to view: UIView, cornerRadius: CGFloat) {
-        applyLayered(specs: l2Specs, to: view, cornerRadius: cornerRadius)
     }
 
     private static func applyLayered(specs: [LayerSpec], to view: UIView, cornerRadius: CGFloat) {
@@ -191,7 +181,7 @@ enum BearyMotion {
     /// 表情 chip-in。弹簧阻尼统一 0.7。筛选／切日内容过渡位移 ±12pt
     /// （BearySpace.md，预览定版③），旧内容 micro 淡出、新内容 normal 淡入。
     /// Pass 9 收口（2026-12-05）：三档之外不再新增时长；入场只保留一种——短淡入＋
-    /// 上移 6–12pt（BearyEntranceConfig：0.26s／8pt／步进 0.03／封顶 0.24）。
+    /// 上移 6–12pt（BearyEntranceConfig：normal 0.25s／8pt／步进 0.03／封顶 0.24）。
     /// 仍在三档外的数值均为已定版例外，不收：按压按下 0.1s（Li 2026-11-21 定）、
     /// 解锁皇冠 0.8s（v32 定版）、视差进页 0.35s（Threads 实测，Li 2026-11-30 定）、
     /// 键盘跟随取系统通知时长、DM 命中行高亮 0.3s 进／0.6s 出（lint 放行 0.6）、
@@ -203,8 +193,6 @@ enum BearyMotion {
     static let micro: TimeInterval = 0.20
     static let normal: TimeInterval = 0.25
     static let screen: TimeInterval = 0.38
-    /// 图片模糊→清晰淡入定版 0.26s（Li 2026-11-22 定），不随 normal 档走。
-    static let imageFade: TimeInterval = 0.26
     /// 按压松开回弹定版 0.18s（Li 2026-11-21 点选按下0.1/松开0.18），不随 micro 档走。
     static let pressRelease: TimeInterval = 0.18
     static let springDamping: CGFloat = 0.7
@@ -222,12 +210,6 @@ enum BearyMotion {
         }
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: springDamping, initialSpringVelocity: 0, options: options, animations: animations, completion: completion)
     }
-    /// 局部状态动效统一时长（规格附录第 3 项已定）：开关、选中等小反馈取 micro。
-    /// 拒绝摇头 0.38s 是拒绝动效、不是局部状态动效，不走本值。
-    static let localStateDuration: TimeInterval = micro
-    /// 通知卡片动画共用缓动曲线（三次贝塞尔 0.32/0.72 → 0.35/1）：错峰入场、
-    /// 卡片展开、收起快照三处共用；曲线一改三处同改，防三段手感分裂。
-    static let cardCurve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.32, y: 0.72), controlPoint2: CGPoint(x: 0.35, y: 1))
 
     /// 列表行增删/重刷动画：减动效时 .none 直达终值，其余 .fade 让位。
     static var rowAnimation: UITableView.RowAnimation { animated(true) ? .fade : .none }
@@ -615,18 +597,17 @@ enum BearyLoginFinish {
 
 /// 新卡片入场统一配置（审计 r16 第 10 项，Li 定版 2026-11-06，规范 §6）：
 /// 首屏／筛子切换 60ms 步进、8pt 上移；分页追加 30ms 步进、8pt 上移；
-/// motion.normal 0.26s、封顶 0.24s、可交互。广场（BearyFeedViewController.
+/// motion.normal 0.25s、封顶 0.24s、可交互。广场（BearyFeedViewController.
 /// staggerFadeCells）与时间线（BearyTimelineViewController willDisplay
 /// M2 块）两处共用；减动效时调用方不播。
 /// 分页档 30ms／8pt（2026-11-11 定版）；切日 N3 行仍走
 /// 0.03s／12pt（预览定版③，见时间线 N3 注释），不在本配置内。
-/// 骨架交接：数据到达后骨架 0.26s 交叉溶解淡出，内容随即按首屏档错峰进入。
+/// 骨架交接：数据到达后骨架 normal 交叉溶解淡出，内容随即按首屏档错峰进入。
 enum BearyEntranceConfig {
     enum Kind {
         case firstLoad
         case pagination
     }
-    static let duration: TimeInterval = BearyMotion.normal
     static let maxDelay: TimeInterval = 0.24
     static func delayStep(for kind: Kind) -> TimeInterval {
         switch kind {
@@ -679,12 +660,11 @@ enum BearyScrollAnchor {
 // MARK: - Sheet/居中模态统一口径（B 批）
 
 /// 底 sheet 与居中模态的共享 chrome：悬浮圆角上 28／下跟屏幕角同心（2026-12-13 Li 定，见下 token）、抓手 40×4（顶距 10、圆角 2）、
-/// 遮罩 scrim 浅 0.32／深 0.45（2026-12-14 Li 定调暗融合：浅色遮罩加深
+/// 遮罩走 BearyColors.sheetScrim 浅 0.32／深 0.45（2026-12-14 Li 定调暗融合：浅色遮罩加深
 /// 反而拉大与卡的明度差更脱离，浅色减淡、深色不动）。改一处即全跟走。
 /// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
-/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 0.26s 淡入。
-/// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 scrimColor 等值
-/// （scrim 本就是 white 0，withAlphaComponent 只换 alpha），改写后视觉不变。
+/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 normal 淡入。
+/// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 sheetScrim 深色档等值。
 /// 面板阴影（2026-11-01 清理批：此前各面板自写两组数值，现统一于此，视觉不变）：
 /// 底 sheet（手机布局、Composer 底 sheet、草稿箱 sheet）0.22 / radius 16 / offset (0, -12)。
 /// CALayer radius 取 CSS blur 一半（网页 32 → 16），不要照 CSS 值直写。
@@ -762,15 +742,6 @@ enum BearySheetChrome {
     static let listTopPadding: CGFloat = 6
     static let listBottomPadding: CGFloat = 10
     static let listRowElementSpacing: CGFloat = 8
-    /// 遮罩 alpha 分深浅（2026-12-14 Li 定）：浅 0.32／深 0.45。
-    /// 动态色按 trait 解析，深浅切换跟随；勿对动态色直接
-    /// withAlphaComponent 固化当前 trait（见 BearyColors.alpha 注释）。
-    static var scrimColor: UIColor { UIColor { t in
-        UIColor(white: 0, alpha: t.userInterfaceStyle == .dark ? 0.45 : 0.32)
-    } }
-    /// 影色与 BearyShadow 同口径（2026-12-14 批1暖灰）：旧三档已直走
-    /// BearyShadow.warmGrayColor，本入口保留转发，免外部引用断裂。
-    static var shadowColor: CGColor { BearyShadow.warmGrayColor }
 
     /// 悬浮卡片裁剪唯一入口（2026-12-13 Threads 式圆角）：面板实色
     /// surface3（深浅色动态色跟随），CAShapeLayer mask 把 root view
@@ -981,7 +952,7 @@ enum BearyGlass {
     /// 回退，调用点照旧设。胶囊形宿主（底栏底座、玻璃按钮）传 true。
     static func effectView(tint: UIColor? = nil, interactive: Bool = false, capsule: Bool = false) -> UIVisualEffectView {
         // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
-        //（栏＝实色 bg＝surface0；登录 pill＝实色 ink），无 tint 时取 surface1；
+        //（栏＝实色 bg；登录 pill＝实色 ink），无 tint 时取 surface1；
         // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
         if UIAccessibility.isReduceTransparencyEnabled {
             let view = UIVisualEffectView(effect: nil)
@@ -1399,12 +1370,22 @@ final class BearyGlassButton: BearyHit44Button {
 // 小于 44 的轴按 (44-边长)/2 向两侧扩，已达 44 的轴不扩；不改约束、不改图标、不改布局。
 // 先例：SceneDelegate 的 BearyHitExpandingButton（32 视觉扩 4pt 至 40）；本类是其通用版。
 // final 已摘：BearyGlassButton 继承此类（玻璃批 CI 报错 inheritance from a final class 的修法；除继承外无其他影响）。
+/// 44pt 热区共享实现：小于 minSize 的轴按差值一半向两侧扩，已达标的轴不扩。
+enum BearyHit44 {
+    static let minSize: CGFloat = 44
+    static func expandedRect(for rect: CGRect) -> CGRect {
+        let dx: CGFloat = rect.width < minSize ? (minSize - rect.width) / 2 : 0
+        let dy: CGFloat = rect.height < minSize ? (minSize - rect.height) / 2 : 0
+        return rect.insetBy(dx: -dx, dy: -dy)
+    }
+    static func contains(_ point: CGPoint, in bounds: CGRect) -> Bool {
+        expandedRect(for: bounds).contains(point)
+    }
+}
+
 class BearyHit44Button: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+        BearyHit44.contains(point, in: bounds)
     }
 }
 
@@ -1414,20 +1395,14 @@ class BearyHit44Button: UIButton {
 /// 改用本类，热区同样扩到 44。
 final class BearyHit44Control: UIControl {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+        BearyHit44.contains(point, in: bounds)
     }
 }
 
 
 final class BearyHit44SegmentedControl: UISegmentedControl {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+        BearyHit44.contains(point, in: bounds)
     }
 
     /// 重拍回调：点按已选段抬起时触发，传抬起落点的段号。

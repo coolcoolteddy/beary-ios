@@ -395,14 +395,14 @@ class BearyButton: BearyHit44Button {
 
 /// 审查批3-36：通用 pill/chip 配置入口。三种变体数值各保原页原样
 /// （可选中筛选／展示重试／可移除文本 chip），只收敛构造写法；
-/// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpacing.chipInsets。
+/// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpace.chipInsets。
 enum BearyPillButton {
     /// 可选中筛选 pill（记忆页天气／季节原规格：smallBodyFont、chipInsets、
     /// 全圆；选中态配色走 applySelected，复用钮原地更新不重建）。
     static func configureSelectable(_ button: UIButton) {
         button.titleLabel?.font = BearyDynamicType.smallBodyFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.contentEdgeInsets = BearySpacing.chipInsets
+        button.contentEdgeInsets = BearySpace.chipInsets
         button.layer.cornerRadius = 999
     }
 
@@ -424,7 +424,7 @@ enum BearyPillButton {
         button.backgroundColor = BearyColors.surface2
         button.layer.cornerRadius = 999
         button.layer.masksToBounds = true
-        button.contentEdgeInsets = BearySpacing.chipInsets
+        button.contentEdgeInsets = BearySpace.chipInsets
     }
 
     /// 可移除文本 chip（时间线速写原规格：secondaryFont、墨字、surface2 底、

@@ -110,7 +110,7 @@ extension BearyProfilePhotosViewController {
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.backgroundColor = BearyColors.surface2
             chip.layer.cornerRadius = 14 // beary-lint: allow
-            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.pillHorizontalInset, bottom: 0, right: BearySpace.pillHorizontalInset)
             chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
             chip.tag = index
             chip.accessibilityLabel = String(format: NSLocalizedString("profile.photos.jump_to_accessibility", comment: ""), section.title)

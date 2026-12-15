@@ -82,11 +82,6 @@ enum BearyDynamicType {
         scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
     }
 
-    /// 分享成图标题 18pt 粗体（2026-12-10 Li 定：日记标题改 18pt 粗体；分享图不依赖
-    /// 卡片标题入口，直接走本值——#3190 把 cardTitleFont 改 18pt 后两者仍各自独立）。
-    static func shareImageTitleFont() -> UIFont {
-        scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
-    }
 
     /// 作者名 15pt semibold（展示审计 G4-05：作者名降级，与日记标题 18pt 粗体
     /// 拉开层级，标题为每篇的第一视觉落点；只用于日记卡片／详情页作者行，
@@ -123,7 +118,7 @@ enum BearyDynamicType {
 // - buttonFont / buttonCompactFont：与 BearyButton.titleFont 现行值逐字一致
 //   （常规 16 semibold scaled 不封顶、紧凑 14 semibold scaled 不封顶）。
 // 小号与展示字已于 2026-11-04 定版（见 smallActionFont / smallBodyFont /
-//   buttonRegularFont / buttonSmallFont / heroNameFont / avatarInitialFont /
+//   buttonRegularFont / buttonSmallFont / heroNameFont /
 //   smallSemiboldFont），
 //   均为 scaled；设置页 12 处迁入。
 // 数值角色已于 2026-11-04 定版（12 semibold scaled，见 numberFont），
@@ -491,10 +486,6 @@ extension BearyDynamicType {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 14)))
     }
 
-    /// 年度报告入口卡打开钮。定版值：14 bold，scaled（与年度回顾卡打开钮同值）。
-    static func annualReportCardOpenFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold))
-    }
 
     /// 语义：登录改版展示标题（欢迎页标语／登录区标题／邮箱页标题／资料页标题）。
     /// 定版值：28 bold，scaled。登录改版（2026-11-26，预览 v3）新增，与预览里的大标题一致；
@@ -509,12 +500,6 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 12))
     }
 
-    /// 语义：登录流程内页标题（邮箱页／资料页）。定版值：25 bold，scaled；
-    /// 预览 v3 实测 25px（欢迎页标语仍走 welcomeDisplayFont 28）。
-    /// 新增：资料页按预览 v3 修对位（2026-11-27）。
-    static func loginPageTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 25, weight: .bold))
-    }
 
     /// 语义：输入框文字。定版值：16 regular，scaled。登录改版（2026-11-26）新增；
     /// 与旧登录页字段字号同值（旧代码写 ofSize: 16，lint 只认语义入口，故立新入口）。
@@ -522,10 +507,6 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 16))
     }
 
-    /// 语义：头像首字展示字。定版值：28 bold，scaled（规范第 11 节，2026-11-04 Li 定）。
-    static func avatarInitialFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .bold))
-    }
 
     /// 语义：小头像首字（卡片／详情页头像首字母）。定版值：16 bold，scaled
     /// （三套审查 G10 新增，N2/M5 迁移用）。
@@ -548,28 +529,10 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
     }
 
-    /// 语义：未读角标数字（私信会话行与底栏消息角标圆点内数字）。定版值：11 bold，scaled（规范第 11 节 token:180，HIG 审计 W8，2026-11-23 Li 点选“都按建议修”；原 10 bold）。
-    static func unreadBadgeFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
-    }
 
-    /// 语义：徽标半粗小字（顶栏 beta 徽标）。定版值：11 semibold，scaled
-    /// （三套审查 G10 新增，L7/N4 迁移用）。
-    static func badgeSemiboldFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold))
-    }
 
-    /// 语义：状态 pill（设备会话“当前／已过期”）。定版值：11 bold，scaled
-    /// （三套审查 G10 新增，code-d 迁移用）。
-    static func statusPillFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
-    }
 
     // MARK: - Plus 会员页（A 方向重做，2026-11-29）
-    /// 语义：Plus hero 标题（“开通 Plus，日记写得更尽兴”）。定版值：20 medium，scaled。
-    static func plusHeroTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .medium))
-    }
 
     /// 语义：Plus paywall 大标题（2026-12-11 截图版：“开通 👑Plus，
     /// 日记写得更尽兴。”两行左对齐）。定版值：34 bold，scaled（2026-12-13 按 Li 截图一比一量测）
@@ -600,11 +563,6 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .regular))
     }
 
-    /// 语义：“最划算”胶囊。定版值：11 semibold，scaled 后封顶 12pt
-    /// （胶囊高 22pt，AX5 最大字号档下也不溢出胶囊）。
-    static func plusTagFont() -> UIFont {
-        cappedFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold), maximumPointSize: 12)
-    }
 
     /// 语义：Plus 票根卡次要字（省钱行／取消行／价后缀）。定版值：13 regular，
     /// scaled（2026-12-14 字阶整档升定版例外：票根版式不动，不随 secondary 升 15；

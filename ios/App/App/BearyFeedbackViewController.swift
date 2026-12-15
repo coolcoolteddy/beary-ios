@@ -283,14 +283,14 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 隐藏变可见时只淡入徽标本身（alpha 0→1、0.18s，不动 transform／
     /// 布局、不重建节点）；同值不赋值不重播；减动效或未进窗口时直设终值。
     private func setStatusTextFaded(_ text: String) {
-        BearyLabelFade.setText(text, on: statusLabel, duration: BearyMotion.localStateDuration)
+        BearyLabelFade.setText(text, on: statusLabel, duration: BearyMotion.micro)
     }
 
     private func showStatusBadgeFaded() {
         let wasHidden = statusBadge.isHidden
         BearyMotion.setHidden(false, on: statusBadge)
         guard wasHidden else { statusBadge.alpha = 1; return }
-        BearyLabelFade.fadeIn(statusBadge, duration: BearyMotion.localStateDuration)
+        BearyLabelFade.fadeIn(statusBadge, duration: BearyMotion.micro)
     }
 
     override func viewDidLoad() {
@@ -804,7 +804,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             view.layoutIfNeeded()
             return
         }
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
             apply()
             self.view.layoutIfNeeded()
         })
@@ -865,7 +865,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             attachProgressHeight?.constant = 0
             return
         }
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.attachProgressRow.alpha = 0
             self.attachProgressTopConstraint?.constant = 0
             self.attachProgressHeight?.constant = 0

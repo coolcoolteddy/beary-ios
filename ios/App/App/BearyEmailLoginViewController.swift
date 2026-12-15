@@ -180,7 +180,7 @@ final class BearyEmailLoginViewController: UIViewController {
         // × 直接关本页（旧返回钮的分步回退已被「更换邮箱」／密码切换覆盖）。
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 19), for: .normal)
-        closeButton.tintColor = BearyColors.iconPrimary
+        closeButton.tintColor = BearyColors.ink
         closeButton.bearyAddPressFeedback()
         closeButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)

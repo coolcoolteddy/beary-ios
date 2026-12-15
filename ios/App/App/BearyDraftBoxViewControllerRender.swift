@@ -146,14 +146,14 @@ extension BearyDraftBoxViewController {
     }
 
     /// 第一轮审计 21：草稿份数变化时 0.18s opacity 交叉淡变
-    /// （BearyMotion.localStateDuration，许愿墙票数同款 transitionCrossDissolve）；
+    /// （BearyMotion.micro，许愿墙票数同款 transitionCrossDissolve）；
     /// 数值未变、减动效开、或视图未进窗口时直设终值。
     func setSubLabelCountText(_ text: String) {
         guard subLabel.text != text, !UIAccessibility.isReduceMotionEnabled, subLabel.window != nil else {
             subLabel.text = text
             return
         }
-        UIView.transition(with: subLabel, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: { self.subLabel.text = text })
+        UIView.transition(with: subLabel, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: { self.subLabel.text = text })
     }
 
     /// 草稿卡复用签名：卡面可见字段（标题/摘要/时间/图数与 key/写给/

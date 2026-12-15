@@ -542,7 +542,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         cover.clipsToBounds = true
         cover.translatesAutoresizingMaskIntoConstraints = false
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_diary", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = isCurrent ? BearyColors.orange : BearyColors.iconPrimary
+        icon.tintColor = isCurrent ? BearyColors.orange : BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         cover.addSubview(icon)
@@ -787,7 +787,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private func animateTagSelection(_ next: String?) {
         for row in tagRowChecks {
             let selected = row.tag == next
-            row.icon.tintColor = selected ? BearyColors.orange : BearyColors.iconPrimary
+            row.icon.tintColor = selected ? BearyColors.orange : BearyColors.ink
             if selected {
                 row.check.isHidden = false
                 BearyMotion.popIn(row.check)
@@ -818,7 +818,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         if isSelected { button.accessibilityTraits.insert(.selected) }
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_tag", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = isSelected ? BearyColors.orange : BearyColors.iconPrimary
+        icon.tintColor = isSelected ? BearyColors.orange : BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
@@ -917,7 +917,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let icon = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = BearyColors.iconPrimary
+        icon.tintColor = BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = makeCellLabel(text: NSLocalizedString(titleKey, comment: ""), font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)

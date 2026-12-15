@@ -7,9 +7,8 @@ final class BearySearchRecentHeaderRow: UIStackView {
 
     private func expandedClearRect() -> CGRect? {
         guard let button = clearButton else { return nil }
-        let dx: CGFloat = button.bounds.width < 44 ? (44 - button.bounds.width) / 2 : 0
-        let dy: CGFloat = button.bounds.height < 44 ? (44 - button.bounds.height) / 2 : 0
-        return button.frame.insetBy(dx: -dx, dy: -dy)
+        // frame 与 bounds 同宽高，扩量按 frame 算与原 bounds 口径一致。
+        return BearyHit44.expandedRect(for: button.frame)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

@@ -505,7 +505,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         titleLabel.text = NSLocalizedString("diary.save_image", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
 
-        cardView.backgroundColor = BearyColors.groupedSheetCard
+        cardView.backgroundColor = BearyColors.surface3
         cardView.layer.cornerRadius = BearyCorners.groupedCard
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
@@ -513,7 +513,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
         // 审查批3-27：开关行走 BearySheetCardView.makeSwitchRow 构造器
-        // （原手工拼法原样收口）；卡底色 2026-12-14 改 groupedSheetCard。
+        // （原手工拼法原样收口）；卡底色 2026-12-14 改 surface3。
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
             titleLabel: authorTitleLabel,
             toggle: authorSwitch,

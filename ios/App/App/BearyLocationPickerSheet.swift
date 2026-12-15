@@ -753,7 +753,7 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         animatedRowKeys.insert(key)
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: .pagination))
-        UIView.animate(withDuration: BearyEntranceConfig.duration, delay: BearyEntranceConfig.delay(for: .pagination, order: indexPath.row), options: [.curveEaseOut, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: BearyEntranceConfig.delay(for: .pagination, order: indexPath.row), options: [.curveEaseOut, .allowUserInteraction], animations: {
             cell.alpha = 1
             cell.transform = .identity
         }, completion: nil)

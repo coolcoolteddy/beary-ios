@@ -399,7 +399,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         // 两行操作进一张分组卡（2026-11-30 Li 定）：立即更新在上、稍后在下，
         // 行间 1px 分隔线；字色都走 ink（稍后是取消等价项、垫底即可）。
         let card = BearySheetCardView()
-        card.backgroundColor = BearyColors.groupedSheetCard
+        card.backgroundColor = BearyColors.surface3
         card.layer.cornerRadius = BearyCorners.groupedCard
         let updateRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.update_now", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
         updateRow.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)

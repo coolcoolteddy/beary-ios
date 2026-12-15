@@ -61,7 +61,7 @@ extension BearyProfilePhotosViewController {
             return
         }
         topBarView.titleLabel.alpha = 1
-        UIView.transition(with: topBarView.titleLabel, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
+        UIView.transition(with: topBarView.titleLabel, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: {
             self.topBarView.titleLabel.text = text
         })
     }

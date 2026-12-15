@@ -35,7 +35,7 @@ enum BearyTagChip {
         chip.setTitleColor(BearyColors.alpha(BearyColors.gray, 0.5), for: .disabled)
         chip.backgroundColor = BearyColors.surface2
         chip.layer.cornerRadius = 999
-        chip.contentEdgeInsets = BearySpacing.chipInsets
+        chip.contentEdgeInsets = BearySpace.chipInsets
         chip.addTarget(target, action: action, for: .touchUpInside)
         return chip
     }

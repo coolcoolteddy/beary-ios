@@ -190,7 +190,7 @@ extension BearySearchViewController {
         button.layer.cornerRadius = BearyCorners.single
         button.layer.masksToBounds = true
         button.contentHorizontalAlignment = .left
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.wideHorizontalInset, bottom: 0, right: BearySpacing.wideHorizontalInset)
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.wideHorizontalInset, bottom: 0, right: BearySpace.wideHorizontalInset)
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.accessibilityLabel = accessibilityLabel
         button.addTarget(self, action: action, for: .touchUpInside)

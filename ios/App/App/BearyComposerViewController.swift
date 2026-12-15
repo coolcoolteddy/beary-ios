@@ -277,8 +277,8 @@ final class BearyComposerToolButton: BearyHit44Button {
     /// 默认 8 = 默认间距 16 的一半。
     var maxSideExpansion: CGFloat = 8
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < 44 ? min((44 - bounds.width) / 2, maxSideExpansion) : 0
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
+        let dx: CGFloat = bounds.width < BearyHit44.minSize ? min((BearyHit44.minSize - bounds.width) / 2, maxSideExpansion) : 0
+        let dy: CGFloat = bounds.height < BearyHit44.minSize ? (BearyHit44.minSize - bounds.height) / 2 : 0
         if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
         var leftDx = dx
         var rightDx = dx
@@ -1527,7 +1527,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 //    发布成功与丢弃只清本篇（currentDraftId），不碰其他篇。
 // 5. 发布/保存无确认弹框（决议第 3 项 B）：点发布/保存直接发；有失败图时 toast 拦截不发（决议第 5 项 A）。
 // 6. 超 2000 字红字提示用 BearyColors.destructiveText，字数圆环仍走 BearyColors.red 同步变红；
-//    图片 × 衬底用 BearyColors.scrim（固定深色半透明，深色下 ink 是近白、白字会看不清）；
+//    图片 × 衬底用 BearyColors.imageScrim（固定深色半透明，深色下 ink 是近白、白字会看不清）；
 //    上传失败图为行内红底块（红 10% 底 + “上传失败，点按重试”），发布时有失败图 toast 拦截不发。
 //    其余白字只出现在恒定橙底上（心情 chip 回退名）与墨底上（发布 pill），浅深皆可读。
 // 8. C1：段落顺序改为正文 → 已选 Chip 行 → 图片 → 状态行 → 引用 → 规则框；

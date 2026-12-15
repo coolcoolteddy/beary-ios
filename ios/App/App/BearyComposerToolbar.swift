@@ -359,7 +359,7 @@ extension BearyComposerViewController {
         NSLayoutConstraint.activate([
             locationMetaIconView.leadingAnchor.constraint(equalTo: locationMetaButton.leadingAnchor),
             locationMetaIconView.topAnchor.constraint(equalTo: locationMetaLabel.topAnchor),
-            locationMetaLabel.leadingAnchor.constraint(equalTo: locationMetaIconView.trailingAnchor, constant: BearySpacing.iconTextGap),
+            locationMetaLabel.leadingAnchor.constraint(equalTo: locationMetaIconView.trailingAnchor, constant: BearySpace.iconTextGap),
             locationMetaLabel.trailingAnchor.constraint(equalTo: locationMetaButton.trailingAnchor),
             locationMetaLabel.topAnchor.constraint(equalTo: locationMetaButton.topAnchor),
             locationMetaLabel.bottomAnchor.constraint(equalTo: locationMetaButton.bottomAnchor),
@@ -545,8 +545,8 @@ extension BearyComposerViewController {
             + BearySpace.sm * spacingCount
         let locationMaxWidth = max(44, rowWidth - reservedWidth) // beary-lint: allow（44 热区下限）
         locationMetaLabel.preferredMaxLayoutWidth = max(
-            BearySpacing.iconTextGap,
-            locationMaxWidth - 16 - BearySpacing.iconTextGap // beary-lint: allow（图钉 16 与 buildMetaRow 同值）
+            BearySpace.iconTextGap,
+            locationMaxWidth - 16 - BearySpace.iconTextGap // beary-lint: allow（图钉 16 与 buildMetaRow 同值）
         )
         locationMetaLabel.invalidateIntrinsicContentSize()
         updatePreferredContentSize()

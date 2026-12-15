@@ -225,7 +225,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             row.isLayoutMarginsRelativeArrangement = true
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
             let card = BearySheetCardView()
-            card.backgroundColor = BearyColors.groupedSheetCard
+            card.backgroundColor = BearyColors.surface3
             card.layer.cornerRadius = BearyCorners.groupedCard
             card.addRow(row)
             toggleCard = card
@@ -271,13 +271,13 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 if let check = BearyIconImages.image(named: "icon_check", pointSize: 15) {
                     button.setImage(check, for: .normal)
                     button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
-                    button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+                    button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
                 }
             } else if let iconName = only.iconName, let icon = BearyIconImages.image(named: iconName, pointSize: 21) {
                 // 行首图标（收藏项单操作分支）：与选中态的 icon_check 互斥。
                 button.setImage(icon, for: .normal)
-                button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpacing.iconTextGap)
-                button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+                button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpace.iconTextGap)
+                button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
             }
             // 图标单独着色（默认随按钮 tint；收藏已收藏态传 bookmarkGold）。
             if let iconTintColor = only.iconTintColor {
@@ -292,7 +292,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
             // buttonStack.spacing（BearySpace.lg＝16）；卡圆角 16、卡底
-            // groupedSheetCard，分隔线左缩 49 与文字对齐（16 边距＋
+            // surface3，分隔线左缩 49 与文字对齐（16 边距＋
             // 21 图标＋12 间距）。tag 仍是摊平后的下标，回调路子不变。
             var flatIndex = 0
             for group in sheetGroups {
@@ -434,7 +434,7 @@ extension UIViewController {
 }
 
 /// 微明度分组卡（2026-12-14 Li 定）：与 BearySheetCardView 同构，
-/// 差三处——卡底 groupedSheetCard（浅白／深 surface3）、圆角 16、
+/// 差三处——卡底 surface3（浅白／深 surface3）、圆角 16、
 /// 分隔线左缩 49 与行文字对齐。单独成类不改 BearySheetCardView，
 /// 免得输入/网格等第二期页面被连带翻色。行高最小高口径同原卡。
 final class BearyGroupedSheetCardView: UIView {
@@ -445,7 +445,7 @@ final class BearyGroupedSheetCardView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.groupedSheetCard
+        backgroundColor = BearyColors.surface3
         layer.cornerRadius = BearyCorners.groupedCard
         clipsToBounds = true
         stackView.translatesAutoresizingMaskIntoConstraints = false

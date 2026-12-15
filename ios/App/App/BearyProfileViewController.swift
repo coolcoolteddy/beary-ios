@@ -397,7 +397,7 @@ class BearyProfileViewController: UIViewController {
         buttonValue.tintColor = BearyColors.gray
         buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
         buttonValue.contentHorizontalAlignment = .leading
         buttonValue.addTarget(self, action: #selector(thisDayExpandTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
@@ -688,7 +688,7 @@ class BearyProfileViewController: UIViewController {
         buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         buttonValue.setImage(BearyIconImages.image(named: "icon_shuffle", pointSize: 14), for: .normal)
         buttonValue.tintColor = BearyColors.ink
-        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
         // 展示审计 G2-08：次要操作改幽灵钮（透明底＋墨字＋细描边），
         // 不再用实心墨底抢随机日记本身的视觉重心。
         buttonValue.backgroundColor = .clear

@@ -132,7 +132,7 @@ extension BearyEntryImageViewerViewController {
                 // 高清到了：正显缩略图时短淡入换上（未放大时走局部状态时长；
                 // 已放大直接换，transform 一字不动；减动效开时直接换）。
                 if self.showingInitialThumbnail, self.scale == 1, BearyMotion.animated(true) {
-                    UIView.transition(with: self.imageView, duration: BearyMotion.localStateDuration, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+                    UIView.transition(with: self.imageView, duration: BearyMotion.micro, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
                         self.imageView.image = img
                     }, completion: nil)
                 } else {
