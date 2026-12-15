@@ -616,6 +616,9 @@ extension BearyTimelineViewController {
     /// 进时间线分组即可见，圆点口径另片处理。
     func refreshGuestLocalAfterPublish() {
         guard SessionManager.shared.currentUser == nil else { return }
+        // 动效 A2：变前拍旧分区，新篇（含首篇新分区）走局部插入，
+        // 不再整表 reloadData 硬出现；diff 前提不成立回落整表。
+        let oldSections = currentSections()
         let entries = BearySampleDiaries.localGuestEntries()
         timelineEntries = entries
         timelineHasMore = false
@@ -631,7 +634,9 @@ extension BearyTimelineViewController {
             dayState = .loaded
             cacheDayEntries(key: dayKey, entries: dayEntries)
         }
-        tableView.reloadData()
+        if !applySectionDiff(oldSections: oldSections) {
+            tableView.reloadData()
+        }
         hasShownTimelineRows = true
         updateCountsLabel()
         refreshHeaderHeight()
@@ -670,7 +675,7 @@ extension BearyTimelineViewController {
     /// 身份未确认时不渲染（账号隔离口径与 loadTimelineCachedOrRefresh 一致）；
     /// 已在表里时不动，防与静默 since 回包重复；按 createdAt 倒序找位插入；
     /// 当天条目同步进当日面板（buildSections 里当天条目只在面板里出现，不进
-    /// 时间线组，不同步面板就看不见）；计数 +1、快照写回；表更新复用首屏
+    /// 时间线组，不同步面板就看不见）；计数 +1、快照写回；表更新走分区
     /// diff（对不上即回落 reloadData，绝不带病插行）。
     func prependPublishedEntry(_ entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
@@ -705,7 +710,9 @@ extension BearyTimelineViewController {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         hasShownTimelineRows = true
-        if !applyFirstPageDiff(oldSections: oldSections) {
+        // 动效 A2：分区 diff 是首屏行 diff 的超集——新日期分区／首篇
+        // 也走 insertSections＋行 fade，不再因分区数变了回落整表硬切。
+        if !applySectionDiff(oldSections: oldSections) {
             tableView.reloadData()
         }
         updateChrome()
