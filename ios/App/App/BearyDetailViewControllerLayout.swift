@@ -73,8 +73,17 @@ extension BearyDetailViewController {
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         view.addSubview(closeButton)
+        view.addSubview(topCenterLabel)
+        NSLayoutConstraint.activate([
+            topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            // 左右各让出玻璃圆 44＋边距 6＋间隔 8，长本名截尾不压钮。
+            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 58),
+            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -58),
+        ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.delegate = self
         scrollView.showsVerticalScrollIndicator = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
@@ -182,17 +191,11 @@ extension BearyDetailViewController {
         recipientRow.isUserInteractionEnabled = false
         headerStack.addArrangedSubview(recipientRow)
 
-        // 头行只剩时间一行（2026-12-06 Li 定）：@ 行在前（有 @ 才显）、
-        // 时间行居中、标题在后；⋯ 钮不进头行，挂顶栏（见下）。
-        headerStack.addArrangedSubview(timeLabel)
+        // 头行（2026-12-15 Li 定）：@ 行在前（有 @ 才显）、标题在后；
+        // 正文上方日期行已删，日期进顶栏中间小字（滚动淡入）；
+        // ⋯ 钮不进头行，挂顶栏（见下）。
         headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
-
-        // polish-p2-2：时间大字号允许换两行、尾截兜底，抗压降级不再
-        // required 挤压同行（默认字号单行视觉不变）。
-        timeLabel.numberOfLines = 2
-        timeLabel.lineBreakMode = .byTruncatingTail
-        timeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         // polish-p2-4：天气图标盒随次要字号缩放——盒高不小于天气名/气温
         // 标签行高×(15/行高)，默认字号仍 15；图标填满盒。
         weatherWrapLabel.addSubview(weatherImageView)
@@ -237,9 +240,9 @@ extension BearyDetailViewController {
         moreButton.bearyAddPressFeedback()
         view.addSubview(moreButton)
         NSLayoutConstraint.activate([
-            // trailing -16→-8：旧 28 框中心在安全区 -30，44 框右缘停 -8
-            // 中心不变，图标位置不动、只扩命中与读屏框。
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            // trailing -6 与左返回 leading 6 对称（2026-12-15 Li 定：
+            // 右三点玻璃圆热区 44 与左返回对称；旧 -8 中心偏外 2pt）。
+            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -6),
             moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
@@ -263,21 +266,47 @@ extension BearyDetailViewController {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(voicePlayerView)
         bodyStack.addArrangedSubview(transcriptRowView)
-        bodyStack.addArrangedSubview(imagesScrollView)
+        // 轮播撑满屏宽（2026-12-15 Li 定 INS 式边到边）：占位进
+        // bodyStack 撑高／定间距，图片条本体挂 contentColumnView、
+        // 上下钉占位、左右两套约束按档切换——轮播多图／单图屏宽
+        // （宽屏 600 列不撑，见 updateImageStripBleedConstraints），
+        // 横列多图／九宫格列宽。正文／地址天气仍原边距不动。
+        imageStripPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        imageStripPlaceholder.isUserInteractionEnabled = false
+        imageStripPlaceholder.isAccessibilityElement = false
+        bodyStack.addArrangedSubview(imageStripPlaceholder)
         bodyStack.addArrangedSubview(carouselDotsView)
         bodyStack.addArrangedSubview(inlineGridView)
+        contentColumnView.addSubview(imagesScrollView)
         imagesScrollView.addSubview(imagesStack)
-        let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
+        let imageHeight = imageStripPlaceholder.heightAnchor.constraint(equalToConstant: 0)
         imageHeightConstraint = imageHeight
+        imageStripColumnLeading = imagesScrollView.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor)
+        imageStripColumnTrailing = imagesScrollView.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor)
+        imageStripBleedLeading = imagesScrollView.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor)
+        imageStripBleedTrailing = imagesScrollView.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor)
         NSLayoutConstraint.activate([
             imageHeight,
+            imagesScrollView.topAnchor.constraint(equalTo: imageStripPlaceholder.topAnchor),
+            imagesScrollView.bottomAnchor.constraint(equalTo: imageStripPlaceholder.bottomAnchor),
             imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
             imagesStack.bottomAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.bottomAnchor),
             imagesStack.leadingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.leadingAnchor),
             imagesStack.trailingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.trailingAnchor),
             imagesStack.heightAnchor.constraint(equalTo: imagesScrollView.frameLayoutGuide.heightAnchor),
         ])
+        updateImageStripBleedConstraints()
         makeImageSlots()
+    }
+
+    /// 图片条左右约束切换：撑满档且窄屏走屏宽，宽屏（600 列）与
+    /// 非撑满档走列宽。renderImages 定档、宽窄切换时各调一次。
+    func updateImageStripBleedConstraints() {
+        let bleed = imageStripFullBleed && !columnIsWide
+        imageStripColumnLeading?.isActive = !bleed
+        imageStripColumnTrailing?.isActive = !bleed
+        imageStripBleedLeading?.isActive = bleed
+        imageStripBleedTrailing?.isActive = bleed
     }
 
     /// 附件区（图片条之后、引用卡之前；无附件时整区隐藏、不占位，标签行同款口径）：
@@ -485,9 +514,11 @@ extension BearyDetailViewController {
             // 高度约束不动。
             widthConstraint.priority = UILayoutPriority(999)
             imageSlotWidthConstraints.append(widthConstraint)
+            let slotHeight = slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
+            imageSlotHeightConstraints.append(slotHeight)
             NSLayoutConstraint.activate([
                 widthConstraint,
-                slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+                slotHeight,
             ])
             let retry = bearyFeedRetryButton(target: self, action: #selector(detailImageRetryTapped(_:)))
             // 帧扩到 44×44，视觉圆盘保持 28：按钮底色改透明，28 圆盘作

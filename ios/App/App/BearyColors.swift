@@ -8,13 +8,34 @@ import UIKit
 
 enum BearyColors {
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.96, alpha: 1) : .black } }
-    // 审查批2-30：Increase Contrast 开启时才加深／提亮（默认微明度不动）：
-    // 次级文字与图标浅色 0.40→0.25、深色 0.66→0.82。
+    // 审查批2-30：Increase Contrast 开启时才加深／提亮：
+    // 次级文字与图标浅色 0.40→0.25、深色 0.72→0.85。
+    // 2026-12-15 Li 定灰字提亮：深色 0.66→0.72（bg #0B0B0D 上对比
+    // 8.3:1→约 9.9:1，surface2 上仍约 8.2:1）；浅色 0.40 不动——白底
+    // 5.74:1、surface1 5.15:1、分组底 4.58:1 已达 17pt 以下文字
+    // 4.5:1 线，再提亮（变浅）会跌破。全 App 次要灰字（日期／地址／
+    // 天气／评论时间／占位等）同走本 token，一处改全跟走。
     static var gray: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(white: 0.82, alpha: 1) : UIColor(white: 0.25, alpha: 1)
+            return t.userInterfaceStyle == .dark ? UIColor(white: 0.85, alpha: 1) : UIColor(white: 0.25, alpha: 1)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(white: 0.66, alpha: 1) : UIColor(white: 0.40, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.40, alpha: 1)
+    } }
+    /// 轮播指示点（2026-12-15 Li 定手绘感圆点）：当前点品牌橙 orange，
+    /// 其余暖灰——浅 #A89B8A（白底约 2.7:1）／深 #7A6E60（bg 上约
+    /// 3.9:1），非文字指示不套 4.5:1，但深浅两底都可辨；高对比时
+    /// 暖灰再加深／提亮一档。只用于轮播圆点，不替代 gray 文字。
+    static var carouselDotInactive: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 0.62, green: 0.56, blue: 0.48, alpha: 1) : UIColor(red: 0.45, green: 0.39, blue: 0.31, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 122.0/255.0, green: 110.0/255.0, blue: 96.0/255.0, alpha: 1) : UIColor(red: 168.0/255.0, green: 155.0/255.0, blue: 138.0/255.0, alpha: 1)
+    } }
+    /// 轮播完整显示（aspect fit）暖底（2026-12-15 Li 定：空白处暖底
+    /// 衔接，不黑边硬切）：浅 #F3EDE4／深 #211D19，与页面底同明度
+    /// 阶、只带一点暖。只用于轮播／详情单图槽位底。
+    static var carouselBackdrop: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 33.0/255.0, green: 29.0/255.0, blue: 25.0/255.0, alpha: 1) : UIColor(red: 243.0/255.0, green: 237.0/255.0, blue: 228.0/255.0, alpha: 1)
     } }
     static var orange: UIColor { UIColor(red: 1.0, green: 0.584, blue: 0.0, alpha: 1) }
     /// 收藏选中金：浅 #B8860B／深 #FFCC00（2026-11-21 Li 定，规范 v12 选 1：收藏选中色从 orange 换暖金，
@@ -150,15 +171,12 @@ enum BearyColors {
     static var groupedSheetBackground: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark ? UIColor(red: 19.0/255.0, green: 19.0/255.0, blue: 26.0/255.0, alpha: 1) : UIColor(red: 229.0/255.0, green: 229.0/255.0, blue: 235.0/255.0, alpha: 1)
     } }
-    /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
-    /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
-    /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
+    /// 时间线可见性裸图标灰（2026-12-15 灰字统一）：深浅都跟 gray
+    /// 同值——旧浅色 #8E8E93 白底仅 3.26:1、surface1 上 2.92:1，
+    /// 地址／天气等元信息图标与同行灰字明暗两档不一致；统一后图标
+    /// 与文字同明度、对比同达标（含高对比分支随 gray 走）。
     static var timelineIconGray: UIColor { UIColor { t in
-        // 审查批2-30：次级图标浅色高对比时加深（#8E8E93→#5A5A5E），深色跟 gray 提亮。
-        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
-            return UIColor(red: 90.0/255.0, green: 90.0/255.0, blue: 94.0/255.0, alpha: 1)
-        }
-        return t.userInterfaceStyle == .dark ? BearyColors.gray.resolvedColor(with: t) : UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 147.0/255.0, alpha: 1)
+        BearyColors.gray.resolvedColor(with: t)
     } }
     /// 跨月日期文字（2026-12-05 三套审查 L-09）：浅 #666666（白底约 5.74:1）；
     /// 深色 #A1A1A6（浅色值在深底上不足 4.5:1，故深色另取亮灰）。

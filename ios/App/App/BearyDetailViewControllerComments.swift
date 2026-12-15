@@ -44,6 +44,7 @@ private final class BearyCommentRowView: UIStackView {
     var deleteFadeGeneration = 0
     var deleteButton: UIButton?
     var commentImageView: UIImageView?
+    var commentTimeLabel: UILabel?
 }
 
 /// 评论行展示项：本地记录与未迁旧服务端行统一成一份排序渲染。
@@ -67,8 +68,10 @@ extension BearyDetailViewController {
         commentsSectionStack.spacing = BearySpace.md
         commentsSectionStack.alignment = .fill
         commentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentsTitleLabel.font = BearyDynamicType.sectionTitleFont()
-        commentsTitleLabel.textColor = BearyColors.ink
+        // 评论变轻（2026-12-15 Li 定）：「评论」标题降级为 13 semibold
+        // 灰，不再与正文标题抢层级。
+        commentsTitleLabel.font = BearyDynamicType.captionSemiboldFont()
+        commentsTitleLabel.textColor = BearyColors.gray
         commentsTitleLabel.text = NSLocalizedString("detail.comments.title", comment: "")
         commentsListStack.translatesAutoresizingMaskIntoConstraints = false
         commentsListStack.axis = .vertical
@@ -133,6 +136,9 @@ extension BearyDetailViewController {
                                         font: commentFont,
                                         verticalPad: commentInputVerticalPad,
                                         leftInset: commentInputTextLeftInset)
+        // 胶囊压扁（44 高）：圆角随半高 25→22（工厂写死 50 高口径，
+        // 此处按详情定版覆盖，不动共享工厂）。
+        commentInputTextView.layer.cornerRadius = Self.commentInputSingleLineHeight / 2
         commentInputTextView.delegate = self
         commentInputTextView.isScrollEnabled = true
         commentInputTextView.returnKeyType = .default
@@ -184,8 +190,10 @@ extension BearyDetailViewController {
         commentReplyBar.bringSubviewToFront(commentImageButton)
         view.addSubview(commentReplyBar)
         commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
-        commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
-        commentReplyBarNarrowTrailing = commentReplyBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        // 胶囊左右留边加大（2026-12-15）：条边距 16→20，胶囊总
+        // 内缩 32（条 20＋框内 12），与正文列 16 拉开一档。
+        commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
+        commentReplyBarNarrowTrailing = commentReplyBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20)
         commentReplyBarWideWidth = commentReplyBar.widthAnchor.constraint(equalToConstant: 600)
         commentReplyBarWideCenterX = commentReplyBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         commentReplyBarWideWidth?.isActive = false
@@ -200,14 +208,14 @@ extension BearyDetailViewController {
             commentSendButton.heightAnchor.constraint(equalToConstant: 24),
             commentSendButton.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
             // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
-            // 单行框高 50 时底缘 −13 正好让钮中心落在单行文字中心上。
-            commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
+            // 单行框高 44 时底缘 −10 正好让钮中心落在单行文字中心上。
+            commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -10),
             // 发图钮收进输入胶囊左侧（图标左 12，文字从图标后开始，见
             // commentInputTextLeftInset），与发送钮同款贴输入框底部对齐。
             commentImageButton.widthAnchor.constraint(equalToConstant: 24),
             commentImageButton.heightAnchor.constraint(equalToConstant: 24),
             commentImageButton.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.md),
-            commentImageButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
+            commentImageButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -10),
             // 预览行钉条顶（无图时高 0、与输入框间距 0，不占位）；输入框顶改钉
             // 预览行底（间距约束见 commentImagePreviewSpacingConstraint）。
             commentImagePreviewContainer.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
@@ -490,6 +498,7 @@ extension BearyDetailViewController {
             guard let row = view as? BearyCommentRowView else { continue }
             row.deleteButton?.tag = index
             row.commentImageView?.tag = index
+            row.commentTimeLabel?.tag = index
         }
         BearyMotion.setHidden(items.isEmpty, on: commentsListStack)
         // 全部是段下批注时文末无行：不显「还没有评论」空态误读，
@@ -544,6 +553,11 @@ extension BearyDetailViewController {
         // 评论行原样保留（正文墨色＋下方灰色时间）；唯锚点失效降级
         // 的批注用段下同款（原句引用＋橙色时间＋灰色内容）以示区别。
         let contentLabel = UILabel()
+        // 评论变轻（2026-12-15 Li 定）：正文字小一号 17→15
+        // （secondaryFont，动态字号跟随），日期小字 15→13。
+        contentLabel.font = BearyDynamicType.secondaryFont()
+        contentLabel.adjustsFontForContentSizeCategory = true
+        contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
         if let quote = item.quote, !quote.isEmpty {
             let annotationFont = BearyDynamicType.secondaryFont()
@@ -573,18 +587,19 @@ extension BearyDetailViewController {
                 ]))
             contentLabel.attributedText = rowText
         } else {
-            contentLabel.font = BearyDynamicType.diaryBodyFont()
+            contentLabel.font = BearyDynamicType.secondaryFont()
             contentLabel.textColor = BearyColors.ink
             let commentParagraph = NSMutableParagraphStyle()
             commentParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
             contentLabel.attributedText = NSAttributedString(string: item.content, attributes: [
-                .font: BearyDynamicType.diaryBodyFont(),
+                .font: BearyDynamicType.secondaryFont(),
                 .foregroundColor: BearyColors.ink,
                 .paragraphStyle: commentParagraph,
             ])
         }
         let timeLabel = UILabel()
-        timeLabel.font = BearyDynamicType.secondaryFont()
+        timeLabel.font = BearyDynamicType.captionFont()
+        timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
         timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(item.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
         timeLabel.isHidden = item.quote != nil
@@ -635,16 +650,97 @@ extension BearyDetailViewController {
             ? NSLocalizedString("detail.comments.delete", comment: "")
             : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
         deleteButton.tag = index
-        deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
+        deleteButton.addTarget(self, action: #selector(commentDeleteButtonTapped(_:)), for: .touchUpInside)
         deleteButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
             deleteButton.widthAnchor.constraint(equalToConstant: 24),
             deleteButton.heightAnchor.constraint(equalToConstant: 24),
         ])
         row.deleteButton = deleteButton
+        // 红桶不常显（2026-12-15 Li 定）：默认藏起不占位；左滑
+        // 露出、长按直接进删除确认，VoiceOver 走自定义动作
+        // （挂时间行，纯图评论也有时间行可达）。删除仍走确认
+        // sheet＋撤销 toast，数据口径不变。
+        deleteButton.isHidden = true
         row.addArrangedSubview(textStack)
         row.addArrangedSubview(deleteButton)
+        row.isUserInteractionEnabled = true
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(commentRowLongPressed(_:)))
+        row.addGestureRecognizer(longPress)
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(commentRowSwiped(_:)))
+        swipe.name = "commentSwipe"
+        swipe.delegate = self
+        row.addGestureRecognizer(swipe)
+        timeLabel.isAccessibilityElement = true
+        let commentKey = item.key
+        timeLabel.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(
+                name: NSLocalizedString("detail.comments.delete", comment: "")
+            ) { [weak self] _ in
+                guard let self = self else { return false }
+                self.confirmDeleteComment(key: commentKey)
+                return true
+            }
+        ]
+        timeLabel.tag = index
+        row.commentTimeLabel = timeLabel
         return row
+    }
+
+    /// 评论行长按：进删除确认（与左滑露出红桶点按同路）。
+    @objc func commentRowLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              let row = gesture.view as? BearyCommentRowView else { return }
+        confirmDeleteComment(key: row.commentKey)
+    }
+
+    /// 评论行左滑：露出红桶（右滑收回）；只认横向主导的拖动，
+    /// 纵向滚动不抢（delegate 方向判定见下）。
+    @objc func commentRowSwiped(_ gesture: UIPanGestureRecognizer) {
+        guard let row = gesture.view as? BearyCommentRowView,
+              let deleteButton = row.deleteButton else { return }
+        let translation = gesture.translation(in: row)
+        switch gesture.state {
+        case .ended, .cancelled:
+            let reveal = translation.x < -40
+            if deleteButton.isHidden == reveal {
+                animateCommentBarLayout {
+                    deleteButton.isHidden = !reveal
+                    self.view.layoutIfNeeded()
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    /// 左滑露出的红桶点按：同样先进删除确认。
+    @objc func commentDeleteButtonTapped(_ sender: UIButton) {
+        let items = commentDisplayItems
+        guard items.indices.contains(sender.tag) else { return }
+        confirmDeleteComment(key: items[sender.tag].key)
+    }
+
+    /// 删除确认（2026-12-15 Li 定长按／左滑出删除＋确认）：确认后
+    /// 走既有删除逻辑（本地墓碑＋撤销 toast），取消不动数据。
+    func confirmDeleteComment(key: String) {
+        let items = commentDisplayItems
+        guard let index = items.firstIndex(where: { $0.key == key }) else { return }
+        let summary = items[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("detail.comments.delete", comment: ""),
+            message: summary.isEmpty ? nil : String(summary.prefix(60)),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("detail.comments.delete", comment: ""), style: .destructive) { [weak self] in
+                    guard let self = self else { return }
+                    let button = UIButton()
+                    button.tag = index
+                    self.commentDeleteTapped(button)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ]
+        )
     }
 
     /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：

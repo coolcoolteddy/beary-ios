@@ -564,7 +564,9 @@ extension BearyComposerViewController {
         textView.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
         placeholderLabel.font = bodyFont
-        placeholderLabel.textColor = BearyColors.alpha(BearyColors.gray, 0.7)
+        // 占位灰走统一 gray token（旧 alpha(gray,0.7) 浅色仅约 3.0:1，
+        // 不达 17pt 以下文字 4.5:1；2026-12-15 灰字统一）。
+        placeholderLabel.textColor = BearyColors.gray
         textView.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(textView)

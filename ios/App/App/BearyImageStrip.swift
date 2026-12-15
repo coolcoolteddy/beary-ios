@@ -31,6 +31,15 @@ func bearyStripWidth(forKey key: String, dims: [String: [Int]]?, height: CGFloat
 /// 图片条高：卡片／详情／时间线主图条与骨架图片块共用。
 enum BearyImageStrip {
     static let height: CGFloat = 216
+
+    /// 轮播统一容器高（2026-12-15 Li 定完整显示不裁切）：宽边到边／
+    /// 撑满列宽，高按页宽 3:4 统一（所有页同高，滑动切换不跳高），
+    /// 夹在 [216, 340]——极端长图／宽图在上限内 aspect fit 完整放下，
+    /// 空白走 carouselBackdrop 暖底。详情单图同走本公式。
+    static func carouselHeight(pageWidth: CGFloat) -> CGFloat {
+        guard pageWidth > 0 else { return height }
+        return min(340, max(height, (pageWidth * 0.75).rounded()))
+    }
 }
 
 
@@ -111,17 +120,21 @@ final class BearyImageStripPinch {
     }
 }
 
-/// 轮播圆点行（图片排版第三档「轮播」）：直径 6pt、间距 6pt、行高 16pt
-/// （圆点 6＋上下各 5），当前页墨色、其余灰；纯指示，不可点按、不进无障碍。
-/// 调用方把它放进正文栈、紧贴图片条下方，隐藏时栈自动塌掉不占位。
-/// App 内此前无分页圆点样式，本处即最简小圆点（无 UIPageControl 可复用）。
+/// 轮播圆点行（2026-12-15 Li 定手绘感圆点，推翻小正方形黑白）：
+/// 当前点品牌橙、其余暖灰（BearyColors.carouselDotInactive），
+/// 点形为手绘感微不规则圆（每点按下标定种子抖动半径、平滑曲线
+/// 闭合，参考同步缝线／线笔触但保持圆点可辨识），带 0.75pt 轻
+/// 描边，深浅色与图片下方都可读。尺寸：当前点直径 9、其余 7、
+/// 间距 8（BearySpace.sm）、行高 16（BearySpace.lg，不变）。
+/// 卡片／时间线／详情共用本组件一处，纯指示、不可点按、不进无障碍。
 final class BearyImageCarouselDotsView: UIView {
-    static let dotDiameter: CGFloat = 6
-    static let dotSpacing: CGFloat = 6
+    static let dotDiameter: CGFloat = 7
+    static let currentDotDiameter: CGFloat = 9
+    static let dotSpacing: CGFloat = BearySpace.sm
     static let rowHeight: CGFloat = BearySpace.lg
 
     private let stack = UIStackView()
-    private var dots: [UIView] = []
+    private var dots: [BearyCarouselDotView] = []
     private var dotCount = 0
 
     override init(frame: CGRect) {
@@ -147,26 +160,83 @@ final class BearyImageCarouselDotsView: UIView {
         if count != dotCount {
             dotCount = count
             for dot in dots { dot.removeFromSuperview() }
-            dots = (0..<count).map { _ in
-                let dot = UIView()
+            dots = (0..<count).map { index in
+                let dot = BearyCarouselDotView(seed: index)
                 dot.translatesAutoresizingMaskIntoConstraints = false
                 dot.isAccessibilityElement = false
                 NSLayoutConstraint.activate([
-                    dot.widthAnchor.constraint(equalToConstant: Self.dotDiameter),
-                    dot.heightAnchor.constraint(equalToConstant: Self.dotDiameter),
+                    dot.widthAnchor.constraint(equalToConstant: Self.currentDotDiameter),
+                    dot.heightAnchor.constraint(equalToConstant: Self.currentDotDiameter),
                 ])
                 stack.addArrangedSubview(dot)
                 return dot
             }
         }
         for (index, dot) in dots.enumerated() {
-            dot.backgroundColor = index == current ? BearyColors.ink : BearyColors.gray.withAlphaComponent(0.35)
+            dot.isCurrent = index == current
+        }
+    }
+}
+
+/// 单个手绘感圆点：固定 9×9 框内画微不规则圆——当前点半径 4.5
+/// 品牌橙实心，其余半径 3.5 暖灰实心；8 个方向半径按种子做
+/// ±0.45pt 确定性抖动、二次曲线平滑闭合，描边为同色加深一档
+/// （alpha 叠墨色，深浅都成立）。深浅切换时重绘（动态色现解）。
+private final class BearyCarouselDotView: UIView {
+    var isCurrent = false {
+        didSet { if oldValue != isCurrent { setNeedsDisplay() } }
+    }
+    private let seed: Int
+
+    init(seed: Int) {
+        self.seed = seed
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setNeedsDisplay()
         }
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for dot in dots { dot.layer.cornerRadius = dot.bounds.height / 2 }
+    override func draw(_ rect: CGRect) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let baseRadius = (isCurrent ? BearyImageCarouselDotsView.currentDotDiameter : BearyImageCarouselDotsView.dotDiameter) / 2
+        // 确定性抖动：种子乘大质数取小数，避免每帧／复用时形状漂移。
+        var points: [CGPoint] = []
+        for step in 0..<8 {
+            let angle = CGFloat(step) * .pi / 4
+            let jitter = CGFloat(sin(Double(seed * 37 + step * 17) * 12.9898) * 0.45)
+            let radius = baseRadius + jitter
+            points.append(CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius))
+        }
+        let path = UIBezierPath()
+        for (index, point) in points.enumerated() {
+            let next = points[(index + 1) % points.count]
+            let mid = CGPoint(x: (point.x + next.x) / 2, y: (point.y + next.y) / 2)
+            if index == 0 {
+                path.move(to: mid)
+            } else {
+                path.addQuadCurve(to: mid, controlPoint: point)
+            }
+            if index == points.count - 1 {
+                let firstMid = CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+                path.addQuadCurve(to: firstMid, controlPoint: next)
+            }
+        }
+        path.close()
+        let fill = isCurrent ? BearyColors.orange : BearyColors.carouselDotInactive
+        fill.setFill()
+        path.fill()
+        // 轻描边：墨色 18% 叠边，浅底／深底／贴图下方都勾得出轮廓。
+        BearyColors.alpha(BearyColors.ink, 0.18).setStroke()
+        path.lineWidth = 0.75
+        path.stroke()
     }
 }
 

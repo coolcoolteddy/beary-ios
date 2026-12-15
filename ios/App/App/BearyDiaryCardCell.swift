@@ -761,6 +761,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// （个人主页原槽位无重试，合并后补齐，池化保留）。
     var imageSlots: [UIImageView] = []
     var imageSlotWidthConstraints: [NSLayoutConstraint] = []
+    var imageSlotHeightConstraints: [NSLayoutConstraint] = []
     var imageSlotRetryButtons: [BearyFeedRetryButton] = []
     /// 实况覆盖层（与槽位一一对应）与每槽长按手势：平时隐藏、静态帧仍是
     /// 原槽位 UIImageView；实况就绪后覆盖层显现，长按播实况，点按进灯箱
@@ -1274,8 +1275,9 @@ extension BearyDiaryCardCell {
                 // 九宫格档：网格高（与内联视图同一公式，宽取正文列宽 contentWidth）+ 间距；单图仍走图片条。
                 height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
             } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
-                // 轮播档：图片条 216＋条→圆点 8＋圆点行 16＋圆点→下行 12；单图仍走图片条。
-                height += BearyImageStrip.height + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
+                // 轮播档：统一容器高（列宽 3:4 夹 [216,340]）＋条→圆点 8
+                // ＋圆点行 16＋圆点→下行 12；单图仍走图片条。
+                height += BearyImageStrip.carouselHeight(pageWidth: contentWidth) + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
             } else {
                 height += BearyImageStrip.height + 12                              // 图片条 + 间距
             }

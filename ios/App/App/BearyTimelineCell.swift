@@ -285,6 +285,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     private let footStack = UIStackView()
     private var thumbsHeightConstraint: NSLayoutConstraint?
+    private var thumbsStackHeightConstraint: NSLayoutConstraint?
+    private var thumbHeightConstraints: [NSLayoutConstraint] = []
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
     /// 缩略图实况覆盖层（与 thumbImageViews 同下标；无实况的槽为 nil）。
@@ -444,13 +446,14 @@ final class BearyTimelineCell: UITableViewCell {
         // 按宽高比定宽（见 configure 内 timelineStripWidth），不再是 74 方块。
         thumbsStack.spacing = BearySpace.sm
         thumbsScrollView.addSubview(thumbsStack)
+        thumbsStackHeightConstraint = thumbsStack.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
         NSLayoutConstraint.activate([
             thumbsStack.topAnchor.constraint(equalTo: thumbsScrollView.topAnchor),
             thumbsStack.leadingAnchor.constraint(equalTo: thumbsScrollView.leadingAnchor),
             thumbsStack.trailingAnchor.constraint(equalTo: thumbsScrollView.trailingAnchor),
             thumbsStack.bottomAnchor.constraint(equalTo: thumbsScrollView.bottomAnchor),
-            thumbsStack.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
-        ])
+            thumbsStackHeightConstraint,
+        ].compactMap { $0 })
 
         footStack.translatesAutoresizingMaskIntoConstraints = false
         footStack.axis = .horizontal
@@ -770,6 +773,7 @@ final class BearyTimelineCell: UITableViewCell {
         thumbImageViews = []
         thumbLiveViews = []
         thumbWidthConstraints = []
+        thumbHeightConstraints = []
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -1074,17 +1078,25 @@ final class BearyTimelineCell: UITableViewCell {
         let useCarousel = BearyImageLayout.current == .carousel && imageKeys.count > 1
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
-        thumbsHeightConstraint?.constant = (useGrid || imageKeys.isEmpty) ? 0 : BearyImageStrip.height
+        // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
+        // 所有页同高滑动不跳；横列／单图仍 216。时间线不撑屏宽
+        // （左侧时间轴保持现状），页宽即列宽。
+        let carouselPageWidth = thumbsScrollView.bounds.width
+        let stripHeight = (useGrid || imageKeys.isEmpty) ? 0
+            : (useCarousel ? BearyImageStrip.carouselHeight(pageWidth: carouselPageWidth) : BearyImageStrip.height)
+        thumbsHeightConstraint?.constant = stripHeight
+        thumbsStackHeightConstraint?.constant = max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
         cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsScrollView)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
             let imageView = BearyTimelineThumbImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
-            imageView.contentMode = .scaleAspectFill
+            // 轮播完整显示不裁切（aspect fit＋暖底），横列仍 fill。
+            imageView.contentMode = useCarousel ? .scaleAspectFit : .scaleAspectFill
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.single
-            imageView.backgroundColor = BearyColors.surface2
+            imageView.backgroundColor = useCarousel ? BearyColors.carouselBackdrop : BearyColors.surface2
             // N7：主图条点按接灯箱（UIImageView 默认不接收触摸，必须显式开启；
             // 手势会截获此次点按，行点按进详情不再触发）。tag 记下标，
             // didTapThumb 再从 currentEntry 重算 keys（与本循环同一过滤口径）。
@@ -1109,9 +1121,11 @@ final class BearyTimelineCell: UITableViewCell {
             let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
             let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
             thumbWidthConstraints.append(widthConstraint)
+            let thumbHeight = imageView.heightAnchor.constraint(equalToConstant: stripHeight > 0 ? stripHeight : BearyImageStrip.height)
+            thumbHeightConstraints.append(thumbHeight)
             NSLayoutConstraint.activate([
                 widthConstraint,
-                imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+                thumbHeight,
             ])
             thumbImageViews.append(imageView)
             // 审计 P2-14：主图条补广场同款失败重试钮（居中 28pt 圆盘，失败时亮；
@@ -1129,7 +1143,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 多选入口凭覆盖层避让，见 BearyBatchSelect）。
             let lockedNow = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
             if let liveKey = entry.liveVideos?[key], !liveKey.isEmpty, !lockedNow {
-                let liveView = BearyLivePhotoView(contentMode: .aspectFill)
+                let liveView = BearyLivePhotoView(contentMode: useCarousel ? .aspectFit : .aspectFill)
                 imageView.addSubview(liveView)
                 NSLayoutConstraint.activate([
                     liveView.topAnchor.constraint(equalTo: imageView.topAnchor),
@@ -1160,6 +1174,10 @@ final class BearyTimelineCell: UITableViewCell {
             imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView) { [weak self] width in
                 guard let self = self else { return }
                 for constraint in self.thumbWidthConstraints { constraint.constant = width }
+                let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                self.thumbsHeightConstraint?.constant = height
+                self.thumbsStackHeightConstraint?.constant = height
+                for constraint in self.thumbHeightConstraints { constraint.constant = height }
             }
         } else {
             thumbsScrollView.isPagingEnabled = false

@@ -30,8 +30,10 @@ extension BearyDetailViewController {
             headerStackTopConstraint?.constant = 17
         }
         titleZeroHeightConstraint?.isActive = titleLabel.isHidden
-        if titleLabel.superview == headerStack {
-            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: timeLabel)
+        // 日期行已删（2026-12-15）：@ 行→标题间距在此定（无 @ 行时
+        // 栈自动忽略该间距，标题顶距走 headerStackTopConstraint）。
+        if recipientRow.superview == headerStack {
+            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: recipientRow)
         }
         // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 12（原 16 有标题／
         // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 12。
@@ -43,18 +45,21 @@ extension BearyDetailViewController {
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
-        bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.md, after: imagesScrollView)
-        bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
+        // 图下留白加大（2026-12-15 Li 定）：图片区→下行 12→16
+        // （轮播仍先接圆点行 8，圆点→下行 12→16）。
+        bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.lg, after: imageStripPlaceholder)
+        bodyStack.setCustomSpacing(BearySpace.lg, after: carouselDotsView)
         // 视频→语音 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
         // 语音→图片条 12（同款；语音隐藏时栈自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: voicePlayerView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
-        bodyStack.setCustomSpacing(12, after: quoteView)
-        // 定位→标签行 12、标签行→回应行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
-        bodyStack.setCustomSpacing(12, after: detailLocationStack)
-        // 回应行→评论区 20（评论区仅作者本人可见，藏时栈自动压零）。
-        bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
+        // 引用→定位 12→16、定位→下行 12→18（2026-12-15 Li 定图下
+        // 地址天气与分割线留白加大；任一行隐藏时栈自动忽略间距）。
+        bodyStack.setCustomSpacing(BearySpace.lg, after: quoteView)
+        bodyStack.setCustomSpacing(18, after: detailLocationStack)
+        // 回应行→评论分割线 20→24（评论区仅作者本人可见，藏时栈自动压零）。
+        bodyStack.setCustomSpacing(BearySpace.xxl, after: emoteFlowView)
     }
 
     /// 内容区（头行 + 正文栈）整体显隐：占位／失败态整藏，
@@ -62,6 +67,14 @@ extension BearyDetailViewController {
     func setContentVisible(_ visible: Bool) {
         headerStack.isHidden = !visible
         bodyStack.isHidden = !visible
+        // 图片条是 contentColumnView 子视图（撑满屏宽占位制），不在
+        // bodyStack 内，占位态须单独藏；恢复时按 renderImages 记的
+        // 本应显示态还原，不重跑渲染。
+        imagesScrollView.isHidden = visible ? !imageStripShouldShow : true
+        if !visible {
+            topCenterLabel.alpha = 0
+            topCenterLabel.isAccessibilityElement = false
+        }
         if visible {
             refreshAuthorActions()
             updateDiaryStackSpacing()

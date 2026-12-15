@@ -12,4 +12,14 @@ extension BearyDetailViewController: UIGestureRecognizerDelegate {
         return otherGestureRecognizer is UIPanGestureRecognizer
             && otherGestureRecognizer.view === imagesScrollView
     }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 评论行左滑只认横向主导：竖向为主时不开始，详情页纵滚照常。
+        if gestureRecognizer.name == "commentSwipe",
+           let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+        return true
+    }
 }

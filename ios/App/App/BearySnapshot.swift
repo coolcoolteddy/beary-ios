@@ -51,16 +51,20 @@ struct BearyEntrySnapshot: Codable {
     /// 服务端 created_at 是毫秒，相对时间（feedTimeString）不进快照展示。
     var displayDateString: String {
         guard let ms = createdAt else { return "" }
-        return Self.dateFormatter.string(from: Date(millisecondsSince1970: ms))
+        // 2026-12-15 日期按语言习惯：中文「2026年12月15日 18:23:45」、
+        // 非中文走系统 locale 模板，不再写死 yyyy-MM-dd 机器式；秒保留
+        // （同日多份快照靠秒区分），时区跟设备不变。本文件在测试 target
+        // 直编清单里、BearyNativeText 不在，故此处本地组装不引统一入口。
+        let formatter = DateFormatter()
+        if Locale.current.languageCode == "zh" {
+            formatter.locale = Locale(identifier: "zh-Hans")
+            formatter.dateFormat = "yyyy年M月d日 HH:mm:ss"
+        } else {
+            formatter.locale = Locale.current
+            formatter.setLocalizedDateFormatFromTemplate("yyyyMMMMdjmmss")
+        }
+        return formatter.string(from: Date(millisecondsSince1970: ms))
     }
-
-    /// 固定格式走 en_US_POSIX，时区跟设备（与截图 23:42:35 同款本地时间）。
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f
-    }()
 }
 
 struct BearySnapshotListResponse: Decodable {

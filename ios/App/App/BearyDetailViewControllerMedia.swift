@@ -130,8 +130,14 @@ extension BearyDetailViewController {
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let useGrid = BearyImageLayout.current == .grid && keys.count > 1
         let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
+        // 撑满屏宽档（2026-12-15 Li 定）：轮播多图与单图边到边；
+        // 横列多图／九宫格保持列宽。完整显示（aspect fit＋暖底）
+        // 只在撑满档，横列仍 aspectFill 按比例定宽。
+        imageStripFullBleed = !useGrid && (useCarousel || keys.count == 1)
+        updateImageStripBleedConstraints()
         inlineGridView.isHidden = !useGrid
         if useGrid {
+            imageStripShouldShow = false
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
             imageCarousel.deactivate(scrollView: imagesScrollView)
@@ -140,6 +146,7 @@ extension BearyDetailViewController {
         }
         if imageSlots.isEmpty { makeImageSlots() }
         if keys.isEmpty {
+            imageStripShouldShow = false
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
             imageCarousel.deactivate(scrollView: imagesScrollView)
@@ -154,16 +161,36 @@ extension BearyDetailViewController {
             }
             return
         }
+        imageStripShouldShow = true
         imagesScrollView.isHidden = false
-        imageHeightConstraint?.constant = BearyImageStrip.height
+        // 容器高：撑满档统一高（页宽 3:4 夹 [216,340]，滑动不跳高），
+        // 横列档 216。页宽未落位时按屏宽估，layout 后 syncLayout 纠。
+        let estimatedPageWidth = imagesScrollView.bounds.width > 0 ? imagesScrollView.bounds.width : view.bounds.width
+        let containerHeight = imageStripFullBleed
+            ? BearyImageStrip.carouselHeight(pageWidth: estimatedPageWidth)
+            : BearyImageStrip.height
+        imageHeightConstraint?.constant = containerHeight
+        for heightConstraint in imageSlotHeightConstraints {
+            heightConstraint.constant = containerHeight
+        }
         // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
-        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
+        // resetImageStripPinch 恢复）。槽宽：撑满档＝条宽，横列＝按图宽高比。
         let pageWidth = imagesScrollView.bounds.width
         if useCarousel {
             imagesScrollView.isPagingEnabled = true
             imagesStack.spacing = 0
         } else {
             imagesScrollView.isPagingEnabled = false
+        }
+        // 撑满档圆角归零（边到边不留圆角切口）、完整显示＋暖底；
+        // 横列档圆角 12、aspectFill、底色回 line。实况覆盖层同口径。
+        for (slotIndex, slot) in imageSlots.enumerated() {
+            slot.layer.cornerRadius = imageStripFullBleed ? 0 : BearyCorners.single
+            slot.contentMode = imageStripFullBleed ? .scaleAspectFit : .scaleAspectFill
+            slot.backgroundColor = imageStripFullBleed ? BearyColors.carouselBackdrop : BearyColors.line
+            if slotIndex < imageSlotLiveViews.count {
+                imageSlotLiveViews[slotIndex].setPhotoContentMode(imageStripFullBleed ? .aspectFit : .aspectFill)
+            }
         }
         for (imageIndex, imageKey) in keys.enumerated() {
             // 详情闪退加固：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、
@@ -173,7 +200,7 @@ extension BearyDetailViewController {
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
             let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
-            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            let slotWidth = imageStripFullBleed ? (pageWidth > 0 ? pageWidth : estimatedPageWidth) : strip
             // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
             // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
@@ -217,6 +244,12 @@ extension BearyDetailViewController {
                 for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
                     self.imageSlotWidthConstraints[index].constant = width
                 }
+                // 页宽变（旋转／宽窄切换）统一高同公式跟走，不跳档。
+                let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                self.imageHeightConstraint?.constant = height
+                for heightConstraint in self.imageSlotHeightConstraints {
+                    heightConstraint.constant = height
+                }
             }
         } else {
             imageCarousel.deactivate(scrollView: imagesScrollView)
@@ -249,10 +282,9 @@ extension BearyDetailViewController {
                 makeFlyView: snapshot
             ))
         }
-        if !(timeLabel.text ?? "").isEmpty {
-            add(key: "time", view: timeLabel)
-        }
-        add(key: "more", view: moreButton)
+        // 日期行已删：顶栏小字在顶部 alpha 0，不作转场目标（卡片端
+        // 时间由元数据转场淡出，详情落位后顶栏小字随滚动淡入）。
+        // 三点走顶栏玻璃圆原地 morph（BearyTopBarMorph），不作飞图目标。
         if !titleLabel.isHidden, titleLabel.attributedText != nil {
             let clone = bearySharedLabelClone(of: titleLabel)
             add(key: "title", view: titleLabel, makeFlyView: { clone })
@@ -330,8 +362,8 @@ extension BearyDetailViewController {
     /// 只改宽约束 constant，高 216 与行高一字不动，不跳动；差值 ≤0.5pt
     /// 不动；槽位须仍属本 key，迟到回调直接丢弃。
     func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
-        // 轮播档不按图宽纠槽宽（槽恒为整页宽，图到后也不改）。
-        guard !imageCarousel.isActive else { return }
+        // 撑满档不按图宽纠槽宽（槽恒为整页宽，完整显示靠 fit）。
+        guard !imageCarousel.isActive, !imageStripFullBleed else { return }
         guard imageIndex >= 0, imageIndex < imageKeys.count,
               imageKeys[imageIndex] == imageKey,
               imageIndex < imageSlotWidthConstraints.count else { return }
@@ -416,5 +448,16 @@ extension BearyDetailViewController {
             )
             quoteView.isHidden = false
         }
+    }
+}
+
+// MARK: - 顶栏玻璃圆 morph 项（2026-12-15 Li 定原地换图标）
+
+extension BearyDetailViewController: BearyTopBarMorphProviding {
+    var topBarMorphItems: [BearyTopBarMorphItem] {
+        // 返回与三点两只玻璃圆（44 热区）；来源页无对应圆时淡入放大出现、
+        // 返回淡出缩小消失，有对应圆时原地换图标＋放大落位。
+        [BearyTopBarMorphItem(key: "topBack", button: closeButton),
+         BearyTopBarMorphItem(key: "topMore", button: moreButton)]
     }
 }
