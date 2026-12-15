@@ -116,6 +116,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             }
             window.rootViewController = BearyChromeViewController()
             window.makeKeyAndVisible()
+            // 硬蹦补：语言切换整页替换，新根整级淡入一次（只 opacity，
+            // 不走系统转场防快照残影；减动效直达终值）。
+            if BearyMotion.animated(true), let rootView = window.rootViewController?.view {
+                rootView.alpha = 0
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .allowUserInteraction],
+                               animations: { rootView.alpha = 1 })
+            }
         }
         // 审计 4 冷启动：建窗后立即补读 connectionOptions，走与 openURLContexts /
         // continue userActivity 同一条 handleDeepLink 链路（SceneDelegate 下方两方法），

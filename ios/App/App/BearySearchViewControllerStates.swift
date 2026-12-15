@@ -17,11 +17,19 @@ extension BearySearchViewController {
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
         setSearchFooter(failed: false)
         recentWrap.isHidden = true
+        let wasResultsHidden = resultsStack.isHidden
         clearResultRows()
-        resultsStack.isHidden = false
         searchSkeletonRows = (0..<3).map { makeSearchSkeletonRow(index: $0) }
         for row in searchSkeletonRows {
             resultsStack.addArrangedSubview(row)
+        }
+        // 硬蹦补：骨架整区由隐藏变可见时淡入一次（已可见同态不重播，
+        // 与结果行错峰不叠加；减动效/未进窗口直达终值）。
+        if wasResultsHidden {
+            BearyMotion.setHidden(false, on: resultsStack, duration: BearyMotion.normal)
+        } else {
+            resultsStack.isHidden = false
+            resultsStack.alpha = 1
         }
     }
 
