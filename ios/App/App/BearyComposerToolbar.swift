@@ -413,10 +413,20 @@ extension BearyComposerViewController {
     /// 展示审计 G5-07：天气 chip 只留静态图标＋气温，不再叠加动态 Lottie
     /// 表情（引用面板行的天气 Lottie 不动）；定位切换时的位移保留。
     func refreshMetaRow(animated: Bool = false) {
+        // 天气显隐只在状态变化时走动画：已可见重复 setHidden(false) 会把
+        // alpha 重置为 0 再淡入（审计 setHidden 根），刷新频繁时整行闪、
+        // 标签 chip 跟着 crossfade 看不清；已可见只落终值 alpha=1。
+        let showWeatherChip = {
+            if self.weatherChipButton.isHidden {
+                BearyMotion.setHidden(false, on: self.weatherChipButton)
+            } else {
+                self.weatherChipButton.alpha = 1
+            }
+        }
         // 天气 chip 三态（2026-12-14）：有天气显图标+名+气温；代码认不出
         // 只显气温；取数中弱占位；网络失败显重试；其余隐藏。
         if let weather = selectedWeather, let name = BearyText.weatherNames[BearyText.weatherStaticKey(for: weather)] {
-            BearyMotion.setHidden(false, on: weatherChipButton)
+            showWeatherChip()
             let weatherTitle = selectedTemperature != nil ? "\(name) \(selectedTemperature!)°" : name
             weatherChipButton.setTitle(weatherTitle, for: .normal)
             let icon = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
@@ -431,7 +441,7 @@ extension BearyComposerViewController {
             weatherChipButton.isUserInteractionEnabled = false
         } else if let displayTemp = weatherDisplayOnlyTemperature {
             // 代码认不出、气温有效：只显气温，不给重试（重试回来同一代码）。
-            BearyMotion.setHidden(false, on: weatherChipButton)
+            showWeatherChip()
             weatherChipButton.setTitle(String(format: NSLocalizedString("composer.weather_temp_only", comment: ""), displayTemp), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -440,7 +450,7 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
-            BearyMotion.setHidden(false, on: weatherChipButton)
+            showWeatherChip()
             weatherChipButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -450,7 +460,7 @@ extension BearyComposerViewController {
         } else if weatherPlaceholderVisible {
             // 取数中弱占位：固定高 pill（与天气 chip 同高不跳行），灰字省略号；
             // 约 3 秒未回收起（beginWeatherPlaceholder），不延迟弹出。
-            BearyMotion.setHidden(false, on: weatherChipButton)
+            showWeatherChip()
             weatherChipButton.setTitle("···", for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -459,7 +469,9 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else {
-            BearyMotion.setHidden(true, on: weatherChipButton)
+            if !weatherChipButton.isHidden {
+                BearyMotion.setHidden(true, on: weatherChipButton)
+            }
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.isUserInteractionEnabled = false
         }
@@ -493,6 +505,26 @@ extension BearyComposerViewController {
         metaRowStack.isHidden = false
         tagMetaButton.isHidden = false
         tagMetaButton.alpha = 1
+        tagMetaButton.transform = .identity
+        // 硬保证（2026-12-15 复核：短地址标签仍看不见，压缩优先级不够）：
+        // 地址容器无 intrinsic，容器上的 hugging/compression 基本不生成
+        // 有效约束，与 spacer 同为自由变量，fill 分布下宽度不确定；多行
+        // 地址 label 无 preferredMaxLayoutWidth 时 fitting 宽按整行算。
+        // 这里按行宽扣掉天气/标签 chip 实测宽与间距，给地址 label 定
+        // 最大宽，地址先换行、两 chip 宽数学上必然装得下。
+        let rowWidth = metaRowStack.bounds.width > 0
+            ? metaRowStack.bounds.width
+            : bearyFallbackWidth(for: view) - BearySpace.lg * 2
+        let weatherWidth = weatherChipButton.isHidden ? 0 : weatherChipButton.intrinsicContentSize.width
+        let spacingCount: CGFloat = weatherChipButton.isHidden ? 2 : 3
+        let reservedWidth = weatherWidth + tagMetaButton.intrinsicContentSize.width
+            + BearySpace.sm * spacingCount
+        let locationMaxWidth = max(44, rowWidth - reservedWidth) // beary-lint: allow（44 热区下限）
+        locationMetaLabel.preferredMaxLayoutWidth = max(
+            BearySpacing.iconTextGap,
+            locationMaxWidth - 16 - BearySpacing.iconTextGap // beary-lint: allow（图钉 16 与 buildMetaRow 同值）
+        )
+        locationMetaLabel.invalidateIntrinsicContentSize()
         updatePreferredContentSize()
         updateTextViewHeight()
         // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
