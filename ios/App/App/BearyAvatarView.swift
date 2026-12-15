@@ -238,10 +238,17 @@ final class BearyAvatarView: UIView {
                 guard let self = self, capturedGeneration == self.generation, self.currentURL == url, capturedOwnerID == self.ownerID else { return }
                 switch result {
                 case .success(let image):
+                    // 异步回包渐显（2026-12-15 全 App 硬蹦清查）：首字母
+                    // 占位硬切图片改淡入；缓存同步画出路径不走这里。
+                    let wasPlaceholder = self.imageView.isHidden
                     self.imageView.image = image
                     self.imageView.isHidden = false
                     self.fallbackLabel.isHidden = true
                     self.retryButton.isHidden = true
+                    if wasPlaceholder {
+                        self.imageView.alpha = 0
+                        BearyMotion.animateAlpha(self.imageView, to: 1, duration: BearyMotion.normal)
+                    }
                 case .failure(let err):
                     // 取消不是失败（切号／复用取消）：保留现行态，已画出的缓存图不动。
                     if case .cancelled = err { return }

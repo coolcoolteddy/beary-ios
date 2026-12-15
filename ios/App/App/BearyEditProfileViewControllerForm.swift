@@ -57,16 +57,16 @@ extension BearyEditProfileViewController {
 
     func showNameHint(message: String) {
         nameHintLabel.text = message
-        nameHintWrap?.isHidden = false
+        if let wrap = nameHintWrap { BearyMotion.setHidden(false, on: wrap) }
     }
 
     func hideNameHint() {
-        nameHintWrap?.isHidden = true
+        if let wrap = nameHintWrap { BearyMotion.setHidden(true, on: wrap) }
     }
 
     func showSignatureHint(message: String) {
         signatureHintLabel.text = message
-        signatureHintWrap?.isHidden = false
+        if let wrap = signatureHintWrap { BearyMotion.setHidden(false, on: wrap) }
     }
 
     /// 上次保存失败复现（数据同步审阅 #10）：记录里的值仍等于当前字段值

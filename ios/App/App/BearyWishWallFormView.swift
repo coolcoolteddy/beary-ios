@@ -64,14 +64,14 @@ final class BearyWishWallFormView: UIView {
     func showError(_ message: String) {
         let wasHidden = errorLabel.isHidden
         errorLabel.text = message
-        errorLabel.isHidden = false
+        BearyMotion.setHidden(false, on: errorLabel)
         if wasHidden { onHeightChange?() }
         UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     func hideError() {
         let wasHidden = errorLabel.isHidden
-        errorLabel.isHidden = true
+        BearyMotion.setHidden(true, on: errorLabel)
         errorLabel.text = nil
         if !wasHidden { onHeightChange?() }
     }

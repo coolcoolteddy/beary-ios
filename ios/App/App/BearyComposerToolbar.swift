@@ -423,6 +423,13 @@ extension BearyComposerViewController {
                 self.weatherChipButton.alpha = 1
             }
         }
+        // 渐显判定（2026-12-15 Li：地址直接蹦出来）：先记旧文案，
+        // 改完后变了的项淡入；同值不重播。旧实现末尾 crossfade 时
+        // 文案已换完、快照拍的是新画面，等于没动画。
+        let oldLocationText = locationMetaLabel.text
+        let oldWeatherTitle = weatherChipButton.title(for: .normal)
+        let oldWeatherHidden = weatherChipButton.isHidden
+        let oldTagTitle = tagMetaButton.title(for: .normal)
         // 天气 chip 三态（2026-12-14）：有天气显图标+名+气温；代码认不出
         // 只显气温；取数中弱占位；网络失败显重试；其余隐藏。
         if let weather = selectedWeather, let name = BearyText.weatherNames[BearyText.weatherStaticKey(for: weather)] {
@@ -530,9 +537,30 @@ extension BearyComposerViewController {
         // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
         // 消失由 stack 布局直接落位，不再反向位移（animated 参数保留兼容调用点）。
         _ = animated
-        // chip 换字/换宽：元信息行交叉淡化＋布局让位同 micro 档。
-        BearyMotion.crossfade(metaRowStack) { self.metaRowStack.layoutIfNeeded() }
-        locationMetaButton.alpha = 1
+        // 变了的项渐显（normal 档，只动 opacity；减动效/未进窗口
+        // animateAlpha 直达终值）。地址只淡文字不淡图钉；天气隐藏→
+        // 显示已由 setHidden 淡入，只补可见状态下换字，防两套 alpha
+        // 打架；标签同理只补换字。淡入中再刷新不从 0 重播：alpha
+        // 已在动画中时只续到 1。
+        var fadeTargets: [UIView] = []
+        if locationMetaLabel.text != oldLocationText { fadeTargets.append(locationMetaLabel) }
+        if !oldWeatherHidden, !weatherChipButton.isHidden,
+           weatherChipButton.title(for: .normal) != oldWeatherTitle { fadeTargets.append(weatherChipButton) }
+        if tagMetaButton.title(for: .normal) != oldTagTitle { fadeTargets.append(tagMetaButton) }
+        for target in fadeTargets where target.alpha >= 1 {
+            target.alpha = 0
+        }
+        if fadeTargets.isEmpty || !BearyMotion.animated(true) || metaRowStack.window == nil {
+            fadeTargets.forEach { $0.alpha = 1 }
+            metaRowStack.layoutIfNeeded()
+        } else {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: {
+                               fadeTargets.forEach { $0.alpha = 1 }
+                               self.metaRowStack.layoutIfNeeded()
+                           })
+        }
         locationMetaButton.transform = .identity
         weatherChipButton.transform = .identity
     }
