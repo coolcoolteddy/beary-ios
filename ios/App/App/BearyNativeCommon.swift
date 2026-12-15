@@ -15,8 +15,8 @@ import Network
 /// 时间线快照桶（BearyTimelineCache）仍按账号分桶，桶名即账号 id 字符串。
 enum BearyLocalBucket {
     static func bucket(userId: Int?) -> String {
-        if let id = userId { return "\(id)" }
-        return "local"
+        // 单桶（2026-12-15）：缓存桶恒 local，不认账号。
+        "local"
     }
 
     /// 上次已知登录用户 id（仅作冷启动桶提示）。
@@ -36,10 +36,8 @@ enum BearyLocalBucket {
     ///   绝不用旧号桶渲染，调用方显中性加载态、等 /me 回包后重调。
     /// - currentUser 为 nil 且 /me 未回包、本地无旧号：local 桶（无私密数据可漏）。
     static func confirmedBucket() -> String? {
-        if let id = SessionManager.shared.currentUser?.id { return bucket(userId: id) }
-        if SessionManager.shared.identityResolved { return bucket(userId: nil) }
-        if lastKnownUserId() != nil { return nil }
-        return bucket(userId: nil)
+        // 单桶后身份未确认也不串桶，恒 local。
+        "local"
     }
 }
 

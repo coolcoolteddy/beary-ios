@@ -6,14 +6,17 @@ import UIKit
 
 // ===== LAN sync piece 1: pairing =====
 //
-// First-time pairing between two devices that share one beary account:
-// one device shows a 6-digit code, the other types it. The code only
-// authenticates the first handshake; after that both sides hold a random
-// 256-bit PSK in the Keychain and recognise each other automatically.
+// First-time pairing between two devices: one device shows a 6-digit code,
+// the other types it. The code only authenticates the first handshake; after
+// that both sides hold a random 256-bit PSK in the Keychain and recognise
+// each other automatically. Pairing does not belong to an account (single
+// bucket: diaries do not recognise accounts), so neither side checks the
+// other's accountId; the uid is still sent during the transition so an
+// older peer that does check it can pair with this build.
 //
 // Wire shape (WWDC 2019 Advances in Networking model):
 //   code -> HKDF-SHA256 -> temporary TLS-PSK -> one encrypted handshake ->
-//   random 256-bit PSK exchanged -> stored per (accountId + peer device ID).
+//   random 256-bit PSK exchanged -> stored per peer device ID.
 // The temporary PSK is derived from the code alone (fixed salt/info), so the
 // joining side needs nothing but the code to connect.
 //
@@ -39,24 +42,29 @@ import UIKit
 // record, accessibleAfterFirstUnlockThisDeviceOnly, SecItemAdd with
 // SecItemUpdate on duplicate. It uses its own account prefix ("beary.lan.")
 // so the vault's loadAll (which only recognises "beary.acct.") never mistakes
-// a pairing record for an account. Pairing records are keyed by
-// accountId + peer device ID, and store the peer's accountId at pairing time:
-// if the other side later switches accounts, the pairing is invalid and must
-// be redone. Unpairing deletes the local PSK; the other side can no longer
-// connect.
+// a pairing record for an account. Pairing records are keyed by peer device
+// ID alone ("beary.lan.<peer>"); the pre-single-bucket key also carried the
+// accountId ("beary.lan.<uid>.<peer>") and is migrated on read: a legacy
+// record found under any uid is moved to the new key and the legacy item
+// deleted. The record still stores both accountIds from pairing time for
+// compatibility, but they gate nothing: switching accounts (or pairing as a
+// guest) keeps the pairing. Unpairing deletes the local PSK (new and legacy
+// keys alike); the other side can no longer connect.
 //
 // No user-visible strings live in this file (all copy is log-only); no new
 // Localizable.xcstrings keys are needed.
 
 /// One paired device: what the Keychain holds per pairing.
 struct BearyLANPairedDevice: Codable {
-    /// Account this pairing was made under (mine).
+    /// Account this pairing was made under (mine; 0 when guest). Kept for
+    /// record compatibility only -- never a gate.
     var accountId: Int
     /// The other device's random peer ID.
     var peerDeviceId: String
     /// The other device's display name at pairing time.
     var peerDeviceName: String?
-    /// The other side's accountId at pairing time (account-switch check).
+    /// The other side's accountId at pairing time (0 when guest or omitted).
+    /// Kept for record compatibility only -- never checked.
     var peerAccountId: Int
     /// Base64 of the 256-bit PSK.
     var pskBase64: String
@@ -69,6 +77,9 @@ struct BearyLANPairedDevice: Codable {
 
 /// Storage for paired-device records. The production implementation is the
 /// Keychain; tests substitute an in-memory store through this protocol.
+/// The accountId parameters are retained for call-site compatibility (and
+/// as a hint for finding a legacy key); implementations must not filter or
+/// gate by them -- records are keyed by peer device ID alone.
 protocol BearyLANPairingPSKStore: AnyObject {
     @discardableResult
     func save(_ device: BearyLANPairedDevice) -> Bool
@@ -80,26 +91,69 @@ protocol BearyLANPairingPSKStore: AnyObject {
 
 /// Keychain-backed pairing store. Same service and access pattern as
 /// BearyAccountVault; own account prefix so vault reads never see it.
+/// Keys are "beary.lan.<peerDeviceId>" (single bucket). The legacy key
+/// "beary.lan.<uid>.<peerDeviceId>" is read only to migrate: the first read
+/// that finds a legacy record (under any uid -- the pairing may predate an
+/// account switch) copies it to the new key and deletes the legacy item.
+/// Migration is best-effort: if the copy fails the record is still returned
+/// and the legacy item stays for the next read to retry.
 final class BearyLANKeychainPSKStore: BearyLANPairingPSKStore {
 
     private let service = "com.teddyhn.beary.account-vault"
     private let prefix = "beary.lan."
+    /// Serialises the public operations: migration is read-modify-delete,
+    /// and a load racing a re-pair save must not write the old PSK back
+    /// over the new one. No callbacks run under it, so it cannot deadlock.
+    private let lock = NSLock()
 
-    private func accountName(accountId: Int, peerDeviceId: String) -> String {
+    private func accountName(peerDeviceId: String) -> String {
+        return prefix + peerDeviceId
+    }
+
+    private func legacyAccountName(accountId: Int, peerDeviceId: String) -> String {
         return prefix + String(accountId) + "." + peerDeviceId
     }
 
-    private func peerDeviceId(from accountName: String, accountId: Int) -> String? {
-        let expectedPrefix = prefix + String(accountId) + "."
-        guard accountName.hasPrefix(expectedPrefix) else { return nil }
-        let remainder = String(accountName.dropFirst(expectedPrefix.count))
-        return remainder.isEmpty ? nil : remainder
+    /// The peer ID a legacy key name belongs to, or nil when the name is not
+    /// legacy-shaped. Legacy is prefix + decimal uid + "." + peer; peer IDs
+    /// are UUIDs (no "."), so the first "." separates the uid. A new-format
+    /// name has no "." after the prefix and returns nil here.
+    private func legacyPeerDeviceId(from accountName: String) -> String? {
+        guard accountName.hasPrefix(prefix) else { return nil }
+        let remainder = String(accountName.dropFirst(prefix.count))
+        guard let dot = remainder.firstIndex(of: ".") else { return nil }
+        let accountSegment = remainder[..<dot]
+        let peer = String(remainder[remainder.index(after: dot)...])
+        guard !accountSegment.isEmpty,
+              accountSegment.allSatisfy({ $0.isNumber }),
+              !peer.isEmpty else {
+            return nil
+        }
+        return peer
+    }
+
+    // MARK: Item primitives
+
+    private func readRecord(name: String) -> BearyLANPairedDevice? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: name,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let stored = try? JSONDecoder().decode(BearyLANPairedDevice.self, from: data) else {
+            return nil
+        }
+        return stored
     }
 
     @discardableResult
-    func save(_ device: BearyLANPairedDevice) -> Bool {
+    private func writeRecord(_ device: BearyLANPairedDevice, name: String) -> Bool {
         guard let data = try? JSONEncoder().encode(device) else { return false }
-        let name = accountName(accountId: device.accountId, peerDeviceId: device.peerDeviceId)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -117,24 +171,96 @@ final class BearyLANKeychainPSKStore: BearyLANPairingPSKStore {
         return false
     }
 
-    func load(accountId: Int, peerDeviceId: String) -> BearyLANPairedDevice? {
+    /// True when the item is gone afterwards (deleted or never there).
+    @discardableResult
+    private func deleteItem(name: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: accountName(accountId: accountId, peerDeviceId: peerDeviceId),
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrAccount as String: name,
         ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let stored = try? JSONDecoder().decode(BearyLANPairedDevice.self, from: data) else {
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    /// Names of every item under our prefix (attributes only). The service
+    /// is shared with the account vault, so foreign names are filtered out
+    /// before anything reads their data.
+    private func allNames() -> [String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
+              let list = items as? [[String: Any]] else {
+            return []
+        }
+        return list.compactMap { $0[kSecAttrAccount as String] as? String }
+            .filter { $0.hasPrefix(prefix) }
+    }
+
+    /// Deletes every legacy item for one peer. Call only after the record
+    /// is safely under the new key (or when unpairing).
+    private func deleteLegacyItems(peerDeviceId: String) {
+        for name in allNames() where legacyPeerDeviceId(from: name) == peerDeviceId {
+            deleteItem(name: name)
+        }
+    }
+
+    // MARK: BearyLANPairingPSKStore
+
+    @discardableResult
+    func save(_ device: BearyLANPairedDevice) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard writeRecord(device, name: accountName(peerDeviceId: device.peerDeviceId)) else {
+            return false
+        }
+        // A re-pair supersedes any legacy copy of this peer; leaving it
+        // would let a later read resurrect the old PSK.
+        deleteLegacyItems(peerDeviceId: device.peerDeviceId)
+        return true
+    }
+
+    func load(accountId: Int, peerDeviceId: String) -> BearyLANPairedDevice? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let current = readRecord(name: accountName(peerDeviceId: peerDeviceId)) {
+            return current
+        }
+        // No new-format record: look for a legacy one, first under the
+        // caller's account, then under any account (the pairing may have
+        // been made before an account switch, or as a different guest).
+        var legacyNames = [legacyAccountName(accountId: accountId, peerDeviceId: peerDeviceId)]
+        for name in allNames()
+        where legacyPeerDeviceId(from: name) == peerDeviceId && !legacyNames.contains(name) {
+            legacyNames.append(name)
+        }
+        let candidates = legacyNames.compactMap { name -> (name: String, record: BearyLANPairedDevice)? in
+            guard let record = readRecord(name: name) else { return nil }
+            return (name, record)
+        }
+        // The same peer paired under two accounts holds two PSKs; the peer
+        // side kept only the latest pairing, so the newest record wins.
+        guard let winner = candidates.max(by: { $0.record.pairedAtMs < $1.record.pairedAtMs }) else {
             return nil
         }
-        return stored
+        if writeRecord(winner.record, name: accountName(peerDeviceId: peerDeviceId)) {
+            for candidate in candidates {
+                deleteItem(name: candidate.name)
+            }
+        }
+        return winner.record
     }
 
     func loadAll(accountId: Int) -> [BearyLANPairedDevice] {
+        lock.lock()
+        defer { lock.unlock() }
+        // accountId is a compatibility parameter only: every pairing on
+        // this device is listed, whichever account made it.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -147,15 +273,46 @@ final class BearyLANKeychainPSKStore: BearyLANPairingPSKStore {
               let list = items as? [[String: Any]] else {
             return []
         }
-        var devices: [BearyLANPairedDevice] = []
+        // One winner per peer: a new-format record beats any legacy copy;
+        // among legacy copies the newest pairing wins (see load).
+        var winners: [String: (record: BearyLANPairedDevice, isLegacy: Bool)] = [:]
+        var legacyNamesByPeer: [String: [String]] = [:]
         for item in list {
             guard let name = item[kSecAttrAccount as String] as? String,
-                  peerDeviceId(from: name, accountId: accountId) != nil,
+                  name.hasPrefix(prefix),
                   let data = item[kSecValueData as String] as? Data,
                   let stored = try? JSONDecoder().decode(BearyLANPairedDevice.self, from: data) else {
                 continue
             }
-            devices.append(stored)
+            let peer = stored.peerDeviceId
+            if name == accountName(peerDeviceId: peer) {
+                winners[peer] = (stored, false)
+            } else if legacyPeerDeviceId(from: name) == peer {
+                legacyNamesByPeer[peer, default: []].append(name)
+                if let existing = winners[peer],
+                   !existing.isLegacy || existing.record.pairedAtMs >= stored.pairedAtMs {
+                    continue
+                }
+                winners[peer] = (stored, true)
+            }
+            // A name matching neither shape for its record is left alone:
+            // it is not ours to migrate or delete.
+        }
+        var devices: [BearyLANPairedDevice] = []
+        for (peer, winner) in winners {
+            if winner.isLegacy {
+                if writeRecord(winner.record, name: accountName(peerDeviceId: peer)) {
+                    for name in legacyNamesByPeer[peer] ?? [] {
+                        deleteItem(name: name)
+                    }
+                }
+            } else {
+                // Superseded legacy copies of a migrated/re-paired peer.
+                for name in legacyNamesByPeer[peer] ?? [] {
+                    deleteItem(name: name)
+                }
+            }
+            devices.append(winner.record)
         }
         devices.sort { $0.pairedAtMs < $1.pairedAtMs }
         return devices
@@ -163,13 +320,16 @@ final class BearyLANKeychainPSKStore: BearyLANPairingPSKStore {
 
     @discardableResult
     func remove(accountId: Int, peerDeviceId: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountName(accountId: accountId, peerDeviceId: peerDeviceId),
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        lock.lock()
+        defer { lock.unlock() }
+        // New key, the caller's legacy key, and any other legacy copy:
+        // unpair must not leave a record a later read would migrate back.
+        var removed = deleteItem(name: accountName(peerDeviceId: peerDeviceId))
+        removed = deleteItem(name: legacyAccountName(accountId: accountId, peerDeviceId: peerDeviceId)) && removed
+        for name in allNames() where legacyPeerDeviceId(from: name) == peerDeviceId {
+            removed = deleteItem(name: name) && removed
+        }
+        return removed
     }
 }
 
@@ -493,18 +653,23 @@ final class BearyLANPairingManager {
         return store.save(record)
     }
 
+    /// Every pairing on this device. accountId is retained for call-site
+    /// compatibility and no longer filters: pairings belong to the device,
+    /// not to whichever account was signed in when they were made.
     func pairedDevices(accountId: Int) -> [BearyLANPairedDevice] {
         return store.loadAll(accountId: accountId)
     }
 
-    /// True when a pairing exists for this (accountId, peer) AND the peer
-    /// still uses the account it paired with. A peer that switched accounts
-    /// fails this check and must pair again.
+    /// True when a pairing exists for this peer with a usable PSK. The PSK
+    /// is the whole credential: peerAccountId is accepted for call-site
+    /// compatibility (and old peers still send their uid) but never
+    /// compared, so a peer that switched accounts -- or paired as a guest
+    /// -- stays paired instead of being forced to pair again.
     func isPairingValid(accountId: Int, peerDeviceId: String, peerAccountId: Int) -> Bool {
         guard let record = store.load(accountId: accountId, peerDeviceId: peerDeviceId) else {
             return false
         }
-        return record.peerAccountId == peerAccountId && record.pskData != nil
+        return record.pskData != nil
     }
 
     /// Unpair: deletes the local PSK. The other side can no longer connect.
@@ -640,6 +805,9 @@ enum BearyLANPairingConstants {
 ///   pair-hello { peerDeviceId, peerDeviceName, accountId }
 ///   pair-key   { pskBase64, peerDeviceId, peerDeviceName, accountId }
 ///   pair-error { reason }  ("code-voided" when the display side voided the code)
+/// accountId is the sender's current uid (0 as guest), sent only so an older
+/// peer that still checks it can pair during the transition; this build
+/// stores it on the record but never validates it, and accepts its absence.
 final class BearyLANPairingSession {
 
     private weak var manager: BearyLANPairingManager?
@@ -765,10 +933,12 @@ final class BearyLANPairingSession {
         guard message.kind == BearyLANMessage.Kind.pairHello,
               let payload = message.payload,
               let peerDeviceId = payload["peerDeviceId"] as? String,
-              let peerAccountId = payload["accountId"] as? Int,
               !peerDeviceId.isEmpty else {
             return
         }
+        // Not validated (single bucket); stored for record compatibility.
+        // Absent or guest reads as 0.
+        let peerAccountId = payload["accountId"] as? Int ?? 0
         // The TLS handshake already proved the peer knows the code; the hello
         // binds the code to this peer. Consume the code (one-time use). If
         // the code has expired or been voided since display, refuse instead
@@ -838,12 +1008,14 @@ final class BearyLANPairingSession {
                   let payload = message.payload,
                   let pskBase64 = payload["pskBase64"] as? String,
                   let psk = Data(base64Encoded: pskBase64),
-                  let peerDeviceId = payload["peerDeviceId"] as? String,
-                  let peerAccountId = payload["accountId"] as? Int else {
+                  let peerDeviceId = payload["peerDeviceId"] as? String else {
                 completeOnce(.failure(.handshakeFailed))
                 self.finish()
                 return
             }
+            // Not validated (single bucket); stored for record
+            // compatibility. Absent or guest reads as 0.
+            let peerAccountId = payload["accountId"] as? Int ?? 0
             let peerDeviceName = payload["peerDeviceName"] as? String
             _ = manager.savePairing(
                 accountId: self.accountId, peerDeviceId: peerDeviceId,

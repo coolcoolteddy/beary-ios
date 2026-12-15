@@ -177,10 +177,7 @@ final class BearyLivePhotoLoader {
     }
 
     private func bucket() -> String {
-        if let id = BearyImageLoader.shared.currentAccountId {
-            return String(id)
-        }
-        return "local"
+        "local" // 单桶：缓存不认账号
     }
 
     private func memoryKey(bucket: String, liveKey: String) -> NSString {
@@ -225,7 +222,7 @@ final class BearyLivePhotoLoader {
     /// 写盘侧的校验＋落盘在同一锁内，两者任一先行，最终状态都是目录已删、
     /// 旧写入未落盘。
     func purgeAccount(_ id: Int) {
-        let bucket = "\(id)"
+        let bucket = "local"
         stateLock.lock()
         let stale = inFlightTasks[bucket] ?? []
         inFlightTasks[bucket] = nil

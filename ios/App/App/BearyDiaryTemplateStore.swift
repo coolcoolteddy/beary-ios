@@ -25,6 +25,10 @@ enum BearyDiaryTemplateStore {
     }
 
     static func fileURL(accountId: Int) -> URL? {
+        legacyFileURL(accountId: -1)
+    }
+
+    static func legacyFileURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("beary_diary_templates_\(accountId).json")
     }
@@ -107,8 +111,37 @@ enum BearyDiaryTemplateStore {
     /// 为主，输家换新 id 追加为冲突副本。预置 id 不并（预置
     /// 本不落盘，游客文件里出现只可能是脏数据）。写盘回读校验
     /// 成功才删游客源文件；任一侧损坏保留源、下次登录重试。
+    /// 单桶迁移：存量账号模板并入单桶，源不删（留存由迁移引擎管）。
+    @discardableResult
+    static func mergeLegacyTemplates(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == -1 { return true }
+        guard let sourceURL = legacyFileURL(accountId: sourceAccountId) else { return false }
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return true }
+        guard let data = try? Data(contentsOf: sourceURL),
+              let source = try? JSONDecoder().decode(State.self, from: data),
+              var target = loadStateStrict(accountId: -1) else { return false }
+        let incoming = source.templates.filter { !$0.id.hasPrefix("preset-") }
+        if incoming.isEmpty { return true }
+        for template in incoming {
+            guard let index = target.templates.firstIndex(where: { $0.id == template.id }) else {
+                target.templates.append(template)
+                continue
+            }
+            let existing = target.templates[index]
+            if existing.name == template.name && existing.body == template.body { continue }
+            let existingStamp = max(existing.updatedAt, existing.createdAt)
+            let incomingStamp = max(template.updatedAt, template.createdAt)
+            var loser = incomingStamp > existingStamp ? existing : template
+            if incomingStamp > existingStamp { target.templates[index] = template }
+            loser.id = UUID().uuidString
+            target.templates.append(loser)
+        }
+        return saveState(accountId: -1, state: target)
+    }
+
     @discardableResult
     static func mergeGuestTemplates(into accountId: Int, guestAccountId: Int = -1) -> Bool {
+        if accountId == guestAccountId { return true }
         guard accountId != guestAccountId,
               let guest = loadStateStrict(accountId: guestAccountId),
               var target = loadStateStrict(accountId: accountId) else { return false }
@@ -133,9 +166,7 @@ enum BearyDiaryTemplateStore {
             target.templates.append(loser)
         }
         guard saveState(accountId: accountId, state: target) else { return false }
-        if let guestURL = fileURL(accountId: guestAccountId) {
-            try? FileManager.default.removeItem(at: guestURL)
-        }
+        // 单桶后 guest 即活桶，不清源。
         return true
     }
 

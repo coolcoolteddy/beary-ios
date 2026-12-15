@@ -21,7 +21,7 @@ enum BearyDraftImageStore {
     static func directory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
         guard let base = FileManager.appSupportDirectory else { return nil }
-        let dir = base.appendingPathComponent("\(directoryName)_\(accountId)", isDirectory: true)
+        let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }

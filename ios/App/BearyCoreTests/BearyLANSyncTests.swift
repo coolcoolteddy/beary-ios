@@ -7,7 +7,8 @@ import XCTest
 // Covers, without any real device:
 //   - pairing crypto: PSK generation, code-derived PSK, code expiry,
 //     one-time use, the 5-attempt lockout, failure backoff, surfaced failure
-//     counts, Keychain round-trip, account-switch invalidation, unpair;
+//     counts, Keychain round-trip + legacy-key migration, pairing surviving
+//     an account switch, unpair;
 //   - frame codec: JSON + media-part encode/decode, partial delivery,
 //     several frames in one chunk;
 //   - loopback: a real NWListener + NWConnection on localhost carrying a
@@ -33,18 +34,16 @@ import XCTest
 // MARK: - Test doubles
 
 /// In-memory pairing store (substitutes for the Keychain in tests).
+/// Mirrors the production store's single-bucket keying: peer device ID
+/// alone, accountId ignored.
 final class BearyLANTestPSKStore: BearyLANPairingPSKStore {
     private var records: [String: BearyLANPairedDevice] = [:]
     private let lock = NSLock()
 
-    private func key(accountId: Int, peerDeviceId: String) -> String {
-        return "\(accountId)/\(peerDeviceId)"
-    }
-
     @discardableResult
     func save(_ device: BearyLANPairedDevice) -> Bool {
         lock.lock()
-        records[key(accountId: device.accountId, peerDeviceId: device.peerDeviceId)] = device
+        records[device.peerDeviceId] = device
         lock.unlock()
         return true
     }
@@ -52,20 +51,19 @@ final class BearyLANTestPSKStore: BearyLANPairingPSKStore {
     func load(accountId: Int, peerDeviceId: String) -> BearyLANPairedDevice? {
         lock.lock()
         defer { lock.unlock() }
-        return records[key(accountId: accountId, peerDeviceId: peerDeviceId)]
+        return records[peerDeviceId]
     }
 
     func loadAll(accountId: Int) -> [BearyLANPairedDevice] {
         lock.lock()
         defer { lock.unlock() }
-        return records.values.filter { $0.accountId == accountId }
-            .sorted { $0.pairedAtMs < $1.pairedAtMs }
+        return records.values.sorted { $0.pairedAtMs < $1.pairedAtMs }
     }
 
     @discardableResult
     func remove(accountId: Int, peerDeviceId: String) -> Bool {
         lock.lock()
-        let removed = records.removeValue(forKey: key(accountId: accountId, peerDeviceId: peerDeviceId)) != nil
+        let removed = records.removeValue(forKey: peerDeviceId) != nil
         lock.unlock()
         return removed
     }
@@ -345,13 +343,57 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(loaded?.pskData, psk)
         XCTAssertEqual(loaded?.peerDeviceName, "Test Peer")
         XCTAssertEqual(store.loadAll(accountId: testAccountId).map { $0.peerDeviceId }, [peerId])
-        XCTAssertNil(store.load(accountId: otherAccountId, peerDeviceId: peerId))
+        // Single bucket: the record is keyed by peer alone, so reading it
+        // under another account (or as guest) finds the same pairing.
+        XCTAssertEqual(store.load(accountId: otherAccountId, peerDeviceId: peerId)?.pskData, psk)
+        XCTAssertEqual(store.load(accountId: 0, peerDeviceId: peerId)?.pskData, psk)
+        XCTAssertTrue(store.remove(accountId: otherAccountId, peerDeviceId: peerId))
+        XCTAssertNil(store.load(accountId: testAccountId, peerDeviceId: peerId))
+        keychainPeerId = nil
+    }
+
+    func testKeychainLegacyKeyMigratesOnRead() throws {
+        guard Self.keychainAvailableForTests() else {
+            throw XCTSkip("Keychain unavailable in this test host")
+        }
+        let store = BearyLANKeychainPSKStore()
+        let peerId = "test-peer-" + UUID().uuidString
+        keychainPeerId = peerId
+        let psk = BearyLANPairingManager.generatePSK()
+        let record = BearyLANPairedDevice(
+            accountId: testAccountId, peerDeviceId: peerId, peerDeviceName: "Legacy Peer",
+            peerAccountId: testAccountId, pskBase64: psk.base64EncodedString(),
+            pairedAtMs: Date().timeIntervalSince1970 * 1000
+        )
+        // Plant the record under the pre-single-bucket key only, as an
+        // upgraded install would find it.
+        let legacyName = "beary.lan.\(testAccountId).\(peerId)"
+        let plant: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.teddyhn.beary.account-vault",
+            kSecAttrAccount as String: legacyName,
+            kSecValueData as String: try JSONEncoder().encode(record),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        XCTAssertEqual(SecItemAdd(plant as CFDictionary, nil), errSecSuccess)
+        // Reading under a different account (switched since pairing) still
+        // finds it, moves it to the peer-only key, and drops the legacy item.
+        XCTAssertEqual(store.load(accountId: otherAccountId, peerDeviceId: peerId)?.pskData, psk)
+        let legacyQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.teddyhn.beary.account-vault",
+            kSecAttrAccount as String: legacyName,
+        ]
+        XCTAssertEqual(
+            SecItemCopyMatching(legacyQuery as CFDictionary, nil), errSecItemNotFound
+        )
+        XCTAssertEqual(store.load(accountId: 0, peerDeviceId: peerId)?.pskData, psk)
         XCTAssertTrue(store.remove(accountId: testAccountId, peerDeviceId: peerId))
         XCTAssertNil(store.load(accountId: testAccountId, peerDeviceId: peerId))
         keychainPeerId = nil
     }
 
-    func testAccountSwitchInvalidatesPairing() {
+    func testAccountSwitchKeepsPairing() {
         let store = BearyLANTestPSKStore()
         let manager = makeManager(peerId: "switch-peer", store: store)
         let psk = BearyLANPairingManager.generatePSK()
@@ -362,13 +404,24 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertTrue(manager.isPairingValid(
             accountId: testAccountId, peerDeviceId: "other-peer", peerAccountId: testAccountId
         ))
-        // The peer switched accounts after pairing: the pairing is invalid
-        // and must be redone, even though the PSK is unchanged.
-        XCTAssertFalse(manager.isPairingValid(
+        // Single bucket: either side switching accounts (or going guest)
+        // keeps the pairing; the PSK is the whole credential.
+        XCTAssertTrue(manager.isPairingValid(
             accountId: testAccountId, peerDeviceId: "other-peer", peerAccountId: otherAccountId
         ))
-        XCTAssertFalse(manager.isPairingValid(
+        XCTAssertTrue(manager.isPairingValid(
             accountId: otherAccountId, peerDeviceId: "other-peer", peerAccountId: testAccountId
+        ))
+        XCTAssertTrue(manager.isPairingValid(
+            accountId: 0, peerDeviceId: "other-peer", peerAccountId: 0
+        ))
+        XCTAssertEqual(
+            manager.pairedDevices(accountId: otherAccountId).map { $0.peerDeviceId },
+            ["other-peer"]
+        )
+        // An unpaired peer is still invalid, whatever account it claims.
+        XCTAssertFalse(manager.isPairingValid(
+            accountId: testAccountId, peerDeviceId: "stranger-peer", peerAccountId: testAccountId
         ))
     }
 

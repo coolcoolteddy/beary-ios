@@ -55,6 +55,9 @@ final class BearyWelcomeViewController: UIViewController {
     private let googleButton = BearyButton(style: .heroSurface)
     /// 不登录也能写（小字链接，走 onCancelled 回游客态）。
     private let guestButton = BearyHit44Button()
+    /// 单桶备份提醒（2026-12-15 Li 定）：登录只同步会员和设置、
+    /// 日记不在服务器上，页脚常驻灰字多行，放在游客链接与法律行之间。
+    private let backupReminderLabel = UILabel()
     private let legalLabel = BearyLegalTextView()
     /// 取消钮（仅已有登录会话时显示，见 buildCancelButton）。
     private let cancelButton = BearyButton.closeButton()
@@ -374,12 +377,25 @@ final class BearyWelcomeViewController: UIViewController {
         guestButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(guestButton)
 
+        // 单桶备份提醒：常驻灰字多行（与法律行同字号档），居中排，
+        // 登录前就说清日记不在服务器上、备份去哪开。邮箱子页不重复放
+        // （进邮箱页前已在本页看到，子页再放一遍只会挤输入区）。
+        backupReminderLabel.translatesAutoresizingMaskIntoConstraints = false
+        backupReminderLabel.text = NSLocalizedString("login.welcome.backup_reminder", comment: "")
+        backupReminderLabel.font = BearyDynamicType.welcomeLegalFont()
+        backupReminderLabel.adjustsFontForContentSizeCategory = true
+        backupReminderLabel.textColor = BearyColors.gray
+        backupReminderLabel.textAlignment = .center
+        backupReminderLabel.numberOfLines = 0
+        loginStack.addArrangedSubview(backupReminderLabel)
+
         configureLegalLine()
         loginStack.addArrangedSubview(legalLabel)
 
-        // 按钮到游客链接 20、链接到法律行 12（纵向节奏拉开）。
+        // 按钮到游客链接 20、链接到提醒 12、提醒到法律行 8（纵向节奏拉开）。
         loginStack.setCustomSpacing(BearySpace.xl, after: secondaryRow)
         loginStack.setCustomSpacing(BearySpace.md, after: guestButton)
+        loginStack.setCustomSpacing(BearySpace.sm, after: backupReminderLabel)
 
         // C7：iPad 600 居中（反馈页同款；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 600 上限打架；
@@ -1264,5 +1280,42 @@ private final class BearyEnvelopeStackView: UIView {
 private final class BearyLegalTextView: UITextView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: 0, dy: -BearySpace.md).contains(point)
+    }
+}
+
+/// 登录成功后只弹一次的备份提醒（2026-12-15 单桶定版）。
+/// 本文件只备好弹窗、不自挂：登录结论交容器后，容器还要依次处理
+/// 邀请绑定 toast、引导与开编辑器，在欢迎页 concludeLoggedIn 里
+/// 直接弹会与 dismiss／toast／编辑器抢时序。建议挂点：容器
+/// followUp 里邀请 toast 落定、且本轮不开编辑器时，从当前顶层
+/// presenter 调 presentIfNeeded；本轮要开编辑器则把 completion
+/// 接在编辑器关闭后（或干脆下一轮冷启动再弹，标记未落不会丢）。
+/// 已弹过（UserDefaults 标记）时不弹、直接跑 completion，方便串联。
+enum BearyLoginBackupReminder {
+
+    private static let shownKey = "beary.loginBackupReminder.shown.v1"
+    /// 防同轮重复调用叠弹（标记在用户关掉弹窗时才落）。
+    private static var isPresenting = false
+
+    static func presentIfNeeded(from presenter: UIViewController, completion: (() -> Void)? = nil) {
+        guard !UserDefaults.standard.bool(forKey: shownKey), !isPresenting else {
+            completion?()
+            return
+        }
+        isPresenting = true
+        let finish = {
+            isPresenting = false
+            UserDefaults.standard.set(true, forKey: shownKey)
+            completion?()
+        }
+        BearyConfirmSheet.show(
+            from: presenter,
+            title: NSLocalizedString("login.welcome.backup_reminder_title", comment: ""),
+            message: NSLocalizedString("login.welcome.backup_reminder", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default, handler: finish),
+            ],
+            onDismissWithoutAction: finish
+        )
     }
 }

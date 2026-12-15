@@ -131,38 +131,6 @@ final class BearyProfileAssetsSyncTests: XCTestCase {
         XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "aaa")
     }
 
-    func testAdoptGuestAvatarLWWUnion() {
-        let accountId = 987_002
-        let keys = [BearyProfileAssetsStore.key(accountId: accountId),
-                    BearyProfileAssetsStore.key(accountId: -1)]
-        let savedGuest = UserDefaults.standard.data(forKey: keys[1])
-        defer {
-            UserDefaults.standard.removeObject(forKey: keys[0])
-            if let savedGuest {
-                UserDefaults.standard.set(savedGuest, forKey: keys[1])
-            } else {
-                UserDefaults.standard.removeObject(forKey: keys[1])
-            }
-        }
-        UserDefaults.standard.removeObject(forKey: keys[0])
-        UserDefaults.standard.removeObject(forKey: keys[1])
-
-        BearyProfileAssetsStore.setAvatar(hash: "guesthash", accountId: -1, nowMs: 1000)
-        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId))
-        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "guesthash")
-        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.updatedAt, 1000)
-
-        // 账号墓碑更新时压过游客旧头像，移除意图不复活。
-        BearyProfileAssetsStore.removeAvatar(accountId: accountId, nowMs: 2000)
-        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId))
-        XCTAssertNil(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash)
-
-        // 游客头像更新时胜出（旧口径账号已有记录就整条漏并）。
-        BearyProfileAssetsStore.setAvatar(hash: "guestnewer", accountId: -1, nowMs: 3000)
-        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId))
-        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "guestnewer")
-    }
-
     func testStoreAssetDataVerifiesHashAndLandsInPersistentDirectory() {
         let data = Data("beary-profile-assets-test-\(UUID().uuidString)".utf8)
         guard let hash = BearyProfileAssetsStore.storeAssetData(data) else {
@@ -271,32 +239,6 @@ extension BearyProfileAssetsSyncTests {
         // 删一个腾位后可再加。
         BearyProfileAssetsStore.removeEmoji(hash: "f0", accountId: accountId)
         XCTAssertEqual(BearyProfileAssetsStore.addEmoji(hash: "overflow", accountId: accountId), .added)
-    }
-
-    func testAdoptGuestEmojisUnionIntoNonEmptyAccount() {
-        let accountId = 987_103
-        let keys = [BearyProfileAssetsStore.key(accountId: accountId),
-                    BearyProfileAssetsStore.key(accountId: -1)]
-        let savedGuest = UserDefaults.standard.data(forKey: keys[1])
-        defer {
-            UserDefaults.standard.removeObject(forKey: keys[0])
-            if let savedGuest {
-                UserDefaults.standard.set(savedGuest, forKey: keys[1])
-            } else {
-                UserDefaults.standard.removeObject(forKey: keys[1])
-            }
-        }
-        UserDefaults.standard.removeObject(forKey: keys[0])
-        UserDefaults.standard.removeObject(forKey: keys[1])
-
-        _ = BearyProfileAssetsStore.addEmoji(hash: "account1", accountId: accountId, nowMs: 5)
-        _ = BearyProfileAssetsStore.addEmoji(hash: "guest1", accountId: -1, nowMs: 10)
-        // 账号已有记录也并集（旧口径整集漏并）。
-        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
-        XCTAssertEqual(Set(BearyProfileAssetsStore.liveEmojiHashes(accountId: accountId)),
-                       ["account1", "guest1"])
-        // 重复并入无变化。
-        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId))
     }
 
     func testEmojiMigrationPlanSkipsMappedAndDedups() {
@@ -437,45 +379,46 @@ extension BearyProfileAssetsSyncTests {
             true)
     }
 
-    func testAdoptGuestCommentsUnionIntoNonEmptyAccount() {
-        let accountId = 987_202
-        let keys = [BearyProfileAssetsStore.key(accountId: accountId),
-                    BearyProfileAssetsStore.key(accountId: -1)]
-        let savedGuest = UserDefaults.standard.data(forKey: keys[1])
+    func testMergeLegacySetUnionIntoSingleBucket() {
+        let legacyId = 987_301
+        let legacyKey = "beary.v2.profileAssets.\(legacyId)"
+        let singleKey = BearyProfileAssetsStore.key(accountId: -1)
+        let saved = UserDefaults.standard.data(forKey: singleKey)
         defer {
-            UserDefaults.standard.removeObject(forKey: keys[0])
-            if let savedGuest {
-                UserDefaults.standard.set(savedGuest, forKey: keys[1])
+            UserDefaults.standard.removeObject(forKey: legacyKey)
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: singleKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: keys[1])
+                UserDefaults.standard.removeObject(forKey: singleKey)
             }
         }
-        UserDefaults.standard.removeObject(forKey: keys[0])
-        UserDefaults.standard.removeObject(forKey: keys[1])
-
-        // 账号已有评论、游客也有：并集并入，示例篇不并。
+        UserDefaults.standard.removeObject(forKey: singleKey)
+        // 单桶已有表情与评论；存量账号有更新头像、表情、评论（含示例篇）。
+        _ = BearyProfileAssetsStore.addEmoji(hash: "local1", accountId: -1, nowMs: 5)
         _ = BearyProfileAssetsStore.addComment(
-            entryId: "b_1", content: "account", imageHash: nil,
-            accountId: accountId, uuid: "a1", createdAtMs: 10)
-        _ = BearyProfileAssetsStore.addComment(
-            entryId: "b_1", content: "guest", imageHash: nil,
-            accountId: -1, uuid: "g1", createdAtMs: 20)
-        _ = BearyProfileAssetsStore.addComment(
-            entryId: "sample-1", content: "sample", imageHash: nil,
-            accountId: -1, uuid: "g2", createdAtMs: 30)
-        XCTAssertTrue(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
+            entryId: "b_1", content: "local", imageHash: nil,
+            accountId: -1, uuid: "a1", createdAtMs: 10)
+        let legacy = BearyProfileAssetsSet(
+            avatar: BearyAvatarSyncRecord(hash: "legacyhash", updatedAt: 1000, deviceId: "device-a"),
+            emojis: [BearyEmojiSyncRecord(hash: "legacy1", addedAt: 10, deleted: false)],
+            comments: [
+                BearyCommentSyncRecord(uuid: "g1", entryId: "b_1", content: "legacy",
+                                       imageHash: nil, createdAt: 20, deleted: false),
+                BearyCommentSyncRecord(uuid: "g2", entryId: "sample-1", content: "sample",
+                                       imageHash: nil, createdAt: 30, deleted: false),
+            ])
+        UserDefaults.standard.set(try! JSONEncoder().encode(legacy), forKey: legacyKey)
+        XCTAssertTrue(BearyProfileAssetsStore.mergeLegacySet(from: legacyId))
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: -1).avatar.hash, "legacyhash")
+        XCTAssertEqual(Set(BearyProfileAssetsStore.liveEmojiHashes(accountId: -1)), ["local1", "legacy1"])
         XCTAssertEqual(
-            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
+            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: -1).map { $0.uuid },
             ["a1", "g1"])
-        XCTAssertTrue(
-            BearyProfileAssetsStore.liveComments(entryId: "sample-1", accountId: accountId).isEmpty)
-        // 重复并入无变化；账号墓碑压游客活记录不复活。
-        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
-        BearyProfileAssetsStore.removeComment(uuid: "g1", entryId: "b_1", accountId: accountId)
-        XCTAssertFalse(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId))
-        XCTAssertEqual(
-            BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: accountId).map { $0.uuid },
-            ["a1"])
+        XCTAssertTrue(BearyProfileAssetsStore.liveComments(entryId: "sample-1", accountId: -1).isEmpty)
+        // 源键不删，重复并入幂等。
+        XCTAssertNotNil(UserDefaults.standard.data(forKey: legacyKey))
+        XCTAssertTrue(BearyProfileAssetsStore.mergeLegacySet(from: legacyId))
+        XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: -1).count, 2)
     }
 
     func testFilteringCommentsExcludingDeviceOnlyEntries() {

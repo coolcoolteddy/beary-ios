@@ -311,91 +311,136 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         return entry
     }
 
-    func testMergeLocalBucketMovesEntriesAndClearsSource() {
+    // MARK: - 单桶迁移（2026-12-15）
+
+    private func writeLegacyDay(dayKey: String, entries: [Entry], accountId: Int? = nil) {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let data = try! encoder.encode(entries)
+        let dir = BearyEntrySyncStore.legacyAccountDir(accountId: accountId ?? testAccountId)!
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! data.write(to: dir.appendingPathComponent("\(dayKey).json"), options: .atomic)
+    }
+
+    private func purgeLegacyBucket() {
+        if let dir = BearyEntrySyncStore.legacyAccountDir(accountId: testAccountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        if let dir = BearyEntrySyncStore.legacyBackupDir(accountId: testAccountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        if let base = BearyEntrySyncStore.accountDir(accountId: localBucketId)?.deletingLastPathComponent(),
+           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in names where name.hasPrefix("beary_single_bucket_legacy_backup_\(testAccountId)_") {
+                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            }
+        }
+    }
+
+    func testSingleBucketMigrationMergesLegacyEntriesAndRetainsSource() {
         purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
         var deviceOnly = guestEntry(id: "g-device", createdAtMs: 1735689600000)
         deviceOnly.deviceOnly = true
         var vaulted = guestEntry(id: "g-vault", createdAtMs: 1735776000000)
         vaulted.archived = 1
         vaulted.faceLocked = 1
         let sample = guestEntry(id: "sample-1", createdAtMs: 1735689600000)
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [deviceOnly, sample]))
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-02", entries: [vaulted]))
+        writeLegacyDay(dayKey: "2025-01-01", entries: [deviceOnly, sample])
+        writeLegacyDay(dayKey: "2025-01-02", entries: [vaulted])
 
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: "Tester", authorHandle: "tester", shouldContinue: { true })
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
         XCTAssertTrue(outcome.fullySucceeded)
         XCTAssertEqual(outcome.mergedEntryCount, 2)
-        let day1 = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01") ?? []
+        let day1 = BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01") ?? []
         XCTAssertEqual(day1.map({ $0.id }), ["g-device"])
-        XCTAssertEqual(day1.first?.authorId, testAccountId)
-        XCTAssertEqual(day1.first?.authorName, "Tester")
-        XCTAssertEqual(day1.first?.isMine, true)
         XCTAssertEqual(day1.first?.deviceOnly, true)
         XCTAssertEqual(day1.first?.localOrigin, true)
-        let day2 = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02") ?? []
+        let day2 = BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-02") ?? []
         XCTAssertEqual(day2.first?.archived, 1)
         XCTAssertEqual(day2.first?.faceLocked, 1)
-        XCTAssertEqual(day2.first?.localOrigin, true)
-        // 源已清（含示例篇），重复并入为空操作（幂等）。
-        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01"))
-        let again = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: "Tester", authorHandle: "tester", shouldContinue: { true })
+        // 源不删（留存改名由 migrateLegacyBucketsToSingleBucket 做），
+        // 重复并入幂等不重复。
+        let again = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
         XCTAssertTrue(again.fullySucceeded)
-        XCTAssertEqual(again.mergedEntryCount, 0)
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.count, 1)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.count, 1)
     }
 
-    func testMergeLocalBucketConflictNewerSourceWinsWithSnapshot() {
+    func testSingleBucketMigrationConflictNewerLegacyWinsWithSnapshot() {
         purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
         var existing = BearySyncTestHelpers.makeEntry(id: "c1", createdAtMs: 1735689600000, updatedAtMs: 1735689600000, content: "old local")
         existing.localOrigin = true
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [existing]))
-        let incoming = guestEntry(id: "c1", createdAtMs: 1735689600000, updatedAtMs: 1735776000000, content: "new guest")
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [incoming]))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [existing]))
+        let incoming = guestEntry(id: "c1", createdAtMs: 1735689600000, updatedAtMs: 1735776000000, content: "new legacy")
+        writeLegacyDay(dayKey: "2025-01-01", entries: [incoming])
 
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
         XCTAssertTrue(outcome.fullySucceeded)
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.content, "new guest")
-        let snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "c1")
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.first?.content, "new legacy")
+        let snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: localBucketId, entryId: "c1")
         XCTAssertEqual(snapshots.first?.content, "old local")
     }
 
-    func testMergeLocalBucketConflictOlderSourceLosesWithSnapshot() {
+    func testSingleBucketMigrationArchivedLoserSkipsSnapshot() {
         purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        let existing = BearySyncTestHelpers.makeEntry(id: "c2", createdAtMs: 1735689600000, updatedAtMs: 1735776000000, content: "account newer")
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [existing]))
-        let incoming = guestEntry(id: "c2", createdAtMs: 1735689600000, updatedAtMs: 1735689600000, content: "guest older")
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [incoming]))
-
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertTrue(outcome.fullySucceeded)
-        XCTAssertEqual(outcome.mergedEntryCount, 0)
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.content, "account newer")
-        let snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "c2")
-        XCTAssertEqual(snapshots.first?.content, "guest older")
-        // 源已清：落败版已存快照，不留源重复并。
-        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01"))
-    }
-
-    func testMergeLocalBucketArchivedConflictSkipsSnapshot() {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        let existing = BearySyncTestHelpers.makeEntry(id: "c3", createdAtMs: 1735689600000, updatedAtMs: 1735776000000, content: "account newer")
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [existing]))
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        let existing = BearySyncTestHelpers.makeEntry(id: "c3", createdAtMs: 1735689600000, updatedAtMs: 1735776000000, content: "newer")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [existing]))
         var incoming = guestEntry(id: "c3", createdAtMs: 1735689600000, updatedAtMs: 1735689600000, content: "vault older")
         incoming.archived = 1
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [incoming]))
+        writeLegacyDay(dayKey: "2025-01-01", entries: [incoming])
 
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
         XCTAssertTrue(outcome.fullySucceeded)
-        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "c3").isEmpty)
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: localBucketId, entryId: "c3").isEmpty)
+        // 暗格标记取或：胜者也带暗格，不泄漏。
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.first?.archived, 1)
+    }
+
+    func testSingleBucketMigrationBadDayRetainedOthersMerge() {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        writeLegacyDay(dayKey: "2025-01-01", entries: [guestEntry(id: "g1", createdAtMs: 1735689600000)])
+        let sourceDir = BearyEntrySyncStore.legacyAccountDir(accountId: testAccountId)!
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: sourceDir.appendingPathComponent("2025-01-02.json").path, contents: Data("not-json".utf8)))
+
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertFalse(outcome.fullySucceeded)
+        XCTAssertEqual(outcome.failedDayKeys, ["2025-01-02"])
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.first?.id, "g1")
+        // 源保留重试：修好坏日后并完。
+        writeLegacyDay(dayKey: "2025-01-02", entries: [guestEntry(id: "g2", createdAtMs: 1735776000000)])
+        let retry = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertTrue(retry.fullySucceeded)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-02")?.first?.id, "g2")
+    }
+
+    func testSingleBucketMigrationBookmarksAndTrashUnion() {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        UserDefaults.standard.set(["keep": 100, "clash": 100],
+            forKey: BearyBookmarkSyncStore.key(accountId: localBucketId))
+        UserDefaults.standard.set(["keep": 100, "clash": 200, "legacy-only": 300],
+            forKey: "beary.v2.bookmarks.\(testAccountId)")
+        UserDefaults.standard.set(["removed-legacy": 400],
+            forKey: "beary.v2.bookmarks.removed.\(testAccountId)")
+        defer {
+            UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.\(testAccountId)")
+            UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.removed.\(testAccountId)")
+        }
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertTrue(outcome.fullySucceeded)
+        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: localBucketId),
+                       ["keep": 100, "clash": 200, "legacy-only": 300])
+        XCTAssertEqual(BearyBookmarkSyncStore.removedTable(accountId: localBucketId),
+                       ["removed-legacy": 400])
     }
 
     func testConflictSnapshotsLoadAllAndDeleteSingle() {
@@ -421,174 +466,6 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let v2 = BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId)[0]
         XCTAssertTrue(BearySyncConflictSnapshotStore.deleteConflictSnapshot(accountId: testAccountId, snapshot: v2))
         XCTAssertTrue(BearySyncConflictSnapshotStore.loadAllConflictSnapshots(accountId: testAccountId).isEmpty)
-    }
-
-    func testMergeLocalBucketBadDayRetainedOthersMerge() {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01",
-            entries: [guestEntry(id: "g1", createdAtMs: 1735689600000)]))
-        let sourceDir = BearyEntrySyncStore.accountDir(accountId: localBucketId)!
-        try? FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
-        XCTAssertTrue(FileManager.default.createFile(
-            atPath: sourceDir.appendingPathComponent("2025-01-02.json").path, contents: Data("not-json".utf8)))
-
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertFalse(outcome.fullySucceeded)
-        XCTAssertEqual(outcome.failedDayKeys, ["2025-01-02"])
-        XCTAssertEqual(outcome.mergedEntryCount, 1)
-        // 好日已并已清，坏日源保留重试。
-        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01"))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: sourceDir.appendingPathComponent("2025-01-02.json").path))
-        // 修好坏日后重试并完。
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-02",
-            entries: [guestEntry(id: "g2", createdAtMs: 1735776000000)]))
-        let retry = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertTrue(retry.fullySucceeded)
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.id, "g2")
-    }
-
-    func testMergeLocalBucketAbortsWhenShouldContinueFalse() {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01",
-            entries: [guestEntry(id: "g1", createdAtMs: 1735689600000)]))
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { false })
-        XCTAssertTrue(outcome.aborted)
-        XCTAssertEqual(outcome.mergedEntryCount, 0)
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.count, 1)
-        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01"))
-    }
-
-    func testMergeLocalBucketSidecarsBooksVoiceAttachments() throws {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01",
-            entries: [guestEntry(id: "g1", createdAtMs: 1735689600000)]))
-        // 游客建本＋指派＋自定义封面。
-        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: localBucketId, name: "GuestBook", coverTheme: "china"))
-        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: localBucketId, entryId: "g1", bookId: book.id))
-        let coverName = try XCTUnwrap(BearyDiaryBookStore.saveCoverImage(
-            accountId: localBucketId, bookId: book.id, data: Data("cover".utf8)))
-        XCTAssertTrue(BearyDiaryBookStore.setCoverImageFileName(accountId: localBucketId, bookId: book.id, fileName: coverName))
-        // 语音文件（已发布篇命名）与附件目录（meta＋文件）。
-        let base = BearyEntrySyncStore.accountDir(accountId: localBucketId)!.deletingLastPathComponent()
-        let voiceDir = base.appendingPathComponent("beary_voice_\(localBucketId)")
-        try FileManager.default.createDirectory(at: voiceDir, withIntermediateDirectories: true)
-        XCTAssertTrue(FileManager.default.createFile(
-            atPath: voiceDir.appendingPathComponent("g1.m4a").path, contents: Data("voice".utf8)))
-        let attachment = BearyDiaryAttachment(
-            id: "a1", fileName: "note.txt", storedName: "note.txt", size: 4, mimeType: "text/plain")
-        BearyDiaryAttachmentStore.saveEntryAttachments([attachment], entryId: "g1", accountId: localBucketId)
-        let entryDir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: "g1", accountId: localBucketId))
-        XCTAssertTrue(FileManager.default.createFile(
-            atPath: entryDir.appendingPathComponent("note.txt").path, contents: Data("note".utf8)))
-
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertTrue(outcome.fullySucceeded)
-        XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: "g1", accountId: testAccountId), book.id)
-        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: coverName), Data("cover".utf8))
-        let targetVoice = base.appendingPathComponent("beary_voice_\(testAccountId)/g1.m4a")
-        XCTAssertEqual(try? Data(contentsOf: targetVoice), Data("voice".utf8))
-        XCTAssertEqual(BearyDiaryAttachmentStore.entryAttachments(entryId: "g1", accountId: testAccountId).first?.id, "a1")
-        let targetEntryDir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: "g1", accountId: testAccountId))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: targetEntryDir.appendingPathComponent("note.txt").path))
-        // 源 sidecar 已清（books／已发布篇语音／附件目录）。
-        XCTAssertNil(BearyDiaryBookStore.loadStateStrict(accountId: localBucketId)?.books.first)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: voiceDir.appendingPathComponent("g1.m4a").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: entryDir.path))
-    }
-
-    func testMergeLocalBucketBookmarksTrashTemplatesCheckpointsSnapshots() throws {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        // 账号已有收藏与回收站条目；游客收藏（活＋墓碑）与
-        // 回收站（新条目＋同 id 更新冲突）待并。
-        UserDefaults.standard.set(
-            ["keep": 100, "clash": 100],
-            forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
-        UserDefaults.standard.set(
-            ["keep": 100, "clash": 200, "guest-only": 300],
-            forKey: BearyBookmarkSyncStore.key(accountId: localBucketId))
-        UserDefaults.standard.set(
-            ["removed-guest": 400],
-            forKey: BearyBookmarkSyncStore.removedKey(accountId: localBucketId))
-        let accountTrash = TrashItem(
-            id: "t-clash", content: "account trash", createdAt: 1000,
-            publishAt: nil, deletedAt: 2000, daysLeft: 30)
-        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [accountTrash]))
-        let guestTrash = TrashItem(
-            id: "t-guest", content: "guest trash", createdAt: 1000,
-            publishAt: nil, deletedAt: 3000, daysLeft: 30)
-        let guestClash = TrashItem(
-            id: "t-clash", content: "guest trash newer", createdAt: 1000,
-            publishAt: nil, deletedAt: 4000, daysLeft: 30)
-        XCTAssertTrue(BearyTrashSyncStore.saveAll(
-            accountId: localBucketId, items: [guestTrash, guestClash]))
-        // 游客模板与编辑检查点与冲突快照。
-        XCTAssertTrue(BearyDiaryTemplateStore.saveState(
-            accountId: localBucketId,
-            state: .init(templates: [BearyDiaryTemplate(
-                id: "guest-template", name: "Guest", body: "body",
-                createdAt: 1000, updatedAt: 1000)])))
-        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
-            entryId: "g1", accountId: localBucketId, content: "checkpoint text",
-            title: nil, weather: nil, temperature: nil, locationName: nil,
-            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
-            locationCountry: nil, locationRegion: nil, locationCity: nil,
-            locationStreet: nil, images: [], updatedAt: 5000)
-        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: localBucketId))
-        XCTAssertTrue(BearySyncConflictSnapshotStore.saveConflictSnapshot(
-            accountId: localBucketId, entryId: "g1", content: "guest snapshot", title: nil))
-
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertTrue(outcome.fullySucceeded)
-        // 收藏并集 LWW：clash 取游客新时间，墓碑一并并入，源清。
-        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: testAccountId),
-                       ["keep": 100, "clash": 200, "guest-only": 300])
-        XCTAssertEqual(BearyBookmarkSyncStore.removedTable(accountId: testAccountId),
-                       ["removed-guest": 400])
-        XCTAssertTrue(BearyBookmarkSyncStore.allRecords(accountId: localBucketId).isEmpty)
-        // 回收站并集：游客条目打 localOrigin，同 id 新者胜，
-        // 输家存冲突快照，源清。
-        let trash = BearyTrashSyncStore.loadAll(accountId: testAccountId) ?? []
-        XCTAssertEqual(Set(trash.map { $0.id }), ["t-guest", "t-clash"])
-        XCTAssertEqual(trash.first(where: { $0.id == "t-guest" })?.isLocalOrigin, true)
-        XCTAssertEqual(trash.first(where: { $0.id == "t-clash" })?.content, "guest trash newer")
-        XCTAssertEqual(
-            BearySyncConflictSnapshotStore.loadConflictSnapshots(
-                accountId: testAccountId, entryId: "t-clash").first?.content,
-            "account trash")
-        XCTAssertNil(BearyTrashSyncStore.loadAll(accountId: localBucketId))
-        // 模板／检查点／快照并入，源清。
-        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).count, 1)
-        XCTAssertTrue(BearyDiaryTemplateStore.loadTemplates(accountId: localBucketId).isEmpty)
-        XCTAssertEqual(
-            BearyDraftStore.loadEditCheckpoint(entryId: "g1", forAccount: testAccountId)?.content,
-            "checkpoint text")
-        XCTAssertNil(BearyDraftStore.loadEditCheckpoint(entryId: "g1", forAccount: localBucketId))
-        XCTAssertEqual(
-            BearySyncConflictSnapshotStore.loadConflictSnapshots(
-                accountId: testAccountId, entryId: "g1").first?.content,
-            "guest snapshot")
-    }
-
-    func testMergeLocalBucketOnlyBookmarksStillMerges() {
-        purgeLocalBucketAndSidecars()
-        defer { purgeLocalBucketAndSidecars() }
-        // 只有收藏、没有任何条目文件时也不能早退漏并。
-        UserDefaults.standard.set(
-            ["only": 123],
-            forKey: BearyBookmarkSyncStore.key(accountId: localBucketId))
-        let outcome = BearyEntrySyncStore.mergeLocalBucket(
-            into: testAccountId, authorName: nil, authorHandle: nil, shouldContinue: { true })
-        XCTAssertTrue(outcome.fullySucceeded)
-        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: testAccountId), ["only": 123])
     }
 
     func testLocalOriginSaveDayNilKeepsAndExplicitFalseClears() {

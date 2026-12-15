@@ -288,7 +288,7 @@ final class BearyMineSearchIndex {
 
     private func dbURL(accountId: Int) -> URL? {
         FileManager.appSupportDirectory?
-            .appendingPathComponent("beary_mine_search_\(accountId).sqlite3")
+            .appendingPathComponent("beary_mine_search_-1.sqlite3")
     }
 
     private func openIfNeeded(accountId: Int) -> Bool {

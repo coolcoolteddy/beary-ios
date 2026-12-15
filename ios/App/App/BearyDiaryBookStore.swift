@@ -79,12 +79,21 @@ enum BearyDiaryBookStore {
     }
 
     static func fileURL(accountId: Int) -> URL? {
+        legacyFileURL(accountId: BearyEntrySyncStore.localBucketAccountId)
+    }
+
+    /// 存量账号文件（单桶迁移源，日常读写不走这里）。
+    static func legacyFileURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("beary_diary_books_\(accountId).json")
     }
 
     /// 自定义封面图片目录（Application Support/beary_diary_book_covers_<uid>/）。
     static func coverImageDirectory(accountId: Int) -> URL? {
+        legacyCoverImageDirectory(accountId: BearyEntrySyncStore.localBucketAccountId)
+    }
+
+    static func legacyCoverImageDirectory(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("beary_diary_book_covers_\(accountId)")
     }
@@ -177,9 +186,89 @@ enum BearyDiaryBookStore {
     // 返回 false，源保留下次登录重试（幂等）。并入有变化时记一笔
     // 本地改动，BookSync 随后 kick 把并入的本／指派推上账号同步。
 
+    /// 单桶迁移：存量账号日记本并入单桶。同 id 去重；同名不同 id
+    /// 合并到已有本（指派改指）；名字冲突但内容不同（封面等）时改名
+    /// 追加，不丢本。指派冲突按 assignmentUpdatedAt 新者胜。源文件
+    /// 不删（迁移留存 30 天由迁移引擎统一改名备份）。
+    @discardableResult
+    static func mergeLegacyBucket(from sourceAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
+        let targetAccountId = BearyEntrySyncStore.localBucketAccountId
+        if sourceAccountId == targetAccountId { return true }
+        guard let sourceURL = legacyFileURL(accountId: sourceAccountId) else { return false }
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return true }
+        guard let sourceData = try? Data(contentsOf: sourceURL),
+              let source = try? JSONDecoder().decode(State.self, from: sourceData),
+              var target = loadStateStrict(accountId: targetAccountId) else { return false }
+        if source.books.isEmpty && source.assignments.isEmpty { return true }
+        var changed = false
+        var idMap: [String: String] = [:]
+        for book in source.books {
+            if target.books.contains(where: { $0.id == book.id }) {
+                idMap[book.id] = book.id
+                continue
+            }
+            if let sameName = target.books.first(where: { $0.name == book.name }),
+               sameName.coverTheme == book.coverTheme,
+               sameName.customCoverImageKey == book.customCoverImageKey,
+               sameName.customCoverColorHex == book.customCoverColorHex {
+                idMap[book.id] = sameName.id
+                continue
+            }
+            var merged = book
+            if target.books.contains(where: { $0.name == merged.name }) {
+                var suffix = 2
+                while target.books.contains(where: { $0.name == "\(book.name)（\(suffix)）" }) { suffix += 1 }
+                merged.name = "\(book.name)（\(suffix)）"
+            }
+            merged.sortOrder = target.books.count
+            // 封面文件先拷（目标同名优先），拷失败整项判负保留源重试。
+            if let fileName = merged.customCoverImageFileName,
+               let sourceDir = legacyCoverImageDirectory(accountId: sourceAccountId),
+               let targetDir = coverImageDirectory(accountId: targetAccountId) {
+                let sourceFile = sourceDir.appendingPathComponent(fileName)
+                let destination = targetDir.appendingPathComponent(fileName)
+                if FileManager.default.fileExists(atPath: sourceFile.path),
+                   !FileManager.default.fileExists(atPath: destination.path) {
+                    do {
+                        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: sourceFile, to: destination)
+                    } catch { return false }
+                }
+            }
+            target.books.append(merged)
+            idMap[book.id] = merged.id
+            changed = true
+        }
+        let knownBookIds = Set(target.books.map { $0.id })
+        for (entryId, bookId) in source.assignments {
+            if excludingEntryIds.contains(entryId) { continue }
+            let mapped = idMap[bookId] ?? bookId
+            guard knownBookIds.contains(mapped) else { continue }
+            if let existing = target.assignments[entryId], existing != mapped {
+                let sourceStamp = source.assignmentUpdatedAt[entryId] ?? 0
+                let targetStamp = target.assignmentUpdatedAt[entryId] ?? 0
+                if sourceStamp <= targetStamp { continue }
+            } else if target.assignments[entryId] == mapped {
+                continue
+            }
+            target.assignments[entryId] = mapped
+            if let stamp = source.assignmentUpdatedAt[entryId] {
+                target.assignmentUpdatedAt[entryId] = max(stamp, target.assignmentUpdatedAt[entryId] ?? 0)
+            }
+            changed = true
+        }
+        if source.defaultsSeeded && !target.defaultsSeeded {
+            target.defaultsSeeded = true
+            changed = true
+        }
+        guard changed else { return true }
+        return saveState(accountId: targetAccountId, state: target)
+    }
+
     @discardableResult
     static func mergeLocalBucket(into targetAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
         let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
+        if targetAccountId == sourceAccountId { return true }
         guard targetAccountId != sourceAccountId,
               let source = loadStateStrict(accountId: sourceAccountId),
               var target = loadStateStrict(accountId: targetAccountId) else { return false }
@@ -236,13 +325,7 @@ enum BearyDiaryBookStore {
 
     /// 并入全部成功后清源：删 -1 桶日记本状态文件与封面目录。
     static func clearLocalBucketSource() {
-        let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
-        if let url = fileURL(accountId: sourceAccountId) {
-            try? FileManager.default.removeItem(at: url)
-        }
-        if let dir = coverImageDirectory(accountId: sourceAccountId) {
-            try? FileManager.default.removeItem(at: dir)
-        }
+        // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
     }
 
     @discardableResult

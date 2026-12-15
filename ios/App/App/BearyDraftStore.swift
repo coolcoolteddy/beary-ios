@@ -132,7 +132,7 @@ enum BearyDraftStore {
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
-        return base.appendingPathComponent("beary_draft_v3_\(accountId).json")
+        return base.appendingPathComponent("beary_draft_v3_-1.json")
     }
 
     /// 旧全局 v3 文件路径（仅迁移源，不再作为读写路径）。

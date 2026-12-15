@@ -75,7 +75,7 @@ enum BearyDiaryAttachmentStore {
     static func draftDirectory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
         guard let base = FileManager.appSupportDirectory else { return nil }
-        let dir = base.appendingPathComponent("\(draftDirectoryName)_\(accountId)", isDirectory: true)
+        let dir = base.appendingPathComponent("\(draftDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }
@@ -86,7 +86,7 @@ enum BearyDiaryAttachmentStore {
     static func entryRootDirectory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
         guard let base = FileManager.appSupportDirectory else { return nil }
-        let dir = base.appendingPathComponent("\(entryDirectoryName)_\(accountId)", isDirectory: true)
+        let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }
@@ -280,9 +280,55 @@ enum BearyDiaryAttachmentStore {
     // 草稿腿成败独立，源草稿若还在 -1 桶，附件须跟着留）。
     // 任一拷贝失败返回 false，源保留下次登录重试（幂等）。
 
+    /// 单桶迁移：存量账号附件（已发布篇目录＋草稿附件文件）拷入单桶，
+    /// 目标同名优先，源不删。
+    @discardableResult
+    static func mergeLegacyBucket(from sourceAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
+        if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
+        guard let base = FileManager.appSupportDirectory else { return false }
+        var ok = true
+        let sourceRoot = base.appendingPathComponent("\(entryDirectoryName)_\(sourceAccountId)", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sourceRoot.path),
+           let targetRoot = entryRootDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceRoot.path) else { return false }
+            for name in names where !excludingEntryIds.contains(name) {
+                let sourceDir = sourceRoot.appendingPathComponent(name, isDirectory: true)
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: sourceDir.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                let destination = targetRoot.appendingPathComponent(name, isDirectory: true)
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                do {
+                    try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: sourceDir, to: destination)
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    ok = false
+                }
+            }
+        }
+        let sourceDraftDir = base.appendingPathComponent("\(draftDirectoryName)_\(sourceAccountId)", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sourceDraftDir.path),
+           let targetDraftDir = draftDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDraftDir.path) else { return false }
+            for name in names {
+                let destination = targetDraftDir.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                do {
+                    try FileManager.default.createDirectory(at: targetDraftDir, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: sourceDraftDir.appendingPathComponent(name), to: destination)
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    ok = false
+                }
+            }
+        }
+        return ok
+    }
+
     @discardableResult
     static func mergeLocalBucket(into targetAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
         let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
+        if targetAccountId == sourceAccountId { return true }
         guard targetAccountId != sourceAccountId else { return false }
         var ok = true
         // 已发布篇附件：逐篇目录拷贝。
@@ -330,9 +376,7 @@ enum BearyDiaryAttachmentStore {
     /// 并入全部成功后清源：删 -1 桶已发布篇附件根目录
     /// （草稿附件目录不在此列，见上）。
     static func clearLocalBucketSource() {
-        if let root = entryRootDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
-            try? FileManager.default.removeItem(at: root)
-        }
+        // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
     }
 
     // MARK: - 无主文件回收

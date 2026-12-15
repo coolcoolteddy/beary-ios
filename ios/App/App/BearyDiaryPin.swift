@@ -35,11 +35,11 @@ enum BearyDiaryPin {
     /// 上锁同口径）；两桶互不串，登录后读的是账号桶、游客桶原样保留。
     static var currentPinnedEntryIds: Set<String> {
         get {
-            let userId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            let userId = SessionManager.localAccountId
             return pinnedEntryIdsByUserId[userId] ?? []
         }
         set {
-            let userId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            let userId = SessionManager.localAccountId
             if newValue.isEmpty {
                 pinnedEntryIdsByUserId.removeValue(forKey: userId)
             } else {

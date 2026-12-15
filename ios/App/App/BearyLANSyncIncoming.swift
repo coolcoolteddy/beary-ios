@@ -14,9 +14,12 @@ extension BearyLANSync {
 
     func handleIncomingMessage(_ message: BearyLANMessage, from connection: BearyLANConnection) {
         if message.kind == BearyLANMessage.Kind.request, message.op == Self.opHello {
+            // peerAccountId is not validated (single bucket; absent reads
+            // as 0); isPairingValid checks the pairing + PSK only. Our
+            // reply still carries our uid for older peers.
+            let peerAccountId = message.payload?["accountId"] as? Int ?? 0
             guard let payload = message.payload,
                   let peerDeviceId = payload["peerDeviceId"] as? String,
-                  let peerAccountId = payload["accountId"] as? Int,
                   let proto = payload["proto"] as? Int,
                   proto == BearyLANConstants.protocolVersion,
                   pairingManager.isPairingValid(accountId: accountId, peerDeviceId: peerDeviceId, peerAccountId: peerAccountId) else {

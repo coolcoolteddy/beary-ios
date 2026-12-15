@@ -1,10 +1,17 @@
 import UIKit
 
 // O-2 拆分：注销账户（自 BearySettingsViewController.swift 纯搬移，零行为变化）
+// 2026-12-15 单桶定版：注销只删服务器账号、本地日记不动，清本机
+// 日记走「数据与同步 → 清除本机数据」（本文件下半段）。
+
+/// 清除本机数据的防重入标记（extension 不能加存储属性，文件级静态）。
+private enum BearyClearLocalDataState {
+    static var isRunning = false
+}
 
 extension BearySettingsViewController {
 
-    // MARK: - 注销账户（一次确认，立即删除，2026-12-09 Li 定）
+    // MARK: - 注销账户（一次确认，立即删除，2026-12-09 Li 定；单桶后只删服务器）
 
     @objc func deleteButtonTapped() {
         guard !isDeleting else { return }
@@ -38,15 +45,10 @@ extension BearySettingsViewController {
                         self.setDeleteBusy(false)
                         return
                     }
-                    // 本地清理同步先行（opt-B21）：先落待清理标记、立即清
-                    // 本机该账号数据、清完删标记；1.2 秒窗口内杀 App 也不
-                    // 残留，清理中途被杀则冷启动按标记补清。onAccountDeleted
-                    // 仍在 1.2 秒后走（清 cookie/退出/关页，重复清为空操作）。
-                    if let accountId = requestAccountId {
-                        SessionManager.shared.markPendingAccountDeletion(accountId: accountId)
-                        SessionManager.shared.clearLocalDataForDeletedAccount(accountId: accountId)
-                        SessionManager.shared.clearPendingAccountDeletion()
-                    }
+                    // 单桶定版（2026-12-15）：注销只删服务器账号，本地
+                    // 日记不动——不再落待清理标记、不再清本机数据。
+                    // onAccountDeleted 仍在 1.2 秒后走（清 cookie/退出/
+                    // 关页）；容器侧若仍调清本地，须同步改掉（本文件外）。
                     // 网页口径：提示后 1.2 秒回首页；原生等价为提示后走 onAccountDeleted（容器清态并关闭本页）。
                     // 审计 P2：1.2 秒窗口内 isDeleting 保持 true，直至 onAccountDeleted 执行后才复位，
                     // 防止窗口内重复点注销。
@@ -81,5 +83,127 @@ extension BearySettingsViewController {
                 }
             }
         }
+    }
+
+    // MARK: - 清除本机数据（2026-12-15 单桶定版）
+
+    /// 入口在「数据与同步」卡末行，游客也可见。流程：确认清单 →
+    /// Face ID（App 锁同款 evaluate，生物识别或设备密码）→ 二次
+    /// 确认 → 后台按文件名前缀扫 Application Support 删除。
+    /// 账号、会员与设置不在清除范围；同步云端那份也不在这次清除里。
+    @objc func clearLocalDataButtonTapped() {
+        guard !BearyClearLocalDataState.isRunning else { return }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.title", comment: ""), message: NSLocalizedString("settings.clear_local_data.message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.confirm", comment: ""), style: .destructive, handler: { [weak self] in
+                self?.verifyThenConfirmClearLocalData()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
+    }
+
+    private func verifyThenConfirmClearLocalData() {
+        let reason = String(format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""), BearyAppLockSettings.biometryName)
+        BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
+            guard let self = self else { return }
+            guard success else {
+                self.showToast(message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
+                return
+            }
+            BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive, handler: { [weak self] in
+                    self?.performClearLocalData()
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ])
+        }
+    }
+
+    private func performClearLocalData() {
+        guard !BearyClearLocalDataState.isRunning else { return }
+        BearyClearLocalDataState.isRunning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failures = Self.clearSingleBucketLocalData()
+            DispatchQueue.main.async { [weak self] in
+                BearyClearLocalDataState.isRunning = false
+                guard let self = self else { return }
+                // 清后刷新走现有广播：时间线/合集靠同步完成广播静默
+                // 重拉本地（diaryFailed=false 才刷新），收藏与头像
+                // 资产各走自己的变更广播；小组件快照立即重算，
+                // 不留旧摘录。设置页同步状态行与存储用量当场刷新。
+                NotificationCenter.default.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
+                NotificationCenter.default.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
+                NotificationCenter.default.post(name: BearyProfileAssetsStore.changedName, object: nil)
+                BearyWidgetSnapshotWriter.refresh()
+                self.refreshSyncStatusRow()
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let measured = BearyStorageMeter.measure()
+                    DispatchQueue.main.async {
+                        self?.storageDetailLabel?.text = BearyStorageMeter.formatted(bytes: measured.appTotal)
+                    }
+                }
+                self.showToast(message: NSLocalizedString(failures == 0 ? "settings.clear_local_data.done" : "settings.clear_local_data.failed", comment: ""))
+            }
+        }
+    }
+
+    /// 单桶（-1）全部日记数据/附属/缓存/30 天旧桶备份：扫
+    /// Application Support 顶层、按文件名前缀删（目录整删）。
+    /// 返回删失败的条目数（0 为全清）。UserDefaults 只清日记相关
+    /// 键，账号/会员/设置键不动。共享媒体目录（内容寻址）不在
+    /// 清单内，未清——是否连带清待定，见报告。
+    private static func clearSingleBucketLocalData() -> Int {
+        var failures = 0
+        let filePrefixes = [
+            "beary_entry_sync_-1",
+            "beary_trash_sync_-1",
+            "beary_sync_conflict_snapshots_-1",
+            "beary_draft_v3_-1",
+            "beary_draft_images_-1",
+            "beary_diary_books_-1.json",
+            "beary_diary_book_covers_-1",
+            "beary_voice_-1",
+            "beary_draft_attachments_-1",
+            "beary_entry_attachments_-1",
+            "beary_diary_templates_-1.json",
+            "beary_edit_checkpoint_-1_",
+            "beary_own_media_-1",
+            "beary_mine_search_-1",
+            "beary_snapshot_cache_-1_",
+            "beary_single_bucket_legacy_backup_",
+            // 缓存类（正文副本/索引边车，单桶后同为 -1 桶）。
+            "beary_geocode_cache_-1",
+            "beary_calendar_snapshot_-1",
+            "beary_profile_stats_cache_-1",
+            "beary_profile_photos_cache_-1",
+            "beary_detail_cache_-1",
+            "beary_search_cache_-1",
+            "beary_profile_cache_-1",
+        ]
+        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in names where filePrefixes.contains(where: { name.hasPrefix($0) }) {
+                do {
+                    try FileManager.default.removeItem(at: base.appendingPathComponent(name))
+                } catch {
+                    failures += 1
+                }
+            }
+        } else {
+            failures += 1
+        }
+        let defaults = UserDefaults.standard
+        for key in [
+            "beary.v2.bookmarks.-1",
+            "beary.v2.bookmarks.removed.-1",
+            "beary.v2.profileAssets.-1",
+            "bearyRecentSearches_local",
+            "beary.lastUsedBookId.-1",
+        ] {
+            defaults.removeObject(forKey: key)
+        }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("beary.pastSelf.v1.-1") {
+            defaults.removeObject(forKey: key)
+        }
+        return failures
     }
 }

@@ -673,6 +673,9 @@ final class BearyChromeViewController: UIViewController {
         scheduleDeferredStartupMe()
         // 栏初始即显示（不再等网页首推）；启动落点：直接亮原生列表。
         setBarsVisible(true, animated: false)
+        // 单桶迁移（2026-12-15）：进主界面前同步并入存量账号桶，
+        // 幂等；失败源保留下次启动重试，不挡进主界面。
+        _ = BearyEntrySyncStore.migrateLegacyBucketsToSingleBucket()
         showPage(.timeline)
         updateStatusBarFromTrait()
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
@@ -734,21 +737,9 @@ final class BearyChromeViewController: UIViewController {
                 // 映射并入须在 BookSync 之前，防它先推拉覆盖）；
                 // 同号重复 refreshMe 不并入、直接 kick（源已清时并入
                 // 本是空操作，省一轮后台扫盘）。
-                if userChanged || !sessionFlipArmed {
-                    BearyEntrySync.shared.mergeLocalBucketThenKick(
-                        userId: uid, authorName: user?.displayName, authorHandle: user?.handle
-                    ) { [weak self] outcome in
-                        guard SessionManager.shared.currentUser?.id == uid else { return }
-                        BearyBookSync.shared.kickIfNeeded(userId: uid)
-                        if outcome.mergedEntryCount > 0, let self = self,
-                           let tl = self.timelineVC, tl.isViewLoaded {
-                            tl.loadTimelineCachedOrRefresh()
-                        }
-                    }
-                } else {
-                    BearyEntrySync.shared.kickIfNeeded(userId: uid)
-                    BearyBookSync.shared.kickIfNeeded(userId: uid)
-                }
+                // 单桶后登录只切会员/设置，不再认领游客桶；直接 kick 同步。
+                BearyEntrySync.shared.kickIfNeeded(userId: uid)
+                BearyBookSync.shared.kickIfNeeded(userId: uid)
                 BearyDraftSync.shared.kickIfNeeded(userId: uid)
             } else {
                 BearyEntrySync.shared.noteLoggedOut()
@@ -806,6 +797,14 @@ final class BearyChromeViewController: UIViewController {
                     // 无快照时该方法内部回落 reloadTimeline），不再强制清表重拉。
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
+                    // 单桶备份提醒：真登录翻转后只弹一次；延迟等登录页
+                    // dismiss 与邀请 toast 落定，有 modal 在前则不弹
+                    // （标记未落，下次登录再弹）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self = self, self.presentedViewController == nil,
+                              SessionManager.shared.currentUser != nil else { return }
+                        BearyLoginBackupReminder.presentIfNeeded(from: self)
+                    }
                 }
             } else {
                 // 退出翻转：当前页是我页且非 gated 时回首页（原有口径）；其余页各走已存在的方法刷新为未登录态。

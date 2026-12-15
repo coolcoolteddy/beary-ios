@@ -46,7 +46,7 @@ enum BearySyncOutbox {
 
     static func fileURL(accountId: Int) -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        return base.appendingPathComponent("beary_entry_sync_\(accountId)_outbox.json")
+        return base.appendingPathComponent("beary_entry_sync_-1_outbox.json")
     }
 
     // MARK: - 退避口径（纯函数，单测直测）
