@@ -151,7 +151,8 @@ final class BearyEntrySyncStoreTests: XCTestCase {
 
     func testLoadReadableEntriesNilWithoutMarker() {
         // 只有落盘日、无完整性标记：不认部分态（fail-closed），调用方走服务端。
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)]))
+        writeDayFileRaw(dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)])
+        BearyEntrySyncStore.removeCompletion(accountId: testAccountId)
         XCTAssertFalse(BearyEntrySyncStore.isArchiveComplete(accountId: testAccountId))
         XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId))
         XCTAssertNil(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId))
@@ -934,7 +935,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
         // 本地语音库放一份该篇录音。
         let base = FileManager.appSupportDirectory!
-        let voiceDir = base.appendingPathComponent("beary_voice_\(testAccountId)", isDirectory: true)
+        let voiceDir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         try! FileManager.default.createDirectory(at: voiceDir, withIntermediateDirectories: true)
         let voiceFile = voiceDir.appendingPathComponent("v2.m4a")
         XCTAssertTrue(FileManager.default.createFile(atPath: voiceFile.path, contents: Data("x".utf8)))
@@ -1105,9 +1106,9 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             limit: 20, seenIds: [], include: { _ in true }))
         // 半截盘（只写日文件、无完整标记）：可读日照样切页，
         // 但切完不算到底——服务端可能还有没同步下来的篇。
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(
-            accountId: testAccountId, dayKey: "2025-01-01",
-            entries: [BearySyncTestHelpers.makeEntry(id: "p1", createdAtMs: 1000)]))
+        writeDayFileRaw(dayKey: "2025-01-01",
+            entries: [BearySyncTestHelpers.makeEntry(id: "p1", createdAtMs: 1000)])
+        BearyEntrySyncStore.removeCompletion(accountId: testAccountId)
         let page = BearyEntrySyncStore.localArchivePage(
             accountId: testAccountId, beforeCreatedAt: 5000, beforeId: "zzz",
             limit: 20, seenIds: [], include: { _ in true })

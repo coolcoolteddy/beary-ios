@@ -831,7 +831,7 @@ private func bearyTestUser(id: Int) throws -> MeUser {
 // MARK: - 第 18 项用例 1：草稿损坏保护（#1037）
 
 final class BearyDraftBackupTests: XCTestCase {
-    private let draftTestUid = 987001
+    private let draftTestUid = -1
 
     private var baseURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -1021,6 +1021,7 @@ final class BearyTrashRoundtripTests: XCTestCase {
         XCTAssertEqual(Set(keptGuest.map { $0.id }), ["b_fresh", "b_nodate"])
         // 落盘已清（重读一致），无桶回 nil。
         XCTAssertEqual(Set((BearyTrashSyncStore.loadAll(accountId: uid) ?? []).map { $0.id }), ["b_fresh", "b_nodate"])
+        try? FileManager.default.removeItem(at: dir)
         XCTAssertNil(BearyTrashSyncStore.purgeExpiredLocalItems(accountId: 987014, retentionDays: 30, deviceOnlyOnly: false, nowMs: nowMs))
     }
 }
@@ -1183,66 +1184,18 @@ final class BearyDiaryPinAccountTests: XCTestCase {
         BearyDiaryPin.currentPinnedEntryIds = []
     }
 
-    func testPinnedMemoryIsIsolatedPerAccount() throws {
-        defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
+    func testPinnedMemorySharedAcrossAccounts() throws {
+        // 单桶：置顶记忆不认账号，切号/游客同一份。
+        defer { try? clearPin(for: 1); SessionManager.shared.currentUser = nil }
         try setUser(1)
         BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
-        // 切到 B：读不到 A 的记忆，不计入 B 的上限。
         try setUser(27)
-        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
-        XCTAssertTrue(BearyDiaryPin.pinnedIds(excluding: "b_other", in: []).isEmpty)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_pinB"]
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
-        // 切回 A：A 的记忆还在。
-        try setUser(1)
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
-        XCTAssertEqual(BearyDiaryPin.pinnedIds(excluding: "b_other", in: []), ["b_pinA"])
-        try setUser(27)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
-    }
-
-    func testNoteEntriesOnlyAffectsCurrentAccount() throws {
-        defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
-        try setUser(1)
-        BearyDiaryPin.noteEntries([try bearyTestEntry(id: "b_pinA", createdAt: 1761000000000, pinned: 1)])
+        SessionManager.shared.currentUser = nil
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
-        try setUser(27)
-        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
         BearyDiaryPin.noteEntries([try bearyTestEntry(id: "b_pinB", createdAt: 1761000000000, pinned: 1)])
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
-        try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
-    }
-
-    func testPinMemoryGuestBucketIsolatedFromAccount() throws {
-        // 游客置顶记忆走本地 -1 桶（与收藏/上锁同口径）：游客写的不进
-        // 账号桶，账号的也不进游客桶；切回游客桶原样还在。
-        defer {
-            try? clearPin(for: 1)
-            SessionManager.shared.currentUser = nil
-            BearyDiaryPin.currentPinnedEntryIds = []
-        }
-        try setUser(1)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
-        SessionManager.shared.currentUser = nil
-        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_guest"]
-        try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
-        SessionManager.shared.currentUser = nil
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_guest"])
-    }
-
-    func testUnpinClearsOnlyCurrentAccount() throws {
-        defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
-        try setUser(1)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
-        try setUser(27)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_pinB"]
+        XCTAssertEqual(Set(BearyDiaryPin.currentPinnedEntryIds), ["b_pinA", "b_pinB"])
         BearyDiaryPin.notePinResult(entryId: "b_pinB", pinned: false)
-        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
-        try setUser(1)
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
     }
 

@@ -219,6 +219,9 @@ final class BearyDraftSyncTests: XCTestCase {
     // MARK: - 落盘应用
 
     func testApplySyncedDraftsRoundTrip() {
+        if let url = BearyDraftStore.fileURL(for: testAccountId) {
+            try? FileManager.default.removeItem(at: url)
+        }
         let d1 = makeDraft(id: "draft-store-1", content: "first draft", updatedAt: 1000)
         let d2 = makeDraft(id: "draft-store-2", content: "second draft", updatedAt: 2000)
         XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1, d2], deletedIds: [], forAccount: testAccountId))
