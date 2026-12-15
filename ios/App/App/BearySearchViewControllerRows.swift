@@ -195,7 +195,7 @@ extension BearySearchViewController {
             column.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
             column.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
             column.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: tagsScrollView == nil ? -14 : -6),
-            separator.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
             separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: row.bottomAnchor),
             separator.heightAnchor.constraint(equalToConstant: 0.5),

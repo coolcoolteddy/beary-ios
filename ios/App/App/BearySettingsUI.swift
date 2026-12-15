@@ -115,7 +115,7 @@ enum BearySettingsUI {
     }
 
     /// F4：分组卡（网页 .group 口径）：标题在卡内、卡为 card 底 + 1px 边框 +
-    /// 圆角 20、行间 1px 分隔线（分隔线通宽，行内容左右 16、上下 14）。
+    /// 圆角 20、行间 0.5 分隔线（分隔线左缩 49 与选项弹窗统一，行内容左右 16、上下 14）。
     /// 返回卡片与每行的包容器（包容器用于显隐整行：隐藏行本身仍会留 28pt 内边距，
     /// 故 Plus「内测限免」行须改藏包容器，见 fillPlusDetail）。
     /// 一并返回行间分隔线：separators[i] 位于 wrappers[i] 与 wrappers[i + 1] 之间；
@@ -167,11 +167,20 @@ enum BearySettingsUI {
                 let separator = UIView()
                 separator.translatesAutoresizingMaskIntoConstraints = false
                 separator.backgroundColor = BearyColors.line
+                // 左缩 49 与选项弹窗分组卡统一：包一层容器承接缩进，
+                // 分隔线本体仍 0.5 高、右缘贴卡边；显隐按容器走。
+                let separatorWrap = UIView()
+                separatorWrap.translatesAutoresizingMaskIntoConstraints = false
+                separatorWrap.addSubview(separator)
                 NSLayoutConstraint.activate([
-                    separator.heightAnchor.constraint(equalToConstant: 0.5),
+                    separatorWrap.heightAnchor.constraint(equalToConstant: 0.5),
+                    separator.topAnchor.constraint(equalTo: separatorWrap.topAnchor),
+                    separator.leadingAnchor.constraint(equalTo: separatorWrap.leadingAnchor, constant: 49),
+                    separator.trailingAnchor.constraint(equalTo: separatorWrap.trailingAnchor),
+                    separator.bottomAnchor.constraint(equalTo: separatorWrap.bottomAnchor),
                 ])
-                stack.addArrangedSubview(separator)
-                separators.append(separator)
+                stack.addArrangedSubview(separatorWrap)
+                separators.append(separatorWrap)
             }
             let wrap = UIView()
             wrap.translatesAutoresizingMaskIntoConstraints = false
