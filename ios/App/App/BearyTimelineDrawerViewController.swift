@@ -12,8 +12,12 @@ import UIKit
 // 点选关抽屉回时间线筛选）；暗格／收藏／回收站竖向列表分组卡
 // （有冲突副本时多一行「冲突副本」，本地优先 P0-4）；设置沉底。
 // 合集／日常笺中间层与草稿箱入口已去掉（草稿功能与数据保留）。
-// 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；与上面五行
-// 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
+// 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；图标走
+// 官方手绘包设置图标，点按走 presentSettings；2026-12-15 Li 定去掉
+// 设置上方分割线）。
+// 选中态（2026-12-15 Li 定预览 v3）：日记本／标签选中只在文字下加
+// 品牌橙手绘波浪线（粗线、2–3 个缓波、长度跟文本宽），图标与文字
+// 回普通色，标签行不再画右侧勾。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、宿主内容上的左滑 pan、点时间线触发；1:1 跟手，
 // 滑过抽屉宽 1/3 或一甩即完成，不够先快后慢滑回；减动效时位移瞬时到位、内容淡入不缩放不模糊。
@@ -52,8 +56,14 @@ private enum BearyTimelineDrawerMetrics {
     static let dashPattern: [NSNumber] = [6, 4]
     /// 分组卡与内容左右边距（与标题左 16 对齐）。
     static let sideMargin: CGFloat = BearySpace.lg
-    /// 抽屉底设置行分隔线高（1pt 细线，BearyColors.line）。
-    static let settingsSeparatorHeight: CGFloat = 1
+    /// 分组卡内分隔线高（1pt 细线，BearyColors.line）。
+    static let separatorHeight: CGFloat = 1
+    /// 选中波浪线（2026-12-15 Li 定预览 v3）：线宽约 4pt 圆头、
+    /// 整条 2.5 个缓波、微歪不均匀；高含线宽与振幅余量。
+    static let wavyLineWidth: CGFloat = 4
+    static let wavyHeight: CGFloat = 10
+    static let wavyAmplitude: CGFloat = 1.7
+    static let wavyTilt: CGFloat = 1
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
@@ -195,7 +205,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
             coverView.setMotionSuspended(suspended)
         }
     }
-    private let settingsSeparatorView = UIView()
     private var panelWidthConstraint: NSLayoutConstraint!
 
     // MARK: - 生命周期
@@ -308,10 +317,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             bodyView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
-        // 设置行贴底、与滚动区隔一条线（BearyColors.line 1pt）。
-        settingsSeparatorView.translatesAutoresizingMaskIntoConstraints = false
-        settingsSeparatorView.backgroundColor = BearyColors.line
-        bodyView.addSubview(settingsSeparatorView)
+        // 设置行贴底（2026-12-15 Li 定：上方不加分割线）。
         let settingsRow = makeRow(iconName: "icon_settings", titleKey: "drawer.settings", action: #selector(didTapSettingsRow))
         bodyView.addSubview(settingsRow)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -325,14 +331,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
             settingsRow.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             settingsRow.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             settingsRow.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor),
-            settingsSeparatorView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
-            settingsSeparatorView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
-            settingsSeparatorView.bottomAnchor.constraint(equalTo: settingsRow.topAnchor),
-            settingsSeparatorView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.settingsSeparatorHeight),
             scrollView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: bodyView.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: settingsSeparatorView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: settingsRow.topAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.sm),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
@@ -373,7 +375,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         } else {
             scopedCount = entries.count
         }
-        tagRowChecks.removeAll()
+        tagRowWavies.removeAll()
         for arranged in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -448,6 +450,21 @@ final class BearyTimelineDrawerViewController: UIViewController {
         return label
     }
 
+    /// 选中波浪线：贴文字下缘、宽随文字（label 自适应宽，见各格约束）；
+    /// 未选中也占位（日记本格高一致，切换选中不跳高），只藏线。
+    private func makeWavyUnderline(seedText: String, isSelected: Bool) -> BearyDrawerWavyUnderlineView {
+        let wavy = BearyDrawerWavyUnderlineView(seedText: seedText)
+        wavy.isHidden = !isSelected
+        if isSelected {
+            // 行建好插入抽屉后才有 window，下一轮再画入，避免建行时空播。
+            DispatchQueue.main.async { [weak wavy] in
+                guard let wavy = wavy, wavy.window != nil, !wavy.isHidden else { return }
+                wavy.animateDrawIn()
+            }
+        }
+        return wavy
+    }
+
     private func makeBookCell(book: BearyDiaryBook, count: Int) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
@@ -500,12 +517,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let isCurrent = currentBookId == book.id
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(),
-                                      color: isCurrent ? BearyColors.deepOrangeText : BearyColors.ink)
+                                      color: BearyColors.ink)
+        let wavy = makeWavyUnderline(seedText: book.name, isSelected: isCurrent)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(coverView)
         button.addSubview(nameLabel)
+        button.addSubview(wavy)
         button.addSubview(countLabel)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
@@ -515,8 +534,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
             coverView.heightAnchor.constraint(equalTo: coverView.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
             nameLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: BearySpace.sm),
             nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
+            wavy.topAnchor.constraint(equalTo: nameLabel.bottomAnchor),
+            wavy.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            wavy.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
+            wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
+            countLabel.topAnchor.constraint(equalTo: wavy.bottomAnchor),
             countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
@@ -542,17 +565,19 @@ final class BearyTimelineDrawerViewController: UIViewController {
         cover.clipsToBounds = true
         cover.translatesAutoresizingMaskIntoConstraints = false
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_diary", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = isCurrent ? BearyColors.orange : BearyColors.ink
+        icon.tintColor = BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         cover.addSubview(icon)
         let nameLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(),
-                                      color: isCurrent ? BearyColors.deepOrangeText : BearyColors.ink)
+                                      color: BearyColors.ink)
+        let wavy = makeWavyUnderline(seedText: title, isSelected: isCurrent)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(cover)
         button.addSubview(nameLabel)
+        button.addSubview(wavy)
         button.addSubview(countLabel)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
@@ -566,8 +591,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
             icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
             nameLabel.topAnchor.constraint(equalTo: cover.bottomAnchor, constant: BearySpace.sm),
             nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
+            wavy.topAnchor.constraint(equalTo: nameLabel.bottomAnchor),
+            wavy.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            wavy.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
+            wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
+            countLabel.topAnchor.constraint(equalTo: wavy.bottomAnchor),
             countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
@@ -609,9 +638,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
             plus.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
         ])
         let nameLabel = makeCellLabel(text: NSLocalizedString("books.create", comment: ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        // 波浪线占位（恒藏）：与选中格同高，横排不参差。
+        let wavy = makeWavyUnderline(seedText: NSLocalizedString("books.create", comment: ""), isSelected: false)
         let countLabel = makeCellLabel(text: "", font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(dashed)
         button.addSubview(nameLabel)
+        button.addSubview(wavy)
         button.addSubview(countLabel)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
@@ -621,8 +653,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
             dashed.heightAnchor.constraint(equalTo: dashed.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
             nameLabel.topAnchor.constraint(equalTo: dashed.bottomAnchor, constant: BearySpace.sm),
             nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
+            wavy.topAnchor.constraint(equalTo: nameLabel.bottomAnchor),
+            wavy.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            wavy.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
+            wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
+            countLabel.topAnchor.constraint(equalTo: wavy.bottomAnchor),
             countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
@@ -780,35 +816,23 @@ final class BearyTimelineDrawerViewController: UIViewController {
         return section
     }
 
-    /// 标签行勾/图标注册表（reloadContent 重建时清空）：点选当下
-    /// 新勾 popIn、旧勾淡出、图标色交叉淡化；建行本身不播。
-    private var tagRowChecks: [(tag: String?, check: UIImageView, icon: UIImageView)] = []
+    /// 标签行波浪线注册表（reloadContent 重建时清空）：点选当下
+    /// 新选行波浪线画入、旧选行藏线；建行本身不播（makeWavyUnderline
+    /// 对已选行下一轮画入）。图标恒普通色，选中只靠波浪线。
+    private var tagRowWavies: [(tag: String?, wavy: BearyDrawerWavyUnderlineView)] = []
 
     private func animateTagSelection(_ next: String?) {
-        for row in tagRowChecks {
-            let selected = row.tag == next
-            row.icon.tintColor = selected ? BearyColors.orange : BearyColors.ink
-            if selected {
-                row.check.isHidden = false
-                BearyMotion.popIn(row.check)
-            } else if !row.check.isHidden {
-                if BearyMotion.animated(true), row.check.window != nil {
-                    UIView.animate(withDuration: BearyMotion.micro, delay: 0,
-                                   options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
-                                   animations: { row.check.alpha = 0 },
-                                   completion: { [weak self] _ in
-                        guard self?.selectedTagFilter != row.tag else { return }
-                        row.check.isHidden = true
-                        row.check.alpha = 1
-                    })
-                } else {
-                    row.check.isHidden = true
-                }
+        for row in tagRowWavies {
+            if row.tag == next {
+                row.wavy.isHidden = false
+                if row.wavy.window != nil { row.wavy.animateDrawIn() }
+            } else {
+                row.wavy.isHidden = true
             }
         }
     }
 
-    /// 标签行：图标＋名＋篇数，选中橙勾（单选；全部行选中即无筛选）。
+    /// 标签行：图标＋名＋篇数，选中文字下波浪线（单选；全部行选中即无筛选）。
     private func makeTagRow(tag: String?, count: Int) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
@@ -818,7 +842,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         if isSelected { button.accessibilityTraits.insert(.selected) }
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_tag", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = isSelected ? BearyColors.orange : BearyColors.ink
+        icon.tintColor = BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
@@ -826,18 +850,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         countLabel.textAlignment = .right
-        let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        check.tintColor = BearyColors.orange
-        check.isHidden = !isSelected
-        // 建行不播 pop（每次打开抽屉重建行会反复缩放已选勾）；
-        // 选中动效只在点选当下由 tagRowChecks 注册表驱动。
-        tagRowChecks.append((tag: tag, check: check, icon: icon))
-        check.isAccessibilityElement = false
-        check.translatesAutoresizingMaskIntoConstraints = false
+        let wavy = makeWavyUnderline(seedText: title, isSelected: isSelected)
+        // 建行不另播：已选行画入由 makeWavyUnderline 下一轮触发；
+        // 点选当下的画入/藏线由 tagRowWavies 注册表驱动。
+        tagRowWavies.append((tag: tag, wavy: wavy))
         button.addSubview(icon)
         button.addSubview(titleLabel)
         button.addSubview(countLabel)
-        button.addSubview(check)
+        button.addSubview(wavy)
         NSLayoutConstraint.activate([
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.tagRowHeight),
             icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
@@ -847,12 +867,13 @@ final class BearyTimelineDrawerViewController: UIViewController {
             titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.md),
             titleLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: countLabel.leadingAnchor, constant: -BearySpace.sm),
-            countLabel.trailingAnchor.constraint(equalTo: check.leadingAnchor, constant: -BearySpace.sm),
+            countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
             countLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            check.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
-            check.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            check.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
-            check.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            // 波浪线叠在标题下缘（行高内，不撑高行）。
+            wavy.topAnchor.constraint(equalTo: titleLabel.bottomAnchor),
+            wavy.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            wavy.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+            wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
         ])
         button.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
@@ -906,7 +927,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let line = UIView()
         line.backgroundColor = BearyColors.line
         line.translatesAutoresizingMaskIntoConstraints = false
-        line.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.settingsSeparatorHeight).isActive = true
+        line.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.separatorHeight).isActive = true
         return line
     }
 
@@ -1294,6 +1315,95 @@ final class BearyTimelineDrawerViewController: UIViewController {
         default:
             break
         }
+    }
+}
+
+/// 选中波浪线（2026-12-15 Li 定预览 v3）：品牌橙粗线圆头，整条
+/// 2.5 个缓波，波距／振幅按文字种子微调不均匀，收尾微上扬；
+/// 长度由约束跟文本宽，本视图只按 bounds 画。
+private final class BearyDrawerWavyUnderlineView: UIView {
+    private let lineLayer = CAShapeLayer()
+    private let seed: Int
+
+    init(seedText: String) {
+        seed = seedText.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        lineLayer.fillColor = UIColor.clear.cgColor
+        lineLayer.lineWidth = BearyTimelineDrawerMetrics.wavyLineWidth
+        lineLayer.lineCap = .round
+        lineLayer.lineJoin = .round
+        updateLineColor()
+        layer.addSublayer(lineLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        lineLayer.frame = bounds
+        lineLayer.path = wavyPath().cgPath
+    }
+
+    /// 画入：描边从左到右长出来（减动效直达终值）。
+    func animateDrawIn() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let animation = CABasicAnimation(keyPath: "strokeEnd")
+        animation.fromValue = BearyTimelineDrawerMetrics.progressClosed
+        animation.toValue = BearyTimelineDrawerMetrics.progressOpen
+        animation.duration = BearyMotion.normal
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        lineLayer.add(animation, forKey: "wavyDrawIn")
+    }
+
+    /// CGColor 赋值即固化：深浅切换时按当前 trait 重刷品牌橙。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            updateLineColor()
+        }
+    }
+
+    private func updateLineColor() {
+        lineLayer.strokeColor = BearyColors.orange.resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func wavyPath() -> UIBezierPath {
+        let path = UIBezierPath()
+        let inset = BearyTimelineDrawerMetrics.wavyLineWidth / 2
+        let width = bounds.width - BearyTimelineDrawerMetrics.wavyLineWidth
+        guard width > 0 else { return path }
+        let centerY = bounds.height / 2
+        // 2.5 个缓波＝5 个半波；波距与振幅逐段微差（种子轮换），
+        // 不做几何对称的小碎波。
+        let fractions: [CGFloat] = [0, 0.18, 0.39, 0.58, 0.79, 1]
+        let amplitudes: [CGFloat] = [0, -1, 0.85, -1.15, 0.7, -0.35]
+        let shift = seed % amplitudes.count
+        var points: [CGPoint] = []
+        for index in fractions.indices {
+            let amplitude = amplitudes[(index + shift) % amplitudes.count]
+                * BearyTimelineDrawerMetrics.wavyAmplitude
+            let tilt = -BearyTimelineDrawerMetrics.wavyTilt * fractions[index]
+            points.append(CGPoint(x: inset + width * fractions[index],
+                                  y: centerY + amplitude + tilt))
+        }
+        path.move(to: points[0])
+        for index in 1..<points.count {
+            let peak = points[index]
+            if index == points.count - 1 {
+                path.addQuadCurve(to: peak, controlPoint: peak)
+            } else {
+                let mid = CGPoint(x: (peak.x + points[index + 1].x) / 2,
+                                  y: (peak.y + points[index + 1].y) / 2)
+                path.addQuadCurve(to: mid, controlPoint: peak)
+            }
+        }
+        return path
     }
 }
 
