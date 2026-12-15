@@ -175,6 +175,28 @@ extension BearyTimelineViewController {
     /// 成功回包 pinnedAt 对齐、位置与标记都没变时不重播（乐观更新已播）；
     /// 回滚时状态翻转，本函数自然反向飞回。筛选态无置顶区、行不换位，
     /// 只重刷标记。目标篇被免费档置顶上限截出分区时删行淡出，反之插入淡入。
+    /// 目标行短高亮：橙色微底 0.6s 回落（定位高亮同档），只叠
+    /// 一层不改 cell 底色，复用前自摘。
+    func flashPinHighlight(entryId: String) {
+        guard BearyMotion.animated(true), view.window != nil, !view.isHidden else { return }
+        let sections = currentSections()
+        for (sectionIndex, section) in sections.enumerated() {
+            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
+            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
+            guard let cell = tableView.cellForRow(at: path) else { return }
+            let overlay = UIView(frame: cell.contentView.bounds)
+            overlay.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.12)
+            overlay.isUserInteractionEnabled = false
+            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            cell.contentView.addSubview(overlay)
+            UIView.animate(withDuration: 0.6, delay: 0, // beary-lint: allow（定位高亮回落 0.6s 定版例外）
+                           options: [.curveEaseOut, .allowUserInteraction],
+                           animations: { overlay.alpha = 0 },
+                           completion: { _ in overlay.removeFromSuperview() })
+            return
+        }
+    }
+
     private func animatePinSectionChange(entryId: String, oldSections: [DaySection]) {
         let newSections = currentSections()
         // 表已渲染分区／行数与旧快照对不上（另一路更新未落定）：整表对齐。
@@ -183,22 +205,22 @@ extension BearyTimelineViewController {
             tableView.reloadData()
             return
         }
-        // 按 id 建位置索引；无 id／重 id 的分区不做身份 diff，整表对齐。
-        func locations(in sections: [DaySection]) -> [String: IndexPath]? {
+        // 按 id 建位置索引：无 id 行跳过、重 id 只留首现（分区构建
+        // 已按 id 去重，重 id 只可能来自筛选态同篇多源；旧写法一遇
+        // 无 id/重 id 就整表 reload，可见行全闪）。目标行身份仍由
+        // entryId 定位，增删 diff 校验在下方照旧把关。
+        func locations(in sections: [DaySection]) -> [String: IndexPath] {
             var map: [String: IndexPath] = [:]
             for (sectionIndex, section) in sections.enumerated() {
                 for (row, entry) in section.entries.enumerated() {
-                    guard let id = entry.id, !id.isEmpty, map[id] == nil else { return nil }
+                    guard let id = entry.id, !id.isEmpty, map[id] == nil else { continue }
                     map[id] = IndexPath(row: row, section: sectionIndex)
                 }
             }
             return map
         }
-        guard let oldLocations = locations(in: oldSections),
-              let newLocations = locations(in: newSections) else {
-            tableView.reloadData()
-            return
-        }
+        let oldLocations = locations(in: oldSections)
+        let newLocations = locations(in: newSections)
         let oldPath = oldLocations[entryId]
         let newPath = newLocations[entryId]
         if oldPath == nil && newPath == nil { return }
@@ -360,6 +382,13 @@ extension BearyTimelineViewController {
             }, completion: { [weak self] _ in
                 guard let self = self else { return }
                 if fly { self.reloadVisibleTimelineRow(entryId: entryId) }
+                // 跨屏不飞（目标不在屏/瞬时落位）补目标行短高亮；
+                // 本页不在屏（详情页置顶）记待高亮，返回时再闪。
+                if self.view.window == nil || self.view.isHidden {
+                    self.pendingPinHighlightEntryId = entryId
+                } else if !fly {
+                    self.flashPinHighlight(entryId: entryId)
+                }
                 // 落位后对齐可见行竖线首尾边距／悬浮头／脚部（迁移改变
                 // 了源与目标分区的首尾行）；当日面板头含篇数，目标进出
                 // 面板时分区重载重建头（行数守卫同删帖 completion 口径）。

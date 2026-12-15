@@ -408,12 +408,27 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     private func selectYear(_ year: Int) {
         guard year != selectedYear, availableYearValues.contains(year) else { return }
+        let direction: CGFloat = year > selectedYear ? 1 : -1
         selectedYear = year
         mainWordprint = nil
         seasonWords = [:]
         seasonWordsArrived = 0
         render()
         contentScrollView.setContentOffset(.zero, animated: false)
+        // 切年重建不再硬切：内容按方向轻移＋淡入，年份标题同淡；
+        // 减动效/未进窗口直设终值。
+        if BearyMotion.animated(true), view.window != nil {
+            contentStack.alpha = 0
+            contentStack.transform = CGAffineTransform(translationX: direction * BearySpace.lg, y: 0)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: {
+                self.contentStack.alpha = 1
+                self.contentStack.transform = .identity
+            })
+            BearyLabelFade.fadeIn(titleLabel, duration: BearyMotion.micro)
+            BearyLabelFade.fadeIn(yearLabel, duration: BearyMotion.micro)
+        }
         requestWordprint()
     }
 
