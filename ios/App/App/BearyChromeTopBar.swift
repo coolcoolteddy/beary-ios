@@ -351,12 +351,177 @@ extension BearyChromeViewController {
             fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
             fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
         ])
+        // 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版）：顶栏下方
+        // 手绘横线嵌状态字，慢同步／待同步／失败才浮现，见 buildSyncSeam。
+        buildSyncSeam()
         // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
         buildDevBanner()
         // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
         // 时间线抽屉（空壳子）：装 child VC 并挂左边缘手势，见 installTimelineDrawerIfNeeded。
         installTimelineDrawerIfNeeded()
+    }
+
+    // MARK: - 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，
+    // 2026-12-15 确认实施，替代顶栏云图标 #3526）
+
+    /// 建缝线：顶栏正下方 6pt、左右各留 20pt 与顶栏内容对齐，
+    /// 占固定留白区浮现／消失不推列表；热区高 36pt 以线为中心。
+    /// 首帧藏，状态广播／登录态确认后再按快照显隐，免冷启动闪现。
+    func buildSyncSeam() {
+        let seam = BearySyncSeamView()
+        seam.isHidden = true
+        seam.alpha = 0
+        seam.translatesAutoresizingMaskIntoConstraints = false
+        seam.addTarget(self, action: #selector(didTapSyncSeam), for: .touchUpInside)
+        view.addSubview(seam)
+        syncSeamView = seam
+        NSLayoutConstraint.activate([
+            seam.topAnchor.constraint(equalTo: topGlass.bottomAnchor, constant: -12),
+            seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.xl),
+            seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.xl),
+            seam.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSyncSeamStatePublished(_:)),
+            name: .bearySyncStateDidPublish, object: nil
+        )
+        refreshSyncSeam()
+    }
+
+    /// 同步态广播：只认当前展示账号（登录号或游客桶）那条，
+    /// 旧账号在途轮次不刷缝线；身份未确认不冒充游客。
+    @objc func handleSyncSeamStatePublished(_ note: Notification) {
+        guard let accountId = note.userInfo?["accountId"] as? Int,
+              accountId == BearyEntrySync.shared.displayAccountId else { return }
+        refreshSyncSeam()
+    }
+
+    /// 缝线显隐状态机（Gemini 定版）：已同步／纯本地不显示；
+    /// 同步中先等 2.5 秒，慢同步才浮现「同步中…」，快同步全程
+    /// 不冒线；浮现过才在完成时显「已同步」停 0.8 秒淡出；
+    /// 待同步（已定真实同步路却还没同步成功）灰虚线常驻；
+    /// 失败砖红实线常驻。待同步／失败点按进同步页（冲突副本
+    /// 入口也在同步页，Li 2026-12-15 定版只留那一处）。
+    func refreshSyncSeam() {
+        guard let seam = syncSeamView else { return }
+        let sync = BearyEntrySync.shared
+        guard sync.displayAccountId != nil else {
+            cancelSyncSeamDelay()
+            syncSeamShownSyncing = false
+            hideSyncSeam(seam)
+            return
+        }
+        switch sync.displaySyncState {
+        case .syncing:
+            if syncSeamShownSyncing {
+                showSyncSeam(seam, kind: .syncing, text: sync.displaySyncState.displayText)
+            } else if syncSeamDelayWork == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.syncSeamDelayWork = nil
+                    guard BearyEntrySync.shared.displaySyncState == .syncing,
+                          let seam = self.syncSeamView else { return }
+                    self.syncSeamShownSyncing = true
+                    self.showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
+                }
+                syncSeamDelayWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+            }
+        case .synced:
+            cancelSyncSeamDelay()
+            if syncSeamShownSyncing {
+                syncSeamShownSyncing = false
+                showSyncSeam(seam, kind: .synced, text: sync.displaySyncState.displayText)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    guard let self, let seam = self.syncSeamView,
+                          BearyEntrySync.shared.displaySyncState == .synced else { return }
+                    self.hideSyncSeam(seam)
+                }
+            } else {
+                hideSyncSeam(seam)
+            }
+        case .failed:
+            cancelSyncSeamDelay()
+            syncSeamShownSyncing = false
+            showSyncSeam(seam, kind: .failed,
+                         text: NSLocalizedString("settings.sync_seam.failed_retry", comment: ""))
+        case .usingLocal:
+            cancelSyncSeamDelay()
+            syncSeamShownSyncing = false
+            if sync.currentRoadKind != .local {
+                let text = syncSeamPendingCount > 0
+                    ? String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount)
+                    : NSLocalizedString("settings.sync_seam.pending", comment: "")
+                showSyncSeam(seam, kind: .pending, text: text)
+                refreshSyncSeamPendingCount()
+            } else {
+                hideSyncSeam(seam)
+            }
+        }
+    }
+
+    private func cancelSyncSeamDelay() {
+        syncSeamDelayWork?.cancel()
+        syncSeamDelayWork = nil
+    }
+
+    /// 待同步篇数后台数（outbox 待推 save），变了才重刷缝线字，
+    /// 免得每次广播都触发一轮重绘。
+    private func refreshSyncSeamPendingCount() {
+        let accountId = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let count = BearySyncOutbox.load(accountId: accountId)
+                .filter { $0.op == .save }.count
+            DispatchQueue.main.async {
+                guard let self, self.syncSeamPendingCount != count else { return }
+                self.syncSeamPendingCount = count
+                self.refreshSyncSeam()
+            }
+        }
+    }
+
+    private func showSyncSeam(_ seam: BearySyncSeamView, kind: BearySyncSeamView.Kind, text: String) {
+        seam.configure(kind: kind, text: text)
+        seam.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "") + " " + text
+        seam.isHidden = false
+        seam.isUserInteractionEnabled = headerVisible
+        let target: CGFloat = headerVisible ? 1 : 0
+        if UIAccessibility.isReduceMotionEnabled {
+            seam.alpha = target
+        } else {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                seam.alpha = target
+            }
+        }
+    }
+
+    private func hideSyncSeam(_ seam: BearySyncSeamView) {
+        seam.isUserInteractionEnabled = false
+        if UIAccessibility.isReduceMotionEnabled || seam.isHidden {
+            seam.alpha = 0
+            seam.isHidden = true
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction],
+                       animations: { seam.alpha = 0 },
+                       completion: { _ in
+                           if seam.alpha == 0 { seam.isHidden = true }
+                       })
+    }
+
+    /// 缝线点按进同步页：状态详情、立即同步、冲突副本入口都在
+    /// 那页（与设置里同步行同款全屏 + EdgeDismiss）。
+    @objc func didTapSyncSeam() {
+        let vc = BearySyncSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        syncPageEdgeDismiss = edgeDismiss
+        present(vc, animated: BearyMotion.animated(true))
     }
 
     /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
@@ -527,6 +692,7 @@ extension BearyChromeViewController {
     /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏分段器 < FAB < 提亮层。
     func bringChromeToFront() {
         if let top = topGlass { view.bringSubviewToFront(top) }
+        if let seam = syncSeamView { view.bringSubviewToFront(seam) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
@@ -658,6 +824,18 @@ extension BearyChromeViewController {
             applyChromeContentTransforms()
             topGlass.alpha = visible ? 1 : 0
         }
+        // 同步缝线跟顶栏显隐走：收起时淡出且不可点，恢复时若缝线
+        // 本在展示态（未藏）淡回；藏态不因顶栏恢复而冒出来。
+        if let seam = syncSeamView, !seam.isHidden {
+            seam.isUserInteractionEnabled = visible
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    seam.alpha = visible ? 1 : 0
+                }
+            } else {
+                seam.alpha = visible ? 1 : 0
+            }
+        }
         // 开发者模式横幅：跟顶栏显隐走（显示时贴顶栏下方，收起时贴安全区顶）。
         updateDevBannerPosition(animated: animated)
         // P0-3：离线横幅位置跟顶栏显隐走（同上，另叠开发者横幅 36pt）。
@@ -741,6 +919,8 @@ extension BearyChromeViewController {
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
+        // 登录／退出／切号后缝线按新账号快照重定显隐，不串旧号状态。
+        refreshSyncSeam()
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
@@ -951,5 +1131,108 @@ extension BearyChromeViewController {
             }
         }
         return dayKeys.flatMap { BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: $0) ?? [] }
+    }
+}
+
+/// 同步状态缝线视图（Gemini 手绘缝线定版）：左段手绘线 + 中间
+/// 状态字 + 右段手绘线，字两侧各断开 8pt。线带轻微手绘抖动
+/// （正弦微弯、两端收尖的观感靠圆头），待同步走虚线、同步中
+/// 橙线、失败砖红线、已同步橙线合拢。只绘线与字，底透明，
+/// 浮在顶栏下方留白区，不占布局高度。
+final class BearySyncSeamView: UIControl {
+    enum Kind { case syncing, synced, pending, failed }
+
+    private var kind: Kind = .pending
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        label.font = BearyDynamicType.captionFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(kind: Kind, text: String) {
+        self.kind = kind
+        label.text = text
+        switch kind {
+        case .syncing, .synced:
+            label.textColor = BearyColors.gray
+        case .pending:
+            label.textColor = BearyColors.gray
+        case .failed:
+            label.textColor = BearyColors.destructiveText
+        }
+        setNeedsDisplay()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        setNeedsDisplay()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        let midY = bounds.midY
+        let textWidth = label.intrinsicContentSize.width
+        let gap: CGFloat = BearySpace.sm
+        let leftEnd = bounds.midX - textWidth / 2 - gap
+        let rightStart = bounds.midX + textWidth / 2 + gap
+        let color: UIColor
+        switch kind {
+        case .syncing, .synced:
+            color = BearyColors.orange
+        case .pending:
+            color = BearyColors.gray.withAlphaComponent(0.45)
+        case .failed:
+            color = BearyColors.destructiveText
+        }
+        color.setStroke()
+        drawHandLine(from: bounds.minX, to: leftEnd, midY: midY)
+        drawHandLine(from: rightStart, to: bounds.maxX, midY: midY)
+        if kind == .pending {
+            // 待同步橙点缀在字前（定版「• 待同步」），点随字宽走。
+            BearyColors.orange.setFill()
+            let dotR: CGFloat = 2.5
+            let dotCenter = CGPoint(x: bounds.midX - textWidth / 2 - gap / 2, y: midY)
+            UIBezierPath(ovalIn: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR,
+                                        width: dotR * 2, height: dotR * 2)).fill()
+        }
+    }
+
+    /// 手绘线：沿 x 每 6pt 一个点、y 带 ±0.6pt 正弦微弯，
+    /// 待同步虚线（5 实 4 空），其余实线；线宽 2 圆头。
+    private func drawHandLine(from startX: CGFloat, to endX: CGFloat, midY: CGFloat) {
+        guard endX > startX + 4 else { return }
+        let path = UIBezierPath()
+        path.lineWidth = 2
+        path.lineCapStyle = .round
+        if kind == .pending {
+            path.setLineDash([5, 4], count: 2, phase: 0)
+        }
+        var x = startX
+        path.move(to: CGPoint(x: x, y: midY))
+        while x < endX {
+            x = min(x + 6, endX)
+            let wobble = sin((x - startX) / 14) * 0.6
+            path.addLine(to: CGPoint(x: x, y: midY + wobble))
+        }
+        path.stroke()
     }
 }
