@@ -332,12 +332,28 @@ final class BearyCloudKitSyncTests: XCTestCase {
         // stay local — no legs run, no server request, state stays .usingLocal.
         BearyCloudKitSync.isEnabled = false
         SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        // Wait for this kick's own state publish, not a fixed delay: the
+        // shared singleton may still read .synced from the iCloud kick
+        // test above, and on a loaded runner the local publish can take
+        // longer than any fixed sleep to reach the main thread (flaked
+        // 2026-12-10/11/15 with synced != usingLocal). The publish
+        // notification posts on the main queue just before
+        // currentSyncState updates in the same block, so observing on
+        // .main and re-checking state + road here only fulfills once
+        // the update has landed.
+        let settled = expectation(description: "local kick publishes usingLocal")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidPublish, object: nil, queue: .main
+        ) { note in
+            guard note.userInfo?["accountId"] as? Int == self.accountId,
+                  note.userInfo?["state"] as? String == BearySyncState.usingLocal.rawValue,
+                  BearyEntrySync.shared.currentSyncState == .usingLocal,
+                  BearyEntrySync.shared.currentRoadKind == .local else { return }
+            settled.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
         BearyEntrySync.shared.kickIfNeeded(userId: accountId)
-        // The kick is async; give the sync queue a moment to settle, then
-        // assert no leg ran and the state never left .usingLocal.
-        let settled = expectation(description: "kick settles")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { settled.fulfill() }
-        wait(for: [settled], timeout: 5)
+        wait(for: [settled], timeout: 60)
         XCTAssertEqual(BearyEntrySync.shared.currentSyncState, .usingLocal)
         XCTAssertNil(BearyEntrySync.shared.lastCombinedSyncDate())
         XCTAssertEqual(BearyEntrySync.shared.currentRoadKind, .local)
