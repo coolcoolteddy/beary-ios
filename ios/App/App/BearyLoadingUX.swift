@@ -15,7 +15,7 @@ final class BearySkeletonCardView: UIView {
 
     private static func skeletonBaseColor() -> UIColor {
         UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 0.22, alpha: 1) : UIColor(white: 0.92, alpha: 1)
+            t.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.92, alpha: 1)
         }
     }
 
@@ -195,13 +195,13 @@ final class BearySkeletonShimmerView: UIView {
     /// 骨架块底色（与 BearySkeletonCardView 同款深浅色）。
     static func baseColor() -> UIColor {
         UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 0.22, alpha: 1) : UIColor(white: 0.92, alpha: 1)
+            t.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.92, alpha: 1)
         }
     }
 
     private static func shimmerBandColor() -> UIColor {
         UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.65)
+            t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.15) : UIColor(white: 1, alpha: 0.65)
         }
     }
 
