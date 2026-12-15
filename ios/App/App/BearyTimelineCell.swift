@@ -363,6 +363,8 @@ final class BearyTimelineCell: UITableViewCell {
     var onMoreEntry: ((Entry, UIView) -> Void)?
     /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage）。
     var onTagTapped: ((String) -> Void)?
+    /// 小熊回应行点按（+ 或已贴 chip）：容器开回应弹窗。
+    var onResponseTapped: ((Entry) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -625,29 +627,11 @@ final class BearyTimelineCell: UITableViewCell {
         let keys = currentEntry?.images ?? []
         bodyGIFOverlay.attach(
             to: contentLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                // 日记上锁：长按 GIF 先验锁，泡沫消散后才弹添加表情。
-                self.guardLockAccessThen { [weak self] in
-                    guard let self = self else { return }
-                    BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
-                }
-            }
+            gifKeys: keys
         )
         titleGIFOverlay.attach(
             to: titleLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                // 日记上锁：长按 GIF 先验锁，泡沫消散后才弹添加表情。
-                self.guardLockAccessThen { [weak self] in
-                    guard let self = self else { return }
-                    BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
-                }
-            }
+            gifKeys: keys
         )
         let dark = traitCollection.userInterfaceStyle == .dark
         bodyMoodOverlay.attach(to: contentLabel, dark: dark)
@@ -736,6 +720,7 @@ final class BearyTimelineCell: UITableViewCell {
         onQuoteEntry = nil
         onMoreEntry = nil
         onTagTapped = nil
+        onResponseTapped = nil
         onTapImages = nil
         inlineGridView.configure(imageKeys: [])
         inlineGridView.isHidden = true
@@ -1161,18 +1146,43 @@ final class BearyTimelineCell: UITableViewCell {
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
         refreshTimelineLocationRow(entry: entry)
         refreshTagsRow(entry: entry)
-        footStack.isHidden = true
-        // 与 metaStack 在 configure 开头先清后加一致：foot 行只靠
-        // prepareForReuse 清理时，configure 重跑会把足行与 spacer 叠加。
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        // 2026-12-06 本地优先收窄：点赞计数全删——足行三项（点赞／回应／收藏数）
-        // 整个拿掉，不再渲染。footStack 保持隐藏、整行塌掉，不留空行。
+        // 小熊回应行（2026-12-15 Li 定）：正文下面一行，单贴——
+        // 没贴只显示 +，贴好只显示熊脸 chip（无 +），点按开弹窗。
+        footStack.isHidden = false
+        if let key = BearyBearResponse.currentKey(entry: entry) {
+            let chip = BearyEmoteChipView()
+            chip.render(key: key, count: 1, mine: true)
+            chip.overlayButton.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
+            chip.overlayButton.bearyAddPressFeedback()
+            footStack.addArrangedSubview(chip)
+        } else {
+            let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+            add.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
+            footStack.addArrangedSubview(add)
+        }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        footStack.addArrangedSubview(spacer)
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+    }
+
+    @objc private func responseTapped() {
+        guard let entry = currentEntry else { return }
+        // 上锁未揭示时先验锁，揭示后才开回应弹窗。
+        if isLockFoamActive {
+            guardLockAccessThen { [weak self] in
+                guard let self = self, let entry = self.currentEntry else { return }
+                self.onResponseTapped?(entry)
+            }
+            return
+        }
+        onResponseTapped?(entry)
     }
 
     /// 日记上锁（2026-12-11）：遮罩显隐＋VoiceOver 隐藏。遮罩盖住标题／正文／

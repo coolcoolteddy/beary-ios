@@ -174,12 +174,6 @@ extension BearyComposerViewController {
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        // 自定义心情图分流：上传入口弹的相册走 handleGIFPickerResults（GIF 原始文件
-        // 或常规图照片口径），不走下面照片/实况路。
-        if gifPickerActive {
-            handleGIFPickerResults(picker: picker, results: results)
-            return
-        }
         picker.dismiss(animated: BearyMotion.animated(true))
         // 视频分流用到的本轮标记：didRouteVideo 本轮已接一段视频；两个 toast
         // 各只弹一次（多余视频／超限照片都只提示一次，不逐条弹）。

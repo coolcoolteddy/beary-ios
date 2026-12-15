@@ -63,21 +63,11 @@ extension BearyDetailViewController {
         let keys = entry.images ?? []
         bodyGIFOverlay.attach(
             to: bodyLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.entry.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-            }
+            gifKeys: keys
         )
         titleGIFOverlay.attach(
             to: titleLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.entry.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-            }
+            gifKeys: keys
         )
         let dark = traitCollection.userInterfaceStyle == .dark
         bodyMoodOverlay.attach(to: bodyLabel, dark: dark)

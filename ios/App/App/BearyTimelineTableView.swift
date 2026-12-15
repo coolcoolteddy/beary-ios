@@ -127,6 +127,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
         cell.onMoreEntry = { [weak self] entry, _ in self?.presentTimelineMoreMenu(entry: entry) }
+        cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
         let viewerEntry = sections[indexPath.section].entries[entryRow]
         cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail in
@@ -418,5 +419,51 @@ extension BearyTimelineViewController {
             }
         }
         return []
+    }
+
+    /// 时间线小熊回应：开弹窗选一个（单贴，点已贴的取消），
+    /// 先行改模型＋本地落盘，服务端失败回滚。
+    func presentTimelineResponsePicker(entry: Entry) {
+        guard presentedViewController == nil else { return }
+        let sheet = BearyEmotePickerSheetViewController()
+        sheet.selectedKey = BearyBearResponse.currentKey(entry: entry)
+        sheet.onPick = { [weak self] pickedKey in
+            self?.dismiss(animated: BearyMotion.animated(true)) {
+                guard let self = self else { return }
+                let updated = BearyBearResponse.applying(key: pickedKey, to: entry)
+                self.applyTimelineResponse(entry: updated)
+                BearyBearResponse.persist(entry: updated)
+                BearyBearResponse.submit(previous: entry, updated: updated) { [weak self] ok in
+                    guard let self = self, !ok,
+                          self.timelineEntries.first(where: { $0.id == entry.id }).map({ BearyBearResponse.currentKey(entry: $0) }) == BearyBearResponse.currentKey(entry: updated) else { return }
+                    self.applyTimelineResponse(entry: entry)
+                    BearyBearResponse.persist(entry: entry)
+                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                }
+            }
+        }
+        BearySystemSheet.present(sheet, from: self)
+    }
+
+    /// 把回应结果写回时间线三处模型并刷可见行。
+    private func applyTimelineResponse(entry: Entry) {
+        guard let entryId = entry.id else { return }
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            timelineEntries[index].emotes = entry.emotes
+        }
+        for index in dayEntries.indices where dayEntries[index].id == entryId {
+            dayEntries[index].emotes = entry.emotes
+        }
+        for key in dayEntriesCache.keys {
+            var list = dayEntriesCache[key] ?? []
+            var changed = false
+            for index in list.indices where list[index].id == entryId {
+                list[index].emotes = entry.emotes
+                changed = true
+            }
+            if changed { dayEntriesCache[key] = list }
+        }
+        cachedSections = nil
+        tableView.reloadData()
     }
 }

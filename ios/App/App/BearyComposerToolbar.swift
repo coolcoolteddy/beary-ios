@@ -55,12 +55,11 @@ extension BearyComposerViewController {
         // 前两位不动保肌肉记忆；表情频率第二提前到图片后；语音/引用中频居中；
         // 文件最低频放末位。定位/标签移出工具栏进底部元信息行（地址/天气/标签
         // 同行，回显即入口），天气自动显示在元信息行。
-        configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, emoteToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
+        for button in [templateToolButton, imageToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -107,7 +106,6 @@ extension BearyComposerViewController {
         toolbarContainer.addSubview(toolRow)
         toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
-        toolRow.addArrangedSubview(emoteToolButton)
         toolRow.addArrangedSubview(voiceToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(fileToolButton)
@@ -668,88 +666,6 @@ extension BearyComposerViewController {
         fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
     }
 
-    /// 表情钮（统一表情入口）：内置 40 只＋自定义组，点选即插正文光标处；
-    /// 回应侧的 BearyEmotePickerSheet 不动（本入口只开 composer 模式）。
-    /// 引用面板打开时不弹出。
-    func presentEmotePickerSheet() {
-        if quotePanelOpen { return }
-        let sheet = BearyEmotePickerSheetViewController()
-        sheet.mode = .composer
-        sheet.onPick = { [weak self] key in
-            self?.didSelectMoodEmote(key)
-        }
-        sheet.onPickCustomGIF = { [weak self] key in
-            self?.didSelectGIF(key)
-        }
-        sheet.onUploadCustomGIF = { [weak self] in
-            self?.didTapUploadGIF()
-        }
-        emotePickerSheet = sheet
-        BearySystemSheet.present(sheet, from: self)
-    }
-
-    /// 内置表情点选：按 [mood:<key>] 记号插进光标处（与手打 [mood:xxx] 同口径；
-    /// 8 只物件 key 已进记号集，见 BearyText.bearMoodKeys）。
-    func didSelectMoodEmote(_ key: String) {
-        guard BearyText.bearMoodKeys.contains(key) else { return }
-        insertMoodAttachmentAtCursor(key: key)
-    }
-
-    /// 把一个内置表情附件插进指定框当前选区：与 insertGIFAttachmentAtCursor
-    /// 同款焦点口径（获焦插该框、两框都没焦点按上次焦点框兜底；选择器正开着
-    /// 时不抢焦点，表情落在可见的正文区）。
-    func insertMoodAttachmentAtCursor(key: String) {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        if headlineField.isFirstResponder || lastFocusedComposerInput == .headline {
-            if !isEmotePickerOpen, !headlineField.isFirstResponder {
-                headlineField.becomeFirstResponder()
-                headlineField.selectedRange = NSRange(location: headlineField.attributedText.length, length: 0)
-            }
-            if headlineField.markedTextRange != nil {
-                headlineField.unmarkText()
-            }
-            insertMoodAttachment(into: headlineField, key: key, font: headlineFont, dark: dark)
-            headlineDidChange()
-            return
-        }
-        if textView.isFirstResponder || lastFocusedComposerInput == .body {
-            if !isEmotePickerOpen, !textView.isFirstResponder {
-                textView.becomeFirstResponder()
-            }
-            if textView.markedTextRange != nil {
-                textView.unmarkText()
-            }
-            insertMoodAttachment(into: textView, key: key, font: bodyFont, dark: dark)
-            textViewDidChange(textView)
-            return
-        }
-        if !isEmotePickerOpen {
-            textView.becomeFirstResponder()
-        }
-        textView.selectedRange = NSRange(location: textView.attributedText.length, length: 0)
-        insertMoodAttachment(into: textView, key: key, font: bodyFont, dark: dark)
-        textViewDidChange(textView)
-    }
-
-    /// 把一个内置表情附件插进指定 UITextView 的当前选区（有选区则替换选区），
-    /// 插完光标落在图后 1 格，并把 typingAttributes 复位回该框的正文字体
-    /// （与 insertGIFAttachment 同款，免得图后打字跟了附件字体）。
-    func insertMoodAttachment(into textView: UITextView, key: String, font: UIFont, dark: Bool) {
-        guard let attachment = BearyText.inlineAttachment(for: key, font: font, dark: dark) else { return }
-        let range = textView.selectedRange
-        let mutable = NSMutableAttributedString(attributedString: textView.attributedText ?? NSAttributedString())
-        let safeLocation = min(range.location, mutable.length)
-        let safeLength = min(range.length, mutable.length - safeLocation)
-        mutable.replaceCharacters(in: NSRange(location: safeLocation, length: safeLength), with: attachment)
-        textView.attributedText = mutable
-        if textView === headlineField {
-            textView.typingAttributes = [.font: headlineFont, .foregroundColor: BearyColors.ink]
-        } else {
-            textView.typingAttributes = [.font: bodyFont, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]
-        }
-        textView.selectedRange = NSRange(location: safeLocation + 1, length: 0)
-    }
-
     /// 引用面板行天气图标全部停播并摘掉（行重渲染／面板关闭时调）。
     func clearQuoteWeatherEmotes() {
         for overlay in quoteWeatherEmoteViews {
@@ -834,10 +750,6 @@ extension BearyComposerViewController {
             imageUndoButton.leadingAnchor.constraint(greaterThanOrEqualTo: imageUndoLabel.trailingAnchor, constant: 8),
         ])
         imageUndoBar.isHidden = true
-    }
-
-    @objc func didTapEmoteTool() {
-        presentEmotePickerSheet()
     }
 
     /// 天气取数（GPS 链路与 IP 回落链路共用）：成功填类型与气温、回落成功提示一句；
@@ -1074,8 +986,8 @@ extension BearyComposerViewController {
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
-        guard available < 5 * 20 else { return 20 }
-        return max(12, available / 5)
+        guard available < 4 * 20 else { return 20 }
+        return max(12, available / 4)
     }
 
     /// 草稿状态文案实测宽：按当前字体量文字本身，不读
@@ -1104,7 +1016,7 @@ extension BearyComposerViewController {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 5 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
-        for button in [templateToolButton, imageToolButton, emoteToolButton, voiceToolButton, quoteToolButton] {
+        for button in [templateToolButton, imageToolButton, voiceToolButton, quoteToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -1146,7 +1058,7 @@ extension BearyComposerViewController {
         // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -1157,7 +1069,7 @@ extension BearyComposerViewController {
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabelTextWidth()
             // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情后间距 8。
-            let withoutLabel: CGFloat = 6 * 24 + 5 * 20 + 8
+            let withoutLabel: CGFloat = 5 * 24 + 4 * 20 + 8
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
             draftStatusBannerLabel.isHidden = labelFits
@@ -1166,7 +1078,7 @@ extension BearyComposerViewController {
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
@@ -1174,21 +1086,21 @@ extension BearyComposerViewController {
         let labelWidth = draftStatusLabelTextWidth()
         // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情后间距 8
         // + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
-        let withoutLabel: CGFloat = 6 * 24 + 5 * 12 + 8 + 15
+        let withoutLabel: CGFloat = 5 * 24 + 4 * 12 + 8 + 15
         if width >= withoutLabel + 5 + labelWidth {
             // 文案在最小间距下装得下：独立行收起，工具行组恢复显示、文案显示，
             // 间距按自适应口径（12…20）收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8 + 15, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + 15, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
@@ -1196,7 +1108,7 @@ extension BearyComposerViewController {
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { BearyMotion.setHidden(true, on: draftStatusGroup) }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8, containerWidth: width), in: toolRow)
         }
     }
 }

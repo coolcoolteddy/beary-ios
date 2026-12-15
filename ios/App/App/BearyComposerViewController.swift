@@ -609,13 +609,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         bodyMoodOverlay.attach(to: textView, dark: dark)
         headlineMoodOverlay.attach(to: headlineField, dark: dark)
     }
-    /// 相册 GIF 选择器在途标记：picker 回调到时凭它分流进 GIF 路
-    /// （见 picker 代理开头的 gifPickerActive 判断）；置位放在 present
-    /// 前一刻、回调里复位，present 未发生时不残留。
-    var gifPickerActive = false
-    /// GIF 上传在途标记：一次只传一张，传完才接下一张（上传中再点上传入口
-    /// 直接 toast，不并行）。
-    var gifUploadInFlight = false
     /// B2：关闭进行中守卫——didTapCancel（取消钮）与边缘关闭共用同一入口，
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
@@ -1125,12 +1118,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑态附件是否已回填（setupEditContent 可能二次调用，回填只跑一次，
     /// 否则删掉的附件会被 meta.json 重新加回来）。
     var editAttachmentsBackfilled = false
-    let emoteToolButton = BearyComposerToolButton(type: .system)
-    /// 表情入口钮（点开统一表情选择器，见 presentEmotePickerSheet）。
-    /// 2026-11-20 Li 定：工具栏“自定义”钮换成表情钮，选择器里内置表情
-    /// 与自定义表情都有，都可插进正文；旧自定义图片选择器
-    /// BearyMoodPickerSheet 不再从这里打开。
-    weak var emotePickerSheet: BearyEmotePickerSheetViewController?
     let quoteToolButton = BearyComposerToolButton(type: .system)
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
