@@ -189,6 +189,11 @@ extension BearyComposerViewController {
     @objc func didTapTagTool() {
         BearyTagPicker.show(from: self, selected: selectedTags) { [weak self] tags in
             guard let self = self else { return }
+            // 选择器删掉的标签同步删正文 #token（点删一致，2026-12-15）。
+            let removed = self.selectedTags.filter { old in
+                !tags.contains { $0.lowercased() == old.lowercased() }
+            }
+            self.removeHashTokens(forTags: removed)
             self.selectedTags = tags
             self.refreshTagsRow()
             self.updatePublishState()
@@ -1176,5 +1181,305 @@ extension BearyComposerViewController {
             setDraftStatusBannerVisible(true)
             setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8, containerWidth: width), in: toolRow)
         }
+    }
+
+    // MARK: - 打 # 浮最近标签（2026-12-15 Li 定）
+
+    /// 浮条搭建：进 transientBarStack（工具栏上方浮层，与删图撤销条同栈），
+    /// 固定 44 高不跳高；chips 横滚，触控高 44。初始隐藏、不占位。
+    func buildTagHashBar() {
+        tagHashBar.backgroundColor = BearyColors.surface2
+        tagHashBar.layer.cornerRadius = BearyCorners.single
+        tagHashBar.layer.masksToBounds = true
+        tagHashBar.translatesAutoresizingMaskIntoConstraints = false
+        tagHashBar.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        tagHashScrollView.showsHorizontalScrollIndicator = false
+        tagHashScrollView.translatesAutoresizingMaskIntoConstraints = false
+        tagHashStackView.axis = .horizontal
+        tagHashStackView.spacing = BearySpace.sm // beary-lint: allow
+        tagHashStackView.alignment = .center
+        tagHashStackView.translatesAutoresizingMaskIntoConstraints = false
+        tagHashBar.addSubview(tagHashScrollView)
+        tagHashScrollView.addSubview(tagHashStackView)
+        NSLayoutConstraint.activate([
+            tagHashScrollView.topAnchor.constraint(equalTo: tagHashBar.topAnchor),
+            tagHashScrollView.bottomAnchor.constraint(equalTo: tagHashBar.bottomAnchor),
+            tagHashScrollView.leadingAnchor.constraint(equalTo: tagHashBar.leadingAnchor, constant: BearySpace.md),
+            tagHashScrollView.trailingAnchor.constraint(equalTo: tagHashBar.trailingAnchor, constant: -BearySpace.md),
+            tagHashStackView.topAnchor.constraint(equalTo: tagHashScrollView.topAnchor),
+            tagHashStackView.bottomAnchor.constraint(equalTo: tagHashScrollView.bottomAnchor),
+            tagHashStackView.leadingAnchor.constraint(equalTo: tagHashScrollView.leadingAnchor),
+            tagHashStackView.trailingAnchor.constraint(equalTo: tagHashScrollView.trailingAnchor),
+            tagHashStackView.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        tagHashBar.isHidden = true
+        transientBarStack.addArrangedSubview(tagHashBar)
+        loadKnownTagNames()
+    }
+
+    /// 已知标签装载：本地可见日记（暗格/上锁不露名）按篇时间倒序，
+    /// 标签首现序即最近使用序；服务端历史（按篇数序）补在后面去重。
+    /// 本地读盘走后台队列，回主线程合并，不挡编辑器打开。
+    func loadKnownTagNames() {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
+                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            var names: [String] = []
+            var seen = Set<String>()
+            for entry in entries {
+                for tag in entry.tags ?? [] {
+                    let key = tag.lowercased()
+                    if !tag.isEmpty, seen.insert(key).inserted { names.append(tag) }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.mergeKnownTagNames(names)
+            }
+        }
+        BearyAPI.shared.fetchMyTags { [weak self] result in
+            guard case .success(let tags) = result else { return }
+            DispatchQueue.main.async {
+                self?.mergeKnownTagNames(tags.map { $0.tag })
+            }
+        }
+    }
+
+    /// 合并已知标签：已有序不动，新名按传入序追加（小写去重）。
+    func mergeKnownTagNames(_ names: [String]) {
+        var seen = Set(knownTagNames.map { $0.lowercased() })
+        for name in names where !name.isEmpty {
+            if seen.insert(name.lowercased()).inserted { knownTagNames.append(name) }
+        }
+    }
+
+    /// 正文变化入口（textViewDidChange 调）：拼音组合中冻结（不更新浮条、
+    /// 不重算，选词空格不关条）；落字后更新浮条并派生 token 标签。
+    func handleTagHashTextChange() {
+        guard textView.markedTextRange == nil else { return }
+        updateTagHashBar()
+        // 提交重算时机：光标前一字是空白/标点（刚打完定界），或正文里
+        // 已无任何 #token（整 token 删掉）；其余只加不解绑，删半个字
+        // 不立即解绑。失焦提交在 textViewDidEndEditing。
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        let cursor = min(max(textView.selectedRange.location, 0), ns.length)
+        var commit = false
+        if cursor > 0 {
+            let prev = ns.substring(with: NSRange(location: cursor - 1, length: 1))
+            if prev.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+                || prev.rangeOfCharacter(from: .punctuationCharacters) != nil {
+                commit = true
+            }
+        }
+        if !commit, hashTokenRanges(in: ns as String).isEmpty, !hashTokenTagKeys.isEmpty {
+            commit = true
+        }
+        // 删除缩短不自动选上（删 #工作 成 #工 不切绑）；提交解绑照常。
+        let shrank = ns.length < lastTagHashBodyLength
+        lastTagHashBodyLength = ns.length
+        if commit || !shrank {
+            recomputeHashTokenTags(commit: commit)
+        }
+    }
+
+    /// 浮条显隐与内容：光标在 #查询段内（# 在行首或空白后、段内无
+    /// 空白/标点、长 ≤20）且有已知标签才浮；过滤只删选项不重排，
+    /// 至多 5 枚。完整打出已有标签名即自动选上并收条（Li 定）。
+    func updateTagHashBar() {
+        guard let query = currentTagHashQuery(), !knownTagNames.isEmpty else {
+            hideTagHashBar()
+            return
+        }
+        let q = query.text.lowercased()
+        if !q.isEmpty, knownTagNames.contains(where: { $0.lowercased() == q }) {
+            hideTagHashBar()
+            return
+        }
+        let matches = knownTagNames
+            .filter { q.isEmpty || $0.lowercased().hasPrefix(q) }
+            .prefix(5)
+        guard !matches.isEmpty else {
+            hideTagHashBar()
+            return
+        }
+        tagHashQueryRange = query.range
+        for sub in tagHashStackView.arrangedSubviews {
+            tagHashStackView.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        for name in matches {
+            let chip = BearyHit44Button(type: .system)
+            BearyPillButton.configureDisplay(chip)
+            chip.setTitle("#" + name, for: .normal)
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.accessibilityLabel = name
+            chip.tag = knownTagNames.firstIndex(of: name) ?? 0
+            chip.addTarget(self, action: #selector(didTapTagHashChip(_:)), for: .touchUpInside)
+            chip.bearyAddPressFeedback()
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            tagHashStackView.addArrangedSubview(chip)
+        }
+        if tagHashBar.isHidden {
+            tagHashBar.isHidden = false
+            refreshTransientBarContainer()
+        }
+    }
+
+    func hideTagHashBar() {
+        tagHashQueryRange = nil
+        guard !tagHashBar.isHidden else { return }
+        tagHashBar.isHidden = true
+        refreshTransientBarContainer()
+    }
+
+    /// 点 chip：#查询段整段替换为 #标签名（中文后不强加空格，光标停
+    /// 标签尾）；走 insertText 合并为一次 Undo，并触发 textViewDidChange
+    /// 派生关联。替换前重核查询段仍对得上正文，防浮条过期误替换。
+    @objc func didTapTagHashChip(_ sender: UIButton) {
+        guard textView.markedTextRange == nil,
+              knownTagNames.indices.contains(sender.tag),
+              let range = tagHashQueryRange else { return }
+        let name = knownTagNames[sender.tag]
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        guard range.location >= 0, range.location + range.length <= ns.length,
+              ns.substring(with: NSRange(location: range.location, length: 1)) == "#" else {
+            hideTagHashBar()
+            return
+        }
+        hideTagHashBar()
+        textView.becomeFirstResponder()
+        textView.selectedRange = range
+        textView.insertText("#\(name)")
+    }
+
+    /// 光标当前 #查询段：从光标往回找 #，段内不许有空白/标点/附件占位，
+    /// # 须在行首或空白后；查询长（# 后字数）≤20（标签上限）。
+    func currentTagHashQuery() -> (range: NSRange, text: String)? {
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        let cursor = min(max(textView.selectedRange.location, 0), ns.length)
+        guard textView.selectedRange.length == 0, cursor > 0 else { return nil }
+        var i = cursor - 1
+        while i >= 0, cursor - i <= 21 {
+            let ch = ns.substring(with: NSRange(location: i, length: 1))
+            if ch == "#" {
+                if i > 0 {
+                    let before = ns.substring(with: NSRange(location: i - 1, length: 1))
+                    guard before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil else { return nil }
+                }
+                let range = NSRange(location: i, length: cursor - i)
+                return (range, ns.substring(with: NSRange(location: i + 1, length: cursor - i - 1)))
+            }
+            if ch.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+                || ch.rangeOfCharacter(from: .punctuationCharacters) != nil
+                || ch == "\u{FFFC}" {
+                return nil
+            }
+            i -= 1
+        }
+        return nil
+    }
+
+    /// 正文全部 #token 段（# 在行首或空白后、后跟已知标签名最长匹配）：
+    /// 返回 (标签名, token 段含 #)。标点/空白/文末定界，中文紧跟靠
+    /// 最长匹配定界（#旅行记事 里已知 旅行 即认旅行）。
+    func hashTokenRanges(in body: String) -> [(name: String, range: NSRange)] {
+        let candidates = (knownTagNames + selectedTags)
+            .sorted { $0.count > $1.count }
+        guard !candidates.isEmpty else { return [] }
+        let ns = body as NSString
+        var result: [(name: String, range: NSRange)] = []
+        var i = 0
+        while i < ns.length {
+            let ch = ns.substring(with: NSRange(location: i, length: 1))
+            let atBoundary = i == 0
+                || ns.substring(with: NSRange(location: i - 1, length: 1))
+                    .rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+            if ch == "#", atBoundary {
+                var matched: String?
+                for name in candidates {
+                    let nameRange = NSRange(location: i + 1, length: (name as NSString).length)
+                    guard nameRange.location + nameRange.length <= ns.length else { continue }
+                    if ns.substring(with: nameRange).lowercased() == name.lowercased() {
+                        matched = name
+                        break
+                    }
+                }
+                if let name = matched {
+                    let length = 1 + (name as NSString).length
+                    result.append((name, NSRange(location: i, length: length)))
+                    i += length
+                    continue
+                }
+            }
+            i += 1
+        }
+        return result
+    }
+
+    /// token 派生重算：派生集 = 正文 token 标签（去重，重复出现删一
+    /// 不解绑）。非提交只加（完整打出即选上）；提交时解绑已消失的
+    /// token 标签，存量/选择器标签（不在 token 集里）不动。
+    func recomputeHashTokenTags(commit: Bool) {
+        let body = textView.attributedText?.string ?? ""
+        let derived = hashTokenRanges(in: body)
+        var derivedKeys = Set<String>()
+        var derivedNames: [String] = []
+        for token in derived where derivedKeys.insert(token.name.lowercased()).inserted {
+            derivedNames.append(token.name)
+        }
+        var next = selectedTags
+        if commit {
+            next.removeAll { hashTokenTagKeys.contains($0.lowercased()) && !derivedKeys.contains($0.lowercased()) }
+            hashTokenTagKeys = derivedKeys
+        } else {
+            hashTokenTagKeys.formUnion(derivedKeys)
+        }
+        for name in derivedNames where !next.contains(where: { $0.lowercased() == name.lowercased() }) {
+            next.append(name)
+        }
+        guard next != selectedTags else { return }
+        selectedTags = next
+        refreshTagsRow()
+        updatePublishState()
+    }
+
+    /// 选择器删除标签时同步删正文 token：整 token 连同其后一个空格
+    /// 一并删（重复出现全删）；走 attributedText 重建保留附件与样式，
+    /// 光标按删除量前移夹定。无 token 时不动正文。
+    func removeHashTokens(forTags removed: [String]) {
+        guard !removed.isEmpty else { return }
+        let removedKeys = Set(removed.map { $0.lowercased() })
+        let body = textView.attributedText?.string ?? ""
+        let tokens = hashTokenRanges(in: body).filter { removedKeys.contains($0.name.lowercased()) }
+        guard !tokens.isEmpty, let attributed = textView.attributedText else { return }
+        let ns = body as NSString
+        var ranges = tokens.map { $0.range }
+        for index in ranges.indices {
+            let end = ranges[index].location + ranges[index].length
+            if end < ns.length, ns.substring(with: NSRange(location: end, length: 1)) == " " {
+                ranges[index].length += 1
+            }
+        }
+        let mutable = NSMutableAttributedString(attributedString: attributed)
+        var cursor = textView.selectedRange.location
+        for range in ranges.sorted(by: { $0.location > $1.location }) {
+            mutable.deleteCharacters(in: range)
+            if cursor > range.location { cursor = max(range.location, cursor - range.length) }
+        }
+        textView.attributedText = mutable
+        textView.selectedRange = NSRange(location: min(cursor, mutable.length), length: 0)
+        hashTokenTagKeys.subtract(removedKeys)
+        editorEditVersion += 1
+        scheduleDraftSave()
+    }
+
+    /// 正文失焦：收浮条并提交重算（删半个字在此刻定局解绑）。
+    func textViewDidEndEditing(_ textView: UITextView) {
+        guard textView === self.textView else { return }
+        if textView.markedTextRange != nil { textView.unmarkText() }
+        hideTagHashBar()
+        recomputeHashTokenTags(commit: true)
     }
 }

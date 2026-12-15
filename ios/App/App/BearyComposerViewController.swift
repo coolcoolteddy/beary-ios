@@ -1151,6 +1151,21 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 元信息行标签 chip（2026-12-14：标签工具移出工具栏进元信息行，
     /// 无标签显「添加标签」、有标签显首枚 +N，点按弹标签选择器）。
     let tagMetaButton = BearyHit44Button(type: .system)
+    /// 打 # 浮最近标签（2026-12-15 Li 定）：键盘上方浮条装最近标签 chips，
+    /// 与删图撤销条同住 transientBarStack（工具栏上方浮层）。
+    let tagHashBar = UIView()
+    let tagHashScrollView = UIScrollView()
+    let tagHashStackView = UIStackView()
+    /// 已知标签名（最近使用序）：本地可见日记按篇时间倒序首现序，
+    /// 服务端历史补在后面；# 浮条与正文 token 派生共用。
+    var knownTagNames: [String] = []
+    /// 正文 #token 当前派生出的标签（小写 key 集）：与 selectedTags 的差集
+    /// 即存量/选择器标签，提交重算时只解绑本集里已消失的 token 标签。
+    var hashTokenTagKeys: Set<String> = []
+    /// 浮条当前对应的 #查询段（UTF-16 range，含 #）；点 chip 按它替换。
+    var tagHashQueryRange: NSRange?
+    /// 上次正文长（UTF-16）：删除缩短不触发自动选上，防删成短标签误切绑。
+    var lastTagHashBodyLength = 0
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     let imageUndoLabel = UILabel()
@@ -1245,6 +1260,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildVoiceRow()
         buildAttachmentRow()
         buildImageUndoBar()
+        buildTagHashBar()
         buildToolbarRow()
         buildStatusRow()
         buildQuoteSection()
