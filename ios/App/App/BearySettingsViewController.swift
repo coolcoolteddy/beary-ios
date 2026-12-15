@@ -133,17 +133,18 @@ final class BearySettingsViewController: UIViewController {
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。
     let failureStateView = BearyStateView()
-    let loginWrap = UIStackView()
-    let loginHintLabel = UILabel()
-    let loginButton = UIButton(type: .system)
-    /// 游客头像入口（头像本地化最小开口）：游客无昵称本地逻辑，
-    /// 只开头像，点按走同一 onEditProfile，容器按游客态呈现。
-    let guestAvatarButton = UIButton(type: .system)
-    /// C2：登录态相关容器。plusWrap = [Plus 会员]；
-    /// accountSecurityWrap = [隐私与安全]；accountActionWrap = [账号]；
-    /// 三者未登录 / 加载失败时隐藏。generalNotifyWrap = [通用]、
-    /// personalizeWrap = [个性化]、storageDataWrap = [存储与数据]、
-    /// dataFeedbackWrap = [帮助与反馈] 登录态无关，恒可见。
+    /// MCP 行的 wrap／前分隔线：游客无账号，整行连分隔线一起藏
+    /// （账号与隐私组结构常驻，只换账号行内容，不整组消失）。
+    var mcpRowWrapper: UIView?
+    var mcpRowSeparator: UIView?
+    /// 账号更多折叠卡（导出数据／注销）：游客藏起，登录才显。
+    var accountDisclosureCard: UIView?
+    /// 五组容器（2026-12-15 Li 定设置页重组）：plusWrap = [Plus]、
+    /// personalizeWrap = [个性化]、generalNotifyWrap = [通用]、
+    /// storageDataWrap = [数据与同步]、accountSecurityWrap =
+    /// [账号与隐私]、dataFeedbackWrap = [帮助与反馈] 恒可见，
+    /// 游客只换账号行内容为登录引导，不整组消失跳变；
+    /// accountActionWrap = [退出登录] 仅登录态显。
     let generalNotifyWrap = UIStackView()
     let personalizeWrap = UIStackView()
     let storageDataWrap = UIStackView()
@@ -162,7 +163,7 @@ final class BearySettingsViewController: UIViewController {
     let accountRowsStack = UIStackView()
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。
-    var diagDisclosure: SettingsDisclosure?
+    var helpMoreDisclosure: SettingsDisclosure?
     var accountDisclosure: SettingsDisclosure?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
@@ -209,16 +210,17 @@ final class BearySettingsViewController: UIViewController {
     /// Markdown 导出（存储与数据组）：只读本地落盘，不走登录、不走服务端。
     var isMarkdownExporting = false
     let markdownExportButton = UIButton(type: .custom)
-    let markdownExportDetailLabel = UILabel()
-    /// 日记导入（存储与数据组）：只读本机落盘，不走登录、不走服务端。
+    /// 日记导入（数据与同步组）：只读本机落盘，不走登录、不走服务端。
     var isDiaryImporting = false
     let diaryImportButton = UIButton(type: .custom)
-    let diaryImportDetailLabel = UILabel()
-    /// 修复数据（存储与数据组最后一行）：点按直接开始、不弹确认；
-    /// 修复在途时行不可重复点（isRepairingData + 按钮禁用双守卫，
-    /// 修复页中途返回也不解锁，修完回调才复位）。
-    var isRepairingData = false
-    let repairDataButton = UIButton(type: .custom)
+    /// 导入与导出行尾进度文案（导出／导入共用一行）：必须挂进
+    /// 数据与同步组的导入与导出行，进度才看得见（旧版两只标签
+    /// 从未加进任何行，进度写了也白写）。
+    let importExportDetailLabel = UILabel()
+    /// 存储空间行尾用量（后台测量后填，见 buildStorageDataSection）。
+    var storageDetailLabel: UILabel?
+    /// 上传画质行尾文案（选择框选完当场刷新）。
+    var uploadQualityDetailLabel: UILabel?
     /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
     /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
     var syncStatusLastSyncDate: Date?

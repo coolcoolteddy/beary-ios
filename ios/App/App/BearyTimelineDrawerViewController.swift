@@ -130,10 +130,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenFavorites: (() -> Void)?
 
-    /// 冲突副本行点按（宿主接线：打开冲突副本列表；与 onOpenTrash 同口径，
-    /// 本文件只定义回调，不做页面跳转）。行仅在有可见冲突副本时出现。
-    var onOpenConflicts: (() -> Void)?
-
     /// 设置行点按（2026-12-10 Li 定：设置入口挪到抽屉；宿主接线 presentSettings，
     /// 与 onOpenTrash 同口径，本文件只定义回调，不做页面跳转）。
     var onOpenSettings: (() -> Void)?
@@ -851,12 +847,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
             makeGroupSeparator(),
             makeGroupRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
         ]
-        // 冲突副本（本地优先 P0-4）：有可见副本才显行，平时不占位；
-        // 显隐与列表页同一可见分类（防幻影行），reloadContent 时现算。
-        if !BearyConflictSnapshotsViewController.visibleConflicts(accountId: accountId).snapshots.isEmpty {
-            rows.append(makeGroupSeparator())
-            rows.append(makeGroupRow(iconName: "icon_history", titleKey: "drawer.conflicts", action: #selector(didTapConflictsRow)))
-        }
         let stack = UIStackView(arrangedSubviews: rows)
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -957,10 +947,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func didTapFavoritesRow() {
         onOpenFavorites?()
-    }
-
-    @objc private func didTapConflictsRow() {
-        onOpenConflicts?()
     }
 
     @objc private func didTapSettingsRow() {

@@ -2,12 +2,14 @@ import UIKit
 
 // MARK: - 同步页
 
-/// 同步：同步状态／iCloud 开关／局域网／WebDAV（2026-12-11 Li 定：
-/// 存储与数据组下同步状态、局域网同步两行合成一个「同步」行，点按进
-/// 本页；WebDAV 入口由 #3216 跟进支补；iCloud 开关 2026-12-13 补——
-/// 引擎默认开、总开关一直在 BearyCloudKitSync.isEnabled，此前无 UI）。
+/// 同步（2026-12-15 五组版层层递进）：顶部当前路＋状态详情
+/// （原数据状态页并入，不再单独跳页）＋立即同步；其下各路设置
+/// 收在本页——WebDAV 点进选服务商→填账号→测试通过才出现开启
+/// （该页现行流程），iCloud 开关、局域网点进配对。各路偏好可
+/// 同时保留，实际生效只走一条（现行优先级 WebDAV＞iCloud＞
+/// 局域网），当前路在本页明确标记，被顶替的路明说暂停。
 final class BearySyncSettingsViewController: BearySettingsSubpageViewController {
-    /// 子页（数据状态／局域网同步页）的 EdgeDismiss 强持有（transitioningDelegate
+    /// 子页（WebDAV／局域网同步页）的 EdgeDismiss 强持有（transitioningDelegate
     /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
     /// fadeRise、无左边缘右滑）。
     private var subpageEdgeDismiss: BearyEdgeDismissController?
@@ -86,6 +88,22 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         )
     }
 
+    private func currentRoadName(_ road: BearySyncTransportKind) -> String {
+        switch road {
+        case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
+        case .dropbox: return NSLocalizedString("settings.dropbox_sync.title", comment: "")
+        case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
+        case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
+        default: return NSLocalizedString("settings.sync.using_local", comment: "")
+        }
+    }
+
+    private func roadDetail(isOn: Bool, isCurrent: Bool) -> String {
+        let base = onOffDetail(isOn: isOn)
+        guard isCurrent else { return base }
+        return NSLocalizedString("settings.sync.current_road", comment: "") + " · " + base
+    }
+
     private func render() {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
@@ -94,12 +112,44 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         let sync = BearyEntrySync.shared
         let state = sync.displaySyncState
         let displayAccountId = sync.displayAccountId
+        let road = sync.currentRoadKind
         if state != .synced { syncedDetailCache = nil }
         let detailText = (state == .synced && syncedDetailCache?.accountId == displayAccountId)
             ? (syncedDetailCache?.text ?? state.displayText) : state.displayText
-        let syncStatusRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.sync_status.title", comment: ""), detail: detailText), accessibilityLabel: NSLocalizedString("settings.sync_status.title", comment: ""), accessibilityValue: detailText, target: self, action: #selector(syncStatusRowTapped), pressStyle: .buttonAlpha)
-        // 已同步时行尾补上次同步时间，与设置页同步行同口径（复用既有
-        // key）；回包时账号或状态已变即丢弃，不把旧时间写到新态上。
+        // 状态详情并入本页（原数据状态页）：当前路／日记与回收站／
+        // 留话／草稿／失败腿／立即同步，不再单独跳数据状态页。
+        var statusRows: [UIView] = []
+        statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.sync.current_road_title", comment: ""), detail: currentRoadName(road), lines: 0, lineBreakMode: .byTruncatingTail).row)
+        statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.diary_trash", comment: ""), detail: detailText, lines: 0, lineBreakMode: .byTruncatingTail).row)
+        let pastSelfUnsynced: Int = {
+            guard let userId = SessionManager.shared.currentUser?.id else { return 0 }
+            return PastSelfStore(userId: userId).unsyncedCount
+        }()
+        statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.notes", comment: ""), detail: pastSelfUnsynced == 0 ? NSLocalizedString("settings.data_status.notes_all_synced", comment: "") : String(format: NSLocalizedString("settings.data_status.notes_unsynced", comment: ""), pastSelfUnsynced), lines: 0, lineBreakMode: .byTruncatingTail).row)
+        statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.drafts", comment: ""), detail: SessionManager.shared.currentUser != nil ? NSLocalizedString("settings.data_status.draft_account_sync", comment: "") : NSLocalizedString("settings.data_status.draft_local_only", comment: ""), lines: 0, lineBreakMode: .byTruncatingTail).row)
+        let failedLegs = sync.displayFailedLegTitles
+        if state == .failed && !failedLegs.isEmpty {
+            statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.sync_failed", comment: ""), detail: String(format: NSLocalizedString("settings.data_status.sync_failed_detail", comment: ""), failedLegs.joined(separator: "、")), lines: 0, lineBreakMode: .byTruncatingTail).row)
+        }
+        let canSyncNow = state != .syncing && road != .local
+        let syncNowButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.lan_sync.sync_now", comment: ""), target: self, action: #selector(syncNowTapped))
+        syncNowButton.isEnabled = canSyncNow
+        let syncNowRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.sync_now", comment: ""), detail: state == .syncing ? NSLocalizedString("settings.sync_status.syncing", comment: "") : nil), button: syncNowButton)
+        syncNowRow.alpha = canSyncNow ? 1 : 0.5
+        statusRows.append(syncNowRow)
+        // 冲突副本入口只留同步页一处（Li 2026-12-15 定版，负一屏
+        // 入口已删）：有可见副本才显行，计数与列表同一可见分类
+        // （暗格／上锁副本隐藏，防幻影行），点进现有列表页不拆步。
+        let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId).snapshots.count
+        if conflictCount > 0 {
+            let conflictsTitle = String(format: NSLocalizedString("settings.sync.conflicts_count", comment: ""), conflictCount)
+            let conflictsRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: conflictsTitle, detail: nil), accessibilityLabel: conflictsTitle, target: self, action: #selector(conflictsRowTapped), pressStyle: .buttonAlpha)
+            statusRows.append(conflictsRow)
+        }
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.sync_status.title", comment: ""), rows: statusRows))
+        let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        footnote.text = NSLocalizedString("settings.data_status.footnote", comment: "")
+        contentStack.addArrangedSubview(footnote)
         if state == .synced && syncedDetailCache?.accountId != displayAccountId {
             sync.lastCombinedSyncDate { [weak self] lastSync in
                 guard let self = self, let lastSync = lastSync else { return }
@@ -111,18 +161,20 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         }
         let (iCloudRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.icloud_sync.title", comment: ""),
-            detail: iCloudDetail(),
+            detail: iCloudDetail(isCurrent: road == .iCloud),
             isOn: BearyCloudKitSync.isEnabled,
             target: self,
             action: #selector(iCloudSwitchChanged(_:))
         )
-        let lanRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)), accessibilityLabel: NSLocalizedString("settings.lan_sync.title", comment: ""), accessibilityValue: onOffDetail(isOn: BearyLANSyncEnabled.isEnabled), target: self, action: #selector(lanRowTapped), pressStyle: .buttonAlpha)
-        let webdavRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), detail: onOffDetail(isOn: BearyWebDAVEnabled.isEnabled)), accessibilityLabel: NSLocalizedString("settings.webdav_sync.title", comment: ""), accessibilityValue: onOffDetail(isOn: BearyWebDAVEnabled.isEnabled), target: self, action: #selector(webdavRowTapped), pressStyle: .buttonAlpha)
+        let lanDetail = roadDetail(isOn: BearyLANSyncEnabled.isEnabled, isCurrent: road == .lan)
+        let lanRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: lanDetail), accessibilityLabel: NSLocalizedString("settings.lan_sync.title", comment: ""), accessibilityValue: lanDetail, target: self, action: #selector(lanRowTapped), pressStyle: .buttonAlpha)
+        let webdavDetail = roadDetail(isOn: BearyWebDAVEnabled.isEnabled, isCurrent: road == .webdav)
+        let webdavRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), detail: webdavDetail), accessibilityLabel: NSLocalizedString("settings.webdav_sync.title", comment: ""), accessibilityValue: webdavDetail, target: self, action: #selector(webdavRowTapped), pressStyle: .buttonAlpha)
         let dropboxDetail = BearyDropboxAccount.isConnected
-            ? onOffDetail(isOn: BearyDropboxEnabled.isEnabled)
+            ? roadDetail(isOn: BearyDropboxEnabled.isEnabled, isCurrent: road == .dropbox)
             : NSLocalizedString("settings.dropbox_sync.not_connected", comment: "")
         let dropboxRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.dropbox_sync.title", comment: ""), detail: dropboxDetail), accessibilityLabel: NSLocalizedString("settings.dropbox_sync.title", comment: ""), accessibilityValue: dropboxDetail, target: self, action: #selector(dropboxRowTapped), pressStyle: .buttonAlpha)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [syncStatusRow, iCloudRow, lanRow, webdavRow, dropboxRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [webdavRow, dropboxRow, iCloudRow, lanRow]))
         renderUnsyncedRow()
         renderPreferencesCard()
         renderLogCard()
@@ -258,9 +310,42 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         present(vc, animated: BearyMotion.animated(true))
     }
 
+    /// 冲突副本列表：现行列表页原样呈现（摘要＋时间、点行预览
+    /// 恢复、行尾垃圾桶删单条）；恢复时先关列表与设置栈，再由
+    /// 宿主开编辑器手动保存（原负一屏入口同款接线）。
+    @objc private func conflictsRowTapped() {
+        let vc = BearyConflictSnapshotsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        subpageEdgeDismiss = edgeDismiss
+        vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
+        vc.onRestoreConflict = { [weak self] entry, snapshot in
+            guard let self = self else { return }
+            let root = self.presentingViewController?.presentingViewController
+            let chrome = SceneDelegate.chrome
+            self.dismiss(animated: BearyMotion.animated(true)) {
+                root?.dismiss(animated: BearyMotion.animated(true)) {
+                    chrome?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+                }
+            }
+        }
+        present(vc, animated: BearyMotion.animated(true))
+    }
+
+    @objc private func syncNowTapped() {
+        guard BearyEntrySync.shared.displaySyncState != .syncing else { return }
+        BearyEntrySync.shared.syncNow()
+        BearyToast.show(in: view, message: NSLocalizedString("settings.data_status.resyncing", comment: ""))
+    }
+
     /// iCloud 行说明随实际生效状态走：开关是偏好，WebDAV 打开时
     /// iCloud 暂停、没登录 iCloud 时同步不了，都明说，不假装在同步。
-    private func iCloudDetail() -> String {
+    private func iCloudDetail(isCurrent: Bool) -> String {
+        if isCurrent {
+            return NSLocalizedString("settings.sync.current_road", comment: "") + " · " + NSLocalizedString("settings.icloud_sync.switch_detail", comment: "")
+        }
         if BearyCloudKitSync.isEnabled && BearyDropboxEnabled.isEnabled {
             return NSLocalizedString("settings.icloud_sync.paused_dropbox", comment: "")
         }
@@ -295,21 +380,11 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         present(vc, animated: BearyMotion.animated(true))
     }
 
-    @objc private func syncStatusRowTapped() {
-        let vc = BearyDataStatusViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：安全页 devicesRowTapped／mcpRowTapped 同款，走 EdgeDismiss。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
-        present(vc, animated: BearyMotion.animated(true))
-    }
 
     @objc private func lanRowTapped() {
         let vc = BearyLANSyncViewController()
         vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：syncStatusRowTapped 同款，走 EdgeDismiss。
+        // 全页视差过渡：webdavRowTapped 同款，走 EdgeDismiss。
         let subpageEdgeDismiss = BearyEdgeDismissController()
         subpageEdgeDismiss.attach(to: vc)
         vc.transitioningDelegate = subpageEdgeDismiss

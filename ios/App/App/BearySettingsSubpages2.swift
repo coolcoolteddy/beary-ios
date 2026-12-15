@@ -1,5 +1,6 @@
 import UIKit
 import AuthenticationServices
+import CoreLocation
 
 // ===== 设置页重组（2026-11-19 七组版）：新子页 =====
 // 语言／存储／数据用量／隐私／安全／通知各一页，
@@ -60,67 +61,14 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
     BearySettingsUI.makeOptionContent(title: title, isSelected: isSelected)
 }
 
-// MARK: - 主题子页
-
-/// 主题：跟随系统／浅色模式／深色模式三选项（2026-12-13 与语言页同款整合，
-/// 不再用跟随开关＋两选项表达同一三态）。持久化与应用路径不变。
-final class BearyThemeSettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: NSLocalizedString("settings.theme.title", comment: "")) }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        render()
-    }
-
-    private func render() {
-        for view in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let mode = BearyTheme.mode
-        let rows: [UIView] = [
-            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.follow_system", comment: ""), isSelected: mode == "system"), button: optionButton(title: NSLocalizedString("settings.theme.follow_system", comment: ""), isSelected: mode == "system", action: #selector(systemTapped))),
-            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light"), button: optionButton(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light", action: #selector(lightTapped))),
-            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark"), button: optionButton(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark", action: #selector(darkTapped))),
-        ]
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
-    }
-
-    private func optionButton(title: String, isSelected: Bool, action: Selector) -> UIButton {
-        // polish-p3-2：选项裸按钮绑标题标签，选中态加 selected trait（不只靠对勾）。
-        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: action)
-        button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        return button
-    }
-
-    @objc private func systemTapped() {
-        BearyTheme.apply(mode: "system", window: view.window)
-        render()
-    }
-
-    @objc private func lightTapped() {
-        BearyTheme.apply(mode: "light", window: view.window)
-        render()
-    }
-
-    @objc private func darkTapped() {
-        BearyTheme.apply(mode: "dark", window: view.window)
-        render()
-    }
-}
-
-
 // MARK: - 语言子页
 
 /// 语言：跟随系统、中国大陆、English 三档；跟随系统即跟随系统语言，
 /// 中国大陆即强制简体中文，English 即强制英文。切换即时生效（Bundle 覆盖＋重建根界面，
 /// 见 BearyAppLanguage；SceneDelegate 监听广播重建）。
-/// 注意：App 自身文案目前是硬编码中文（工程里没有 .xcstrings/.lproj，
-/// 没有任何 NSLocalizedString 调用），切换对 App 自身界面暂无可见变化，
-/// 只对走 Bundle 的第三方文案生效；English 档下已迁进 Catalog 的批显示英文，
-/// 未迁移的批仍显示中文原文；完整切换须先做全站文案抽取，见 PR 说明。
+/// 设置页入口已改底部选择框（2026-12-15 五组版）；本页只留给
+/// 截图测试路由（BearyChromePages .settingsLanguage），不删类
+/// 是为不打破截图用例。
 final class BearyLanguageSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: NSLocalizedString("settings.language.title", comment: "")) }
 
@@ -196,13 +144,16 @@ private final class BearyStorageBarView: UIView {
     }
 }
 
-/// 存储空间（2026-12-13 Li 定设置整合：管理存储＋数据用量合并一页）：
-/// 顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的行，
-/// 红色“清除缓存”（点按有后果确认，清除真清对应缓存，草稿与日记
-/// 数据不受影响），其下数据用量两行（上传画质／自动播放实况）。
+/// 存储空间：顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带
+/// 真实大小的行，红色“清除缓存”（点按有后果确认），底部修复
+/// 数据（2026-12-15 收进本页；上传画质／自动播放实况已挪到
+/// 设置页数据与同步组）。
 final class BearyStorageSettingsViewController: BearySettingsSubpageViewController {
     private var measurement: BearyStorageMeter.Measurement?
     private var isClearing = false
+    private var isRepairing = false
+    private let repairButton = UIButton(type: .custom)
+    private var repairEdgeDismiss: BearyEdgeDismissController?
 
     init() { super.init(title: NSLocalizedString("settings.storage_space.title", comment: "")) }
 
@@ -311,36 +262,53 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.alpha = clearButton.isEnabled ? 1 : 0.5
         NSLayoutConstraint.activate([clearButton.heightAnchor.constraint(equalToConstant: 36)])
         contentStack.addArrangedSubview(clearButton)
-        // 数据用量（原独立子页两行并入，行为一字不动）。
-        let qualityDetail = BearyUploadQuality.current == .original
-            ? NSLocalizedString("settings.upload_quality.original", comment: "") + " · " + NSLocalizedString("settings.upload_quality.original_subtitle", comment: "")
-            : NSLocalizedString("settings.upload_quality.compressed", comment: "") + " · " + NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: "")
-        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail, target: self, action: #selector(uploadQualityRowTapped))
-        let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
-        let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, target: self, action: #selector(autoplaySwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [qualityRow, autoplayRow]))
+        // 修复数据收进存储子页底部（2026-12-15 五组版）：点按先确认
+        // 再跑，确认框写清后果；修复中行禁用，修完才解锁。
+        let repairTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        repairTitle.text = NSLocalizedString("settings.repair.title", comment: "")
+        let repairSubtitle = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        repairSubtitle.text = NSLocalizedString("settings.repair.subtitle", comment: "")
+        let repairText = UIStackView(arrangedSubviews: [repairTitle, repairSubtitle])
+        repairText.axis = .vertical
+        repairText.spacing = BearySpace.xs
+        repairText.alignment = .fill
+        let repairContent = UIStackView(arrangedSubviews: [BearySettingsUI.makeRowIcon("icon_file_check"), repairText, bearySettingsRowSpacer(), bearySettingsRowChevron()])
+        repairContent.axis = .horizontal
+        repairContent.spacing = BearySpace.md
+        repairContent.alignment = .center
+        repairButton.accessibilityLabel = NSLocalizedString("settings.repair.title", comment: "")
+        repairButton.removeTarget(self, action: #selector(repairRowTapped), for: .touchUpInside)
+        repairButton.addTarget(self, action: #selector(repairRowTapped), for: .touchUpInside)
+        repairButton.isEnabled = !isRepairing
+        repairButton.alpha = isRepairing ? 0.5 : 1
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [bearySettingsTappableRow(content: repairContent, button: repairButton)]))
     }
 
-    @objc private func autoplaySwitchChanged(_ sender: UISwitch) {
-        BearyLivePhotoAutoplay.setEnabled(sender.isOn)
+    @objc private func repairRowTapped() {
+        guard !isRepairing else { return }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.repair.title", comment: ""), message: NSLocalizedString("settings.repair.confirm_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.repair.confirm_action", comment: ""), style: .default, handler: { [weak self] in
+                self?.startRepair()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
     }
 
-    @objc private func uploadQualityRowTapped() {
-        let current = BearyUploadQuality.current
-        // 原图人人可选（2026-12-08 Li 定去掉 Plus 门），选项标题不带“（Plus）”。
-        let originalTitle = NSLocalizedString("settings.upload_quality.original", comment: "")
-        let actions: [BearyConfirmSheet.Action] = [
-            BearyConfirmSheet.Action(title: originalTitle, subtitle: NSLocalizedString("settings.upload_quality.original_subtitle", comment: ""), style: .default, handler: { [weak self] in
-                guard let self = self else { return }
-                BearyUploadQuality.setCurrent(.original)
-                self.render()
-            }, isSelected: current == .original),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: ""), style: .default, handler: { [weak self] in
-                BearyUploadQuality.setCurrent(.compressed)
-                self?.render()
-            }, isSelected: current == .compressed),
-        ]
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
+    private func startRepair() {
+        guard !isRepairing else { return }
+        isRepairing = true
+        render()
+        let vc = BearyRepairDataViewController()
+        vc.onFinished = { [weak self] in
+            self?.isRepairing = false
+            self?.render()
+        }
+        vc.modalPresentationStyle = .fullScreen
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        repairEdgeDismiss = edgeDismiss
+        present(vc, animated: BearyMotion.animated(true))
     }
 
     /// Legend, one row per category: dot and name on the left, size
@@ -389,44 +357,6 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     }
 }
 
-// MARK: - 导入与导出页
-
-/// 导入与导出（2026-12-13 Li 定设置整合）：Markdown 导出／日记导入两行。
-/// 点选先关本页再回调设置页原流程（文件选择器／分享面板／确认弹窗
-/// 都从设置页弹出，避免子页在上层时 present 冲突）；进度副文案与
-/// 禁用态仍由设置页原行标签承载。
-final class BearyImportExportSettingsViewController: BearySettingsSubpageViewController {
-    var onExportMarkdown: (() -> Void)?
-    var onImportDiary: (() -> Void)?
-
-    init() { super.init(title: NSLocalizedString("settings.import_export.title", comment: "")) }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let exportRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.markdown_export.title", comment: ""), target: self, action: #selector(exportRowTapped), pressStyle: .buttonAlpha)
-        let importRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.import.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.import.title", comment: ""), target: self, action: #selector(importRowTapped), pressStyle: .buttonAlpha)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [exportRow, importRow]))
-        // 导出范围说明（上架审计）：导出不含什么须在入口处说清，
-        // 与 BearyMarkdownExport 实际口径一致（暗格排除、视频文件不导、
-        // 上锁篇验证后含明文）；完整备份引导 iCloud 设备备份。
-        let scopeNote = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-        scopeNote.text = NSLocalizedString("settings.markdown_export.scope_note", comment: "")
-        contentStack.addArrangedSubview(scopeNote)
-    }
-
-    @objc private func exportRowTapped() {
-        let action = onExportMarkdown
-        dismiss(animated: BearyMotion.animated(true)) { action?() }
-    }
-
-    @objc private func importRowTapped() {
-        let action = onImportDiary
-        dismiss(animated: BearyMotion.animated(true)) { action?() }
-    }
-}
-
 // MARK: - 隐私页
 
 /// 隐私：隐私遮罩、自动获取定位、自动获取天气。
@@ -454,8 +384,14 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser), target: self, action: #selector(maskSwitchChanged(_:)))
-        let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled, target: self, action: #selector(autoLocationSwitchChanged(_:)))
+        // 隐私遮罩是 Plus 功能：非 Plus 行内明标 Plus，点开开关进
+        // Plus 页时看得出是门控、不是坏了（桌面图标同款标记口径）。
+        let canUsePlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: canUsePlus ? nil : "Plus", isOn: BearyAppLockSettings.isMaskEnabled && canUsePlus, target: self, action: #selector(maskSwitchChanged(_:)))
+        // 自动定位没系统权限时不显假开：开关态 = 偏好 && 已授权。
+        let locationAuthorized = CLLocationManager().authorizationStatus == .authorizedWhenInUse
+            || CLLocationManager().authorizationStatus == .authorizedAlways
+        let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         // 语音转录同意：首次点转录弹独立同意框后在此可撤销；
         // 关掉后下次点转录重新弹框，不再直接发送录音。
         let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: SessionManager.shared.currentUser?.id), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
@@ -476,7 +412,43 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     }
 
     @objc private func autoLocationSwitchChanged(_ sender: UISwitch) {
-        BearyAutoFetch.setLocationEnabled(sender.isOn)
+        guard sender.isOn else {
+            BearyAutoFetch.setLocationEnabled(false)
+            return
+        }
+        // 打开时先验系统定位权限：已授权才记偏好；未决定发起系统
+        // 授权框，答完再定；已拒绝／受限拨回开关并引导去系统设置，
+        // 不假开。
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            BearyAutoFetch.setLocationEnabled(true)
+        case .notDetermined:
+            BearyOneShotLocation.request { [weak self, weak sender] _ in
+                DispatchQueue.main.async {
+                    let status = CLLocationManager().authorizationStatus
+                    let granted = status == .authorizedWhenInUse || status == .authorizedAlways
+                    BearyAutoFetch.setLocationEnabled(granted)
+                    if !granted {
+                        sender?.setOn(false, animated: true)
+                        self?.presentLocationPermissionGuide()
+                    }
+                }
+            }
+        default:
+            sender.setOn(false, animated: true)
+            presentLocationPermissionGuide()
+        }
+    }
+
+    private func presentLocationPermissionGuide() {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.privacy.location_permission_title", comment: ""), message: NSLocalizedString("settings.privacy.location_permission_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.privacy.open_system_settings", comment: ""), style: .default, handler: {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
     }
 
     @objc private func widgetExcerptSwitchChanged(_ sender: UISwitch) {
@@ -512,14 +484,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     private var passkeys: [PasskeyCredentialItem]?
     private var passkeysFailed = false
     private var passkeyListTask: URLSessionDataTask?
-    /// MCP key 列表（nil = 还没拉到；空数组 = 已确认没有）。
-    private var mcpKeys: [MCPKeyItem]?
-    private var mcpKeysFailed = false
-    private var mcpKeyListTask: URLSessionDataTask?
     /// 注册在途（防重复点按）。
     private var isRegisteringPasskey = false
 
-    /// 未登录只显生物识别锁（纯本机功能）；登录设备/Passkey/MCP
+    /// 未登录只显生物识别锁（纯本机功能）；登录设备/Passkey
     /// 是账号相关行，未登录时藏起来（2026-12-11 死 UI 二档）。
     private var isLoggedIn: Bool { SessionManager.shared.currentUser != nil }
 
@@ -557,7 +525,6 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         }
         if isLoggedIn {
             refreshPasskeys()
-            refreshMCPKeys()
         }
         render()
     }
@@ -574,24 +541,6 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     self.passkeysFailed = false
                 case .failure:
                     self.passkeysFailed = true
-                }
-                self.render()
-            }
-        }
-    }
-
-    /// 拉 MCP key 列表（进页与返回时都刷新；失败只记态、不弹 toast，行尾显失败文案）。
-    private func refreshMCPKeys() {
-        mcpKeyListTask = BearyAPI.shared.mcpKeyList { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.mcpKeyListTask = nil
-                switch result {
-                case .success(let resp):
-                    self.mcpKeys = resp.keys ?? []
-                    self.mcpKeysFailed = false
-                case .failure:
-                    self.mcpKeysFailed = true
                 }
                 self.render()
             }
@@ -691,20 +640,6 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         }
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.passkey_title", comment: ""), rows: passkeyRows))
 
-        // MCP：点进行子页管理 key（2026-12-09 Li 定，服务端已上线）。
-        let mcpDetail: String?
-        if mcpKeysFailed {
-            mcpDetail = NSLocalizedString("settings.security.mcp_list_failed", comment: "")
-        } else if let mcpKeys = mcpKeys {
-            mcpDetail = mcpKeys.isEmpty
-                ? NSLocalizedString("settings.security.mcp_empty", comment: "")
-                : String(format: NSLocalizedString("settings.security.mcp_count", comment: ""), mcpKeys.count)
-        } else {
-            mcpDetail = nil
-        }
-        let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), accessibilityValue: mcpDetail, target: self, action: #selector(mcpRowTapped))
-        let mcpRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_title", comment: ""), detail: mcpDetail), button: mcpButton)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [mcpRow]))
     }
 
     @objc private func devicesRowTapped() {
@@ -731,16 +666,6 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         present(vc, animated: BearyMotion.animated(true))
     }
 
-    @objc private func mcpRowTapped() {
-        let vc = BearyMCPSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：devicesRowTapped 同款，走 EdgeDismiss。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
-        present(vc, animated: BearyMotion.animated(true))
-    }
 
     @objc private func lockSwitchChanged(_ sender: UISwitch) {
         let desired = sender.isOn
@@ -908,11 +833,12 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 
 // MARK: - 通知子页
 
-/// 通知：写日记提醒、那年今日、留给明年的自己、回收站到期提醒四个开关＋
-/// 通知权限未开启提示（设置主页同款逻辑整段搬过来）。
+/// 通知：权限没开／被拒时只显开权限一步，四个开关不显假开状态；
+/// 权限已开才显细项（写日记提醒、那年今日、留给明年的自己、
+/// 回收站到期提醒）。偏好值本身不动，授权后按原偏好生效。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
-    private var notificationSwitches: [BearyLocalNotifications.Kind: UISwitch] = [:]
-    private var hintRow: UIView?
+    private var isAuthorized = false
+    private var hasLoadedStatus = false
 
     init() { super.init(title: NSLocalizedString("settings.notifications.title", comment: "")) }
 
@@ -920,19 +846,37 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        render()
-        refreshHintRow()
+        refreshAuthorization()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        refreshHintRow()
+        refreshAuthorization()
+    }
+
+    private func refreshAuthorization() {
+        BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let authorized = status == .authorized || status == .provisional || status == .ephemeral
+                if self.hasLoadedStatus && authorized == self.isAuthorized { return }
+                self.hasLoadedStatus = true
+                self.isAuthorized = authorized
+                self.render()
+            }
+        }
     }
 
     private func render() {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
+        }
+        guard isAuthorized else {
+            let hintButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("local_notifications.permission_off_title", comment: ""), accessibilityValue: NSLocalizedString("local_notifications.permission_off_detail", comment: ""), target: self, action: #selector(hintTapped))
+            let hintRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
+            contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [hintRow]))
+            return
         }
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
@@ -945,53 +889,17 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             let (row, toggle) = bearySettingsSwitchContent(title: item.title, detail: item.detail, isOn: BearyLocalNotifications.shared.isEnabled(item.kind), target: self, action: #selector(notificationSwitchChanged(_:)))
             toggle.tag = index
             toggle.accessibilityLabel = item.title
-            notificationSwitches[item.kind] = toggle
             rows.append(row)
         }
-        let hintButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("local_notifications.permission_off_title", comment: ""), accessibilityValue: NSLocalizedString("local_notifications.permission_off_detail", comment: ""), target: self, action: #selector(hintTapped))
-        let hintRowView = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
-        hintRowView.isHidden = true
-        hintRow = hintRowView
-        rows.append(hintRowView)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
     @objc private func notificationSwitchChanged(_ sender: UISwitch) {
         let kinds = BearyLocalNotifications.Kind.allCases
         guard kinds.indices.contains(sender.tag) else { return }
-        let kind = kinds[sender.tag]
-        BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
-        // 权限被拒时开关照常记偏好，只提示一次：进系统打开后即生效。
-        // 提示行随即刷新（审计 C9-7）：被拒/未决定时当页就显出来，
-        // 不等退出重进才知道开关开着却不会响。
-        if sender.isOn {
-            BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
-                switch status {
-                case .notDetermined:
-                    // 尚未询问授权时：用户主动开开关即发起授权（首次引导关掉后仍有入口）。
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self = self else { return }
-                        BearyLocalNotifications.shared.requestAuthorizationIfNeeded(force: true, completion: { [weak self] _ in
-                            self?.refreshHintRow()
-                        }, onDenied: { [weak self] in
-                            guard let self = self else { return }
-                            BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
-                        })
-                    }
-                case .denied:
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self = self else { return }
-                        BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
-                        self.refreshHintRow()
-                    }
-                default:
-                    break
-                }
-            }
-        } else {
-            // 关掉最后一个开着的开关后，未决定态的提示行随之收起。
-            refreshHintRow()
-        }
+        BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kinds[sender.tag])
+        // 细项只在已授权时可见；若权限刚在系统里被关，刷新回开权限一步。
+        refreshAuthorization()
     }
 
     @objc private func hintTapped() {
@@ -1002,43 +910,14 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
                 guard let self = self else { return }
                 if status == .notDetermined {
                     BearyLocalNotifications.shared.requestAuthorizationIfNeeded(force: true, completion: { [weak self] _ in
-                        self?.refreshHintRow()
+                        self?.refreshAuthorization()
                     }, onDenied: { [weak self] in
                         guard let self = self else { return }
                         BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
+                        self.refreshAuthorization()
                     })
                 } else {
                     BearyLocalNotifications.shared.openSystemSettings()
-                }
-            }
-        }
-    }
-
-    private func refreshHintRow() {
-        BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let hintRow = self.hintRow else { return }
-                // 已拒绝恒显；未决定时只要有开关开着（每日提醒/回收站
-                // 到期默认开）也显——否则开关显开、提醒永不响且无提示
-                // （审计 D12-3）。全关时不显，不打扰。
-                let anyEnabled = BearyLocalNotifications.Kind.allCases.contains {
-                    BearyLocalNotifications.shared.isEnabled($0)
-                }
-                let showHint = (status == .denied)
-                    || (status == .notDetermined && anyEnabled)
-                hintRow.isHidden = !showHint
-                // makeGroupCard 把每行包在 wrap 里、分隔线是独立的 arrangedSubview，
-                // 只藏行本身不塌高度：行高＋上下 14 留白与两条分隔线全留着，就是
-                // 最后一行开关与提示行之间那块带线的空白。连同 wrap 与
-                // 它前面一条分隔线一起藏，UIStackView 才会把整行塌掉；权限被拒
-                // 时三处一起恢复，行回到原来的位置。
-                if let wrap = hintRow.superview,
-                   let stack = wrap.superview as? UIStackView,
-                   let index = stack.arrangedSubviews.firstIndex(of: wrap) {
-                    wrap.isHidden = !showHint
-                    if index > 0 {
-                        stack.arrangedSubviews[index - 1].isHidden = !showHint
-                    }
                 }
             }
         }

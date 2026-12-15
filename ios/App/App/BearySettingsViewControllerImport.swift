@@ -16,7 +16,25 @@ extension BearySettingsViewController {
     /// 走脱敏 AI／手动对字段兜底的 .txt／.html／.xml／.enex／.jsonl。
     /// 不放开 UTType.data：未知二进制选进来也认不出，还可能全量读入撑爆内存。
     /// 导入在途时不接新的点按。
+    /// 导入先选来源一步（Day One／Markdown／榴莲／其他文件），
+    /// 选完再开文件选择器；识别仍走同一自动识别链，来源只帮
+    /// 用户对上自己手里的导出文件，不改解析口径。
     @objc func importDiaryButtonTapped() {
+        guard !isDiaryImporting else { return }
+        let sources = [
+            "settings.import.source_dayone",
+            "settings.import.source_markdown",
+            "settings.import.source_durian",
+            "settings.import.source_other",
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import.source_title", comment: ""), message: nil, actions: sources.map { key in
+            BearyConfirmSheet.Action(title: NSLocalizedString(key, comment: ""), style: .default, handler: { [weak self] in
+                self?.presentDiaryImportPicker()
+            })
+        })
+    }
+
+    private func presentDiaryImportPicker() {
         guard !isDiaryImporting else { return }
         let markdownType = UTType(filenameExtension: "md") ?? UTType.plainText
         func dynamicType(_ ext: String, conformingTo parent: UTType) -> UTType {
@@ -38,7 +56,7 @@ extension BearySettingsViewController {
     /// 导入行副文案：识别中／导入进度；nil = 清空（无静态副文案）。
     private func setDiaryImportProgress(_ text: String?) {
         DispatchQueue.main.async { [weak self] in
-            self?.diaryImportDetailLabel.text = text ?? ""
+            self?.importExportDetailLabel.text = text ?? ""
             self?.diaryImportButton.accessibilityValue = text
         }
     }

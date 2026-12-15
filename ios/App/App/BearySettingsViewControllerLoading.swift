@@ -83,12 +83,11 @@ extension BearySettingsViewController {
         if let cached = SessionManager.shared.currentUser {
             meUser = cached
             failureStateView.isHidden = true
-            loginWrap.isHidden = true
             loadingView.stopSpinning()
             loadingView.isHidden = true
-            accountSecurityWrap.isHidden = false
             plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
             accountActionWrap.isHidden = false
+            refreshAccountCard()
             loadPlusDetail()
             BearyAPI.shared.fetchMe { [weak self] result in
                 DispatchQueue.main.async {
@@ -122,11 +121,11 @@ extension BearySettingsViewController {
         loadingView.startSpinning()
         loadingView.isHidden = false
         failureStateView.isHidden = true
-        loginWrap.isHidden = true
-        // Privacy/security rows are local-only; keep them usable while /me loads.
-        accountSecurityWrap.isHidden = false
-        plusWrap.isHidden = true
+        // 五组结构常驻：/me 在途时 Plus／账号与隐私组照常在位，
+        // 账号行先按游客登录引导画，回包到了只换行内容不跳变。
+        plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
         accountActionWrap.isHidden = true
+        refreshAccountCard()
         BearyAPI.shared.fetchMe { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -143,25 +142,20 @@ extension BearySettingsViewController {
                 switch result {
                 case .success(let user):
                     guard let userValue = user else {
-                        self.loginWrap.isHidden = false
-                        // 隐私与安全组不设登录门：隐私遮罩/生物识别锁/
-                        // 自动获取定位是纯本机功能，游客也要能改
-                        // （2026-12-11 死 UI 二档；账号相关行在安全页内藏）。
-                        self.accountSecurityWrap.isHidden = false
+                        // 游客：账号与隐私组常驻，账号行显登录引导，
+                        // 隐私／安全本机行照常可用（2026-12-11 死 UI 二档）。
+                        self.accountActionWrap.isHidden = true
+                        self.refreshAccountCard()
                         self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                         self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
                         self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
                         return
                     }
                     self.meUser = userValue
-                    // 116：三组容器随 /me 到达首次出现时只淡入容器本身。
-                    let securityWasHidden = self.accountSecurityWrap.isHidden
                     let plusWasHidden = self.plusWrap.isHidden
                     let actionWasHidden = self.accountActionWrap.isHidden
-                    self.accountSecurityWrap.isHidden = false
                     self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                     self.accountActionWrap.isHidden = false
-                    self.fadeViewIfAppearing(self.accountSecurityWrap, wasHidden: securityWasHidden)
                     self.fadeViewIfAppearing(self.plusWrap, wasHidden: plusWasHidden)
                     self.fadeViewIfAppearing(self.accountActionWrap, wasHidden: actionWasHidden)
                     self.refreshAccountCard()
@@ -172,8 +166,8 @@ extension BearySettingsViewController {
                     if case .cancelled = error {
                         return
                     }
-                    // 拉不到账号也不藏隐私与安全组：组内本机行不依赖网络。
-                    self.accountSecurityWrap.isHidden = false
+                    // 拉不到账号也不藏账号与隐私组：组内本机行不依赖网络。
+                    self.refreshAccountCard()
                     self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                     self.failureStateView.isHidden = false
                 }
