@@ -435,6 +435,18 @@ extension BearyComposerViewController {
         let oldWeatherTitle = weatherChipButton.title(for: .normal)
         let oldWeatherHidden = weatherChipButton.isHidden
         let oldTagTitle = tagMetaButton.title(for: .normal)
+        // chip 换宽 FLIP：先记各钮旧中心，换字落位后按位移反向
+        // transform 再动画归零，后排 chip 滑过去不跳位。
+        let flipViews: [UIView] = [locationMetaButton, weatherChipButton, tagMetaButton]
+        let flipOldCenters: [ObjectIdentifier: CGFloat] = {
+            guard BearyMotion.animated(true), metaRowStack.window != nil else { return [:] }
+            metaRowStack.layoutIfNeeded()
+            var centers: [ObjectIdentifier: CGFloat] = [:]
+            for view in flipViews where !view.isHidden {
+                centers[ObjectIdentifier(view)] = view.center.x
+            }
+            return centers
+        }()
         // 天气 chip 三态（2026-12-14）：有天气显图标+名+气温；代码认不出
         // 只显气温；取数中弱占位；网络失败显重试；其余隐藏。
         if let weather = selectedWeather, let name = BearyText.weatherNames[BearyText.weatherStaticKey(for: weather)] {
@@ -539,8 +551,6 @@ extension BearyComposerViewController {
         locationMetaLabel.invalidateIntrinsicContentSize()
         updatePreferredContentSize()
         updateTextViewHeight()
-        // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
-        // 消失由 stack 布局直接落位，不再反向位移（animated 参数保留兼容调用点）。
         _ = animated
         // 变了的项渐显（normal 档，只动 opacity；减动效/未进窗口
         // animateAlpha 直达终值）。地址只淡文字不淡图钉；天气隐藏→
@@ -568,6 +578,28 @@ extension BearyComposerViewController {
         }
         locationMetaButton.transform = .identity
         weatherChipButton.transform = .identity
+        locationMetaButton.alpha = 1
+        metaRowStack.layoutIfNeeded()
+        // FLIP 落位：位移超过 1pt 的钮反向偏移后 micro 滑回；
+        // 新出现/消失的钮不参与（显隐由 setHidden 承接）。
+        var flipped = false
+        for view in flipViews {
+            guard let oldCenter = flipOldCenters[ObjectIdentifier(view)], !view.isHidden else { continue }
+            let delta = oldCenter - view.center.x
+            if abs(delta) >= 1 {
+                view.transform = CGAffineTransform(translationX: delta, y: 0)
+                flipped = true
+            }
+        }
+        if flipped {
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: {
+                for view in flipViews { view.transform = .identity }
+            })
+        } else {
+            for view in flipViews { view.transform = .identity }
+        }
     }
 
     /// 天气取数开始：亮弱占位 chip，约 3 秒未回收起（慢网不长期占位、

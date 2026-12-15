@@ -30,6 +30,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private weak var host: UIViewController?
     private let config: Config
     private(set) var isActive = false
+    /// 覆盖层代次：退出淡出与重进竞态时旧 completion 不摘新栏。
+    private var overlayGeneration = 0
     private var isExecuting = false
     private var selected: Set<String> = []
     private var orderedSelection: [String] = []
@@ -178,8 +180,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         panGesture = nil
         tapGesture = nil
         removeRowShift(animated: true)
+        // 淡出中栏不可点（旧写法 allowUserInteraction＋钮未禁用，
+        // 退出动画里还能点完成/操作）；重进时 buildOverlay 恢复。
+        topBar.isUserInteractionEnabled = false
+        actionBar.isUserInteractionEnabled = false
+        overlayGeneration += 1
+        let generation = overlayGeneration
         // 顶栏上滑淡出、操作条下滑淡出，与行复位同 normal 档；
-        // 动画中重新进入多选时完成回调不摘新覆盖层（isActive 守卫）。
+        // 动画中重新进入多选时完成回调不摘新覆盖层（代次守卫）。
         if BearyMotion.animated(true), topBar.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
@@ -187,7 +195,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 self.actionBar.alpha = 0
                 self.actionBar.transform = CGAffineTransform(translationX: 0, y: 12)
             }, completion: { [weak self] _ in
-                guard let self = self, !self.isActive else { return }
+                guard let self = self, !self.isActive, self.overlayGeneration == generation else { return }
                 self.topBar.removeFromSuperview()
                 self.actionBar.removeFromSuperview()
                 self.topBar.alpha = 1
@@ -212,6 +220,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 覆盖层
 
     private func buildOverlay(in container: UIView) {
+        overlayGeneration += 1
+        topBar.isUserInteractionEnabled = true
+        actionBar.isUserInteractionEnabled = true
         topBar.backgroundColor = BearyColors.alpha(BearyColors.bg, 0.92)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)

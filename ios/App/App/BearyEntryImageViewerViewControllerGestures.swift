@@ -116,12 +116,22 @@ extension BearyEntryImageViewerViewController {
         // 动效预览⑥：单击照片上下栏淡出只剩照片，再点回来，不自动
         // 藏。放大态同样可切（原审计 P2-25「放大后单点不关闭」随
         // 点按关闭一并退役：单击不再关场，关场走返回钮/拖关）。
-        // 双击缩放靠 singleTap.require(toFail: doubleTap) 分流，
-        // 横滑翻页/拖关走 pan、捏合走 pinch、实况走长按，均不进这里。
-        setChromeVisible(!chromeVisible)
+        // 判定窗 0.19s 自管：双击的第二下单击先到时不挂起
+        // （lastDoubleTapAt 守卫），双击到达取消已挂起的单击。
+        if ProcessInfo.processInfo.systemUptime - lastDoubleTapAt < 0.25 { return }
+        pendingSingleTapWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.setChromeVisible(!self.chromeVisible)
+        }
+        pendingSingleTapWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.19, execute: work) // beary-lint: allow（单击判定窗定版 0.18-0.2s）
     }
 
     @objc func stageDoubleTapped(_ sender: UITapGestureRecognizer) {
+        pendingSingleTapWorkItem?.cancel()
+        pendingSingleTapWorkItem = nil
+        lastDoubleTapAt = ProcessInfo.processInfo.systemUptime
         if isNavigating == true {
             return
         }

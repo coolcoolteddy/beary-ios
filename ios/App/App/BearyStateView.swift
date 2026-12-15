@@ -264,7 +264,19 @@ final class BearyStateView: UIView {
         let shouldCrossfade = window != nil && !isHidden && lastConfigureSignature != nil && lastConfigureSignature != newSignature
         lastConfigureSignature = newSignature
         if shouldCrossfade {
-            BearyMotion.crossfade(stack) { self.applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction) }
+            // 换态高度同钟：先落新态再动画 superview 布局，高度
+            // 让位与内容淡入同一 micro（旧 crossfade 只淡内容、
+            // 高度瞬跳）。
+            applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction)
+            stack.alpha = 0
+            stack.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: {
+                self.stack.alpha = 1
+                self.stack.transform = .identity
+                self.superview?.layoutIfNeeded()
+            })
             return
         }
         applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction)
