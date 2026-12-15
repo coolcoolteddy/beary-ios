@@ -164,10 +164,10 @@ enum BearySettingsUI {
             row.translatesAutoresizingMaskIntoConstraints = false
             wrap.addSubview(row)
             NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 14),
+                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.cardInset),
                 row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
                 row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
-                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -14),
+                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -BearySpace.cardInset),
             ])
             if repinCoverButtons {
                 // 审计三轮第 4 项：可点行的覆盖按钮改钉外层 wrap 四边（含 14pt 留白），
@@ -218,7 +218,7 @@ enum BearySettingsUI {
     /// - lineBreakMode: 主页／生物锁标签走 makeLabel 的 byCharWrapping（默认）；
     ///   子页原手工标签为默认断行，传 .byTruncatingTail 保现行。
     static func makeSwitchRow(title: String, detail: String?, isOn: Bool, isEnabled: Bool = true, iconName: String? = nil, titleLines: Int = 0, lineBreakMode: NSLineBreakMode = .byCharWrapping, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.numberOfLines = titleLines // P1-7：开关行正文标题多行（生物锁现行单行传 1）
         titleLabel.lineBreakMode = lineBreakMode
@@ -367,7 +367,7 @@ enum BearySettingsUI {
     /// spacer 只在箭头前、标签走 makeLabel 的 byCharWrapping；子页 detail 为
     /// 字符串、spacer 在 detail 前、标签默认断行（传 .byTruncatingTail）。
     static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.numberOfLines = 0
         titleLabel.lineBreakMode = lineBreakMode
@@ -429,7 +429,7 @@ enum BearySettingsUI {
 
     /// 选项行内容（标题＋选中打勾，子页原样收口）。
     static func makeOptionContent(title: String, isSelected: Bool) -> UIStackView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.numberOfLines = 0
         titleLabel.text = title
@@ -488,7 +488,7 @@ enum BearySettingsUI {
 
     /// 尺寸行（标题＋右对齐大小，存储页现行几何原样）。
     static func makeValueRow(title: String, sizeText: String) -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let sizeLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
@@ -505,12 +505,12 @@ enum BearySettingsUI {
 
     /// 文本＋复制钮行（MCP 接口地址／新 key 现行几何原样）。
     static func makeCopyRow(text: String, target: Any?, action: Selector) -> UIStackView {
-        let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         label.text = text
         let copyButton = BearyHit44Button(type: .system)
         copyButton.setTitle(NSLocalizedString("common.copy", comment: ""), for: .normal)
         copyButton.setTitleColor(BearyColors.ink, for: .normal)
-        copyButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        copyButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
         copyButton.accessibilityLabel = NSLocalizedString("common.copy", comment: "")
         copyButton.addTarget(target, action: action, for: .touchUpInside)
@@ -537,7 +537,7 @@ enum BearySettingsUI {
         title: String, detail: String,
         lines: Int = 1, lineBreakMode: NSLineBreakMode = .byCharWrapping
     ) -> (row: UIView, detailLabel: UILabel) {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: lines, lineBreakMode: lineBreakMode)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: lines, lineBreakMode: lineBreakMode)
         titleLabel.text = title
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let detailLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: lines, alignment: .right, lineBreakMode: lineBreakMode)
@@ -570,7 +570,7 @@ enum BearySettingsUI {
         let titleLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.ink, lineBreakMode: .byTruncatingTail)
         titleLabel.text = title
         let valueLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.ink, alignment: .right, lineBreakMode: .byTruncatingTail)
-        let subtitleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lineBreakMode: .byTruncatingTail)
+        let subtitleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lineBreakMode: .byTruncatingTail)
         container.addSubview(titleLabel)
         container.addSubview(valueLabel)
         container.addSubview(subtitleLabel)

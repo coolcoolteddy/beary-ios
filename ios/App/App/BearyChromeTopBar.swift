@@ -318,7 +318,7 @@ extension BearyChromeViewController {
         seg.isUserInteractionEnabled = false
         NSLayoutConstraint.activate([
             seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap),
             seg.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
             seg.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])

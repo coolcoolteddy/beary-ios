@@ -103,7 +103,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         tableView.register(BearyDiaryCardCell.self, forCellReuseIdentifier: "BearyDiaryCardCell")
         view.addSubview(tableView)
         stateLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateLabel.font = BearyDynamicType.smallBodyFont()
+        stateLabel.font = BearyDynamicType.secondaryFont()
         stateLabel.adjustsFontForContentSizeCategory = true
         stateLabel.textColor = BearyColors.gray
         stateLabel.textAlignment = .center
@@ -180,7 +180,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private func buildHeader() {
         headerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerView)
-        headerNameLabel.font = BearyDynamicType.smallBodyFont()
+        headerNameLabel.font = BearyDynamicType.secondaryFont()
         headerNameLabel.adjustsFontForContentSizeCategory = true
         headerNameLabel.textColor = BearyColors.ink
         headerNameLabel.numberOfLines = 1

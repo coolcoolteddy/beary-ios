@@ -58,6 +58,13 @@ enum BearySpace {
     static let xl: CGFloat = 20
     static let xxl: CGFloat = 24
     static let xxxl: CGFloat = 32
+    /// 卡内边距 14（设置卡／反馈卡／撤销条等卡内四边主流值）：语义内边距，
+    /// 不进通用间距档，新页面间距仍走 xs~xxxl。
+    static let cardInset: CGFloat = 14
+    /// 紧凑内边距 10（toast／气泡／小卡上下内边距主流值）：语义同 cardInset。
+    static let compactInset: CGFloat = 10
+    /// 紧贴间距 6（骨架行间／小元素贴边主流值）：语义同 cardInset。
+    static let tightGap: CGFloat = 6
     static let iconTextGap: CGFloat = 6
     static let pillHorizontalInset: CGFloat = 12
     static let chipInsets = UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12) // beary-lint: allow

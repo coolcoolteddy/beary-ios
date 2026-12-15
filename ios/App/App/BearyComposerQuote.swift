@@ -300,7 +300,7 @@ extension BearyComposerViewController {
         BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
         quotePanelEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         // 第一轮 11：裸 15pt 改 scaledFont，跟随系统字号（重试钮同口径）。
-        quotePanelEmptyLabel.font = BearyDynamicType.smallBodyFont()
+        quotePanelEmptyLabel.font = BearyDynamicType.secondaryFont()
         quotePanelEmptyLabel.adjustsFontForContentSizeCategory = true
         quotePanelEmptyLabel.textColor = BearyColors.gray
         quotePanelEmptyLabel.textAlignment = .center
@@ -311,7 +311,7 @@ extension BearyComposerViewController {
         quotePanelRetryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
         quotePanelRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号。
-        quotePanelRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        quotePanelRetryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         quotePanelRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         BearyMotion.setHidden(true, on: quotePanelRetryButton)
         quotePanelRetryButton.addTarget(self, action: #selector(didTapQuotePanelRetry), for: .touchUpInside)
@@ -746,7 +746,7 @@ extension BearyComposerViewController {
                 lockedButton.backgroundColor = .clear
                 let lockedLabel = UILabel()
                 lockedLabel.translatesAutoresizingMaskIntoConstraints = false
-                lockedLabel.font = BearyDynamicType.smallBodyFont()
+                lockedLabel.font = BearyDynamicType.secondaryFont()
                 lockedLabel.adjustsFontForContentSizeCategory = true
                 lockedLabel.textColor = BearyColors.gray
                 lockedLabel.text = NSLocalizedString("composer.quote.private_entry", comment: "")
@@ -948,7 +948,7 @@ extension BearyComposerViewController {
                     imageView.heightAnchor.constraint(equalToConstant: 118).isActive = true
                 }
                 NSLayoutConstraint.activate([
-                    imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: 10),
+                    imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: BearySpace.compactInset),
                     imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                     imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
                     imagesScrollView.heightAnchor.constraint(equalToConstant: 118),

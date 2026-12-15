@@ -662,7 +662,7 @@ class BearyTimelineViewController: UIViewController {
         pull.addSubview(refreshIconView)
         NSLayoutConstraint.activate([
             refreshIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            refreshIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -14),
+            refreshIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -BearySpace.cardInset),
             refreshIconView.widthAnchor.constraint(equalToConstant: 32),
             refreshIconView.heightAnchor.constraint(equalToConstant: 32),
         ])

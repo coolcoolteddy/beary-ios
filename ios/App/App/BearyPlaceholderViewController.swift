@@ -36,7 +36,7 @@ final class BearyPlaceholderViewController: UIViewController {
         titleLabel.textAlignment = .center
         let label = UILabel()
         label.text = message
-        label.font = BearyDynamicType.smallBodyFont()
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         // 长文案也要收进屏内换行居中：只定中心时超长文本会横向溢出屏幕。

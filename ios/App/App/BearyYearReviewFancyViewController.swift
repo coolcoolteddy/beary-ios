@@ -562,7 +562,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setTitle(NSLocalizedString("plus.gate.full_review", comment: ""), for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.addTarget(self, action: #selector(openPlusForFullReview), for: .touchUpInside)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -985,7 +985,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.numberOfLines = 0
-        label.font = BearyDynamicType.smallBodyFont()
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.text = String(

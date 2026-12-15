@@ -108,7 +108,7 @@ extension BearySettingsViewController {
                 avatarInitialLabel?.isHidden = false
             })
         }
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         nameLabel.text = title
         var detailText: String
         if let handle = user.handle, !handle.isEmpty {
@@ -184,7 +184,7 @@ extension BearySettingsViewController {
         ])
         // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
         // isEnabled 仍由导出流程控制），承载在账号披露组内，与注销同组。
-        let exportTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let exportTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         exportTitle.text = NSLocalizedString("settings.export_account_data.title", comment: "")
         exportTitle.numberOfLines = 0 // P1-7：行正文标题多行
         let exportDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)

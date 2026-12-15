@@ -41,13 +41,13 @@ extension BearyProfileViewController {
             mapEntryRow.addSubview(mapEntryChevronView)
             mapEntryRow.addSubview(mapEntryButton)
             NSLayoutConstraint.activate([
-                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: 14),
+                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: BearySpace.cardInset),
                 mapEntryIconView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
                 mapEntryIconView.widthAnchor.constraint(equalToConstant: 20),
                 mapEntryIconView.heightAnchor.constraint(equalToConstant: 20),
-                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryIconView.trailingAnchor, constant: 10),
+                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryIconView.trailingAnchor, constant: BearySpace.compactInset),
                 mapEntryLabel.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
-                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -14),
+                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -BearySpace.cardInset),
                 mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
                 mapEntryChevronView.widthAnchor.constraint(equalToConstant: 16),
                 mapEntryChevronView.heightAnchor.constraint(equalToConstant: 16),

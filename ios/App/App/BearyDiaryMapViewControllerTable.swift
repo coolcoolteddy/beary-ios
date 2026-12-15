@@ -44,7 +44,7 @@ extension BearyDiaryMapViewController {
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setTitle(NSLocalizedString("map.all_places", comment: ""), for: .normal)
         backButton.setTitleColor(BearyColors.ink, for: .normal)
-        backButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        backButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         backButton.titleLabel?.adjustsFontForContentSizeCategory = true
         backButton.accessibilityLabel = NSLocalizedString("map.all_places", comment: "")
         backButton.addTarget(self, action: #selector(didTapShowAllLocations), for: .touchUpInside)

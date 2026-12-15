@@ -1116,7 +1116,7 @@ final class BearySheetCardView: UIView {
             let subtitleLabel = UILabel()
             subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
             subtitleLabel.text = subtitle
-            subtitleLabel.font = BearyDynamicType.smallBodyFont()
+            subtitleLabel.font = BearyDynamicType.secondaryFont()
             subtitleLabel.adjustsFontForContentSizeCategory = true
             subtitleLabel.textColor = BearyColors.gray
             subtitleLabel.numberOfLines = 0

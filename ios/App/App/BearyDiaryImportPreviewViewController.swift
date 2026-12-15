@@ -82,7 +82,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         countLabel.textColor = BearyColors.ink
         countLabel.numberOfLines = 0
         rangeLabel.translatesAutoresizingMaskIntoConstraints = false
-        rangeLabel.font = BearyDynamicType.smallBodyFont()
+        rangeLabel.font = BearyDynamicType.secondaryFont()
         rangeLabel.adjustsFontForContentSizeCategory = true
         rangeLabel.textColor = BearyColors.gray
         rangeLabel.numberOfLines = 0
@@ -114,7 +114,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         sampleTitleLabel.numberOfLines = 1
         sampleTitleLabel.lineBreakMode = .byTruncatingTail
         sampleDateLabel.translatesAutoresizingMaskIntoConstraints = false
-        sampleDateLabel.font = BearyDynamicType.smallBodyFont()
+        sampleDateLabel.font = BearyDynamicType.secondaryFont()
         sampleDateLabel.adjustsFontForContentSizeCategory = true
         sampleDateLabel.textColor = BearyColors.gray
         sampleDateLabel.numberOfLines = 1

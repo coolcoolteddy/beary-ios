@@ -77,10 +77,10 @@ extension BearySettingsViewController {
         headerWrap.addSubview(headerButton)
         headerWrap.bearyAddRowPressFeedback()
         NSLayoutConstraint.activate([
-            headerContent.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: 14),
+            headerContent.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: BearySpace.cardInset),
             headerContent.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
             headerContent.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
-            headerContent.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -14),
+            headerContent.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -BearySpace.cardInset),
             headerButton.topAnchor.constraint(equalTo: headerWrap.topAnchor),
             headerButton.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor),
             headerButton.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor),
@@ -271,7 +271,7 @@ extension BearySettingsViewController {
         plusEntryLabel.textAlignment = .right
         // Plus 页入口行：标题“Plus”＋行尾状态（未开通／到期日／
         // 永久有效），点按进 Plus 展示页；到期日只留 Plus 组（全修 3-2）。
-        let plusEntryTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let plusEntryTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         plusEntryTitle.text = "Plus"
         plusEntryTitle.numberOfLines = 0
         plusEntryTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)

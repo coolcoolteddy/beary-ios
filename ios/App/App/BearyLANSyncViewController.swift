@@ -304,7 +304,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     private func makeSameAccountRow(candidate: BearyLANDiscoveryCandidate, index: Int) -> UIView {
         let nameLabel = BearySettingsUI.makeLabel(
-            font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0,
+            font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0,
             lineBreakMode: .byTruncatingTail
         )
         // 候选没有可展示的设备名（只有随机标识）：多台时带序号，
@@ -829,7 +829,7 @@ final class BearyLANDeviceRowView: UIView {
         deleteButton.isAccessibilityElement = false
         addSubview(deleteButton)
 
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
         nameLabel.text = deviceName
         let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
         detailLabel.text = detail
@@ -1004,7 +1004,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         contentStack.addArrangedSubview(titleLabel)
 
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
-        messageLabel.font = BearyDynamicType.smallBodyFont()
+        messageLabel.font = BearyDynamicType.secondaryFont()
         messageLabel.textColor = BearyColors.gray
         messageLabel.numberOfLines = 0
         contentStack.addArrangedSubview(messageLabel)

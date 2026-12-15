@@ -303,8 +303,8 @@ extension BearyTrashViewController {
         innerStack.setCustomSpacing(10, after: metaLabel)
         rowView.addSubview(innerStack)
         NSLayoutConstraint.activate([
-            innerStack.topAnchor.constraint(equalTo: rowView.topAnchor, constant: 14),
-            innerStack.bottomAnchor.constraint(equalTo: rowView.bottomAnchor, constant: -14),
+            innerStack.topAnchor.constraint(equalTo: rowView.topAnchor, constant: BearySpace.cardInset),
+            innerStack.bottomAnchor.constraint(equalTo: rowView.bottomAnchor, constant: -BearySpace.cardInset),
             innerStack.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: 16),
             innerStack.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -16),
         ])

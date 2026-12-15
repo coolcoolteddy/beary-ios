@@ -121,7 +121,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         } else {
             closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
             closeButton.setTitleColor(BearyColors.ink, for: .normal)
-            closeButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+            closeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         closeButton.tintColor = BearyColors.ink

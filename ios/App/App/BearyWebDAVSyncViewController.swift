@@ -342,7 +342,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         keyboardType: UIKeyboardType, textContentType: UITextContentType?,
         isSecure: Bool, changeAction: Selector
     ) -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = NSLocalizedString(titleKey, comment: "")
         let field = UITextField()
         // 字段自带读屏标签：标题 label 与输入框无关联时读屏只报占位符。
@@ -498,7 +498,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
 
     /// 立即同步是卡内一行，不再整宽大钮；开关关着或同步中整行置灰不可点。
     private func renderSyncNowRow() -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = NSLocalizedString("settings.webdav_sync.sync_now", comment: "")
         let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         syncNowDetailLabel = detailLabel
@@ -519,7 +519,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
 
     private func renderDisconnectRow() -> UIView {
         let titleLabel = makeLabel(
-            font: BearyDynamicType.smallBodyFont(),
+            font: BearyDynamicType.secondaryFont(),
             color: BearyColors.destructiveText
         )
         titleLabel.text = NSLocalizedString("settings.webdav_sync.disconnect", comment: "")

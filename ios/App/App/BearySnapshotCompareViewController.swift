@@ -152,7 +152,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         pinnedTextView.backgroundColor = .clear
         pinnedTextView.textContainerInset = .zero
         pinnedTextView.textContainer.lineFragmentPadding = 0
-        pinnedTextView.font = BearyDynamicType.smallBodyFont()
+        pinnedTextView.font = BearyDynamicType.secondaryFont()
         pinnedTextView.adjustsFontForContentSizeCategory = true
         pinnedTextView.textColor = BearyColors.ink
         pinnedCard.addSubview(pinnedTextView)
@@ -315,7 +315,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         return content.isEmpty ? title : "\(title)\n\(content)"
     }
 
-    /// 正文富文本按当前字号生成（smallBodyFont 走 scaledFont，字号档变了须重算重赋）。
+    /// 正文富文本按当前字号生成（secondaryFont 走 scaledFont，字号档变了须重算重赋）。
     private func applyContentText() {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
@@ -323,7 +323,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         // 快照正文里的 [mood:] 记号走卡片同款渲染（原先纯文本直显，
         // 记号原文会露出来）；行高/断行口径与原来一致。快照不存图片，
         // [gif:] 记号按既有兜底留原文。
-        contentTextView.attributedText = BearyText.inlineAttributedText(from: Self.displayText(title: snapshot.title, content: snapshot.content ?? ""), font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: nil)
+        contentTextView.attributedText = BearyText.inlineAttributedText(from: Self.displayText(title: snapshot.title, content: snapshot.content ?? ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: nil)
     }
 
 
@@ -359,7 +359,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
-        let font = BearyDynamicType.smallBodyFont()
+        let font = BearyDynamicType.secondaryFont()
         let base: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: paragraph,
         ]

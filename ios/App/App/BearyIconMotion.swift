@@ -32,7 +32,7 @@ enum BearyIconMotion {
         }
     }
 
-    /// 点赞反馈只保留官方爱心原图的短暂缩放：1 → 1.18 → 1，motion.micro 0.18s。
+    /// 点赞反馈只保留官方爱心原图的短暂缩放：1 → 1.18 → 1，motion.fast 0.14s。
     /// 只在点赞（填色）的那一刻播，与填色同起（调用方在点按确认时与填色
     /// 一起播，不再等服务端回包）；取消点赞不播。点亮色仍为点赞红
     /// BearyColors.likeRed（#ff3b30）。减动效不播。粒子炸开不在此播，
@@ -43,11 +43,11 @@ enum BearyIconMotion {
         guard let imageView = button.imageView else { return }
         // 先清上一轮缩放动画残留（快速连点不再多轮堆叠）。
         clearLikeBurst(on: button)
-        // 爱心先轻微放大再回弹（1 → 1.18 → 1，motion.micro 0.18s）。
+        // 爱心先轻微放大再回弹（1 → 1.18 → 1，motion.fast 0.14s）。
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
         pop.values = [1, 1.18, 1]
         pop.keyTimes = [0, 0.45, 1]
-        pop.duration = BearyMotion.micro
+        pop.duration = BearyMotion.fast
         pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
         imageView.layer.add(pop, forKey: "bearyLikeBurstPop")
     }
@@ -63,15 +63,15 @@ enum BearyIconMotion {
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
         pop.values = [1, 1.10, 1]
         pop.keyTimes = [0, 0.4, 1]
-        pop.duration = BearyMotion.micro
+        pop.duration = BearyMotion.fast
         pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
         imageView.layer.add(pop, forKey: "bearyBmPop")
     }
 
     /// 图标缩放（取消点赞 pre-unlike .8 / 恢复 1；按压已改走按钮层
-    /// pressDownVisual/pressUp，不再用本方法；默认走 motion.micro 0.18s
+    /// pressDownVisual/pressUp，不再用本方法；默认走 motion.fast 0.14s
     /// （原网页 svg transition .13s 同款，已随三档 token 收敛）。
-    static func animateIconScale(on button: UIButton, to scale: CGFloat, duration: TimeInterval = BearyMotion.micro) {
+    static func animateIconScale(on button: UIButton, to scale: CGFloat, duration: TimeInterval = BearyMotion.fast) {
         guard let imageView = button.imageView else { return }
         let transform = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
         if UIAccessibility.isReduceMotionEnabled {
@@ -82,10 +82,10 @@ enum BearyIconMotion {
     }
 
     /// 通用按压反馈（80 包 W6 全量推广）：按下缩 0.95，松手弹簧回 1。（2026-11-19 震动精简：轻震去掉）
-    /// Li 2026-11-21 点选：按下 0.1s、松开 0.18s 两段（取代 2026-11-12
+    /// Li 2026-11-21 点选：按下 0.1s、松开 0.14s 两段（取代 2026-11-12
     /// 第十四轮审计二-2「按下与回弹同为单段 0.18s」的定版）；按下时长
     /// 不走 BearyMotion.micro（全局 0.18s token，动全站 micro 动效），
-    /// 此处单独传 0.1s；松开仍走 micro 0.18s。
+    /// 此处单独传 0.1s；松开走 fast 0.14s。
     /// 口径（2026-11-19 震动精简，改 2026-10-28 定版）：按压只留视觉缩放，不发轻震；
     /// 点赞/发布/拒绝三处专属反馈（成功/警告）另算。
     /// 缩放一律走按钮层（button.transform）：图标层 pop 与粒子 overlay 不受影响，
@@ -97,7 +97,7 @@ enum BearyIconMotion {
     /// 成功/警告反馈按实际结果触发（publishSuccess/rejectionWarning），不受此分流影响。
     /// 审计 M1：两项动画选项补齐 .allowUserInteraction（回弹窗口内的下一按
     /// 不被吞）与 .beginFromCurrentState（新按压从当前态起播，中断旧回弹）。
-    /// 按下曲线仍为 easeOut、幅度仍为 0.95 缩放；按下 0.1s、松开 0.18s
+    /// 按下曲线仍为 easeOut、幅度仍为 0.95 缩放；按下 0.1s、松开 0.14s
     /// 两段（Li 2026-11-21 点选）。
     static func pressDownVisual(on control: UIControl) {
         // 官方玻璃配置自带按压／拖动形变，自绘 0.95 缩放叠上去是双重反馈
@@ -137,7 +137,7 @@ enum BearyIconMotion {
     }
 
     /// 行级极轻按压态（HIG W9）：只降透明度到 0.9，不缩放。按下 0.1s
-    /// （Li 2026-11-21 定版按压时长），松手回弹走 motion.micro 0.18s；
+    /// （Li 2026-11-21 定版按压时长），松手回弹走 motion.fast 0.14s；
     /// 减动效时直达终值。调用方：表行 didHighlight／didUnhighlight、
     /// 集合格 didHighlightItem／didUnhighlightItem、
     /// UIView.bearyAddRowPressFeedback。
@@ -153,7 +153,7 @@ enum BearyIconMotion {
         })
     }
 
-    /// 行级按压松手：透明度回 1，走 motion.micro 0.18s；减动效直达终值。
+    /// 行级按压松手：透明度回 1，走 motion.fast 0.14s；减动效直达终值。
     static func rowPressUp(on view: UIView) {
         guard BearyMotion.animated(true) else {
             view.alpha = 1

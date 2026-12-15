@@ -771,8 +771,8 @@ final class BearyLivePhotoView: UIView {
         badgeView.addSubview(badgeLabel)
         addSubview(badgeView)
         NSLayoutConstraint.activate([
-            badgeView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            badgeView.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.tightGap),
+            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.tightGap),
             badgeLabel.topAnchor.constraint(equalTo: badgeView.topAnchor, constant: 3),
             badgeLabel.bottomAnchor.constraint(equalTo: badgeView.bottomAnchor, constant: -3),
             badgeLabel.leadingAnchor.constraint(equalTo: badgeView.leadingAnchor, constant: 8),

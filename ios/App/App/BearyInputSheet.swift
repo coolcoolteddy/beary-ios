@@ -19,7 +19,7 @@ import UIKit
 // 整体系 fitting 算不出高）。
 // 输入框走共享 BearyInputContainer（surface2 底、圆角 12、48 最小高、聚焦阴影，
 // 与登录页字段同款）；字号走规范语义入口：标题 sheet 档 15 bold
-// （smallActionFont），说明 15 regular（smallBodyFont），输入字 16
+// （smallActionFont），说明 15 regular（secondaryFont），输入字 16
 // （scaledFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
@@ -103,7 +103,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         messageLabel.text = sheetMessage
-        messageLabel.font = BearyDynamicType.smallBodyFont()
+        messageLabel.font = BearyDynamicType.secondaryFont()
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = BearyColors.gray
         messageLabel.numberOfLines = 0

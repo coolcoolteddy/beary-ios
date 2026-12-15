@@ -97,7 +97,7 @@ extension BearySearchViewController {
         let titleWidthFactor: CGFloat = index == 1 ? 0.75 : (index == 2 ? 0.85 : 1.0)
         let body2WidthFactor: CGFloat = index == 1 ? 0.7 : (index == 2 ? 0.45 : 0.55)
         var constraints: [NSLayoutConstraint] = [
-            metaRow.topAnchor.constraint(equalTo: row.topAnchor, constant: 14),
+            metaRow.topAnchor.constraint(equalTo: row.topAnchor, constant: BearySpace.cardInset),
             metaRow.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
             metaRow.heightAnchor.constraint(equalToConstant: 18),
             metaBar.centerYAnchor.constraint(equalTo: metaRow.centerYAnchor),
@@ -107,14 +107,14 @@ extension BearySearchViewController {
             pillBar.trailingAnchor.constraint(equalTo: metaRow.trailingAnchor),
             titleBar.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 12),
             titleBar.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-            bodyRow.topAnchor.constraint(equalTo: titleBar.bottomAnchor, constant: 6),
+            bodyRow.topAnchor.constraint(equalTo: titleBar.bottomAnchor, constant: BearySpace.tightGap),
             bodyRow.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
             bodyRow.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
-            bodyRow.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -14),
+            bodyRow.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -BearySpace.cardInset),
             bodyBar1.topAnchor.constraint(equalTo: bodyColumn.topAnchor),
             bodyBar1.leadingAnchor.constraint(equalTo: bodyColumn.leadingAnchor),
             bodyBar1.trailingAnchor.constraint(equalTo: bodyColumn.trailingAnchor),
-            bodyBar2.topAnchor.constraint(equalTo: bodyBar1.bottomAnchor, constant: 6),
+            bodyBar2.topAnchor.constraint(equalTo: bodyBar1.bottomAnchor, constant: BearySpace.tightGap),
             bodyBar2.leadingAnchor.constraint(equalTo: bodyColumn.leadingAnchor),
             bodyBar2.widthAnchor.constraint(equalTo: bodyBar1.widthAnchor, multiplier: body2WidthFactor),
             bodyBar2.bottomAnchor.constraint(equalTo: bodyColumn.bottomAnchor),

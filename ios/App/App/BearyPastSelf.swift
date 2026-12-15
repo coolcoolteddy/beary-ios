@@ -680,7 +680,7 @@ final class PastSelfComposeView: UIView, UITextViewDelegate {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         textView.translatesAutoresizingMaskIntoConstraints = false
-        textView.font = BearyDynamicType.smallBodyFont()
+        textView.font = BearyDynamicType.secondaryFont()
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = BearyColors.ink
         textView.backgroundColor = BearyColors.surface2
@@ -700,6 +700,7 @@ final class PastSelfComposeView: UIView, UITextViewDelegate {
             textView.bottomAnchor.constraint(equalTo: bottomAnchor),
             textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 88),
             textView.heightAnchor.constraint(lessThanOrEqualToConstant: 240),
+            // 间距 token 不在 BearyCoreTests target，本文件双 target 编译，内边距留字面量。
             placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 10),
             placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 14),
             placeholderLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -14),

@@ -738,8 +738,8 @@ class BearyProfileViewController: UIViewController {
         rowValue.addSubview(stackValue)
         NSLayoutConstraint.activate([
             stackValue.topAnchor.constraint(equalTo: rowValue.topAnchor, constant: 8),
-            stackValue.leadingAnchor.constraint(equalTo: rowValue.leadingAnchor, constant: 14),
-            stackValue.trailingAnchor.constraint(equalTo: rowValue.trailingAnchor, constant: -14),
+            stackValue.leadingAnchor.constraint(equalTo: rowValue.leadingAnchor, constant: BearySpace.cardInset),
+            stackValue.trailingAnchor.constraint(equalTo: rowValue.trailingAnchor, constant: -BearySpace.cardInset),
             stackValue.bottomAnchor.constraint(equalTo: rowValue.bottomAnchor, constant: -8),
         ])
         return rowValue
@@ -747,7 +747,7 @@ class BearyProfileViewController: UIViewController {
     let yearSummaryLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.smallBodyFont()
+        labelValue.font = BearyDynamicType.secondaryFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         return labelValue
@@ -796,7 +796,7 @@ class BearyProfileViewController: UIViewController {
     let mapEntryLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.smallBodyFont()
+        lb.font = BearyDynamicType.secondaryFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
         lb.text = NSLocalizedString("map.title", comment: "")

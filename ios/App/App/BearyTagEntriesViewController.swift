@@ -112,7 +112,7 @@ final class BearyTagEntriesViewController: UIViewController {
         view.addSubview(tableView)
 
         stateLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateLabel.font = BearyDynamicType.smallBodyFont()
+        stateLabel.font = BearyDynamicType.secondaryFont()
         stateLabel.adjustsFontForContentSizeCategory = true
         stateLabel.textColor = BearyColors.gray
         stateLabel.textAlignment = .center

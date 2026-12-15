@@ -380,14 +380,14 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     }
 
     private func buildHeader() {
-        dateLabel.font = BearyDynamicType.smallBodyFont()
+        dateLabel.font = BearyDynamicType.secondaryFont()
         dateLabel.adjustsFontForContentSizeCategory = true
         dateLabel.textColor = BearyColors.gray
         dateLabel.numberOfLines = 1
 
         bigNumberLabel.numberOfLines = 1
         bigNumberLabel.adjustsFontForContentSizeCategory = true
-        bigEarliestLabel.font = BearyDynamicType.smallBodyFont()
+        bigEarliestLabel.font = BearyDynamicType.secondaryFont()
         bigEarliestLabel.adjustsFontForContentSizeCategory = true
         bigEarliestLabel.textColor = BearyColors.gray
         bigEarliestLabel.numberOfLines = 1
@@ -536,7 +536,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             skeletonView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
 
-        skeletonDateLabel.font = BearyDynamicType.smallBodyFont()
+        skeletonDateLabel.font = BearyDynamicType.secondaryFont()
         skeletonDateLabel.adjustsFontForContentSizeCategory = true
         skeletonDateLabel.textColor = BearyColors.gray
         skeletonDateLabel.numberOfLines = 1
@@ -872,7 +872,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             titleLabel.font = BearyDynamicType.cardTitleFont()
             titleLabel.adjustsFontForContentSizeCategory = true
             titleLabel.numberOfLines = 1
-            excerptLabel.font = BearyDynamicType.smallBodyFont()
+            excerptLabel.font = BearyDynamicType.secondaryFont()
             excerptLabel.adjustsFontForContentSizeCategory = true
             excerptLabel.textColor = BearyColors.gray
             excerptLabel.numberOfLines = 2
@@ -910,7 +910,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             excerptParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
             if let excerpt = excerpt {
                 excerptLabel.isHidden = false
-                excerptLabel.attributedText = BearyText.inlineAttributedText(from: excerpt, font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, paragraphStyle: excerptParagraph, dark: dark)
+                excerptLabel.attributedText = BearyText.inlineAttributedText(from: excerpt, font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, paragraphStyle: excerptParagraph, dark: dark)
             } else {
                 excerptLabel.isHidden = true
             }

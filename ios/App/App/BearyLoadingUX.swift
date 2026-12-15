@@ -79,7 +79,7 @@ final class BearySkeletonCardView: UIView {
             nameBar.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12),
             nameBar.widthAnchor.constraint(equalToConstant: 120),
             nameBar.heightAnchor.constraint(equalToConstant: 14),
-            timeBar.topAnchor.constraint(equalTo: nameBar.bottomAnchor, constant: 6),
+            timeBar.topAnchor.constraint(equalTo: nameBar.bottomAnchor, constant: BearySpace.tightGap),
             timeBar.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12),
             timeBar.widthAnchor.constraint(equalToConstant: 80),
             timeBar.heightAnchor.constraint(equalToConstant: 12),
@@ -87,7 +87,7 @@ final class BearySkeletonCardView: UIView {
             titleBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             titleBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             titleBar.heightAnchor.constraint(equalToConstant: 16),
-            bodyBar1.topAnchor.constraint(equalTo: titleBar.bottomAnchor, constant: 10),
+            bodyBar1.topAnchor.constraint(equalTo: titleBar.bottomAnchor, constant: BearySpace.compactInset),
             bodyBar1.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             bodyBar1.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             bodyBar1.heightAnchor.constraint(equalToConstant: 12),
@@ -347,7 +347,7 @@ final class BearyNotificationSkeletonCell: UITableViewCell {
         NSLayoutConstraint.activate([
             // 与真实行同几何：头像 42、左 16、顶 14；角标圆 19 压头像右下角；
             // 标题行左 70、摘要行同左，行高下限 72（与合并页统一后的真实行同高）。
-            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 14),
+            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.cardInset),
             avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             avatarView.widthAnchor.constraint(equalToConstant: 42),
             avatarView.heightAnchor.constraint(equalToConstant: 42),
@@ -362,7 +362,7 @@ final class BearyNotificationSkeletonCell: UITableViewCell {
             excerptBar.topAnchor.constraint(equalTo: titleBar.bottomAnchor, constant: 8),
             excerptBar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 70),
             excerptBar.widthAnchor.constraint(equalTo: contentView.widthAnchor, multiplier: 0.5),
-            excerptBar.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -14),
+            excerptBar.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -BearySpace.cardInset),
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 72),
             shimmerView.topAnchor.constraint(equalTo: contentView.topAnchor),
             shimmerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),

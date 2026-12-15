@@ -158,7 +158,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         BearyButton.configureRetryInline(loadRetryButton,
                                          title: NSLocalizedString("profile.modules.load_failed_retry", comment: ""),
-                                         font: BearyDynamicType.smallBodyFont(),
+                                         font: BearyDynamicType.secondaryFont(),
                                          color: BearyColors.gray,
                                          alignment: .leading)
         loadRetryButton.isHidden = true

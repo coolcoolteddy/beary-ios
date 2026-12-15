@@ -11,7 +11,7 @@ import UIKit
 // onDismissWithoutAction：未点任何按钮就关闭时调一次，且只调一次。
 // 危险操作仍走二次确认（调用方原语义不动），本 sheet 只换呈现容器。
 // 字号走规范语义入口：标题 sheet 档 15 bold（smallActionFont），
-// 说明 15 regular（smallBodyFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
+// 说明 15 regular（secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 enum BearyConfirmSheet {
@@ -182,7 +182,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         if hasMessage {
             messageLabel.translatesAutoresizingMaskIntoConstraints = false
             messageLabel.text = sheetMessage
-            messageLabel.font = BearyDynamicType.smallBodyFont()
+            messageLabel.font = BearyDynamicType.secondaryFont()
             messageLabel.adjustsFontForContentSizeCategory = true
             messageLabel.textColor = BearyColors.gray
             messageLabel.numberOfLines = 0
@@ -195,7 +195,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         if let toggle = sheetToggle {
             let toggleTitleLabel = UILabel()
             toggleTitleLabel.text = toggle.title
-            toggleTitleLabel.font = BearyDynamicType.smallBodyFont()
+            toggleTitleLabel.font = BearyDynamicType.secondaryFont()
             toggleTitleLabel.adjustsFontForContentSizeCategory = true
             toggleTitleLabel.textColor = BearyColors.ink
             toggleTitleLabel.numberOfLines = 0
@@ -205,7 +205,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             if let subtitle = toggle.subtitle, !subtitle.isEmpty {
                 let toggleSubtitleLabel = UILabel()
                 toggleSubtitleLabel.text = subtitle
-                toggleSubtitleLabel.font = BearyDynamicType.smallBodyFont()
+                toggleSubtitleLabel.font = BearyDynamicType.secondaryFont()
                 toggleSubtitleLabel.adjustsFontForContentSizeCategory = true
                 toggleSubtitleLabel.textColor = BearyColors.gray
                 toggleSubtitleLabel.numberOfLines = 0

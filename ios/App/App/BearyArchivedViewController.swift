@@ -114,7 +114,7 @@ final class BearyArchivedViewController: UIViewController {
         } else {
             closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
             closeButton.setTitleColor(BearyColors.ink, for: .normal)
-            closeButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+            closeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         closeButton.tintColor = BearyColors.ink
@@ -347,7 +347,7 @@ final class BearyArchivedViewController: UIViewController {
         unarchiveButton.imageView?.contentMode = .scaleAspectFit
         unarchiveButton.tintColor = BearyColors.ink
         unarchiveButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
-        unarchiveButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        unarchiveButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         unarchiveButton.titleLabel?.adjustsFontForContentSizeCategory = true
         unarchiveButton.layer.borderWidth = 0
         unarchiveButton.layer.cornerRadius = BearyCorners.single

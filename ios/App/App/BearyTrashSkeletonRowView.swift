@@ -48,18 +48,18 @@ final class BearyTrashSkeletonRowView: UIView {
         NSLayoutConstraint.activate([
             // 与真实行同几何：内边距上 14／下 14、左右 16；摘要两行、meta 行、
             // 按钮行 44（间距 8／10／10 与 makeRowView 的 6／10 同量级）。
-            summaryBar1.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            summaryBar1.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.cardInset),
             summaryBar1.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             summaryBar1.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             summaryBar2.topAnchor.constraint(equalTo: summaryBar1.bottomAnchor, constant: 8),
             summaryBar2.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             summaryBar2.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.7, constant: -16),
-            metaBar.topAnchor.constraint(equalTo: summaryBar2.bottomAnchor, constant: 10),
+            metaBar.topAnchor.constraint(equalTo: summaryBar2.bottomAnchor, constant: BearySpace.compactInset),
             metaBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            buttonsRow.topAnchor.constraint(equalTo: metaBar.bottomAnchor, constant: 10),
+            buttonsRow.topAnchor.constraint(equalTo: metaBar.bottomAnchor, constant: BearySpace.compactInset),
             buttonsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             buttonsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            buttonsRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            buttonsRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.cardInset),
             restoreBar.widthAnchor.constraint(equalToConstant: 84),
             restoreBar.heightAnchor.constraint(equalToConstant: 44),
             purgeBar.widthAnchor.constraint(equalToConstant: 104),

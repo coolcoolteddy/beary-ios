@@ -282,8 +282,8 @@ extension BearyDraftBoxViewController {
         inner.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(inner)
         NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            inner.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
+            inner.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
             inner.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             inner.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
         ])

@@ -53,8 +53,8 @@ final class BearyDiagnosticsViewController: UIViewController {
             closeButton.heightAnchor.constraint(equalToConstant: 44),
             closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
             closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.tightGap),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.tightGap),
         ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: titleLabel))
 
         copyButton.translatesAutoresizingMaskIntoConstraints = false
@@ -70,7 +70,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         clearButton.setTitle(NSLocalizedString("snapshot_list.clear_action", comment: ""), for: .normal)
         clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
-        clearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        clearButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()

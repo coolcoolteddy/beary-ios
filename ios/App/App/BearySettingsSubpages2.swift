@@ -179,10 +179,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         let m = measurement
         let usedText = m.map { BearyStorageMeter.formatted(bytes: $0.appTotal) } ?? "–"
         let totalText = m.map { BearyStorageMeter.formatted(bytes: $0.deviceTotal) } ?? "–"
-        let usedTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let usedTitle = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         usedTitle.text = NSLocalizedString("settings.storage.used_label", comment: "")
         usedTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let usedValue = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let usedValue = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         usedValue.text = "\(usedText) / \(totalText)"
         usedValue.textAlignment = .right
         let usedRow = UIStackView(arrangedSubviews: [usedTitle, usedValue])
@@ -264,7 +264,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(clearButton)
         // 修复数据收进存储子页底部（2026-12-15 五组版）：点按先确认
         // 再跑，确认框写清后果；修复中行禁用，修完才解锁。
-        let repairTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let repairTitle = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         repairTitle.text = NSLocalizedString("settings.repair.title", comment: "")
         let repairSubtitle = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         repairSubtitle.text = NSLocalizedString("settings.repair.subtitle", comment: "")
@@ -554,7 +554,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         }
         let deviceDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         deviceDetail.text = sessionsCountText
-        let deviceTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let deviceTitle = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         deviceTitle.text = NSLocalizedString("settings.devices.title", comment: "")
         let deviceTextStack = UIStackView(arrangedSubviews: [deviceTitle, deviceDetail])
         deviceTextStack.axis = .vertical
@@ -598,7 +598,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             for item in passkeys {
                 let nameLabel = UILabel()
                 nameLabel.translatesAutoresizingMaskIntoConstraints = false
-                nameLabel.font = BearyDynamicType.smallBodyFont()
+                nameLabel.font = BearyDynamicType.secondaryFont()
                 nameLabel.adjustsFontForContentSizeCategory = true
                 nameLabel.textColor = BearyColors.ink
                 nameLabel.numberOfLines = 0
@@ -620,7 +620,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 let deleteButton = UIButton(type: .custom)
                 deleteButton.setTitle(NSLocalizedString("settings.security.passkey_delete", comment: ""), for: .normal)
                 deleteButton.setTitleColor(BearyColors.destructiveText, for: .normal)
-                deleteButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+                deleteButton.titleLabel?.font = BearyDynamicType.secondaryFont()
                 deleteButton.titleLabel?.adjustsFontForContentSizeCategory = true
                 // polish-p3-5：删除钮命中补 44，读屏标签带 Passkey 名称区分多个删除钮。
                 deleteButton.accessibilityLabel = String(format: NSLocalizedString("settings.security.passkey_delete_named", comment: ""), nameLabel.text ?? NSLocalizedString("settings.security.passkey_title", comment: ""))

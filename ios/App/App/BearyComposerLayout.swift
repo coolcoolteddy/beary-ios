@@ -434,7 +434,7 @@ extension BearyComposerViewController {
             headlineClearButton.topAnchor.constraint(equalTo: headlineField.topAnchor, constant: 2),
             headlineClearButton.widthAnchor.constraint(equalToConstant: 22),
             headlineClearButton.heightAnchor.constraint(equalToConstant: 22),
-            headlineRule.topAnchor.constraint(equalTo: headlineField.bottomAnchor, constant: 6),
+            headlineRule.topAnchor.constraint(equalTo: headlineField.bottomAnchor, constant: BearySpace.tightGap),
             headlineRule.leadingAnchor.constraint(equalTo: headlineWrap.leadingAnchor),
             headlineRule.trailingAnchor.constraint(equalTo: headlineWrap.trailingAnchor),
             headlineRule.heightAnchor.constraint(equalToConstant: 0.5),

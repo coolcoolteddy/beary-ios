@@ -745,8 +745,8 @@ final class BearyMonthlyCharsChartView: UIView {
         label.translatesAutoresizingMaskIntoConstraints = false
         bubble.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 10),
-            label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.compactInset),
+            label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.compactInset),
             label.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 4),
             label.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -4),
         ])
@@ -1199,7 +1199,7 @@ final class BearyYearReviewViewController: UIViewController {
             dynamicStack.addArrangedSubview(bearyMakeWordprintScopeBadge())
             let emptyLabel = UILabel()
             emptyLabel.numberOfLines = 0
-            emptyLabel.font = BearyDynamicType.smallBodyFont()
+            emptyLabel.font = BearyDynamicType.secondaryFont()
             emptyLabel.adjustsFontForContentSizeCategory = true
             emptyLabel.textColor = BearyColors.gray
             emptyLabel.text = NSLocalizedString("profile.year_review.empty_year", comment: "")
@@ -1225,7 +1225,7 @@ final class BearyYearReviewViewController: UIViewController {
         }
         let summaryLabel = UILabel()
         summaryLabel.numberOfLines = 0
-        summaryLabel.font = BearyDynamicType.smallBodyFont()
+        summaryLabel.font = BearyDynamicType.secondaryFont()
         summaryLabel.adjustsFontForContentSizeCategory = true
         summaryLabel.textColor = BearyColors.ink
         summaryLabel.text = aggregate.summaryText
@@ -1450,8 +1450,8 @@ final class BearyProfilePersonalModulesCard: UIView {
         addSubview(contentStack)
         NSLayoutConstraint.activate([
             contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.cardInset),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.cardInset),
             contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
     }
@@ -1461,7 +1461,7 @@ final class BearyProfilePersonalModulesCard: UIView {
     }
 
     // 04：四工厂全部改走 Dynamic Type 入口。
-    // 12 / 15 有现成同值语义入口（captionFont / smallBodyFont）；statValue
+    // 12 / 15 有现成同值语义入口（captionFont / secondaryFont）；statValue
     // 20 semibold（2026-12-14 统计卡统一升档，原 16 bold），scaledFont 跟随字号档。
     // entryTitleLabel 是日记标题（那年今日／随机回顾卡），走 cardTitleFont，
     // 与卡片／详情标题同款 18pt 粗体（2026-12-10 Li 定：标题须比正文 17pt 大）。
@@ -1507,7 +1507,7 @@ final class BearyProfilePersonalModulesCard: UIView {
     static func bodyLabel() -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.smallBodyFont()
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.numberOfLines = 0

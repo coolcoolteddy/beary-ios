@@ -89,7 +89,7 @@ extension BearyTrashViewController {
         loadMoreRetryWrap.isHidden = true
         loadMoreRetryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         loadMoreRetryButton.setTitleColor(BearyColors.ink, for: .normal)
-        loadMoreRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        loadMoreRetryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         loadMoreRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         loadMoreRetryButton.accessibilityLabel = NSLocalizedString("trash.load_more_retry_accessibility_label", comment: "")
         loadMoreRetryButton.addTarget(self, action: #selector(retryLoadMoreTapped), for: .touchUpInside)
@@ -105,7 +105,7 @@ extension BearyTrashViewController {
         let loginTitleLabel = UILabel()
         loginTitleLabel.text = BearyRepeatedCopy.loginRequired
         // 扫查组：此前裸 15pt，未登录空态标题不跟随大字号。
-        loginTitleLabel.font = BearyDynamicType.smallBodyFont()
+        loginTitleLabel.font = BearyDynamicType.secondaryFont()
         loginTitleLabel.adjustsFontForContentSizeCategory = true
         loginTitleLabel.textColor = BearyColors.ink
         loginTitleLabel.textAlignment = .center

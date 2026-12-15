@@ -255,7 +255,7 @@ final class BearyPlusPageViewController: UIViewController {
         restore.translatesAutoresizingMaskIntoConstraints = false
         restore.setTitle(NSLocalizedString("plus.restore", comment: ""), for: .normal)
         restore.setTitleColor(BearyColors.gray, for: .normal)
-        restore.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        restore.titleLabel?.font = BearyDynamicType.secondaryFont()
         restore.titleLabel?.adjustsFontForContentSizeCategory = true
         restore.addTarget(self, action: #selector(restoreButtonTapped), for: .touchUpInside)
         restore.bearyAddPressFeedback()
@@ -290,7 +290,7 @@ final class BearyPlusPageViewController: UIViewController {
         titleLabel.attributedText = heroTitleAttributed()
         let subtitleLabel = UILabel()
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = BearyDynamicType.smallBodyFont()
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.numberOfLines = 0
@@ -769,7 +769,7 @@ final class BearyPlusPageViewController: UIViewController {
         ])
         let nameLabel = UILabel()
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.smallBodyFont()
+        nameLabel.font = BearyDynamicType.secondaryFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.ink
         nameLabel.textAlignment = .center
@@ -794,7 +794,7 @@ final class BearyPlusPageViewController: UIViewController {
         row.alignment = .center
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.smallBodyFont()
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)

@@ -73,8 +73,8 @@ final class BearyTopBar: UIView {
                 heightAnchor.constraint(greaterThanOrEqualToConstant: height),
                 contentHeight,
                 heightAnchor.constraint(lessThanOrEqualToConstant: 88),
-                titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
-                titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
+                titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+                titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
             ])
         }
         if !adaptiveHeight { heightConstraint.isActive = true }
