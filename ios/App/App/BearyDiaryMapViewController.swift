@@ -205,7 +205,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         statusStackView.translatesAutoresizingMaskIntoConstraints = false
         statusStackView.axis = .horizontal
         statusStackView.alignment = .center
-        statusStackView.spacing = 8
+        statusStackView.spacing = BearySpace.sm
         statusStackView.addArrangedSubview(statusLabel)
         statusRetryButton.translatesAutoresizingMaskIntoConstraints = false
         statusRetryButton.addTarget(self, action: #selector(statusRetryTapped), for: .touchUpInside)

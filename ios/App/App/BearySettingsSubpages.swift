@@ -387,7 +387,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             loadingLabel.text = BearyRepeatedCopy.loading
             let loadingRow = UIStackView(arrangedSubviews: [spinner, loadingLabel])
             loadingRow.axis = .horizontal
-            loadingRow.spacing = 8
+            loadingRow.spacing = BearySpace.sm
             loadingRow.alignment = .center
             rows.append(loadingRow)
         } else if loadFailed {
@@ -471,7 +471,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         }
         let lineRow = UIStackView(arrangedSubviews: lineParts)
         lineRow.axis = .horizontal
-        lineRow.spacing = 8
+        lineRow.spacing = BearySpace.sm
         lineRow.alignment = .center
         let region = (session.region ?? "").isEmpty ? NSLocalizedString("settings.devices.unknown_region", comment: "") : (session.region ?? "")
         let meta = String(format: NSLocalizedString("settings.devices.last_active_format", comment: ""), region, BearyAccountText.dateTimeString(ms: session.lastActive))
@@ -479,7 +479,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         metaLabel.text = meta
         let rowStack = UIStackView(arrangedSubviews: [lineRow, metaLabel])
         rowStack.axis = .vertical
-        rowStack.spacing = 4
+        rowStack.spacing = BearySpace.xs
         return rowStack
     }
 

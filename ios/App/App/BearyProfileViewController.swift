@@ -306,7 +306,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 16
+        stackValue.spacing = BearySpace.lg
         stackValue.alignment = .fill
         return stackValue
     }()
@@ -408,7 +408,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.isHidden = true
         return stackValue
     }()
@@ -423,7 +423,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 16
+        stackValue.spacing = BearySpace.lg
         return stackValue
     }()
     let pastSelfThisDaySection: UIStackView = {
@@ -452,7 +452,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .horizontal
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.alignment = .center
         stackValue.isHidden = true
         return stackValue
@@ -492,7 +492,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.isHidden = true
         return stackValue
     }()
@@ -575,7 +575,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.isHidden = true
         return stackValue
     }()
@@ -733,7 +733,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView(arrangedSubviews: [modulesRetryLabel, modulesRetryButton])
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .horizontal
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.alignment = .center
         rowValue.addSubview(stackValue)
         NSLayoutConstraint.activate([
@@ -778,7 +778,7 @@ class BearyProfileViewController: UIViewController {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
         viewValue.backgroundColor = BearyColors.surface1
-        viewValue.layer.cornerRadius = 12
+        viewValue.layer.cornerRadius = BearyCorners.single
         viewValue.layer.borderWidth = 0
         viewValue.clipsToBounds = true
         return viewValue

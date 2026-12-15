@@ -239,7 +239,7 @@ extension BearyDraftBoxViewController {
 
         let topRow = UIStackView()
         topRow.axis = .horizontal
-        topRow.spacing = 8 // beary-lint: allow
+        topRow.spacing = BearySpace.sm // beary-lint: allow
         topRow.alignment = .center
         let timeLabel = UILabel()
         timeLabel.text = draftTimeText(updatedAtSeconds: draftValue.updatedAt)
@@ -254,7 +254,7 @@ extension BearyDraftBoxViewController {
         if !draftValue.images.isEmpty {
             let imageRow = UIStackView()
             imageRow.axis = .horizontal
-            imageRow.spacing = 4 // beary-lint: allow
+            imageRow.spacing = BearySpace.xs // beary-lint: allow
             imageRow.alignment = .center
             if let photoImage = BearyIconImages.image(named: "icon_image", pointSize: 12) {
                 let photoView = UIImageView(image: photoImage)
@@ -400,7 +400,7 @@ extension BearyDraftBoxViewController {
         // 保存状态独立成行、左对齐（末尾 spacer 撑满行宽，视觉位置与原来行内左置一致）。
         let statusRow = UIStackView()
         statusRow.axis = .horizontal
-        statusRow.spacing = 8 // beary-lint: allow
+        statusRow.spacing = BearySpace.sm // beary-lint: allow
         statusRow.alignment = .center
         statusRow.addArrangedSubview(statusLabel)
         let metaSpacer = UIView()
@@ -529,7 +529,7 @@ extension BearyDraftBoxViewController {
         let chip = chipShell()
         let row = UIStackView()
         row.axis = .horizontal
-        row.spacing = 4 // beary-lint: allow
+        row.spacing = BearySpace.xs // beary-lint: allow
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         // D-G12：网页 .df-chip .icon 为 12px，原 14 改 12。

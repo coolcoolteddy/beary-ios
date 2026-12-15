@@ -302,7 +302,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 8
+        st.spacing = BearySpace.sm
         st.alignment = .fill
         st.distribution = .fill
         return st
@@ -381,7 +381,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let st = UIStackView(arrangedSubviews: [detailLocationIconView, detailLocationLabel, detailLocationWeatherSpacer, weatherGroup, detailLocationTrailingSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.alignment = .center
         return st
     }()
@@ -389,7 +389,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let st = UIStackView(arrangedSubviews: [detailLocationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.isHidden = true
         return st
     }()

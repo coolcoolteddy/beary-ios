@@ -341,7 +341,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         }
         // 底部圆点指示器（网页 .lb-dots 口径）：bottom safe+24、gap 8、圆点 6、非当前白 35%、当前白；仅多图显示。
         dotsStack.axis = .horizontal
-        dotsStack.spacing = 8
+        dotsStack.spacing = BearySpace.sm
         dotsStack.alignment = .center
         dotsStack.translatesAutoresizingMaskIntoConstraints = false
         rebuildDots()

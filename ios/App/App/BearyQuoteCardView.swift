@@ -145,7 +145,7 @@ final class BearyQuoteCardView: UIView {
         let st = UIStackView(arrangedSubviews: [goneIconView, goneLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 8
+        st.spacing = BearySpace.sm
         st.alignment = .top
         st.isHidden = true
         return st
@@ -218,7 +218,7 @@ final class BearyQuoteCardView: UIView {
         let st = UIStackView(arrangedSubviews: [quoteIconWrap, textStack, thumbsScrollView])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 8
+        st.spacing = BearySpace.sm
         st.alignment = .top
         return st
     }()
@@ -377,7 +377,7 @@ final class BearyQuoteCardView: UIView {
         sourceButton.addTarget(self, action: #selector(sourceTapped), for: .touchUpInside)
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
         backgroundColor = BearyColors.surface2
-        layer.cornerRadius = 8
+        layer.cornerRadius = BearyCorners.small
         clipsToBounds = true
         thumbsScrollView.addSubview(thumbsStack)
         quoteIconWrap.addSubview(quoteIconView)
@@ -749,7 +749,7 @@ final class BearyQuoteCardView: UIView {
                     thumbView.backgroundColor = BearyColors.surface2
                     thumbView.contentMode = .scaleAspectFill
                     thumbView.clipsToBounds = true
-                    thumbView.layer.cornerRadius = 8
+                    thumbView.layer.cornerRadius = BearyCorners.small
                     NSLayoutConstraint.activate([
                         thumbView.widthAnchor.constraint(equalToConstant: 42),
                         thumbView.heightAnchor.constraint(equalToConstant: 42),

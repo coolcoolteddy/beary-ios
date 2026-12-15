@@ -44,7 +44,7 @@ final class BearyPlaceholderViewController: UIViewController {
         label.textAlignment = .center
         let stack = UIStackView(arrangedSubviews: [titleLabel, label])
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = BearySpace.sm
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)

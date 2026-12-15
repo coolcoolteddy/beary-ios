@@ -270,7 +270,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = BearySpace.md
         let textStack = UIStackView()
         textStack.axis = .vertical
         textStack.alignment = .leading
@@ -301,7 +301,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = BearySpace.md
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
@@ -333,7 +333,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let row = UIStackView()
         row.axis = .vertical
         row.alignment = .fill
-        row.spacing = 8
+        row.spacing = BearySpace.sm
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
@@ -352,7 +352,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = BearySpace.md
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = NSLocalizedString("date.relative.today", comment: "")
         row.addArrangedSubview(titleLabel)

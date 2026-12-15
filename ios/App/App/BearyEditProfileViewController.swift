@@ -159,7 +159,7 @@ class BearyEditProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = 16
+        stackValue.spacing = BearySpace.lg
         stackValue.alignment = .fill
         return stackValue
     }()

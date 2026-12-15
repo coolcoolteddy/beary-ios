@@ -168,7 +168,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = 8
+        buttonStack.spacing = BearySpace.sm
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
         confirmButton.setTitle(NSLocalizedString("tag_picker.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)

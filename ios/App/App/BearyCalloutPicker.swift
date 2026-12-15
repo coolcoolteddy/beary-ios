@@ -108,7 +108,7 @@ final class BearyBubbleMenuView: UIView {
             let rowStack = UIStackView(arrangedSubviews: [iconView, titleLabel])
             rowStack.translatesAutoresizingMaskIntoConstraints = false
             rowStack.axis = .horizontal
-            rowStack.spacing = 8
+            rowStack.spacing = BearySpace.sm
             rowStack.alignment = .center
             addSubview(rowStack)
             NSLayoutConstraint.activate([

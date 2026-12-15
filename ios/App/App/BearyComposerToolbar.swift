@@ -76,7 +76,7 @@ extension BearyComposerViewController {
         // 写盘失败（level 0）时显示，图片未保存（level 1）时隐藏（见
         // applyDraftStatusToolbarFit，P1-8：重跑保存救不回图，失败图点图片重试）。
         draftStatusBanner.axis = .horizontal
-        draftStatusBanner.spacing = 8 // beary-lint: allow
+        draftStatusBanner.spacing = BearySpace.sm // beary-lint: allow
         draftStatusBanner.alignment = .center
         draftStatusBanner.translatesAutoresizingMaskIntoConstraints = false
         // P2-12：说明行跟随系统字号（captionFont = 12 regular scaled，规范 §11），
@@ -324,7 +324,7 @@ extension BearyComposerViewController {
     /// chip 在左下角；有地点时天气 chip 在定位右边（见 refreshMetaRow）。
     func buildMetaRow() {
         metaRowStack.axis = .horizontal
-        metaRowStack.spacing = 8 // beary-lint: allow
+        metaRowStack.spacing = BearySpace.sm // beary-lint: allow
         metaRowStack.alignment = .center
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
@@ -766,11 +766,11 @@ extension BearyComposerViewController {
     func buildSelectedChipsRow() {
         // 外层竖栈：首行现无 chip（写给已删）；标签行在下方。
         selectedChipsRow.axis = .vertical
-        selectedChipsRow.spacing = 8 // beary-lint: allow
+        selectedChipsRow.spacing = BearySpace.sm // beary-lint: allow
         selectedChipsRow.alignment = .fill
         selectedChipsRow.translatesAutoresizingMaskIntoConstraints = false
         selectedChipsFirstRow.axis = .horizontal
-        selectedChipsFirstRow.spacing = 8 // beary-lint: allow
+        selectedChipsFirstRow.spacing = BearySpace.sm // beary-lint: allow
         selectedChipsFirstRow.alignment = .center
         selectedChipsFirstRow.translatesAutoresizingMaskIntoConstraints = false
         selectedChipsRow.addArrangedSubview(selectedChipsFirstRow)
@@ -782,7 +782,7 @@ extension BearyComposerViewController {
         tagsScrollView.isHidden = true
         tagsScrollView.translatesAutoresizingMaskIntoConstraints = false
         tagsStackView.axis = .horizontal
-        tagsStackView.spacing = 8 // beary-lint: allow
+        tagsStackView.spacing = BearySpace.sm // beary-lint: allow
         tagsStackView.alignment = .center
         tagsStackView.translatesAutoresizingMaskIntoConstraints = false
         tagsScrollView.addSubview(tagsStackView)
@@ -803,7 +803,7 @@ extension BearyComposerViewController {
     /// C11：删图撤销条（图片条下方）：文案 + 撤销钮；显隐与间距由 refreshImageUndoBar 管。
     func buildImageUndoBar() {
         imageUndoBar.backgroundColor = BearyColors.surface2
-        imageUndoBar.layer.cornerRadius = 12 // beary-lint: allow
+        imageUndoBar.layer.cornerRadius = BearyCorners.single
         imageUndoBar.layer.masksToBounds = true
         imageUndoLabel.text = NSLocalizedString("composer.image_deleted", comment: "")
         imageUndoLabel.font = BearyDynamicType.secondaryFont()

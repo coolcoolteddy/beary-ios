@@ -203,13 +203,13 @@ final class BearyProfilePhotosViewController: UIViewController {
         let outerStack = UIStackView()
         outerStack.translatesAutoresizingMaskIntoConstraints = false
         outerStack.axis = .vertical
-        outerStack.spacing = 8
+        outerStack.spacing = BearySpace.sm
         outerStack.distribution = .fillEqually
         for _ in 0..<2 {
             let rowStack = UIStackView()
             rowStack.translatesAutoresizingMaskIntoConstraints = false
             rowStack.axis = .horizontal
-            rowStack.spacing = 8
+            rowStack.spacing = BearySpace.sm
             rowStack.distribution = .fillEqually
             for _ in 0..<3 {
                 let tileValue = UIView()
@@ -263,7 +263,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .horizontal
-        stackValue.spacing = 8
+        stackValue.spacing = BearySpace.sm
         stackValue.alignment = .center
         return stackValue
     }()

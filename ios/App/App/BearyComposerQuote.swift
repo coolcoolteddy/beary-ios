@@ -42,7 +42,7 @@ extension BearyComposerViewController {
         }
         // 已删态行（恢复用）：灰字 + “移除”钮，默认隐藏；见 refreshQuoteSection。
         quoteDeletedRow.axis = .horizontal
-        quoteDeletedRow.spacing = 8 // beary-lint: allow
+        quoteDeletedRow.spacing = BearySpace.sm // beary-lint: allow
         quoteDeletedRow.alignment = .center
         quoteDeletedRow.isLayoutMarginsRelativeArrangement = true
         quoteDeletedRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2) // beary-lint: allow
@@ -64,7 +64,7 @@ extension BearyComposerViewController {
         quoteDeletedRow.isHidden = true
         // 暂时看不到行（B6，已删行同款布局）：灰字 + “移除”钮，默认隐藏；见 refreshQuoteSection。
         quoteUnavailableRow.axis = .horizontal
-        quoteUnavailableRow.spacing = 8 // beary-lint: allow
+        quoteUnavailableRow.spacing = BearySpace.sm // beary-lint: allow
         quoteUnavailableRow.alignment = .center
         quoteUnavailableRow.isLayoutMarginsRelativeArrangement = true
         quoteUnavailableRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2) // beary-lint: allow
@@ -85,7 +85,7 @@ extension BearyComposerViewController {
         quoteUnavailableRow.isHidden = true
         // 补拉失败行（已删行同款布局）：灰字 + “重试”钮，默认隐藏；见 refreshQuoteSection。
         quoteFetchFailedRow.axis = .horizontal
-        quoteFetchFailedRow.spacing = 8 // beary-lint: allow
+        quoteFetchFailedRow.spacing = BearySpace.sm // beary-lint: allow
         quoteFetchFailedRow.alignment = .center
         quoteFetchFailedRow.isLayoutMarginsRelativeArrangement = true
         quoteFetchFailedRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2) // beary-lint: allow
@@ -255,7 +255,7 @@ extension BearyComposerViewController {
         quotePanelStateStack.translatesAutoresizingMaskIntoConstraints = false
         quotePanelStateStack.axis = .vertical
         quotePanelStateStack.alignment = .fill
-        quotePanelStateStack.spacing = 8 // beary-lint: allow
+        quotePanelStateStack.spacing = BearySpace.sm // beary-lint: allow
         quotePanelStateStack.isHidden = true
         quotePanelSpinnerWrap.translatesAutoresizingMaskIntoConstraints = false
         quotePanelRows.translatesAutoresizingMaskIntoConstraints = false
@@ -702,7 +702,7 @@ extension BearyComposerViewController {
             let headerStack = UIStackView()
             headerStack.translatesAutoresizingMaskIntoConstraints = false
             headerStack.axis = .horizontal
-            headerStack.spacing = 8 // beary-lint: allow
+            headerStack.spacing = BearySpace.sm // beary-lint: allow
             headerStack.alignment = .center
             // 112：UIStackView 默认可交互，挂在行钮里会截留标题/日期区的点按
             // （点按落到 stack 本身、行钮收不到，行内出现点按无反应的半截区）；
@@ -803,7 +803,7 @@ extension BearyComposerViewController {
                 let checkView = UIView()
                 checkView.translatesAutoresizingMaskIntoConstraints = false
                 checkView.backgroundColor = BearyColors.ink
-                checkView.layer.cornerRadius = 12 // beary-lint: allow
+                checkView.layer.cornerRadius = BearyCorners.single
                 checkView.layer.masksToBounds = true
                 checkView.isUserInteractionEnabled = false
                 // r21-A13 跟进：引用行选中徽标改官方 icon_check，不再用文字“✓”
@@ -840,7 +840,7 @@ extension BearyComposerViewController {
                 let imagesStack = UIStackView()
                 imagesStack.translatesAutoresizingMaskIntoConstraints = false
                 imagesStack.axis = .horizontal
-                imagesStack.spacing = 8 // beary-lint: allow
+                imagesStack.spacing = BearySpace.sm // beary-lint: allow
                 imagesStack.alignment = .center
                 rowButton.addSubview(imagesScrollView)
                 imagesScrollView.addSubview(imagesStack)

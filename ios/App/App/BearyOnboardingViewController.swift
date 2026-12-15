@@ -263,7 +263,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         topStack.translatesAutoresizingMaskIntoConstraints = false
         topStack.axis = .horizontal
         topStack.alignment = .center
-        topStack.spacing = 12
+        topStack.spacing = BearySpace.md
         topWrap.translatesAutoresizingMaskIntoConstraints = false
         topWrap.addSubview(topStack)
         view.addSubview(topWrap)
@@ -312,7 +312,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         actionsStack.translatesAutoresizingMaskIntoConstraints = false
         actionsStack.axis = .vertical
         actionsStack.alignment = .fill
-        actionsStack.spacing = 4
+        actionsStack.spacing = BearySpace.xs
         actionsView.addSubview(actionsStack)
         primaryButton.translatesAutoresizingMaskIntoConstraints = false
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
@@ -506,7 +506,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.alignment = .fill
-        stack.spacing = 24
+        stack.spacing = BearySpace.xxl
         page.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: page.topAnchor),

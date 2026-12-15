@@ -179,7 +179,7 @@ final class BearyAppLockManager {
         let stack = UIStackView(arrangedSubviews: [logo, title, status, button])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = BearySpace.lg
         stack.alignment = .center
         // 锁屏安全区滚动：内容改放安全区内的滚动列。空间足够时内容区与滚动视口
         // 等高、栈在内容区内居中（与旧居中布局同观感）；空间不足（横屏、窄窗口/
