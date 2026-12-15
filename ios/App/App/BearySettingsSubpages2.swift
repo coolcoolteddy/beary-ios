@@ -679,7 +679,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     sender.isEnabled = false
                 }
             } else {
-                sender.isOn = !desired
+                sender.setOn(!desired, animated: BearyMotion.animated(true))
                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.applock.verify_failed", comment: ""))
             }
         }

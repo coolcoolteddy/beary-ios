@@ -394,6 +394,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     }
 
     @objc private func actionTapped(_ sender: UIButton) {
+        // 退场动画窗内连点只认第一次（与 BearyInputSheet 同口径），防双回调。
+        guard !resolved else { return }
         let index = sender.tag
         guard index >= 0 && index < orderedActions.count else { return }
         let action = orderedActions[index]

@@ -300,7 +300,7 @@ extension BearyTimelineViewController {
     }
 
     /// 当日面板分区安全重载：表已入窗、选中日存在、分区数与当前分区数一致
-    /// 时才 reloadSections（面板头 + 面板行走 .fade 入场，时间线行不动、
+    /// 时才 reloadSections（面板头 + 面板行走 rowAnimation 入场，时间线行不动、
     /// 不重播）；任一条件不满足返回 false，调用方回落 reloadData。
     func reloadDayPanelSectionIfStable() -> Bool {
         guard tableView.window != nil, selectedDayKey != nil else { return false }
@@ -311,7 +311,7 @@ extension BearyTimelineViewController {
         // 已渲染的当日面板分区行数须与模型一致，否则另一路更新还没落定，
         // 分区重载会 Invalid number of rows——回落整表重载。
         guard tableView.numberOfRows(inSection: panelIndex) == expectedRowCount(for: panelIndex, entriesCount: dayEntries.count) else { return false }
-        tableView.reloadSections(IndexSet(integer: panelIndex), with: .fade)
+        tableView.reloadSections(IndexSet(integer: panelIndex), with: BearyMotion.rowAnimation)
         return true
     }
 
@@ -506,7 +506,7 @@ extension BearyTimelineViewController {
                 }
                 // M2：同日刷新（clear:false）只重载当日面板分区，不整表 reloadData。
                 // 本批 4b：换日（clear:true）回包也不再一律整表——分区数稳定且
-                // B-G7 未改动时间线侧行时，面板分区走 .automatic 入场（与 M2 同口径，
+                // B-G7 未改动时间线侧行时，面板分区走 rowAnimation 入场（与 M2 同口径，
                 // 时间线已有行不重播）；任一条件不满足才回落整表重载；表未入窗时仍整表。
                 // N2：后台静默刷新数据一字未变且时间线侧未动时，不碰表——
                 // 可见行瞬态（展开/高亮/滚动位置）全保留，无闪烁。
@@ -533,7 +533,7 @@ extension BearyTimelineViewController {
                     // 空变非空时分区总数减 1、序号前移，直接 reloadSections(面板分区）即
                     // Invalid update。现与相邻分支同口径：分区数与分区身份
                     // （dayKey 序列）双双一致才分区重载，否则回落整表。
-                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .automatic) {
+                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: BearyMotion.rowAnimation) {
                         strongSelf.daySwitchStagger.removeAll()
                         strongSelf.tableView.reloadData()
                     }
@@ -541,7 +541,7 @@ extension BearyTimelineViewController {
                             && !timelinePatchChanged
                             && strongSelf.tableView.numberOfSections == strongSelf.currentSections().count
                             && strongSelf.currentSections().map({ $0.dayKey }) == sectionsBeforeUpdate {
-                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .automatic) {
+                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: BearyMotion.rowAnimation) {
                         strongSelf.daySwitchStagger.removeAll()
                         strongSelf.tableView.reloadData()
                     }

@@ -516,8 +516,8 @@ extension BearyTimelineViewController {
         }()
         if renderedMatchesOld {
             tableView.performBatchUpdates({
-                if !rowDeletes.isEmpty { self.tableView.deleteRows(at: rowDeletes, with: .fade) }
-                if !sectionDeletes.isEmpty { self.tableView.deleteSections(sectionDeletes, with: .fade) }
+                if !rowDeletes.isEmpty { self.tableView.deleteRows(at: rowDeletes, with: BearyMotion.rowAnimation) }
+                if !sectionDeletes.isEmpty { self.tableView.deleteSections(sectionDeletes, with: BearyMotion.rowAnimation) }
             }, completion: { [weak self] _ in
                 guard let self = self else { return }
                 // 面板头含计数（“N篇”），需重建头视图；日期组头无计数，不用动。

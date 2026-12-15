@@ -668,7 +668,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             if testState == .success {
                 showEnableConfirm()
             } else {
-                sender.isOn = false
+                sender.setOn(false, animated: BearyMotion.animated(true))
                 pendingEnableAfterTest = true
                 testTapped()
             }
