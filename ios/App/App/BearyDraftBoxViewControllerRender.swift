@@ -156,18 +156,49 @@ extension BearyDraftBoxViewController {
         UIView.transition(with: subLabel, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: { self.subLabel.text = text })
     }
 
+    /// 草稿卡复用签名：卡面可见字段（标题/摘要/时间/图数与 key/写给/
+    /// 失败文案/正在写/保存状态）任一变化即重建，未变原样复用旧卡，
+    /// 重渲染不再整列闪烁、GIF 覆盖层不重挂。
+    private func draftCardSignature(_ draftValue: BearyDraft) -> String {
+        let imageKeys = draftValue.images.compactMap { $0.serverKey }.joined(separator: ",")
+        return [draftValue.draftId, String(draftValue.updatedAt), draftValue.title ?? "",
+                draftValue.content, draftValue.recipientName ?? "",
+                draftValue.lastPublishFailure ?? "", String(draftValue.sourcePublished),
+                String(draftValue.images.count), imageKeys,
+                String(currentDraftId == draftValue.draftId),
+                saveStatusText(saveStatus(for: draftValue)),
+                String(hasUnrecoverableImage(for: draftValue)),
+                String(traitCollection.userInterfaceStyle.rawValue),
+                traitCollection.preferredContentSizeCategory.rawValue].joined(separator: "\u{1}")
+    }
+
     func renderDrafts() {
+        // 复用未变的旧卡（按 draftId + 签名认领）：旧卡的操作钮登记
+        // （删除/忽略丢失/重试）与 GIF 覆盖层随卡一并保留，只清被
+        // 换掉/消失的卡的覆盖层。
+        var reusableCards: [String: (button: UIButton, signature: String)] = [:]
+        for entry in cardEntries where reusableCards[entry.draftValue.draftId] == nil {
+            reusableCards[entry.draftValue.draftId] = (entry.button, draftCardSignature(entry.draftValue))
+        }
+        let oldDeleteEntries = deleteEntries
+        let oldLostEntries = lostEntries
+        let oldRetryEntries = retryEntries
+        let oldOverlays = cardGIFOverlays
+        var keptCardIds: Set<ObjectIdentifier> = []
         for arranged in listStack.arrangedSubviews {
             listStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        // 重渲染丢弃全部旧卡：覆盖层一并清理，防旧图层残留。
-        for overlays in cardGIFOverlays.values { for overlay in overlays { overlay.clear() } }
-        cardGIFOverlays.removeAll()
         cardEntries = []
         deleteEntries.removeAll()
         lostEntries.removeAll()
         retryEntries.removeAll()
+        cardGIFOverlays = [:]
+        defer {
+            for (cardId, overlays) in oldOverlays where !keptCardIds.contains(cardId) {
+                for overlay in overlays { overlay.clear() }
+            }
+        }
         if draftsLoadFailed {
             subLabel.text = nil
             BearyMotion.setHidden(true, on: subWrap)
@@ -205,6 +236,26 @@ extension BearyDraftBoxViewController {
             //（原网页口径“仅保存在当前浏览器”不适用于 App 本机存储）。
             setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
             for draftValue in drafts {
+                if let reused = reusableCards[draftValue.draftId],
+                   reused.signature == draftCardSignature(draftValue) {
+                    let card = reused.button
+                    keptCardIds.insert(ObjectIdentifier(card))
+                    if let overlays = oldOverlays[ObjectIdentifier(card)] {
+                        cardGIFOverlays[ObjectIdentifier(card)] = overlays
+                    }
+                    if let button = oldDeleteEntries.button(forID: draftValue.draftId) {
+                        deleteEntries.append(button: button, value: draftValue)
+                    }
+                    if let button = oldLostEntries.button(forID: draftValue.draftId) {
+                        lostEntries.append(button: button, value: draftValue)
+                    }
+                    if let button = oldRetryEntries.button(forID: draftValue.draftId) {
+                        retryEntries.append(button: button, value: draftValue)
+                    }
+                    cardEntries.append((button: card, draftValue: draftValue))
+                    listStack.addArrangedSubview(card)
+                    continue
+                }
                 let card = makeCard(for: draftValue)
                 cardEntries.append((button: card, draftValue: draftValue))
                 listStack.addArrangedSubview(card)
