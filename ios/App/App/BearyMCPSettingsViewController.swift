@@ -15,6 +15,9 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     /// 调用记录（nil = 还没拉到；只元数据 time/tool/status）。
     private var calls: [MCPCallItem]?
     private var callsFailed = false
+    /// 「发给 Agent」pill 复制反馈态（放页面状态，render 重建后仍一致）。
+    private var sendFlashSuccess: Bool?
+    private var sendFlashToken = 0
 
     init() { super.init(title: NSLocalizedString("settings.security.mcp_title", comment: "")) }
 
@@ -149,6 +152,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         }
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_title", comment: ""), rows: keyRows))
 
+        // 发给 Agent（2026-12-15 Li 定预览 v3）：一句话＋指南链接＋密钥，
+        // 复制后发给 agent 照指南接入。刚新建时复制带完整密钥（只在内存），
+        // 平时密钥另行发；一把可用密钥都没有时 pill 先引导新建，不复制占位。
+        contentStack.addArrangedSubview(makeSendToAgentSection())
+
         // 调用记录：最近在前，只显时间／工具／状态（元数据）。
         var callRows: [UIView] = []
         if callsFailed {
@@ -182,6 +190,120 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         }
         if !callRows.isEmpty {
             contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_calls_title", comment: ""), rows: callRows))
+        }
+    }
+
+    // MARK: - 发给 Agent
+
+    /// 有没有可用密钥（未作废）；列表还没拉到时按有处理，避免误导新建。
+    private var hasUsableKey: Bool {
+        if freshKey != nil { return true }
+        guard let keys = keys else { return true }
+        return keys.contains { $0.revokedAt == nil }
+    }
+
+    private func makeSendToAgentSection() -> UIView {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        titleLabel.text = NSLocalizedString("settings.security.mcp_send_title", comment: "")
+
+        // pill 视觉高 28，触达区撑到 44（背景层内缩 8 上下）。
+        let pillButton = UIButton(type: .custom)
+        pillButton.translatesAutoresizingMaskIntoConstraints = false
+        let pillTitle: String
+        if let sendFlashSuccess = sendFlashSuccess {
+            pillTitle = NSLocalizedString(sendFlashSuccess ? "settings.security.mcp_send_copied" : "settings.security.mcp_send_copy_failed", comment: "")
+        } else if hasUsableKey {
+            pillTitle = NSLocalizedString("common.copy", comment: "")
+        } else {
+            pillTitle = NSLocalizedString("settings.security.mcp_send_create_first", comment: "")
+        }
+        pillButton.setTitle(pillTitle, for: .normal)
+        pillButton.setTitleColor(sendFlashSuccess == true ? BearyColors.onBrand : BearyColors.orange, for: .normal)
+        pillButton.titleLabel?.font = BearyDynamicType.captionFont()
+        pillButton.accessibilityLabel = pillTitle
+        pillButton.addTarget(self, action: #selector(sendToAgentTapped(_:)), for: .touchUpInside)
+        let pillBackground = UIView()
+        pillBackground.translatesAutoresizingMaskIntoConstraints = false
+        pillBackground.backgroundColor = sendFlashSuccess == true ? BearyColors.orange : BearyColors.alpha(BearyColors.orange, 0.14)
+        pillBackground.layer.cornerRadius = 28 / 2
+        pillBackground.isUserInteractionEnabled = false
+        pillButton.insertSubview(pillBackground, at: 0)
+        NSLayoutConstraint.activate([
+            pillButton.heightAnchor.constraint(equalToConstant: 44),
+            pillBackground.topAnchor.constraint(equalTo: pillButton.topAnchor, constant: 8),
+            pillBackground.bottomAnchor.constraint(equalTo: pillButton.bottomAnchor, constant: -8),
+            pillBackground.leadingAnchor.constraint(equalTo: pillButton.leadingAnchor),
+            pillBackground.trailingAnchor.constraint(equalTo: pillButton.trailingAnchor),
+        ])
+        pillButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
+
+        let titleRow = UIStackView(arrangedSubviews: [titleLabel, bearySettingsRowSpacer(), pillButton])
+        titleRow.axis = .horizontal
+        titleRow.spacing = BearySpace.md
+        titleRow.alignment = .center
+
+        // 引用块：显示的与复制的一致，密钥只露掩码末 4 位。
+        let bodyLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        bodyLabel.text = NSLocalizedString("settings.security.mcp_send_body", comment: "")
+        let urlLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0)
+        urlLabel.text = NSLocalizedString("settings.security.mcp_send_guide_display", comment: "")
+        let keyLineLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0)
+        if let freshKey = freshKey {
+            keyLineLabel.text = String(format: NSLocalizedString("settings.security.mcp_send_key_masked", comment: ""), String(freshKey.suffix(4)))
+        } else {
+            keyLineLabel.text = NSLocalizedString("settings.security.mcp_send_key_later", comment: "")
+        }
+        let quoteStack = UIStackView(arrangedSubviews: [bodyLabel, urlLabel, keyLineLabel])
+        quoteStack.translatesAutoresizingMaskIntoConstraints = false
+        quoteStack.axis = .vertical
+        quoteStack.spacing = BearySpace.xs
+        quoteStack.setCustomSpacing(BearySpace.md, after: urlLabel)
+        let quoteBlock = UIView()
+        quoteBlock.backgroundColor = BearyColors.surface2
+        quoteBlock.layer.cornerRadius = BearyCorners.small
+        quoteBlock.layer.applyLineBorder()
+        quoteBlock.addSubview(quoteStack)
+        NSLayoutConstraint.activate([
+            quoteStack.topAnchor.constraint(equalTo: quoteBlock.topAnchor, constant: BearySpace.lg),
+            quoteStack.leadingAnchor.constraint(equalTo: quoteBlock.leadingAnchor, constant: BearySpace.lg),
+            quoteStack.trailingAnchor.constraint(equalTo: quoteBlock.trailingAnchor, constant: -BearySpace.lg),
+            quoteStack.bottomAnchor.constraint(equalTo: quoteBlock.bottomAnchor, constant: -BearySpace.lg),
+        ])
+
+        let section = UIStackView(arrangedSubviews: [titleRow, quoteBlock])
+        section.axis = .vertical
+        section.spacing = BearySpace.sm
+        return section
+    }
+
+    @objc private func sendToAgentTapped(_ sender: UIButton) {
+        guard hasUsableKey else {
+            createTapped()
+            return
+        }
+        let keyLine = freshKey.map { NSLocalizedString("settings.security.mcp_send_key_prefix", comment: "") + $0 }
+            ?? NSLocalizedString("settings.security.mcp_send_key_later", comment: "")
+        let text = NSLocalizedString("settings.security.mcp_send_body", comment: "")
+            + NSLocalizedString("settings.security.mcp_send_guide_url", comment: "")
+            + "\n" + keyLine
+        UIPasteboard.general.string = text
+        let copied = UIPasteboard.general.string == text
+        if copied { BearyHaptics.selection() }
+        flashSendPill(sender, success: copied)
+    }
+
+    /// pill 内联反馈约 1.2 秒：成功变实心橙「✓ 已复制」，失败变「复制失败」，
+    /// 不弹 toast。状态放页面模型，render 重建后仍一致；token 防旧定时器误清。
+    private func flashSendPill(_ button: UIButton, success: Bool) {
+        sendFlashSuccess = success
+        sendFlashToken += 1
+        let token = sendFlashToken
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString(success ? "settings.security.mcp_send_copied" : "settings.security.mcp_send_copy_failed", comment: ""))
+        render()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self = self, self.sendFlashToken == token else { return }
+            self.sendFlashSuccess = nil
+            if self.view.window != nil { self.render() }
         }
     }
 
