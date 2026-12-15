@@ -973,6 +973,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func applyBusyState() {
         let busy = isPurchasing || isRestoring
         BearyMotion.animateAlpha(mainButton, to: busy ? 0.6 : 1)
+        mainButton.isEnabled = !busy && !isPlusValue
         BearyMotion.animateAlpha(restoreButton, to: busy ? 0.6 : 1)
         restoreButton.isEnabled = !busy
         BearyMotion.animateAlpha(manageSubscriptionButton, to: busy ? 0.6 : 1)
@@ -986,6 +987,17 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func applyMainButtonState() {
+        // 先显隐、后忙碌：setHidden 会把控件 isEnabled 强制写成
+        // !hidden 并把 alpha 动画回 1，排在忙碌态之后会把恢复钮
+        // 的禁用与降透明冲掉（忙碌中看起来可点、还会闪一下）。
+        // 显隐没变时不调 setHidden，避免已可见的钮每次重播淡入。
+        if restoreButton.isHidden != isPlusValue {
+            BearyMotion.setHidden(isPlusValue, on: restoreButton)
+        }
+        if termsRestoreSeparator.isHidden != isPlusValue {
+            BearyMotion.setHidden(isPlusValue, on: termsRestoreSeparator)
+        }
+        topRestoreButton?.isHidden = isPlusValue
         applyBusyState()
         if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
@@ -999,9 +1011,6 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.isEnabled = !isPurchasing && !isRestoring
             updateCTA()
         }
-        BearyMotion.setHidden(isPlusValue, on: restoreButton)
-        BearyMotion.setHidden(isPlusValue, on: termsRestoreSeparator)
-        topRestoreButton?.isHidden = isPlusValue
     }
 
     /// CTA 标题：戴上 👑Plus · 价／期（价格跟选中档位走；商品未拉到时

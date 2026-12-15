@@ -41,10 +41,10 @@ extension BearySettingsViewController {
         }
         let user = SessionManager.shared.currentUser ?? meUser
         let isLoggedIn = user?.id != nil
-        mcpRowWrapper?.isHidden = !isLoggedIn
-        mcpRowSeparator?.isHidden = !isLoggedIn
-        accountDisclosureCard?.isHidden = !isLoggedIn
-        accountActionWrap.isHidden = !isLoggedIn
+        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !isLoggedIn) }
+        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !isLoggedIn) }
+        if let accountDisclosureCard { setSettingsWrapHidden(accountDisclosureCard, !isLoggedIn) }
+        setSettingsWrapHidden(accountActionWrap, !isLoggedIn)
         if let user = user, user.id != nil {
             let content = UIStackView(arrangedSubviews: [makeAccountCardRow(user: user), makeRowSpacer(), makeRowChevron()])
             content.translatesAutoresizingMaskIntoConstraints = false

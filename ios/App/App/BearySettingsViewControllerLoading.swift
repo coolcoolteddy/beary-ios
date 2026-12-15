@@ -14,20 +14,13 @@ extension BearySettingsViewController {
         BearyLabelFade.setText(text, on: label, duration: BearyMotion.normal)
     }
 
-    func fadeView(_ view: UIView) {
-        guard !UIAccessibility.isReduceMotionEnabled, view.window != nil else {
-            view.alpha = 1
-            return
-        }
-        view.alpha = 0
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            view.alpha = 1
-        })
-    }
-
-    func fadeViewIfAppearing(_ view: UIView, wasHidden: Bool) {
-        guard wasHidden, !view.isHidden else { return }
-        fadeView(view)
+    /// Plus／账号／失败态等整组显隐的轻过渡：栈内显隐与高度让位
+    /// 同钟（normal 档，与 finishSettingsLayoutChange 的布局动画
+    /// 同长）；状态没变直接返回，不重播淡入。未进窗口时
+    /// setHidden 直设终值，首屏不播。
+    func setSettingsWrapHidden(_ view: UIView, _ hidden: Bool) {
+        guard view.isHidden != hidden else { return }
+        BearyMotion.setHidden(hidden, on: view, duration: BearyMotion.normal)
     }
 
     func captureSettingsScrollAnchor(candidates: [UIView]) -> SettingsScrollAnchor? {
@@ -82,11 +75,11 @@ extension BearySettingsViewController {
         // 先显缓存、不转菊花，随后静默 fetchMe 对齐；无缓存时走现行加载态路径。
         if let cached = SessionManager.shared.currentUser {
             meUser = cached
-            failureStateView.isHidden = true
+            setSettingsWrapHidden(failureStateView, true)
             loadingView.stopSpinning()
             BearyMotion.setHidden(true, on: loadingView)
-            plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
-            accountActionWrap.isHidden = false
+            setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+            setSettingsWrapHidden(accountActionWrap, false)
             refreshAccountCard()
             loadPlusDetail()
             BearyAPI.shared.fetchMe { [weak self] result in
@@ -120,11 +113,11 @@ extension BearySettingsViewController {
         }
         loadingView.startSpinning()
         BearyMotion.setHidden(false, on: loadingView)
-        failureStateView.isHidden = true
+        setSettingsWrapHidden(failureStateView, true)
         // 五组结构常驻：/me 在途时 Plus／账号与隐私组照常在位，
         // 账号行先按游客登录引导画，回包到了只换行内容不跳变。
-        plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
-        accountActionWrap.isHidden = true
+        setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+        setSettingsWrapHidden(accountActionWrap, true)
         refreshAccountCard()
         BearyAPI.shared.fetchMe { [weak self] result in
             DispatchQueue.main.async {
@@ -144,20 +137,16 @@ extension BearySettingsViewController {
                     guard let userValue = user else {
                         // 游客：账号与隐私组常驻，账号行显登录引导，
                         // 隐私／安全本机行照常可用（2026-12-11 死 UI 二档）。
-                        self.accountActionWrap.isHidden = true
+                        self.setSettingsWrapHidden(self.accountActionWrap, true)
                         self.refreshAccountCard()
-                        self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
+                        self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
                         self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
                         self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
                         return
                     }
                     self.meUser = userValue
-                    let plusWasHidden = self.plusWrap.isHidden
-                    let actionWasHidden = self.accountActionWrap.isHidden
-                    self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
-                    self.accountActionWrap.isHidden = false
-                    self.fadeViewIfAppearing(self.plusWrap, wasHidden: plusWasHidden)
-                    self.fadeViewIfAppearing(self.accountActionWrap, wasHidden: actionWasHidden)
+                    self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
+                    self.setSettingsWrapHidden(self.accountActionWrap, false)
                     self.refreshAccountCard()
                     // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
                     // 服务端 403 admin_cannot_delete 仍是最终判定（见 delete 失败映射）。
@@ -168,8 +157,8 @@ extension BearySettingsViewController {
                     }
                     // 拉不到账号也不藏账号与隐私组：组内本机行不依赖网络。
                     self.refreshAccountCard()
-                    self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
-                    self.failureStateView.isHidden = false
+                    self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
+                    self.setSettingsWrapHidden(self.failureStateView, false)
                 }
             }
         }
