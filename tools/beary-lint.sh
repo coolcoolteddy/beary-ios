@@ -16,7 +16,8 @@
 #            （微元素小角，规范 §1 例外）、999（全圆）；半高药丸写 height/2 表达式，
 #            不写字面量。
 #   duration 裸时长：withDuration: <数字>、animate/Animator 行的 duration: <数字>。
-#            正路：BearyMotion（micro 0.20/normal 0.25/screen 0.38）。放行：0、
+#            正路：BearyMotion（micro 0.20/normal 0.25/screen 0.38，
+#            定义在 BearyNativeDesign.swift）。放行：0、
 #            0.6（定位高亮背景色渐变，规范 §6 例外）。
 #   day      裸日界：86400 / 86_400。日界算术走 Calendar（startOfDay、
 #            date(byAdding: .day)）或 BearyBeijingDay（北京时间日键）。
@@ -132,7 +133,7 @@ function check_line(file, lineno, raw,    code, n) {
     if (code ~ /cornerRadius[[:space:]]*[=:]/) {
         n = num_right_after(code, "cornerRadius[[:space:]]*[=:]")
         if (n != "" && (n + 0) != 0 && (n + 0) != 1 && (n + 0) != 2 && (n + 0) != 999) {
-            report(file, lineno, "corner", "裸圆角：走 BearyCorners（small 8/single 12/groupedCard 16/cardLarge 20）", raw); return
+            report(file, lineno, "corner", "裸圆角：走 BearyCorners（badge 6/small 8/single 12/groupedCard 16/cardLarge 20）", raw); return
         }
     }
     # duration：裸时长；放行 0 与 0.6（定位高亮渐变，规范 §6 例外）。
@@ -178,7 +179,8 @@ END {
     if (total > 0) {
         printf "beary-lint 失败：%d 处新增违规（font %d，spacing %d，corner %d，duration %d，day %d），请改走样式 token：\n", total, count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0
         print "说明：只拦新增行，存量不动；字号 token 见 ios/App/App/BearyDynamicType.swift，"
-        print "      间距/圆角/时长 token 见 ios/App/App/BearyNativeCommon.swift 与 BearyColors.swift，"
+        print "      间距 token 见 ios/App/App/BearyNativeCommon.swift，圆角见 BearyColors.swift，"
+        print "      时长 token（BearyMotion）见 ios/App/App/BearyNativeDesign.swift，"
         print "      日界 helper 见 ios/App/App/BearyBeijingDay.swift；规范见 Notion 样式规范 v1 §16。"
         print "      确属例外时行尾加 // beary-lint: allow。"
         exit 1
