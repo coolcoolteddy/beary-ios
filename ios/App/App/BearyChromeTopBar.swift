@@ -373,6 +373,8 @@ extension BearyChromeViewController {
         let seam = BearySyncSeamView()
         seam.isHidden = true
         seam.alpha = 0
+        seam.isUserInteractionEnabled = false
+        seam.accessibilityElementsHidden = true
         seam.translatesAutoresizingMaskIntoConstraints = false
         seam.addTarget(self, action: #selector(didTapSyncSeam), for: .touchUpInside)
         view.addSubview(seam)
@@ -434,11 +436,16 @@ extension BearyChromeViewController {
             if syncSeamShownSyncing {
                 syncSeamShownSyncing = false
                 showSyncSeam(seam, kind: .synced, text: sync.displaySyncState.displayText)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                    guard let self, let seam = self.syncSeamView,
-                          BearyEntrySync.shared.displaySyncState == .synced else { return }
+                // 停留计时可取消：状态再变（show/hide 都会取消旧
+                // 计时）不让这一轮的 0.8 秒藏掉后来的缝线。
+                let linger = DispatchWorkItem { [weak self] in
+                    guard let self, let seam = self.syncSeamView else { return }
+                    self.syncSeamLingerWork = nil
+                    guard BearyEntrySync.shared.displaySyncState == .synced else { return }
                     self.hideSyncSeam(seam)
                 }
+                syncSeamLingerWork = linger
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: linger)
             } else {
                 hideSyncSeam(seam)
             }
@@ -482,12 +489,45 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 取消「已同步」停留计时（show/hide 入口统一调，旧计时
+    /// 永不跨状态存活）。
+    private func cancelSyncSeamLinger() {
+        syncSeamLingerWork?.cancel()
+        syncSeamLingerWork = nil
+    }
+
+    /// 显示缝线：显式目标态先落（syncSeamWantsVisible），触摸/
+    /// 读屏只认目标态＋顶栏显隐，不认动画中途 alpha。已在展示
+    /// 且文案未变时幂等不重播；文案变化走 0.12 秒交叉淡化换字，
+    /// 不硬切。顶栏收起时目标态仍为展示、alpha 0 且不可点，
+    /// 顶栏恢复时由 setHeaderVisible 按目标态淡回。
     private func showSyncSeam(_ seam: BearySyncSeamView, kind: BearySyncSeamView.Kind, text: String) {
-        seam.configure(kind: kind, text: text)
+        cancelSyncSeamLinger()
+        let wasVisible = syncSeamWantsVisible
+        syncSeamWantsVisible = true
         seam.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "") + " " + text
         seam.isHidden = false
         seam.isUserInteractionEnabled = headerVisible
+        seam.accessibilityElementsHidden = !headerVisible
         let target: CGFloat = headerVisible ? 1 : 0
+        if wasVisible, seam.matches(kind: kind, text: text), seam.alpha == target {
+            return
+        }
+        if wasVisible, headerVisible, !UIAccessibility.isReduceMotionEnabled {
+            // 换字过渡：configure 进动画块，旧画面快照才是旧字；
+            // 线与字一起交叉淡化，alpha 本体不动（模型值已是 1）。
+            UIView.transition(with: seam, duration: 0.12, // beary-lint: allow
+                              options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction],
+                              animations: { seam.configure(kind: kind, text: text) })
+            if seam.alpha != target {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    seam.alpha = target
+                }
+            }
+            return
+        }
+        seam.configure(kind: kind, text: text)
         if UIAccessibility.isReduceMotionEnabled {
             seam.alpha = target
         } else {
@@ -498,8 +538,16 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 隐藏缝线：目标态先落 hidden，触摸/读屏立即关（淡出中途
+    /// 无隐形热区）；完成回调只认目标态仍为 hidden 才真正藏，
+    /// 不查 alpha——被 show 打断或顶栏切换都不复活/误藏。
     private func hideSyncSeam(_ seam: BearySyncSeamView) {
+        cancelSyncSeamLinger()
+        syncSeamWantsVisible = false
+        // 按压中途被藏：先回落高亮，免得轻缩残留到下次显示。
+        if seam.isHighlighted { seam.isHighlighted = false }
         seam.isUserInteractionEnabled = false
+        seam.accessibilityElementsHidden = true
         if UIAccessibility.isReduceMotionEnabled || seam.isHidden {
             seam.alpha = 0
             seam.isHidden = true
@@ -508,8 +556,9 @@ extension BearyChromeViewController {
         UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                        options: [.beginFromCurrentState, .allowUserInteraction],
                        animations: { seam.alpha = 0 },
-                       completion: { _ in
-                           if seam.alpha == 0 { seam.isHidden = true }
+                       completion: { [weak self] finished in
+                           guard finished, let self, !self.syncSeamWantsVisible else { return }
+                           seam.isHidden = true
                        })
     }
 
@@ -825,16 +874,24 @@ extension BearyChromeViewController {
             applyChromeContentTransforms()
             topGlass.alpha = visible ? 1 : 0
         }
-        // 同步缝线跟顶栏显隐走：收起时淡出且不可点，恢复时若缝线
-        // 本在展示态（未藏）淡回；藏态不因顶栏恢复而冒出来。
-        if let seam = syncSeamView, !seam.isHidden {
-            seam.isUserInteractionEnabled = visible
-            if animated && !UIAccessibility.isReduceMotionEnabled {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        // 同步缝线跟顶栏显隐走：只认显式目标态——展示态收起时
+        // 淡出且不可点、恢复时淡回；隐藏态（含淡出中途）顶栏
+        // 切换不碰它，不复活、不留隐形热区。
+        if let seam = syncSeamView {
+            if syncSeamWantsVisible {
+                seam.isHidden = false
+                seam.isUserInteractionEnabled = visible
+                seam.accessibilityElementsHidden = !visible
+                if animated && !UIAccessibility.isReduceMotionEnabled {
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                        seam.alpha = visible ? 1 : 0
+                    }
+                } else {
                     seam.alpha = visible ? 1 : 0
                 }
             } else {
-                seam.alpha = visible ? 1 : 0
+                seam.isUserInteractionEnabled = false
+                seam.accessibilityElementsHidden = true
             }
         }
         // 开发者模式横幅：跟顶栏显隐走（显示时贴顶栏下方，收起时贴安全区顶）。
@@ -1164,7 +1221,16 @@ final class BearySyncSeamView: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(kind: Kind, text: String) {
+    /// 当前是否已是该状态字（同文案重复广播幂等判断）。
+    func matches(kind: Kind, text: String) -> Bool {
+        self.kind == kind && label.text == text
+    }
+
+    /// 配置状态字；返回是否真变了（同文案重复广播不重绘、
+    /// 不触发换字过渡）。
+    @discardableResult
+    func configure(kind: Kind, text: String) -> Bool {
+        let changed = self.kind != kind || label.text != text
         self.kind = kind
         label.text = text
         switch kind {
@@ -1177,6 +1243,26 @@ final class BearySyncSeamView: UIControl {
         }
         setNeedsDisplay()
         setNeedsLayout()
+        return changed
+    }
+
+    /// 按压反馈（2026-12-15 可补充④）：全宽缝线只轻缩不抢
+    /// alpha（alpha 归显隐状态机），0.12 秒；减动效只淡字。
+    /// 松手/取消/滑出由 UIControl 的 isHighlighted 自动回落。
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                label.alpha = isHighlighted ? 0.6 : 1
+                return
+            }
+            UIView.animate(withDuration: 0.12, delay: 0, // beary-lint: allow
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.transform = self.isHighlighted
+                    ? CGAffineTransform(scaleX: 0.99, y: 0.94)
+                    : .identity
+            }
+        }
     }
 
     override func layoutSubviews() {
