@@ -176,7 +176,7 @@ extension BearyTimelineViewController {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
             let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
             if tableView.indexPathsForVisibleRows?.contains(path) == true {
-                tableView.reloadRows(at: [path], with: .none)
+                tableView.reloadRows(at: [path], with: BearyMotion.rowAnimation)
             }
             return
         }

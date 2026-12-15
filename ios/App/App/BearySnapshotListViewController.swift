@@ -264,7 +264,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.loadFailed = false
                     self.refreshEmptyState()
                     self.updateTableHeight()
-                    self.tableView.reloadData()
+                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
                 }
                 if let held = self.heldServerResult, held.seq == seq {
                     self.heldServerResult = nil
@@ -384,7 +384,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                         self.pendingStarred.removeValue(forKey: item.snapshotId)
                         if let row = self.snapshots.firstIndex(where: { $0.id == item.snapshotId }) {
                             self.snapshots[row].starred = starred ? 1 : 0
-                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: BearyMotion.rowAnimation)
                         }
                         self.saveCache(entryId: entryId)
                     case .failure(let error) where error.isOffline:
@@ -394,7 +394,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                         self.pendingStarred.removeValue(forKey: item.snapshotId)
                         if let row = self.snapshots.firstIndex(where: { $0.id == item.snapshotId }) {
                             self.snapshots[row].starred = item.serverValue ? 1 : 0
-                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: BearyMotion.rowAnimation)
                         }
                         self.saveCache(entryId: entryId)
                     }
@@ -426,7 +426,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private func refreshClearButton() {
         clearButton.isHidden = snapshots.isEmpty || isLoading || loadFailed
         clearButton.isEnabled = !isClearing
-        clearButton.alpha = isClearing ? 0.4 : 1
+        BearyMotion.animateAlpha(clearButton, to: isClearing ? 0.4 : 1)
     }
 
     private func refreshEmptyState() {
@@ -490,7 +490,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             snapshots = []
             refreshEmptyState()
             updateTableHeight()
-            tableView.reloadData()
+            BearyMotion.crossfade(tableView) { self.tableView.reloadData() }
             return
         }
         // 作废在途的列表加载：清空前拉的服务端列表晚到不许把已清
@@ -516,7 +516,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.saveCache(entryId: entryId)
                     self.refreshEmptyState()
                     self.updateTableHeight()
-                    self.tableView.reloadData()
+                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
                 case .failure(let error) where error.isOffline:
                     // 离线清空先本地生效、记待同步账，下次拉到服务端
                     // 列表时重放 DELETE（见 reconcile）。
@@ -527,7 +527,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.saveCache(entryId: entryId)
                     self.refreshEmptyState()
                     self.updateTableHeight()
-                    self.tableView.reloadData()
+                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
                 case .failure:
                     self.refreshClearButton()
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
@@ -659,7 +659,7 @@ extension BearySnapshotListViewController: UITableViewDataSource, UITableViewDel
                 self.localStarredOverrides[snapshotId] = starred
                 if let row = self.snapshots.firstIndex(where: { $0.id == snapshotId }) {
                     self.snapshots[row].starred = starred ? 1 : 0
-                    self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                    self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: BearyMotion.rowAnimation)
                 }
                 // 星标变化（含乐观翻转／回滚／服务端确认）同步进缓存，
                 // 离线重开列表星标不丢；待同步账由 onStarPending 单记。

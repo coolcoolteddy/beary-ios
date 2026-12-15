@@ -404,7 +404,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             let keys = BearyGIFLibrary.cachedKeys()
             guard keys != self.customGifKeys else { return }
             self.customGifKeys = keys
-            self.emoteCollectionView?.reloadData()
+            if let collection = self.emoteCollectionView { BearyMotion.crossfade(collection) { collection.reloadData() } }
         }
         BearyGIFLibrary.refresh()
     }

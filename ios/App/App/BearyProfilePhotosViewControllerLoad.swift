@@ -28,7 +28,7 @@ extension BearyProfilePhotosViewController {
                     strongSelf.photosFromCache = false
                     strongSelf.photosFreshConfirmed = true
                     strongSelf.photosRefreshFailed = false
-                    strongSelf.collectionView.reloadData()
+                    BearyMotion.crossfade(strongSelf.collectionView) { strongSelf.collectionView.reloadData() }
                     strongSelf.updateTitleAndEmpty()
                     strongSelf.updatePhotosStatusLabel()
                     strongSelf.fetchMoreWhileEmptyIfNeeded()
@@ -99,9 +99,14 @@ extension BearyProfilePhotosViewController {
             photosEmptyLoadFailed = true
         }
         photosValue = freshPhotos
-        collectionView.reloadData()
-        updateTitleAndEmpty()
         let removedKeys = Set(oldKeys).subtracting(freshKeys)
+        // 有照片被滤掉（可见性收回）必须瞬时撤下不淡出；纯新增才交叉淡入。
+        if removedKeys.isEmpty {
+            BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
+        } else {
+            collectionView.reloadData()
+        }
+        updateTitleAndEmpty()
         if !removedKeys.isEmpty {
             presentedViewer?.pruneImageKeys(removedKeys)
         }
@@ -118,7 +123,7 @@ extension BearyProfilePhotosViewController {
         guard photosSignature(freshPhotos) != photosSignature(photosValue) else { return }
         photosValue = freshPhotos
         guard isViewLoaded else { return }
-        collectionView.reloadData()
+        BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
         updateTitleAndEmpty()
     }
 }

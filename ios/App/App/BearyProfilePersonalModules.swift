@@ -1171,11 +1171,11 @@ final class BearyYearReviewViewController: UIViewController {
         wordprintRequest += 1
         let request = wordprintRequest
         yearRestoreAppliedOffset = nil
-        titleLabel.text = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), selectedYear)
-        yearLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""), selectedYear)
+        BearyLabelFade.setText(String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), selectedYear), on: titleLabel, duration: BearyMotion.micro)
+        BearyLabelFade.setText(String(format: NSLocalizedString("profile.year_label", comment: ""), selectedYear), on: yearLabel, duration: BearyMotion.micro)
         // 只有一年时整行选择器隐藏（年份已在标题里）；多年前后箭头按年份数组
         // 下标走，不按 year ± 1 算——缺少年份时 ± 1 会指到空年。
-        pickerRow.isHidden = availableYearValues.count <= 1
+        BearyMotion.setHidden(availableYearValues.count <= 1, on: pickerRow)
         if let index = availableYearValues.firstIndex(of: selectedYear) {
             // 数组降序：左箭头 = 前一年（更早，下标 +1），右箭头 = 后一年（更晚，下标 -1）。
             prevYearButton.isEnabled = index + 1 < availableYearValues.count
@@ -1184,8 +1184,8 @@ final class BearyYearReviewViewController: UIViewController {
             prevYearButton.isEnabled = false
             nextYearButton.isEnabled = false
         }
-        prevYearButton.alpha = prevYearButton.isEnabled ? 1 : 0.3
-        nextYearButton.alpha = nextYearButton.isEnabled ? 1 : 0.3
+        BearyMotion.animateAlpha(prevYearButton, to: prevYearButton.isEnabled ? 1 : 0.3)
+        BearyMotion.animateAlpha(nextYearButton, to: nextYearButton.isEnabled ? 1 : 0.3)
 
         // 先清空再重建：旧年词行、摘要绝不残留到新年。
         for arrangedView in dynamicStack.arrangedSubviews {

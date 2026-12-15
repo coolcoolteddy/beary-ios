@@ -270,7 +270,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
                     if !inserted.isEmpty { collectionView.insertItems(at: inserted) }
                 }, completion: nil)
             } else {
-                collectionView.reloadData()
+                BearyMotion.crossfade(collectionView) { collectionView.reloadData() }
             }
             self.updatePreferredContentSize()
         }

@@ -170,7 +170,7 @@ extension BearyDraftBoxViewController {
         retryEntries.removeAll()
         if draftsLoadFailed {
             subLabel.text = nil
-            subWrap.isHidden = true
+            BearyMotion.setHidden(true, on: subWrap)
             let failedStateView = BearyStateView()
             failedStateView.translatesAutoresizingMaskIntoConstraints = false
             // 两种失败态文案分开：损坏态讲清清除结果（删坏 v3 文件、只留 .bak，
@@ -193,14 +193,14 @@ extension BearyDraftBoxViewController {
         }
         if drafts.isEmpty {
             subLabel.text = nil
-            subWrap.isHidden = true
+            BearyMotion.setHidden(true, on: subWrap)
             // 审查 G16：草稿箱空态同款统一（熊脸＋标题＋「去写一篇」，走「新建日记」同路）。
             let emptyStateView = BearyEmptyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
             emptyStateView.configure(title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: NSLocalizedString("draftbox.empty.subtitle", comment: ""), actionTitle: NSLocalizedString("draftbox.empty.action", comment: ""), onAction: { [weak self] in self?.newDraftTapped() })
             listStack.addArrangedSubview(emptyStateView)
         } else {
-            subWrap.isHidden = false
+            BearyMotion.setHidden(false, on: subWrap)
             // Q10：App 草稿只存本机，副文案改“仅保存在本设备”
             //（原网页口径“仅保存在当前浏览器”不适用于 App 本机存储）。
             setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
