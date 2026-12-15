@@ -94,27 +94,6 @@ extension BearyChromeViewController {
         self.present(vc, animated: BearyMotion.animated(true))
     }
 
-    /// 冲突副本列表（本地优先 P0-4）：收藏页同款全屏 modal＋EdgeDismiss
-    /// 边缘右滑；不走 Face ID 门（暗格／上锁篇的副本在列表层已隐藏）；
-    /// 列表本身读本地、不发网络。预览恢复：先关本页（含预览 sheet），
-    /// 完成后再开编辑器（dismiss 串行，不叠 present）。
-    func presentConflicts() {
-        let vc = BearyConflictSnapshotsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        let conflictsEdgeDismiss = BearyEdgeDismissController()
-        conflictsEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = conflictsEdgeDismiss
-        self.conflictsEdgeDismiss = conflictsEdgeDismiss
-        vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
-        vc.onRestoreConflict = { [weak self] entry, snapshot in
-            guard let self = self else { return }
-            self.dismiss(animated: BearyMotion.animated(true)) {
-                self.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
-            }
-        }
-        self.present(vc, animated: BearyMotion.animated(true))
-    }
-
     /// 他人主页入口漏斗（审计 #4：他人主页已删）：本人走 .me，他人走 .user 占位页。
     /// P1-13：目标是本人时不建 modal，改走 .me（网页“自己 @ 链直达换址到
     /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响未登录路径。

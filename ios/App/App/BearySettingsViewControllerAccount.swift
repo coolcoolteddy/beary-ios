@@ -31,20 +31,45 @@ extension BearySettingsViewController {
         refreshSyncStatusRow()
     }
 
-    /// 重建账号卡内当前账号行：单账号静态展示（头像＋名字＋打码邮箱），
-    /// 无切换、无移除、无添加；未登录时整组（账号卡）由 loadAll 隐藏，
-    /// 这里只清空行栈。退出登录走卡片下方的独立「退出登录」钮。
+    /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客显
+    /// 登录引导行＋设置头像行，组结构常驻不跳变。MCP 行、账号
+    /// 更多折叠、退出登录随登录态显隐（游客藏）。
     func refreshAccountCard() {
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
         }
-        guard let user = SessionManager.shared.currentUser ?? meUser, user.id != nil else { return }
-        accountRowsStack.addArrangedSubview(makeAccountCardRow(user: user))
+        let user = SessionManager.shared.currentUser ?? meUser
+        let isLoggedIn = user?.id != nil
+        mcpRowWrapper?.isHidden = !isLoggedIn
+        mcpRowSeparator?.isHidden = !isLoggedIn
+        accountDisclosureCard?.isHidden = !isLoggedIn
+        accountActionWrap.isHidden = !isLoggedIn
+        if let user = user, user.id != nil {
+            let content = UIStackView(arrangedSubviews: [makeAccountCardRow(user: user), makeRowSpacer(), makeRowChevron()])
+            content.translatesAutoresizingMaskIntoConstraints = false
+            content.axis = .horizontal
+            content.spacing = BearySpace.md
+            content.alignment = .center
+            let button = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("editprofile.title", comment: ""), target: self, action: #selector(editProfileTapped))
+            accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
+            return
+        }
+        let loginContent = makeRow(title: NSLocalizedString("common.login_action", comment: ""), detailLabel: nil, iconName: "icon_user", showChevron: true)
+        let loginButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("common.login_action", comment: ""), target: self, action: #selector(loginButtonTapped))
+        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: loginContent, button: loginButton))
+        let guestSeparator = UIView()
+        guestSeparator.translatesAutoresizingMaskIntoConstraints = false
+        guestSeparator.backgroundColor = BearyColors.line
+        guestSeparator.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        accountRowsStack.addArrangedSubview(guestSeparator)
+        let avatarContent = makeRow(title: NSLocalizedString("settings.guest.set_avatar", comment: ""), detailLabel: nil, iconName: "icon_camera", showChevron: true)
+        let avatarButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guest.set_avatar", comment: ""), target: self, action: #selector(editProfileTapped))
+        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: avatarContent, button: avatarButton))
     }
 
-    /// 账号卡内当前账号静态行：头像＋名字＋打码邮箱（@handle · a***@x.com，
-    /// 无 handle 时只显邮箱），纯展示、不可点。
+    /// 账号行内容：头像＋名字＋打码邮箱（@handle · a***@x.com，
+    /// 无 handle 时只显邮箱）；整行可点进编辑资料（见 refreshAccountCard）。
     func makeAccountCardRow(user: MeUser) -> UIView {
         let avatarContainer = UIView()
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -114,29 +139,12 @@ extension BearySettingsViewController {
         return rowView
     }
 
-    /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张）。
-    /// 上面是当前账号行（accountRowsStack，refreshAccountCard 重建），
-    /// 下面账号更多折叠（导出数据、注销账户）；退出登录移出卡片，放在账号更多
-    /// 下方独立一块，说明文字紧跟其下（2026-11-29 Li 定）。未登录 / 加载失败
-    /// 时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
+    /// 账号更多折叠（导出数据／注销，挂账号与隐私组下）＋退出登录
+    /// 独立块（帮助与反馈组下、页脚上方，预览口径）。账号行与编辑
+    /// 资料入口已并入账号与隐私组首行，不再单独成卡。
     func buildAccountActionSection() {
         accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.isHidden = true
-        // 账号行容器：包住 accountRowsStack（行栈本身不进 makeGroupCard
-        // 的行列，由 refreshAccountCard 直接重建栈内单行）。
-        let accountRowsContainer = UIView()
-        accountRowsContainer.translatesAutoresizingMaskIntoConstraints = false
-        accountRowsStack.translatesAutoresizingMaskIntoConstraints = false
-        accountRowsStack.axis = .vertical
-        accountRowsStack.spacing = 0
-        accountRowsStack.alignment = .fill
-        accountRowsContainer.addSubview(accountRowsStack)
-        NSLayoutConstraint.activate([
-            accountRowsStack.topAnchor.constraint(equalTo: accountRowsContainer.topAnchor),
-            accountRowsStack.leadingAnchor.constraint(equalTo: accountRowsContainer.leadingAnchor),
-            accountRowsStack.trailingAnchor.constraint(equalTo: accountRowsContainer.trailingAnchor),
-            accountRowsStack.bottomAnchor.constraint(equalTo: accountRowsContainer.bottomAnchor),
-        ])
         logoutStandaloneButton.translatesAutoresizingMaskIntoConstraints = false
         logoutStandaloneButton.setTitle(NSLocalizedString("settings.logout_confirm_title", comment: ""), for: .normal)
         logoutStandaloneButton.addTarget(self, action: #selector(logoutButtonTapped), for: .touchUpInside)
@@ -174,14 +182,6 @@ extension BearySettingsViewController {
             deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
             deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
         ])
-        // 2026-12-07 个人页重构：编辑资料入口随头部撤掉后挪进设置页账号组首行；
-        // 点按走容器接线的 onEditProfile（SceneDelegate.presentSettings 已接线）。
-        let editProfileContent = makeRow(title: NSLocalizedString("editprofile.title", comment: ""), iconName: "icon_edit", showChevron: true)
-        let editProfileButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("editprofile.title", comment: ""), target: self, action: #selector(editProfileTapped))
-        let editProfileRow = makeSettingsTappableRow(content: editProfileContent, button: editProfileButton)
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [editProfileRow, accountRowsContainer])
-        group.card.translatesAutoresizingMaskIntoConstraints = false
-        accountActionWrap.addSubview(group.card)
         // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
         // isEnabled 仍由导出流程控制），承载在账号披露组内，与注销同组。
         let exportTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
@@ -223,19 +223,15 @@ extension BearySettingsViewController {
         accountDisclosureValue.headerButton.addTarget(self, action: #selector(accountDisclosureTapped), for: .touchUpInside)
         accountDisclosure = accountDisclosureValue
         accountDisclosureValue.card.translatesAutoresizingMaskIntoConstraints = false
-        accountActionWrap.addSubview(accountDisclosureValue.card)
+        accountDisclosureCard = accountDisclosureValue.card
+        accountSecurityWrap.addArrangedSubview(accountDisclosureValue.card)
         NSLayoutConstraint.activate([
-            group.card.topAnchor.constraint(equalTo: accountActionWrap.topAnchor),
-            group.card.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
-            group.card.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
-            accountDisclosureValue.card.topAnchor.constraint(equalTo: group.card.bottomAnchor, constant: 20),
-            accountDisclosureValue.card.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
-            accountDisclosureValue.card.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
-            logoutRow.topAnchor.constraint(equalTo: accountDisclosureValue.card.bottomAnchor, constant: 20),
+            logoutRow.topAnchor.constraint(equalTo: accountActionWrap.topAnchor),
             logoutRow.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
             logoutRow.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
             logoutRow.bottomAnchor.constraint(equalTo: accountActionWrap.bottomAnchor),
         ])
+        refreshAccountCard()
     }
 
 

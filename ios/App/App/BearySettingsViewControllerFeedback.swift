@@ -18,17 +18,29 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 帮助与反馈卡（2026-12-13 Li 定设置整合）：使用指南（自通用组挪来）／
-    /// 常见问题／反馈与改进／致谢（自关于组并入底部）／开发者模式（隐藏），
-    /// 另加诊断日志折叠。各行跳转行为一字不动。
-
+    /// 帮助与反馈（2026-12-15 五组版）：反馈置顶；使用指南与常见
+    /// 问题合一行（点开选择框直达）；致谢／诊断日志／开发者模式
+    /// 收进组底折叠，不再与常用行同级平铺。
     func buildDataFeedbackSection() {
-        let tutorialContent = makeRow(title: NSLocalizedString("settings.guide.title", comment: ""), iconName: "icon_compass", showChevron: true)
-        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.title", comment: ""), target: self, action: #selector(tutorialButtonTapped))
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
+        let guideFAQContent = makeRow(title: NSLocalizedString("settings.guide_faq.title", comment: ""), iconName: "icon_compass", showChevron: true)
+        let guideFAQButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide_faq.title", comment: ""), target: self, action: #selector(guideFAQRowTapped))
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
+            makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
+            makeSettingsTappableRow(content: guideFAQContent, button: guideFAQButton),
+        ])
+        dataFeedbackWrap.addArrangedSubview(group.card)
+        // 组底折叠：致谢／诊断记录开关／诊断日志查看／开发者模式。
+        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
+        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
+        let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
+        let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
+        let diagButton = UIButton(type: .custom)
+        diagButton.accessibilityLabel = NSLocalizedString("settings.diagnostics.view_title", comment: "")
+        diagButton.addTarget(self, action: #selector(openDiagnosticsPage), for: .touchUpInside)
         let devDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         devDetail.text = NSLocalizedString("settings.devmode_enabled_detail", comment: "")
         let devContent = makeRow(title: NSLocalizedString("devmode.title", comment: ""), detailLabel: devDetail, iconName: "icon_sliders")
@@ -38,47 +50,35 @@ extension BearySettingsViewController {
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
-        let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: "FAQ: row title"), iconName: "icon_help", showChevron: true)
-        let faqButton = UIButton(type: .custom)
-        faqButton.accessibilityLabel = NSLocalizedString("settings.faq.title", comment: "FAQ: row title")
-        faqButton.addTarget(self, action: #selector(openFAQPage), for: .touchUpInside)
-        let faqRow = makeSettingsTappableRow(content: faqContent, button: faqButton)
-        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
-        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
-        var rows: [UIView] = [makeSettingsTappableRow(content: tutorialContent, button: tutorialButton)]
-        rows.append(faqRow)
-        rows.append(makeSettingsTappableRow(content: feedbackContent, button: feedbackButton))
-        rows.append(makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton))
-        rows.append(devRow)
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: rows)
-        dataFeedbackWrap.addArrangedSubview(group.card)
-        // 第十一轮审计 1：开发者模式行是组内末行——只藏 row 会留 wrap 的 28pt
-        // 内边距与其前分隔线；改藏 wrapper＋separator＋row 三者（Plus 限免行同款口径）。
-        if let devIndex = rows.firstIndex(where: { $0 === devRow }) {
-            developerModeWrapper = group.wrappers[devIndex]
+        let moreRows: [UIView] = [
+            makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton),
+            diagSwitchRow,
+            makeSettingsTappableRow(content: diagContent, button: diagButton),
+            devRow,
+        ]
+        let moreDisclosure = makeDisclosureCard(title: NSLocalizedString("settings.help.more_title", comment: ""), rows: moreRows)
+        moreDisclosure.headerButton.addTarget(self, action: #selector(helpMoreDisclosureTapped), for: .touchUpInside)
+        helpMoreDisclosure = moreDisclosure
+        dataFeedbackWrap.addArrangedSubview(moreDisclosure.card)
+        if let devIndex = moreRows.firstIndex(where: { $0 === devRow }) {
+            developerModeWrapper = moreDisclosure.bodyWrappers[devIndex]
             developerModeWrapper?.isHidden = devRow.isHidden
             if devIndex > 0 {
-                developerModeSeparator = group.separators[devIndex - 1]
+                developerModeSeparator = moreDisclosure.bodySeparators[devIndex - 1]
                 developerModeSeparator?.isHidden = devRow.isHidden
             }
         }
-        // D2：诊断日志开关行（复用消息角标开关行样式：标题 + 说明 + UISwitch；
-        // 放在诊断日志查看行正上方，开关关闭时 DiagFile 不再写入，默认开）。
-        let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
-        // 94 包：诊断日志行（点进专门页面看全部日志，不再只给 20 行尾巴）。
-        let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
-        let diagButton = UIButton(type: .custom)
-        diagButton.accessibilityLabel = NSLocalizedString("settings.diagnostics.view_title", comment: "")
-        diagButton.addTarget(self, action: #selector(openDiagnosticsPage), for: .touchUpInside)
-        let diagRow = makeSettingsTappableRow(content: diagContent, button: diagButton)
-        // 2026-10-29 第 12 项（合并 A）：诊断日志两行（开关 + 查看）抽出并成
-        // 独立的「诊断日志」卡片，列在反馈与建议卡之后（顺序由 buildLayout 的
-        // wrap 顺序定）。视觉批：渐进披露——该卡改点按展开的折叠（标题沿用
-        // 原卡名，两行本身与跳转／开关行为一字不动）。
-        let diagDisclosureValue = makeDisclosureCard(title: NSLocalizedString("settings.diagnostics.title", comment: ""), rows: [diagSwitchRow, diagRow])
-        diagDisclosureValue.headerButton.addTarget(self, action: #selector(diagDisclosureTapped), for: .touchUpInside)
-        diagDisclosure = diagDisclosureValue
-        dataFeedbackWrap.addArrangedSubview(diagDisclosureValue.card)
+    }
+
+    @objc func guideFAQRowTapped() {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.guide_faq.title", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.guide.title", comment: ""), style: .default, handler: { [weak self] in
+                self?.tutorialButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.faq.title", comment: ""), style: .default, handler: { [weak self] in
+                self?.openFAQPage()
+            }),
+        ])
     }
 
     @objc func openFeedbackPage() {

@@ -23,11 +23,8 @@ extension BearySettingsViewController {
     }
 
 
-    /// 通用卡——语言／音效／振动／通知（2026-12-13 Li 定设置整合：
-    /// 使用指南挪「帮助与反馈」组；振动开关与音效同组）。
-    /// 语言点进子页（行尾文案随子页返回在 viewWillAppear 刷新）；
-    /// 通知点进通知子页（四项开关＋权限未开启提示）；诊断日志已移到
-    /// 反馈与建议卡的折叠里。
+    /// 通用卡——通知／音效／振动／语言（2026-12-15 五组版：
+    /// 通知置顶、语言沉底；语言改底部选择框，不再占子页）。
     func buildGeneralSection() {
         // 语言行：点进语言子页（跟随系统、中国大陆、English 三档）。
         // 图标用官方包的 language（双文种字形）；地球 icon_globe 是公开可见性图标，一图两义，2026-11-19 Li 定改掉。
@@ -52,17 +49,17 @@ extension BearySettingsViewController {
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
-            makeSettingsTappableRow(content: languageContent, button: languageButton),
+            makeSettingsTappableRow(content: notificationContent, button: notificationButton),
             soundSwitchRow,
             hapticsSwitchRow,
-            makeSettingsTappableRow(content: notificationContent, button: notificationButton),
+            makeSettingsTappableRow(content: languageContent, button: languageButton),
         ]
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.general_group", comment: ""), rows: rows)
         generalNotifyWrap.addArrangedSubview(group.card)
     }
 
-    /// 个性化卡——主题／图片排版（2026-12-11 Li 定：新开一级大类，与通用同级，
-    /// 放在通用之后；主题子页恢复，图片排版行由通用组搬来）。
+    /// 个性化卡——主题／桌面图标／图片排版（2026-12-15 五组版提到
+    /// 最前；主题改底部选择框，桌面图标横排点击就换）。
     func buildPersonalizeSection() {
         // 主题行：点进主题子页（跟随系统／浅色／深色三档）。
         // 图标随档位切（跟随系统 theme_auto 半明半暗圆／浅色 sun／深色 moon），
@@ -85,13 +82,13 @@ extension BearySettingsViewController {
         imageLayoutRowButton = imageLayoutButton
         var rows: [UIView] = [
             makeSettingsTappableRow(content: themeContent, button: themeButton),
-            makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),
         ]
         // 自定义图标（2026-12-14 Li 定）：个性化卡内横排左右滑，默认第一、
         // 风格名，点击就换（无确认行）；不支持换图标的设备不显示这一行。
         if UIApplication.shared.supportsAlternateIcons {
             rows.append(makeAppIconRow())
         }
+        rows.append(makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
         personalizeWrap.addArrangedSubview(group.card)
     }
@@ -288,18 +285,38 @@ extension BearySettingsViewController {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)
     }
 
+    /// 主题改底部选择框（图片排版同款，选中橙勾），不再占子页。
     @objc func openThemeSettingsPage() {
-        let vc = BearyThemeSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
+        let mode = BearyTheme.mode
+        let options: [(title: String, mode: String)] = [
+            (NSLocalizedString("settings.theme.follow_system", comment: ""), "system"),
+            (NSLocalizedString("settings.theme.light_mode", comment: ""), "light"),
+            (NSLocalizedString("settings.theme.dark_mode", comment: ""), "dark"),
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.theme.title", comment: ""), message: nil, actions: options.map { option in
+            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
+                guard let self = self else { return }
+                BearyTheme.apply(mode: option.mode, window: self.view.window)
+                self.refreshPersonalizeRowDetails()
+            }, isSelected: mode == option.mode)
+        })
     }
 
+    /// 语言改底部选择框（图片排版同款，选中橙勾），不再占子页；
+    /// 切换即时生效口径不变（见 BearyAppLanguage）。
     @objc func openLanguageSettingsPage() {
-        let vc = BearyLanguageSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
+        let mode = BearyAppLanguage.mode
+        let options: [(title: String, mode: BearyAppLanguage.Mode)] = [
+            (NSLocalizedString("settings.language.follow_system", comment: ""), .system),
+            (NSLocalizedString("settings.language.mainland_china", comment: ""), .mainland),
+            ("English", .english),
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.language.title", comment: ""), message: NSLocalizedString("settings.language.footer_note", comment: ""), actions: options.map { option in
+            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
+                BearyAppLanguage.setMode(option.mode)
+                self?.refreshGeneralRowDetails()
+            }, isSelected: mode == option.mode)
+        })
     }
 
     @objc func openNotificationSettingsPage() {

@@ -128,8 +128,8 @@ extension BearySettingsViewController {
         })
     }
 
-    @objc func diagDisclosureTapped() {
-        guard let disclosure = diagDisclosure else { return }
+    @objc func helpMoreDisclosureTapped() {
+        guard let disclosure = helpMoreDisclosure else { return }
         setDisclosureExpanded(disclosure, !disclosure.isExpanded, animated: true)
     }
 
@@ -197,37 +197,10 @@ extension BearySettingsViewController {
         failureStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryButtonTapped() })
         failureStateView.isHidden = true
 
-        // P1-7：登录提示辅助文案走动态字体。
-        loginHintLabel.font = BearyDynamicType.buttonRegularFont()
-        loginHintLabel.adjustsFontForContentSizeCategory = true
-        loginHintLabel.textColor = BearyColors.gray
-        loginHintLabel.numberOfLines = 0
-        loginHintLabel.textAlignment = .center
-        loginHintLabel.text = BearyRepeatedCopy.loginRequired
-        loginButton.setTitle(NSLocalizedString("common.login_action", comment: ""), for: .normal)
-        loginButton.setTitleColor(BearyColors.ink, for: .normal)
-        loginButton.titleLabel?.font = BearyDynamicType.smallActionFont()
-        loginButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        loginButton.addTarget(self, action: #selector(loginButtonTapped), for: .touchUpInside)
-        loginButton.bearyAddPressFeedback()
-        guestAvatarButton.setTitle(NSLocalizedString("settings.guest.set_avatar", comment: ""), for: .normal)
-        guestAvatarButton.setTitleColor(BearyColors.ink, for: .normal)
-        guestAvatarButton.titleLabel?.font = BearyDynamicType.smallActionFont()
-        guestAvatarButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        guestAvatarButton.addTarget(self, action: #selector(editProfileTapped), for: .touchUpInside)
-        guestAvatarButton.bearyAddPressFeedback()
-        loginWrap.translatesAutoresizingMaskIntoConstraints = false
-        loginWrap.axis = .vertical
-        loginWrap.spacing = BearySpace.md
-        loginWrap.alignment = .center
-        loginWrap.addArrangedSubview(loginHintLabel)
-        loginWrap.addArrangedSubview(loginButton)
-        loginWrap.addArrangedSubview(guestAvatarButton)
-        loginWrap.isHidden = true
 
 
-        // 2026-11-19 七组版（从上往下）：通用 → 个性化 → 存储与数据 →
-        // Plus 会员 → 隐私与安全 → 反馈与建议 → 账号；页脚版本号＋隐私／协议链接。
+        // 2026-12-15 五组版（Li 批准预览）：Plus → 个性化 → 通用 →
+        // 数据与同步 → 账号与隐私 → 帮助与反馈 → 退出登录 → 页脚。
 
         generalNotifyWrap.translatesAutoresizingMaskIntoConstraints = false
         generalNotifyWrap.axis = .vertical
@@ -251,14 +224,13 @@ extension BearySettingsViewController {
         plusWrap.axis = .vertical
         plusWrap.spacing = BearySpace.xl
         plusWrap.alignment = .fill
-        plusWrap.isHidden = true
+        plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
         buildPlusSection()
 
         accountSecurityWrap.translatesAutoresizingMaskIntoConstraints = false
         accountSecurityWrap.axis = .vertical
         accountSecurityWrap.spacing = BearySpace.xl
         accountSecurityWrap.alignment = .fill
-        accountSecurityWrap.isHidden = true
         buildPrivacySecuritySection()
 
         dataFeedbackWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -274,9 +246,8 @@ extension BearySettingsViewController {
         contentStack.addArrangedSubview(failureStateView)
         // Plus 入口在设置页最顶部（2026-12-11 Li 定）：一行「Plus」带皇冠。
         contentStack.addArrangedSubview(plusWrap)
-        contentStack.addArrangedSubview(loginWrap)
-        contentStack.addArrangedSubview(generalNotifyWrap)
         contentStack.addArrangedSubview(personalizeWrap)
+        contentStack.addArrangedSubview(generalNotifyWrap)
         contentStack.addArrangedSubview(storageDataWrap)
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
@@ -325,72 +296,91 @@ extension BearySettingsViewController {
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
-    /// 存储与数据卡（2026-12-13 Li 定设置整合 7→4 行）：存储空间
-    /// （用量＋管理＋数据用量合并子页）／同步（WebDAV 入口在同步子页内，
-    /// 主页不再单列）／导入与导出（Markdown 导出＋日记导入合并子页）／
-    /// 修复数据单独留。
+    /// 数据与同步卡（2026-12-15 五组版）：同步（行尾当前路＋状态，
+    /// 点进同步子页）／存储空间（行尾用量）／导入与导出（选择框直达，
+    /// 行尾显进度）／上传画质／自动播放实况（自存储子页挪来）；
+    /// 修复数据收进存储子页。
     func buildStorageDataSection() {
-        let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), iconName: "icon_device", showChevron: true)
-        let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.storage_space.title", comment: ""), target: self, action: #selector(openStorageSettingsPage))
-        // 同步行：行尾实时同步状态，点按进同步子页（同步状态／局域网／WebDAV）。
-        syncStatusDetailLabel.font = BearyDynamicType.buttonRegularFont()
-        syncStatusDetailLabel.adjustsFontForContentSizeCategory = true
-        syncStatusDetailLabel.textColor = BearyColors.gray
-        syncStatusDetailLabel.numberOfLines = 0
-        syncStatusDetailLabel.textAlignment = .right
-        let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
+        let syncStatusDetail = syncStatusDetailLabel
+        syncStatusDetail.font = BearyDynamicType.buttonRegularFont()
+        syncStatusDetail.adjustsFontForContentSizeCategory = true
+        syncStatusDetail.textColor = BearyColors.gray
+        syncStatusDetail.numberOfLines = 0
+        syncStatusDetail.textAlignment = .right
+        let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetail, iconName: "icon_refresh", showChevron: true)
         let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
         syncRowButton = syncButton
-        // 导入与导出：合并子页两行（Markdown 导出／日记导入），点选后先关
-        // 子页再走原流程（文件选择器／分享面板从设置页弹出，层级不打架）；
-        // 进度副文案仍写原行标签（子页关后回设置页可见）。
-        markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
-        markdownExportDetailLabel.adjustsFontForContentSizeCategory = true
-        markdownExportDetailLabel.textColor = BearyColors.gray
-        markdownExportDetailLabel.numberOfLines = 0
-        markdownExportDetailLabel.textAlignment = .right
-        diaryImportDetailLabel.font = BearyDynamicType.buttonRegularFont()
-        diaryImportDetailLabel.adjustsFontForContentSizeCategory = true
-        diaryImportDetailLabel.textColor = BearyColors.gray
-        diaryImportDetailLabel.numberOfLines = 0
-        diaryImportDetailLabel.textAlignment = .right
-        let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), iconName: "icon_exchange", showChevron: true)
+        let storageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        storageDetailLabel = storageDetail
+        let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), detailLabel: storageDetail, iconName: "icon_device", showChevron: true)
+        let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.storage_space.title", comment: ""), accessibilityValue: storageDetail.text, target: self, action: #selector(openStorageSettingsPage))
+        // 用量后台测量（与存储子页同口径，只读 appTotal），不堵首帧。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let measured = BearyStorageMeter.measure()
+            DispatchQueue.main.async {
+                self?.storageDetailLabel?.text = BearyStorageMeter.formatted(bytes: measured.appTotal)
+            }
+        }
+        // 导入与导出行尾进度标签挂进行内：导出／导入进度写这里才看得见。
+        importExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
+        importExportDetailLabel.adjustsFontForContentSizeCategory = true
+        importExportDetailLabel.textColor = BearyColors.gray
+        importExportDetailLabel.numberOfLines = 0
+        importExportDetailLabel.textAlignment = .right
+        let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), detailLabel: importExportDetailLabel, iconName: "icon_exchange", showChevron: true)
         let importExportButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.import_export.title", comment: ""), target: self, action: #selector(openImportExportPage))
-        // 修复数据：数据组最后一行（2026-12-12 Li 定）；标题下副文案说明用途，
-        // 图标走官方包现成的 icon_file_check；点按直接进修复页开始，
-        // 不弹确认，修复中不可重复点（见 openRepairDataPage）。
-        let repairTitleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
-        repairTitleLabel.text = NSLocalizedString("settings.repair.title", comment: "")
-        let repairSubtitleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        repairSubtitleLabel.text = NSLocalizedString("settings.repair.subtitle", comment: "")
-        let repairTextStack = UIStackView(arrangedSubviews: [repairTitleLabel, repairSubtitleLabel])
-        repairTextStack.translatesAutoresizingMaskIntoConstraints = false
-        repairTextStack.axis = .vertical
-        repairTextStack.spacing = BearySpace.xs
-        repairTextStack.alignment = .fill
-        let repairContent = UIStackView(arrangedSubviews: [makeRowIcon("icon_file_check"), repairTextStack, makeRowSpacer(), makeRowChevron()])
-        repairContent.translatesAutoresizingMaskIntoConstraints = false
-        repairContent.axis = .horizontal
-        repairContent.spacing = BearySpace.md
-        repairContent.alignment = .center
-        repairDataButton.accessibilityLabel = NSLocalizedString("settings.repair.title", comment: "")
-        repairDataButton.addTarget(self, action: #selector(openRepairDataPage), for: .touchUpInside)
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.storage_group", comment: ""), rows: [
-            makeSettingsTappableRow(content: storageContent, button: storageButton),
+        let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        qualityDetail.text = uploadQualityDetailText()
+        uploadQualityDetailLabel = qualityDetail
+        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
+        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
+        let autoplayRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.data_sync_group", comment: ""), rows: [
             makeSettingsTappableRow(content: syncContent, button: syncButton),
+            makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
-            makeSettingsTappableRow(content: repairContent, button: repairDataButton),
+            makeSettingsTappableRow(content: qualityContent, button: qualityButton),
+            autoplayRow,
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
 
+    func uploadQualityDetailText() -> String {
+        BearyUploadQuality.current == .original
+            ? NSLocalizedString("settings.upload_quality.original", comment: "") + " · " + NSLocalizedString("settings.upload_quality.original_subtitle", comment: "")
+            : NSLocalizedString("settings.upload_quality.compressed", comment: "") + " · " + NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: "")
+    }
+
+    @objc func autoplaySwitchChanged(_ sender: UISwitch) {
+        BearyLivePhotoAutoplay.setEnabled(sender.isOn)
+    }
+
+    @objc func uploadQualityRowTapped() {
+        let current = BearyUploadQuality.current
+        let actions: [BearyConfirmSheet.Action] = [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.original", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.original_subtitle", comment: ""), style: .default, handler: { [weak self] in
+                BearyUploadQuality.setCurrent(.original)
+                self?.uploadQualityDetailLabel?.text = self?.uploadQualityDetailText()
+            }, isSelected: current == .original),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: ""), style: .default, handler: { [weak self] in
+                BearyUploadQuality.setCurrent(.compressed)
+                self?.uploadQualityDetailLabel?.text = self?.uploadQualityDetailText()
+            }, isSelected: current == .compressed),
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
+    }
+
+    /// 导入与导出改选择框直达（不再占子页）：导出范围说明随框呈现，
+    /// 与旧子页口径一致；导入点选后再走选来源一步。
     @objc func openImportExportPage() {
-        let vc = BearyImportExportSettingsViewController()
-        vc.onExportMarkdown = { [weak self] in self?.exportMarkdownButtonTapped() }
-        vc.onImportDiary = { [weak self] in self?.importDiaryButtonTapped() }
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.title", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), style: .default, handler: { [weak self] in
+                self?.exportMarkdownButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.title", comment: ""), style: .default, handler: { [weak self] in
+                self?.importDiaryButtonTapped()
+            }),
+        ])
     }
 
     @objc func openStorageSettingsPage() {
@@ -400,27 +390,11 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 同步行点按：进同步子页（BearySyncSettingsViewController，同步状态／
-    /// 局域网同步两个入口；WebDAV 入口由 #3216 跟进支补）。
+    /// 同步行点按：进同步子页（当前路＋状态详情＋各路设置都在页内）。
     @objc func openSyncSettingsPage() {
         let vc = BearySyncSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
-    }
-
-    /// 修复数据行点按：直接进修复页开始（不弹确认）；修复在途时
-    /// 不接重复点按，修完（onFinished）才解锁——修复页中途返回
-    /// 设置页，行仍保持禁用直到修完。
-    @objc func openRepairDataPage() {
-        guard !isRepairingData else { return }
-        isRepairingData = true
-        repairDataButton.isEnabled = false
-        let vc = BearyRepairDataViewController()
-        vc.onFinished = { [weak self] in
-            self?.isRepairingData = false
-            self?.repairDataButton.isEnabled = true
-        }
         presentSettingsPage(vc)
     }
 
@@ -503,21 +477,47 @@ extension BearySettingsViewController {
         refreshSyncStatusRow()
     }
 
-    /// 2026-11-19 七组版：隐私与安全（账号与安全＋隐私合并，组名就叫隐私与安全）。
-    /// 卡里两行“隐私”和“安全”，各点进新页面（见 BearyPrivacySettingsViewController /
-    /// BearySecuritySettingsViewController）。旧安全组内行（邮箱验证码登录、
-    /// 登录设备、生物识别锁、隐私遮罩、退出其他设备）全移到子页；
-    /// 导出行改在账号卡内建（见 buildAccountActionSection）。
+    /// 账号与隐私（2026-12-15 五组版合并）：账号行（点进编辑资料，
+    /// 游客显登录引导）／隐私／安全／MCP（本组内直达，不再埋进
+    /// 安全子页第三层）。账号行内容由 refreshAccountCard 重建。
     func buildPrivacySecuritySection() {
+        let accountRowsContainer = UIView()
+        accountRowsContainer.translatesAutoresizingMaskIntoConstraints = false
+        accountRowsStack.translatesAutoresizingMaskIntoConstraints = false
+        accountRowsStack.axis = .vertical
+        accountRowsStack.spacing = BearySpace.lg
+        accountRowsStack.alignment = .fill
+        accountRowsContainer.addSubview(accountRowsStack)
+        NSLayoutConstraint.activate([
+            accountRowsStack.topAnchor.constraint(equalTo: accountRowsContainer.topAnchor),
+            accountRowsStack.leadingAnchor.constraint(equalTo: accountRowsContainer.leadingAnchor),
+            accountRowsStack.trailingAnchor.constraint(equalTo: accountRowsContainer.trailingAnchor),
+            accountRowsStack.bottomAnchor.constraint(equalTo: accountRowsContainer.bottomAnchor),
+        ])
         let privacyContent = makeRow(title: NSLocalizedString("settings.privacy.title", comment: ""), iconName: "icon_shield", showChevron: true)
         let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.privacy.title", comment: ""), target: self, action: #selector(openPrivacySettingsPage))
         let securityContent = makeRow(title: NSLocalizedString("settings.security.title", comment: ""), iconName: "icon_key", showChevron: true)
         let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.title", comment: ""), target: self, action: #selector(openSecuritySettingsPage))
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.privacy_security_group", comment: ""), rows: [
+        let mcpContent = makeRow(title: NSLocalizedString("settings.security.mcp_title", comment: ""), iconName: "icon_link", showChevron: true)
+        let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), target: self, action: #selector(openMCPSettingsPage))
+        let mcpRow = makeSettingsTappableRow(content: mcpContent, button: mcpButton)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account_privacy_group", comment: ""), rows: [
+            accountRowsContainer,
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
+            mcpRow,
         ])
+        mcpRowWrapper = group.wrappers.last
+        mcpRowSeparator = group.separators.last
         accountSecurityWrap.addArrangedSubview(group.card)
+        refreshAccountCard()
+    }
+
+    @objc func openMCPSettingsPage() {
+        let vc = BearyMCPSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     @objc func acknowledgementsRowTapped() {
