@@ -61,6 +61,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     private var discoveryBusy = false
     private var connectingCandidateRand: String?
     private var isPageVisible = false
+    /// 转场（push/pop）进行中到达的 render 先攒着，转场结束再整页
+    /// 重建一次，避免全量重建在转场中途跳变高度与内容。
+    private var renderDeferredForTransition = false
     private var discoveryPausedForPairingSheet = false
     private var lastConfirmWasInitiator = false
 
@@ -109,7 +112,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         viewModel.refreshDevices()
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
         startDiscoveryIfNeeded()
-        render()
+        render(immediate: true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -167,8 +170,23 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     // MARK: - 渲染（全量重建，数据用量页同款）
 
-    private func render() {
+    /// immediate 供 viewWillAppear 用：转场开始前的重建是入场
+    /// 初始态，不算跳变；异步回调在转场中途到达才攒到转场后。
+    private func render(immediate: Bool = false) {
         guard isViewLoaded else { return }
+        if !immediate, let coordinator = transitionCoordinator, coordinator.isAnimated {
+            if !renderDeferredForTransition {
+                renderDeferredForTransition = true
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self else { return }
+                    self.renderDeferredForTransition = false
+                    // immediate：完成回调里 transitionCoordinator 可能
+                    // 还在，不带的话会再次攒进同一个转场。
+                    self.render(immediate: true)
+                }
+            }
+            return
+        }
         lastRenderKey = renderKey()
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
@@ -289,7 +307,11 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0,
             lineBreakMode: .byTruncatingTail
         )
-        nameLabel.text = NSLocalizedString("settings.lan_sync.same_account_device", comment: "")
+        // 候选没有可展示的设备名（只有随机标识）：多台时带序号，
+        // 视觉与读屏都能分清点的是哪一台。
+        let deviceName = NSLocalizedString("settings.lan_sync.same_account_device", comment: "")
+        let ordinalSuffix = discoveryCandidates.count > 1 ? " \(index + 1)" : ""
+        nameLabel.text = deviceName + ordinalSuffix
         let connectButton = UIButton(type: .custom)
         connectButton.translatesAutoresizingMaskIntoConstraints = false
         let isConnecting = connectingCandidateRand == candidate.rand
@@ -306,13 +328,19 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         connectButton.setTitleColor(BearyColors.gray, for: .disabled)
         connectButton.titleLabel?.font = BearyDynamicType.smallActionFont()
         connectButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        connectButton.isEnabled = !discoveryBusy
+        // 点击即锁：connectingCandidateRand 在点击当下就置位，
+        // discoveryBusy 要等服务异步回忙碌才到；只看后者的话
+        // 第二下能点到别的候选、把「连接中」指向没在连的那台。
+        connectButton.isEnabled = !discoveryBusy && connectingCandidateRand == nil
         connectButton.tag = index
         connectButton.addTarget(self, action: #selector(sameAccountConnectTapped(_:)), for: .touchUpInside)
         connectButton.bearyAddPressFeedback()
         connectButton.accessibilityLabel = NSLocalizedString(
-            "settings.lan_sync.same_account_connect", comment: ""
-        )
+            isConnecting
+                ? "settings.lan_sync.same_account_connecting"
+                : "settings.lan_sync.same_account_connect",
+            comment: ""
+        ) + ordinalSuffix
         let row = UIStackView(arrangedSubviews: [nameLabel, connectButton])
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
@@ -324,7 +352,8 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func sameAccountConnectTapped(_ sender: UIButton) {
-        guard discoveryCandidates.indices.contains(sender.tag), !discoveryBusy else { return }
+        guard discoveryCandidates.indices.contains(sender.tag),
+              !discoveryBusy, connectingCandidateRand == nil else { return }
         let candidate = discoveryCandidates[sender.tag]
         connectingCandidateRand = candidate.rand
         render()
