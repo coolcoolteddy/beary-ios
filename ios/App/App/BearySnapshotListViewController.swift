@@ -654,6 +654,9 @@ extension BearySnapshotListViewController: UITableViewDataSource, UITableViewDel
             from: self,
             entryId: entry.id ?? "",
             snapshot: snapshot,
+            // 打开预览时冻结当前版供对比（弹窗内不再随原篇变化漂移）。
+            currentTitle: entry.title,
+            currentContent: entry.content ?? "",
             onStarChanged: { [weak self] snapshotId, starred in
                 guard let self = self else { return }
                 self.localStarredOverrides[snapshotId] = starred
