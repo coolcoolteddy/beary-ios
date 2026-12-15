@@ -19,10 +19,7 @@ final class BearyFeedRetryButton: UIButton {
     var retryOnSuccess: ((UIImage) -> Void)?
     // B 组：帧 28 时 point 外扩至 44（头像帧另改 44 后本扩不生效，图片重试仍靠它）。
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+        BearyHit44.contains(point, in: bounds)
     }
 }
 

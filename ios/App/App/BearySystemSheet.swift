@@ -456,7 +456,7 @@ enum BearySystemSheet {
             BearyShadow.applyRaised(to: shadowView.layer)
             scrimView.frame = containerView.bounds
             scrimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            scrimView.backgroundColor = BearySheetChrome.scrimColor
+            scrimView.backgroundColor = BearyColors.sheetScrim
             scrimView.alpha = 0
             scrimView.isAccessibilityElement = false
             scrimView.accessibilityViewIsModal = true

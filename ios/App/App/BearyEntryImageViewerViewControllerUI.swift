@@ -66,7 +66,7 @@ extension BearyEntryImageViewerViewController {
         // 文字不变时不播，减动效开时直换。
         if counterLabel.text != newText {
             if BearyMotion.animated(true) {
-                UIView.transition(with: counterLabel, duration: BearyMotion.localStateDuration, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+                UIView.transition(with: counterLabel, duration: BearyMotion.micro, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
                     self.counterLabel.text = newText
                 }, completion: nil)
             } else {

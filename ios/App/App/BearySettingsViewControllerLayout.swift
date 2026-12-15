@@ -122,7 +122,7 @@ extension BearySettingsViewController {
             view.layoutIfNeeded()
             return
         }
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
             apply()
             self.view.layoutIfNeeded()
         })

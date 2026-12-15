@@ -388,9 +388,7 @@ private final class BearyToastView: UIView {
         if let button = actionButton {
             // polish-p3-29：动作钮热区扩到至少 44×44（视觉不变），
             // 扩区仍只限钮周，不吞 pill 其余区域的点按。
-            let dx = max(0, (44 - button.frame.width) / 2)
-            let dy = max(0, (44 - button.frame.height) / 2)
-            return button.frame.insetBy(dx: -dx, dy: -dy).contains(point)
+            return BearyHit44.expandedRect(for: button.frame).contains(point)
         }
         return false
     }

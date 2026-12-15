@@ -129,10 +129,8 @@ final class BearyScreenshotLogoView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let hit = super.hitTest(point, with: event) { return hit }
         guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
-        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
-        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
-        guard dx > 0 || dy > 0 else { return nil }
-        guard bounds.insetBy(dx: -dx, dy: -dy).contains(point) else { return nil }
+        let expanded = BearyHit44.expandedRect(for: bounds)
+        guard expanded != bounds, expanded.contains(point) else { return nil }
         return contentView
     }
 }

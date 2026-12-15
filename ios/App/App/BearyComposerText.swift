@@ -561,7 +561,7 @@ extension BearyComposerViewController {
         // 圆角随尺寸改 11 以保持正圆（裁剪钮不在本项内，不动）。
         removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 12), for: .normal)
         removeButton.tintColor = UIColor.white
-        removeButton.backgroundColor = BearyColors.scrim
+        removeButton.backgroundColor = BearyColors.imageScrim
         removeButton.layer.cornerRadius = 11 // beary-lint: allow
         removeButton.layer.masksToBounds = true
         removeButton.addTarget(self, action: #selector(didTapRemoveImage(_:)), for: .touchUpInside)
@@ -1001,7 +1001,7 @@ extension BearyComposerViewController {
             } else {
                 transientBarContainer.alpha = 0
                 transientBarContainer.transform = CGAffineTransform(translationX: 0, y: 8)
-                UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
                     self.transientBarContainer.alpha = 1
                     self.transientBarContainer.transform = .identity
                 })
@@ -1013,7 +1013,7 @@ extension BearyComposerViewController {
                 transientBarContainer.alpha = 0
                 transientBarContainer.isHidden = true
             } else {
-                UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
                     self.transientBarContainer.alpha = 0
                     self.transientBarContainer.transform = CGAffineTransform(translationX: 0, y: 8)
                 }, completion: { _ in

@@ -71,7 +71,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         super.viewDidLoad()
         // 微明度分组只换色（2026-12-14 首期）：白/亮卡，行结构不动；
         // 弹窗灰底在 viewWillAppear 设（present 后写 surface3 会覆盖）。
-        cardView.backgroundColor = BearyColors.groupedSheetCard
+        cardView.backgroundColor = BearyColors.surface3
         cardView.layer.cornerRadius = BearyCorners.groupedCard
         buildViews()
         buildConstraints()

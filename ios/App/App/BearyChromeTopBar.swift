@@ -191,7 +191,7 @@ extension BearyChromeViewController {
         ])
         // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
         // 右滑双入口。图标走新画的纯三横线 icon_menu（2026-12-08 Li 定，2pt）。
-        // 三条杠与搜索 tint 走 gray（iconSecondary，浅 #666／深自适应，2026-12-08 Li 定）；
+        // 三条杠与搜索 tint 走 gray（gray，浅 #666／深自适应，2026-12-08 Li 定）；
         // 许愿墙星星仍走深橙，不动。只在时间线页显示（见 updateTabSelection）。
         let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
         drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")

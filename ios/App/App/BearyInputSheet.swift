@@ -131,7 +131,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         // 确定钮是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边）。
         if onClear != nil {
             let clearCard = BearySheetCardView()
-            clearCard.backgroundColor = BearyColors.groupedSheetCard
+            clearCard.backgroundColor = BearyColors.surface3
             clearCard.layer.cornerRadius = BearyCorners.groupedCard
             let clearRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.clear", comment: ""), textColor: BearyColors.destructiveText, isSelected: false, isEnabled: true)
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)

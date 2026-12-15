@@ -160,7 +160,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 照片墙缩略图去转圈（2026-11-22 定版口径）：格内不再挂居中转圈，
     /// 改与大图同一套模糊占位＋淡入——先拉 32px 小图放大当模糊占位
     /// （与原图共用一份磁盘字节，不另起下载），原图到后模糊变清晰、
-    /// 同时 1.04→1 缩放＋ BearyMotion.imageFade 淡入；瞬时命中缓存时直设不闪。
+    /// 同时 1.04→1 缩放＋ BearyMotion.normal 淡入；瞬时命中缓存时直设不闪。
     /// 小图失败不挡原图；小图只在完整图未到、未失败时才贴（防后到的小图
     /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
     func configure(imageKey: String, index: Int, total: Int = 0) {
@@ -219,7 +219,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
                     strongSelf.photoImageView.image = imageValue
                     strongSelf.photoImageView.alpha = 0
                     strongSelf.photoImageView.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
-                    UIView.animate(withDuration: BearyMotion.imageFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
                         strongSelf.photoImageView.alpha = 1
                         strongSelf.photoImageView.transform = .identity
                     })

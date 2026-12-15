@@ -349,7 +349,7 @@ extension UIImageView {
     /// 18pt 网页圆环（BearyWebRingSpinnerView），图到/失败/取消/复用清图时摘掉；
     /// 失败态一字不动（仍走 onFailure 的重试 UI）。有占位图时不挂转圈——
     /// 占位图本身就是可见内容，网页环在图片之下、有图时也看不见。
-    /// 图到时若转圈已亮过（加载 ≥0.15s），图片 0.26s 淡入；瞬时命中缓存时直设不闪。
+    /// 图到时若转圈已亮过（加载 ≥0.15s），图片 normal 淡入；瞬时命中缓存时直设不闪。
     /// 减动效开启时直设不淡入（走 BearyMotion.animated 口径，不另起判断）。
     private func bearyAttachWebRingSpinner() {
         bearyRemoveWebRingSpinner()
@@ -529,7 +529,7 @@ extension UIImageView {
                 if slowLoad && self.alpha == 1 && BearyMotion.animated(true) {
                     self.alpha = 0
                     self.image = img
-                    UIView.animate(withDuration: BearyMotion.imageFade) { self.alpha = 1 }
+                    UIView.animate(withDuration: BearyMotion.normal) { self.alpha = 1 }
                 } else {
                     self.image = img
                 }
@@ -668,7 +668,7 @@ extension UIImageView {
                     self.image = img
                     self.alpha = 0
                     self.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
-                    UIView.animate(withDuration: BearyMotion.imageFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
                         self.alpha = 1
                         self.transform = .identity
                     })

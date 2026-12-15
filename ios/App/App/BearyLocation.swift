@@ -487,7 +487,7 @@ enum BearyBottomRow {
         locationLabel.text = resolved
         updateVisibility()
         guard animateTransition, !UIAccessibility.isReduceMotionEnabled, locationLineRow.window != nil else { return }
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
             locationLineRow.layoutIfNeeded()
         })
     }

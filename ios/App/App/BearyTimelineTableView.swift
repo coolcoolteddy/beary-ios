@@ -386,7 +386,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: entranceKind))
         let delay = BearyEntranceConfig.delay(for: entranceKind, order: order)
-        UIView.animate(withDuration: BearyEntranceConfig.duration, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
             cell.alpha = 1
             cell.transform = .identity
         }, completion: nil)
