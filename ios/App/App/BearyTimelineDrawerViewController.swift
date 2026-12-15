@@ -5,7 +5,7 @@ import UIKit
 // 时间线右滑露出抽屉、无遮罩；左滑或点时间线收回。
 // 结构：抽屉视图沉在 Chrome 内容下面（宿主插到底层，见 BearyChromeDrawer）；
 // 面板静止在抽屉位不动，进度只通知宿主把内容（顶栏＋各页）右移面板宽。
-// 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮；关闭靠面板左滑、
+// 头行：只有「整理」纯文字（左上，24pt 粗体圆体），不再放关闭钮；关闭靠面板左滑、
 // 内容左滑、点时间线、顶栏菜单钮。
 // 内容（2026-12-13 Li 定 v8）：日记本最顶部横向排列（封面＋名称＋篇数，
 // 新建同排，点本进本内日记）；标签竖向全部列出单选（全部＋每标签一行，
@@ -35,8 +35,6 @@ private enum BearyTimelineDrawerMetrics {
     static let flickVelocity: CGFloat = 500
     /// 标题行高（与顶栏 60pt 同高，标题落在与顶栏 logo 行同一高度）。
     static let headerHeight: CGFloat = 60
-    /// 标题字号（约 22pt，Threads 截图折算；走 title2 缩放曲线跟系统字号）。
-    static let titleFontSize: CGFloat = 22
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
     /// 标签行高（2026-12-13 Li 定收紧版：行距 46，命中不低于 44）。
@@ -277,7 +275,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildHeader() {
-        // 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮
+        // 头行：只有「整理」纯文字（左上，24pt 粗体圆体），不再放关闭钮
         // （2026-12-11 新形态：关闭靠左滑／点时间线／菜单钮）。
         headerView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(headerView)
@@ -287,7 +285,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             headerView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
             headerView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerHeight),
         ])
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: BearyTimelineDrawerMetrics.titleFontSize, weight: .bold), textStyle: .title2)
+        titleLabel.font = BearyDynamicType.largeTitleFont()
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = drawerTitle
         titleLabel.adjustsFontForContentSizeCategory = true
