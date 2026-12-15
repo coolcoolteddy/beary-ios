@@ -39,6 +39,15 @@ final class BearyConflictSnapshotsViewController: UIViewController {
             }
             return !entry.isArchived && !entry.isFaceLocked
         }
+        // 冲突副本预览（开发者模式难触发）：假副本只进内存列表与入口显隐，
+        // 不落盘；删除走假 id 拦截（见 deleteTapped），恢复走原篇已不在路径。
+        if BearyDevPreviewState.conflictPreview {
+            var fake = BearyEntrySnapshot()
+            fake.entryId = "dev-fake-conflict"
+            fake.content = NSLocalizedString("devmode.trigger.conflict_fake_content", comment: "")
+            fake.createdAt = Date.nowMs
+            return ([fake] + visible, byId)
+        }
         return (visible, byId)
     }
 
@@ -351,6 +360,12 @@ final class BearyConflictSnapshotsViewController: UIViewController {
                                actions: [
                                 BearyConfirmSheet.Action(title: NSLocalizedString("conflict.delete", comment: ""), style: .destructive) { [weak self] in
                                     guard let self = self else { return }
+                                    // 假冲突副本删除只关预览，不碰真实副本库。
+                                    if snapshot.entryId == "dev-fake-conflict" {
+                                        BearyDevPreviewState.conflictPreview = false
+                                        self.loadConflicts()
+                                        return
+                                    }
                                     guard BearySyncConflictSnapshotStore.deleteConflictSnapshot(accountId: self.accountId, snapshot: snapshot) else {
                                         BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
                                         return

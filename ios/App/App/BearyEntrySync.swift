@@ -190,6 +190,9 @@ final class BearyEntrySync {
     /// 已确认游客读 publishedSyncStates[-1]（游客轮次只发布到这里，
     /// 此前设置行恒显「使用本地内容」）；身份未确认回 .usingLocal。
     var displaySyncState: BearySyncState {
+        // 开发者模式难触发预览：只改展示态，不写真实同步状态。
+        if BearyDevPreviewState.syncFailedPreview { return .failed }
+        if BearyDevPreviewState.staleSyncPreview { return .synced }
         guard let accountId = displayAccountId else { return .usingLocal }
         if accountId != SessionManager.localAccountId { return currentSyncState }
         return publishedSyncStates[accountId] ?? .usingLocal
@@ -197,6 +200,10 @@ final class BearyEntrySync {
 
     /// 展示用失败腿标题，与 displaySyncState 同口径。
     var displayFailedLegTitles: [String] {
+        if BearyDevPreviewState.syncFailedPreview {
+            return [NSLocalizedString("search.result.diary", comment: ""),
+                    NSLocalizedString("timeline.drawer.trash", comment: "")]
+        }
         guard let accountId = displayAccountId else { return [] }
         if accountId != SessionManager.localAccountId { return currentFailedLegTitles }
         return publishedFailedLegTitles[accountId] ?? []

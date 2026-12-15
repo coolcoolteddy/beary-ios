@@ -13,6 +13,10 @@ extension BearyEntrySync {
     /// 只读磁盘状态文件，不碰内存同步态。同步读盘：只在后台队列或测试里调；
     /// 主线程调用方走下面的异步版。
     func lastCombinedSyncDate() -> Date? {
+        // 久未同步预览：上次同步时间假成 10 天前，只改展示不写状态文件。
+        if BearyDevPreviewState.staleSyncPreview {
+            return Calendar.current.date(byAdding: .day, value: -10, to: Date())
+        }
         guard let accountId = displayAccountId else { return nil }
         guard let diary = BearySyncStateStore.load(stateURL: BearyEntrySyncStore.stateFileURL(accountId: accountId)),
               diary.status == "complete" else { return nil }
@@ -29,6 +33,11 @@ extension BearyEntrySync {
     /// 只读日记腿）。
     /// 第三轮 B 项：数据状态页原来在主线程同步读两腿状态文件，改走本函数。
     func lastCombinedSyncDate(completion: @escaping (Date?) -> Void) {
+        if BearyDevPreviewState.staleSyncPreview {
+            let stale = Calendar.current.date(byAdding: .day, value: -10, to: Date())
+            DispatchQueue.main.async { completion(stale) }
+            return
+        }
         guard let accountId = displayAccountId else {
             DispatchQueue.main.async { completion(nil) }
             return

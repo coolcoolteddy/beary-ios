@@ -106,6 +106,9 @@ enum BearyPlusGate {
     /// 按真实档位清，只晚清、不误删。游客（user 为 nil）与已确认免费
     /// 仍 30 天。
     static func trashRetentionDays(user: MeUser?) -> Int {
+        // 到期降级预览只改门控展示，绝不按免费档真删回收站：
+        // 预览期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
+        if BearyDevPreviewState.plusDowngradePreview { return plusTrashRetentionDays }
         if canUsePlusFeature(user: user) { return plusTrashRetentionDays }
         if user != nil, realPlusState(user: user) == nil {
             return plusTrashRetentionDays

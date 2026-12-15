@@ -65,6 +65,13 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     private var unsyncedCount = 0
 
     private func refreshUnsyncedCount() {
+        // 未同步红点预览（开发者模式难触发）：篇数假成 3，
+        // 不读 outbox、不进真实同步队列。
+        if BearyDevPreviewState.unsyncedPreview {
+            unsyncedCount = 3
+            if isViewLoaded { render() }
+            return
+        }
         let accountId = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let count = BearySyncOutbox.load(accountId: accountId)
@@ -122,6 +129,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.sync.current_road_title", comment: ""), detail: currentRoadName(road), lines: 0, lineBreakMode: .byTruncatingTail).row)
         statusRows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.diary_trash", comment: ""), detail: detailText, lines: 0, lineBreakMode: .byTruncatingTail).row)
         let pastSelfUnsynced: Int = {
+            // 未同步预览：计数假成 3 条，不进真实同步队列（原数据状态页已并入本页）。
+            if BearyDevPreviewState.unsyncedPreview { return 3 }
             guard let userId = SessionManager.shared.currentUser?.id else { return 0 }
             return PastSelfStore(userId: userId).unsyncedCount
         }()
@@ -182,7 +191,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     /// 未同步提示：有待同步篇时一行红点＋篇数（开关关了不显示）。
     private func renderUnsyncedRow() {
-        guard BearySyncPreferences.unsyncedBadge, unsyncedCount > 0 else { return }
+        guard BearySyncPreferences.unsyncedBadge || BearyDevPreviewState.unsyncedPreview,
+              unsyncedCount > 0 else { return }
         let text = String(
             format: NSLocalizedString("settings.sync_prefs.unsynced_count", comment: ""),
             unsyncedCount
@@ -336,7 +346,10 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     @objc private func syncNowTapped() {
         guard BearyEntrySync.shared.displaySyncState != .syncing else { return }
-        BearyEntrySync.shared.syncNow()
+        // 同步失败预览的重试只演状态，不真跑同步（原数据状态页已并入本页）。
+        if !BearyDevPreviewState.syncFailedPreview {
+            BearyEntrySync.shared.syncNow()
+        }
         BearyToast.show(in: view, message: NSLocalizedString("settings.data_status.resyncing", comment: ""))
     }
 

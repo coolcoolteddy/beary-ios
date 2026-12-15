@@ -418,6 +418,8 @@ extension BearyTimelineViewController {
         welcomeBackCard.isHidden = true
         welcomeBackCard.onTap = { [weak self] in
             guard let self, let entry = self.welcomeBackEntry else { return }
+            // 假锚点不进详情页。
+            if entry.id?.hasPrefix("dev-fake") == true { return }
             self.onOpenEntry?(entry)
         }
         welcomeBackCard.onDismiss = { [weak self] in self?.hideWelcomeBackCard() }
@@ -634,6 +636,17 @@ extension BearyTimelineViewController {
     /// 且未对这篇展示过时显示；读盘失败保持现状（不闪现、不闪藏）。
     /// 入口：viewDidLoad、viewWillAppear、发布新日记落盘后（写了新日记卡即消失）。
     func refreshWelcomeBackCard() {
+        // 留灯回来卡预览（开发者模式难触发）：假锚点 30 天前，
+        // 不读本地库、不写已展示标记（见 showWelcomeBackCard 假 id 守卫）。
+        if BearyDevPreviewState.welcomeBackPreview {
+            var fake = Entry()
+            fake.id = "dev-fake-welcome-back"
+            fake.content = NSLocalizedString("devmode.trigger.welcome_back_fake_content", comment: "")
+            let fakeDate = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+            fake.createdAt = Int(fakeDate.timeIntervalSince1970 * 1000)
+            showWelcomeBackCard(entry: fake, date: fakeDate)
+            return
+        }
         guard let accountId = SessionManager.shared.currentUser?.id else {
             hideWelcomeBackCard()
             return
@@ -694,7 +707,10 @@ extension BearyTimelineViewController {
         welcomeBackEntry = entry
         welcomeBackCardView?.configure(dateText: dateText, quote: quote)
         welcomeBackCardView?.isHidden = false
-        UserDefaults.standard.set(id, forKey: Self.welcomeBackShownEntryIdKey)
+        // 假锚点不写已展示标记，关预览后真实卡片口径不变。
+        if !id.hasPrefix("dev-fake") {
+            UserDefaults.standard.set(id, forKey: Self.welcomeBackShownEntryIdKey)
+        }
         refreshHeaderHeight()
     }
 
