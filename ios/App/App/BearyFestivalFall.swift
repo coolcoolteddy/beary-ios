@@ -97,7 +97,10 @@ enum BearyFestival: String, CaseIterable {
     static func festival(on date: Date, calendar: Calendar = .current) -> BearyFestival? {
         // 农历节日：春节正月初一、元宵正月十五、七夕七月初七、中秋八月十五。
         // 闰月同月同日不算（isLeapMonth 时跳过）。
-        let chinese = Calendar(identifier: .chinese)
+        // 农历日历默认 GMT 时区，必须钉到本地时区，否则东八区节日
+        // 当天凌晨会误判成前一天（Muse/DeepSeek 三方审查指出）。
+        var chinese = Calendar(identifier: .chinese)
+        chinese.timeZone = calendar.timeZone
         let lunar = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
         if lunar.isLeapMonth != true, let month = lunar.month, let day = lunar.day {
             switch (month, day) {
@@ -108,7 +111,10 @@ enum BearyFestival: String, CaseIterable {
             default: break
             }
         }
-        let gregorian = calendar.dateComponents([.year, .month, .day], from: date)
+        // 公历节日强制 Gregorian（系统日历可能非公历），时区同本地。
+        var gregorianCalendar = Calendar(identifier: .gregorian)
+        gregorianCalendar.timeZone = calendar.timeZone
+        let gregorian = gregorianCalendar.dateComponents([.year, .month, .day], from: date)
         guard let year = gregorian.year, let month = gregorian.month, let day = gregorian.day else {
             return nil
         }
@@ -221,6 +227,7 @@ final class BearyFestivalFallOverlayView: UIView {
     private var cleanupWorkItem: DispatchWorkItem?
     private var didStart = false
     private var isDismissing = false
+    private var isFinished = false
 
     /// 飘完或被淡出移除时回调（宿主清掉持有引用）。
     var onFinished: (() -> Void)?
@@ -567,6 +574,8 @@ final class BearyFestivalFallOverlayView: UIView {
     }
 
     private func finish() {
+        guard !isFinished else { return }
+        isFinished = true
         cleanupWorkItem?.cancel()
         cleanupWorkItem = nil
         for layer in particleLayers {
