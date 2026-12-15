@@ -203,7 +203,7 @@ extension BearyDiaryMapViewController {
             self.selectedEntryDisplayLines[entryId] = resolved
             guard let mainSection = self.diaryMapSections.firstIndex(of: .main),
                   let row = selected.entries.firstIndex(where: { $0.id == entryId }) else { return }
-            self.tableView.reloadRows(at: [IndexPath(row: row, section: mainSection)], with: .none)
+            self.tableView.reloadRows(at: [IndexPath(row: row, section: mainSection)], with: BearyMotion.animated(true) ? .fade : .none)
         }
     }
 

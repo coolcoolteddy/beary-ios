@@ -40,6 +40,8 @@ private final class BearyCommentImageView: UIImageView {
 private final class BearyCommentRowView: UIStackView {
     var commentKey: String = ""
     var signature: String = ""
+    /// 删行淡出代次：删→撤销→再删时旧 completion 不摘新淡出行。
+    var deleteFadeGeneration = 0
     var deleteButton: UIButton?
     var commentImageView: UIImageView?
 }
@@ -416,8 +418,50 @@ extension BearyDetailViewController {
         }
         let desiredIds = Set(desired.map { ObjectIdentifier($0) })
         for view in commentsListStack.arrangedSubviews where !desiredIds.contains(ObjectIdentifier(view)) {
-            commentsListStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
+            // 删行淡出＋收高同钟（旧写法直接摘行、下方行瞬跳）；
+            // 已在淡出中的行不重播，等其完成回调摘除。撤销重加时
+            // desired 含该行、走下方复位，完成回调凭 commentRowKeys
+            // 认出已回来而不摘。
+            if BearyMotion.animated(true), view.window != nil, !view.isHidden {
+                view.isUserInteractionEnabled = false
+                let rowView = view as? BearyCommentRowView
+                let rowKey = rowView?.commentKey
+                rowView?.deleteFadeGeneration += 1
+                let fadeGeneration = rowView?.deleteFadeGeneration ?? 0
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                               animations: {
+                    view.alpha = 0
+                    view.isHidden = true
+                    self.commentsListStack.layoutIfNeeded()
+                }, completion: { [weak self] _ in
+                    guard let self = self else { return }
+                    if let rowView = rowView, rowView.deleteFadeGeneration != fadeGeneration {
+                        return
+                    }
+                    if let rowKey = rowKey, self.commentRowKeys.contains(rowKey), !view.isHidden {
+                        view.alpha = 1
+                        view.isUserInteractionEnabled = true
+                        return
+                    }
+                    self.commentsListStack.removeArrangedSubview(view)
+                    view.removeFromSuperview()
+                })
+            } else if view.isHidden, view.alpha < 1 {
+                // 淡出在途且仍不在 desired：完成回调负责摘除。
+                continue
+            } else {
+                commentsListStack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+        }
+        // 撤销把淡出中的行加回来：复位可见与透明度，不等完成回调。
+        for row in desired where row.isHidden && row.alpha < 1 {
+            (row as? BearyCommentRowView)?.deleteFadeGeneration += 1
+            row.layer.removeAllAnimations()
+            row.isHidden = false
+            row.alpha = 1
+            row.isUserInteractionEnabled = true
         }
         let preexistingIds = Set(commentsListStack.arrangedSubviews.map { ObjectIdentifier($0) })
         for (index, row) in desired.enumerated() {

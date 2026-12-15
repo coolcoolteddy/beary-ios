@@ -36,6 +36,7 @@ final class BearyArchivedViewController: UIViewController {
     private var unarchiveBusyIds: Set<String> = []
     private var unarchiveButtons: [(button: UIButton, entry: Entry)] = []
     private var rowViewsByIdentifier: [String: UIView] = [:]
+    private var rowSignatures: [String: String] = [:]
     /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
     private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
     private var archivedColWidthConstraint: NSLayoutConstraint?
@@ -235,6 +236,16 @@ final class BearyArchivedViewController: UIViewController {
     }
 
     private func renderList() {
+        // 行复用：签名未变的行原样保留，只新建/错峰新行；重复
+        // render 不再整列重播错峰。复用行保留其移出按钮登记。
+        let oldRows = rowViewsByIdentifier
+        let oldOverlays = rowGIFOverlays
+        let oldButtons = unarchiveButtons
+        let previousSignatures = rowSignatures
+        var newSignatures: [String: String] = [:]
+        for entry in archivedEntries {
+            if let entryId = entry.id { newSignatures[entryId] = rowSignature(entry) }
+        }
         for rowView in listStack.arrangedSubviews {
             listStack.removeArrangedSubview(rowView)
             rowView.removeFromSuperview()
@@ -242,15 +253,29 @@ final class BearyArchivedViewController: UIViewController {
         rowViewsByIdentifier.removeAll()
         rowGIFOverlays.removeAll()
         unarchiveButtons.removeAll()
+        rowSignatures = newSignatures
+        var newRows: [UIView] = []
         for entry in archivedEntries {
+            guard let entryId = entry.id, !entryId.isEmpty else { continue }
+            if let reused = oldRows[entryId], previousSignatures[entryId] == newSignatures[entryId] {
+                reused.alpha = 1
+                reused.isHidden = false
+                rowViewsByIdentifier[entryId] = reused
+                if let overlay = oldOverlays[ObjectIdentifier(reused)] {
+                    rowGIFOverlays[ObjectIdentifier(reused)] = overlay
+                }
+                unarchiveButtons.append(contentsOf: oldButtons.filter { $0.entry.id == entryId })
+                listStack.addArrangedSubview(reused)
+                continue
+            }
             guard let rowView = makeRowView(entry: entry) else { continue }
+            newRows.append(rowView)
             listStack.addArrangedSubview(rowView)
         }
         let hasItems = !archivedEntries.isEmpty
-        // 整表重渲染：新行错峰淡入（总预算封顶），已在屏的空/失败态
-        // 由 StateView 自有淡入承接；减动效直显。
-        if hasItems, BearyMotion.animated(true), listStack.window != nil {
-            for (index, row) in listStack.arrangedSubviews.enumerated() {
+        let emptyToggled = listStack.isHidden == hasItems
+        if !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil {
+            for (index, row) in newRows.enumerated() {
                 row.alpha = 0
                 UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(index) * 0.03, 0.24), options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { row.alpha = 1 })
             }
@@ -259,6 +284,18 @@ final class BearyArchivedViewController: UIViewController {
         emptyStateView.isHidden = hasItems || archivedLoadFailed
         failureStateView.isHidden = hasItems || archivedLoadFailed == false
         emptyTopSpacer.isHidden = hasItems
+        if emptyToggled, BearyMotion.animated(true), contentStack.window != nil {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: { self.contentStack.layoutIfNeeded() })
+        }
+    }
+
+    private func rowSignature(_ entry: Entry) -> String {
+        [entry.title ?? "", entry.content ?? "", String(entry.createdAt ?? 0),
+         entry.tzName ?? "", (entry.images ?? []).joined(separator: ","),
+         String(traitCollection.userInterfaceStyle.rawValue),
+         traitCollection.preferredContentSizeCategory.rawValue].joined(separator: "\u{1}")
     }
 
     /// 行卡片（回收站 makeRowView 同款结构：摘要＋写于日期＋操作钮行）。
@@ -479,12 +516,28 @@ final class BearyArchivedViewController: UIViewController {
     }
 
     private func removeRow(entryId: String) {
+        unarchiveButtons.removeAll { $0.entry.id == entryId }
+        rowSignatures.removeValue(forKey: entryId)
+        let hasItems = !archivedEntries.isEmpty
+        // 空态/列表显隐落定：最后一行淡出完成后再上空态，旧写法
+        // listStack 瞬藏把淡出行一并藏掉、空态硬上重叠。
+        let settleEmptyState = { [weak self] in
+            guard let self = self, self.archivedEntries.isEmpty == !hasItems else { return }
+            self.listStack.isHidden = !hasItems
+            self.emptyStateView.isHidden = hasItems || self.archivedLoadFailed
+            self.failureStateView.isHidden = hasItems || self.archivedLoadFailed == false
+            self.emptyTopSpacer.isHidden = hasItems
+            if BearyMotion.animated(true), self.contentStack.window != nil {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                               animations: { self.contentStack.layoutIfNeeded() })
+            }
+        }
         if let rowView = rowViewsByIdentifier[entryId] {
             rowGIFOverlays.removeValue(forKey: ObjectIdentifier(rowView))
             rowViewsByIdentifier.removeValue(forKey: entryId)
-            // 移出暗格：回收站同款淡出＋高度收起，其余行平滑让位；
-            // 减动效/未进窗口直接摘行。
             if BearyMotion.animated(true), rowView.window != nil {
+                rowView.isUserInteractionEnabled = false
                 UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
                     rowView.alpha = 0
                     rowView.isHidden = true
@@ -492,18 +545,14 @@ final class BearyArchivedViewController: UIViewController {
                 }, completion: { _ in
                     self.listStack.removeArrangedSubview(rowView)
                     rowView.removeFromSuperview()
+                    settleEmptyState()
                 })
-            } else {
-                listStack.removeArrangedSubview(rowView)
-                rowView.removeFromSuperview()
+                return
             }
+            listStack.removeArrangedSubview(rowView)
+            rowView.removeFromSuperview()
         }
-        unarchiveButtons.removeAll { $0.entry.id == entryId }
-        let hasItems = !archivedEntries.isEmpty
-        listStack.isHidden = !hasItems
-        emptyStateView.isHidden = hasItems || archivedLoadFailed
-        failureStateView.isHidden = hasItems || archivedLoadFailed == false
-        emptyTopSpacer.isHidden = hasItems
+        settleEmptyState()
     }
 
     private func showToast(message: String) {

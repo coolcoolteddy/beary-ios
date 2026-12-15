@@ -458,6 +458,19 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         }
     }
 
+    /// 清空落定：行交叉淡出、表高与空态同钟让位（旧写法高度瞬跳、
+    /// 空态硬上）；减动效/未进窗口直设终值。
+    private func applyClearedSnapshots() {
+        refreshEmptyState()
+        updateTableHeight()
+        BearyMotion.crossfade(tableView) { self.tableView.reloadData() }
+        if BearyMotion.animated(true), view.window != nil {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: { self.view.layoutIfNeeded() })
+        }
+    }
+
     private func updateTableHeight() {
         // 空态/失败态按 StateView 高预留（图标＋标题，失败再加重试钮）；
         // 有行时按行数算、最多露 6 行。
@@ -488,9 +501,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         // 假篇清空只清内存列表，不发请求。
         if entryId == "dev-fake-snapshot" {
             snapshots = []
-            refreshEmptyState()
-            updateTableHeight()
-            BearyMotion.crossfade(tableView) { self.tableView.reloadData() }
+            applyClearedSnapshots()
             return
         }
         // 作废在途的列表加载：清空前拉的服务端列表晚到不许把已清
@@ -514,9 +525,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.pendingClear = false
                     self.pendingStarred = [:]
                     self.saveCache(entryId: entryId)
-                    self.refreshEmptyState()
-                    self.updateTableHeight()
-                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
+                    self.applyClearedSnapshots()
                 case .failure(let error) where error.isOffline:
                     // 离线清空先本地生效、记待同步账，下次拉到服务端
                     // 列表时重放 DELETE（见 reconcile）。
@@ -525,9 +534,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.pendingClear = true
                     self.pendingStarred = [:]
                     self.saveCache(entryId: entryId)
-                    self.refreshEmptyState()
-                    self.updateTableHeight()
-                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
+                    self.applyClearedSnapshots()
                 case .failure:
                     self.refreshClearButton()
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)

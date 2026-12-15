@@ -30,6 +30,7 @@ final class BearyFavoritesViewController: UIViewController {
     /// 本地读盘失败（收藏 id 在、文件却读不出来）：显失败态＋重试，不冒充真空。
     private var favoritesLoadFailed = false
     private var rowViewsByIdentifier: [String: UIView] = [:]
+    private var rowSignatures: [String: String] = [:]
     /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
     private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
     private var favoritesColWidthConstraint: NSLayoutConstraint?
@@ -234,21 +235,43 @@ final class BearyFavoritesViewController: UIViewController {
     }
 
     private func renderList() {
+        // 行复用：签名未变的行原样保留，只新建/错峰新行；重复
+        // render 不再整列重播错峰（旧写法每次全行 alpha 0 起）。
+        let oldRows = rowViewsByIdentifier
+        let oldOverlays = rowGIFOverlays
+        var oldSignatures: [String: String] = [:]
+        for entry in favoriteEntries {
+            if let entryId = entry.id { oldSignatures[entryId] = rowSignature(entry) }
+        }
+        // 上一轮行签名存于 rowSignatures（与行同生命周期）。
+        let previousSignatures = rowSignatures
         for rowView in listStack.arrangedSubviews {
             listStack.removeArrangedSubview(rowView)
             rowView.removeFromSuperview()
         }
         rowViewsByIdentifier.removeAll()
         rowGIFOverlays.removeAll()
+        rowSignatures = oldSignatures
+        var newRows: [UIView] = []
         for entry in favoriteEntries {
+            guard let entryId = entry.id, !entryId.isEmpty else { continue }
+            if let reused = oldRows[entryId], previousSignatures[entryId] == oldSignatures[entryId] {
+                reused.alpha = 1
+                rowViewsByIdentifier[entryId] = reused
+                if let overlay = oldOverlays[ObjectIdentifier(reused)] {
+                    rowGIFOverlays[ObjectIdentifier(reused)] = overlay
+                }
+                listStack.addArrangedSubview(reused)
+                continue
+            }
             guard let rowView = makeRowView(entry: entry) else { continue }
+            newRows.append(rowView)
             listStack.addArrangedSubview(rowView)
         }
         let hasItems = !favoriteEntries.isEmpty
-        // 整表重渲染：新行错峰淡入（总预算封顶），已在屏的空/失败态
-        // 由 StateView 自有淡入承接；减动效直显。
-        if hasItems, BearyMotion.animated(true), listStack.window != nil {
-            for (index, row) in listStack.arrangedSubviews.enumerated() {
+        let emptyToggled = listStack.isHidden == hasItems
+        if !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil {
+            for (index, row) in newRows.enumerated() {
                 row.alpha = 0
                 UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(index) * 0.03, 0.24), options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { row.alpha = 1 })
             }
@@ -257,6 +280,19 @@ final class BearyFavoritesViewController: UIViewController {
         emptyStateView.isHidden = hasItems || favoritesLoadFailed
         failureStateView.isHidden = hasItems || favoritesLoadFailed == false
         emptyTopSpacer.isHidden = hasItems
+        // 空态进出：高度让位与 StateView 淡入同钟，不瞬跳。
+        if emptyToggled, BearyMotion.animated(true), contentStack.window != nil {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: { self.contentStack.layoutIfNeeded() })
+        }
+    }
+
+    private func rowSignature(_ entry: Entry) -> String {
+        [entry.title ?? "", entry.content ?? "", String(entry.createdAt ?? 0),
+         entry.tzName ?? "", (entry.images ?? []).joined(separator: ","),
+         String(traitCollection.userInterfaceStyle.rawValue),
+         traitCollection.preferredContentSizeCategory.rawValue].joined(separator: "\u{1}")
     }
 
     /// 行卡片（暗格页 makeRowView 同款结构：摘要＋写于日期；无操作钮行，
