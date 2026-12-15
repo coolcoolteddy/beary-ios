@@ -229,6 +229,7 @@
 		6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1E246323514001B47C4821 /* BearyBurstParticles.swift */; };
 		AEA9D9D3FBCB5ACEDC623626 /* BearyProfileCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E759B4A0FB236185ECACFD00 /* BearyProfileCoverView.swift */; };
 		5CD0ACC7665FEC6310F8023D /* BearyFestivalWallpaperView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */; };
+		E1D87ADDB3EE412A742E476C /* BearyFestivalFall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196C9B4834CFFEBAD600AA0F /* BearyFestivalFall.swift */; };
 		1476E40C4B0A489082D4F060 /* BearyQuoteCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1C032A6C0F4B51BD65D3E6 /* BearyQuoteCardView.swift */; };
 		6E1E41D1D67C42CEB3FBC5F3 /* BearyEmoteFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 009D1C4789D54436BA953274 /* BearyEmoteFlowView.swift */; };
 		EF7B997969434C45BAEE28A3 /* BearyEmotePickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C3C0A0F75C4251A59FA4F6 /* BearyEmotePickerSheet.swift */; };
@@ -1355,6 +1356,7 @@
 		B18573473A12570FBD9DB089 /* japan-poster.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/japan-poster.png; sourceTree = "<group>"; };
 		95FB0D0AFDFEF9F5C38C947B /* usa-poster.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/usa-poster.png; sourceTree = "<group>"; };
 		D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFestivalWallpaperView.swift; sourceTree = "<group>"; };
+		196C9B4834CFFEBAD600AA0F /* BearyFestivalFall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFestivalFall.swift; sourceTree = "<group>"; };
 		7B1C032A6C0F4B51BD65D3E6 /* BearyQuoteCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyQuoteCardView.swift; sourceTree = "<group>"; };
 		009D1C4789D54436BA953274 /* BearyEmoteFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmoteFlowView.swift; sourceTree = "<group>"; };
 		16C3C0A0F75C4251A59FA4F6 /* BearyEmotePickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmotePickerSheet.swift; sourceTree = "<group>"; };
@@ -2437,6 +2439,7 @@
 				3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */,
 				AF1E246323514001B47C4821 /* BearyBurstParticles.swift */,
 				D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */,
+				196C9B4834CFFEBAD600AA0F /* BearyFestivalFall.swift */,
 				C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */,
 				7B1C032A6C0F4B51BD65D3E6 /* BearyQuoteCardView.swift */,
 				009D1C4789D54436BA953274 /* BearyEmoteFlowView.swift */,
@@ -4239,6 +4242,7 @@
 				FEB229A66573FCFE7EB28740 /* BearyRevenueCat.swift in Sources */,
 				6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */,
 				5CD0ACC7665FEC6310F8023D /* BearyFestivalWallpaperView.swift in Sources */,
+				E1D87ADDB3EE412A742E476C /* BearyFestivalFall.swift in Sources */,
 				1476E40C4B0A489082D4F060 /* BearyQuoteCardView.swift in Sources */,
 				6E1E41D1D67C42CEB3FBC5F3 /* BearyEmoteFlowView.swift in Sources */,
 				EF7B997969434C45BAEE28A3 /* BearyEmotePickerSheet.swift in Sources */,

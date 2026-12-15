@@ -143,7 +143,8 @@ extension BearyChromeViewController {
         // 顶栏总高 = 安全区顶 + 60）。
         // 首页顶栏同色（Li 2026-12-13 定）：底色与时间线页面同一 bg 实色
         // （浅色纯白／深色 #0B0B0D），不再走玻璃材质（bg 52% tint 的玻璃
-        // 显灰、与页面颜色不一样）；下方阴影保留（hairline 档，见下）。
+        // 显灰、与页面颜色不一样）；下方阴影已去掉（2026-12-15 Li 定，
+        // 节日飘落从顶栏底部出来、光整幅洒下，不被阴影切开）。
         // 容器仍用 effectView 只为不改 topGlass 类型与显隐／位移路径，
         // effect 置 nil 后无 backdrop 合成，颜色只由 contentView 实色决定。
         let top = BearyGlass.effectView(tint: BearyGlass.neutralTint)
@@ -158,11 +159,11 @@ extension BearyChromeViewController {
         // 显隐不再塌高（收起只上移 + 淡出，见 setHeaderVisible）。
         // 顶边推出屏外 topGlassTopOvershoot：推出的量由高度同步补回，
         // 底边仍为安全区顶 + 60、内容栈锚底边不动。
-        // 阴影保留（Li 2026-12-13 定）：hairline 档投在顶栏下方，
-        // clipsToBounds 须关（开着会把 bounds 外的阴影裁掉）；内容栈锚在
-        // 安全区内 60 高、不溢出，按压反馈为缩小，无裁剪需求。
+        // 顶栏下阴影去掉（2026-12-15 Li 定，覆盖 2026-12-13 保留口径）：
+        // 本顶栏只在时间线页显示（见 setChromeHidden 的 headerTarget），
+        // 去阴影只影响时间线、不误伤其他页。clipsToBounds 保持关，
+        // 内容栈按压反馈为缩小、无裁剪需求。
         top.clipsToBounds = false
-        BearyShadow.applyHairline(to: top.layer)
         let topHeight = top.heightAnchor.constraint(equalToConstant: 60)
         topHeightConstraint = topHeight
         let topTop = top.topAnchor.constraint(equalTo: view.topAnchor, constant: -topGlassTopOvershoot)

@@ -638,6 +638,10 @@ class BearyTimelineViewController: UIViewController {
     var stickyHeaderCurrentSection: Int?
     var stickyHeaderCurrentTitle: String?
     let headerContainer = UIView()
+    /// 节日飘落覆盖层（2026-12-15 Li 定版）：进页时按节日判定挂载，
+    /// 飘完/滑动/点按淡出后清引用；nil = 没在飘。
+    var festivalFallOverlay: BearyFestivalFallOverlayView?
+    var festivalFallTapRecognizer: UITapGestureRecognizer?
     var batchSelect: BearyBatchSelectController?
     /// 滚动收栏方向跟踪（上滑藏顶栏/底栏/+、下滑恢复，见 BearyChromeScrollTracker）。
     var chromeScrollTracker = BearyChromeScrollTracker()
@@ -707,6 +711,13 @@ class BearyTimelineViewController: UIViewController {
         loadTimelineCachedOrRefresh()
         refreshWelcomeBackCard()
         installBatchSelect()
+        // 节日飘落点按淡出：覆盖层本身穿透，点按靠这个手势感知；
+        // 不取消原触摸、与列表手势同时识别，不挡点开日记。
+        let festivalTap = UITapGestureRecognizer(target: self, action: #selector(festivalFallTapped))
+        festivalTap.cancelsTouchesInView = false
+        festivalTap.delegate = BearyFestivalFallTapDelegate.shared
+        view.addGestureRecognizer(festivalTap)
+        festivalFallTapRecognizer = festivalTap
     }
 
     override func viewDidLayoutSubviews() {
@@ -785,6 +796,9 @@ class BearyTimelineViewController: UIViewController {
     func pageDidEnter() {
         // 80 包 A5：进页恢复可见行表情播放（与 stopVisibleEmotes 对称）。
         resumeVisibleEmotes()
+        // 节日飘落（2026-12-15 Li 定版）：节日当天首次进时间线飘一次；
+        // 开发者模式指定节日时每次进页都飘。判定在 BearyFestivalFall。
+        maybeShowFestivalFall()
         // 底栏复位：时间线页从不藏栏；首页/个人页下滚藏栏后，离场页减速尾巴
         // 的滚动回调可能在切页恢复之后又藏一次，而时间线滚动/筛子/跳转原先
         // 都不碰栏，栏一旦藏住便无恢复路径。进页、切档、跳转、刷新完成四处
@@ -794,6 +808,25 @@ class BearyTimelineViewController: UIViewController {
 
 
     func pageDidLeave() {
+        // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，
+        // 正常节日当天已记已飘、不会重复）。
+        festivalFallOverlay?.dismiss()
+    }
+
+    /// 节日飘落挂载：顶栏底部 = 安全区顶 + 60（开发者横幅在时再下移
+    /// 横幅高，免得表情从横幅后面出来）。已在飘时不叠第二层。
+    func maybeShowFestivalFall() {
+        guard festivalFallOverlay == nil, view.window != nil, !view.isHidden else { return }
+        let topBarBottom = view.safeAreaInsets.top + 60 + BearyDeveloperMode.shared.devBannerInset
+        let overlay = BearyFestivalFall.showIfNeeded(in: view, topBarBottom: topBarBottom)
+        festivalFallOverlay = overlay
+        overlay?.onFinished = { [weak self] in
+            self?.festivalFallOverlay = nil
+        }
+    }
+
+    @objc func festivalFallTapped() {
+        festivalFallOverlay?.dismiss()
     }
 
     /// 底栏复位（时间线页从不藏栏，故任何时刻亮回都是正确态；animated:false

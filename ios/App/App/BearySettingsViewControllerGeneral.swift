@@ -89,8 +89,16 @@ extension BearySettingsViewController {
             rows.append(makeAppIconRow())
         }
         rows.append(makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton))
+        // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
+        // 时间线飘一次；无现成图标不硬凑（图标须先与现有对过再定）。
+        let festivalFallRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, target: self, action: #selector(festivalFallSwitchChanged(_:))).row
+        rows.append(festivalFallRow)
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
         personalizeWrap.addArrangedSubview(group.card)
+    }
+
+    @objc func festivalFallSwitchChanged(_ sender: UISwitch) {
+        BearyFestivalFallSettings.setEnabled(sender.isOn)
     }
 
     /// 自定义图标款式表：alternateName 为 nil 即默认官方图标；
