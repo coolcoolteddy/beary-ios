@@ -83,9 +83,9 @@ enum BearyLivePhotoAutoplay {
         BearySettingsSync.shared.noteLocalChange(key: key)
     }
 
-    /// 实际是否自动播：开关开即播。
+    /// 实际是否自动播：开关开且未开减动效才自动播。
     static var shouldAutoplay: Bool {
-        isEnabled
+        isEnabled && !UIAccessibility.isReduceMotionEnabled
     }
 }
 

@@ -846,18 +846,39 @@ final class BearyLivePhotoView: UIView {
         currentLiveKey = liveKey
         pendingStaticKey = staticKey
         pendingLiveKey = liveKey
-        badgeView.isHidden = false
         isLoading = true
         loadFailed = false
-        spinner.startAnimating()
         isHidden = false
+        // 角标/转圈淡入（减动效/未入窗时 setHidden 与 alpha 直设终值）。
+        BearyMotion.setHidden(false, on: badgeView)
+        spinner.startAnimating()
+        if BearyMotion.animated(true), window != nil {
+            spinner.alpha = 0
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.spinner.alpha = 1
+            }
+        } else {
+            spinner.alpha = 1
+        }
         updateAccessibility()
         loadToken += 1
         let token = loadToken
         BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey, contentMode: photoContentMode) { [weak self] photo in
             guard let self = self, token == self.loadToken, self.currentLiveKey == liveKey else { return }
             self.isLoading = false
-            self.spinner.stopAnimating()
+            // 转圈淡出再停；淡出窗内换了新加载（token 变）则不误停新圈。
+            if BearyMotion.animated(true), self.window != nil {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                    self.spinner.alpha = 0
+                }, completion: { [weak self] finished in
+                    guard finished, let self = self, token == self.loadToken else { return }
+                    self.spinner.stopAnimating()
+                    self.spinner.alpha = 1
+                })
+            } else {
+                self.spinner.stopAnimating()
+                self.spinner.alpha = 1
+            }
             if let photo = photo {
                 self.liveView.livePhoto = photo
                 self.loadFailed = false
@@ -884,8 +905,12 @@ final class BearyLivePhotoView: UIView {
         pendingLiveKey = nil
         isLoading = false
         loadFailed = false
+        spinner.layer.removeAllAnimations()
         spinner.stopAnimating()
+        spinner.alpha = 1
+        badgeView.layer.removeAllAnimations()
         badgeView.isHidden = true
+        badgeView.alpha = 1
         liveView.livePhoto = nil
         isHidden = true
         suppressTapUntil = nil

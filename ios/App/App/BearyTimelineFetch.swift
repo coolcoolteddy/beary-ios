@@ -462,7 +462,7 @@ extension BearyTimelineViewController {
         }
         if deletes.isEmpty && inserts.isEmpty && reloads.isEmpty { return true }
         // 80 包 A2-3①：首屏 diff 新增行同样走错峰队列（willDisplay 起播），故插行
-        // 动画用 .none、由 willDisplay 统一入场；减动效时保持 .fade。
+        // 动画用 .none、由 willDisplay 统一入场；减动效时 rowAnimation 为 .none 直达终值。
         let staggerFirstPage = UIAccessibility.isReduceMotionEnabled == false && !inserts.isEmpty
         if staggerFirstPage {
             staggerInsertOrder = Dictionary(uniqueKeysWithValues: inserts.enumerated().map { ($0.element, $0.offset) })
@@ -471,9 +471,9 @@ extension BearyTimelineViewController {
             staggerQueueGeneration = staggerGeneration
         }
         tableView.performBatchUpdates({
-            if !deletes.isEmpty { self.tableView.deleteRows(at: deletes, with: .fade) }
-            if !inserts.isEmpty { self.tableView.insertRows(at: inserts, with: staggerFirstPage ? .none : .fade) }
-            if !reloads.isEmpty { self.tableView.reloadRows(at: reloads, with: .fade) }
+            if !deletes.isEmpty { self.tableView.deleteRows(at: deletes, with: BearyMotion.rowAnimation) }
+            if !inserts.isEmpty { self.tableView.insertRows(at: inserts, with: staggerFirstPage ? .none : BearyMotion.rowAnimation) }
+            if !reloads.isEmpty { self.tableView.reloadRows(at: reloads, with: BearyMotion.rowAnimation) }
         }, completion: nil)
         return true
     }
