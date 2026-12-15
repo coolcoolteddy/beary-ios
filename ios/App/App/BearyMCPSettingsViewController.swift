@@ -222,10 +222,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         pillButton.titleLabel?.font = BearyDynamicType.captionFont()
         pillButton.accessibilityLabel = pillTitle
         pillButton.addTarget(self, action: #selector(sendToAgentTapped(_:)), for: .touchUpInside)
+        let pillVisualHeight: CGFloat = 28
         let pillBackground = UIView()
         pillBackground.translatesAutoresizingMaskIntoConstraints = false
         pillBackground.backgroundColor = sendFlashSuccess == true ? BearyColors.orange : BearyColors.alpha(BearyColors.orange, 0.14)
-        pillBackground.layer.cornerRadius = 28 / 2
+        pillBackground.layer.cornerRadius = pillVisualHeight / 2
         pillBackground.isUserInteractionEnabled = false
         pillButton.insertSubview(pillBackground, at: 0)
         NSLayoutConstraint.activate([
