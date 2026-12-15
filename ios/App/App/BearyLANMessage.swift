@@ -19,6 +19,10 @@ struct BearyLANMessage {
         static let pairHello = "pair-hello"
         static let pairKey = "pair-key"
         static let pairError = "pair-error"
+        static let pairDiscHello = "pair-disc-hello"
+        static let pairDiscChallenge = "pair-disc-challenge"
+        static let pairDiscAccept = "pair-disc-accept"
+        static let pairDiscReject = "pair-disc-reject"
     }
 
     /// Request/response correlation. Media-part acks reuse
