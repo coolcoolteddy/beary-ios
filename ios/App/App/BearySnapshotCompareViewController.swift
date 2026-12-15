@@ -21,14 +21,41 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
     private let entryId: String
     private var snapshot: BearyEntrySnapshot
+    /// 打开弹窗时冻结的当前版文字（标题＋正文同 displayText 口径）；
+    /// nil＝拿不到当前版（冲突副本原篇已暗格／上锁／删除），只显快照原文不对比。
+    private let frozenCurrentText: String?
+    /// 后台 diff 结果缓存：动态字号重排只重渲染、不重算。
+    private var diffResult: BearySnapshotDiff.Result?
+    private var diffWorkItem: DispatchWorkItem?
+    private var diffGeneration = 0
+    /// 跨线程取消标记（锁保护）：后台引擎只读它，不直读主线程的代次变量。
+    private let diffCancelLock = NSLock()
+    private var diffCancelledFlag = false
+    private func setDiffCancelled(_ value: Bool) {
+        diffCancelLock.lock(); diffCancelledFlag = value; diffCancelLock.unlock()
+    }
+    private func isDiffCancelled() -> Bool {
+        diffCancelLock.lock(); defer { diffCancelLock.unlock() }
+        return diffCancelledFlag
+    }
+    /// 渲染后每段在正文中的区间（点按命中用），与 diffResult.segments 同序。
+    private var segmentRanges: [NSRange] = []
+    /// 已展开的折叠删除段下标。
+    private var expandedCollapsed: Set<Int> = []
 
     private var starRequestInFlight = false
 
     private let titleLabel = UILabel()
     private let starButton = UIButton(type: .system)
     private let subtitleLabel = UILabel()
+    private let summaryLabel = UILabel()
     private let contentTextView = UITextView()
+    private let pinnedCard = UIView()
+    private let pinnedTextView = UITextView()
+    private let pinnedCloseButton = UIButton(type: .system)
     private let noteLabel = UILabel()
+    private var summaryHeightConstraint: NSLayoutConstraint?
+    private var pinnedHeightConstraint: NSLayoutConstraint?
     private let restoreButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("snapshot.restore", comment: ""))
     private var textHeightConstraint: NSLayoutConstraint?
 
@@ -45,11 +72,19 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     private static let maxTextHeight: CGFloat = 360
     private static let minTextHeight: CGFloat = 80
 
-    init(entryId: String, snapshot: BearyEntrySnapshot) {
+    init(entryId: String, snapshot: BearyEntrySnapshot, currentTitle: String? = nil, currentContent: String? = nil) {
         self.entryId = entryId
         self.snapshot = snapshot
+        // 冻结当前版：弹窗打开后原篇再改也不漂移（标题有则占首行同快照口径）。
+        if let currentContent = currentContent {
+            self.frozenCurrentText = Self.displayText(title: currentTitle, content: currentContent)
+        } else {
+            self.frozenCurrentText = nil
+        }
         super.init(nibName: nil, bundle: nil)
     }
+
+    deinit { diffWorkItem?.cancel() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -78,6 +113,15 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         subtitleLabel.text = snapshot.displayDateString.isEmpty ? NSLocalizedString("snapshot.saved", comment: "") : String(format: NSLocalizedString("snapshot.saved_at", comment: ""), snapshot.displayDateString)
         view.addSubview(subtitleLabel)
 
+        // 对比摘要＋图例：diff 算完才显（先显快照原文，算完一次渲染防闪跳）。
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = BearyDynamicType.captionFont()
+        summaryLabel.adjustsFontForContentSizeCategory = true
+        summaryLabel.textColor = BearyColors.gray
+        summaryLabel.numberOfLines = 0
+        summaryLabel.isHidden = true
+        view.addSubview(summaryLabel)
+
         contentTextView.translatesAutoresizingMaskIntoConstraints = false
         contentTextView.isEditable = false
         contentTextView.isScrollEnabled = true
@@ -85,7 +129,40 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         contentTextView.textContainerInset = .zero
         contentTextView.textContainer.lineFragmentPadding = 0
         applyContentText()
+        // 点按／长按改动段钉住原句卡（长按仅辅助，不与滚动抢：
+        // 文本不可选、长按不触发选字）。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(contentTapped(_:)))
+        tap.cancelsTouchesInView = false
+        contentTextView.addGestureRecognizer(tap)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(contentTapped(_:)))
+        longPress.minimumPressDuration = 0.35
+        longPress.cancelsTouchesInView = false
+        contentTextView.addGestureRecognizer(longPress)
         view.addSubview(contentTextView)
+
+        // 原句钉住卡：点按改动／删除／新增段出现，可滚动、可关闭，
+        // 不随松手消失（手指遮字、读不完是按住浮卡的旧问题）。
+        pinnedCard.translatesAutoresizingMaskIntoConstraints = false
+        pinnedCard.backgroundColor = BearyColors.surface2
+        pinnedCard.layer.cornerRadius = BearyCorners.single
+        pinnedCard.isHidden = true
+        view.addSubview(pinnedCard)
+        pinnedTextView.translatesAutoresizingMaskIntoConstraints = false
+        pinnedTextView.isEditable = false
+        pinnedTextView.backgroundColor = .clear
+        pinnedTextView.textContainerInset = .zero
+        pinnedTextView.textContainer.lineFragmentPadding = 0
+        pinnedTextView.font = BearyDynamicType.smallBodyFont()
+        pinnedTextView.adjustsFontForContentSizeCategory = true
+        pinnedTextView.textColor = BearyColors.ink
+        pinnedCard.addSubview(pinnedTextView)
+        pinnedCloseButton.translatesAutoresizingMaskIntoConstraints = false
+        pinnedCloseButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        pinnedCloseButton.tintColor = BearyColors.gray
+        pinnedCloseButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        pinnedCloseButton.addTarget(self, action: #selector(pinnedCloseTapped), for: .touchUpInside)
+        pinnedCloseButton.bearyAddPressFeedback()
+        pinnedCard.addSubview(pinnedCloseButton)
 
         noteLabel.translatesAutoresizingMaskIntoConstraints = false
         noteLabel.font = BearyDynamicType.captionFont()
@@ -102,6 +179,10 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
         let textHeight = contentTextView.heightAnchor.constraint(equalToConstant: Self.minTextHeight)
         textHeightConstraint = textHeight
+        let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 0)
+        summaryHeightConstraint = summaryHeight
+        let pinnedHeight = pinnedCard.heightAnchor.constraint(equalToConstant: 0)
+        pinnedHeightConstraint = pinnedHeight
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
@@ -116,12 +197,32 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             subtitleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             subtitleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
 
-            contentTextView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 16),
+            summaryLabel.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 8),
+            summaryLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            summaryLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            summaryHeight,
+
+            contentTextView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 16),
             contentTextView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             contentTextView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             textHeight,
 
-            noteLabel.topAnchor.constraint(equalTo: contentTextView.bottomAnchor, constant: 16),
+            pinnedCard.topAnchor.constraint(equalTo: contentTextView.bottomAnchor, constant: 12),
+            pinnedCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            pinnedCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            pinnedHeight,
+
+            pinnedTextView.topAnchor.constraint(equalTo: pinnedCard.topAnchor, constant: 12),
+            pinnedTextView.leadingAnchor.constraint(equalTo: pinnedCard.leadingAnchor, constant: 12),
+            pinnedTextView.trailingAnchor.constraint(equalTo: pinnedCloseButton.leadingAnchor, constant: -4),
+            pinnedTextView.bottomAnchor.constraint(equalTo: pinnedCard.bottomAnchor, constant: -12),
+
+            pinnedCloseButton.topAnchor.constraint(equalTo: pinnedCard.topAnchor),
+            pinnedCloseButton.trailingAnchor.constraint(equalTo: pinnedCard.trailingAnchor),
+            pinnedCloseButton.widthAnchor.constraint(equalToConstant: 44),
+            pinnedCloseButton.heightAnchor.constraint(equalToConstant: 44),
+
+            noteLabel.topAnchor.constraint(equalTo: pinnedCard.bottomAnchor, constant: 16),
             noteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             noteLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
 
@@ -131,6 +232,15 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             restoreButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.orange).height),
             restoreButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
+        startDiffIfNeeded()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // 关弹窗取消后台 diff，不留无主计算。
+        diffGeneration += 1
+        setDiffCancelled(true)
+        diffWorkItem?.cancel()
     }
 
     override func viewDidLayoutSubviews() {
@@ -147,7 +257,11 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             lastMeasuredWidth = -1
             // 大字号实时变化：正文富文本按当前字号重算重赋
             // （标题／副行／提示走 adjustsFontForContentSizeCategory 自动跟随）。
-            applyContentText()
+            if diffResult != nil {
+                renderDiff()
+            } else {
+                applyContentText()
+            }
         }
     }
 
@@ -210,6 +324,203 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         // 记号原文会露出来）；行高/断行口径与原来一致。快照不存图片，
         // [gif:] 记号按既有兜底留原文。
         contentTextView.attributedText = BearyText.inlineAttributedText(from: Self.displayText(title: snapshot.title, content: snapshot.content ?? ""), font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: nil)
+    }
+
+
+    // MARK: - 与当前版对比（小细节6）
+
+    /// 后台算 diff：正文先显快照原文，算完一次渲染（防闪跳）；
+    /// 代次＋取消标记双守，关弹窗／重开不串结果。
+    private func startDiffIfNeeded() {
+        guard let current = frozenCurrentText else { return }
+        let old = Self.displayText(title: snapshot.title, content: snapshot.content ?? "")
+        diffGeneration += 1
+        setDiffCancelled(false)
+        let generation = diffGeneration
+        let item = DispatchWorkItem { [weak self] in
+            // 取消口径：关弹窗推进代次，引擎周期检查代次即退出。
+            let result = BearySnapshotDiff.compute(old: old, new: current,
+                                                   isCancelled: { self?.isDiffCancelled() ?? true })
+            DispatchQueue.main.async {
+                guard let self = self, self.diffGeneration == generation, let result = result else { return }
+                self.diffResult = result
+                self.renderDiff()
+            }
+        }
+        diffWorkItem = item
+        DispatchQueue.global(qos: .userInitiated).async(execute: item)
+    }
+
+    /// 按缓存的 diff 结果渲染：动态字号变化只走这里，不重算。
+    /// 改动＝橙底纹＋下划线（不只靠颜色）；删除＝灰红删除线；
+    /// 新增＝淡显＋下划线；折叠删除＝一行占位，点按展开。
+    private func renderDiff() {
+        guard let result = diffResult else { return }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
+        paragraph.lineBreakMode = .byCharWrapping
+        let font = BearyDynamicType.smallBodyFont()
+        let base: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: paragraph,
+        ]
+        let attributed = NSMutableAttributedString()
+        segmentRanges = []
+        for (index, segment) in result.segments.enumerated() {
+            let start = attributed.length
+            switch segment.kind {
+            case .unchanged:
+                attributed.append(NSAttributedString(string: segment.newText, attributes: base))
+            case .changed:
+                let piece = NSMutableAttributedString(string: segment.newText, attributes: base)
+                if let range = segment.highlightRangeInNew, range.length > 0 {
+                    piece.addAttributes([
+                        .backgroundColor: BearyColors.orange.withAlphaComponent(0.85),
+                        .foregroundColor: BearyColors.onBrand,
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    ], range: range)
+                } else {
+                    piece.addAttributes([
+                        .backgroundColor: BearyColors.orange.withAlphaComponent(0.35),
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    ], range: NSRange(location: 0, length: piece.length))
+                }
+                attributed.append(piece)
+            case .added:
+                var attrs = base
+                attrs[.foregroundColor] = BearyColors.ink.withAlphaComponent(0.75)
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = BearyColors.orange
+                attributed.append(NSAttributedString(string: segment.newText, attributes: attrs))
+            case .deleted:
+                var attrs = base
+                attrs[.foregroundColor] = BearyColors.destructiveText.withAlphaComponent(0.75)
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attributed.append(NSAttributedString(string: segment.oldText, attributes: attrs))
+            case .collapsedDeleted:
+                if expandedCollapsed.contains(index) {
+                    var attrs = base
+                    attrs[.foregroundColor] = BearyColors.destructiveText.withAlphaComponent(0.75)
+                    attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    attributed.append(NSAttributedString(string: segment.oldText, attributes: attrs))
+                } else {
+                    var attrs = base
+                    attrs[.foregroundColor] = BearyColors.gray
+                    attrs[.font] = BearyDynamicType.captionFont()
+                    let text = String(format: NSLocalizedString("snapshot.diff.collapsed", comment: ""), segment.collapsedCount)
+                    attributed.append(NSAttributedString(string: text + "\n", attributes: attrs))
+                }
+            }
+            segmentRanges.append(NSRange(location: start, length: attributed.length - start))
+        }
+        if result.isNoChange {
+            // 无变化空态：正文照显当前版，摘要说清相同。
+            attributed.setAttributedString(NSAttributedString(
+                string: frozenCurrentText ?? "", attributes: base))
+            segmentRanges = []
+        }
+        contentTextView.attributedText = attributed
+        updateSummary(result)
+        updateDiffAccessibility(result)
+        // 正文高度随对比渲染变化：量高缓存失效，下一帧重算。
+        lastTextMeasuredWidth = -1
+        lastMeasuredWidth = -1
+        view.setNeedsLayout()
+    }
+
+    private func updateSummary(_ result: BearySnapshotDiff.Result) {
+        if result.isNoChange {
+            summaryLabel.text = NSLocalizedString("snapshot.diff.no_change", comment: "")
+        } else {
+            let counts = String(format: NSLocalizedString("snapshot.diff.summary", comment: ""),
+                                result.changedCount, result.addedCount, result.deletedCount)
+            summaryLabel.text = counts + " · " + NSLocalizedString("snapshot.diff.legend", comment: "")
+        }
+        summaryLabel.isHidden = false
+        let summaryWidth = max(view.bounds.width - 32, 200)
+        summaryLabel.preferredMaxLayoutWidth = summaryWidth
+        summaryHeightConstraint?.constant = summaryLabel.sizeThatFits(
+            CGSize(width: summaryWidth, height: .greatestFiniteMagnitude)).height
+    }
+
+    /// VoiceOver：摘要进标签，改动段给自定义动作逐个查看原句（上限 20）。
+    private func updateDiffAccessibility(_ result: BearySnapshotDiff.Result) {
+        contentTextView.accessibilityLabel = summaryLabel.text
+        var actions: [UIAccessibilityCustomAction] = []
+        var ordinal = 0
+        for (index, segment) in result.segments.enumerated() where segment.isActionable {
+            ordinal += 1
+            if ordinal > 20 { break }
+            let name = String(format: NSLocalizedString("snapshot.diff.view_change", comment: ""), ordinal)
+            actions.append(UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                self?.showPinned(forSegmentAt: index)
+                return true
+            })
+        }
+        contentTextView.accessibilityCustomActions = actions.isEmpty ? nil : actions
+    }
+
+    @objc private func contentTapped(_ gesture: UIGestureRecognizer) {
+        if let longPress = gesture as? UILongPressGestureRecognizer, longPress.state != .began { return }
+        guard let result = diffResult else { return }
+        // 手势点转 textContainer 坐标：加滚动偏移、减内边距（现为零也照减，
+        // 以后改 inset 不错位）；点在空白处 glyph 矩形不含点则不命中。
+        var point = gesture.location(in: contentTextView)
+        point.x += contentTextView.contentOffset.x - contentTextView.textContainerInset.left
+        point.y += contentTextView.contentOffset.y - contentTextView.textContainerInset.top
+        let layoutManager = contentTextView.layoutManager
+        let textContainer = contentTextView.textContainer
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(for: point, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return }
+        let glyphRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        guard glyphRect.insetBy(dx: -4, dy: -4).contains(point) else { return }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard let index = segmentRanges.firstIndex(where: { NSLocationInRange(charIndex, $0) }),
+              result.segments[index].isActionable else { return }
+        if result.segments[index].kind == .collapsedDeleted, !expandedCollapsed.contains(index) {
+            expandedCollapsed.insert(index)
+            renderDiff()
+            return
+        }
+        showPinned(forSegmentAt: index)
+    }
+
+    /// 钉住原句卡：改动显原句、删除显已删除原文、新增显新增句；
+    /// 卡内可滚动、点关闭收起，不随松手消失。
+    private func showPinned(forSegmentAt index: Int) {
+        guard let result = diffResult, index < result.segments.count else { return }
+        let segment = result.segments[index]
+        let title: String
+        let body: String
+        switch segment.kind {
+        case .changed:
+            title = NSLocalizedString("snapshot.diff.original", comment: "")
+            body = segment.oldText
+        case .deleted, .collapsedDeleted:
+            title = NSLocalizedString("snapshot.diff.deleted", comment: "")
+            body = segment.oldText
+        case .added:
+            title = NSLocalizedString("snapshot.diff.added", comment: "")
+            body = segment.newText
+        case .unchanged:
+            return
+        }
+        pinnedTextView.text = title + "：" + body.trimmingCharacters(in: .whitespacesAndNewlines)
+        pinnedCard.isHidden = false
+        // 卡高按内容撑、上限 120 内部滚动。
+        let width = max(view.bounds.width - 32 - 68, 200)
+        let fitting = pinnedTextView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        pinnedHeightConstraint?.constant = min(max(fitting.height + 24, 48), 120)
+        lastMeasuredWidth = -1
+        view.setNeedsLayout()
+        UIAccessibility.post(notification: .layoutChanged, argument: pinnedTextView)
+    }
+
+    @objc private func pinnedCloseTapped() {
+        pinnedCard.isHidden = true
+        pinnedHeightConstraint?.constant = 0
+        lastMeasuredWidth = -1
+        view.setNeedsLayout()
     }
 
     private func refreshStarButton() {
@@ -304,8 +615,8 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 // MARK: - 弹出（公告底 sheet 同款容器口径）
 
 extension BearySnapshotPreviewViewController {
-    static func show(from presenter: UIViewController, entryId: String, snapshot: BearyEntrySnapshot, onStarChanged: ((Int, Bool) -> Void)?, onStarPending: ((Int, Bool?) -> Void)? = nil, onRestoreToEditor: ((BearyEntrySnapshot) -> Void)?) {
-        let sheet = BearySnapshotPreviewViewController(entryId: entryId, snapshot: snapshot)
+    static func show(from presenter: UIViewController, entryId: String, snapshot: BearyEntrySnapshot, currentTitle: String? = nil, currentContent: String? = nil, onStarChanged: ((Int, Bool) -> Void)?, onStarPending: ((Int, Bool?) -> Void)? = nil, onRestoreToEditor: ((BearyEntrySnapshot) -> Void)?) {
+        let sheet = BearySnapshotPreviewViewController(entryId: entryId, snapshot: snapshot, currentTitle: currentTitle, currentContent: currentContent)
         sheet.onStarChanged = onStarChanged
         sheet.onStarPending = onStarPending
         sheet.onRestoreToEditor = onRestoreToEditor

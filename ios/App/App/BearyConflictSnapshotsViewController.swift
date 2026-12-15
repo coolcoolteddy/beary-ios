@@ -325,10 +325,18 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         let snapshot = snapshots[rowView.tag]
         // 点行进现有快照预览（本地副本 id 为 nil，预览页不显星标钮）；
         // 恢复时原篇还在才交宿主开编辑器，已不在则关预览 toast 说明。
+        // 当前版只在原篇可读（未暗格／未上锁）时冻结传入对比；
+        // 拿不到就只显快照原文，不把锁内文字带进预览。
+        let currentEntry = (snapshot.entryId ?? "").isEmpty ? nil
+            : (BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [snapshot.entryId ?? ""])
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [snapshot.entryId ?? ""]))?.first
+        let readableCurrent = (currentEntry?.isArchived == false && currentEntry?.isFaceLocked == false) ? currentEntry : nil
         BearySnapshotPreviewViewController.show(
             from: self,
             entryId: snapshot.entryId ?? "",
             snapshot: snapshot,
+            currentTitle: readableCurrent?.title,
+            currentContent: readableCurrent?.content,
             onStarChanged: nil,
             onRestoreToEditor: { [weak self] snapshot in
                 guard let self = self else { return }

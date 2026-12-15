@@ -221,3 +221,358 @@ enum BearySnapshotCache {
         }
     }
 }
+
+// MARK: - 快照与当前版对比（小细节6，2026-12-15 Li 批准、三方修正版）
+//
+// 纯 Foundation 引擎：段落对齐（LCS）→ 段内句对齐（LCS）→ 相似句配对
+// 只标字级差异片段；低相似拆成删除＋新增。新增句原位淡显、删除句
+// 删除线留原位由 UI 层渲染，本层只给段与计数。
+// 上限与取消：总字数或对齐表超限时降为段落级（只做段落精确对齐，
+// 不再句配对）；isCancelled 在 DP 与配对循环里周期检查，取消回 nil。
+// [mood:] 记号先剥掉（与 bodySentences 同口径）：对比正文按纯文本
+// 排版算高亮区间，记号渲染成图会让区间错位。
+
+enum BearySnapshotDiff {
+    enum SegmentKind {
+        case unchanged
+        case changed
+        case added
+        case deleted
+        /// 大量连续删除折叠成一段，oldText 为全部被删文字，UI 点按展开。
+        case collapsedDeleted
+    }
+
+    struct Segment {
+        var kind: SegmentKind
+        var oldText: String
+        var newText: String
+        /// changed 时 newText 内真正改动的字级区间（NSString 口径）。
+        var highlightRangeInNew: NSRange?
+        /// collapsedDeleted 折叠的删除段数。
+        var collapsedCount: Int = 0
+
+        var displayText: String {
+            switch kind {
+            case .deleted, .collapsedDeleted: return oldText
+            case .unchanged, .changed, .added: return newText
+            }
+        }
+        var isActionable: Bool { kind != .unchanged }
+    }
+
+    struct Result {
+        var segments: [Segment]
+        var changedCount: Int
+        var addedCount: Int
+        var deletedCount: Int
+        var isNoChange: Bool { changedCount == 0 && addedCount == 0 && deletedCount == 0 }
+    }
+
+    /// 超过此总字数降段落级；对齐表（n×m）超过此格数同样降级/放弃句级。
+    private static let paragraphOnlyCharLimit = 80_000
+    private static let alignCellLimit = 400_000
+    private static let paragraphPairThreshold = 0.30
+    private static let sentencePairThreshold = 0.40
+    /// 连续删除超过此段数或字数折叠。
+    private static let collapseSegmentLimit = 3
+    private static let collapseCharLimit = 240
+
+    static func compute(old rawOld: String, new rawNew: String,
+                        isCancelled: () -> Bool = { false }) -> Result? {
+        let old = stripMoodMarkers(rawOld)
+        let new = stripMoodMarkers(rawNew)
+        if old == new {
+            return Result(segments: old.isEmpty ? [] : [Segment(kind: .unchanged, oldText: old, newText: new)],
+                          changedCount: 0, addedCount: 0, deletedCount: 0)
+        }
+        let paragraphOnly = old.count + new.count > paragraphOnlyCharLimit
+        let oldParagraphs = splitParagraphs(old)
+        let newParagraphs = splitParagraphs(new)
+        guard let blocks = align(oldParagraphs, newParagraphs, isCancelled: isCancelled) else {
+            // 段落对齐表都超限：整篇按一处改动给，不硬算。
+            if isCancelled() { return nil }
+            return makeResult([changedSegment(old: old, new: new)])
+        }
+        var segments: [Segment] = []
+        for block in blocks {
+            if isCancelled() { return nil }
+            switch block {
+            case .equal(let text):
+                segments.append(Segment(kind: .unchanged, oldText: text, newText: text))
+            case .replace(let olds, let news):
+                if paragraphOnly {
+                    segments += olds.map { Segment(kind: .deleted, oldText: $0, newText: "") }
+                    segments += news.map { Segment(kind: .added, oldText: "", newText: $0) }
+                } else {
+                    guard let paired = pairBlocks(olds: olds, news: news,
+                                                  threshold: paragraphPairThreshold,
+                                                  isCancelled: isCancelled) else { return nil }
+                    for item in paired {
+                        switch item {
+                        case .pair(let o, let n):
+                            guard let inner = sentenceDiff(old: o, new: n, isCancelled: isCancelled) else { return nil }
+                            segments += inner
+                        case .deleted(let o):
+                            segments.append(Segment(kind: .deleted, oldText: o, newText: ""))
+                        case .added(let n):
+                            segments.append(Segment(kind: .added, oldText: "", newText: n))
+                        }
+                    }
+                }
+            }
+        }
+        return makeResult(segments)
+    }
+
+    // MARK: 段内句级
+
+    private static func sentenceDiff(old: String, new: String,
+                                     isCancelled: () -> Bool) -> [Segment]? {
+        if old == new { return [Segment(kind: .unchanged, oldText: old, newText: new)] }
+        let oldSentences = splitSentences(old)
+        let newSentences = splitSentences(new)
+        guard let blocks = align(oldSentences, newSentences, isCancelled: isCancelled) else {
+            return isCancelled() ? nil : [changedSegment(old: old, new: new)]
+        }
+        var segments: [Segment] = []
+        for block in blocks {
+            if isCancelled() { return nil }
+            switch block {
+            case .equal(let text):
+                segments.append(Segment(kind: .unchanged, oldText: text, newText: text))
+            case .replace(let olds, let news):
+                guard let paired = pairBlocks(olds: olds, news: news,
+                                              threshold: sentencePairThreshold,
+                                              isCancelled: isCancelled) else { return nil }
+                for item in paired {
+                    switch item {
+                    case .pair(let o, let n): segments.append(changedSegment(old: o, new: n))
+                    case .deleted(let o): segments.append(Segment(kind: .deleted, oldText: o, newText: ""))
+                    case .added(let n): segments.append(Segment(kind: .added, oldText: "", newText: n))
+                    }
+                }
+            }
+        }
+        return segments
+    }
+
+    /// 相似句配对成 changed：公共前后缀之外才是改动片段，只高亮那段。
+    private static func changedSegment(old: String, new: String) -> Segment {
+        let oldChars = Array(old)
+        let newChars = Array(new)
+        var prefix = 0
+        while prefix < min(oldChars.count, newChars.count), oldChars[prefix] == newChars[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < min(oldChars.count, newChars.count) - prefix,
+              oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] {
+            suffix += 1
+        }
+        let head = String(newChars[..<prefix])
+        let middle = String(newChars[prefix..<(newChars.count - suffix)])
+        let range = NSRange(location: (head as NSString).length,
+                            length: (middle as NSString).length)
+        return Segment(kind: .changed, oldText: old, newText: new,
+                       highlightRangeInNew: range.length > 0 ? range : nil)
+    }
+
+    // MARK: 对齐（LCS）与配对
+
+    private enum Block {
+        case equal(String)
+        case replace(olds: [String], news: [String])
+    }
+
+    private enum Paired {
+        case pair(old: String, new: String)
+        case deleted(String)
+        case added(String)
+    }
+
+    /// 精确 LCS 对齐；表超限或取消回 nil（调用方降级）。
+    private static func align(_ olds: [String], _ news: [String],
+                              isCancelled: () -> Bool) -> [Block]? {
+        let n = olds.count
+        let m = news.count
+        if n == 0 { return news.isEmpty ? [] : [.replace(olds: [], news: news)] }
+        if m == 0 { return [.replace(olds: olds, news: [])] }
+        guard n * m <= alignCellLimit else { return nil }
+        var dp = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            if i % 64 == 0, isCancelled() { return nil }
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                dp[i][j] = olds[i] == news[j] ? dp[i + 1][j + 1] + 1 : max(dp[i + 1][j], dp[i][j + 1])
+            }
+        }
+        var blocks: [Block] = []
+        var pendingOld: [String] = []
+        var pendingNew: [String] = []
+        func flush() {
+            if !pendingOld.isEmpty || !pendingNew.isEmpty {
+                blocks.append(.replace(olds: pendingOld, news: pendingNew))
+                pendingOld = []
+                pendingNew = []
+            }
+        }
+        var i = 0
+        var j = 0
+        while i < n, j < m {
+            if olds[i] == news[j] {
+                flush()
+                blocks.append(.equal(olds[i]))
+                i += 1
+                j += 1
+            } else if dp[i + 1][j] >= dp[i][j + 1] {
+                pendingOld.append(olds[i])
+                i += 1
+            } else {
+                pendingNew.append(news[j])
+                j += 1
+            }
+        }
+        while i < n { pendingOld.append(olds[i]); i += 1 }
+        while j < m { pendingNew.append(news[j]); j += 1 }
+        flush()
+        return blocks
+    }
+
+    /// 替换块内按相似度贪心配对（保序输出：删除在前、配对/新增按新序）。
+    private static func pairBlocks(olds: [String], news: [String], threshold: Double,
+                                   isCancelled: () -> Bool) -> [Paired]? {
+        var usedOld = Set<Int>()
+        var matchForNew: [Int: Int] = [:]
+        // 候选对按相似度从高到低贪心占用，避免先到先得配错。
+        var candidates: [(score: Double, old: Int, new: Int)] = []
+        for (oi, o) in olds.enumerated() {
+            if isCancelled() { return nil }
+            for (ni, n) in news.enumerated() {
+                let score = similarity(o, n)
+                if score >= threshold { candidates.append((score, oi, ni)) }
+            }
+        }
+        for candidate in candidates.sorted(by: { $0.score > $1.score }) {
+            if usedOld.contains(candidate.old) || matchForNew[candidate.new] != nil { continue }
+            usedOld.insert(candidate.old)
+            matchForNew[candidate.new] = candidate.old
+        }
+        var result: [Paired] = []
+        for (oi, o) in olds.enumerated() where !usedOld.contains(oi) {
+            result.append(.deleted(o))
+        }
+        for (ni, n) in news.enumerated() {
+            if let oi = matchForNew[ni] {
+                result.append(.pair(old: olds[oi], new: n))
+            } else {
+                result.append(.added(n))
+            }
+        }
+        return result
+    }
+
+    /// Dice 二元组相似度（去空白后）；短文本回落字符集重合。
+    private static func similarity(_ a: String, _ b: String) -> Double {
+        let x = a.filter { !$0.isWhitespace }
+        let y = b.filter { !$0.isWhitespace }
+        if x.isEmpty || y.isEmpty { return 0 }
+        if x == y { return 1 }
+        // 短句二元组太少、阈值量化失真：4 字内只认包含关系。
+        if min(x.count, y.count) <= 4 {
+            return (x.contains(y) || y.contains(x)) ? 0.8 : 0
+        }
+        func bigrams(_ s: String) -> [String: Int] {
+            let chars = Array(s)
+            guard chars.count > 1 else { return [s: 1] }
+            var counts: [String: Int] = [:]
+            for i in 0..<(chars.count - 1) {
+                counts[String(chars[i...i + 1]), default: 0] += 1
+            }
+            return counts
+        }
+        let bx = bigrams(x)
+        let by = bigrams(y)
+        var overlap = 0
+        for (gram, count) in bx { overlap += min(count, by[gram] ?? 0) }
+        let total = bx.values.reduce(0, +) + by.values.reduce(0, +)
+        return total == 0 ? 0 : 2.0 * Double(overlap) / Double(total)
+    }
+
+    // MARK: 切分与收尾
+
+    private static func stripMoodMarkers(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\[mood:[^\]]*\]"#, with: "", options: .regularExpression)
+    }
+
+    /// 段落切分：换行附在段尾保留，拼回与原文一致。
+    private static func splitParagraphs(_ text: String) -> [String] {
+        var paragraphs: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if ch == "\n" {
+                paragraphs.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { paragraphs.append(current) }
+        return paragraphs
+    }
+
+    /// 句切分：句末标点与换行断句，标点留在句尾，拼回与原文一致。
+    private static func splitSentences(_ text: String) -> [String] {
+        var sentences: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if "。！？!?…；;".contains(ch) || ch == "\n" {
+                sentences.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { sentences.append(current) }
+        return sentences
+    }
+
+    private static func makeResult(_ segments: [Segment]) -> Result {
+        var changed = 0
+        var added = 0
+        var deleted = 0
+        for segment in segments {
+            switch segment.kind {
+            case .changed: changed += 1
+            case .added: added += 1
+            case .deleted: deleted += 1
+            case .unchanged, .collapsedDeleted: break
+            }
+        }
+        return Result(segments: collapseDeletions(segments),
+                      changedCount: changed, addedCount: added, deletedCount: deleted)
+    }
+
+    /// 大量连续删除折叠成一段（点按展开在 UI 层），避免删除线刷屏。
+    private static func collapseDeletions(_ segments: [Segment]) -> [Segment] {
+        var result: [Segment] = []
+        var run: [Segment] = []
+        func flushRun() {
+            let chars = run.reduce(0) { $0 + $1.oldText.count }
+            if run.count > collapseSegmentLimit || chars > collapseCharLimit {
+                result.append(Segment(kind: .collapsedDeleted,
+                                      oldText: run.map(\.oldText).joined(),
+                                      newText: "", collapsedCount: run.count))
+            } else {
+                result += run
+            }
+            run = []
+        }
+        for segment in segments {
+            if segment.kind == .deleted {
+                run.append(segment)
+            } else {
+                flushRun()
+                result.append(segment)
+            }
+        }
+        flushRun()
+        return result
+    }
+}
