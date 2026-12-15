@@ -35,7 +35,7 @@ extension BearyDetailViewController {
     /// 不再只读；+ 钮始终在行末，chip 点按一律走 emoteChipTapped。
     /// 2026-12-11 死 UI 二档：游客态藏 + 钮（点了只弹登录门，是死路）；
     /// 登录用户照常显示；已有回应 chip 照常显示，回应功能本身不动。
-    func renderEmotes() {
+    func renderEmotes(animateChip: Bool = false) {
         // 单贴口径（2026-12-15 Li 定）：没贴只显示 +，贴好只显示熊脸
         // chip（无 +），点 chip 打开弹窗换一个或点已贴的取消。
         for sub in emoteFlowView.subviews { sub.removeFromSuperview() }
@@ -47,12 +47,14 @@ extension BearyDetailViewController {
             chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()
             emoteFlowView.addSubview(chip)
+            if animateChip { BearyBearResponse.popIn(chip) }
             chipKeys = [key]
         } else {
             let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
             add.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
             emoteAddButton = add
             emoteFlowView.addSubview(add)
+            if animateChip { BearyBearResponse.popIn(add) }
         }
         emoteFlowView.isHidden = false
         settleEmoteFlowHeight()
@@ -65,15 +67,16 @@ extension BearyDetailViewController {
         let previous = entry
         let updated = BearyBearResponse.applying(key: key, to: entry)
         entry = updated
-        renderEmotes()
+        renderEmotes(animateChip: true)
         BearyBearResponse.persist(entry: updated)
-        BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] ok in
-            // 回滚竞态守卫：期间又选了别的回应时不覆盖新选择。
-            guard let self = self, !ok,
-                  BearyBearResponse.currentKey(entry: self.entry) == BearyBearResponse.currentKey(entry: updated) else { return }
-            self.entry.emotes = previous.emotes
-            self.renderEmotes()
-            BearyBearResponse.persist(entry: previous)
+        BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
+            // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
+            // 回滚到服务端确认态（见 BearyBearResponse.submit）；
+            // 已被新选择取代时回 nil，这里什么都不动。
+            guard let self = self, let rollback = rollback else { return }
+            self.entry.emotes = rollback.emotes
+            self.renderEmotes(animateChip: true)
+            BearyBearResponse.persist(entry: rollback)
             BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
         }
     }

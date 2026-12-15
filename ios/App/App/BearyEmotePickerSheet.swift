@@ -118,75 +118,192 @@ enum BearyBearResponse {
         return updated
     }
 
+    /// 回应 chip 入场（审计 1215 可补充③）：单 chip 0.14s 淡入＋
+    /// 0.92→1 缩放，只动 opacity/transform；减动效或未进窗口直设终值
+    /// （不动 alpha，chip 出生即终值）。时间线与详情共用。
+    static let chipPopDuration: TimeInterval = 0.14
+
+    static func popIn(_ view: UIView) {
+        guard BearyMotion.animated(true), view.window != nil else { return }
+        view.alpha = 0
+        view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        UIView.animate(withDuration: chipPopDuration, delay: 0,
+                       options: [.curveEaseOut, .allowUserInteraction]) {
+            view.alpha = 1
+            view.transform = .identity
+        } completion: { _ in
+            // 被复用/打断也不留半透明残留，终值钉死。
+            view.alpha = 1
+            view.transform = .identity
+        }
+    }
+
     /// 本地落盘（游客/只留本机/本地独有篇同样落本地，重启不丢）。
+    /// 只补丁 emotes 字段（同 patchPinned 口径）：整篇 upsert 会拿选
+    /// 回应那一刻的旧 entry 覆盖期间的正文编辑，回滚落盘更晚、更危险；
+    /// 盘上无此篇（首落盘）才回落整篇 upsert。
     static func persist(entry: Entry) {
         let accountId = BearyDiaryPin.pinAccountId(for: entry)
+        let emotes = entry.emotes
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            if let entryId = entry.id, !entryId.isEmpty,
+               patchEmotes(accountId: accountId, entryId: entryId, emotes: emotes) {
+                return
+            }
             _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
         }
     }
 
+    /// 按 id 在日文件里只改 emotes，不整篇替换（防覆盖编辑）。
+    /// 回 true 表示盘上找到此篇（写盘成败不论，失败也不整篇覆盖）；
+    /// 盘上无此篇回 false，调用方才回落 upsertEntry 首落盘。
+    private static func patchEmotes(accountId: Int, entryId: String, emotes: [EmoteCount]?) -> Bool {
+        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in names where name.hasSuffix(".json") {
+            let dayKey = String(name.dropLast(".json".count))
+            guard var entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            guard entries.contains(where: { $0.id == entryId }) else { continue }
+            for index in entries.indices where entries[index].id == entryId {
+                entries[index].emotes = emotes
+            }
+            _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
+            return true
+        }
+        return false
+    }
+
     /// 服务端同步：postEmote 是同 key 切换，替换要先撤旧 mine（含旧数据
     /// 多条 mine，逐个撤）再贴新 key，串行发；本地篇/游客不发。
-    /// 任一步失败回 false，调用方回滚到 previous。
-    /// 服务端切换串行队列：连点两次时后一次等前一次落定再发，
-    /// 防两组 toggle 交错把服务端切反。
+    /// completion 回 nil 表示无需回滚（成功，或已被更新的选择取代、
+    /// 由后一请求对账）；回非 nil 表示本请求是最新选择且服务端没落定，
+    /// 调用方须回滚到该 entry——它按服务端确认态重建，不是选之前的
+    /// 乐观 previous（连点 A→B 且 A 失败时 previous 的 A 从未上过服务端，
+    /// 拿它算 toggle 会把 A 误贴回去、或回滚盖掉 B）。
+    /// 串行队列防 toggle 交错；每篇一个 generation token 防旧请求
+    /// 失败回滚盖新选择（A→B→A 时旧 A 失败、当前 key 又是 A，
+    /// 只比 key 的旧守卫会误回滚）；confirmedMine 记服务端已确认的
+    /// mine 集，toggle 清单在真正执行时按它现算，不按乐观 previous。
     private static var submitBusy = false
     private static var submitQueue: [() -> Void] = []
+    private static var generationByEntry: [String: Int] = [:]
+    private static var confirmedMineByEntry: [String: Set<String>] = [:]
+    private static var pendingByEntry: [String: Int] = [:]
 
-    static func submit(previous: Entry, updated: Entry, completion: @escaping (Bool) -> Void) {
+    static func submit(previous: Entry, updated: Entry, completion: @escaping (Entry?) -> Void) {
+        let entryId = updated.id ?? ""
+        let generation = (generationByEntry[entryId] ?? 0) + 1
+        generationByEntry[entryId] = generation
+        // 本篇无在途请求时 previous 即服务端实况（可能刚被同步刷新），
+        // 以它重置确认态；有在途时 previous 含乐观成分，不能当基线。
+        if (pendingByEntry[entryId] ?? 0) == 0, !entryId.isEmpty {
+            confirmedMineByEntry[entryId] = Set((previous.emotes ?? [])
+                .filter { $0.mine == true }
+                .compactMap { $0.emote }
+                .filter { validKeys.contains($0) })
+        }
+        pendingByEntry[entryId] = (pendingByEntry[entryId] ?? 0) + 1
         if submitBusy {
-            submitQueue.append { submit(previous: previous, updated: updated, completion: completion) }
+            submitQueue.append {
+                runSubmit(previous: previous, updated: updated, generation: generation, completion: completion)
+            }
             return
         }
+        runSubmit(previous: previous, updated: updated, generation: generation, completion: completion)
+    }
+
+    private static func runSubmit(previous: Entry, updated: Entry, generation: Int,
+                                  completion: @escaping (Entry?) -> Void) {
         submitBusy = true
-        submitNow(previous: previous, updated: updated) { ok in
-            submitBusy = false
-            completion(ok)
-            if !submitQueue.isEmpty {
+        submitNow(previous: previous, updated: updated, generation: generation) { rollback in
+            let entryId = updated.id ?? ""
+            pendingByEntry[entryId] = max(0, (pendingByEntry[entryId] ?? 1) - 1)
+            // busy 保持到 completion 返回：completion 里若再 submit
+            // 只能入队排在已有队列之后，不与下一项并发串账。
+            completion(rollback)
+            if submitQueue.isEmpty {
+                submitBusy = false
+            } else {
                 let next = submitQueue.removeFirst()
                 next()
             }
         }
     }
 
-    private static func submitNow(previous: Entry, updated: Entry, completion: @escaping (Bool) -> Void) {
+    private static func submitNow(previous: Entry, updated: Entry, generation: Int,
+                                  completion: @escaping (Entry?) -> Void) {
         guard BearyDiaryPin.needsServer(updated),
               let entryId = updated.id, !entryId.isEmpty else {
-            completion(true)
+            completion(nil)
             return
         }
+        let confirmed = confirmedMineByEntry[entryId] ?? []
         let newKey = currentKey(entry: updated)
-        var toggles: [String] = []
-        for item in previous.emotes ?? [] where item.mine == true {
-            if let key = item.emote, validKeys.contains(key), key != newKey, !toggles.contains(key) {
-                toggles.append(key)
-            }
+        let target: Set<String> = newKey.map { [$0] } ?? []
+        // 先撤确认态里多余的（含旧数据多条 mine），再贴目标里缺的；
+        // 目标已在确认态里（旧数据选了非首条）时不 toggle，防切掉。
+        var toggles = confirmed.subtracting(target).sorted()
+        toggles.append(contentsOf: target.subtracting(confirmed).sorted())
+
+        func applyConfirmedToggle(_ key: String) {
+            var mine = confirmedMineByEntry[entryId] ?? []
+            if mine.contains(key) { mine.remove(key) } else { mine.insert(key) }
+            confirmedMineByEntry[entryId] = mine
         }
-        // 新 key 已在旧 mine 里（旧数据多条时选了非首条）时服务端已贴，
-        // 不能再 toggle，否则会被切掉。
-        let previousMine = Set((previous.emotes ?? []).filter { $0.mine == true }.compactMap { $0.emote })
-        if let newKey = newKey, !previousMine.contains(newKey) {
-            toggles.append(newKey)
+        func finishFailure() {
+            // 已被更新的选择取代：不回滚，后一请求按确认态对账到最新选择。
+            guard generationByEntry[entryId] == generation else {
+                completion(nil)
+                return
+            }
+            // 回滚到服务端确认态：非 mine 旧数据保留，mine 按确认集重建。
+            var rollback = updated
+            var list = (updated.emotes ?? []).filter { $0.mine != true }
+            // 旧数据多条 mine 时按 previous 的原序排（首条即显示条），
+            // 确认态里多出的（补偿失败残留）排在后面。
+            let confirmedMine = confirmedMineByEntry[entryId] ?? []
+            var ordered = (previous.emotes ?? [])
+                .filter { $0.mine == true }
+                .compactMap { $0.emote }
+                .filter { confirmedMine.contains($0) }
+            ordered.append(contentsOf: confirmedMine.subtracting(ordered).sorted())
+            for key in ordered {
+                list.append(EmoteCount(emote: key, count: 1, mine: true))
+            }
+            rollback.emotes = list
+            completion(rollback)
         }
         func sendNext(_ index: Int) {
-            guard index < toggles.count else { completion(true); return }
+            guard index < toggles.count else { completion(nil); return }
             BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { result in
                 DispatchQueue.main.async {
                     switch result {
-                    case .success: sendNext(index + 1)
+                    case .success:
+                        applyConfirmedToggle(toggles[index])
+                        sendNext(index + 1)
                     case .failure:
-                        // 多步切换非原子：已成功的逐个切回去补偿，
-                        // 服务端恢复 previous 后才报失败让调用方回滚本地。
+                        // 多步切换非原子：已成功的逐个切回去补偿。
                         compensate(index - 1)
                     }
                 }
             }
         }
         func compensate(_ index: Int) {
-            guard index >= 0 else { completion(false); return }
-            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { _ in
-                DispatchQueue.main.async { compensate(index - 1) }
+            guard index >= 0 else { finishFailure(); return }
+            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success:
+                        applyConfirmedToggle(toggles[index])
+                    case .failure:
+                        // 补偿失败不再吞：确认态保留实际服务端状态，
+                        // finishFailure 按它回滚本地并由调用方 toast，
+                        // 用户看到的即服务端实况，不假装已恢复。
+                        BearyLog.debug(tag: "BearyBearResponse",
+                                       "compensate failed entry=%@ key=%@", entryId, toggles[index])
+                    }
+                    compensate(index - 1)
+                }
             }
         }
         sendNext(0)
