@@ -179,20 +179,4 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         for overlay in rowGIFOverlays.values { overlay.update() }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        // CGColor 只在赋值时解析一次：深浅切换时重刷行框与行内两钮描边；
-        // 失败态重试钮边框改由 BearyStateView 内 trait 处理，本页不再重刷。
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-            for rowView in rowViewsByIdentifier.values {
-                rowView.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-            for entry in restoreEntries {
-                entry.button.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-            for entry in purgeEntries {
-                entry.button.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-        }
-    }
 }

@@ -179,7 +179,6 @@ extension BearyTrashViewController {
         let rowView = UIView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.borderWidth = 0
-        rowView.layer.bearyDynamicBorderColor = BearyColors.line
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -237,9 +236,9 @@ extension BearyTrashViewController {
         // 扫查组：此前裸 13pt；钮钉高 44，走 cappedFont（上限 20，不撑破）。
         restoreButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         restoreButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        restoreButton.layer.applyLineBorder()
+        restoreButton.layer.borderWidth = 0
         restoreButton.layer.cornerRadius = BearyCorners.single
-        restoreButton.backgroundColor = BearyColors.bg
+        restoreButton.backgroundColor = BearyColors.surface2
         restoreButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14) // beary-lint: allow
         // B-G14: button fixed height 44 (was >= 44).
         restoreButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -275,9 +274,9 @@ extension BearyTrashViewController {
         purgeButton.imageView?.contentMode = .scaleAspectFit
         purgeButton.tintColor = BearyColors.destructiveText
         purgeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
-        purgeButton.layer.applyLineBorder()
+        purgeButton.layer.borderWidth = 0
         purgeButton.layer.cornerRadius = BearyCorners.single
-        purgeButton.backgroundColor = BearyColors.bg
+        purgeButton.backgroundColor = BearyColors.surface2
         purgeButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14) // beary-lint: allow
         // B-G14: button fixed height 44 (was >= 44).
         purgeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true

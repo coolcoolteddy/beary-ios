@@ -387,14 +387,14 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.translatesAutoresizingMaskIntoConstraints = false
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.bg
-        card.layer.applyLineBorder() // polish-p3-14
+        card.backgroundColor = BearyColors.surface1
+        card.layer.borderWidth = 0
         card.layer.cornerRadius = 25 // beary-lint: allow 截图一比一价格卡圆角
-        // 气泡：白底描边、微倾、压卡片顶边，横向约在卡片 1/3 处。
+        // 气泡：微明度底、无外框线、微倾、压卡片顶边，横向约在卡片 1/3 处。
         let bubble = UIView()
         bubble.translatesAutoresizingMaskIntoConstraints = false
-        bubble.backgroundColor = BearyColors.bg
-        bubble.layer.applyLineBorder() // polish-p3-14
+        bubble.backgroundColor = BearyColors.surface2
+        bubble.layer.borderWidth = 0
         bubble.layer.cornerRadius = 11 // beary-lint: allow 气泡半高圆角
         bubble.layer.masksToBounds = false
         let bubbleLabel = UILabel()
@@ -411,8 +411,8 @@ final class BearyPlusPageViewController: UIViewController {
         ])
         let bubbleTail = UIView()
         bubbleTail.translatesAutoresizingMaskIntoConstraints = false
-        bubbleTail.backgroundColor = BearyColors.bg
-        bubbleTail.layer.applyLineBorder()
+        bubbleTail.backgroundColor = BearyColors.surface2
+        bubbleTail.layer.borderWidth = 0
         bubbleTail.transform = CGAffineTransform(rotationAngle: .pi / 4)
         bubbleTail.isUserInteractionEnabled = false
         bubble.addSubview(bubbleTail)

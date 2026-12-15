@@ -120,9 +120,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private var pageOneCard: UIView?
     private var pageOneRuleWrap: UIView?
 
-    // 演示卡片（描边为动态色，深浅切换时由 refreshDynamicBorders 重刷）。
-    private var demoCards: [UIView] = []
-
     // 第 3 页元素。
     private var cheerBearHeight: NSLayoutConstraint?
     private var cursorView: UIView?
@@ -183,8 +180,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
-        // 动态色背景自动跟随；CGColor 快照的边框须手动重刷；印章静态图按深浅重取。
-        refreshDynamicBorders()
+        // 动态色背景自动跟随；印章静态图按深浅重取。
         if let stampImageView = stampImageView {
             stampImageView.image = BearyEmoteImages.image(for: "hug", dark: traitCollection.userInterfaceStyle == .dark)
         }
@@ -424,14 +420,14 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     // MARK: - 演示卡共用件
 
-    /// 演示日记卡（surface1 底、1px 细线边框、圆角 18、内边距 22／22／24，预览口径）。
+    /// 演示日记卡（surface1 微明度底、无外框线、圆角 18、内边距 22／22／24，预览口径）。
     /// 返回卡片与内容栈；各页往内容栈里加演示元素。
     private func makeDemoCard() -> (card: UIView, content: UIStackView) {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
         card.backgroundColor = BearyColors.surface1
         card.layer.cornerRadius = 18
-        card.layer.applyLineBorder()
+        card.layer.borderWidth = 0
         let content = UIStackView()
         content.translatesAutoresizingMaskIntoConstraints = false
         content.axis = .vertical
@@ -532,7 +528,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
         let (card, content) = makeDemoCard()
         pageOneCard = card
-        demoCards.append(card)
         let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         // 卡内提示（20 semibold 衬线，预览同款；规范衬线 11 处只含页标题，此处跟预览走）。
@@ -588,7 +583,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         ])
 
         let (card, content) = makeDemoCard()
-        demoCards.append(card)
         let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         let line1 = makePlaceholderLine(fraction: 1.0)
@@ -637,7 +631,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         stack.addArrangedSubview(cheerWrap)
 
         let (card, content) = makeDemoCard()
-        demoCards.append(card)
         let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         // 输入态：闪烁光标＋44% 占位线。
@@ -1169,14 +1162,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         dismiss(animated: BearyMotion.animated(true))
     }
 
-    // MARK: - 动态描边刷新（CGColor 快照须在深浅切换时手动重刷）
-
-    private func refreshDynamicBorders() {
-        for card in demoCards {
-            card.layer.bearyDynamicBorderColor = BearyColors.line
-        }
-        // 印章描边为固定橙，不随深浅变，无需重刷。
-    }
 }
 
 // MARK: - 约束优先级工具
