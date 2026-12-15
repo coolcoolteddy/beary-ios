@@ -1860,7 +1860,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         // × 不放在顶栏里（顶栏不接手势、点按要透给滚动视图翻页），而是直接挂在
         // view 上、与标题行右端对齐；封面页与顶栏一起隐藏（封面自带 ×）。
         topBarCloseButton.translatesAutoresizingMaskIntoConstraints = false
-        topBarCloseButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        topBarCloseButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         topBarCloseButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         topBarCloseButton.accessibilityLabel = NSLocalizedString("annual_report.close", comment: "")
         view.addSubview(topBarCloseButton)
@@ -2649,7 +2649,7 @@ private extension BearyAnnualReportViewController {
         // 封面 ×（顶 16、右 20，44pt 命中；顶栏只在第 2 页起显示，封面自带 ×）。
         let closeButton = BearyGlassButton.navCircle(type: .system)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         closeButton.tintColor = AnnualReportPalette.ink
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.accessibilityLabel = NSLocalizedString("annual_report.close", comment: "")

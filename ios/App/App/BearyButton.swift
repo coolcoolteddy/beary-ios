@@ -13,7 +13,7 @@ import UIKit
 //    （搜索页“清空搜索”44/22 同款；36/18 为其紧凑版）。
 //  .destructiveOutline：高 36/44、圆角 single（12）、无外框线，红字 + surface2 微明度底。
 //  .iconCircleClose：关闭玻璃圆的尺寸档——视觉 40×40（2026-12-11 Li 定
-//    返回／关闭玻璃圆，32 放大到 40）、icon_close 15 + ink tint；
+//    返回／关闭玻璃圆，32 放大到 40）、icon_close 24 + ink tint；
 //    工厂 closeButton() 返回 BearyGlassButton.navCircle（无 tint 玻璃），
 //    本档只留 height 尺寸口径；热区 44×44 由 BearyHit44Button 自动扩。
 // 使用范围：只供后续与本批内新写处使用——各页已有按钮一律不动，不为统一而全量重写。
@@ -135,7 +135,7 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
-    /// 快捷构造：关闭玻璃圆（无 tint 玻璃 40 圆钮 + icon_close 15；资产缺失时“✕”文字兜底）。
+    /// 快捷构造：关闭玻璃圆（无 tint 玻璃 40 圆钮 + icon_close 24；资产缺失时“✕”文字兜底）。
     /// 关闭口径（2026-11-04 定，2026-12-11 改玻璃圆）：全屏页左上角左箭头返回、
     /// 整页任务页右上角叉叉关闭、底部弹窗无关闭钮；本圆钮用于整页右上角关闭
     /// （灯箱全屏页借用本钮换 icon_back 左上返回，尺寸同走 40）。
@@ -143,7 +143,7 @@ class BearyButton: BearyHit44Button {
         let button = BearyGlassButton.navCircle(type: .custom)
         button.tintColor = BearyColors.ink
         button.accessibilityLabel = NSLocalizedString("common.close", comment: "")
-        if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 15) {
+        if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 24) {
             button.setImage(closeImage, for: .normal)
         } else {
             // 资产缺失时文字兜底，保证关闭入口永在（与旧工厂同口径）。
@@ -345,7 +345,7 @@ class BearyButton: BearyHit44Button {
             backgroundColor = BearyColors.surface2
             tintColor = BearyColors.ink
             accessibilityLabel = NSLocalizedString("common.close", comment: "")
-            if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 15) {
+            if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 24) {
                 setImage(closeImage, for: .normal)
             } else {
                 // I15 同款兜底：icon_close 资产随包发布，正常路径恒取到图；

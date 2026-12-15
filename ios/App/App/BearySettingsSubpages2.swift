@@ -253,8 +253,8 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        clearButton.layer.borderWidth = 1
-        clearButton.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
+        clearButton.layer.borderWidth = 0
+        clearButton.backgroundColor = BearyColors.surface2
         clearButton.layer.cornerRadius = BearyCorners.single
         clearButton.addTarget(self, action: #selector(clearButtonTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()

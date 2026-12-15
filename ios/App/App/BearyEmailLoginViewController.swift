@@ -58,7 +58,7 @@ final class BearyEmailLoginViewController: UIViewController {
     private var actionButtonBottomConstraint: NSLayoutConstraint?
     private let changeEmailButton = BearyHit44Button()
     private let passwordToggleButton = BearyHit44Button()
-    /// E3：栈底空白块（54 按钮＋44 底隙＋16 呼吸＝114），防小字行滚到固定按钮底下被盖住。
+    /// E3：栈底空白块（56 按钮＋44 底隙＋16 呼吸＝116），防小字行滚到固定按钮底下被盖住。
     private let bottomSpacerView = UIView()
 
     private lazy var codeAccessoryToolbar: UIToolbar = {
@@ -134,7 +134,6 @@ final class BearyEmailLoginViewController: UIViewController {
             contentWidthCap?.isActive = wide
             actionButtonWidthCap?.isActive = wide
         }
-        actionButton.layer.cornerRadius = actionButton.bounds.height / 2
     }
 
     deinit {
@@ -176,10 +175,10 @@ final class BearyEmailLoginViewController: UIViewController {
         ])
 
         // E1：右上 × 关闭玻璃圆（2026-12-11 Li 定：38×38 玻璃圆，去白底去边框，
-        // icon_close 19；父类 BearyHit44Button 补足 44pt 点按区）。
+        // icon_close 24；父类 BearyHit44Button 补足 44pt 点按区）。
         // × 直接关本页（旧返回钮的分步回退已被「更换邮箱」／密码切换覆盖）。
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 19), for: .normal)
+        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         closeButton.tintColor = BearyColors.ink
         closeButton.bearyAddPressFeedback()
         closeButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
@@ -283,10 +282,12 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordErrorLabel.isHidden = true
         contentStack.addArrangedSubview(passwordErrorLabel)
 
-        // E3：主按钮（黑底 pill）改贴底固定：第一步「下一步」，第二步／密码模式「登录」。
-        // 预览 v3：左右 26、底 44、高 54；键盘弹出时底部约束再上抬遮挡高度（见键盘处理）。
+        // E3：主按钮（墨底、圆角 single 12）改贴底固定：第一步「下一步」，第二步／密码模式「登录」。
+        // 左右 26、底 44、高 56（登录钮定版）；键盘弹出时底部约束再上抬遮挡高度（见键盘处理）。
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.titleLabel?.font = BearyDynamicType.buttonFont()
+        actionButton.layer.cornerRadius = BearyCorners.single
+        actionButton.clipsToBounds = true
         actionButton.bearyAddPressFeedback()
         actionButton.addTarget(self, action: #selector(actionButtonTapped), for: .touchUpInside)
         view.addSubview(actionButton)
@@ -302,7 +303,7 @@ final class BearyEmailLoginViewController: UIViewController {
             actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 26),
             actionButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -26),
             actionWidthEquality,
-            actionButton.heightAnchor.constraint(equalToConstant: 54),
+            actionButton.heightAnchor.constraint(equalToConstant: 56),
             actionButtonBottom,
         ])
 
@@ -322,11 +323,11 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(passwordToggleButton)
 
-        // E3：栈底留 114pt 空白，防小字行滚到固定按钮底下被盖住。
+        // E3：栈底留 116pt 空白，防小字行滚到固定按钮底下被盖住。
         bottomSpacerView.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(bottomSpacerView)
         NSLayoutConstraint.activate([
-            bottomSpacerView.heightAnchor.constraint(equalToConstant: 114),
+            bottomSpacerView.heightAnchor.constraint(equalToConstant: 116),
         ])
 
         // mail→标题间距按预览 v3 改为 24（原 sm 8；预览 CSS margin-top 24）。
@@ -785,11 +786,11 @@ final class BearyEmailLoginViewController: UIViewController {
         let occlusion = KeyboardInset.occlusionAboveSafeArea(forKeyboardFrame: frameInView, in: view)
         view.layoutIfNeeded()
         let focusedField = [emailField, codeField, passwordField].first { $0.isFirstResponder }
-        // 焦点矩形向下扩 50：贴底主钮高 54、距键盘顶 8，钮顶在键盘顶上
-        // 62；扩后滚距 = 24 + 50，字段底落在钮顶上方 12，不被主钮盖住。
+        // 焦点矩形向下扩 52：贴底主钮高 56、距键盘顶 8，钮顶在键盘顶上
+        // 64；扩后滚距 = 24 + 52，字段底落在钮顶上方 12，不被主钮盖住。
         let focusedRect = focusedField.map { field -> CGRect in
             var rect = view.convert(field.bounds, from: field)
-            rect.size.height += 50
+            rect.size.height += 52
             return rect
         }
         KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, focusedRect: focusedRect, in: view, note: notification) { [weak self] in
