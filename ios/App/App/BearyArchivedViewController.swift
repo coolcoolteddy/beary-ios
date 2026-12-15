@@ -88,19 +88,6 @@ final class BearyArchivedViewController: UIViewController {
         for overlay in rowGIFOverlays.values { overlay.update() }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        // CGColor 只在赋值时解析一次：深浅切换时重刷行框与行内钮描边（回收站同口径）。
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-            for rowView in rowViewsByIdentifier.values {
-                rowView.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-            for item in unarchiveButtons {
-                item.button.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-        }
-    }
-
     // MARK: - 视图搭建
 
     private func buildViews() {
@@ -272,7 +259,6 @@ final class BearyArchivedViewController: UIViewController {
         let rowView = BearyArchivedRowView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.borderWidth = 0
-        rowView.layer.bearyDynamicBorderColor = BearyColors.line
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -318,9 +304,9 @@ final class BearyArchivedViewController: UIViewController {
         unarchiveButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
         unarchiveButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         unarchiveButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        unarchiveButton.layer.applyLineBorder()
+        unarchiveButton.layer.borderWidth = 0
         unarchiveButton.layer.cornerRadius = BearyCorners.single
-        unarchiveButton.backgroundColor = BearyColors.bg
+        unarchiveButton.backgroundColor = BearyColors.surface2
         unarchiveButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.xs, right: BearySpace.lg)
         unarchiveButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         unarchiveButton.addTarget(self, action: #selector(unarchiveTapped(_:)), for: .touchUpInside)

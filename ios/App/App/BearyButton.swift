@@ -8,23 +8,21 @@ import UIKit
 //    pill 同款；字仍走 ink，深浅对比都够），或橙底 + onBrand 深墨字
 //    （视觉清单第 5 项：橙底前景固定深墨色，不用深色下会变白的 ink；
 //    引导/主操作，Onboarding 主钮同款口径）。
-//  .secondaryOutline：高 44/36、圆角 single（12）、1pt line 边框 + surface2 底 + ink 字
+//  .secondaryOutline：高 44/36、圆角 single（12）、无外框线，surface2 微明度底 + ink 字
 //    （2026-11-14 同上：原 surface1 在深色 sheet 上仍显纯黑，改 surface2）。
 //    （搜索页“清空搜索”44/22 同款；36/18 为其紧凑版）。
-//  .destructiveOutline：高 36/44、圆角 single（12）、1pt 45% 红边框 + 红字 + surface1 底
-//    （回收站“彻底删除”红字口径，边框按任务要求取 45% 红而非 line）。
+//  .destructiveOutline：高 36/44、圆角 single（12）、无外框线，红字 + surface2 微明度底。
 //  .iconCircleClose：关闭玻璃圆的尺寸档——视觉 40×40（2026-12-11 Li 定
 //    返回／关闭玻璃圆，32 放大到 40）、icon_close 15 + ink tint；
 //    工厂 closeButton() 返回 BearyGlassButton.navCircle（无 tint 玻璃），
 //    本档只留 height 尺寸口径；热区 44×44 由 BearyHit44Button 自动扩。
 // 使用范围：只供后续与本批内新写处使用——各页已有按钮一律不动，不为统一而全量重写。
-// 约束约定：工厂只定视觉（底色/字色/边框/圆角/默认字号），不替调用方下尺寸约束；
+// 约束约定：工厂只定视觉（底色/字色/圆角/默认字号），不替调用方下尺寸约束；
 // 调用方按 style.height 下高约束（pill/outline 44 或 36；关闭钮 40×40）。
 // 默认字号（调用方可事后改 titleLabel?.font 覆盖）：pill/outline 常规 16 semibold，
 // 紧凑 14 semibold（搜索 CTA 同款；U8 起三款均走 scaledFont 不封顶，见 titleFont）；
 // 关闭钮文字兜底 15。
-// 边框色是 CGColor、赋值时固化：traitCollectionDidChange 内经 refreshChrome() 重赋，
-// 深浅切换后边框不再停留在旧主题色。工厂钮一律 .custom 类型（UIButton(type:) 工厂
+// 2026-12-15 Li 定：按钮不要外框线，只靠微明度底分层。工厂钮一律 .custom 类型（UIButton(type:) 工厂
 // 方法无法走子类初始化链；Pickers 旧关闭钮是 .system，换工厂后按压反馈仍由调用方的
 // bearyAddPressFeedback 提供，行为不变）。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
@@ -283,18 +281,17 @@ class BearyButton: BearyHit44Button {
     }
 
     /// 投票选中态公共样式（许愿墙赞成/反对钮共用）：选中 = ink 底 + bg 字——bg 与 ink
-    /// 恒成反色（深浅下 bg 自动跟随，不写死 .white）；未选中 = 透明底 + ink 字 + 25% ink 边框。
+    /// 恒成反色（深浅下 bg 自动跟随，不写死 .white）；未选中 = surface2 微明度底 + ink 字，无外框线。
     /// 只管投票选中文字/底色；公开 pill 橙色、donePill 绿色不在此方法管辖内，一律不动。
     func applyVoteSelected(_ selected: Bool) {
         voteSelected = selected
+        layer.borderWidth = 0
         if selected {
             backgroundColor = BearyColors.ink
             setTitleColor(BearyColors.bg, for: .normal)
-            layer.bearyDynamicBorderColor = BearyColors.ink
         } else {
-            backgroundColor = .clear
+            backgroundColor = BearyColors.surface2
             setTitleColor(BearyColors.ink, for: .normal)
-            layer.bearyDynamicBorderColor = BearyColors.ink.withAlphaComponent(0.25)
         }
     }
 
@@ -327,13 +324,12 @@ class BearyButton: BearyHit44Button {
             backgroundColor = BearyColors.surface2
             setTitleColor(BearyColors.ink, for: .normal)
             tintColor = BearyColors.ink
-            layer.applyLineBorder()
+            layer.borderWidth = 0
         case .destructiveOutline:
-            backgroundColor = BearyColors.surface1
+            backgroundColor = BearyColors.surface2
             setTitleColor(BearyColors.destructiveText, for: .normal)
             tintColor = BearyColors.destructiveText
-            layer.borderWidth = 1
-            layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
+            layer.borderWidth = 0
         case .heroInk:
             layer.borderWidth = 0
             backgroundColor = BearyColors.ink
@@ -371,35 +367,20 @@ class BearyButton: BearyHit44Button {
         alpha = enabled ? 1 : Self.disabledAlpha
     }
 
-    /// 底部弹窗里的单独主按钮（Threads 式分组口径，2026-11-30 Li 定）：
-    /// surface2 底＋1pt ink 25% 描边。弹窗底是实色 surface3（浅 #F5F5F5），
-    /// surface2 浅 #EAEAEA 与之仅约 1.10:1、无描边时钮框看不出来；描边
-    /// 实效浅约 #ACACAC／深约 #525254，边界约 1.78:1／2.22:1。
-    /// 只用于弹窗里的单独主按钮（确认弹窗单操作、输入弹窗确定、公告知道了）；
-    /// 卡片里的行不走这里（卡片无描边，走微明度）。primaryPill 分支的 refreshChrome
-    /// 是空操作，描边不会被刷回；深浅切换走 bearyDynamicBorderColor 集中重刷。
+    /// 底部弹窗里的单独主按钮：surface2 微明度底、无外框线
+    /// （2026-12-15 Li 定，覆盖 2026-11-30 的描边口径）。
+    /// 只用于弹窗里的单独主按钮（确认弹窗单操作、输入弹窗确定、公告知道了）。
     static func sheetPrimary() -> BearyButton {
         let button = BearyButton(style: .primaryPill(.ink))
-        button.layer.borderWidth = 1
-        button.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.ink, 0.25)
+        button.layer.borderWidth = 0
         return button
     }
 
-    /// 深浅切换重刷：CALayer borderColor 赋值时固化，不重赋即停留在旧主题色。
-    /// 背景/字色是 UIColor 动态色，系统自动跟随，无需重赋；destructiveText 45% 边框由 bearyDynamicBorderColor 集中重刷，重赋同值无害。
-    /// 投票钮例外：边框须按投票态重赋，否则会被下面 secondaryOutline 分支刷回 line 色。
+    /// 深浅切换重刷：按钮已无外框线，背景/字色是动态色自动跟随；
+    /// 只剩投票钮须按投票态重赋底色/字色。
     func refreshChrome() {
         if let selected = voteSelected {
             applyVoteSelected(selected)
-            return
-        }
-        switch style {
-        case .secondaryOutline:
-            layer.bearyDynamicBorderColor = BearyColors.line
-        case .destructiveOutline:
-            layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
-        case .primaryPill, .iconCircleClose, .heroInk, .heroSurface:
-            break
         }
     }
 
