@@ -215,16 +215,8 @@ extension BearySearchViewController {
         // 弹“添加表情”。行摘掉时随 entryGIFRows 剪掉（见 prune）。
         let gifHolder = BearySearchEntryGIFRow(row: row)
         entryGIFRows.append(gifHolder)
-        gifHolder.body.attach(to: contentLabel, gifKeys: entry.images ?? [], onLongPressGIF: { [weak self] rand in
-            guard let self = self,
-                  let fullKey = BearyGIF.fullKey(for: rand, in: entry.images ?? []) else { return }
-            BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-        })
-        gifHolder.title.attach(to: titleLabel, gifKeys: entry.images ?? [], onLongPressGIF: { [weak self] rand in
-            guard let self = self,
-                  let fullKey = BearyGIF.fullKey(for: rand, in: entry.images ?? []) else { return }
-            BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-        })
+        gifHolder.body.attach(to: contentLabel, gifKeys: entry.images ?? [])
+        gifHolder.title.attach(to: titleLabel, gifKeys: entry.images ?? [])
 
         entryRowById[entryId] = row
         // 审计三轮 06：记下本行内容签名，供同关键词重渲比对复用。

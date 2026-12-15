@@ -88,6 +88,111 @@ private let bearyEmoteFestivalGroups: [BearyEmoteFestivalGroup] = [
     BearyEmoteFestivalGroup(id: "christmas", titleKey: "emote_picker.festival.christmas", keys: BearyText.christmasMoodKeys, representativeKey: "christmastree"),
 ]
 
+
+/// 小熊回应单贴口径（2026-12-15 Li 定）：一篇只贴一个，点新替换旧、
+/// 点已贴的同一个取消；旧数据里多条 mine 只显示一条（首条），
+/// 其余数据保留在 entry.emotes 里不删。落盘与服务端切换收口在此，
+/// 时间线与详情共用。
+enum BearyBearResponse {
+    static var validKeys: Set<String> {
+        Set(BearyEmoteKeys.all).union(bearyEmoteFestivalGroups.flatMap { $0.keys })
+    }
+
+    /// 当前显示的回应 key：mine 里首个有效 key；无 mine 时 nil。
+    static func currentKey(entry: Entry) -> String? {
+        for item in entry.emotes ?? [] where item.mine == true {
+            if let key = item.emote, validKeys.contains(key) { return key }
+        }
+        return nil
+    }
+
+    /// 点选 key 后的新 entry：同 key 取消（清掉全部 mine），
+    /// 新 key 替换（清掉全部 mine 后只留新的一条）；非 mine 旧数据原样保留。
+    static func applying(key: String, to entry: Entry) -> Entry {
+        var updated = entry
+        var list = (entry.emotes ?? []).filter { $0.mine != true }
+        if key != currentKey(entry: entry) {
+            list.append(EmoteCount(emote: key, count: 1, mine: true))
+        }
+        updated.emotes = list
+        return updated
+    }
+
+    /// 本地落盘（游客/只留本机/本地独有篇同样落本地，重启不丢）。
+    static func persist(entry: Entry) {
+        let accountId = BearyDiaryPin.pinAccountId(for: entry)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+        }
+    }
+
+    /// 服务端同步：postEmote 是同 key 切换，替换要先撤旧 mine（含旧数据
+    /// 多条 mine，逐个撤）再贴新 key，串行发；本地篇/游客不发。
+    /// 任一步失败回 false，调用方回滚到 previous。
+    /// 服务端切换串行队列：连点两次时后一次等前一次落定再发，
+    /// 防两组 toggle 交错把服务端切反。
+    private static var submitBusy = false
+    private static var submitQueue: [() -> Void] = []
+
+    static func submit(previous: Entry, updated: Entry, completion: @escaping (Bool) -> Void) {
+        if submitBusy {
+            submitQueue.append { submit(previous: previous, updated: updated, completion: completion) }
+            return
+        }
+        submitBusy = true
+        submitNow(previous: previous, updated: updated) { ok in
+            submitBusy = false
+            completion(ok)
+            if !submitQueue.isEmpty {
+                let next = submitQueue.removeFirst()
+                next()
+            }
+        }
+    }
+
+    private static func submitNow(previous: Entry, updated: Entry, completion: @escaping (Bool) -> Void) {
+        guard BearyDiaryPin.needsServer(updated),
+              let entryId = updated.id, !entryId.isEmpty else {
+            completion(true)
+            return
+        }
+        let newKey = currentKey(entry: updated)
+        var toggles: [String] = []
+        for item in previous.emotes ?? [] where item.mine == true {
+            if let key = item.emote, validKeys.contains(key), key != newKey, !toggles.contains(key) {
+                toggles.append(key)
+            }
+        }
+        // 新 key 已在旧 mine 里（旧数据多条时选了非首条）时服务端已贴，
+        // 不能再 toggle，否则会被切掉。
+        let previousMine = Set((previous.emotes ?? []).filter { $0.mine == true }.compactMap { $0.emote })
+        if let newKey = newKey, !previousMine.contains(newKey) {
+            toggles.append(newKey)
+        }
+        func sendNext(_ index: Int) {
+            guard index < toggles.count else { completion(true); return }
+            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success: sendNext(index + 1)
+                    case .failure:
+                        // 多步切换非原子：已成功的逐个切回去补偿，
+                        // 服务端恢复 previous 后才报失败让调用方回滚本地。
+                        compensate(index - 1)
+                    }
+                }
+            }
+        }
+        func compensate(_ index: Int) {
+            guard index >= 0 else { completion(false); return }
+            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { _ in
+                DispatchQueue.main.async { compensate(index - 1) }
+            }
+        }
+        sendNext(0)
+    }
+}
+
 final class BearyEmotePickerSheetViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, BearySystemSheetSizing {
 
     var onPick: ((String) -> Void)?
@@ -96,14 +201,9 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 三处调用方保持现行行为）；盲盒调用方把本开关关掉，点选不播音，改由
     /// 盲盒在服务端确认成功后播一次，失败只播拒绝音。
     var playsPickSound = true
-    /// 两种用法：reply（小熊回应，默认；卡片/详情/广场/盲盒四处）与
-    /// composer（编辑器统一表情入口：内置全部 40 只＋自定义组）。
-    /// 回应侧只走默认构造，行为一点不动。
-    enum Mode { case reply, composer }
-    var mode: Mode = .reply
-    /// composer 模式：点自定义组里的图时调（传完整 key）；点 ＋ 添加格时调。
-    var onPickCustomGIF: ((String) -> Void)?
-    var onUploadCustomGIF: (() -> Void)?
+    /// 已贴的回应 key（打开时由调用方传入）：网格里给它橙圈，
+    /// 点它即取消（单贴口径，见 BearyBearResponse）。
+    var selectedKey: String?
 
     /// #722 修红：焦点返回用的原焦点元素（init 时记、消失时还）；#722 原支只写了
     /// 读写两处、漏了声明本身（通知页同款写法：private weak var，见该文件 2654 行）。
@@ -129,32 +229,25 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 视觉批 2-2：本次打开时读到的最近使用列表（倒序、最多 8 个）；空时不建
     /// 最近节，collection 退回单节全量网格，不留空行占位。
     private var recentEmoteKeys: [String] = BearyEmoteRecentStore.load()
-    /// composer 模式：自定义组 key（最新在前；打开时读本地库，
-    /// 见 refreshCustomLibrary，与心情选择器同口径）。
-    private var customGifKeys: [String] = []
-    private var libraryObserver: NSObjectProtocol?
     /// 底部悬浮胶囊分类条（2026-11-25 Li 定，预览定版；2026-11-27 Li 定合并：
     /// 上面节日组 pill 行并进本条，底下单一一排分类）：分类切换的唯一入口，
     /// 点按切页；不足 2 类（无可切换对象）时不建条。
     private var capsuleBar: BearyEmoteCapsuleBarView?
 
-    deinit {
-        if let observer = libraryObserver { NotificationCenter.default.removeObserver(observer) }
-    }
-
-    /// 页划分（2026-11-27 Li 定：每一组单独一页、横向翻页切，不上下叠着竖滑）：
-    /// composer 模式 12 页——自定义／小熊表情／节日 10 组；reply 模式只有
-    /// 小熊表情一页（熊脸 32 只）。页内网格仍纵向滚动，超高时内部滚动。
+    /// 页划分（2026-12-15 Li 定）：平时只有小熊一页（40 只）；节日期间
+    /// 底部多一栏当天节日（该节日全部表情），过节消失。节日判定复用
+    /// 节日飘落的 BearyFestival 表（含开发者「节日期间」开关）。
     private enum Page: Equatable {
-        case custom
         case builtin
         case festivalGroup(Int)
     }
     private var pages: [Page] {
-        if mode == .composer {
-            return [.custom, .builtin] + bearyEmoteFestivalGroups.indices.map(Page.festivalGroup)
+        var result: [Page] = [.builtin]
+        if let festival = BearyFestival.currentPeriodFestival(),
+           let index = bearyEmoteFestivalGroups.firstIndex(where: { $0.id == festival.rawValue }) {
+            result.append(.festivalGroup(index))
         }
-        return [.builtin]
+        return result
     }
     /// 当前页下标；打开默认小熊表情页（composer 第 1 页、回应第 0 页）。
     private var currentPageIndex = 0
@@ -172,9 +265,8 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         case .recent: return recentEmoteKeys
         case .main:
             switch pages[currentPageIndex] {
-            case .builtin: return mode == .composer ? BearyEmoteKeys.all : BearyEmoteKeys.bearMoodKeysActive
+            case .builtin: return BearyEmoteKeys.all
             case .festivalGroup(let index): return bearyEmoteFestivalGroups[index].keys
-            case .custom: return customGifKeys
             }
         }
     }
@@ -188,12 +280,10 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 节日组名复用 emote_picker.festival.<id>。
     private func buildCapsuleBar() {
         var items: [BearyEmoteCapsuleBarView.Item] = []
-        // 顺序（2026-11-27 Li 定）：自定义最左，其次小熊表情，再是节日各组；
-        // 回应模式只有小熊表情一页，不足 2 类、不建条。
+        // 顺序：小熊在前，节日期间多一栏当天节日；只有小熊一页时
+        // 不足 2 类、不建条（底部栏只在节日期间出现）。
         for page in pages {
             switch page {
-            case .custom:
-                items.append(BearyEmoteCapsuleBarView.Item(titleKey: pageTitleKey(for: page), iconImageName: "icon_plus"))
             case .builtin:
                 items.append(BearyEmoteCapsuleBarView.Item(titleKey: pageTitleKey(for: page), iconKey: "happy"))
             case .festivalGroup(let index):
@@ -222,7 +312,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 页分类名 key（胶囊条与切页播报共用）。
     private func pageTitleKey(for page: Page) -> String {
         switch page {
-        case .custom: return "emote_picker.section.custom"
         case .builtin: return "emote_picker.section.builtin"
         case .festivalGroup(let index): return bearyEmoteFestivalGroups[index].titleKey
         }
@@ -327,7 +416,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     }
 
     /// 自定义组格数（含首格 ＋ 添加格）。
-    private func customItemCount() -> Int { customGifKeys.count + 1 }
     /// 内容高下限（首帧 collection 内容尺寸为 0 时用）：sectionInset 上下
     /// ＋一行表情格。行高下限 72 与 sizeForItemAt 一致（自定义组恒 72，
     /// 内置格 max(72, …)）；只作下限，不参与真实高度计算。
@@ -345,14 +433,16 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 回应模式只认熊脸：最近里混着的节日／非熊脸表情不进回应选择器。
-        if mode == .reply {
-            recentEmoteKeys = recentEmoteKeys.filter { BearyEmoteKeys.bearMoodKeysActive.contains($0) }
-        }
+        // 最近使用只留当前能贴的：小熊 40 只＋节日期间当天节日组。
+        let allowed = Set(BearyEmoteKeys.all).union(pages.flatMap { page -> [String] in
+            if case .festivalGroup(let index) = page { return bearyEmoteFestivalGroups[index].keys }
+            return []
+        })
+        recentEmoteKeys = recentEmoteKeys.filter { allowed.contains($0) }
         // 无障碍模态范围显式声明：VoiceOver 在 Sheet 打开期间不扫读下层。
         view.accessibilityViewIsModal = true
         BearySheetChrome.applyTopCorners(to: view)
-        titleLabel.text = mode == .composer ? NSLocalizedString("emote_picker.composer_title", comment: "") : NSLocalizedString("emote_picker.sticker_title", comment: "")
+        titleLabel.text = NSLocalizedString("emote_picker.sticker_title", comment: "")
         // 审计 D-13：标题跟系统字号（原 15pt 固定）；标题长高时下方列表顶约束同步下移。
         BearySheetChrome.configureTitle(titleLabel)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -373,7 +463,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         collection.delegate = self
         collection.register(BearyEmotePickerSheetCell.self, forCellWithReuseIdentifier: "bearyEmotePickerSheetCell")
         collection.register(BearyEmotePickerSectionHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "bearyEmotePickerSectionHeader")
-        collection.register(BearyMoodPickerCell.self, forCellWithReuseIdentifier: "bearyMoodPickerCell")
         emoteCollectionView = collection
         view.addSubview(collection)
         NSLayoutConstraint.activate([
@@ -391,32 +480,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         currentPageIndex = pages.firstIndex(of: .builtin) ?? 0
         collection.panGestureRecognizer.addTarget(self, action: #selector(handleCollectionPan(_:)))
         buildCapsuleBar()
-        refreshCustomLibrary()
-    }
-
-    /// composer 模式：打开时读本地自定义库（登录态顺带踢旧库迁移）；
-    /// 增删后通知到时跟帧刷新自定义组（与心情选择器同口径）。
-    private func refreshCustomLibrary() {
-        guard mode == .composer else { return }
-        customGifKeys = BearyGIFLibrary.cachedKeys()
-        libraryObserver = NotificationCenter.default.addObserver(forName: BearyGIFLibrary.libraryDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self = self, self.mode == .composer else { return }
-            let keys = BearyGIFLibrary.cachedKeys()
-            guard keys != self.customGifKeys else { return }
-            self.customGifKeys = keys
-            if let collection = self.emoteCollectionView { BearyMotion.crossfade(collection) { collection.reloadData() } }
-        }
-        BearyGIFLibrary.refresh()
-    }
-
-    /// 自定义组内长按 cell：删库内图片（写墓碑，不删字节、不影响已发日记；
-    /// 与心情选择器同口径）。
-    private func confirmDeleteGIF(key: String) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("emote_picker.custom.delete_confirm_title", comment: ""), message: nil, actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("dm.delete.confirm.delete", comment: ""), style: .destructive) {
-                BearyGIFLibrary.remove(key: key)
-            },
-        ])
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -483,7 +546,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        if pages[currentPageIndex] == .custom { return customItemCount() }
         return emoteKeys(forPageSection: pageSections()[section]).count
     }
 
@@ -498,8 +560,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         case .recent:
             header.configure(title: NSLocalizedString("emote_picker.section.recent", comment: ""))
         case .main:
-            guard pages[currentPageIndex] == .custom else { return UICollectionReusableView() }
-            header.configure(title: NSLocalizedString("emote_picker.section.custom", comment: ""))
+            return UICollectionReusableView()
         }
         return header
     }
@@ -510,43 +571,21 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             guard hasRecentSection else { return .zero }
             return CGSize(width: collectionView.bounds.width, height: 28)
         case .main:
-            guard pages[currentPageIndex] == .custom else { return .zero }
-            return CGSize(width: collectionView.bounds.width, height: 28)
+            return .zero
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        if pages[currentPageIndex] == .custom {
-            guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "bearyMoodPickerCell", for: indexPath) as? BearyMoodPickerCell else {
-                return UICollectionViewCell()
-            }
-            // 首格（item 0）是 ＋ 添加格；其后格子依次对应库图 keys[i-1]。
-            if indexPath.item == 0 {
-                cell.configureAdd(a11yLabel: NSLocalizedString("emote_picker.custom.add_accessibility_label", comment: ""))
-                cell.onDeleteGIF = nil
-                return cell
-            }
-            let key = customGifKeys[indexPath.item - 1]
-            cell.configure(key: key)
-            // cell 长按删库（只删库行）。
-            cell.onDeleteGIF = { [weak self] gifKey in self?.confirmDeleteGIF(key: gifKey) }
-            return cell
-        }
         guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "bearyEmotePickerSheetCell", for: indexPath) as? BearyEmotePickerSheetCell else {
             return UICollectionViewCell()
         }
         let key = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
-        cell.configure(key: key, isRecent: pageSections()[indexPath.section] == .recent)
+        cell.configure(key: key, isRecent: pageSections()[indexPath.section] == .recent, isSelected: key == selectedKey)
         return cell
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let width = BearyPickerGrid.itemWidth(for: collectionView.bounds.width, columns: 4, sideInset: BearySpace.lg, interitemSpacing: 6)
-        // 自定义组 cell 无名签，行高恒 72（与心情选择器同口径）；名签按
-        // 库 key（服务端 image key）量高会撑出多行，故不走内置的名签量高。
-        if pages[currentPageIndex] == .custom {
-            return CGSize(width: width, height: 72)
-        }
         // 审计 D-13：行高按实际文字高度计——名称用与 cell 一致的缩放 11pt 字、
         // 格宽减左右各 2 内边距量取，允许多行；默认字号下 46 + 4 + 单行高 + 8
         // 仍为 72，与原固定高一致；放大后名称换行，行高随之长高，不裁字。
@@ -583,52 +622,25 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        // 自定义组：点选即回调、不收起，方便连着插多个（与心情选择器同口径）；
-        // 首格 ＋ 添加格走上传流程，其余格走自定义插入。
-        if pages[currentPageIndex] == .custom {
-            if indexPath.item == 0 {
-                onUploadCustomGIF?()
-            } else {
-                onPickCustomGIF?(customGifKeys[indexPath.item - 1])
-                if mode == .composer { announceInserted(name: nil) }
-            }
-            return
-        }
-        // 回应模式：单次点选后禁用，挡住 0.38s 关闭窗口内的二次点选；
-        // composer 模式：不禁用，内置表情可连着插多个。
-        if mode == .reply {
-            guard !didPickEmote else { return }
-            didPickEmote = true
-            collectionView.isUserInteractionEnabled = false
-        }
+        // 单贴：单次点选后禁用，挡住关闭窗口内的二次点选；
+        // 点已贴的同一个由调用方按取消处理（BearyBearResponse.applying）。
+        guard !didPickEmote else { return }
+        didPickEmote = true
+        collectionView.isUserInteractionEnabled = false
         let pickedKey = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
-        // 视觉批 2-2：最近行与全量区点选走同一回调前先记最近使用——不另写回应逻辑。
         BearyEmoteRecentStore.record(pickedKey)
-        if mode == .reply && playsPickSound { BearySoundPlayer.play(.emoteChirp) }
+        if playsPickSound { BearySoundPlayer.play(.emoteChirp) }
         onPick?(pickedKey)
-        if mode == .composer { announceInserted(name: BearyText.moodNames[pickedKey] ?? pickedKey) }
-    }
-
-    /// polish-p2-27：composer 连插不收起，插入后给触感＋读屏播报，
-    /// 不另加可见勾选／计数（可见样式待预览）。name 为 nil 时只报已插入。
-    private func announceInserted(name: String?) {
-        UISelectionFeedbackGenerator().selectionChanged()
-        let message = name.map {
-            String(format: NSLocalizedString("emote_picker.inserted_accessibility_announcement_format", comment: ""), $0)
-        } ?? NSLocalizedString("emote_picker.inserted_accessibility_announcement", comment: "")
-        UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     /// polish-p2-28：网格只播可见格——自定义组 GIF 与内置表情同口径，
     /// willDisplay 起播、didEndDisplaying 停播（此前内置格滚出仍在播，
     /// 只靠 prepareForReuse／离窗停）。胶囊条静态化是可见动效变化，待预览。
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        (cell as? BearyMoodPickerCell)?.setPlaying(true)
         (cell as? BearyEmotePickerSheetCell)?.setPlaying(true)
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        (cell as? BearyMoodPickerCell)?.setPlaying(false)
         (cell as? BearyEmotePickerSheetCell)?.setPlaying(false)
     }
 
@@ -721,7 +733,7 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
     }
 
     /// G21：dark 死参数已从签名去掉（深浅由播放器内部处理）。
-    func configure(key: String, isRecent: Bool = false) {
+    func configure(key: String, isRecent: Bool = false, isSelected: Bool = false) {
         let name = BearyText.moodNames[key] ?? key
         if let current = emoteView, current.emoteKey == key {
             current.play()
@@ -740,6 +752,10 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
             emoteView = next
         }
         // 审计 D-13：名称跟系统字号（原 11pt 固定），与 sizeForItemAt 量取用同一缩放字。
+        // 已贴的那个给橙圈（点它取消）；圈在表情槽上，不占布局。
+        emoteSlot.layer.cornerRadius = 999
+        emoteSlot.layer.borderWidth = isSelected ? 2 : 0
+        emoteSlot.layer.borderColor = BearyColors.orange.cgColor
         nameLabel.font = BearyDynamicType.tinyCaptionFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.gray

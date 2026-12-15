@@ -36,9 +36,6 @@ extension BearyComposerViewController {
     var headlineForCreate: String? {
         headlineText.isEmpty ? nil : headlineText
     }
-    /// 表情选择器是否正开着：弹窗下键盘回来会盖住弹窗下半与正文，
-    /// 插图后键盘保持收起、表情直接落在可见的正文区；关弹窗后再点正文继续输。
-    var isEmotePickerOpen: Bool { emotePickerSheet?.view.window != nil }
     /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
     /// 本被删后恢复时校验不到即回未分类；编辑模式不恢复（编辑不改归属）。
     func lastUsedBookIdKey(accountId: Int) -> String {

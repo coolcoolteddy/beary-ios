@@ -151,6 +151,50 @@ enum BearyFestival: String, CaseIterable {
     }
 }
 
+extension BearyFestival {
+    /// 当前节日期间是哪个节日（小熊回应弹窗底部节日栏用，2026-12-15
+    /// Li 定）：真实节日期间按节日表判定；开发者「节日期间」开关打开时
+    /// 视为节日期间——优先用节日飘落开发者开关选中的节日，没选时取
+    /// 最近的下一个节日，方便 Li 随时测。
+    static func currentPeriodFestival(now: Date = Date()) -> BearyFestival? {
+        if BearyFestivalPeriodDevOverride.isOn {
+            if let selected = BearyFestivalFallDevOverride.selected { return selected }
+            return nextUpcoming(from: now)
+        }
+        return festival(on: now)
+    }
+
+    /// 最近的下一个节日（今天起往后逐日查节日表，最多查 400 天）。
+    static func nextUpcoming(from date: Date) -> BearyFestival? {
+        let calendar = Calendar.current
+        for offset in 0...400 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: date) else { continue }
+            if let festival = festival(on: day) { return festival }
+        }
+        return nil
+    }
+}
+
+/// 开发者模式「节日期间」开关（2026-12-15 Li 定）：打开即视为节日期间，
+/// 回应弹窗底部出现节日栏供测试；本机存、不同步，默认关，
+/// 开发者模式关着时不生效（与节日飘落覆盖同口径）。
+enum BearyFestivalPeriodDevOverride {
+    private static let key = "beary_dev_festival_period"
+
+    static var isOn: Bool {
+        BearyDeveloperMode.shared.isEnabled && UserDefaults.standard.bool(forKey: key)
+    }
+
+    /// 开关行初值用：不看开发者模式总开关，只看存档。
+    static var storedIsOn: Bool {
+        UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setOn(_ isOn: Bool) {
+        UserDefaults.standard.set(isOn, forKey: key)
+    }
+}
+
 /// 设置开关与当日已飘记录（本机存，不同步）。
 enum BearyFestivalFallSettings {
     private static let enabledKey = "beary_festival_fall_enabled"

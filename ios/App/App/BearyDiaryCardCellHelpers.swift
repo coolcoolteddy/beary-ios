@@ -10,21 +10,11 @@ extension BearyDiaryCardCell {
         let keys = currentEntry?.images ?? []
         bodyGIFOverlay.attach(
             to: contentLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
-            }
+            gifKeys: keys
         )
         titleGIFOverlay.attach(
             to: entryTitleLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
-            }
+            gifKeys: keys
         )
         let dark = traitCollection.userInterfaceStyle == .dark
         bodyMoodOverlay.attach(to: contentLabel, dark: dark)

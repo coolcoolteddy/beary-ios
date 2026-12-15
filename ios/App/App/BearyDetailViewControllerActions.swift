@@ -282,21 +282,12 @@ extension BearyDetailViewController {
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
     /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。
     @objc func emoteAddTapped() {
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
         presentEmotePicker()
     }
 
+    /// 点已贴的 chip：打开弹窗换一个，或点已贴的同一个取消。
     @objc func emoteChipTapped(_ sender: UIButton) {
-        let index = sender.tag
-        guard index >= 0, index < chipKeys.count else { return }
-        chooseEmote(key: chipKeys[index])
+        presentEmotePicker()
     }
 
     /// 审计 P2-14：图片重试（广场同款 bearyFeedPerformRetry）。

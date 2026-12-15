@@ -150,6 +150,11 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let festivalFallNote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         festivalFallNote.text = NSLocalizedString("devmode.festival_fall.detail", comment: "")
         festivalFallRows.append(festivalFallNote)
+        // 节日期间（2026-12-15 Li 定）：打开即视为节日期间，回应弹窗
+        // 底部出现节日栏；节日取上面选中的那个，没选时取最近的下一个。
+        festivalFallRows.append(switchRow(title: NSLocalizedString("devmode.festival_period", comment: ""), detail: NSLocalizedString("devmode.festival_period.detail", comment: ""), isOn: BearyFestivalPeriodDevOverride.storedIsOn) { isOn in
+            BearyFestivalPeriodDevOverride.setOn(isOn)
+        })
         for festival in BearyFestival.allCases {
             let row = switchRow(title: NSLocalizedString(festival.titleKey, comment: ""), isOn: BearyFestivalFallDevOverride.storedSelection == festival) { [weak self] isOn in
                 if isOn {
