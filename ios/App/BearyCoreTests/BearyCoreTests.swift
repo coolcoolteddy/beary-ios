@@ -326,8 +326,8 @@ final class BearyPastSelfTests: XCTestCase {
         XCTAssertFalse(store.revoke(messageId: first!.id, nowMs: created, today: "2026-01-01"))
         let delivered = store.add(originEntryId: "b_8", body: "旧句", createdAtMs: created, calendar: calendar)!
         XCTAssertFalse(store.revoke(messageId: delivered.id, nowMs: created, today: "2026-10-30"))
-        // 按用户隔离：另一用户看不到本用户的留话。
-        XCTAssertTrue(PastSelfStore(userId: 100, defaults: suite).loadAll().isEmpty)
+        // 单桶：日记不认账号，换账号仍看得到同一份留话。
+        XCTAssertEqual(PastSelfStore(userId: 100, defaults: suite).loadAll().count, 2)
         suite.removePersistentDomain(forName: "beary.pastself.tests")
     }
 
@@ -439,7 +439,7 @@ final class BearyPastSelfTests: XCTestCase {
         let store = PastSelfStore(userId: 97, defaults: suite)
         let created = BearyCoreTestHelpers.ms(year: 2025, month: 10, day: 30, calendar: calendar)
         let first = store.add(originEntryId: "b_6", body: "别丢我", createdAtMs: created, calendar: calendar)!
-        let mainKey = "beary.pastSelf.v1.97"
+        let mainKey = "beary.pastSelf.v1.-1"
         // 模拟损坏：主 key 写进解不出的字节。
         suite.set(Data("坏了".utf8), forKey: mainKey)
         if case .corrupt = store.loadOutcome() {} else {
@@ -493,7 +493,7 @@ final class BearyPastSelfTests: XCTestCase {
                 local.append(row)
             }
         }
-        suite.set(try JSONEncoder().encode(local), forKey: "beary.pastSelf.v1.91")
+        suite.set(try JSONEncoder().encode(local), forKey: "beary.pastSelf.v1.-1")
         var server: [PastSelfMessage] = []
         for chain in 0..<50 {
             for j in 0..<2 {
@@ -541,7 +541,7 @@ final class BearyPastSelfTests: XCTestCase {
         }
         rows.append(delivered(id: "c100-only", chain: "c100", localOnly: false))
         XCTAssertEqual(rows.count, 201)
-        suite.set(try JSONEncoder().encode(rows), forKey: "beary.pastSelf.v1.90")
+        suite.set(try JSONEncoder().encode(rows), forKey: "beary.pastSelf.v1.-1")
         let added = store.add(originEntryId: "b_new", body: "新一句",
                               createdAtMs: BearyCoreTestHelpers.ms(year: 2026, month: 1, day: 1, calendar: calendar), calendar: calendar)
         XCTAssertNotNil(added)
@@ -565,20 +565,21 @@ final class BearyPastSelfTests: XCTestCase {
         let created = BearyCoreTestHelpers.ms(year: 2025, month: 10, day: 30, calendar: calendar)
         let first = store.add(originEntryId: "b_4", body: "第一句", createdAtMs: created, calendar: calendar)!
         // 首写无旧数据，备份 key 还是空的。
-        XCTAssertNil(suite.data(forKey: "beary.pastSelf.v1.96.bak"))
+        XCTAssertNil(suite.data(forKey: "beary.pastSelf.v1.-1.bak"))
         XCTAssertNotNil(store.add(originEntryId: "b_3", body: "第二句", createdAtMs: created, calendar: calendar))
         // 第二次写入前，上一份好数据（只有第一句）已进备份 key。
-        let backup = try JSONDecoder().decode([PastSelfMessage].self, from: suite.data(forKey: "beary.pastSelf.v1.96.bak")!)
+        let backup = try JSONDecoder().decode([PastSelfMessage].self, from: suite.data(forKey: "beary.pastSelf.v1.-1.bak")!)
         XCTAssertEqual(backup.map { $0.id }, [first.id])
         // 主 key 损坏 → 从备份恢复，回到上一份好数据；损坏后新写被拒，备份不被坏数据污染。
-        suite.set(Data("坏了".utf8), forKey: "beary.pastSelf.v1.96")
+        suite.set(Data("坏了".utf8), forKey: "beary.pastSelf.v1.-1")
         XCTAssertNil(store.add(originEntryId: "b_2", body: "第三句", createdAtMs: created, calendar: calendar))
         XCTAssertTrue(store.restoreFromBackup())
         XCTAssertEqual(store.loadAll().map { $0.id }, [first.id])
-        // 无备份时恢复失败，主 key 原样不动。
-        suite.set(Data("坏了".utf8), forKey: "beary.pastSelf.v1.95")
+        // 无备份时恢复失败，主 key 原样不动（单桶：先清掉备份 key）。
+        suite.removeObject(forKey: "beary.pastSelf.v1.-1.bak")
+        suite.set(Data("坏了".utf8), forKey: "beary.pastSelf.v1.-1")
         XCTAssertFalse(PastSelfStore(userId: 95, defaults: suite).restoreFromBackup())
-        XCTAssertEqual(suite.data(forKey: "beary.pastSelf.v1.95"), Data("坏了".utf8))
+        XCTAssertEqual(suite.data(forKey: "beary.pastSelf.v1.-1"), Data("坏了".utf8))
         suite.removePersistentDomain(forName: "beary.pastself.tests")
     }
 
@@ -625,7 +626,7 @@ final class BearyPastSelfTests: XCTestCase {
         let oldJson = """
         [{"id":"ps_old","origin_entry_id":"b_7","chain_id":"b_7","author_id":90,"body":"老行","created_at":1761780000000,"deliver_on":"2026-10-30","revoked_at":null,"reply_to_message_id":null,"local_only":true}]
         """
-        suite.set(Data(oldJson.utf8), forKey: "beary.pastSelf.v1.90")
+        suite.set(Data(oldJson.utf8), forKey: "beary.pastSelf.v1.-1")
         XCTAssertNil(store.loadAll().first?.clientRequestId)
         let first = store.ensureClientRequestId(forLocalId: "ps_old")
         XCTAssertNotNil(first)
