@@ -7,6 +7,58 @@ import UIKit
 
 enum BearyBatchOperations {
 
+    /// 批量乐观退场（动效 A3）：真正执行点（确认／选完之后）把选中
+    /// 可见行降 alpha＋锁交互，给即时反馈又不谎称已消失——收藏／
+    /// 置顶／加标签行本就留列，淡出收高会说谎。成功 finish 先瞬时
+    /// 复位再 reload（新行 alpha 正常，不闪回）；失败动画复位。
+    /// 行视图强引用只活到 finish，复位即释放；执行中滚动复用的
+    /// cell 可能短暂带 dim，finish 复位兜底。
+    final class BatchRowExit {
+        private let entries: [Entry]
+        private let visibleRows: () -> [(String, CGRect, UIView?)]
+        private var dimmed: [(view: UIView, alpha: CGFloat, interaction: Bool)] = []
+
+        init(entries: [Entry], visibleRows: @escaping () -> [(String, CGRect, UIView?)]) {
+            self.entries = entries
+            self.visibleRows = visibleRows
+        }
+
+        func begin() {
+            guard dimmed.isEmpty else { return }
+            let ids = Set(entries.compactMap { $0.id })
+            for (entryId, _, rowView) in visibleRows() where ids.contains(entryId) {
+                guard let rowView = rowView,
+                      !dimmed.contains(where: { $0.view === rowView }) else { continue }
+                dimmed.append((rowView, rowView.alpha, rowView.isUserInteractionEnabled))
+                rowView.isUserInteractionEnabled = false
+            }
+            guard !dimmed.isEmpty else { return }
+            let dim = { for item in self.dimmed { item.view.alpha = item.alpha * 0.45 } }
+            if BearyMotion.animated(true) {
+                UIView.animate(withDuration: BearyMotion.micro, animations: dim)
+            } else {
+                dim()
+            }
+        }
+
+        func restore(animated: Bool) {
+            guard !dimmed.isEmpty else { return }
+            let items = dimmed
+            dimmed = []
+            let reset = {
+                for item in items {
+                    item.view.alpha = item.alpha
+                    item.view.isUserInteractionEnabled = item.interaction
+                }
+            }
+            if animated, BearyMotion.animated(true) {
+                UIView.animate(withDuration: BearyMotion.micro, animations: reset)
+            } else {
+                reset()
+            }
+        }
+    }
+
     static var accountId: Int {
         SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
     }
@@ -42,7 +94,9 @@ enum BearyBatchOperations {
 
     /// 执行入口。done(true) 退出选择模式；done(false) 保留选择（如付费墙/取消确认）。
     static func perform(key: String, entries: [Entry], host: UIViewController,
-                        contextTag: String? = nil, reload: @escaping () -> Void,
+                        contextTag: String? = nil,
+                        visibleRows: @escaping () -> [(String, CGRect, UIView?)] = { [] },
+                        reload: @escaping () -> Void,
                         done: @escaping (Bool) -> Void) {
         let own = entries.filter { BearyDiaryPin.isOwn($0) }
         guard !own.isEmpty else {
@@ -50,20 +104,21 @@ enum BearyBatchOperations {
             done(false)
             return
         }
+        let exit = BatchRowExit(entries: own, visibleRows: visibleRows)
         switch key {
-        case "delete": confirmDelete(entries: own, host: host, reload: reload, done: done)
-        case "move": pickBook(entries: own, host: host, reload: reload, done: done)
-        case "tag": addTags(entries: own, host: host, reload: reload, done: done)
+        case "delete": confirmDelete(entries: own, host: host, reload: reload, done: done, exit: exit)
+        case "move": pickBook(entries: own, host: host, reload: reload, done: done, exit: exit)
+        case "tag": addTags(entries: own, host: host, reload: reload, done: done, exit: exit)
         case "untag":
             guard let contextTag = contextTag else { done(false); return }
-            applyTagChange(entries: own, host: host, reload: reload, done: done) { tags in
+            applyTagChange(entries: own, host: host, reload: reload, done: done, exit: exit) { tags in
                 tags.filter { $0.lowercased() != contextTag.lowercased() }
             }
-        case "vault": confirmVault(entries: own, host: host, reload: reload, done: done)
-        case "unvault": setArchived(entries: own, archived: false, host: host, reload: reload, done: done)
-        case "bookmark": setBookmarked(entries: own, bookmarked: true, host: host, reload: reload, done: done)
-        case "unbookmark": setBookmarked(entries: own, bookmarked: false, host: host, reload: reload, done: done)
-        case "pin": pin(entries: own, host: host, reload: reload, done: done)
+        case "vault": confirmVault(entries: own, host: host, reload: reload, done: done, exit: exit)
+        case "unvault": setArchived(entries: own, archived: false, host: host, reload: reload, done: done, exit: exit)
+        case "bookmark": setBookmarked(entries: own, bookmarked: true, host: host, reload: reload, done: done, exit: exit)
+        case "unbookmark": setBookmarked(entries: own, bookmarked: false, host: host, reload: reload, done: done, exit: exit)
+        case "pin": pin(entries: own, host: host, reload: reload, done: done, exit: exit)
         default: done(false)
         }
     }
@@ -107,18 +162,36 @@ enum BearyBatchOperations {
         }
     }
 
+    /// undo 为异步完成型（动效 A3 功能修）：删除／标签／暗格／置顶
+    /// 的撤销是逐篇异步落盘，旧写法 action() 后立刻 reload，行还没
+    /// 恢复就重读、撤销后行不回来。改撤销完成回调里才 reload＋刷
+    /// 小组件，失败补 toast（reload 仍走，界面显真实态不谎报）。
     private static func finish(ok: Bool, host: UIViewController, reload: @escaping () -> Void,
-                               done: @escaping (Bool) -> Void,
-                               successMessage: String, undo: (() -> Void)? = nil) {
+                               done: @escaping (Bool) -> Void, exit: BatchRowExit,
+                               successMessage: String,
+                               undo: ((@escaping (Bool) -> Void) -> Void)? = nil) {
         if ok {
+            exit.restore(animated: false)
             reload()
             // 批量删除／改暗格／恢复后小组件快照同步（单篇路径已有触发，批量此前缺）。
             BearyWidgetSnapshotWriter.refresh()
             BearyToast.show(in: host.view, message: successMessage,
                             actionTitle: undo == nil ? nil : NSLocalizedString("common.undo", comment: ""),
-                            action: undo.map { action in { action(); reload(); BearyWidgetSnapshotWriter.refresh() } })
+                            action: undo.map { action in
+                                {
+                                    action { undoOk in
+                                        reload()
+                                        BearyWidgetSnapshotWriter.refresh()
+                                        if !undoOk {
+                                            BearyToast.show(in: host.view,
+                                                            message: BearyRepeatedCopy.operationFailedRetry)
+                                        }
+                                    }
+                                }
+                            })
             done(true)
         } else {
+            exit.restore(animated: true)
             BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)
             done(false)
         }
@@ -131,20 +204,20 @@ enum BearyBatchOperations {
     // MARK: - 删除进回收站
 
     private static func confirmDelete(entries: [Entry], host: UIViewController,
-                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         // 上锁篇按单篇规则：先过 Face ID 一次。
         if let locked = entries.first(where: { $0.isFaceLocked }) {
             BearyDiaryLock.requestAccessIfLocked(entry: locked) { granted in
                 guard granted else { done(false); return }
-                confirmDeleteVerified(entries: entries, host: host, reload: reload, done: done)
+                confirmDeleteVerified(entries: entries, host: host, reload: reload, done: done, exit: exit)
             }
             return
         }
-        confirmDeleteVerified(entries: entries, host: host, reload: reload, done: done)
+        confirmDeleteVerified(entries: entries, host: host, reload: reload, done: done, exit: exit)
     }
 
     private static func confirmDeleteVerified(entries: [Entry], host: UIViewController,
-                                              reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                              reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let days = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
         let message = String(format: NSLocalizedString("batch.delete_confirm_format", comment: ""),
                              entries.count, days)
@@ -152,7 +225,7 @@ enum BearyBatchOperations {
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""),
                                      style: .destructive,
-                                     handler: { deleteEntries(entries: entries, host: host, reload: reload, done: done) },
+                                     handler: { deleteEntries(entries: entries, host: host, reload: reload, done: done, exit: exit) },
                                      iconName: "icon_trash"),
         ], onDismissWithoutAction: { done(false) })
     }
@@ -190,17 +263,20 @@ enum BearyBatchOperations {
     }
 
     private static func deleteEntries(entries: [Entry], host: UIViewController,
-                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        exit.begin()
         runSequential(entries: entries, step: deleteOne, rollback: restoreOne) { ok in
             for entry in entries {
                 if let entryId = entry.id {
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: ok ? false : entry.isPinned)
                 }
             }
-            finish(ok: ok, host: host, reload: reload, done: done,
+            finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
                    successMessage: countMessage("batch.deleted_format", entries.count),
-                   undo: {
-                       runSequential(entries: entries, step: restoreOne, rollback: deleteOne) { _ in }
+                   undo: { completion in
+                       runSequential(entries: entries, step: restoreOne, rollback: deleteOne) { ok in
+                           completion(ok)
+                       }
                    })
         }
     }
@@ -208,17 +284,17 @@ enum BearyBatchOperations {
     // MARK: - 移动日记本
 
     private static func pickBook(entries: [Entry], host: UIViewController,
-                                 reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                 reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let account = accountId
         let books = BearyDiaryBookStore.loadBooks(accountId: account)
         // 未分类单独一组、各日记本一组（2026-12-14 分组口径），顺序不变。
         let uncategorized = [BearyConfirmSheet.Action(title: NSLocalizedString("batch.uncategorized", comment: ""),
-                                     handler: { assign(entries: entries, bookId: nil, host: host, reload: reload, done: done) },
+                                     handler: { assign(entries: entries, bookId: nil, host: host, reload: reload, done: done, exit: exit) },
                                      iconName: "icon_folder_open")]
         let bookActions = books.map { book in
             BearyConfirmSheet.Action(
                 title: book.name,
-                handler: { assign(entries: entries, bookId: book.id, host: host, reload: reload, done: done) },
+                handler: { assign(entries: entries, bookId: book.id, host: host, reload: reload, done: done, exit: exit) },
                 iconName: "icon_diary")
         }
         BearyConfirmSheet.showGrouped(from: host, title: NSLocalizedString("batch.move_title", comment: ""),
@@ -227,7 +303,7 @@ enum BearyBatchOperations {
     }
 
     private static func assign(entries: [Entry], bookId: String?, host: UIViewController,
-                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let account = accountId
         let previous: [(String, String?)] = entries.compactMap { entry in
             guard let entryId = entry.id else { return nil }
@@ -244,19 +320,20 @@ enum BearyBatchOperations {
                 _ = BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: old)
             }
         }
-        finish(ok: allOk, host: host, reload: reload, done: done,
+        finish(ok: allOk, host: host, reload: reload, done: done, exit: exit,
                successMessage: countMessage("batch.moved_format", entries.count),
-               undo: {
+               undo: { completion in
                    for (entryId, old) in previous {
                        _ = BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: old)
                    }
+                   completion(true)
                })
     }
 
     // MARK: - 标签
 
     private static func addTags(entries: [Entry], host: UIViewController,
-                                reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         BearyTagPicker.show(from: host, selected: []) { picked in
             let newTags = picked.compactMap { BearyTagPicker.normalizeTag($0) }
             guard !newTags.isEmpty else { done(false); return }
@@ -276,7 +353,7 @@ enum BearyBatchOperations {
                             done(false)
                             return
                         }
-                        applyTagChange(entries: entries, host: host, reload: reload, done: done) { tags in
+                        applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit) { tags in
                             var merged = tags
                             for tag in newTags
                             where !merged.contains(where: { $0.lowercased() == tag.lowercased() }) {
@@ -288,7 +365,7 @@ enum BearyBatchOperations {
                 }
                 return
             }
-            applyTagChange(entries: entries, host: host, reload: reload, done: done) { tags in
+            applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit) { tags in
                 var merged = tags
                 for tag in newTags where !merged.contains(where: { $0.lowercased() == tag.lowercased() }) {
                     merged.append(tag)
@@ -299,8 +376,9 @@ enum BearyBatchOperations {
     }
 
     private static func applyTagChange(entries: [Entry], host: UIViewController,
-                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void,
+                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit,
                                        transform: @escaping ([String]) -> [String]) {
+        exit.begin()
         let step: Step = { entry, completion in
             var updated = entry
             updated.tags = transform(entry.tags ?? [])
@@ -310,10 +388,12 @@ enum BearyBatchOperations {
             saveEntryFields(entry, original: entry, completion: completion)
         }
         runSequential(entries: entries, step: step, rollback: rollback) { ok in
-            finish(ok: ok, host: host, reload: reload, done: done,
+            finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
                    successMessage: countMessage("batch.tagged_format", entries.count),
-                   undo: {
-                       runSequential(entries: entries, step: rollback, rollback: step) { _ in }
+                   undo: { completion in
+                       runSequential(entries: entries, step: rollback, rollback: step) { ok in
+                           completion(ok)
+                       }
                    })
         }
     }
@@ -347,7 +427,7 @@ enum BearyBatchOperations {
     // MARK: - 暗格
 
     private static func confirmVault(entries: [Entry], host: UIViewController,
-                                     reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                     reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let message = String(format: NSLocalizedString("batch.vault_confirm_format", comment: ""),
                              entries.count)
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.vault_title", comment: ""),
@@ -356,7 +436,7 @@ enum BearyBatchOperations {
                                      handler: {
                                          BearyDiaryVaultGate.requestAccess { granted in
                                              guard granted else { done(false); return }
-                                             setArchived(entries: entries, archived: true, host: host, reload: reload, done: done)
+                                             setArchived(entries: entries, archived: true, host: host, reload: reload, done: done, exit: exit)
                                          }
                                      },
                                      iconName: "icon_archive"),
@@ -364,7 +444,8 @@ enum BearyBatchOperations {
     }
 
     private static func setArchived(entries: [Entry], archived: Bool, host: UIViewController,
-                                    reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                    reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        exit.begin()
         let step: Step = { entry, completion in
             guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
             var updated = entry
@@ -393,11 +474,13 @@ enum BearyBatchOperations {
             localUpsert(reverted) { _ in completion(true) }
         }
         runSequential(entries: entries, step: step, rollback: rollback) { ok in
-            finish(ok: ok, host: host, reload: reload, done: done,
+            finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
                    successMessage: countMessage(archived ? "batch.vaulted_format" : "batch.unvaulted_format",
                                                 entries.count),
-                   undo: {
-                       runSequential(entries: entries, step: rollback, rollback: step) { _ in }
+                   undo: { completion in
+                       runSequential(entries: entries, step: rollback, rollback: step) { ok in
+                           completion(ok)
+                       }
                    })
         }
     }
@@ -405,7 +488,8 @@ enum BearyBatchOperations {
     // MARK: - 收藏
 
     private static func setBookmarked(entries: [Entry], bookmarked: Bool, host: UIViewController,
-                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        exit.begin()
         // MCP 止血：批量收藏同样强制先落本地——逐篇把显示版落成
         // 本地副本（落盘队列串行，与同步收尾互斥）后才记收藏，
         // 任一篇落本地失败整批不记、报失败不谎报。取消收藏不落。
@@ -419,7 +503,7 @@ enum BearyBatchOperations {
         }
         runSequential(entries: entries, step: seedStep, rollback: { _, completion in completion(true) }) { seeded in
             guard seeded else {
-                finish(ok: false, host: host, reload: reload, done: done,
+                finish(ok: false, host: host, reload: reload, done: done, exit: exit,
                        successMessage: countMessage("batch.bookmarked_format", entries.count))
                 return
             }
@@ -429,16 +513,17 @@ enum BearyBatchOperations {
                     _ = BearyBookmarkStore.toggle(entryId: entryId)
                 }
             }
-            finish(ok: true, host: host, reload: reload, done: done,
+            finish(ok: true, host: host, reload: reload, done: done, exit: exit,
                successMessage: countMessage(bookmarked ? "batch.bookmarked_format" : "batch.unbookmarked_format",
                                             entries.count),
-               undo: {
+               undo: { completion in
                    for entry in entries {
                        guard let entryId = entry.id, !entryId.isEmpty else { continue }
                        if BearyBookmarkStore.isBookmarked(entryId: entryId) == bookmarked {
                            _ = BearyBookmarkStore.toggle(entryId: entryId)
                        }
                    }
+                   completion(true)
                })
         }
     }
@@ -446,7 +531,7 @@ enum BearyBatchOperations {
     // MARK: - 置顶（免费 3 篇，超名额只置顶到满）
 
     private static func pin(entries: [Entry], host: UIViewController,
-                            reload: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+                            reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let unpinned = entries.filter { !$0.isPinned }
         guard !unpinned.isEmpty else {
             BearyToast.show(in: host.view, message: NSLocalizedString("batch.already_pinned", comment: ""))
@@ -473,6 +558,7 @@ enum BearyBatchOperations {
             done(false)
             return
         }
+        exit.begin()
         let step: Step = { entry, completion in
             guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
             var updated = entry
@@ -514,9 +600,11 @@ enum BearyBatchOperations {
             let message = limited
                 ? String(format: NSLocalizedString("batch.pinned_limited_format", comment: ""), targets.count, BearyDiaryPin.maxPinnedCount)
                 : countMessage("batch.pinned_format", targets.count)
-            finish(ok: ok, host: host, reload: reload, done: done, successMessage: message,
-                   undo: {
-                       runSequential(entries: targets, step: rollback, rollback: step) { _ in }
+            finish(ok: ok, host: host, reload: reload, done: done, exit: exit, successMessage: message,
+                   undo: { completion in
+                       runSequential(entries: targets, step: rollback, rollback: step) { ok in
+                           completion(ok)
+                       }
                    })
         }
     }
@@ -545,7 +633,7 @@ extension BearyBatchOperations {
                 }, uniquingKeysWith: { first, _ in first })
                 let picked = ids.compactMap { byId[$0] }
                 perform(key: key, entries: picked, host: host,
-                        contextTag: contextTag, reload: reload, done: done)
+                        contextTag: contextTag, visibleRows: visibleRows, reload: reload, done: done)
             }))
     }
 
