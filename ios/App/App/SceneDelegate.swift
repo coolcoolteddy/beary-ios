@@ -409,6 +409,19 @@ final class BearyChromeViewController: UIViewController {
     /// 开发者模式页 modal 的 EdgeDismiss 强持有（见 devBannerEnterTapped；
     /// dev banner 入口直 present，不走 presentSettingsPage）。
     var developerModeEdgeDismiss: BearyEdgeDismissController?
+    /// 同步缝线点按进同步页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
+    var syncPageEdgeDismiss: BearyEdgeDismissController?
+    /// 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，替代顶栏云图标
+    /// #3526）：顶栏下方手绘横线中间嵌状态字，已同步／纯本地不显示，
+    /// 快同步不冒线、慢同步才浮现，待同步／失败常驻可点进同步页。
+    var syncSeamView: BearySyncSeamView?
+    /// 慢同步延迟浮现的计时（同步开始后 2.5 秒仍在同步才显示）。
+    var syncSeamDelayWork: DispatchWorkItem?
+    /// 本轮同步已浮现过缝线（完成时才显「已同步」停留再淡出；
+    /// 快同步全程没浮现过，完成也不冒字）。
+    var syncSeamShownSyncing = false
+    /// 待同步篇数（outbox 待推 save 数，后台数完回主线程刷缝线字）。
+    var syncSeamPendingCount = 0
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。
