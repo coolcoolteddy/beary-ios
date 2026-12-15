@@ -117,8 +117,8 @@ enum BearyTheme {
 
     static func apply(mode: String, window: UIWindow?) {
         UserDefaults.standard.set(mode, forKey: defaultsKey)
-        // 本地化批4支18：主题入设置分桶记账（服务端白名单未同批，
-        // 同步上传被 awaitingServerWhitelist 门控，只记账不先行）。
+        // 本地化批4支18：主题入设置分桶记账，服务端白名单已部署，
+        // 正常同步上传。
         // 远端／分桶载入走同一入口，靠 BearySettingsSync 的抑制标记
         // 不重复记本地改动；启动恢复不走本函数（SceneDelegate 直读），
         // 不会每次启动刷新时间戳。

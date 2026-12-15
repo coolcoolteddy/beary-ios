@@ -19,12 +19,9 @@ struct BearySettingsSyncEntry: Equatable {
 /// beary_image_layout：图片排版偏好已在 App 落地（横列／九宫格／轮播三档），
 /// BearySettingsSync 的快照与应用里均已接线，改档即记账同步。
 /// 本地化批4支18：全部可同步值与记账 meta 按账号分桶（见
-/// BearySettingsSync.setAccount）；主题 beary_theme_mode 入分桶、快照、
-/// 应用与记账，但服务端白名单未同批——在服务端 diff 部署前列入
-/// awaitingServerWhitelist 门控，只分桶记账、不上传不应用，不先行
-/// 被服务端过滤。回收站到期提醒 trashExpiry 同款：快照与应用早已
-/// 接线、两边白名单却都缺它，本支一并入 awaiting 集，服务端 diff
-/// 同批补两键，部署后删 awaiting 两行即开通。
+/// BearySettingsSync.setAccount）；主题 beary_theme_mode 与回收站
+/// 到期提醒 trashExpiry 入分桶、快照、应用与记账，服务端白名单
+/// 已同批补两键并部署，两键已开通上传／应用。
 /// 不在此列的键：
 //   - 设备绑定：push token、设备 id、通知授权／迁移标记、后台刷新记账、角标水位；
 //   - 设备安全：beary_biometric_lock_enabled（生物识别锁）、beary_privacy_mask_enabled（隐私遮罩）；
@@ -47,18 +44,12 @@ enum BearySettingsSyncKeys {
         "beary.localNotifications.pastSelfDelivery",
         "beary_sound_enabled",
         "beary_image_layout",
-    ]
-
-    /// 客户端已接线（分桶／快照／应用／记账）、等服务端白名单同批的键：
-    /// 服务端 diff 部署前不上传、不应用，避免每轮被服务端过滤拒绝、
-    /// 本地时间戳却已推进造成永不收敛。部署后把键挪进 syncable。
-    static let awaitingServerWhitelist: Set<String> = [
         themeKey,
         trashExpiryKey,
     ]
 
-    /// 按账号分桶的全部键 = 可同步 + 等服务端白名单。
-    static var bucketed: Set<String> { syncable.union(awaitingServerWhitelist) }
+    /// 按账号分桶的全部键 = 可同步键。
+    static var bucketed: Set<String> { syncable }
 
     static func isSyncable(_ key: String) -> Bool {
         syncable.contains(key)

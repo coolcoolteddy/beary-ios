@@ -109,15 +109,15 @@ final class BearySettingsSyncTests: XCTestCase {
     }
 
     // 本地化批4支18：主题与回收站到期提醒入分桶记账，服务端白名单
-    // 未同批前不参与合并（不上传不应用，不先行被服务端过滤）。
-    func testAwaitingServerWhitelistKeysBucketedButNotSyncable() {
+    // 已部署补两键，两键正常参与合并（上传／应用）。
+    func testThemeAndTrashExpiryKeysSyncable() {
         for key in [BearySettingsSyncKeys.themeKey, BearySettingsSyncKeys.trashExpiryKey] {
             XCTAssertTrue(BearySettingsSyncKeys.isBucketed(key), key)
-            XCTAssertFalse(BearySettingsSyncKeys.isSyncable(key), key)
+            XCTAssertTrue(BearySettingsSyncKeys.isSyncable(key), key)
             let plan = BearySettingsSyncMerge.plan(
                 local: [entry(key, "dark", 500)],
                 remote: [entry(key, "light", 900)])
-            XCTAssertTrue(plan.toApply.isEmpty, key)
+            XCTAssertEqual(plan.toApply, [entry(key, "light", 900)], key)
             XCTAssertTrue(plan.toUpload.isEmpty, key)
         }
     }
