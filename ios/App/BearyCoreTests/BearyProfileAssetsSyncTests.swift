@@ -463,4 +463,99 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(
             BearyProfileAssetsStore.commentMigratedEntryIds(accountId: accountId), ["b_1"])
     }
+
+    // MARK: Annotation anchor
+
+    func testAnnotationAnchorResolveDirectAndAfterParagraphInserted() {
+        let text = "First paragraph.\nMom called tonight, she wants to visit Ningbo next month.\nThird paragraph."
+        let ns = text as NSString
+        let range = ns.range(of: "visit Ningbo next month")
+        let anchor = BearyAnnotationAnchor.make(text: text, range: range)
+        XCTAssertNotNil(anchor)
+        XCTAssertEqual(anchor?.resolve(in: text), range)
+        let edited = "A new opening line.\n" + text
+        XCTAssertEqual(
+            anchor?.resolve(in: edited),
+            (edited as NSString).range(of: "visit Ningbo next month"))
+    }
+
+    func testAnnotationAnchorResolveDisambiguatesByContext() {
+        let text = "Drank tea in the morning.\nDrank tea at night too, could not sleep."
+        let ns = text as NSString
+        let second = ns.range(
+            of: "Drank tea", options: [],
+            range: NSRange(location: 10, length: ns.length - 10))
+        let anchor = BearyAnnotationAnchor.make(text: text, range: second)
+        let edited = "Drank tea in the morning.\nLater on, Drank tea at night too, could not sleep."
+        let editedNS = edited as NSString
+        XCTAssertEqual(
+            anchor?.resolve(in: edited),
+            editedNS.range(
+                of: "Drank tea", options: [],
+                range: NSRange(location: 10, length: editedNS.length - 10)))
+    }
+
+    func testAnnotationAnchorResolveClampsWhenSelectedTextEdited() {
+        let text = "She said she will visit Ningbo next month, tidy the guest room first."
+        let range = (text as NSString).range(of: "visit Ningbo next month")
+        let anchor = BearyAnnotationAnchor.make(text: text, range: range)
+        let edited = "She said she will visit Ningbo the month after, tidy the guest room first."
+        let resolved = anchor?.resolve(in: edited)
+        XCTAssertNotNil(resolved)
+        if let resolved {
+            XCTAssertEqual(
+                (edited as NSString).substring(with: resolved),
+                "visit Ningbo the month after")
+        }
+    }
+
+    func testAnnotationAnchorResolveFailsWhenTextGone() {
+        let text = "Mom called tonight, she wants to visit Ningbo next month."
+        let range = (text as NSString).range(of: "visit Ningbo")
+        let anchor = BearyAnnotationAnchor.make(text: text, range: range)
+        XCTAssertNil(anchor?.resolve(in: "A completely different entry now."))
+    }
+
+    func testCommentRecordDecodesLegacyJSONWithoutAnchor() throws {
+        let legacy = """
+        {"uuid":"c1","entryId":"b_1","content":"hi","createdAt":10,"deleted":false}
+        """
+        let record = try JSONDecoder().decode(
+            BearyCommentSyncRecord.self, from: Data(legacy.utf8))
+        XCTAssertNil(record.anchor)
+        XCTAssertEqual(record.content, "hi")
+    }
+
+    func testAnnotationAnchorDoesNotJumpToSameWordElsewhere() {
+        let text = "Tea in the morning, then a long walk home.\nTea again at night."
+        let anchor = BearyAnnotationAnchor.make(
+            text: text, range: (text as NSString).range(of: "Tea"))
+        // 原句整段删掉，只剩别处的同词：无前后文证据，不误染、回 nil 降级。
+        XCTAssertNil(anchor?.resolve(in: "Tea again at night."))
+    }
+
+    func testCommentMergeAnchorKeyIsCommutative() {
+        let text = "She wants to visit Ningbo next month."
+        var a = comment("c9", "b_1", "tickets booked")
+        a.anchor = BearyAnnotationAnchor.make(
+            text: text, range: (text as NSString).range(of: "visit Ningbo"))
+        var b = a
+        b.anchor?.startOffset += 3
+        XCTAssertEqual(
+            BearyCommentSyncRecord.merge(a, b),
+            BearyCommentSyncRecord.merge(b, a))
+    }
+
+    func testCommentTombstoneStripsAnchor() {
+        let text = "She wants to visit Ningbo next month."
+        let anchor = BearyAnnotationAnchor.make(
+            text: text, range: (text as NSString).range(of: "visit Ningbo"))
+        var live = comment("c9", "b_1", "tickets booked")
+        live.anchor = anchor
+        let tombstone = comment("c9", "b_1", "", deleted: true)
+        let merged = BearyCommentSyncRecord.merge(live, tombstone)
+        XCTAssertTrue(merged.deleted)
+        XCTAssertNil(merged.anchor)
+        XCTAssertEqual(merged.content, "")
+    }
 }

@@ -23,8 +23,7 @@ extension BearyDetailViewController {
         // 正文 17pt（diaryBodyFont 即 scaled 17），行距 pitch = 字号×1.41（全 App 正文统一，2026-12-14 Li 定收紧）。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
-        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        bodyLabel.isHidden = (entry.content ?? "").isEmpty
+        refreshBodyAnnotations()
 
         renderImages()
         renderAttachments()

@@ -57,6 +57,190 @@ struct BearyEmojiSyncRecord: Codable, Equatable {
     var deleted: Bool
 }
 
+/// 批注锚点（新增功能，与文末评论并存）：选中字在正文渲染纯文本中的位置凭据。
+/// 存段落指纹＋段序＋段内偏移＋选中文本＋前后文（各 24 字），正文编辑后
+/// 多级找回（见 resolve）；全失效回 nil，调用方降级文末并留原句引用。
+/// 旧版本记录无此字段（可选、合成 Codable 容缺），旧 App 读新记录忽略
+/// 未知字段，同步双向兼容。
+struct BearyAnnotationAnchor: Codable, Equatable {
+    var paragraphFingerprint: String
+    var paragraphIndex: Int
+    var startOffset: Int
+    var selectedText: String
+    var prefix: String
+    var suffix: String
+
+    private static let contextLength = 24
+
+    /// 段落指纹：归一空白后的 FNV-1a 64 位十六进制。只作同段判等，
+    /// 不作安全用途；确定性保证多设备同段同值。
+    static func fingerprint(of paragraph: String) -> String {
+        let normalized = paragraph
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in normalized.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16)
+    }
+
+    /// 正文按换行切段，返回每段在全文中的范围（不含换行符本身）。
+    static func paragraphRanges(in text: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var start = 0
+        while start <= text.length {
+            let rest = NSRange(location: start, length: text.length - start)
+            let newline = text.range(of: "\n", options: [], range: rest)
+            if newline.location == NSNotFound {
+                ranges.append(NSRange(location: start, length: text.length - start))
+                break
+            }
+            ranges.append(NSRange(location: start, length: newline.location - start))
+            start = newline.location + 1
+            if start > text.length { break }
+            if start == text.length {
+                ranges.append(NSRange(location: start, length: 0))
+                break
+            }
+        }
+        return ranges.isEmpty ? [NSRange(location: 0, length: 0)] : ranges
+    }
+
+    /// 由全文与选中范围建锚点（跨段选中锚首段，selectedText 含换行）。
+    static func make(text: String, range: NSRange) -> BearyAnnotationAnchor? {
+        let ns = text as NSString
+        guard range.location >= 0, range.length > 0,
+              range.location + range.length <= ns.length else { return nil }
+        let paragraphs = paragraphRanges(in: ns)
+        let index = paragraphs.firstIndex {
+            range.location >= $0.location && range.location <= $0.location + $0.length
+        } ?? max(0, paragraphs.count - 1)
+        let paragraph = paragraphs[index]
+        let prefixStart = max(0, range.location - contextLength)
+        let suffixEnd = min(ns.length, range.location + range.length + contextLength)
+        return BearyAnnotationAnchor(
+            paragraphFingerprint: fingerprint(of: ns.substring(with: paragraph)),
+            paragraphIndex: index,
+            startOffset: range.location - paragraph.location,
+            selectedText: ns.substring(with: range),
+            prefix: ns.substring(with: NSRange(
+                location: prefixStart, length: range.location - prefixStart)),
+            suffix: ns.substring(with: NSRange(
+                location: range.location + range.length,
+                length: suffixEnd - range.location - range.length)))
+    }
+
+    /// 多级找回选中范围：①同指纹段内偏移直达；②同指纹段内搜选中文本、
+    /// 前后文打分；③全篇搜选中文本、前后文＋段距打分；④前后文夹逼
+    /// （选中文本本身被改时，取 prefix 尾与 suffix 头之间长度相近的段）。
+    /// 全失效回 nil。
+    func resolve(in text: String) -> NSRange? {
+        let ns = text as NSString
+        guard !selectedText.isEmpty, ns.length > 0 else { return nil }
+        let paragraphs = Self.paragraphRanges(in: ns)
+        let selectedLength = (selectedText as NSString).length
+
+        // ① 同指纹段（多段同指纹取离原段序最近者）内偏移直达。
+        let fingerprintMatches = paragraphs.enumerated().filter {
+            Self.fingerprint(of: ns.substring(with: $0.element)) == paragraphFingerprint
+        }
+        if let match = fingerprintMatches.min(by: {
+            abs($0.offset - paragraphIndex) < abs($1.offset - paragraphIndex)
+        }) {
+            let candidate = NSRange(
+                location: match.element.location + startOffset, length: selectedLength)
+            if candidate.location + candidate.length <= ns.length,
+               ns.substring(with: candidate) == selectedText {
+                return candidate
+            }
+        }
+
+        // ②③ 搜全部出现位置打分：前后文吻合字数为主，同指纹段加权，
+        // 段距扣分；同分取靠前者，保证确定性。须有证据才认（同指纹段／
+        // 前后文吻合／足够长的唯一出现），原句已删、同词别处出现时
+        // 不误染，落到夹逼／失效降级。
+        var best: (range: NSRange, score: Int, evidence: Bool)?
+        var occurrences = 0
+        var searchStart = 0
+        while searchStart < ns.length {
+            let found = ns.range(
+                of: selectedText, options: [],
+                range: NSRange(location: searchStart, length: ns.length - searchStart))
+            guard found.location != NSNotFound else { break }
+            let paragraphIndexOfFound = paragraphs.firstIndex {
+                found.location >= $0.location && found.location <= $0.location + $0.length
+            } ?? 0
+            occurrences += 1
+            let context = contextScore(in: ns, around: found)
+            var score = context * 4
+            let sameParagraph = fingerprintMatches.contains {
+                $0.offset == paragraphIndexOfFound
+            }
+            if sameParagraph { score += 64 }
+            score -= abs(paragraphIndexOfFound - paragraphIndex)
+            if best == nil || score > best!.score {
+                best = (found, score, sameParagraph || context >= 3)
+            }
+            searchStart = found.location + 1
+        }
+        if let best, best.evidence
+            || (occurrences == 1 && selectedLength >= 4) {
+            return best.range
+        }
+
+        // ④ 前后文夹逼：prefix 尾与 suffix 头都还在、间距与原选中长
+        // 相近（0.5~2 倍）时，夹逼段即编辑后的选中段。
+        guard !prefix.isEmpty, !suffix.isEmpty else { return nil }
+        let prefixTail = String(prefix.suffix(min(prefix.count, 12)))
+        let suffixHead = String(suffix.prefix(min(suffix.count, 12)))
+        var clampStart = 0
+        while clampStart < ns.length {
+            let prefixFound = ns.range(
+                of: prefixTail, options: [],
+                range: NSRange(location: clampStart, length: ns.length - clampStart))
+            guard prefixFound.location != NSNotFound else { break }
+            let gapStart = prefixFound.location + prefixFound.length
+            let suffixFound = ns.range(
+                of: suffixHead, options: [],
+                range: NSRange(location: gapStart, length: ns.length - gapStart))
+            if suffixFound.location != NSNotFound {
+                let gap = suffixFound.location - gapStart
+                if gap > 0, gap * 2 >= selectedLength, gap <= selectedLength * 2 {
+                    return NSRange(location: gapStart, length: gap)
+                }
+            }
+            clampStart = prefixFound.location + 1
+        }
+        return nil
+    }
+
+    /// 前后文吻合字数：prefix 与选中前文本的公共后缀长＋suffix 与
+    /// 选中后文本的公共前缀长（按 Character 计，够打分用）。
+    private func contextScore(in ns: NSString, around range: NSRange) -> Int {
+        let beforeStart = max(0, range.location - Self.contextLength * 2)
+        let before = ns.substring(with: NSRange(
+            location: beforeStart, length: range.location - beforeStart))
+        let afterEnd = min(ns.length, range.location + range.length + Self.contextLength * 2)
+        let after = ns.substring(with: NSRange(
+            location: range.location + range.length,
+            length: afterEnd - range.location - range.length))
+        var prefixScore = 0
+        for (a, b) in zip(prefix.reversed(), before.reversed()) {
+            guard a == b else { break }
+            prefixScore += 1
+        }
+        var suffixScore = 0
+        for (a, b) in zip(suffix, after) {
+            guard a == b else { break }
+            suffixScore += 1
+        }
+        return prefixScore + suffixScore
+    }
+}
+
 /// 评论一条（切片 3）：不可编辑，新增按 uuid 并集、删除墓碑恒胜
 /// 且先到压制后到正文、墓碑长留（不回收，防旧设备带回正文复活）。
 /// 墓碑不带正文与图哈希（删除即剥离，同步载荷里不留已删内容；
@@ -70,10 +254,13 @@ struct BearyCommentSyncRecord: Codable, Equatable {
     var imageHash: String?
     var createdAt: Int64
     var deleted: Bool
+    /// 批注锚点：nil＝文末评论（旧评论与底部直写）；
+    /// 非 nil＝段下批注，选中字染色＋手绘线。旧记录无此字段容缺解码。
+    var anchor: BearyAnnotationAnchor? = nil
 
     /// 两条同 uuid 记录的合并裁决：墓碑恒胜（任一为墓碑即墓碑，
-    /// 且结果正文／图哈希剥离）；同为活记录时按
-    /// (createdAt, entryId, content, imageHash) 元组取大，保证
+    /// 且结果正文／图哈希／锚点剥离）；同为活记录时按
+    /// (createdAt, entryId, content, imageHash, anchor) 元组取大，保证
     /// merge 交换律成立（同 uuid 内容本应一致，取大只为收敛）。
     static func merge(_ a: BearyCommentSyncRecord, _ b: BearyCommentSyncRecord) -> BearyCommentSyncRecord {
         if a.deleted || b.deleted {
@@ -83,9 +270,21 @@ struct BearyCommentSyncRecord: Codable, Equatable {
                 content: "", imageHash: nil,
                 createdAt: tombstone.createdAt, deleted: true)
         }
-        let keyA = (a.createdAt, a.entryId, a.content, a.imageHash ?? "")
-        let keyB = (b.createdAt, b.entryId, b.content, b.imageHash ?? "")
+        let keyA = (a.createdAt, a.entryId, a.content, a.imageHash ?? "",
+                    Self.anchorKey(a.anchor))
+        let keyB = (b.createdAt, b.entryId, b.content, b.imageHash ?? "",
+                    Self.anchorKey(b.anchor))
         return keyA >= keyB ? a : b
+    }
+
+    /// 锚点全字段入 merge 键：同 uuid 仅锚点偏移／前后文不同时
+    /// 也有全序，merge 交换律成立；无锚为空串（旧端回传丢锚时
+    /// 带锚版本胜出，不丢批注定位）。
+    private static func anchorKey(_ anchor: BearyAnnotationAnchor?) -> String {
+        guard let anchor else { return "" }
+        return [anchor.paragraphFingerprint, String(anchor.paragraphIndex),
+                String(anchor.startOffset), anchor.selectedText,
+                anchor.prefix, anchor.suffix].joined(separator: "\u{1}")
     }
 }
 
@@ -460,7 +659,8 @@ enum BearyProfileAssetsStore {
     @discardableResult
     static func addComment(
         entryId: String, content: String, imageHash: String?,
-        accountId: Int, uuid: String? = nil, createdAtMs: Int64? = nil
+        accountId: Int, uuid: String? = nil, createdAtMs: Int64? = nil,
+        anchor: BearyAnnotationAnchor? = nil
     ) -> BearyCommentSyncRecord? {
         guard !entryId.isEmpty,
               content.count <= commentMaxContentCount,
@@ -476,7 +676,7 @@ enum BearyProfileAssetsStore {
             uuid: recordUUID, entryId: entryId, content: content,
             imageHash: imageHash,
             createdAt: createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1000),
-            deleted: false)
+            deleted: false, anchor: anchor)
         current.comments.append(record)
         current.comments.sort { $0.uuid < $1.uuid }
         save(current, accountId: accountId)
@@ -496,6 +696,7 @@ enum BearyProfileAssetsStore {
             current.comments[index].deleted = true
             current.comments[index].content = ""
             current.comments[index].imageHash = nil
+            current.comments[index].anchor = nil
         } else {
             current.comments.append(BearyCommentSyncRecord(
                 uuid: uuid, entryId: entryId, content: "", imageHash: nil,

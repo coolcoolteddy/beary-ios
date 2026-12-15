@@ -53,6 +53,8 @@ private struct BearyCommentDisplayItem {
     var createdAt: Int64
     var imageHash: String?
     var legacyNote: BearyAPI.DiaryNote?
+    /// 锚点失效降级文末时留的原句引用；其余为 nil。
+    var quote: String? = nil
 }
 
 extension BearyDetailViewController {
@@ -312,8 +314,7 @@ extension BearyDetailViewController {
     /// 刚到、占位可换真图），重读本地并渲染；渲染签名幂等，
     /// 无变化不重建行。
     @objc func handleProfileAssetsChanged() {
-        guard isAuthor, let entryId = entry.id, !entryId.isEmpty,
-              !commentsSectionStack.isHidden else { return }
+        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else { return }
         reloadLocalComments(entryId: entryId)
         renderComments()
     }
@@ -359,12 +360,22 @@ extension BearyDetailViewController {
         }
     }
 
-    /// 本地行＋旧 fallback 行统一排序（旧到新、key 破平局）。
+        /// 文末评论行：旧评论与无锚直写就是评论、留文末评论区，不迁移
+    /// 成批注；段下批注已插进正文不重复列，唯锚点失效的批注降级
+    /// 到这里并留原句引用。旧到新排序。
     private var commentDisplayItems: [BearyCommentDisplayItem] {
-        var items = comments.map {
-            BearyCommentDisplayItem(
-                key: $0.uuid, content: $0.content, createdAt: $0.createdAt,
-                imageHash: $0.imageHash, legacyNote: nil)
+        let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
+        var items = comments.compactMap { record -> BearyCommentDisplayItem? in
+            if inlineAnnotationRange(for: record, baseText: baseText) != nil {
+                return nil
+            }
+            let quote = record.anchor.flatMap { anchor -> String? in
+                anchor.resolve(in: baseText) == nil ? anchor.selectedText : nil
+            }
+            return BearyCommentDisplayItem(
+                key: record.uuid, content: record.content,
+                createdAt: record.createdAt, imageHash: record.imageHash,
+                legacyNote: nil, quote: quote)
         }
         items += legacyComments.map {
             BearyCommentDisplayItem(
@@ -389,7 +400,7 @@ extension BearyDetailViewController {
         let urlPart = legacy.map {
             ($0.imageKey?.isEmpty ?? true) ? ($0.imageUrl ?? "") + ($0.thumbUrl ?? "") : ($0.imageKey ?? "")
         } ?? ""
-        return [item.content, String(item.createdAt), hashPart, urlPart, local,
+        return [item.content, item.quote ?? "", String(item.createdAt), hashPart, urlPart, local,
                 entry.diaryTimeZone.identifier, traitCollection.preferredContentSizeCategory.rawValue,
                 String(traitCollection.userInterfaceStyle.rawValue)].joined(separator: "\u{1}")
     }
@@ -481,9 +492,14 @@ extension BearyDetailViewController {
             row.commentImageView?.tag = index
         }
         BearyMotion.setHidden(items.isEmpty, on: commentsListStack)
-        BearyMotion.setHidden(!items.isEmpty || commentsLoadFailed, on: commentsEmptyLabel)
+        // 全部是段下批注时文末无行：不显「还没有评论」空态误读，
+        // 标题与输入栏保留（评论区定版保留）。
+        BearyMotion.setHidden(
+            !items.isEmpty || commentsLoadFailed || !comments.isEmpty,
+            on: commentsEmptyLabel)
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
+        refreshBodyAnnotations()
     }
 
     @objc func commentsRetryTapped() {
@@ -525,21 +541,53 @@ extension BearyDetailViewController {
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs
         textStack.alignment = .fill
+        // 评论行原样保留（正文墨色＋下方灰色时间）；唯锚点失效降级
+        // 的批注用段下同款（原句引用＋橙色时间＋灰色内容）以示区别。
         let contentLabel = UILabel()
-        contentLabel.font = BearyDynamicType.diaryBodyFont()
-        contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
-        let commentParagraph = NSMutableParagraphStyle()
-        commentParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
-        contentLabel.attributedText = NSAttributedString(string: item.content, attributes: [
-            .font: BearyDynamicType.diaryBodyFont(),
-            .foregroundColor: BearyColors.ink,
-            .paragraphStyle: commentParagraph,
-        ])
+        if let quote = item.quote, !quote.isEmpty {
+            let annotationFont = BearyDynamicType.secondaryFont()
+            let commentParagraph = NSMutableParagraphStyle()
+            commentParagraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: annotationFont)
+            commentParagraph.lineBreakMode = .byWordWrapping
+            let rowText = NSMutableAttributedString(
+                string: "\u{201C}" + quote + "\u{201D}\n",
+                attributes: [
+                    .font: annotationFont,
+                    .foregroundColor: BearyColors.deepOrangeText,
+                    .paragraphStyle: commentParagraph,
+                ])
+            rowText.append(NSAttributedString(
+                string: annotationTimeString(createdAtMs: item.createdAt) + " ",
+                attributes: [
+                    .font: annotationFont,
+                    .foregroundColor: BearyColors.deepOrangeText,
+                    .paragraphStyle: commentParagraph,
+                ]))
+            rowText.append(NSAttributedString(
+                string: item.content,
+                attributes: [
+                    .font: annotationFont,
+                    .foregroundColor: BearyColors.gray,
+                    .paragraphStyle: commentParagraph,
+                ]))
+            contentLabel.attributedText = rowText
+        } else {
+            contentLabel.font = BearyDynamicType.diaryBodyFont()
+            contentLabel.textColor = BearyColors.ink
+            let commentParagraph = NSMutableParagraphStyle()
+            commentParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
+            contentLabel.attributedText = NSAttributedString(string: item.content, attributes: [
+                .font: BearyDynamicType.diaryBodyFont(),
+                .foregroundColor: BearyColors.ink,
+                .paragraphStyle: commentParagraph,
+            ])
+        }
         let timeLabel = UILabel()
         timeLabel.font = BearyDynamicType.secondaryFont()
         timeLabel.textColor = BearyColors.gray
         timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(item.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+        timeLabel.isHidden = item.quote != nil
         textStack.addArrangedSubview(contentLabel)
         // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
         // （bearyFeedLoadImage blurUp）、失败亮重试钮；本地评论图走
@@ -702,7 +750,8 @@ extension BearyDetailViewController {
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
         guard let image = pendingImage else {
-            postComment(entryId: entryId, text: text, imageHash: nil, localImage: nil)
+            postComment(entryId: entryId, text: text, imageHash: nil,
+                        localImage: nil, anchor: pendingAnnotationAnchor)
             return
         }
         commentSending = true
@@ -714,7 +763,8 @@ extension BearyDetailViewController {
                 guard let self = self else { return }
                 self.commentSending = false
                 if let hash {
-                    self.postComment(entryId: entryId, text: text, imageHash: hash, localImage: image)
+                    self.postComment(entryId: entryId, text: text, imageHash: hash,
+                                     localImage: image, anchor: self.pendingAnnotationAnchor)
                 } else {
                     self.updateCommentSendButton()
                     BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_upload_failed", comment: ""))
@@ -727,7 +777,8 @@ extension BearyDetailViewController {
     /// 本地建记录失败回滚输入条＋toast（与旧服务端失败同体验）。
     /// 成功即踢 profile-assets 腿同步（只留本机篇不踢，记录本就
     /// 不外发；游客走局域网腿口径）。
-    func postComment(entryId: String, text: String, imageHash: String?, localImage: UIImage?) {
+    func postComment(entryId: String, text: String, imageHash: String?,
+                     localImage: UIImage?, anchor: BearyAnnotationAnchor? = nil) {
         commentInputTextView.text = ""
         persistCommentDraft()
         commentPendingImage = nil
@@ -738,7 +789,8 @@ extension BearyDetailViewController {
         // 新行落下后滚到回复条上方可见（见下方 scrollCommentsToBottom）。
         let accountId = BearyCommentLocal.accountId
         guard let record = BearyProfileAssetsStore.addComment(
-            entryId: entryId, content: text, imageHash: imageHash, accountId: accountId) else {
+            entryId: entryId, content: text, imageHash: imageHash,
+            accountId: accountId, anchor: anchor) else {
             if (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 commentInputTextView.text = text
                 persistCommentDraft()
@@ -760,16 +812,18 @@ extension BearyDetailViewController {
                 self?.commentLocalImages.removeValue(forKey: record.uuid)
             }
         }
+        if anchor != nil { clearPendingAnnotation() }
         reloadLocalComments(entryId: entryId)
         renderComments()
-        scrollCommentsToBottom()
+        // 段下批注留在锚定段落处看线落下；文末直写滚到底。
+        if anchor == nil { scrollCommentsToBottom() }
         if !entry.isDeviceOnly {
             BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
     }
 
     @objc func commentImageTapped() {
-        guard !commentSending else { return }
+        guard !commentSending, pendingAnnotationAnchor == nil else { return }
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
@@ -837,20 +891,7 @@ extension BearyDetailViewController {
             return
         }
         guard let removed = comments.first(where: { $0.uuid == item.key }) else { return }
-        BearyProfileAssetsStore.removeComment(
-            uuid: removed.uuid, entryId: entryId, accountId: accountId)
-        reloadLocalComments(entryId: entryId)
-        renderComments()
-        scheduleCommentDeleteKick()
-        BearyToast.show(in: view,
-                        message: NSLocalizedString("detail.comments.deleted", comment: ""),
-                        actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
-            guard let self = self else { return }
-            BearyProfileAssetsStore.restoreComment(removed, accountId: accountId)
-            self.reloadLocalComments(entryId: entryId)
-            self.renderComments()
-            self.scheduleCommentDeleteKick()
-        }
+        deleteLocalComment(removed)
     }
 
     /// 墓碑外发延迟：撤销 toast 动作档 4 秒、VoiceOver 8 秒，
@@ -973,12 +1014,21 @@ extension BearyDetailViewController {
             self.commentReplyBarBottomConstraint?.constant = -self.commentKeyboardInset
             self.view.layoutIfNeeded()
             self.applyCommentBottomInsets()
-            let bottomOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height + self.scrollView.contentInset.bottom)
-            self.scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
+            // 批注写作时留在锚定段落处，不滚到底。
+            if self.pendingAnnotationAnchor == nil {
+                let bottomOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height + self.scrollView.contentInset.bottom)
+                self.scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
+            }
         })
     }
 
     @objc func commentKeyboardWillHide(_ note: Notification) {
+        // 没写字就收键盘＝放弃这次批注，下次直写不误挂锚点。
+        if pendingAnnotationAnchor != nil,
+           (commentInputTextView.text ?? "").trimmingCharacters(
+            in: .whitespacesAndNewlines).isEmpty {
+            clearPendingAnnotation()
+        }
         commentKeyboardInset = 0
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
         let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
@@ -996,6 +1046,520 @@ extension BearyDetailViewController {
         let total = commentKeyboardInset + barReserve
         scrollView.contentInset.bottom = total
         scrollView.verticalScrollIndicatorInsets.bottom = total
+    }
+}
+
+// MARK: - 批注（新增功能，评论保留文末）
+
+/// 一条段下批注的版面凭据：选中范围／批注行范围／所在段范围均为
+/// 插入批注行后的正文坐标，覆盖层据此取 rect 画手绘线。
+struct BearyAnnotationLayoutItem {
+    var uuid: String
+    var selectedRange: NSRange
+    var annotationRange: NSRange
+    var paragraphRange: NSRange
+    var lane: Int
+    var seedText: String
+}
+
+/// 正文只读可选中文本框：长按选字走系统菜单（复制／粘贴旁加「批注」，
+/// 见 CommentInput 的 editMenuForTextIn）。不滚动（高度随内容，栈内排版）、
+/// 无内边距，与原 UILabel 同宽同行距，版面不跳。
+final class BearyAnnotationBodyTextView: UITextView {
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        isEditable = false
+        isSelectable = true
+        isScrollEnabled = false
+        backgroundColor = .clear
+        textContainerInset = .zero
+        textContainer?.lineFragmentPadding = 0
+        textContainer?.lineBreakMode = .byWordWrapping
+        dataDetectorTypes = []
+        tintColor = BearyColors.deepOrangeText
+        setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// 批注手绘线覆盖层：盖在正文上、左右各扩进页边距，不挡触摸。
+/// 笔触复用同步缝线画法（BearySyncSeamView.drawHandLine：6pt 步进、
+/// sin(dist/14)*0.6 微弯、圆头），叠加批注种子抖动与逐段线宽变化，
+/// 小孩手绘的歪扭粗细不均；同条每次一致、不同条不同。
+final class BearyAnnotationLineView: UIView {
+    weak var textView: UITextView?
+    var items: [BearyAnnotationLayoutItem] = []
+    /// 覆盖层相对正文框的横向扩边（线走页边距不压字）与纵向扩边。
+    var sideInset: CGFloat = 14
+    var topInset: CGFloat = 6
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    /// 字符范围在覆盖层坐标中的首行／末行 rect（正文 inset 为零，
+    /// 只补扩边偏移）。
+    private func rects(for range: NSRange, in textView: UITextView) -> [CGRect] {
+        guard range.length > 0,
+              let start = textView.position(
+                from: textView.beginningOfDocument, offset: range.location),
+              let end = textView.position(from: start, offset: range.length),
+              let textRange = textView.textRange(from: start, to: end) else { return [] }
+        return textView.selectionRects(for: textRange)
+            .map { $0.rect.offsetBy(dx: sideInset, dy: topInset) }
+            .filter { $0.width > 0 && $0.height > 0 }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let textView, !items.isEmpty, textView.bounds.width > 0 else { return }
+        let textLeft = sideInset
+        let textRight = sideInset + textView.bounds.width
+        let midX = sideInset + textView.bounds.width / 2
+        for item in items {
+            let selectedRects = rects(for: item.selectedRange, in: textView)
+            let annotationRects = rects(for: item.annotationRange, in: textView)
+            let paragraphRects = rects(for: item.paragraphRange, in: textView)
+            guard let firstSelected = selectedRects.first,
+                  let annotation = annotationRects.first else { continue }
+            let union = selectedRects.reduce(firstSelected) { $0.union($1) }
+            // 最短路径：选中中心在左半屏线走左侧、右半屏走右侧，
+            // 绕段顶与侧边到段下批注行；同段多条车道逐条外移。
+            let goesLeft = union.midX <= midX
+            // 车道步进 3pt、首道离字 5pt：14pt 扩边内同侧容 4 道不重合。
+            let laneOffset = CGFloat(item.lane) * 3
+            let laneX = goesLeft
+                ? max(1.5, textLeft - 5 - laneOffset)
+                : min(bounds.width - 1.5, textRight + 5 + laneOffset)
+            let paragraphTop = (paragraphRects.first?.minY ?? firstSelected.minY) - 5
+            let startX = goesLeft
+                ? min(union.maxX, textRight - 2)
+                : max(union.minX, textLeft + 2)
+            let endX = goesLeft
+                ? annotation.minX - 3
+                : annotation.maxX + 3
+            let points = [
+                CGPoint(x: startX, y: paragraphTop),
+                CGPoint(x: laneX, y: paragraphTop),
+                CGPoint(x: laneX, y: annotation.midY),
+                CGPoint(x: endX, y: annotation.midY),
+            ]
+            drawHandPath(points: points, seedText: item.seedText)
+        }
+    }
+
+    /// 手绘折线：沿路径每 6pt 一个点（缝线步进），垂直方向叠
+    /// sin(dist/14)*0.6 微弯（缝线同款）＋种子抖动 ±1.6pt，逐段
+    /// stroke 且线宽 1.4~2.6 随机，圆头圆角。
+    private func drawHandPath(points: [CGPoint], seedText: String) {
+        guard points.count > 1 else { return }
+        var rng = BearyAnnotationSeededRNG(seedText: seedText)
+        // 先按步进采样整条路径（拐角保留），再逐段画。
+        var sampled: [CGPoint] = [points[0]]
+        var travelled: CGFloat = 0
+        for index in 1..<points.count {
+            let from = points[index - 1]
+            let to = points[index]
+            let length = hypot(to.x - from.x, to.y - from.y)
+            guard length > 0 else { continue }
+            let direction = CGPoint(x: (to.x - from.x) / length, y: (to.y - from.y) / length)
+            let normal = CGPoint(x: -direction.y, y: direction.x)
+            var step: CGFloat = 6
+            while step < length {
+                let dist = travelled + step
+                let wobble = sin(dist / 14) * 0.6 + rng.nextSigned() * 1.6
+                sampled.append(CGPoint(
+                    x: from.x + direction.x * step + normal.x * wobble,
+                    y: from.y + direction.y * step + normal.y * wobble))
+                step += 6
+            }
+            travelled += length
+            sampled.append(to)
+        }
+        BearyColors.deepOrangeText.setStroke()
+        for index in 1..<sampled.count {
+            let path = UIBezierPath()
+            path.lineWidth = 1.4 + rng.nextUnit() * 1.2
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.move(to: sampled[index - 1])
+            path.addLine(to: sampled[index])
+            path.stroke()
+        }
+    }
+}
+
+/// 批注种子随机：SplitMix64，种子由批注 uuid＋选中文本哈希，
+/// 同一条每次画同一条线，不同条抖动不同。
+struct BearyAnnotationSeededRNG {
+    private var state: UInt64
+
+    init(seedText: String) {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in seedText.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        state = hash
+    }
+
+    mutating func nextUnit() -> CGFloat {
+        state = state &+ 0x9e3779b97f4a7c15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
+        z = z ^ (z >> 31)
+        return CGFloat(z % 10000) / 10000
+    }
+
+    mutating func nextSigned() -> CGFloat { nextUnit() * 2 - 1 }
+}
+
+extension BearyDetailViewController {
+
+    // MARK: - 批注渲染（段下批注＋染色＋手绘线；无锚／失效走文末）
+
+    /// 批注具体时间：同年「12月15日 21:03」、跨年带年份，
+    /// 格式随系统语言（模板本地化），时区按本篇日记时区。
+    func annotationTimeString(createdAtMs: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(createdAtMs) / 1000.0)
+        var calendar = Calendar.current
+        calendar.timeZone = entry.diaryTimeZone
+        let sameYear = calendar.component(.year, from: date)
+            == calendar.component(.year, from: Date())
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.timeZone = entry.diaryTimeZone
+        formatter.setLocalizedDateFormatFromTemplate(
+            sameYear ? "MMMd HH:mm" : "yyyyMMMd HH:mm")
+        return formatter.string(from: date)
+    }
+
+    /// 一条本地记录是否走段下批注：有锚、无配图、有正文且锚点
+    /// 在当前正文里找回得到；其余（旧评论／底部直写／失效／带图）
+    /// 走文末评论区。
+    func inlineAnnotationRange(
+        for record: BearyCommentSyncRecord, baseText: String
+    ) -> NSRange? {
+        guard let anchor = record.anchor, record.imageHash == nil,
+              !record.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return anchor.resolve(in: baseText)
+    }
+
+    /// 正文重渲染：基础串＋选中字染品牌橙（深色亮橙／浅色深橙，
+    /// deepOrangeText）＋批注行插段下＋手绘线版面凭据。评论加载／
+    /// 同步到达／增删／正文变化／深浅切换都走这里，删批注即恢复原色。
+    func refreshBodyAnnotations() {
+        let base = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
+        let signature = [
+            base.string,
+            String(traitCollection.userInterfaceStyle.rawValue),
+            traitCollection.preferredContentSizeCategory.rawValue,
+            comments.map {
+                $0.uuid + "|" + $0.content + "|"
+                    + ($0.anchor?.selectedText ?? "") + "|"
+                    + ($0.imageHash ?? "")
+            }.joined(separator: "\u{1}"),
+        ].joined(separator: "\u{2}")
+        if signature == annotationRenderSignature,
+           bodyLabel.attributedText != nil {
+            return
+        }
+        annotationRenderSignature = signature
+        annotationBaseText = base.string
+        bodyLabel.isHidden = (entry.content ?? "").isEmpty
+        guard isAuthor, !comments.isEmpty, !base.string.isEmpty else {
+            bodyLabel.attributedText = base
+            annotationLayoutItems = []
+            annotationInsertedRanges = []
+            annotationLineOverlay.items = []
+            annotationLineOverlay.setNeedsDisplay()
+            bodyLabel.accessibilityCustomActions = nil
+            return
+        }
+        let baseText = base.string
+        let nsBase = baseText as NSString
+        let paragraphs = BearyAnnotationAnchor.paragraphRanges(in: nsBase)
+
+        // 解析全部段下批注并按插入点（锚定段末，跨段取末段）分组；
+        // 同段多条按时间堆叠，车道序即组内序。
+        struct Resolved {
+            var record: BearyCommentSyncRecord
+            var range: NSRange
+            var insertion: Int
+            var paragraph: NSRange
+        }
+        var resolved: [Resolved] = []
+        for record in comments {
+            guard let range = inlineAnnotationRange(for: record, baseText: baseText)
+            else { continue }
+            let lastChar = max(range.location, range.location + range.length - 1)
+            let endParagraph = paragraphs.last {
+                lastChar >= $0.location && lastChar <= $0.location + $0.length
+            } ?? paragraphs[paragraphs.count - 1]
+            let startParagraph = paragraphs.first {
+                range.location >= $0.location
+                    && range.location <= $0.location + $0.length
+            } ?? endParagraph
+            resolved.append(Resolved(
+                record: record, range: range,
+                insertion: endParagraph.location + endParagraph.length,
+                paragraph: startParagraph))
+        }
+        guard !resolved.isEmpty else {
+            bodyLabel.attributedText = base
+            annotationLayoutItems = []
+            annotationInsertedRanges = []
+            annotationLineOverlay.items = []
+            annotationLineOverlay.setNeedsDisplay()
+            bodyLabel.accessibilityCustomActions = nil
+            return
+        }
+        resolved.sort {
+            if $0.insertion != $1.insertion { return $0.insertion < $1.insertion }
+            if $0.record.createdAt != $1.record.createdAt {
+                return $0.record.createdAt < $1.record.createdAt
+            }
+            return $0.record.uuid < $1.record.uuid
+        }
+
+        let mutable = NSMutableAttributedString(attributedString: base)
+        // 选中字染色：媒体附件不染色（跨段含内联图时只染文字）。
+        for item in resolved {
+            var textSubranges: [NSRange] = []
+            mutable.enumerateAttribute(
+                .attachment, in: item.range, options: []
+            ) { value, subrange, _ in
+                if value == nil { textSubranges.append(subrange) }
+            }
+            for subrange in textSubranges {
+                mutable.addAttribute(
+                    .foregroundColor, value: BearyColors.deepOrangeText,
+                    range: subrange)
+            }
+        }
+
+        // 逐组拼批注行并记录插入长度，插入后坐标统一换算。
+        struct LineGroup {
+            var insertion: Int
+            var lines: [(record: BearyCommentSyncRecord, text: NSAttributedString, lane: Int)] = []
+        }
+        var groups: [LineGroup] = []
+        for item in resolved {
+            let lane = groups.last?.insertion == item.insertion
+                ? (groups[groups.count - 1].lines.count) : 0
+            let line = annotationLineAttributedText(record: item.record, lane: lane)
+            if groups.last?.insertion == item.insertion {
+                groups[groups.count - 1].lines.append((item.record, line, lane))
+            } else {
+                groups.append(LineGroup(
+                    insertion: item.insertion, lines: [(item.record, line, lane)]))
+            }
+        }
+        var inserted: [(location: Int, length: Int)] = []
+        for group in groups.reversed() {
+            let block = NSMutableAttributedString()
+            for line in group.lines {
+                block.append(NSAttributedString(string: "\n"))
+                block.append(line.text)
+            }
+            mutable.insert(block, at: group.insertion)
+            inserted.append((group.insertion, block.length))
+        }
+        inserted.sort { $0.location < $1.location }
+        annotationInsertedRanges = inserted.map {
+            NSRange(location: $0.location + shift(before: $0.location, inserted: inserted, excludingSelf: true),
+                    length: $0.length)
+        }
+        func finalRange(_ range: NSRange) -> NSRange {
+            NSRange(location: range.location + shift(before: range.location, inserted: inserted, excludingSelf: false),
+                    length: range.length)
+        }
+
+        // 批注行在最终串中的范围：组内逐行累进（每行前一个换行）。
+        var annotationRanges: [String: NSRange] = [:]
+        for group in groups {
+            var cursor = group.insertion
+                + shift(before: group.insertion, inserted: inserted, excludingSelf: true)
+            for line in group.lines {
+                cursor += 1
+                annotationRanges[line.record.uuid] = NSRange(
+                    location: cursor, length: line.text.length)
+                cursor += line.text.length
+            }
+        }
+        var laneByUUID: [String: Int] = [:]
+        for group in groups {
+            for line in group.lines { laneByUUID[line.record.uuid] = line.lane }
+        }
+        annotationLayoutItems = resolved.compactMap { item in
+            guard let annotationRange = annotationRanges[item.record.uuid]
+            else { return nil }
+            return BearyAnnotationLayoutItem(
+                uuid: item.record.uuid,
+                selectedRange: finalRange(item.range),
+                annotationRange: annotationRange,
+                paragraphRange: finalRange(item.paragraph),
+                lane: laneByUUID[item.record.uuid] ?? 0,
+                seedText: item.record.uuid + "|" + (item.record.anchor?.selectedText ?? ""))
+        }
+        bodyLabel.attributedText = mutable
+        annotationLineOverlay.items = annotationLayoutItems
+        annotationLineOverlay.setNeedsDisplay()
+        // VoiceOver 删除入口：每条段下批注一个自定义动作。
+        bodyLabel.accessibilityCustomActions = annotationLayoutItems.map { item in
+            let snippet = comments.first { $0.uuid == item.uuid }?
+                .anchor?.selectedText
+                .replacingOccurrences(of: "\n", with: " ") ?? ""
+            return UIAccessibilityCustomAction(
+                name: NSLocalizedString("detail.annotation.delete", comment: "")
+                    + (snippet.isEmpty ? "" : " - " + String(snippet.prefix(12)))
+            ) { [weak self] _ in
+                self?.confirmDeleteAnnotation(uuid: item.uuid)
+                return true
+            }
+        }
+    }
+
+    /// 插入块对某基础坐标的累计位移。excludingSelf 时不算插入点
+    /// 恰等于该坐标的块本身（批注块自身坐标换算用）。
+    private func shift(
+        before location: Int,
+        inserted: [(location: Int, length: Int)],
+        excludingSelf: Bool
+    ) -> Int {
+        inserted.reduce(0) { sum, block in
+            let counts = excludingSelf
+                ? block.location < location
+                : block.location <= location
+            return sum + (counts ? block.length : 0)
+        }
+    }
+
+    /// 批注行：橙色具体时间＋灰色内容，字号次级、车道缩进分层。
+    private func annotationLineAttributedText(
+        record: BearyCommentSyncRecord, lane: Int
+    ) -> NSAttributedString {
+        let font = BearyDynamicType.secondaryFont()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: font)
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.firstLineHeadIndent = CGFloat(lane) * 6
+        paragraph.headIndent = CGFloat(lane) * 6
+        let line = NSMutableAttributedString(
+            string: annotationTimeString(createdAtMs: record.createdAt) + " ",
+            attributes: [
+                .font: font,
+                .foregroundColor: BearyColors.deepOrangeText,
+                .paragraphStyle: paragraph,
+            ])
+        line.append(NSAttributedString(
+            string: record.content,
+            attributes: [
+                .font: font,
+                .foregroundColor: BearyColors.gray,
+                .paragraphStyle: paragraph,
+            ]))
+        return line
+    }
+
+    /// 覆盖层跟正文框走（左右扩进页边距、顶扩 6pt 容段顶线）。
+    func layoutAnnotationLineOverlay() {
+        annotationLineOverlay.frame = bodyLabel.bounds.insetBy(
+            dx: -annotationLineOverlay.sideInset,
+            dy: -annotationLineOverlay.topInset)
+        annotationLineOverlay.setNeedsDisplay()
+    }
+
+    /// 选字菜单点「批注」：选中范围（最终串坐标）映射回基础文本
+    /// 建锚点，聚焦底部输入框写一句；发送时锚点随记录落盘。
+    func beginAnnotation(finalRange: NSRange) {
+        var baseLocation = finalRange.location
+        for inserted in annotationInsertedRanges where inserted.location < finalRange.location {
+            baseLocation -= inserted.length
+        }
+        let baseRange = NSRange(location: baseLocation, length: finalRange.length)
+        guard let anchor = BearyAnnotationAnchor.make(
+            text: annotationBaseText, range: baseRange) else { return }
+        pendingAnnotationAnchor = anchor
+        // 一条输入栏共用：直写是文末评论、选字后写是段下批注。
+        // 批注只写一句文字，待发配图先撤下、发图钮暂禁用。
+        commentPendingImage = nil
+        updateCommentImagePreview()
+        updateCommentSendButton()
+        commentImageButton.isEnabled = false
+        commentImageButton.alpha = 0.3
+        let snippet = anchor.selectedText
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        commentPlaceholderLabel.text = String(
+            format: NSLocalizedString("detail.annotation.pending_placeholder", comment: ""),
+            String(snippet.prefix(12)))
+        bodyLabel.selectedTextRange = nil
+        commentInputTextView.becomeFirstResponder()
+    }
+
+    /// 待批注锚点清除（发送完成／键盘收起且没写字）：占位回「写一句……」。
+    func clearPendingAnnotation() {
+        pendingAnnotationAnchor = nil
+        commentImageButton.isEnabled = true
+        commentImageButton.alpha = 1
+        commentPlaceholderLabel.text = NSLocalizedString(
+            "detail.comments.placeholder", comment: "")
+    }
+
+    func confirmDeleteAnnotation(uuid: String) {
+        guard let record = comments.first(where: { $0.uuid == uuid }) else { return }
+        let sheet = UIAlertController(
+            title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(
+            title: NSLocalizedString("detail.annotation.delete", comment: ""),
+            style: .destructive
+        ) { [weak self] _ in
+            self?.deleteLocalComment(record)
+        })
+        sheet.addAction(UIAlertAction(
+            title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = bodyLabel
+            popover.sourceRect = bodyLabel.bounds
+        }
+        present(sheet, animated: BearyMotion.animated(true))
+    }
+
+    /// 本地批注／评论删除共用：写墓碑立即生效、撤销窗口内恢复、
+    /// 同步腿延迟踢（与原文末删除同口径）；重渲染后选中字恢复原色。
+    func deleteLocalComment(_ removed: BearyCommentSyncRecord) {
+        guard let entryId = entry.id else { return }
+        let accountId = BearyCommentLocal.accountId
+        BearyProfileAssetsStore.removeComment(
+            uuid: removed.uuid, entryId: entryId, accountId: accountId)
+        reloadLocalComments(entryId: entryId)
+        renderComments()
+        scheduleCommentDeleteKick()
+        BearyToast.show(in: view,
+                        message: NSLocalizedString(
+                            removed.anchor != nil
+                                ? "detail.annotation.deleted"
+                                : "detail.comments.deleted", comment: ""),
+                        actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
+            guard let self = self else { return }
+            BearyProfileAssetsStore.restoreComment(removed, accountId: accountId)
+            self.reloadLocalComments(entryId: entryId)
+            self.renderComments()
+            self.scheduleCommentDeleteKick()
+        }
     }
 }
 

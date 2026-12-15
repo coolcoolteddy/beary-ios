@@ -249,10 +249,14 @@ extension BearyDetailViewController {
 
     func buildBody() {
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.numberOfLines = 0
-        bodyLabel.lineBreakMode = .byCharWrapping
         bodyLabel.textColor = BearyColors.ink
+        bodyLabel.delegate = self
+        bodyLabel.clipsToBounds = false
         bodyStack.addArrangedSubview(bodyLabel)
+        // 手绘线覆盖层挂正文框内（扩进页边距画线、不挡触摸；随正文
+        // 一起隐藏／转场，不留残线）。
+        annotationLineOverlay.textView = bodyLabel
+        bodyLabel.addSubview(annotationLineOverlay)
     }
 
     func buildImages() {
