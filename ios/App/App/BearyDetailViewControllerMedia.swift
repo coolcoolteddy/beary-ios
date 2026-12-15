@@ -135,7 +135,7 @@ extension BearyDetailViewController {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
             imageCarousel.deactivate(scrollView: imagesScrollView)
-            inlineGridView.configure(imageKeys: keys)
+            inlineGridView.configure(imageKeys: keys, liveVideos: entry.liveVideos)
             return
         }
         if imageSlots.isEmpty { makeImageSlots() }

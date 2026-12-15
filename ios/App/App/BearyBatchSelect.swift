@@ -56,6 +56,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         @objc func tick() { owner?.layoutChecks() }
     }
     private let refreshTarget = RefreshTarget()
+    /// 任一多选控制器是否在多选态：时间线/九宫格实况长按凭此让位，
+    /// 多选态长按不播实况、点选不被抬手压制窗吞掉。
+    private(set) static var isAnyActive = false
     private var entryGesture: UILongPressGestureRecognizer?
     private var panGesture: UIPanGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
@@ -133,6 +136,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     func activate(preselecting entryId: String? = nil) {
         guard !isActive, let host = host else { return }
         isActive = true
+        Self.isAnyActive = true
         selected.removeAll()
         orderedSelection.removeAll()
         if let entryId = entryId, !entryId.isEmpty {
@@ -164,6 +168,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     func deactivate() {
         guard isActive else { return }
         isActive = false
+        Self.isAnyActive = false
         selected.removeAll()
         orderedSelection.removeAll()
         refreshLink?.invalidate()
@@ -413,7 +418,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         guard let host = host else { return false }
         let point = gestureRecognizer.location(in: host.view)
         if gestureRecognizer === entryGesture {
+            // 实况照片区域长按只播实况、不进多选（2026-12-15 Li 定）；
+            // 正文/meta/非实况图长按照常进多选。
             return !isActive && rowId(at: point) != nil
+                && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
         }
         guard isActive else { return false }
         if gestureRecognizer === panGesture {
