@@ -101,6 +101,40 @@ enum BearyDevPreviewState {
     static var forcedSearch: ForcedState = .none
     static var forcedMap: ForcedState = .none
 
+    // MARK: - 难触发状态预览（2026-12-15 Li 定：开发者模式加难触发开关）
+
+    /// Plus 到期降级预览：全 App 按免费档判（见 BearyDeveloperMode.effectivePlus）；
+    /// 回收站保留天数另有 fail-safe，不按免费档真删（见 BearyPlusGate）。
+    static var plusDowngradePreview = false
+
+    /// 同步失败预览：展示态强制失败（见 BearyEntrySync.displaySyncState）。
+    static var syncFailedPreview = false
+
+    /// 久未同步预览：展示态已同步、上次同步时间假成 10 天前。
+    static var staleSyncPreview = false
+
+    /// 未同步预览：数据状态页留话未同步计数假成 3 条（主线无红点）。
+    static var unsyncedPreview = false
+
+    /// 冲突副本预览：假冲突快照进列表与负一屏入口显隐。
+    static var conflictPreview = false
+
+    /// 回收站临到期预览：假条目（还剩 1 天／0 天）进回收站页，
+    /// 不读桶、不跑到期清理；恢复／彻底删除只摘假行。
+    static var trashExpiringPreview = false
+
+    /// 临到期假条目里已被恢复／彻底删除摘掉的 id，重拉不回插。
+    static var trashFakeRemovedIds: Set<String> = []
+
+    /// 留灯回来卡预览：时间线表头假锚点（30 天前），不写已展示标记。
+    static var welcomeBackPreview = false
+
+    /// 定位被拒预览：选地点页强制被拒态，不发定位请求；进页即消费。
+    static var locationDeniedPreview = false
+
+    /// 草稿损坏预览：草稿箱强制损坏态，清除确认不删真实草稿库。
+    static var draftCorruptPreview = false
+
     // MARK: - 清理
 
     /// 清掉全部内存模拟态（退出开发者模式 / 关闭总开关时调）。
@@ -118,5 +152,15 @@ enum BearyDevPreviewState {
         forcedTrash = .none
         forcedSearch = .none
         forcedMap = .none
+        plusDowngradePreview = false
+        syncFailedPreview = false
+        staleSyncPreview = false
+        unsyncedPreview = false
+        conflictPreview = false
+        trashExpiringPreview = false
+        trashFakeRemovedIds = []
+        welcomeBackPreview = false
+        locationDeniedPreview = false
+        draftCorruptPreview = false
     }
 }

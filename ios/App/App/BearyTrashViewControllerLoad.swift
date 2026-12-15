@@ -51,6 +51,36 @@ extension BearyTrashViewController {
             applyDevForcedTrash()
             return
         }
+        // 临到期预览（开发者模式难触发）：只显假条目，不读桶、
+        // 不跑到期清理、不发请求；恢复／彻底删除只摘假行。
+        if BearyDevPreviewState.trashExpiringPreview {
+            trashLoading = false
+            trashBucketLoading = false
+            trashFirstLoadFailed = false
+            trashLoginEmpty = false
+            trashHasMore = false
+            let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+                ? BearyPlusGate.plusTrashRetentionDays : BearyPlusGate.freeTrashRetentionDays
+            let nowMs = Date.nowMs
+            let dayMs = 24 * 3600 * 1000
+            trashItems = [
+                TrashItem(id: "dev-fake-trash-1",
+                          content: NSLocalizedString("devmode.trigger.trash_fake_content_1", comment: ""),
+                          createdAt: nowMs - (retentionDays + 6) * dayMs,
+                          publishAt: nil,
+                          deletedAt: nowMs - (retentionDays - 1) * dayMs,
+                          daysLeft: 1),
+                TrashItem(id: "dev-fake-trash-0",
+                          content: NSLocalizedString("devmode.trigger.trash_fake_content_0", comment: ""),
+                          createdAt: nowMs - (retentionDays + 7) * dayMs,
+                          publishAt: nil,
+                          deletedAt: nowMs - retentionDays * dayMs,
+                          daysLeft: 0),
+            ].filter { !BearyDevPreviewState.trashFakeRemovedIds.contains($0.id) }
+            updateListRowsIncrementally()
+            renderStateViews()
+            return
+        }
         if trashLoading || trashBucketLoading || trashSilentRefreshing {
             return
         }

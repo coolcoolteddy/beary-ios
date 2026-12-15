@@ -16,6 +16,13 @@ extension BearyTrashViewController {
     @objc func restoreTapped(_ sender: UIButton) {
         guard let trashValue = restoreEntries.value(for: sender) else { return }
         let identifier = trashValue.entryIdentifier
+        // 临到期假条目恢复只摘假行，不落盘、不传播。
+        if identifier.hasPrefix("dev-fake-trash") {
+            BearyDevPreviewState.trashFakeRemovedIds.insert(identifier)
+            removeRow(identifier: identifier)
+            showToast(message: NSLocalizedString("trash.restored.generic", comment: ""))
+            return
+        }
         if identifier.isEmpty || trashBusyIdentifiers.contains(identifier) {
             return
         }
@@ -130,6 +137,12 @@ extension BearyTrashViewController {
     @objc func purgeTapped(_ sender: UIButton) {
         guard let trashValue = purgeEntries.value(for: sender) else { return }
         let identifier = trashValue.entryIdentifier
+        // 临到期假条目彻底删除只摘假行，不写墓碑、不传播。
+        if identifier.hasPrefix("dev-fake-trash") {
+            BearyDevPreviewState.trashFakeRemovedIds.insert(identifier)
+            removeRow(identifier: identifier)
+            return
+        }
         if identifier.isEmpty || trashBusyIdentifiers.contains(identifier) {
             return
         }

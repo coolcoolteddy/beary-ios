@@ -53,7 +53,10 @@ final class BearyDeveloperMode {
     /// 把真实 Plus 值换成本机生效值：真实已开通保持开通；覆盖开着且
     /// 开发者模式开着时一律按开通（本机所有 Plus 判定都走这里）。
     static func effectivePlus(_ real: Bool) -> Bool {
-        real || (shared.isEnabled && shared.plusOverride)
+        // 到期降级预览（开发者模式难触发）：全 App 按免费档判，
+        // 压过真实 Plus 与本机覆盖；退出开发者模式即清预览态恢复。
+        if shared.isEnabled && BearyDevPreviewState.plusDowngradePreview { return false }
+        return real || (shared.isEnabled && shared.plusOverride)
     }
 
     /// 横幅条高度（开着 36pt，关着 0）；各页 applyHeaderTopInset 叠加此值。

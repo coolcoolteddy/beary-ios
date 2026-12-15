@@ -313,6 +313,15 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 开关关了不发 GPS 请求（见 BearyAutoFetch.isLocationEnabled）：当前位置
     /// 卡片与附近列表都不出，只留搜索框（空态为“附近没有找到地点，输入搜索”）。
     private func startLocating() {
+        // 定位被拒预览（开发者模式难触发）：强制被拒态，
+        // 不发定位请求、不弹系统权限框；进页即消费。
+        if BearyDevPreviewState.locationDeniedPreview {
+            BearyDevPreviewState.locationDeniedPreview = false
+            locationDenied = true
+            nearbyLoading = false
+            refreshList()
+            return
+        }
         guard BearyAutoFetch.isLocationEnabled else {
             nearbyLoading = false
             refreshList()

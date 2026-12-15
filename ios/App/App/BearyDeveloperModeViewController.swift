@@ -142,6 +142,124 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 BearyDeveloperMode.shared.postChange(kind: "fakeEntries")
             },
         ]))
+
+        // 难触发状态（2026-12-15 Li 定）：开关点开直接触发真实状态的
+        // 呈现层，假数据只放内存，退出开发者模式即清。注销成功、暗格
+        // Face ID、游客合并（静默并桶无可见状态）、回收站自动清除
+        // （静默清理无 UI）不做假触发。
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_update", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.trigger.force_update", comment: "")) { [weak self] in
+                self?.triggerForceUpdate()
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.announcement", comment: "")) { [weak self] in
+                self?.triggerAnnouncement()
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.soft_update", comment: "")) { [weak self] in
+                self?.triggerSoftUpdate()
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.maintenance", comment: "")) { [weak self] in
+                self?.triggerToast(key: "common.feature_maintenance")
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_plus", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.trigger.plus_downgrade", comment: ""), detail: NSLocalizedString("devmode.trigger.plus_downgrade_detail", comment: ""), isOn: BearyDevPreviewState.plusDowngradePreview) { isOn in
+                BearyDevPreviewState.plusDowngradePreview = isOn
+                BearyDeveloperMode.shared.postChange(kind: "plus")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.restore_failed", comment: "")) { [weak self] in
+                self?.triggerToast(key: "plus.restore.failed")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.plus_gate", comment: "")) { [weak self] in
+                self?.triggerPlusGate()
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_sync", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.trigger.sync_failed", comment: ""), isOn: BearyDevPreviewState.syncFailedPreview) { [weak self] isOn in
+                BearyDevPreviewState.syncFailedPreview = isOn
+                if isOn { self?.presentDataStatus() }
+            },
+            switchRow(title: NSLocalizedString("devmode.trigger.stale_sync", comment: ""), detail: NSLocalizedString("devmode.trigger.stale_sync_detail", comment: ""), isOn: BearyDevPreviewState.staleSyncPreview) { [weak self] isOn in
+                BearyDevPreviewState.staleSyncPreview = isOn
+                if isOn { self?.triggerStaleSyncReminder() }
+            },
+            switchRow(title: NSLocalizedString("devmode.trigger.unsynced", comment: ""), detail: NSLocalizedString("devmode.trigger.unsynced_detail", comment: ""), isOn: BearyDevPreviewState.unsyncedPreview) { [weak self] isOn in
+                BearyDevPreviewState.unsyncedPreview = isOn
+                if isOn { self?.presentFullScreen(BearySyncSettingsViewController()) }
+            },
+            switchRow(title: NSLocalizedString("devmode.trigger.conflict", comment: ""), isOn: BearyDevPreviewState.conflictPreview) { [weak self] isOn in
+                BearyDevPreviewState.conflictPreview = isOn
+                if isOn { self?.presentConflicts() }
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.device_only_delete_failed", comment: "")) { [weak self] in
+                self?.triggerToast(key: "vault.device_only.remote_purge_failed")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.snapshot", comment: "")) { [weak self] in
+                self?.triggerSnapshot()
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("timeline.drawer.trash", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.trigger.trash_expiring", comment: ""), detail: NSLocalizedString("devmode.trigger.trash_expiring_detail", comment: ""), isOn: BearyDevPreviewState.trashExpiringPreview) { [weak self] isOn in
+                BearyDevPreviewState.trashExpiringPreview = isOn
+                if isOn {
+                    BearyDevPreviewState.trashFakeRemovedIds = []
+                    self?.presentTrash()
+                }
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_review", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.trigger.year_empty", comment: "")) { [weak self] in
+                self?.triggerYearReview(full: false)
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.year_full", comment: "")) { [weak self] in
+                self?.triggerYearReview(full: true)
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.heatmap_streak", comment: "")) { [weak self] in
+                self?.triggerHeatmapStreak()
+            },
+            switchRow(title: NSLocalizedString("devmode.trigger.welcome_back", comment: ""), detail: NSLocalizedString("devmode.trigger.welcome_back_detail", comment: ""), isOn: BearyDevPreviewState.welcomeBackPreview) { [weak self] isOn in
+                BearyDevPreviewState.welcomeBackPreview = isOn
+                BearyDeveloperMode.shared.postChange(kind: "preview")
+                if isOn { self?.triggerToast(key: "devmode.trigger.welcome_back_toast") }
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_account", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.trigger.notification_denied", comment: "")) { [weak self] in
+                self?.triggerToast(key: "local_notifications.permission_denied_toast")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.onboarding", comment: "")) { [weak self] in
+                self?.triggerOnboarding()
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.banned", comment: "")) { [weak self] in
+                self?.triggerToast(key: "account.switch.banned")
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_failure", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.trigger.import_failed", comment: "")) { [weak self] in
+                self?.triggerToast(key: "settings.import.empty")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.export_failed", comment: "")) { [weak self] in
+                self?.triggerToast(key: "settings.export.failed_retry")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.transcript_failed", comment: "")) { [weak self] in
+                self?.triggerToast(key: "transcript.failed_toast")
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.location_denied", comment: "")) { [weak self] in
+                self?.triggerLocationDenied()
+            },
+            actionRow(title: NSLocalizedString("devmode.trigger.mic_denied", comment: "")) { [weak self] in
+                self?.triggerToast(key: "composer.voice.mic_denied")
+            },
+            switchRow(title: NSLocalizedString("devmode.trigger.draft_corrupt", comment: ""), isOn: BearyDevPreviewState.draftCorruptPreview) { [weak self] isOn in
+                BearyDevPreviewState.draftCorruptPreview = isOn
+                if isOn { self?.presentDraftBox() }
+            },
+        ]))
     }
 
     // MARK: - 行
@@ -316,5 +434,182 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 BearyToast.show(in: self.view, message: String(format: NSLocalizedString("devmode.test_notification_sent", comment: ""), kind.title))
             }
         }
+    }
+    // MARK: - 难触发状态
+
+    private func triggerToast(key: String) {
+        BearyToast.show(in: view, message: NSLocalizedString(key, comment: ""))
+    }
+
+    private func presentFullScreen(_ page: UIViewController) {
+        page.modalPresentationStyle = .fullScreen
+        present(page, animated: BearyMotion.animated(true))
+    }
+
+    private func fakeAnnouncement() -> BearyAnnouncement {
+        BearyAnnouncement(
+            id: -1,
+            title: NSLocalizedString("devmode.trigger.announcement_title", comment: ""),
+            content: NSLocalizedString("devmode.trigger.announcement_content", comment: ""),
+            kind: "after-update",
+            startsAt: nil,
+            endsAt: nil,
+            targetBuild: nil,
+            createdAt: Date.nowMs
+        )
+    }
+
+    /// 强制更新弹窗：真实 VC，开发者版可下滑关（真实版不可关，
+    /// 假触发若照真实口径会把人锁在弹窗里）；不写任何更新状态。
+    private func triggerForceUpdate() {
+        let sheet = BearyForceUpdateViewController(
+            message: NSLocalizedString("devmode.trigger.force_message", comment: ""),
+            updateURL: BearyForceUpdateCenter.defaultUpdateURL,
+            notes: fakeAnnouncement()
+        )
+        BearySystemSheet.present(sheet, from: self, dismissable: true)
+    }
+
+    private func triggerAnnouncement() {
+        BearyAnnouncementSheet.show(from: self, announcement: fakeAnnouncement())
+    }
+
+    private func triggerSoftUpdate() {
+        BearyForceUpdateSheet.showSoft(
+            from: self,
+            updateURL: BearyForceUpdateCenter.defaultUpdateURL,
+            notes: fakeAnnouncement()
+        )
+    }
+
+    /// 撞门落点：非 Plus 态的真实 Plus 页（与各门 fallback 同一页）。
+    private func triggerPlusGate() {
+        presentFullScreen(BearyPlusPageViewController(isPlus: false))
+    }
+
+    /// 久未同步提醒：真实标题／正文的本地通知 2 秒后发，
+    /// 不改提醒开关与既有排程（预览通知用独立标识）。
+    private func triggerStaleSyncReminder() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard BearyLocalNotifications.isAuthorized(settings) else {
+                    self.triggerToast(key: "local_notifications.permission_denied_toast")
+                    return
+                }
+                let content = UNMutableNotificationContent()
+                content.title = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_title", comment: "")
+                content.body = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_body", comment: "")
+                content.sound = .default
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+                UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: "beary.sync.staleReminder.devpreview",
+                                          content: content, trigger: trigger)
+                )
+                self.triggerToast(key: "devmode.trigger.stale_sync_toast")
+            }
+        }
+    }
+
+    private func presentDataStatus() {
+        presentFullScreen(BearySyncSettingsViewController())
+    }
+
+    private func presentConflicts() {
+        presentFullScreen(BearyConflictSnapshotsViewController())
+    }
+
+    private func presentTrash() {
+        presentFullScreen(BearyTrashViewController())
+    }
+
+    private func presentDraftBox() {
+        let box = BearyDraftBoxViewController(onNew: {}, onOpen: { _ in })
+        BearySystemSheet.present(box, from: self)
+    }
+
+    /// 快照生成恢复：假篇进真实快照列表，点行进预览看恢复入口；
+    /// 恢复回调不接（假快照不进编辑器），清空只清内存。
+    private func triggerSnapshot() {
+        var entry = Entry()
+        entry.id = "dev-fake-snapshot"
+        entry.content = String(format: NSLocalizedString("devmode.trigger.snapshot_fake_content", comment: ""), 0)
+        entry.createdAt = Date.nowMs
+        BearySnapshotListViewController.show(from: self, entry: entry, onRestoreSnapshotToEditor: nil)
+    }
+
+    /// 首启引导：replay 模式呈现，三路回调只关页，
+    /// 不写已看标记、不进登录／编辑器。
+    private func triggerOnboarding() {
+        let page = BearyOnboardingViewController(mode: .replay)
+        page.onRequestLogin = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
+        page.onRequestCompose = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
+        page.onRequestBrowse = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
+        presentFullScreen(page)
+    }
+
+    private func triggerLocationDenied() {
+        BearyDevPreviewState.locationDeniedPreview = true
+        BearyLocationPicker.show(from: self, currentLocation: nil, onSelect: { _ in }, onClear: {})
+    }
+
+    /// 年度回顾空年／丰满年：假日记只放内存，不写本地库与统计缓存。
+    private func triggerYearReview(full: Bool) {
+        let year = Calendar.current.component(.year, from: Date())
+        let entries = full ? makeFakeYearEntries(year: year) : []
+        let page = BearyYearReviewFancyViewController(year: year, allEntries: entries, isOwn: true)
+        BearySystemSheet.presentPageSheet(page, from: self)
+    }
+
+    private func makeFakeYearEntries(year: Int) -> [Entry] {
+        let calendar = Calendar.current
+        var entries: [Entry] = []
+        for dayOffset in stride(from: 0, to: 360, by: 2) {
+            var components = DateComponents()
+            components.year = year
+            components.month = 1
+            components.day = 1
+            components.hour = 9 + dayOffset % 12
+            guard let base = calendar.date(from: components),
+                  let date = calendar.date(byAdding: .day, value: dayOffset, to: base),
+                  calendar.component(.year, from: date) == year else { continue }
+            var entry = Entry()
+            entry.id = "dev-fake-year-\(dayOffset)"
+            entry.content = String(
+                format: NSLocalizedString("devmode.trigger.year_fake_content", comment: ""),
+                dayOffset + 1
+            )
+            entry.createdAt = Int(date.timeIntervalSince1970 * 1000)
+            entry.publishedAt = entry.createdAt
+            entry.isMine = true
+            entries.append(entry)
+        }
+        return entries
+    }
+
+    /// 热力长连写：连写 180 天的假日记喂真实热力视图。
+    private func triggerHeatmapStreak() {
+        let calendar = Calendar.current
+        var entries: [Entry] = []
+        for dayOffset in 0..<180 {
+            guard let date = calendar.date(byAdding: .day, value: -dayOffset, to: Date()) else { continue }
+            var entry = Entry()
+            entry.id = "dev-fake-heatmap-\(dayOffset)"
+            entry.content = NSLocalizedString("devmode.trigger.heatmap_fake_content", comment: "")
+            entry.createdAt = Int(date.timeIntervalSince1970 * 1000)
+            entries.append(entry)
+        }
+        let page = UIViewController()
+        page.view.backgroundColor = BearyColors.bg
+        let heatmap = BearyHeatmapView()
+        heatmap.configure(entries: entries)
+        page.view.addSubview(heatmap)
+        NSLayoutConstraint.activate([
+            heatmap.topAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.lg),
+            heatmap.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.lg),
+            heatmap.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.lg),
+        ])
+        page.preferredContentSize = CGSize(width: view.bounds.width, height: 340)
+        BearySystemSheet.present(page, from: self)
     }
 }

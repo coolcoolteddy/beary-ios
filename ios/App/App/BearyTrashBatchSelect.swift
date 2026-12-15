@@ -118,6 +118,12 @@ extension BearyTrashViewController {
     }
 
     private func restoreTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
+        // 临到期假条目批量恢复只记摘除，不落盘、不传播。
+        if item.id.hasPrefix("dev-fake-trash") {
+            BearyDevPreviewState.trashFakeRemovedIds.insert(item.id)
+            completion(true)
+            return
+        }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
         entry.deviceOnly = item.isDeviceOnly ? true : nil
@@ -139,6 +145,11 @@ extension BearyTrashViewController {
     }
 
     private func deleteRestoredItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
+        if item.id.hasPrefix("dev-fake-trash") {
+            BearyDevPreviewState.trashFakeRemovedIds.remove(item.id)
+            completion(true)
+            return
+        }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
         entry.deviceOnly = item.isDeviceOnly ? true : nil
@@ -161,6 +172,11 @@ extension BearyTrashViewController {
     }
 
     private func purgeTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
+        if item.id.hasPrefix("dev-fake-trash") {
+            BearyDevPreviewState.trashFakeRemovedIds.insert(item.id)
+            completion(true)
+            return
+        }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let propagate = !item.isDeviceOnly && !item.isLocalOrigin
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {

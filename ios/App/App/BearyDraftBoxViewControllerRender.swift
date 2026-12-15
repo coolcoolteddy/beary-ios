@@ -17,6 +17,16 @@ extension BearyDraftBoxViewController {
     /// 不调 completion——排队后切号读不到 B 的草稿，已读到 A 的结果也
     /// 不会在切号后贴到 B 的箱里。
     func loadDrafts(completion: (() -> Void)? = nil) {
+        // 草稿损坏预览（开发者模式难触发）：强制损坏态，
+        // 不读真实草稿库；清除确认只关预览重读（见 clearCorruptStoreTapped）。
+        if BearyDevPreviewState.draftCorruptPreview {
+            draftsLoadGeneration += 1
+            drafts = []
+            draftsLoadFailed = true
+            draftsLoadCorrupt = true
+            completion?()
+            return
+        }
         // 审计四轮 06：入队时捕获账号与页面代次；后台读库直接用捕获账号，
         // 不再读执行时刻的当前账号。回包时两项都校验，不匹配就舍弃旧结果。
         let requestAccountId = BearyDraftStore.currentAccountId
@@ -105,6 +115,14 @@ extension BearyDraftBoxViewController {
             : NSLocalizedString("draftbox.corrupt_subtitle_no_backup", comment: "")
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("draftbox.clear_unreadable_title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive) { [weak self] in
+                // 损坏预览确认只关预览并重读真实草稿，绝不删真实草稿库。
+                if BearyDevPreviewState.draftCorruptPreview {
+                    BearyDevPreviewState.draftCorruptPreview = false
+                    self?.loadDrafts { [weak self] in
+                        self?.renderDrafts()
+                    }
+                    return
+                }
                 BearyDraftStore.clearCorruptStoreAsync { [weak self] ok in
                     guard let self = self else { return }
                     if ok {

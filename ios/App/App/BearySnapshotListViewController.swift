@@ -198,6 +198,28 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     private func loadSnapshots() {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 快照预览（开发者模式难触发）：假篇只显内存假快照，
+        // 不读缓存、不发请求；清空只清内存（见 clearSnapshots）。
+        if entryId == "dev-fake-snapshot" {
+            loadSeq += 1
+            cacheLoadedSeq = loadSeq
+            accountId = SessionManager.shared.currentUser?.id
+            isLoading = false
+            loadFailed = false
+            snapshots = (0..<3).map { index in
+                var snapshot = BearyEntrySnapshot()
+                snapshot.id = -100 - index
+                snapshot.entryId = entryId
+                snapshot.content = String(format: NSLocalizedString("devmode.trigger.snapshot_fake_content", comment: ""), index + 1)
+                snapshot.createdAt = Date.nowMs - index * 3600 * 1000
+                snapshot.starred = index == 0 ? 1 : 0
+                return snapshot
+            }
+            refreshEmptyState()
+            updateTableHeight()
+            tableView.reloadData()
+            return
+        }
         loadSeq += 1
         localStarredOverrides = [:]
         let seq = loadSeq
@@ -383,6 +405,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     /// 当前列表 + 待同步账落盘（账号桶隔离；无登录账号不写）。
     private func saveCache(entryId: String) {
+        // 假篇快照不落缓存文件。
+        guard entryId != "dev-fake-snapshot" else { return }
         guard let accountId = accountId else { return }
         // 本轮缓存还没载入时内存账不全（磁盘账未读入），此时落盘
         // 会把磁盘上的离线星标/清空账覆盖掉；等缓存载入、回填或
@@ -461,6 +485,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     private func clearSnapshots() {
         guard let entryId = entry.id, !entryId.isEmpty, !isClearing else { return }
+        // 假篇清空只清内存列表，不发请求。
+        if entryId == "dev-fake-snapshot" {
+            snapshots = []
+            refreshEmptyState()
+            updateTableHeight()
+            tableView.reloadData()
+            return
+        }
         // 作废在途的列表加载：清空前拉的服务端列表晚到不许把已清
         // 的快照画回来（缓存先画后清空可在刷新完成前点）。
         loadSeq += 1
