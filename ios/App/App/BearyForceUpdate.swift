@@ -238,7 +238,6 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
         view.addSubview(titleLabel)
 
@@ -257,7 +256,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
             notesContentView.translatesAutoresizingMaskIntoConstraints = false
             notesScrollView.addSubview(notesContentView)
 
-            BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: true)
+            BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: false)
         }
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
