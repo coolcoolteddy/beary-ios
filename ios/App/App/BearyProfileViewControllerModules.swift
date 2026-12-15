@@ -430,7 +430,7 @@ extension BearyProfileViewController {
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
                     for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
-                        card.isHidden = true
+                        BearyMotion.setHidden(true, on: card)
                     }
                 }
             } else {
@@ -445,10 +445,10 @@ extension BearyProfileViewController {
                 renderYear(visible: visible)
             }
             updateModulesRetryRow()
-            modulesRetryRow.isHidden = false
+            BearyMotion.setHidden(false, on: modulesRetryRow)
             // 失败态容器恒显：有语料时装各卡 + 重试行，无语料时只装重试行。
             let modulesWasHidden = modulesContainer.isHidden
-            modulesContainer.isHidden = false
+            BearyMotion.setHidden(false, on: modulesContainer)
             modulesHeightConstraint.isActive = false
             if headerWidthValue > 0 {
                 layoutHeaderForced(widthValue: headerWidthValue)
@@ -459,18 +459,18 @@ extension BearyProfileViewController {
             fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
             return
         }
-        modulesRetryRow.isHidden = true
+        BearyMotion.setHidden(true, on: modulesRetryRow)
         guard modulesCorpusComplete else {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
             for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
-                card.isHidden = true
+                BearyMotion.setHidden(true, on: card)
             }
             updateModulesRetryRow()
-            modulesRetryRow.isHidden = false
+            BearyMotion.setHidden(false, on: modulesRetryRow)
             let modulesWasHidden = modulesContainer.isHidden
-            modulesContainer.isHidden = false
+            BearyMotion.setHidden(false, on: modulesContainer)
             modulesHeightConstraint.isActive = false
             if headerWidthValue > 0 {
                 layoutHeaderForced(widthValue: headerWidthValue)
@@ -493,7 +493,7 @@ extension BearyProfileViewController {
         renderYear(visible: visible)
         let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         let modulesWasHidden = modulesContainer.isHidden
-        modulesContainer.isHidden = !anyVisible
+        BearyMotion.setHidden(!anyVisible, on: modulesContainer)
         modulesHeightConstraint.isActive = !anyVisible
         if headerWidthValue > 0 {
             layoutHeaderForced(widthValue: headerWidthValue)

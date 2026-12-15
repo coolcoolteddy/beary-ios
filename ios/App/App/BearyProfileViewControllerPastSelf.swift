@@ -108,7 +108,7 @@ extension BearyProfileViewController {
     func renderPastSelf(visible: [Entry]) {
         guard modulesCorpusComplete, isOwnProfile, pastSelfStore() != nil else {
             pastSelfDeliveryCard.isHidden = true
-            pastSelfThisDaySection.isHidden = true
+            BearyMotion.setHidden(true, on: pastSelfThisDaySection)
             return
         }
         renderPastSelfThisDay(visible: visible)
@@ -116,9 +116,9 @@ extension BearyProfileViewController {
     }
 
     func renderPastSelfThisDay(visible: [Entry]) {
-        pastSelfEntryRow.isHidden = true
-        pastSelfComposeSection.isHidden = true
-        pastSelfWaitingSection.isHidden = true
+        BearyMotion.setHidden(true, on: pastSelfEntryRow)
+        BearyMotion.setHidden(true, on: pastSelfComposeSection)
+        BearyMotion.setHidden(true, on: pastSelfWaitingSection)
         pastSelfSyncPendingLabel.isHidden = true
         pastSelfSyncRetryButton.isHidden = true
         pastSelfDueNoteLabel.isHidden = true
@@ -126,26 +126,26 @@ extension BearyProfileViewController {
         // 开发者模式假篇（dev- 前缀）同样不留入口：留话会写真实存储，不能挂假篇上。
         guard let main = thisDayMainEntry, let mainId = main.id, !mainId.isEmpty,
               !mainId.hasPrefix("dev-"), let store = pastSelfStore() else {
-            pastSelfThisDaySection.isHidden = true
+            BearyMotion.setHidden(true, on: pastSelfThisDaySection)
             return
         }
-        pastSelfThisDaySection.isHidden = false
+        BearyMotion.setHidden(false, on: pastSelfThisDaySection)
         let all = store.loadAll()
         let today = pastSelfToday()
         switch PastSelfLogic.threadState(all, chainId: mainId, today: today) {
         case .none:
             if pastSelfComposingThisDay {
-                pastSelfComposeSection.isHidden = false
+                BearyMotion.setHidden(false, on: pastSelfComposeSection)
                 // 09：只在草稿真变了时重设 text——打字中触发渲染时重设会扰动光标。
                 if pastSelfComposeView.text != pastSelfThisDayDraft {
                     pastSelfComposeView.text = pastSelfThisDayDraft
                 }
                 pastSelfComposeHintLabel.text = String(format: NSLocalizedString("pastself.compose_hint", comment: ""), pastSelfDisplayDate(pastSelfThisDayDeliverOn))
             } else {
-                pastSelfEntryRow.isHidden = false
+                BearyMotion.setHidden(false, on: pastSelfEntryRow)
             }
         case .waiting(let message):
-            pastSelfWaitingSection.isHidden = false
+            BearyMotion.setHidden(false, on: pastSelfWaitingSection)
             // r25-48：未同步（localOnly）时标明仅保存在本机；服务端创建回包一到
             // 即去 localOnly 化，重渲染后该后缀自动消失。提交 toast 文案不动。
             // 年份词走 main 的 pastSelfYearWord（#1648 动态今年/明年），不写死“明年”。
@@ -158,17 +158,17 @@ extension BearyProfileViewController {
             if message.localOnly {
                 pastSelfSyncPendingLabel.text = NSLocalizedString("profile.local_only_pending_sync", comment: "")
                 let failed = pastSelfCreateFailedLocalIds.contains(message.id)
-                pastSelfSyncPendingLabel.isHidden = failed
-                pastSelfSyncRetryButton.isHidden = !failed
+                BearyMotion.setHidden(failed, on: pastSelfSyncPendingLabel)
+                BearyMotion.setHidden(!failed, on: pastSelfSyncRetryButton)
             } else {
                 pastSelfSyncPendingLabel.isHidden = true
                 pastSelfSyncRetryButton.isHidden = true
             }
         case .due:
-            pastSelfDueNoteLabel.isHidden = false
+            BearyMotion.setHidden(false, on: pastSelfDueNoteLabel)
             pastSelfDueNoteLabel.text = NSLocalizedString("pastself.due.note", comment: "")
         case .answered(let waiting, _):
-            pastSelfDueNoteLabel.isHidden = false
+            BearyMotion.setHidden(false, on: pastSelfDueNoteLabel)
             // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
             pastSelfDueNoteLabel.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
         }

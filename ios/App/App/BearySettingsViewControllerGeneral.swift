@@ -200,7 +200,7 @@ extension BearySettingsViewController {
         for case let button as UIButton in stack.arrangedSubviews {
             let isCurrent = appIconOptions[button.tag].alternateName == current
             if let imageView = (button.subviews.first as? UIStackView)?.arrangedSubviews.first as? UIImageView {
-                imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+                BearyMotion.crossfade(imageView) { imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor }
             }
             if isCurrent {
                 button.accessibilityTraits.insert(.selected)
@@ -239,15 +239,15 @@ extension BearySettingsViewController {
 
     /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
     func refreshGeneralRowDetails() {
-        languageDetailLabel?.text = languageRowDetailText()
+        if let languageDetailLabel = languageDetailLabel { BearyLabelFade.setText(languageRowDetailText(), on: languageDetailLabel, duration: BearyMotion.micro) }
         languageRowButton?.accessibilityValue = languageDetailLabel?.text
     }
 
     /// 子页返回后刷新个性化卡行尾文案（主题在子页里改，回来即跟上；图片排版同）。
     func refreshPersonalizeRowDetails() {
-        themeDetailLabel?.text = themeRowDetailText()
+        if let themeDetailLabel = themeDetailLabel { BearyLabelFade.setText(themeRowDetailText(), on: themeDetailLabel, duration: BearyMotion.micro) }
         themeRowIconView?.image = BearyIconImages.image(named: themeRowIconName(), pointSize: 18)
-        imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
+        if let imageLayoutDetailLabel = imageLayoutDetailLabel { BearyLabelFade.setText(imageLayoutRowDetailText(), on: imageLayoutDetailLabel, duration: BearyMotion.micro) }
         themeRowButton?.accessibilityValue = themeDetailLabel?.text
         imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text
     }

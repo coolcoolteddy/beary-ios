@@ -29,7 +29,7 @@ extension BearyProfileViewController {
 
     @objc func thisDayExpandTapped() {
         thisDayExpanded.toggle()
-        thisDayExpandStack.isHidden = !thisDayExpanded
+        BearyMotion.setHidden(!thisDayExpanded, on: thisDayExpandStack)
         thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
         thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
         // 01：展开 / 收起改的是脚部容器内的卡片高度，只调 layoutHeaderForced
@@ -65,11 +65,11 @@ extension BearyProfileViewController {
         // 语料为 0 时整卡隐藏；语料非空但往年今天没写时显示解释性空态（预览定版），
         // 不编造、不拿别的日子顶替。
         guard !visible.isEmpty else {
-            thisDayCard.isHidden = true
+            BearyMotion.setHidden(true, on: thisDayCard)
             thisDayMainEntry = nil
             return
         }
-        thisDayCard.isHidden = false
+        BearyMotion.setHidden(false, on: thisDayCard)
         // 开发者模式时间旅行（仅内存）：标题月日与历史查询都跟假日；
         // 写路径（留话 createdAtMs）保持真实，不读这里。
         let fakeToday = BearyDevPreviewState.fakeTodayDate()
@@ -78,7 +78,7 @@ extension BearyProfileViewController {
         let effectiveToday = fakeToday ?? today
         let todayParts = calendar.dateComponents([.month, .day], from: effectiveToday)
         guard let month = todayParts.month, let day = todayParts.day else {
-            thisDayCard.isHidden = true
+            BearyMotion.setHidden(true, on: thisDayCard)
             return
         }
         // 年份解释：同月同日往年全量按年分组（旧口径只取最近一年、
@@ -115,14 +115,14 @@ extension BearyProfileViewController {
         for overlay in thisDayRowGIFOverlays.values { overlay.clear() }
         thisDayRowGIFOverlays = [:]
         thisDayExpandStack.isHidden = true
-        thisDayExpandButton.isHidden = true
+        BearyMotion.setHidden(true, on: thisDayExpandButton)
         guard let history = history, let main = history.entries.first else {
             thisDayMainEntry = nil
             // 部分语料下的「没有」断言不可信：往年同日篇可能还在未拉到的
             // 页里——半截不画，藏卡（容器级重试行仍明示未完整），不写
             // 「往年今天还没有日记。」；语料到齐才断言没有。
             if !modulesCorpusComplete {
-                thisDayCard.isHidden = true
+                BearyMotion.setHidden(true, on: thisDayCard)
                 return
             }
             thisDayMetaLabel.isHidden = true
@@ -141,13 +141,13 @@ extension BearyProfileViewController {
             // 语料到齐：展开态列出已检查过的往年，各标「这一年没有」。
             if !yearsToShow.isEmpty {
                 thisDayExpandCollapsedTitle = NSLocalizedString("profile.this_day.view_years", comment: "")
-                thisDayExpandButton.isHidden = false
+                BearyMotion.setHidden(false, on: thisDayExpandButton)
                 thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
                 thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
                 for year in yearsToShow {
                     thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: year, hasEntries: false))
                 }
-                thisDayExpandStack.isHidden = !thisDayExpanded
+                BearyMotion.setHidden(!thisDayExpanded, on: thisDayExpandStack)
             }
             return
         }
@@ -199,7 +199,7 @@ extension BearyProfileViewController {
         let hasYearNotes = yearsToShow.contains { groupedByYear[$0] == nil }
         if totalCount > 1 || hasYearNotes {
             thisDayExpandCollapsedTitle = totalCount > 1 ? String(format: NSLocalizedString("profile.this_day.expand_years", comment: ""), totalCount) : NSLocalizedString("profile.this_day.view_years", comment: "")
-            thisDayExpandButton.isHidden = false
+            BearyMotion.setHidden(false, on: thisDayExpandButton)
             thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
             thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
             for year in yearsToShow {
@@ -238,7 +238,7 @@ extension BearyProfileViewController {
                     ])
                 }
             }
-            thisDayExpandStack.isHidden = !thisDayExpanded
+            BearyMotion.setHidden(!thisDayExpanded, on: thisDayExpandStack)
         }
     }
 

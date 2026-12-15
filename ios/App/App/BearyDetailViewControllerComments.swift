@@ -226,7 +226,7 @@ extension BearyDetailViewController {
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
-        commentReplyBar.isHidden = true
+        BearyMotion.setHidden(true, on: commentReplyBar)
         restoreCommentDraft()
         updateCommentSendButton()
         updateCommentInputHeight()
@@ -263,17 +263,17 @@ extension BearyDetailViewController {
     /// fallback 显示并迁移。加载键含看者 id，账号切换后同一篇重拉。
     func updateCommentsSection() {
         guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
-            commentsSectionStack.isHidden = true
-            commentSectionDividerView.isHidden = true
-            commentReplyBar.isHidden = true
+            BearyMotion.setHidden(true, on: commentsSectionStack)
+            BearyMotion.setHidden(true, on: commentSectionDividerView)
+            BearyMotion.setHidden(true, on: commentReplyBar)
             commentKeyboardInset = 0
             commentReplyBarBottomConstraint?.constant = 0
             applyCommentBottomInsets()
             return
         }
-        commentsSectionStack.isHidden = false
-        commentSectionDividerView.isHidden = false
-        commentReplyBar.isHidden = false
+        BearyMotion.setHidden(false, on: commentsSectionStack)
+        BearyMotion.setHidden(false, on: commentSectionDividerView)
+        BearyMotion.setHidden(false, on: commentReplyBar)
         // 刚登录时游客评论先并入账号桶再读，不等同步腿跑到才显示。
         if BearyCommentLocal.accountId > 0 {
             _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(
@@ -419,12 +419,16 @@ extension BearyDetailViewController {
             commentsListStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        let preexistingIds = Set(commentsListStack.arrangedSubviews.map { ObjectIdentifier($0) })
         for (index, row) in desired.enumerated() {
             if index < commentsListStack.arrangedSubviews.count,
                commentsListStack.arrangedSubviews[index] === row {
                 continue
             }
             commentsListStack.insertArrangedSubview(row, at: index)
+            if !preexistingIds.contains(ObjectIdentifier(row)) {
+                BearyLabelFade.fadeIn(row, duration: BearyMotion.normal)
+            }
         }
         // 删除钮／配图 tag 回填当前下标（复用行位置可能已变）。
         for (index, view) in desired.enumerated() {
@@ -432,9 +436,9 @@ extension BearyDetailViewController {
             row.deleteButton?.tag = index
             row.commentImageView?.tag = index
         }
-        commentsListStack.isHidden = items.isEmpty
-        commentsEmptyLabel.isHidden = !items.isEmpty || commentsLoadFailed
-        commentsRetryButton.isHidden = !commentsLoadFailed
+        BearyMotion.setHidden(items.isEmpty, on: commentsListStack)
+        BearyMotion.setHidden(!items.isEmpty || commentsLoadFailed, on: commentsEmptyLabel)
+        BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
     }
 
@@ -573,11 +577,11 @@ extension BearyDetailViewController {
         let hasImage = commentPendingImage != nil
         let canSend = hasText || hasImage
         let sendVisibilityChanged = commentSendButton.isHidden == canSend
-        commentSendButton.isHidden = !canSend
+        BearyMotion.setHidden(!canSend, on: commentSendButton)
         // opt-A13：带图上传在途时发送钮禁用降透明，忙碌态可见、连点无效。
         commentSendButton.isEnabled = !commentSending
-        commentSendButton.alpha = commentSending ? 0.4 : 1
-        commentPlaceholderLabel.isHidden = hasText
+        BearyMotion.animateAlpha(commentSendButton, to: commentSending ? 0.4 : 1)
+        BearyMotion.setHidden(hasText, on: commentPlaceholderLabel)
         commentInputToBarTrailing?.isActive = !canSend
         commentInputToSendLeading?.isActive = canSend
         if sendVisibilityChanged {
@@ -591,7 +595,7 @@ extension BearyDetailViewController {
         let hasImage = commentPendingImage != nil
         let previewVisibilityChanged = commentImagePreviewContainer.isHidden == hasImage
         commentImagePreviewImageView.image = commentPendingImage
-        commentImagePreviewContainer.isHidden = !hasImage
+        BearyMotion.setHidden(!hasImage, on: commentImagePreviewContainer)
         commentImagePreviewHeightConstraint?.constant = hasImage ? 72 : 0
         commentImagePreviewSpacingConstraint?.constant = hasImage ? -BearySpace.sm : 0
         if previewVisibilityChanged {

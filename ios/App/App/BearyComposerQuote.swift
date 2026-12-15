@@ -61,7 +61,7 @@ extension BearyComposerViewController {
         let deletedSpacer = UIView()
         quoteDeletedRow.addArrangedSubview(deletedSpacer)
         quoteDeletedRow.addArrangedSubview(quoteDeletedRemoveButton)
-        quoteDeletedRow.isHidden = true
+        BearyMotion.setHidden(true, on: quoteDeletedRow)
         // 暂时看不到行（B6，已删行同款布局）：灰字 + “移除”钮，默认隐藏；见 refreshQuoteSection。
         quoteUnavailableRow.axis = .horizontal
         quoteUnavailableRow.spacing = BearySpace.sm // beary-lint: allow
@@ -82,7 +82,7 @@ extension BearyComposerViewController {
         let unavailableSpacer = UIView()
         quoteUnavailableRow.addArrangedSubview(unavailableSpacer)
         quoteUnavailableRow.addArrangedSubview(quoteUnavailableRemoveButton)
-        quoteUnavailableRow.isHidden = true
+        BearyMotion.setHidden(true, on: quoteUnavailableRow)
         // 补拉失败行（已删行同款布局）：灰字 + “重试”钮，默认隐藏；见 refreshQuoteSection。
         quoteFetchFailedRow.axis = .horizontal
         quoteFetchFailedRow.spacing = BearySpace.sm // beary-lint: allow
@@ -102,7 +102,7 @@ extension BearyComposerViewController {
         let fetchFailedSpacer = UIView()
         quoteFetchFailedRow.addArrangedSubview(fetchFailedSpacer)
         quoteFetchFailedRow.addArrangedSubview(quoteFetchFailedRetryButton)
-        quoteFetchFailedRow.isHidden = true
+        BearyMotion.setHidden(true, on: quoteFetchFailedRow)
         // 引用区放图片块后面（2026-11-27 Li 定：图片是自己的内容在前，引用是外部的在后，
         // 与发布后卡片顺序一致——卡片栈：标题、正文、图片、九宫格、引用卡、定位、标签）。
         // 改以图片块定位插入点，不依赖固定下标；图片块不在栈内时兜底追加。
@@ -156,22 +156,22 @@ extension BearyComposerViewController {
         // C6：编辑模式引用可改可删（有引用露共享卡 + ×，无引用则本区塌掉）；
         // 引用改走工具栏引用钮；@ 改走工具栏 @ 钮。
         guard let shown = quote else {
-            quoteCardWrap.isHidden = true
-            quoteDeletedRow.isHidden = true
-            quoteUnavailableRow.isHidden = true
+            BearyMotion.setHidden(true, on: quoteCardWrap)
+            BearyMotion.setHidden(true, on: quoteDeletedRow)
+            BearyMotion.setHidden(true, on: quoteUnavailableRow)
             // 补拉失败态（lockedQuote 尚未回填）才露失败行；在途时暂隐防重复点按，
             // 非失败态（新建未选 / 编辑已删引用已清）本行塌掉不留空位。
-            quoteFetchFailedRow.isHidden = !(editQuoteFetchFailed && !editQuoteFetchInFlight)
+            BearyMotion.setHidden(!(editQuoteFetchFailed && !editQuoteFetchInFlight), on: quoteFetchFailedRow)
             updatePreferredContentSize()
             return
         }
         if shown.isDeleted {
             // 已删态：不画共享卡（无作者/正文/图片可信），只留灰字行 + “移除”钮；
             // 已删引用仍占槽位（清除后才可经工具栏引用钮再选）。
-            quoteCardWrap.isHidden = true
-            quoteDeletedRow.isHidden = false
-            quoteFetchFailedRow.isHidden = true
-            quoteUnavailableRow.isHidden = true
+            BearyMotion.setHidden(true, on: quoteCardWrap)
+            BearyMotion.setHidden(false, on: quoteDeletedRow)
+            BearyMotion.setHidden(true, on: quoteFetchFailedRow)
+            BearyMotion.setHidden(true, on: quoteUnavailableRow)
             updatePreferredContentSize()
             return
         }
@@ -181,17 +181,17 @@ extension BearyComposerViewController {
             // isPendingVerification 是快照未验权（旧正文/缩略图在内存里、验权
             // 通过前不显示，验权失败也不误判丢失）；两种态引用 ID 都仍占槽位
             // （清除后才可经工具栏引用钮再选；下次恢复重新校验，可恢复）。
-            quoteCardWrap.isHidden = true
-            quoteDeletedRow.isHidden = true
-            quoteFetchFailedRow.isHidden = true
-            quoteUnavailableRow.isHidden = false
+            BearyMotion.setHidden(true, on: quoteCardWrap)
+            BearyMotion.setHidden(true, on: quoteDeletedRow)
+            BearyMotion.setHidden(true, on: quoteFetchFailedRow)
+            BearyMotion.setHidden(false, on: quoteUnavailableRow)
             updatePreferredContentSize()
             return
         }
-        quoteDeletedRow.isHidden = true
-        quoteUnavailableRow.isHidden = true
-        quoteFetchFailedRow.isHidden = true
-        quoteCardWrap.isHidden = false
+        BearyMotion.setHidden(true, on: quoteDeletedRow)
+        BearyMotion.setHidden(true, on: quoteUnavailableRow)
+        BearyMotion.setHidden(true, on: quoteFetchFailedRow)
+        BearyMotion.setHidden(false, on: quoteCardWrap)
         // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
         // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
         quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
@@ -229,7 +229,7 @@ extension BearyComposerViewController {
         quotePanelLoadingLabel.textAlignment = .center
         quotePanelLoadingLabel.numberOfLines = 0
         quotePanelLoadingLabel.text = NSLocalizedString("composer.quote.loading_candidates", comment: "")
-        quotePanelLoadingLabel.isHidden = true
+        BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
         quotePanelEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         // 第一轮 11：裸 15pt 改 scaledFont，跟随系统字号（重试钮同口径）。
         quotePanelEmptyLabel.font = BearyDynamicType.smallBodyFont()
@@ -238,14 +238,14 @@ extension BearyComposerViewController {
         quotePanelEmptyLabel.textAlignment = .center
         quotePanelEmptyLabel.numberOfLines = 0
         quotePanelEmptyLabel.text = NSLocalizedString("composer.quote.no_candidates", comment: "")
-        quotePanelEmptyLabel.isHidden = true
+        BearyMotion.setHidden(true, on: quotePanelEmptyLabel)
         quotePanelRetryButton.translatesAutoresizingMaskIntoConstraints = false
         quotePanelRetryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
         quotePanelRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号。
         quotePanelRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         quotePanelRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        quotePanelRetryButton.isHidden = true
+        BearyMotion.setHidden(true, on: quotePanelRetryButton)
         quotePanelRetryButton.addTarget(self, action: #selector(didTapQuotePanelRetry), for: .touchUpInside)
         quotePanelRetryButton.bearyAddPressFeedback()
         // 审计 R9 A：三态（加载／空／失败）收进互斥状态容器——容器纵向参与
@@ -318,9 +318,9 @@ extension BearyComposerViewController {
     /// 不覆盖行；无状态时只留行栈撑高。凡改动三态显隐处都要调一次。
     func refreshQuotePanelStateLayout() {
         let loadingVisible = !quotePanelLoadingLabel.isHidden
-        quotePanelSpinnerWrap.isHidden = !loadingVisible
+        BearyMotion.setHidden(!loadingVisible, on: quotePanelSpinnerWrap)
         let stateVisible = loadingVisible || !quotePanelEmptyLabel.isHidden || !quotePanelRetryButton.isHidden
-        quotePanelStateStack.isHidden = !stateVisible
+        BearyMotion.setHidden(!stateVisible, on: quotePanelStateStack)
         quotePanelStateBottomConstraint?.isActive = stateVisible
         let hasRows = !quotePanelRows.arrangedSubviews.isEmpty
         quotePanelStateTopToPanelConstraint?.isActive = stateVisible && !hasRows
@@ -365,7 +365,7 @@ extension BearyComposerViewController {
             // 录屏批 (b/e) 同款：关闭即停转圈、藏加载文案（在途请求的回包另有面板守卫，
             // 不会把转圈顶回已关闭的面板）。
             quotePanelSpinner.stopSpinning()
-            quotePanelLoadingLabel.isHidden = true
+            BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
             refreshQuotePanelStateLayout()
             // 面板关闭：行天气播放器停播摘掉（isHidden 不离窗，播放器自身不停）。
             clearQuoteWeatherEmotes()
@@ -498,23 +498,23 @@ extension BearyComposerViewController {
         // 上一次未缓存加载的转圈会残留到缓存行上。
         guard quotePanelOpen else {
             quotePanelSpinner.stopSpinning()
-            quotePanelLoadingLabel.isHidden = true
+            BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
             return
         }
         if let cached = quotePanelCachedEntries {
             quotePanelLoading = false
             quotePanelFailed = false
             quotePanelSpinner.stopSpinning()
-            quotePanelLoadingLabel.isHidden = true
+            BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
             renderQuotePanelRows(entries: cached)
             return
         }
         quotePanelLoading = true
         quotePanelFailed = false
         quotePanelSpinner.startSpinning()
-        quotePanelLoadingLabel.isHidden = false
-        quotePanelEmptyLabel.isHidden = true
-        quotePanelRetryButton.isHidden = true
+        BearyMotion.setHidden(false, on: quotePanelLoadingLabel)
+        BearyMotion.setHidden(true, on: quotePanelEmptyLabel)
+        BearyMotion.setHidden(true, on: quotePanelRetryButton)
         for arranged in quotePanelRows.arrangedSubviews {
             quotePanelRows.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -541,14 +541,14 @@ extension BearyComposerViewController {
                 if requestEpoch != BearyAPI.shared.authEpoch ||
                     requestAccountId != BearyAPI.shared.authAccountId {
                     self.quotePanelSpinner.stopSpinning()
-                    self.quotePanelLoadingLabel.isHidden = true
+                    BearyMotion.setHidden(true, on: self.quotePanelLoadingLabel)
                     self.quotePanelLoading = false
                     self.quotePanelCachedEntries = nil
                     self.refreshQuotePanelStateLayout()
                     return
                 }
                 self.quotePanelSpinner.stopSpinning()
-                self.quotePanelLoadingLabel.isHidden = true
+                BearyMotion.setHidden(true, on: self.quotePanelLoadingLabel)
                 self.quotePanelLoading = false
                 switch result {
                 case .success(let list):
@@ -584,11 +584,11 @@ extension BearyComposerViewController {
                     }
                     if loginExpired {
                         self.quotePanelEmptyLabel.text = NSLocalizedString("composer.quote.session_expired", comment: "")
-                        self.quotePanelEmptyLabel.isHidden = false
-                        self.quotePanelRetryButton.isHidden = false
+                        BearyMotion.setHidden(false, on: self.quotePanelEmptyLabel)
+                        BearyMotion.setHidden(false, on: self.quotePanelRetryButton)
                         self.onRequireLogin?()
                     } else {
-                        self.quotePanelRetryButton.isHidden = false
+                        BearyMotion.setHidden(false, on: self.quotePanelRetryButton)
                     }
                     self.refreshQuotePanelStateLayout()
                 }
@@ -623,10 +623,10 @@ extension BearyComposerViewController {
         quotePanelRowButtons = []
         // 录屏批 (e/f)：行渲染即加载结束，转圈与加载文案到此为止，不留残影。
         quotePanelSpinner.stopSpinning()
-        quotePanelLoadingLabel.isHidden = true
+        BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
         quotePanelEmptyLabel.text = quotePanelEmptyText()
-        quotePanelEmptyLabel.isHidden = !entries.isEmpty
-        quotePanelRetryButton.isHidden = !quotePanelFailed
+        BearyMotion.setHidden(!entries.isEmpty, on: quotePanelEmptyLabel)
+        BearyMotion.setHidden(!quotePanelFailed, on: quotePanelRetryButton)
         // 预览选中态（重进面板时淡橙底 + 右侧对勾；编辑态比 lockedQuote，
         // 新建态比 selectedQuote），循环内共用同一值。
         let currentSelectedQuoteId = isEditMode ? lockedQuote?.entryId : selectedQuote?.entryId

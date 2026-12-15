@@ -58,7 +58,7 @@ extension BearyComposerViewController {
     func refreshVideoRowVisibility() {
         let shouldShow = videoItem != nil
         guard videoRowView.isHidden == shouldShow else { return }
-        videoRowView.isHidden = !shouldShow
+        BearyMotion.setHidden(!shouldShow, on: videoRowView)
         updateTextViewHeight()
         updatePreferredContentSize()
     }
@@ -118,7 +118,7 @@ extension BearyComposerViewController {
             row.addArrangedSubview(removeButton)
             attachmentRowView.addArrangedSubview(row)
         }
-        attachmentRowView.isHidden = attachmentItems.isEmpty
+        BearyMotion.setHidden(attachmentItems.isEmpty, on: attachmentRowView)
         updateTextViewHeight()
         updatePreferredContentSize()
     }
@@ -520,27 +520,27 @@ extension BearyComposerViewController {
         item.uploading = true
         item.failed = false
         item.statusLabel.text = NSLocalizedString("composer.video.uploading", comment: "")
-        item.statusLabel.isHidden = false
+        BearyMotion.setHidden(false, on: item.statusLabel)
         item.spinner.startAnimating()
-        item.retryButton.isHidden = true
+        BearyMotion.setHidden(true, on: item.retryButton)
     }
 
     func markVideoUploaded(_ item: ComposerVideoItem) {
         item.uploading = false
         item.failed = false
         item.statusLabel.text = nil
-        item.statusLabel.isHidden = true
+        BearyMotion.setHidden(true, on: item.statusLabel)
         item.spinner.stopAnimating()
-        item.retryButton.isHidden = true
+        BearyMotion.setHidden(true, on: item.retryButton)
     }
 
     func markVideoFailed(_ item: ComposerVideoItem) {
         item.uploading = false
         item.failed = true
         item.statusLabel.text = NSLocalizedString("composer.video.upload_failed", comment: "")
-        item.statusLabel.isHidden = false
+        BearyMotion.setHidden(false, on: item.statusLabel)
         item.spinner.stopAnimating()
-        item.retryButton.isHidden = false
+        BearyMotion.setHidden(false, on: item.retryButton)
     }
 
     /// 发布门（仿 hasFailedImage 口径）：有失败视频时拦截不发。
@@ -676,7 +676,7 @@ extension BearyComposerViewController {
     func refreshVoiceRowVisibility() {
         let shouldShow = voiceItem != nil
         guard voiceRowView.isHidden == shouldShow else { return }
-        voiceRowView.isHidden = !shouldShow
+        BearyMotion.setHidden(!shouldShow, on: voiceRowView)
         updateTextViewHeight()
         updatePreferredContentSize()
     }
@@ -689,7 +689,7 @@ extension BearyComposerViewController {
         voiceRecordingBarVisible = visible
         if visible {
             voiceRecordingBarContainer.alpha = 0
-            voiceRecordingBarContainer.isHidden = false
+            BearyMotion.setHidden(false, on: voiceRecordingBarContainer)
             toolbarBottomToKeyboardConstraint?.isActive = false
             toolbarBottomToSafeAreaConstraint?.isActive = false
             toolbarBottomToRecordingConstraint?.isActive = true
@@ -712,7 +712,7 @@ extension BearyComposerViewController {
             })
         } else {
             apply()
-            voiceRecordingBarContainer.isHidden = !visible
+            BearyMotion.setHidden(!visible, on: voiceRecordingBarContainer)
         }
     }
 

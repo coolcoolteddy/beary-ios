@@ -197,6 +197,6 @@ extension BearyDetailViewController {
         // 占位态无菜单项，藏。
         // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
         let showMore = isAuthor
-        moreButton.isHidden = !showMore
+        BearyMotion.setHidden(!showMore, on: moreButton)
     }
 }
