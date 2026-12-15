@@ -258,7 +258,14 @@ extension BearyDetailViewController {
             add(key: "title", view: titleLabel, makeFlyView: { clone })
         }
         if !bodyLabel.isHidden, bodyLabel.attributedText != nil {
-            let clone = bearySharedLabelClone(of: bodyLabel)
+            // 正文已是可选中文本框：飞行动画克隆手工建 label 复制富文本。
+            let clone = UILabel()
+            clone.numberOfLines = 0
+            clone.lineBreakMode = .byWordWrapping
+            clone.clipsToBounds = true
+            clone.backgroundColor = .clear
+            clone.isUserInteractionEnabled = false
+            clone.attributedText = bodyLabel.attributedText
             add(key: "body", view: bodyLabel, makeFlyView: { clone })
         }
         // 图片逐张对应（视频封面作 image-0，播放钮／时长角标随页滑）；

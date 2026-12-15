@@ -84,10 +84,9 @@ extension BearyDetailViewController {
         if old.content != merged.content {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。
-            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: 17)
-            bodyLabel.isHidden = (merged.content ?? "").isEmpty
+            refreshBodyAnnotations()
             // 116：后台补齐文案变化时只淡入文案元素。
-            if !bodyLabel.isHidden { fadeLabel(bodyLabel) }
+            if !bodyLabel.isHidden { fadeView(bodyLabel) }
         }
         // 审计 8：图片条按 key、尺寸、实况映射分别比对。只变尺寸或实况
         // 时不重走 renderImages（它会重下全部图片），只更新变化槽位的

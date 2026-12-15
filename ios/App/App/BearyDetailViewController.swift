@@ -263,7 +263,20 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
     /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
     let moreButton = BearyGlassButton.navCircle(type: .custom)
-    let bodyLabel = UILabel()
+    /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
+    /// bodyLabel，覆盖层／阅读锚点等引用不改名。
+    let bodyLabel = BearyAnnotationBodyTextView()
+    /// 批注手绘线覆盖层（盖正文、扩进页边距、不挡触摸）。
+    let annotationLineOverlay = BearyAnnotationLineView()
+    /// 选字点「批注」后待发送的锚点；发送或放弃即清。
+    var pendingAnnotationAnchor: BearyAnnotationAnchor?
+    /// 段下批注版面凭据与已插入批注行范围（最终串坐标）。
+    var annotationLayoutItems: [BearyAnnotationLayoutItem] = []
+    var annotationInsertedRanges: [NSRange] = []
+    /// 未插入批注行的基础渲染纯文本（锚点坐标系）。
+    var annotationBaseText: String = ""
+    /// 上次正文批注渲染签名：无变化不重设富文本，保住选字状态。
+    var annotationRenderSignature: String?
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
@@ -639,7 +652,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
+            refreshBodyAnnotations()
         }
     }
 
@@ -665,6 +678,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
         // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
         updateCommentInputHeight()
+        // 批注手绘线覆盖层跟正文框走（宽变／旋转后重画）。
+        layoutAnnotationLineOverlay()
         // 回应行高每次布局都结算（只在值变时写约束，不成环）：行高不只随宽变，
         // chip／+ 钮增减也变；旧「宽没变就跳过」会让行高停在初始值，34pt 加号
         // 溢出、评论分隔线穿过加号中心（2026-12-11 截图实证）。
