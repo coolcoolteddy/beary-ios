@@ -129,7 +129,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
         // 定位诊断（2026-12-14 街道不准修）：最近一次定位的模式/结算路径/误差。
-        let locationLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let locationLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         locationLabel.text = BearyLocationDiagnostics.lastSummary
             ?? NSLocalizedString("devmode.location_none", comment: "")
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.location_section", comment: ""), rows: [
@@ -321,7 +321,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         textStack.axis = .vertical
         textStack.alignment = .leading
         textStack.spacing = 2
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         textStack.addArrangedSubview(titleLabel)
         if let detail = detail {
@@ -348,7 +348,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.md
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
         let spacer = UIView()
@@ -380,7 +380,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .vertical
         row.alignment = .fill
         row.spacing = BearySpace.sm
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
         let segmented = UISegmentedControl(items: options)
@@ -399,7 +399,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.md
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = NSLocalizedString("date.relative.today", comment: "")
         row.addArrangedSubview(titleLabel)
         let spacer = UIView()

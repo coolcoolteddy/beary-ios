@@ -107,14 +107,14 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         contentStack.alignment = .fill
 
         hintLabel.translatesAutoresizingMaskIntoConstraints = false
-        hintLabel.font = BearyDynamicType.smallBodyFont()
+        hintLabel.font = BearyDynamicType.secondaryFont()
         hintLabel.adjustsFontForContentSizeCategory = true
         hintLabel.textColor = BearyColors.gray
         hintLabel.numberOfLines = 0
         hintLabel.text = NSLocalizedString("settings.import.manual_hint", comment: "")
 
         noteLabel.translatesAutoresizingMaskIntoConstraints = false
-        noteLabel.font = BearyDynamicType.smallBodyFont()
+        noteLabel.font = BearyDynamicType.secondaryFont()
         noteLabel.adjustsFontForContentSizeCategory = true
         noteLabel.textColor = BearyColors.gray
         noteLabel.numberOfLines = 0

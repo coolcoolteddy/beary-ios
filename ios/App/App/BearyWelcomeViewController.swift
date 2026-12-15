@@ -370,7 +370,7 @@ final class BearyWelcomeViewController: UIViewController {
         guestButton.bearyAddPressFeedback()
         guestButton.setTitle(NSLocalizedString("login.welcome.guest", comment: "") + " ›", for: .normal)
         guestButton.setTitleColor(BearyColors.gray, for: .normal)
-        guestButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        guestButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         guestButton.titleLabel?.adjustsFontForContentSizeCategory = true
         guestButton.titleLabel?.numberOfLines = 0
         guestButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

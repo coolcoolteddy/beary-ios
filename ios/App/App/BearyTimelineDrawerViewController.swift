@@ -821,7 +821,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         icon.tintColor = isSelected ? BearyColors.orange : BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
@@ -920,7 +920,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         icon.tintColor = BearyColors.ink
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let titleLabel = makeCellLabel(text: NSLocalizedString(titleKey, comment: ""), font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let titleLabel = makeCellLabel(text: NSLocalizedString(titleKey, comment: ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         let chevron = BearySettingsUI.makeChevron()
         button.addSubview(icon)
         button.addSubview(titleLabel)

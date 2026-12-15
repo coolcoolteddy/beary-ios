@@ -101,7 +101,7 @@ enum BearyButtonStyle: Equatable {
             }
             return BearyDynamicType.buttonFont()
         case .iconCircleClose:
-            return BearyDynamicType.smallBodyFont()
+            return BearyDynamicType.secondaryFont()
         case .heroInk, .heroSurface:
             return BearyDynamicType.buttonFont()
         }
@@ -397,10 +397,10 @@ class BearyButton: BearyHit44Button {
 /// （可选中筛选／展示重试／可移除文本 chip），只收敛构造写法；
 /// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpace.chipInsets。
 enum BearyPillButton {
-    /// 可选中筛选 pill（记忆页天气／季节原规格：smallBodyFont、chipInsets、
+    /// 可选中筛选 pill（记忆页天气／季节原规格：secondaryFont、chipInsets、
     /// 全圆；选中态配色走 applySelected，复用钮原地更新不重建）。
     static func configureSelectable(_ button: UIButton) {
-        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.contentEdgeInsets = BearySpace.chipInsets
         button.layer.cornerRadius = 999
@@ -459,7 +459,7 @@ enum BearyNavRow {
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         button.setTitle(title, for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.accessibilityLabel = title
         button.bearyAddPressFeedback()
@@ -477,7 +477,7 @@ enum BearyNavRow {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(iconView)
         let nameLabel = UILabel()
-        nameLabel.font = BearyDynamicType.smallBodyFont()
+        nameLabel.font = BearyDynamicType.secondaryFont()
         nameLabel.textColor = BearyColors.ink
         nameLabel.text = title
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -499,7 +499,7 @@ enum BearyNavRow {
             subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
             button.addSubview(subtitleLabel)
             constraints.append(contentsOf: [
-                nameLabel.topAnchor.constraint(equalTo: button.topAnchor, constant: 10),
+                nameLabel.topAnchor.constraint(equalTo: button.topAnchor, constant: BearySpace.compactInset),
                 subtitleLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
                 subtitleLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
                 subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),

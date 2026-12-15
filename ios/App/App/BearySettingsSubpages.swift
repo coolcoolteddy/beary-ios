@@ -452,7 +452,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     /// 圆角 8）+ 副文案 13 灰「地区 · 上次活跃 dateTime」；过期行不再
     /// 整行降透明度，设备名／地区／上次活跃时间保持正常对比度。
     private func sessionRow(session: BearyAccountSession) -> UIView {
-        let devLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let devLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         devLabel.text = BearyAccountText.deviceName(session: session)
         var lineParts: [UIView] = [devLabel]
         // 状态 pill 走 BearyStatusPill .device 档（11/700、1pt 边、

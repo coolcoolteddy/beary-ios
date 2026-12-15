@@ -108,7 +108,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_create", comment: ""), detail: createDetail), button: createButton))
         if let keys = keys {
             for item in keys {
-                let nameLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
+                let nameLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
                 nameLabel.text = item.name ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
                 if let prefix = item.keyPrefix, !prefix.isEmpty {
@@ -136,7 +136,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 let deleteButton = UIButton(type: .custom)
                 deleteButton.setTitle(NSLocalizedString("settings.security.mcp_delete", comment: ""), for: .normal)
                 deleteButton.setTitleColor(BearyColors.destructiveText, for: .normal)
-                deleteButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+                deleteButton.titleLabel?.font = BearyDynamicType.secondaryFont()
                 deleteButton.accessibilityLabel = NSLocalizedString("settings.security.mcp_delete", comment: "")
                 if let id = item.id {
                     deleteButton.accessibilityIdentifier = String(id)
@@ -160,17 +160,17 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         // 调用记录：最近在前，只显时间／工具／状态（元数据）。
         var callRows: [UIView] = []
         if callsFailed {
-            let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+            let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
             label.text = NSLocalizedString("settings.security.mcp_calls_failed", comment: "")
             callRows.append(label)
         } else if let calls = calls {
             if calls.isEmpty {
-                let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+                let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 label.text = NSLocalizedString("settings.security.mcp_calls_empty", comment: "")
                 callRows.append(label)
             }
             for call in calls.prefix(50) {
-                let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
+                let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
                 titleLabel.text = call.tool ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
                 if let time = call.time {
@@ -203,7 +203,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     }
 
     private func makeSendToAgentSection() -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = NSLocalizedString("settings.security.mcp_send_title", comment: "")
 
         // pill 视觉高 28，触达区撑到 44（背景层内缩 8 上下）。
@@ -244,11 +244,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         titleRow.alignment = .center
 
         // 引用块：显示的与复制的一致，密钥只露掩码末 4 位。
-        let bodyLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let bodyLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         bodyLabel.text = NSLocalizedString("settings.security.mcp_send_body", comment: "")
-        let urlLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0)
+        let urlLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         urlLabel.text = NSLocalizedString("settings.security.mcp_send_guide_display", comment: "")
-        let keyLineLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0)
+        let keyLineLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         if let freshKey = freshKey {
             keyLineLabel.text = String(format: NSLocalizedString("settings.security.mcp_send_key_masked", comment: ""), String(freshKey.suffix(4)))
         } else {

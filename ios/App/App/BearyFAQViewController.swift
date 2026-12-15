@@ -41,7 +41,7 @@ final class BearyFAQViewController: BearySettingsSubpageViewController {
     /// 一条问答：问题行（标题＋右箭头）＋答案行（默认收起）。
     /// 整条可点，点问题或答案都切换展开；箭头展开时转 90° 朝下。
     private func makeItemRow(index: Int, questionKey: String, answerKey: String) -> UIView {
-        let questionLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        let questionLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         questionLabel.text = NSLocalizedString(questionKey, comment: "FAQ: question")
         let chevron = bearySettingsRowChevron()
         chevrons.append(chevron)

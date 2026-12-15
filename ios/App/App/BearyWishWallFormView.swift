@@ -146,7 +146,7 @@ final class BearyWishWallFormView: UIView {
         detailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.detailMinHeight).isActive = true
 
         detailTextView.translatesAutoresizingMaskIntoConstraints = false
-        detailTextView.font = BearyDynamicType.smallBodyFont()
+        detailTextView.font = BearyDynamicType.secondaryFont()
         detailTextView.adjustsFontForContentSizeCategory = true
         detailTextView.textColor = BearyColors.ink
         detailTextView.backgroundColor = .clear
@@ -157,7 +157,7 @@ final class BearyWishWallFormView: UIView {
         detailContainer.addSubview(detailTextView)
 
         detailPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailPlaceholderLabel.font = BearyDynamicType.smallBodyFont()
+        detailPlaceholderLabel.font = BearyDynamicType.secondaryFont()
         detailPlaceholderLabel.isAccessibilityElement = false
         detailPlaceholderLabel.adjustsFontForContentSizeCategory = true
         detailPlaceholderLabel.textColor = BearyColors.gray

@@ -526,13 +526,13 @@ final class BearyTimelineCell: UITableViewCell {
         NSLayoutConstraint.activate([
             timelineLineView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 9),
             timelineLineView.widthAnchor.constraint(equalToConstant: 2),
-            dotRingView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            dotRingView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.compactInset),
             dotRingView.centerYAnchor.constraint(equalTo: dotView.centerYAnchor),
-            dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.compactInset),
         ])
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
-        cardTopConstraint = cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
-        cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 14)
+        cardTopConstraint = cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.tightGap)
+        cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.cardInset)
         dotCenterYConstraint?.isActive = true
         timelineLineTopConstraint?.isActive = true
         timelineLineBottomConstraint?.isActive = true
@@ -561,7 +561,7 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.heightAnchor.constraint(equalToConstant: 0.5),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-            cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
+            cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
             // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
             // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方
             // 的自带留白，不糊时间字；左缘取文字线左扩 8，即内容列左缘 +8，
@@ -569,7 +569,7 @@ final class BearyTimelineCell: UITableViewCell {
             lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -8),
             lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
             lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: 8),
-            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: 6),
+            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: BearySpace.tightGap),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
         NSLayoutConstraint.activate([

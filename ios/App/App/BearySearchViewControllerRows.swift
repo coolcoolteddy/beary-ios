@@ -191,7 +191,7 @@ extension BearySearchViewController {
         row.addSubview(column)
         row.addSubview(separator)
         var constraints: [NSLayoutConstraint] = [
-            column.topAnchor.constraint(equalTo: row.topAnchor, constant: 14),
+            column.topAnchor.constraint(equalTo: row.topAnchor, constant: BearySpace.cardInset),
             column.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
             column.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
             column.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: tagsScrollView == nil ? -14 : -6),

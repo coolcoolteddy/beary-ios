@@ -3879,7 +3879,7 @@ private extension BearyAnnualReportViewController {
         }
         let ellipsis = UILabel()
         ellipsis.translatesAutoresizingMaskIntoConstraints = false
-        ellipsis.font = BearyDynamicType.smallBodyFont()
+        ellipsis.font = BearyDynamicType.secondaryFont()
         ellipsis.adjustsFontForContentSizeCategory = true
         ellipsis.textColor = AnnualReportPalette.gray
         let ellipsisText = NSMutableAttributedString(string: "……")
@@ -4180,7 +4180,7 @@ private extension BearyAnnualReportViewController {
         mid.addArrangedSubview(dash1)
         let midLabel = UILabel()
         midLabel.translatesAutoresizingMaskIntoConstraints = false
-        midLabel.font = BearyDynamicType.smallBodyFont()
+        midLabel.font = BearyDynamicType.secondaryFont()
         midLabel.adjustsFontForContentSizeCategory = true
         midLabel.textColor = AnnualReportPalette.gray
         midLabel.text = NSLocalizedString("annual_report.first_last_mid", comment: "")
@@ -4233,7 +4233,7 @@ private extension BearyAnnualReportViewController {
             let quote = UILabel()
             quote.translatesAutoresizingMaskIntoConstraints = false
             quote.numberOfLines = 0
-            quote.font = BearyDynamicType.smallBodyFont()
+            quote.font = BearyDynamicType.secondaryFont()
             quote.adjustsFontForContentSizeCategory = true
             quote.textColor = AnnualReportPalette.ink
             quote.text = String(format: NSLocalizedString("annual_report.quote_wrap_format", comment: ""), headline)
@@ -4340,7 +4340,7 @@ private extension BearyAnnualReportViewController {
         func factLine(_ text: String) -> UILabel {
             let label = UILabel()
             label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = BearyDynamicType.smallBodyFont()
+            label.font = BearyDynamicType.secondaryFont()
             label.adjustsFontForContentSizeCategory = true
             label.textColor = AnnualReportPalette.ink
             label.numberOfLines = 0
@@ -4431,10 +4431,10 @@ private extension BearyAnnualReportViewController {
             quoteCard.layer.cornerRadius = BearyCorners.single
             quoteCard.addSubview(quote)
             NSLayoutConstraint.activate([
-                quote.topAnchor.constraint(equalTo: quoteCard.topAnchor, constant: 10),
-                quote.bottomAnchor.constraint(equalTo: quoteCard.bottomAnchor, constant: -10),
-                quote.leadingAnchor.constraint(equalTo: quoteCard.leadingAnchor, constant: 14),
-                quote.trailingAnchor.constraint(equalTo: quoteCard.trailingAnchor, constant: -14),
+                quote.topAnchor.constraint(equalTo: quoteCard.topAnchor, constant: BearySpace.compactInset),
+                quote.bottomAnchor.constraint(equalTo: quoteCard.bottomAnchor, constant: -BearySpace.compactInset),
+                quote.leadingAnchor.constraint(equalTo: quoteCard.leadingAnchor, constant: BearySpace.cardInset),
+                quote.trailingAnchor.constraint(equalTo: quoteCard.trailingAnchor, constant: -BearySpace.cardInset),
             ])
             fact.addArrangedSubview(quoteCard)
             fact.setCustomSpacing(9, after: fact.arrangedSubviews[1])
@@ -4591,7 +4591,7 @@ private extension BearyAnnualReportViewController {
         ghostConfig.contentInsets = NSDirectionalEdgeInsets(top: AnnualReportMetrics.ghostButtonInset, leading: AnnualReportMetrics.ghostButtonInset, bottom: AnnualReportMetrics.ghostButtonInset, trailing: AnnualReportMetrics.ghostButtonInset)
         ghostConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = BearyDynamicType.smallBodyFont()
+            outgoing.font = BearyDynamicType.secondaryFont()
             outgoing.foregroundColor = AnnualReportPalette.gray
             return outgoing
         }
@@ -4847,8 +4847,8 @@ private final class ChipView: UIView {
         label.text = text
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
         ])

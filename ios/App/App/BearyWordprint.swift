@@ -439,7 +439,7 @@ final class BearyWordprintDetailViewController: UIViewController {
 
         let countsLabel = UILabel()
         countsLabel.numberOfLines = 0
-        countsLabel.font = BearyDynamicType.smallBodyFont()
+        countsLabel.font = BearyDynamicType.secondaryFont()
         countsLabel.adjustsFontForContentSizeCategory = true
         countsLabel.textColor = BearyColors.ink
         countsLabel.text = String(format: NSLocalizedString("profile.wordprint.detail_counts", comment: ""), item.docCount, item.totalCount)

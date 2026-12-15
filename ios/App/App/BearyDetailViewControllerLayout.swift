@@ -130,13 +130,13 @@ extension BearyDetailViewController {
         // 正文栈顶（2026-11-05 日记布局统一）：头行底 + 间距。
         // 初始间距按无标题 14 取，render 时经 updateDiaryStackSpacing 按标题显隐重定；
         // 一条 required ≥ 定下限，正文顶即头行底 + 间距。
-        let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: 14)
+        let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: BearySpace.cardInset)
         bodyStackTopFromHeaderConstraint = bodyTopFromHeader
         guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
         NSLayoutConstraint.activate([
             // 帧宽补 44（此前只高 44、宽靠 24 图标固有宽）：leading 16→6，
             // 图标居中后左缘仍停在安全区 +16，视觉不动、命中与读屏框同为 44。
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.tightGap),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),

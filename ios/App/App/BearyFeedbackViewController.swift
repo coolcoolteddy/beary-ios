@@ -382,7 +382,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 审计五轮第 1 项（R9 残余）：字号档变了重设分段器 attributes——setTitleTextAttributes
         // 里的字体只在赋值时解析一次，不跟随 Dynamic Type（搜索框同款，见 #1301）。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallBodyFont()], for: .normal)
+            typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.secondaryFont()], for: .normal)
             typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallSemiboldFont(), .foregroundColor: BearyColors.bg], for: .selected)
         }
     }
@@ -476,10 +476,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         statusRow.addArrangedSubview(statusBadge)
         statusCard.addSubview(statusRow)
         NSLayoutConstraint.activate([
-            statusRow.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: 14),
-            statusRow.leadingAnchor.constraint(equalTo: statusCard.leadingAnchor, constant: 14),
-            statusRow.trailingAnchor.constraint(equalTo: statusCard.trailingAnchor, constant: -14),
-            statusRow.bottomAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: -14),
+            statusRow.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: BearySpace.cardInset),
+            statusRow.leadingAnchor.constraint(equalTo: statusCard.leadingAnchor, constant: BearySpace.cardInset),
+            statusRow.trailingAnchor.constraint(equalTo: statusCard.trailingAnchor, constant: -BearySpace.cardInset),
+            statusRow.bottomAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: -BearySpace.cardInset),
         ])
 
         let descLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.description_label", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
@@ -487,7 +487,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         typeSegmented.translatesAutoresizingMaskIntoConstraints = false
         typeSegmented.selectedSegmentIndex = 0
         typeSegmented.selectedSegmentTintColor = BearyColors.ink
-        typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallBodyFont()], for: .normal)
+        typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.secondaryFont()], for: .normal)
         typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallSemiboldFont(), .foregroundColor: BearyColors.bg], for: .selected)
         let textContainer = UIView()
         textContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -550,7 +550,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachClearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
         attachClearButton.setTitleColor(BearyColors.gray, for: .normal)
         // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号（与左钮同行高 44）。
-        attachClearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        attachClearButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         attachClearButton.titleLabel?.adjustsFontForContentSizeCategory = true
         attachClearButton.accessibilityLabel = NSLocalizedString("feedback.clear_attachments_accessibility", comment: "")
         attachClearButton.addTarget(self, action: #selector(clearAttachmentsTapped), for: .touchUpInside)
@@ -564,8 +564,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachCard.addSubview(attachRow)
         NSLayoutConstraint.activate([
             attachRow.topAnchor.constraint(equalTo: attachCard.topAnchor, constant: 8),
-            attachRow.leadingAnchor.constraint(equalTo: attachCard.leadingAnchor, constant: 14),
-            attachRow.trailingAnchor.constraint(equalTo: attachCard.trailingAnchor, constant: -14),
+            attachRow.leadingAnchor.constraint(equalTo: attachCard.leadingAnchor, constant: BearySpace.cardInset),
+            attachRow.trailingAnchor.constraint(equalTo: attachCard.trailingAnchor, constant: -BearySpace.cardInset),
             attachLabelButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         // B6：附件读取进度行（原位、附件卡内）：默认隐藏、高度 0；
@@ -592,8 +592,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachProgressTopConstraint = attachProgressTopValue
         NSLayoutConstraint.activate([
             attachProgressTopValue,
-            attachProgressRow.leadingAnchor.constraint(equalTo: attachCard.leadingAnchor, constant: 14),
-            attachProgressRow.trailingAnchor.constraint(equalTo: attachCard.trailingAnchor, constant: -14),
+            attachProgressRow.leadingAnchor.constraint(equalTo: attachCard.leadingAnchor, constant: BearySpace.cardInset),
+            attachProgressRow.trailingAnchor.constraint(equalTo: attachCard.trailingAnchor, constant: -BearySpace.cardInset),
             attachProgressRow.bottomAnchor.constraint(equalTo: attachCard.bottomAnchor, constant: -8),
             attachProgressHeightValue,
         ])
@@ -608,13 +608,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         for (index, row) in deviceRows.enumerated() {
             let keyLabel = UILabel()
             keyLabel.translatesAutoresizingMaskIntoConstraints = false
-            keyLabel.font = BearyDynamicType.smallBodyFont()
+            keyLabel.font = BearyDynamicType.secondaryFont()
             keyLabel.adjustsFontForContentSizeCategory = true
             keyLabel.textColor = BearyColors.gray
             keyLabel.text = row.key
             let valueLabel = UILabel()
             valueLabel.translatesAutoresizingMaskIntoConstraints = false
-            valueLabel.font = BearyDynamicType.smallBodyFont()
+            valueLabel.font = BearyDynamicType.secondaryFont()
             valueLabel.adjustsFontForContentSizeCategory = true
             valueLabel.textColor = BearyColors.ink
             valueLabel.textAlignment = .right
@@ -641,8 +641,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         deviceCard.addSubview(deviceStack)
         NSLayoutConstraint.activate([
             deviceStack.topAnchor.constraint(equalTo: deviceCard.topAnchor),
-            deviceStack.leadingAnchor.constraint(equalTo: deviceCard.leadingAnchor, constant: 14),
-            deviceStack.trailingAnchor.constraint(equalTo: deviceCard.trailingAnchor, constant: -14),
+            deviceStack.leadingAnchor.constraint(equalTo: deviceCard.leadingAnchor, constant: BearySpace.cardInset),
+            deviceStack.trailingAnchor.constraint(equalTo: deviceCard.trailingAnchor, constant: -BearySpace.cardInset),
             deviceStack.bottomAnchor.constraint(equalTo: deviceCard.bottomAnchor),
         ])
 
@@ -713,10 +713,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         diagnosticsHeaderButton.bearyAddPressFeedback()
         diagnosticsHeaderWrap.addSubview(diagnosticsHeaderButton)
         NSLayoutConstraint.activate([
-            diagnosticsHeaderContent.topAnchor.constraint(equalTo: diagnosticsHeaderWrap.topAnchor, constant: 14),
+            diagnosticsHeaderContent.topAnchor.constraint(equalTo: diagnosticsHeaderWrap.topAnchor, constant: BearySpace.cardInset),
             diagnosticsHeaderContent.leadingAnchor.constraint(equalTo: diagnosticsHeaderWrap.leadingAnchor, constant: 16),
             diagnosticsHeaderContent.trailingAnchor.constraint(equalTo: diagnosticsHeaderWrap.trailingAnchor, constant: -16),
-            diagnosticsHeaderContent.bottomAnchor.constraint(equalTo: diagnosticsHeaderWrap.bottomAnchor, constant: -14),
+            diagnosticsHeaderContent.bottomAnchor.constraint(equalTo: diagnosticsHeaderWrap.bottomAnchor, constant: -BearySpace.cardInset),
             diagnosticsHeaderButton.topAnchor.constraint(equalTo: diagnosticsHeaderWrap.topAnchor),
             diagnosticsHeaderButton.leadingAnchor.constraint(equalTo: diagnosticsHeaderWrap.leadingAnchor),
             diagnosticsHeaderButton.trailingAnchor.constraint(equalTo: diagnosticsHeaderWrap.trailingAnchor),

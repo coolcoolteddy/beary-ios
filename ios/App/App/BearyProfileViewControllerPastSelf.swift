@@ -532,10 +532,10 @@ extension BearyProfileViewController {
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             bar.widthAnchor.constraint(equalToConstant: 3),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: BearySpace.compactInset),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.compactInset),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -BearySpace.compactInset),
         ])
         return (container, bodyLabel)
     }

@@ -100,7 +100,7 @@ final class BearyBubbleMenuView: UIView {
             iconView.contentMode = .scaleAspectFit
             iconView.tintColor = BearyColors.ink
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
-            titleLabel.font = BearyDynamicType.smallBodyFont()
+            titleLabel.font = BearyDynamicType.secondaryFont()
             titleLabel.adjustsFontForContentSizeCategory = true
             titleLabel.textColor = BearyColors.ink
             titleLabel.backgroundColor = .clear

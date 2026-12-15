@@ -7,7 +7,7 @@ import UIKit
 // “知道了”按钮组固定在底部；内容短时 sheet 高跟内容走，内容长时容器按 0.88
 // 封顶、正文在滚动区内纵向滚动、按钮组贴底不动。
 // 字号走规范语义入口：标题 sheet 档 15 bold（smallActionFont），
-// 正文 15 regular（smallBodyFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
+// 正文 15 regular（secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 enum BearyAnnouncementSheet {
@@ -63,7 +63,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = announcement.content
-        bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
         bodyLabel.numberOfLines = 0

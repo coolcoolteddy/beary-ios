@@ -87,7 +87,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private let currentClearButton = BearyButton.compactPlainClear()
     private let listAreaView = UIView()
     private let listTableView = UITableView(frame: .zero, style: .plain)
-    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.smallBodyFont())
+    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
     private var listAreaHeightConstraint: NSLayoutConstraint?
     /// 第 25 轮 30／31 项：提示行（确认中“正在确认…”＋转圈、无区级提示）——
     /// 默认隐藏、不占位，只在确认在途或无区级回包时显示；输入变化时隐藏。
@@ -185,7 +185,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         currentNameLabel.lineBreakMode = .byTruncatingTail
         currentCard.addSubview(currentNameLabel)
         currentSublineLabel.translatesAutoresizingMaskIntoConstraints = false
-        currentSublineLabel.font = BearyDynamicType.smallBodyFont()
+        currentSublineLabel.font = BearyDynamicType.secondaryFont()
         currentSublineLabel.textColor = BearyColors.gray
         currentSublineLabel.numberOfLines = 1
         currentSublineLabel.lineBreakMode = .byTruncatingTail
@@ -212,7 +212,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         noticeSpinner.color = BearyColors.gray
         noticeSpinner.hidesWhenStopped = true
         noticeLabel.translatesAutoresizingMaskIntoConstraints = false
-        noticeLabel.font = BearyDynamicType.smallBodyFont()
+        noticeLabel.font = BearyDynamicType.secondaryFont()
         noticeLabel.textColor = BearyColors.gray
         noticeLabel.numberOfLines = 0
         noticeRow.axis = .horizontal
@@ -256,15 +256,15 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             currentPinView.widthAnchor.constraint(equalToConstant: 20),
             currentPinView.heightAnchor.constraint(equalToConstant: 20),
 
-            currentNameLabel.leadingAnchor.constraint(equalTo: currentPinView.trailingAnchor, constant: 10),
+            currentNameLabel.leadingAnchor.constraint(equalTo: currentPinView.trailingAnchor, constant: BearySpace.compactInset),
             currentNameLabel.topAnchor.constraint(equalTo: currentCard.topAnchor, constant: 12),
             currentSublineLabel.leadingAnchor.constraint(equalTo: currentNameLabel.leadingAnchor),
             currentSublineLabel.trailingAnchor.constraint(equalTo: currentNameLabel.trailingAnchor),
             currentSublineLabel.topAnchor.constraint(equalTo: currentNameLabel.bottomAnchor, constant: 2),
             currentSublineLabel.bottomAnchor.constraint(equalTo: currentCard.bottomAnchor, constant: -12),
 
-            currentClearButton.trailingAnchor.constraint(equalTo: currentCard.trailingAnchor, constant: -10),
-            currentClearButton.topAnchor.constraint(equalTo: currentCard.topAnchor, constant: 10),
+            currentClearButton.trailingAnchor.constraint(equalTo: currentCard.trailingAnchor, constant: -BearySpace.compactInset),
+            currentClearButton.topAnchor.constraint(equalTo: currentCard.topAnchor, constant: BearySpace.compactInset),
             currentClearButton.widthAnchor.constraint(equalToConstant: 24),
             currentClearButton.heightAnchor.constraint(equalToConstant: 24),
 
@@ -720,7 +720,7 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         cell.textLabel?.textColor = BearyColors.ink
         cell.textLabel?.numberOfLines = 1
         cell.textLabel?.lineBreakMode = .byTruncatingTail
-        cell.detailTextLabel?.font = BearyDynamicType.smallBodyFont()
+        cell.detailTextLabel?.font = BearyDynamicType.secondaryFont()
         cell.detailTextLabel?.textColor = BearyColors.gray
         cell.detailTextLabel?.numberOfLines = 1
         cell.detailTextLabel?.lineBreakMode = .byTruncatingTail

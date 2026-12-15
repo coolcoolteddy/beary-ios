@@ -13,7 +13,7 @@ enum BearySheetNotes {
         contentView.addSubview(titleLabel)
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = notes.content
-        bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
         if centered { bodyLabel.textAlignment = .center }
@@ -244,7 +244,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = message.isEmpty ? NSLocalizedString("force_update.too_old_body", comment: "") : message
-        bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
         bodyLabel.textAlignment = .center

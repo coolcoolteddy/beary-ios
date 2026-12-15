@@ -33,7 +33,7 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
         dateLabel.textColor = BearyColors.gray
 
         quoteLabel.translatesAutoresizingMaskIntoConstraints = false
-        quoteLabel.font = BearyDynamicType.smallBodyFont()
+        quoteLabel.font = BearyDynamicType.secondaryFont()
         quoteLabel.adjustsFontForContentSizeCategory = true
         quoteLabel.textColor = BearyColors.ink
         quoteLabel.numberOfLines = 0
@@ -435,7 +435,7 @@ extension BearyTimelineViewController {
         tagFilterBar.clipsToBounds = true
         tagFilterBar.isHidden = true
         tagFilterBar.translatesAutoresizingMaskIntoConstraints = false
-        tagFilterLabel.font = BearyDynamicType.smallBodyFont()
+        tagFilterLabel.font = BearyDynamicType.secondaryFont()
         tagFilterLabel.adjustsFontForContentSizeCategory = true
         tagFilterLabel.textColor = BearyColors.ink
         tagFilterLabel.numberOfLines = 1
@@ -443,7 +443,7 @@ extension BearyTimelineViewController {
         tagFilterLabel.translatesAutoresizingMaskIntoConstraints = false
         tagFilterClearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
         tagFilterClearButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
-        tagFilterClearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        tagFilterClearButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         tagFilterClearButton.titleLabel?.adjustsFontForContentSizeCategory = true
         tagFilterClearButton.accessibilityLabel = NSLocalizedString("common.clear", comment: "")
         tagFilterClearButton.translatesAutoresizingMaskIntoConstraints = false

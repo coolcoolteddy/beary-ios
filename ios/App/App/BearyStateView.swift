@@ -185,7 +185,7 @@ final class BearyStateView: UIView {
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = BearyDynamicType.smallBodyFont()
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
@@ -476,7 +476,7 @@ final class BearyEmptyStateView: UIView {
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = BearyDynamicType.smallBodyFont()
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
@@ -484,7 +484,7 @@ final class BearyEmptyStateView: UIView {
         subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        subtitleButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         subtitleButton.titleLabel?.adjustsFontForContentSizeCategory = true
         subtitleButton.titleLabel?.numberOfLines = 0
         subtitleButton.titleLabel?.lineBreakMode = .byTruncatingTail

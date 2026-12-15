@@ -190,11 +190,14 @@ enum BearyMotion {
     /// 翻倍即改手感）、解锁星光 0.6s（v32 定版同款）、定位高亮回落 0.6s（lint 放行）。
     /// 已收口：Toast／灯箱 0.25→normal、引导标题 0.3→normal、九宫格与交叉溶解
     /// 0.18→micro、拖拽收尾弹簧 0.30→normal、退出闪烁 0.14→micro、新行入场 -24→+8。
+    /// 高频小反馈档（按压松开／勾选 pop／图标切换）：0.14s。
+    /// 一般淡入淡出仍走 micro/normal，不全局加速；退场再快约 30%（见 setHidden）。
+    static let fast: TimeInterval = 0.14
     static let micro: TimeInterval = 0.20
     static let normal: TimeInterval = 0.25
     static let screen: TimeInterval = 0.38
-    /// 按压松开回弹定版 0.18s（Li 2026-11-21 点选按下0.1/松开0.18），不随 micro 档走。
-    static let pressRelease: TimeInterval = 0.18
+    /// 按压松开回弹走 fast 档 0.14s（按下仍 0.1s）；原松开 0.18s 收进高频档。
+    static let pressRelease: TimeInterval = fast
     static let springDamping: CGFloat = 0.7
     /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
     /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
@@ -300,7 +303,7 @@ enum BearyMotion {
                 state.phase = .hidden
                 return
             }
-            UIView.animate(withDuration: duration, delay: 0,
+            UIView.animate(withDuration: duration * 0.7, delay: 0,
                            options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
                 view.alpha = 0
@@ -400,7 +403,7 @@ enum BearyMotion {
     /// 返回，不无条件重置 alpha/transform 反复缩放；经 setHidden
     /// 藏过、或藏态下被调用，清标记，下次显示可再播。重建的新视图
     /// 是新对象，调用方仍须按「选中变化」门控（抽屉勾）。
-    static func popIn(_ view: UIView, duration: TimeInterval = micro) {
+    static func popIn(_ view: UIView, duration: TimeInterval = fast) {
         let state = visibilityState(for: view)
         if view.isHidden {
             state.didPopIn = false
@@ -1509,8 +1512,8 @@ final class BearyTooltipView: UIView {
         label.accessibilityLabel = accessibilityText
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md + 2),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(BearySpace.md + 2)),
         ])

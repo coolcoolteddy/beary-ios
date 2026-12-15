@@ -175,7 +175,7 @@ extension BearyDiaryCardCell {
         // 正文栈顶（2026-11-05 日记布局统一）：取头像底与头行底较大者 + 间距。
         // 初始间距按无标题 14 取，configure 经 updateDiaryStackSpacing 按标题显隐重定；
         // 两条 required ≥ 定下限，999 的 = 把栈顶拉回头行底 + 间距（头像更高时该条自动断开）。
-        let bodyTopFromAvatar = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: avatarContainer.bottomAnchor, constant: 14)
+        let bodyTopFromAvatar = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: avatarContainer.bottomAnchor, constant: BearySpace.cardInset)
         bodyStackTopFromAvatarConstraint = bodyTopFromAvatar
         let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: 8)
         bodyStackTopFromHeaderConstraint = bodyTopFromHeader
@@ -210,9 +210,9 @@ extension BearyDiaryCardCell {
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             // 日记上锁遮罩：盖标题至正文栈底；四边外扩到内容留白里，圆角只切
             // 空白、不露笔画尖（下扩 8 在底线 17pt 间距内，不糊底线）。
-            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor, constant: -6),
-            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor, constant: -10),
-            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor, constant: -BearySpace.tightGap),
+            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor, constant: -BearySpace.compactInset),
+            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.tightGap),
             lockBlurView.bottomAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 8),
             bodyTopFromAvatar,
             bodyTopFromHeader,

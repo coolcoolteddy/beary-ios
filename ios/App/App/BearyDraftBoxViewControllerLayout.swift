@@ -43,7 +43,7 @@ extension BearyDraftBoxViewController {
             // 第 13 项：删 × 后头高不再由关闭钮链驱动，改钉死 44（原钮 32 + 上 6 + 下 6），
             // 热区不再被约 34 高头截断；标题仍顶锚 6、位置不动，标题底改 ≤。
             headerWrap.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: 6),
+            titleLabel.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: BearySpace.tightGap),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: headerWrap.bottomAnchor, constant: -4),
         ])
         // 审计第 10 项（草稿箱部分）：头部固定在面板顶部——把手行与
@@ -139,10 +139,10 @@ extension BearyDraftBoxViewController {
             undoBar.bottomAnchor.constraint(equalTo: undoWrap.bottomAnchor, constant: -12),
             undoBar.leadingAnchor.constraint(equalTo: undoWrap.leadingAnchor, constant: 16),
             undoBar.trailingAnchor.constraint(equalTo: undoWrap.trailingAnchor, constant: -16),
-            undoLabel.leadingAnchor.constraint(equalTo: undoBar.leadingAnchor, constant: 14),
+            undoLabel.leadingAnchor.constraint(equalTo: undoBar.leadingAnchor, constant: BearySpace.cardInset),
             undoLabel.topAnchor.constraint(equalTo: undoBar.topAnchor, constant: 12),
             undoLabel.bottomAnchor.constraint(equalTo: undoBar.bottomAnchor, constant: -12),
-            undoButton.trailingAnchor.constraint(equalTo: undoBar.trailingAnchor, constant: -14),
+            undoButton.trailingAnchor.constraint(equalTo: undoBar.trailingAnchor, constant: -BearySpace.cardInset),
             undoButton.centerYAnchor.constraint(equalTo: undoBar.centerYAnchor),
             undoButton.leadingAnchor.constraint(greaterThanOrEqualTo: undoLabel.trailingAnchor, constant: 8),
         ])

@@ -148,7 +148,7 @@ extension BearyComposerViewController {
             draftStatusBanner.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
             toolRow.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             toolRow.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-            toolRow.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -6),
+            toolRow.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -BearySpace.tightGap),
             // 审计三轮第 1 项：工具行高至少 44——此前行高由 24pt 钮撑着只有 24，
             // Hit44 向外扩的 10pt 超出栈边界、命中测试到不了；行高 44 后扩区全在行内，
             // 图标仍 24；第 7 轮属实项 4：工具间距 16→20（见 buildToolbarRow 开头），
@@ -845,10 +845,10 @@ extension BearyComposerViewController {
         imageUndoBar.addSubview(imageUndoLabel)
         imageUndoBar.addSubview(imageUndoButton)
         NSLayoutConstraint.activate([
-            imageUndoLabel.leadingAnchor.constraint(equalTo: imageUndoBar.leadingAnchor, constant: 14),
-            imageUndoLabel.topAnchor.constraint(equalTo: imageUndoBar.topAnchor, constant: 10),
-            imageUndoLabel.bottomAnchor.constraint(equalTo: imageUndoBar.bottomAnchor, constant: -10),
-            imageUndoButton.trailingAnchor.constraint(equalTo: imageUndoBar.trailingAnchor, constant: -14),
+            imageUndoLabel.leadingAnchor.constraint(equalTo: imageUndoBar.leadingAnchor, constant: BearySpace.cardInset),
+            imageUndoLabel.topAnchor.constraint(equalTo: imageUndoBar.topAnchor, constant: BearySpace.compactInset),
+            imageUndoLabel.bottomAnchor.constraint(equalTo: imageUndoBar.bottomAnchor, constant: -BearySpace.compactInset),
+            imageUndoButton.trailingAnchor.constraint(equalTo: imageUndoBar.trailingAnchor, constant: -BearySpace.cardInset),
             imageUndoButton.centerYAnchor.constraint(equalTo: imageUndoBar.centerYAnchor),
             imageUndoButton.leadingAnchor.constraint(greaterThanOrEqualTo: imageUndoLabel.trailingAnchor, constant: 8),
         ])

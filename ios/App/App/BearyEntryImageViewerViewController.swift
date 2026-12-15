@@ -366,7 +366,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             // I14：资产缺失时补文字回退，不留空白热区。
             closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
             closeButton.setTitleColor(BearyColors.ink, for: .normal)
-            closeButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+            closeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")

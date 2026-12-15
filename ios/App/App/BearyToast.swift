@@ -349,8 +349,8 @@ private final class BearyToastView: UIView {
         if let button = actionButton {
             addSubview(button)
             NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+                label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
                 label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
                 label.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -12),
                 button.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -358,8 +358,8 @@ private final class BearyToastView: UIView {
             ])
         } else {
             NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+                label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
                 label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
                 label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             ])
@@ -545,8 +545,8 @@ final class BearyPublishPillView: UIView {
         let fillWidth = fillView.widthAnchor.constraint(equalToConstant: 0)
         fillWidthConstraint = fillWidth
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
             // 按内容定宽（2026-11-17）：两侧用等式钉死，pill 宽 = 内容宽 + 36；
             // 之前用 ≥/≤ 不等式，pill 宽无等式定死，布局按最大可宽拉满屏
             // （BearyToastView 的 label 是等式钉死，故 toast 一直是收窄的）。
@@ -556,9 +556,9 @@ final class BearyPublishPillView: UIView {
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             checkView.widthAnchor.constraint(equalToConstant: 15),
             checkView.heightAnchor.constraint(equalToConstant: 15),
-            trackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            trackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            trackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            trackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.cardInset),
+            trackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.cardInset),
+            trackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.tightGap),
             trackView.heightAnchor.constraint(equalToConstant: 2),
             fillView.leadingAnchor.constraint(equalTo: trackView.leadingAnchor),
             fillView.bottomAnchor.constraint(equalTo: trackView.bottomAnchor),
@@ -750,8 +750,8 @@ final class BearyDeleteUndoBar: UIView {
         addSubview(undoButton)
         NSLayoutConstraint.activate([
             messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+            messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
             undoButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             undoButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),

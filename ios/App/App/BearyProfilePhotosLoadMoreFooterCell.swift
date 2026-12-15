@@ -18,7 +18,7 @@ final class BearyProfilePhotosLoadMoreFooterCell: UICollectionViewCell {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("photowall.load_more_failed_retry", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.accessibilityLabel = NSLocalizedString("profile.more_photos_load_failed_accessibility", comment: "")
         buttonValue.addTarget(self, action: #selector(retryButtonTapped), for: .touchUpInside)

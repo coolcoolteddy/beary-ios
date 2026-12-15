@@ -62,7 +62,7 @@ final class BearyWishWallCell: UITableViewCell {
         cardView.addSubview(resultLabel)
 
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.smallBodyFont()
+        detailLabel.font = BearyDynamicType.secondaryFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.ink
         detailLabel.numberOfLines = Self.detailMaxLines
@@ -219,7 +219,7 @@ final class BearyWishWallCell: UITableViewCell {
 
     private func detailOverflows(_ detail: String?, textWidth: CGFloat) -> Bool {
         guard let detail, !detail.isEmpty, textWidth > 0 else { return false }
-        let font = BearyDynamicType.smallBodyFont()
+        let font = BearyDynamicType.secondaryFont()
         let size = (detail as NSString).boundingRect(
             with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
