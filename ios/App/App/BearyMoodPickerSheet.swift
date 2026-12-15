@@ -104,7 +104,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         // “自定义”组格数 = 库图数＋1（首格 ＋ 添加格）。
         let itemCount = selectedGroup.keys.count + 1
         let columns: CGFloat = 4
-        let itemWidth = BearyPickerGrid.itemWidth(for: width, columns: columns, sideInset: 18, interitemSpacing: 6)
+        let itemWidth = BearyPickerGrid.itemWidth(for: width, columns: columns, sideInset: BearySpace.lg, interitemSpacing: 6)
         let rows = ceil(CGFloat(itemCount) / columns)
         guard rows > 0 else { return 0 }
         return 4 + rows * cellHeight(forWidth: itemWidth) + (rows - 1) * 10 + 20
@@ -134,7 +134,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 6
         layout.minimumLineSpacing = 10
-        layout.sectionInset = UIEdgeInsets(top: 4, left: 18, bottom: 20, right: 18)
+        layout.sectionInset = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.xl, right: BearySpace.lg)
         let collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.backgroundColor = .clear
@@ -154,17 +154,17 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 14）：系统抓手占顶区，标题位置不动。
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: moodTipButton.leadingAnchor, constant: -8),
 
             moodTipButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            moodTipButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            moodTipButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             moodTipButton.widthAnchor.constraint(equalToConstant: 24),
             moodTipButton.heightAnchor.constraint(equalToConstant: 24),
 
             moodTipBubble.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            moodTipBubble.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
-            moodTipBubble.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            moodTipBubble.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            moodTipBubble.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
 
 
             collection.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
@@ -336,7 +336,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let width = BearyPickerGrid.itemWidth(for: collectionView.bounds.width, columns: 4, sideInset: 18, interitemSpacing: 6)
+        let width = BearyPickerGrid.itemWidth(for: collectionView.bounds.width, columns: 4, sideInset: BearySpace.lg, interitemSpacing: 6)
         return CGSize(width: width, height: cellHeight(forWidth: width))
     }
 

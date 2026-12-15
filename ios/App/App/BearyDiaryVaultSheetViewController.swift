@@ -170,7 +170,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.lg),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySheetChrome.titleTopInset),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
@@ -314,7 +314,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let contentWidth = width - BearySpace.lg * 2
         let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let height = ceil(stackSize.height) + BearySpace.lg * 2 + safeBottom
+        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.lg + safeBottom
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom
         lastWarningHidden = warningLabel.isHidden

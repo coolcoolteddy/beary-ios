@@ -485,7 +485,7 @@ final class BearyGroupedSheetCardView: UIView {
                 separator.topAnchor.constraint(equalTo: row.topAnchor),
                 separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
                 separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                separator.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+                separator.heightAnchor.constraint(equalToConstant: 0.5),
             ])
         }
         stackView.addArrangedSubview(row)

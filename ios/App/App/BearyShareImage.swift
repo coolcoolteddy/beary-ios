@@ -574,7 +574,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             shareButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             shareButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             shareButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.lg),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySheetChrome.titleTopInset),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
@@ -598,9 +598,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let contentWidth = width - BearySpace.lg * 2
         let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        // 顶距 lg＋滚动内容＋钮上距 md＋分享钮高＋钮下距 sm＋底安全区
+        // 顶距 titleTopInset（30）＋滚动内容＋钮上距 md＋分享钮高＋钮下距 sm＋底安全区
         // （分享钮已钉底出滚动区，量高单独加上；超封顶时滚动区自己滚）。
-        let height = ceil(stackSize.height) + BearySpace.lg + BearySpace.md
+        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.md
             + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm + safeBottom
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom

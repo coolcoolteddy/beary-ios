@@ -66,7 +66,7 @@ final class BearyBubbleMenuView: UIView {
     private static let arrowHalfWidth: CGFloat = 8
     private static let cornerRadius: CGFloat = BearyCorners.single
     private static let verticalPadding: CGFloat = BearySheetChrome.listRowVerticalPadding
-    private static let horizontalPadding: CGFloat = 8
+    private static let horizontalPadding: CGFloat = 0
     private static let rowHeight: CGFloat = BearySheetChrome.listRowMinHeight
     private static let separatorHeight: CGFloat = 0.5
 
@@ -114,7 +114,7 @@ final class BearyBubbleMenuView: UIView {
             NSLayoutConstraint.activate([
                 iconView.widthAnchor.constraint(equalToConstant: 24),
                 iconView.heightAnchor.constraint(equalToConstant: 24),
-                rowStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+                rowStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
                 rowStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
                 rowStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])

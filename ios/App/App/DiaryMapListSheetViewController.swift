@@ -46,6 +46,7 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     /// 旧约束随上次 dismiss 一并撤掉，不复用）。
     private func attachContentViews() {
         tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.separatorStyle = .none
         statusStackView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusStackView)
         view.addSubview(tableView)
