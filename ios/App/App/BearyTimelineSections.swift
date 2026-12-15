@@ -196,6 +196,10 @@ extension BearyTimelineViewController {
     }
 
     func updateChrome() {
+        // 旧背景快照：骨架→失败/空态、空态→有行时 crossfade 退场，
+        // 不硬切（旧写法骨架失败直接被空态顶掉、空态消失瞬摘）。
+        let oldBackground = tableView.backgroundView
+        let oldBackgroundKind = lastChromeBackgroundKind
         // TL-7：当日面板的加载/失败/空态只反映在面板表头里，不再用整表背景空态
         // 覆盖时间线；背景空态只在时间线与当日面板双双无行时出现。
         let sections = currentSections()
@@ -281,17 +285,35 @@ extension BearyTimelineViewController {
                 tableView.backgroundView = nil
             }
         }
-        // 本批 4b：空态切换补入场动效——种类变化且新背景非空时淡入
-        // （6-7 收敛到 0.26s alpha 过渡；只动 backgroundView 的 alpha，
-        // 已有表行不重播、不重载）。
-        if let backgroundView = tableView.backgroundView,
-           newBackgroundKind != "none",
-           newBackgroundKind != lastChromeBackgroundKind,
-           UIAccessibility.isReduceMotionEnabled == false {
-            backgroundView.alpha = 0
-            UIView.animate(withDuration: BearyMotion.normal, animations: {
-                backgroundView.alpha = 1
-            }, completion: nil)
+        // 空态/骨架切换 crossfade＋4pt 上移：新背景淡入上移落位，
+        // 旧背景快照同钟淡出（骨架失败退场、空态消失都走这里）；
+        // 种类未变不重播，已有表行不重载。减动效直设终值。
+        if newBackgroundKind != oldBackgroundKind,
+           UIAccessibility.isReduceMotionEnabled == false,
+           view.window != nil {
+            // 骨架→有行已有背景自身淡出（上方 else 分支），不叠快照。
+            if let oldBackground = oldBackground, filterTransitionSnapshot == nil,
+               !(oldBackgroundKind == "loading-skeleton" && newBackgroundKind == "none"),
+               oldBackground !== tableView.backgroundView,
+               let snapshot = oldBackground.snapshotView(afterScreenUpdates: false) {
+                snapshot.frame = tableView.frame
+                snapshot.isUserInteractionEnabled = false
+                view.addSubview(snapshot)
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                               options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                               animations: { snapshot.alpha = 0 },
+                               completion: { _ in snapshot.removeFromSuperview() })
+            }
+            if let backgroundView = tableView.backgroundView, newBackgroundKind != "none" {
+                backgroundView.alpha = 0
+                backgroundView.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                               animations: {
+                    backgroundView.alpha = 1
+                    backgroundView.transform = .identity
+                }, completion: nil)
+            }
         }
         lastChromeBackgroundKind = newBackgroundKind
         // 第 14 项 B：分页向同组追加行时，旧末行不会重走 cellForRowAt，

@@ -134,11 +134,12 @@ extension BearyDiaryMapViewController {
                 view.transform = .identity
                 continue
             }
+            // 只淡入不缩放：绕中心缩放会让针尖漂移离坐标点；
+            // 首次视野飞行是主角，针不再叠第二套缩放动画。
             view.alpha = 0
-            view.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+            view.transform = .identity
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 view.alpha = 1
-                view.transform = .identity
             })
         }
     }

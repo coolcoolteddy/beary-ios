@@ -252,6 +252,9 @@ class BearyTimelineViewController: UIViewController {
     /// 快照立即摘掉、新一轮接管，旧 completion 不得摘新快照／复位新行。
     var filterTransitionSnapshot: UIView?
     var filterTransitionGeneration = 0
+    /// 详情页置顶后返回待高亮的目标篇（本页不在屏时置顶瞬时
+    /// 重排，viewWillAppear 消费一次短高亮帮落点）。
+    var pendingPinHighlightEntryId: String?
     /// 筛选变化通知容器（同步抽屉选中态）。
     var onTagFilterChanged: ((String?) -> Void)?
     /// 筛选条（表头内，日历卡上方；筛选态显示、日历隐藏）。
@@ -459,7 +462,14 @@ class BearyTimelineViewController: UIViewController {
         filterTransitionSnapshot = snapshot
         changes()
         tableView.layoutIfNeeded()
-        let newCells = tableView.visibleCells
+        // 新行与分区头同入场：旧写法只淡行、组头/空态硬出现，
+        // 与快照打架。组头一并 alpha+位移同钟。
+        var newCells: [UIView] = tableView.visibleCells
+        for section in 0..<tableView.numberOfSections {
+            if let header = tableView.headerView(forSection: section) {
+                newCells.append(header)
+            }
+        }
         for cell in newCells {
             cell.alpha = 0
             cell.transform = CGAffineTransform(translationX: 0, y: entryDirection * BearySpace.md)
@@ -493,7 +503,22 @@ class BearyTimelineViewController: UIViewController {
     }
 
     /// 筛选条显隐与文案（筛选态藏日历卡，表头高度随之重算）。
+    /// 互换走 0.15s crossfade＋表头高度同钟（旧写法瞬时互换、
+    /// 高度跳变）；同态重复调用只刷文案不重播。减动效/未进
+    /// 窗口直设终值。 outgoing 用快照叠层淡出，incoming 淡入。
     func updateTagFilterBar() {
+        let willShowFilter = selectedTagFilter != nil
+        let visibilityChanged = tagFilterBar.isHidden == willShowFilter
+        let outgoing: UIView? = visibilityChanged ? (willShowFilter ? calendarCard : tagFilterBar) : nil
+        let outgoingSnapshot: UIView? = {
+            guard let outgoing = outgoing, BearyMotion.animated(true),
+                  outgoing.window != nil, !outgoing.isHidden,
+                  let snapshot = outgoing.snapshotView(afterScreenUpdates: false) else { return nil }
+            snapshot.frame = outgoing.convert(outgoing.bounds, to: view)
+            snapshot.isUserInteractionEnabled = false
+            return snapshot
+        }()
+        let oldHeaderHeight = headerContainer.frame.height
         if let tag = selectedTagFilter {
             var text = "#" + tag
             if let selectedBookId = selectedBookId {
@@ -511,6 +536,36 @@ class BearyTimelineViewController: UIViewController {
             calendarCard.isHidden = false
         }
         refreshHeaderHeight()
+        guard visibilityChanged, BearyMotion.animated(true), view.window != nil else {
+            outgoingSnapshot?.removeFromSuperview()
+            return
+        }
+        let incoming: UIView = willShowFilter ? tagFilterBar : calendarCard
+        let newHeaderHeight = headerContainer.frame.height
+        if let snapshot = outgoingSnapshot {
+            view.addSubview(snapshot)
+        }
+        incoming.alpha = 0
+        // 高度同钟：表头先回旧高，动画块内落新高并 layout，
+        // 表体行随高度平滑让位（performCalendarTransition 同款）。
+        if abs(newHeaderHeight - oldHeaderHeight) >= 1, oldHeaderHeight > 0 {
+            headerContainer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: oldHeaderHeight)
+            tableView.tableHeaderView = headerContainer
+        }
+        UIView.animate(withDuration: 0.15, delay: 0, // beary-lint: allow（筛选条/日历卡互换定版 0.15s）
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                       animations: {
+            incoming.alpha = 1
+            outgoingSnapshot?.alpha = 0
+            if abs(newHeaderHeight - oldHeaderHeight) >= 1, oldHeaderHeight > 0 {
+                self.headerContainer.frame = CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: newHeaderHeight)
+                self.tableView.tableHeaderView = self.headerContainer
+                self.tableView.layoutIfNeeded()
+            }
+        }, completion: { _ in
+            outgoingSnapshot?.removeFromSuperview()
+            incoming.alpha = 1
+        })
     }
     /// 相邻日预取在途集合（key=北京日）：独立通道专用，与正向单槽
     /// （dayKeyForLoad + dayState）完全分开；同日只发一次，失败不留痕。
@@ -774,6 +829,14 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // 详情页置顶/取消后返回：行已瞬时重排，目标行短高亮
+        // 帮视线落点（见 BearyTimelinePin pendingPinHighlightEntryId）。
+        if let entryId = pendingPinHighlightEntryId {
+            pendingPinHighlightEntryId = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.flashPinHighlight(entryId: entryId)
+            }
+        }
         // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
         refreshWelcomeBackCard()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）；

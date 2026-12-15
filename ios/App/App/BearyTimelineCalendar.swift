@@ -260,9 +260,10 @@ final class BearyCalendarDayButton: UIButton {
     }
 
     func configure(day: BearyCalendarDay) {
-        let selectionFlipped = dayValue != nil && dayValue?.key == day.key && dayValue?.isSelected != day.isSelected
         dayValue = day
-        if selectionFlipped { BearyLabelFade.fadeIn(numberLabel, duration: BearyMotion.micro) }
+        // 选中圈与数字两者都瞬时（否决给圈加动画）：旧写法数字
+        // 淡入、圈瞬现，两者时钟不一致显拖沓。
+        numberLabel.alpha = 1
         numberLabel.text = String(day.day)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],

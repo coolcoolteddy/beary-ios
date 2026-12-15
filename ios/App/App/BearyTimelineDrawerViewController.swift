@@ -116,10 +116,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 当前选中的筛选标签（宿主打开抽屉前同步进来，点选时本文件更新）。
     var selectedTagFilter: String?
-    /// 本轮打开已播过 pop 的选中标签（外层 nil=还没播；内层
-    /// nil=全部行）：reloadContent 重建行不让勾反复缩放，
-    /// 每次真打开（open/beginInteractiveOpen）重置后才再播。
-    private var checkPopPlayedForTag: String??
 
     /// 当前日记本 id（标签列表／篇数／筛选只算本内日记；nil 为全部范围，
     /// 含未归本日记——未归本不自动进默认本，与现行未分类口径一致）。
@@ -377,6 +373,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         } else {
             scopedCount = entries.count
         }
+        tagRowChecks.removeAll()
         for arranged in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -783,6 +780,34 @@ final class BearyTimelineDrawerViewController: UIViewController {
         return section
     }
 
+    /// 标签行勾/图标注册表（reloadContent 重建时清空）：点选当下
+    /// 新勾 popIn、旧勾淡出、图标色交叉淡化；建行本身不播。
+    private var tagRowChecks: [(tag: String?, check: UIImageView, icon: UIImageView)] = []
+
+    private func animateTagSelection(_ next: String?) {
+        for row in tagRowChecks {
+            let selected = row.tag == next
+            row.icon.tintColor = selected ? BearyColors.orange : BearyColors.iconPrimary
+            if selected {
+                row.check.isHidden = false
+                BearyMotion.popIn(row.check)
+            } else if !row.check.isHidden {
+                if BearyMotion.animated(true), row.check.window != nil {
+                    UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                                   options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                                   animations: { row.check.alpha = 0 },
+                                   completion: { [weak self] _ in
+                        guard self?.selectedTagFilter != row.tag else { return }
+                        row.check.isHidden = true
+                        row.check.alpha = 1
+                    })
+                } else {
+                    row.check.isHidden = true
+                }
+            }
+        }
+    }
+
     /// 标签行：图标＋名＋篇数，选中橙勾（单选；全部行选中即无筛选）。
     private func makeTagRow(tag: String?, count: Int) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
@@ -804,14 +829,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
         check.tintColor = BearyColors.orange
         check.isHidden = !isSelected
-        if isSelected, checkPopPlayedForTag != .some(tag) {
-            checkPopPlayedForTag = .some(tag)
-            // 行建好插入抽屉后才有 window，下一轮再 pop，避免建行时空播。
-            DispatchQueue.main.async { [weak check] in
-                guard let check = check, check.window != nil, !check.isHidden else { return }
-                BearyMotion.popIn(check)
-            }
-        }
+        // 建行不播 pop（每次打开抽屉重建行会反复缩放已选勾）；
+        // 选中动效只在点选当下由 tagRowChecks 注册表驱动。
+        tagRowChecks.append((tag: tag, check: check, icon: icon))
         check.isAccessibilityElement = false
         check.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(icon)
@@ -839,6 +859,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             // 再点已选标签／点全部即取消筛选。
             let next: String? = (tag == nil || self.selectedTagFilter == tag) ? nil : tag
             self.selectedTagFilter = next
+            self.animateTagSelection(next)
             self.onSelectTagFilter?(next)
         }, for: .touchUpInside)
         return button
@@ -977,10 +998,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let wasOpen = isOpen
         // 揭露过渡期冻结封面景深，落位完成才恢复（neutral 按落位姿态校准）。
         setCoverMotionSuspended(true)
-        if wasOpen == false {
-            checkPopPlayedForTag = nil
-            reloadContent()
-        }
+        if wasOpen == false { reloadContent() }
         isOpen = true
         view.isHidden = false
         view.setNeedsLayout()
@@ -1020,7 +1038,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
     func beginInteractiveOpen() {
         guard !isOpen else { return }
         setCoverMotionSuspended(true)
-        checkPopPlayedForTag = nil
         reloadContent()
         interactiveStartProgress = progress
         view.isHidden = false
