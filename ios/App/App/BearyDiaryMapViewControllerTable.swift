@@ -158,6 +158,13 @@ extension BearyDiaryMapViewController {
         return cell
     }
 
+    /// 新行淡入的复用兜底：滚动中新露出的行 alpha 落终值，
+    /// 不把上一行淡入未跑完的残值带进新行（淡入只作用于淡入
+    /// 开始时已可见的行）。
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        cell.contentView.alpha = 1
+    }
+
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
         if let selected = selectedGroup {
             guard indexPath.row < selected.entries.count else { return }

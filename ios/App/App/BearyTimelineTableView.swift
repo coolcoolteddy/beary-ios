@@ -341,18 +341,18 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                 }
             }
         }
-        // N3：切日新行错峰滑入——cell 即将上屏时从透明 + 下偏 6 起播，
-        // 按面板行序号错峰（步进 0.03s、封顶 0.24s，下偏 6pt，与月历一致；减动效时队列为空，不播）。
+        // N3：切日新行错峰滑入——cell 即将上屏时从透明 + 下偏 12 起播，
+        // 按面板行序号错峰（步进 0.03s、封顶 0.24s，下偏 12pt，预览定版③；减动效时队列为空，不播）。
         // 与 M2 同机制：播过即摘、代际不符即弃；仅新日行播，已有行不重播。
         // 只动 transform/opacity，严禁逐帧改 height。
         if let dayOrder = daySwitchStagger[indexPath] {
             daySwitchStagger[indexPath] = nil
             if daySwitchGeneration == staggerGeneration {
                 if let slide = daySwitchSlideDirection {
-                    // 换日定向滑入：整版同向齐滑 0.26s，不逐行错峰（两种动效不打架）。
+                    // 换日定向滑入：整版同向齐滑 normal 档，不逐行错峰（两种动效不打架）。
                     // 更早的日子往下翻，行自下方滑入；更晚的往上翻，行自上方滑入；
-                    // 入场位移 24pt（与分页追加同口径）。队列播完即清方向。
-                    let entryY: CGFloat = slide == .earlier ? 24 : -24
+                    // 入场位移 ±12pt（预览定版③，与筛选过渡同距）。队列播完即清方向。
+                    let entryY: CGFloat = slide == .earlier ? BearySpace.md : -BearySpace.md
                     cell.alpha = 0
                     cell.transform = CGAffineTransform(translationX: 0, y: entryY)
                     UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
@@ -363,7 +363,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     return
                 }
                 cell.alpha = 0
-                cell.transform = CGAffineTransform(translationX: 0, y: 6)
+                cell.transform = CGAffineTransform(translationX: 0, y: BearySpace.md)
                 let delay = min(Double(dayOrder) * 0.03, 0.24)
                 UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
                     cell.alpha = 1

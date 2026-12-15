@@ -280,6 +280,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
                 return assignments[id] == book.id
             })
         }
+        entries = pinnedFirstOrder(entries)
         headerCountLabel.text = String(format: NSLocalizedString("books.count", comment: ""), entries.count)
         refreshEmptyState()
         tableView.reloadData()
@@ -440,10 +441,12 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         }
     }
 
-    /// 只改置顶两字段（pinned／pinnedAt）：本页模型同改、可见行重刷
-    /// （不整表重载、不动滚动位置）。
+    /// 只改置顶两字段（pinned／pinnedAt）：本页模型同改、行飞到置顶区／
+    /// 原日期位置（animatePinRowMove；不整表重载）。
     private func updatePinLocally(entry: Entry) {
         guard let entryId = entry.id else { return }
+        let oldIndex = entries.firstIndex(where: { $0.id == entryId })
+        let wasPinned = oldIndex.map { entries[$0].isPinned } ?? false
         for index in entries.indices where entries[index].id == entryId {
             entries[index].pinned = entry.pinned
             entries[index].pinnedAt = entry.pinnedAt
@@ -457,7 +460,80 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
                 _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
             }
         }
-        reloadVisibleRow(entryId: entryId)
+        guard let oldIndex = oldIndex else { return }
+        entries = pinnedFirstOrder(entries)
+        animatePinRowMove(entryId: entryId, oldIndex: oldIndex, wasPinned: wasPinned)
+    }
+
+    /// 置顶区顺序（预览定版①，本页与时间线同口径）：置顶篇排列表最前，
+    /// 按置顶时间倒序；其余按创建时间倒序（取消置顶即飞回原日期位置）。
+    /// 数据顺序与 UI 顺序恒一致——重载／分页／详情返回都经本函数，
+    /// 行不会飞过去又在下一次重载跳回来。
+    private func pinnedFirstOrder(_ list: [Entry]) -> [Entry] {
+        let pinned = list.filter { $0.isPinned }.sorted { a, b in
+            if (a.pinnedAt ?? 0) != (b.pinnedAt ?? 0) { return (a.pinnedAt ?? 0) > (b.pinnedAt ?? 0) }
+            return (a.createdAt ?? 0) > (b.createdAt ?? 0)
+        }
+        let rest = list.filter { !$0.isPinned }.sorted { a, b in
+            if (a.createdAt ?? 0) != (b.createdAt ?? 0) { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return pinned + rest
+    }
+
+    /// 置顶／取消置顶行迁移（预览定版①，normal 档）：源行与目标位
+    /// 都在屏时 moveRow 真飞、标记同批淡入；只有一端在屏或正在拖动／
+    /// 减速时 delete+insert .fade 原地淡出淡入，不飞出屏外、不拽滚动；
+    /// 减动效／多选态／不在窗／两端都不在屏时无动画瞬时落终值。
+    /// 调用前 entries 已是 pinnedFirstOrder 新序、行数不变。
+    private func animatePinRowMove(entryId: String, oldIndex: Int, wasPinned: Bool) {
+        guard let newIndex = entries.firstIndex(where: { $0.id == entryId }) else { return }
+        let oldPath = IndexPath(row: oldIndex, section: 0)
+        let newPath = IndexPath(row: newIndex, section: 0)
+        if oldIndex == newIndex {
+            // 原地只换标记；成功回包对齐、标记没变时不重播。
+            if wasPinned != entries[newIndex].isPinned,
+               tableView.indexPathsForVisibleRows?.contains(newPath) == true {
+                tableView.reloadRows(at: [newPath], with: BearyMotion.rowAnimation)
+            }
+            return
+        }
+        guard tableView.numberOfRows(inSection: 0) == entries.count else {
+            tableView.reloadData()
+            return
+        }
+        let visiblePaths = Set(tableView.indexPathsForVisibleRows ?? [])
+        let sourceVisible = visiblePaths.contains(oldPath)
+        let destVisible = visiblePaths.contains(newPath)
+        let canAnimate = BearyMotion.animated(true)
+            && tableView.window != nil && !view.isHidden
+            && batchSelect?.isActive != true
+        let fly = canAnimate && sourceVisible && destVisible
+            && !tableView.isDragging && !tableView.isDecelerating
+        let fade = canAnimate && !fly && (sourceVisible || destVisible)
+            && !tableView.isDragging && !tableView.isDecelerating
+        let applyBatch = {
+            self.tableView.performBatchUpdates({
+                if fly {
+                    // 同批 move+reload 同一行计数口径不稳，标记重刷
+                    // 挪到 completion 落位后。
+                    self.tableView.moveRow(at: oldPath, to: newPath)
+                } else {
+                    let animation: UITableView.RowAnimation = fade ? .fade : .none
+                    self.tableView.deleteRows(at: [oldPath], with: animation)
+                    self.tableView.insertRows(at: [newPath], with: animation)
+                }
+            }, completion: { [weak self] _ in
+                if fly { self?.reloadVisibleRow(entryId: entryId) }
+            })
+        }
+        if fly || fade {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction],
+                           animations: applyBatch)
+        } else {
+            UIView.performWithoutAnimation(applyBatch)
+        }
     }
 
     /// 可见行单行重刷（.fade 让位，减动效 .none）：行在视野内时刷，不在不刷。

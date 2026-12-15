@@ -135,6 +135,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 聚合 ID → 在图标记：标记对象常驻地图、按聚合 ID 增量 diff，
     /// 层级或成员变化才增删，不随整批解析拆建；随页销毁。
     var clusterAnnotations: [String: DiaryMapAnnotation] = [:]
+    /// 新上图待淡入的聚合 ID（动效预览⑤）：refreshClusterAnnotations
+    /// 新建标记时登记，didAddAnnotationViews 消费一次即摘除——只淡
+    /// 真正新出现的针，已在图的针平移/缩放重现不重播；系统簇针
+    /// （MKClusterAnnotation）不登记，不与系统聚合动画打架。
+    var pendingAnnotationFadeIds: Set<String> = []
     /// 组 ID → 行政层级（国家/省州/城市/区）：存量字段合并为底，
     /// 有坐标时逆地理编码补齐旧篇缺的层级（见 resolveGroupHierarchy）；
     /// 只活本页内存。

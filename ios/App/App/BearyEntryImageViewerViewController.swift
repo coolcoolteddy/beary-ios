@@ -23,12 +23,19 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 调用方在创建时传入本篇 entry.liveVideos（详情/卡片容器/照片墙均已接线）。
     var liveVideos: [String: String]?
     /// 实况覆盖层：盖在 imageView 之上，平时隐藏、实况就绪后显现，长按播实况；
-    /// 自身不接手势，点按关闭/双击缩放/捏合/拖动翻页一律走原手势。
+    /// 自身不接手势，点按显隐上下栏/双击缩放/捏合/拖动翻页一律走原手势。
     var liveOverlay: BearyLivePhotoView?
     /// 实况长按抬手后的误触屏蔽：只挡紧随其后的那一次舞台点按（长按抬手
     /// 时手指离屏常被识别成一次点按），挡完即清，不再用时间窗持续屏蔽。
     /// 普通图（无可播实况）长按不立此旗，抬手后点按立即生效。
     var suppressNextStageTapAfterLive = false
+    /// 上下栏显隐态（动效预览⑥）：单击照片切换，不自动藏，翻页/
+    /// 缩放不重置。与拖关进度 dismissDragProgress 合成 chrome
+    /// alpha 的唯一真相源（见 applyChromeAlpha）：拖关时在显隐态
+    /// 之上再乘 (1-进度)，松手回弹恢复显隐态，不被拖关冲掉。
+    var chromeVisible = true
+    /// 拖关跟手进度 0...1（applyDismissDragProgress 写入，复位清零）。
+    var dismissDragProgress: CGFloat = 0
     /// 本次长按是否真的播了实况（began 时 hasLivePhoto 才置位）；只有它为真，
     /// 抬手才立起上面的一次性屏蔽，普通图长按抬手不留任何屏蔽。
     var livePlaybackStarted = false

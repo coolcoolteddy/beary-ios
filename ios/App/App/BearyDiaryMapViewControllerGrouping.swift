@@ -35,6 +35,9 @@ extension BearyDiaryMapViewController {
         }
         // 重新加载先换代并取消上一轮在途编码：旧回调不得写回新一轮。
         let generation = cancelGeocoding()
+        // 空→有内容才是真正的新行（骨架/空态后首批地点行）；已有组
+        // 的数据刷新行身份不变，不淡入防每次回包闪一下。
+        let hadGroups = !groups.isEmpty
         groups = BearyLocationMap.groups(entries: allEntries, viewerIsAuthor: true)
         // 已选组一律重绑到重算后的新分组对象：组 ID 还在时旧快照的篇目已过期
         // （删篇/翻私密后列表仍是旧篇、大头针已是新分组，两版本对不上）；
@@ -52,6 +55,7 @@ extension BearyDiaryMapViewController {
                 mapView.removeAnnotation(annotation)
             }
             clusterAnnotations.removeAll()
+            pendingAnnotationFadeIds.removeAll()
             locatedCoordinates.removeAll()
             unlocatedGroups = []
             transientFailedGroups = []
@@ -104,7 +108,11 @@ extension BearyDiaryMapViewController {
         refreshClusterAnnotations()
         tableView.reloadData()
         restoreMapReturnContextIfNeeded()
+        // 先定 sheet 高度再取可见行淡入，免得新露出的行漏淡。
         refreshListSheetSizing()
+        if !hadGroups {
+            fadeMainSectionCellsOnce()
+        }
         geocodePendingGroups(pending: pendingGroups, index: 0, located: cachedLocated, unlocated: [], generation: generation)
     }
 
@@ -120,7 +128,7 @@ extension BearyDiaryMapViewController {
 
     /// r17-m3：从详情只读返回后的恢复——选中组（regroup 已按 id 重绑）
     /// 与列表位置按记忆恢复；组内篇变了／组没了才给该地点列表一次
-    /// 0.18 秒淡变（其余组与地图不动、不重播）。
+    /// 淡入（其余组与地图不动、不重播）。
     func restoreMapReturnContextIfNeeded() {
         guard pendingMapReturnRestore else { return }
         pendingMapReturnRestore = false
@@ -151,18 +159,30 @@ extension BearyDiaryMapViewController {
         }
     }
 
-    /// 只给主 section 可见行一次 0.18 秒淡变；减动效或未进窗口时不动。
+    /// 只给主 section 可见行一次淡入（列表新行 normal 档，只动
+    /// opacity，可打断、快速连切以最后一次为准）；减动效或未进
+    /// 窗口时不动（未进窗口时行随 sheet 入场一起到）。reloadData
+    /// 后先 layoutIfNeeded 让可见行落位再取，免得淡的是旧行。
+    /// 滚动中新露出的行由 willDisplay 复位 alpha，不带淡入残值
+    /// 进复用池。
     func fadeMainSectionCellsOnce() {
         guard BearyMotion.animated(true), tableView.window != nil else { return }
         guard let mainSection = diaryMapSections.firstIndex(of: .main) else { return }
+        tableView.layoutIfNeeded()
         let cells = tableView.visibleCells.filter { cell in
             guard let indexPath = tableView.indexPath(for: cell) else { return false }
             return indexPath.section == mainSection
         }
         guard !cells.isEmpty else { return }
         for cell in cells { cell.contentView.alpha = 0 }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
             for cell in cells { cell.contentView.alpha = 1 }
+        }, completion: { finished in
+            // 跑完兜底落终值；被新一轮淡入打断（finished=false）不碰，
+            // 以新动画的终值为准。
+            if finished {
+                for cell in cells { cell.contentView.alpha = 1 }
+            }
         })
     }
 }

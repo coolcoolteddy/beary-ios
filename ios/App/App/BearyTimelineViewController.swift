@@ -248,6 +248,10 @@ class BearyTimelineViewController: UIViewController {
     /// 本内取篇，同名标签在不同本互不影响；nil 为全部范围（含未归本）。
     /// 切换时已选标签重置回「全部」（setBookScope）。
     var selectedBookId: String? { didSet { cachedSections = nil } }
+    /// 筛选切换过渡（预览定版③）：旧内容快照层与代际——快速连切时旧
+    /// 快照立即摘掉、新一轮接管，旧 completion 不得摘新快照／复位新行。
+    var filterTransitionSnapshot: UIView?
+    var filterTransitionGeneration = 0
     /// 筛选变化通知容器（同步抽屉选中态）。
     var onTagFilterChanged: ((String?) -> Void)?
     /// 筛选条（表头内，日历卡上方；筛选态显示、日历隐藏）。
@@ -392,29 +396,100 @@ class BearyTimelineViewController: UIViewController {
 
     /// 切换当前日记本（抽屉点本／点全部）：标签范围随之重算，
     /// 已选标签重置回「全部」，筛选条收起、时间线回全量展示。
+    /// 内容过渡走 transitionFilterContent（同级切换，新内容自下方入）。
     func setBookScope(_ bookId: String?) {
         guard selectedBookId != bookId else { return }
         selectedBookId = bookId
+        clearStaggerEntries()
         if selectedTagFilter != nil {
-            setTagFilter(nil)
+            setTagFilter(nil, entryDirection: 1)
         } else {
-            updateTagFilterBar()
-            tableView.reloadData()
+            transitionFilterContent(entryDirection: 1) {
+                self.updateTagFilterBar()
+                self.tableView.reloadData()
+            }
         }
     }
 
     /// 设置／清除标签筛选（抽屉单选与筛选条清除钮共用入口）。
-    func setTagFilter(_ tag: String?) {
+    /// 方向语义（预览定版③ ±12pt）：进入筛选（收窄）新内容自下方
+    /// +12 上移入、旧内容向上淡出；退出筛选（放宽回全部）反向，
+    /// 新内容自上方 −12 下移入——进／退可逆，有钻入／返回的空间感；
+    /// 标签 A→B 同级切换与换本统一自下方入，不假装层级变化。
+    /// entryDirection 只供 setBookScope 覆盖（换本顺带清标签仍是同级切换）。
+    func setTagFilter(_ tag: String?, entryDirection: CGFloat? = nil) {
         guard selectedTagFilter != tag else { return }
+        let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
         selectedTagFilter = tag
         onTagFilterChanged?(tag)
         clearStaggerEntries()
-        updateTagFilterBar()
-        tableView.reloadData()
-        updateChrome()
-        if tag != nil {
-            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        transitionFilterContent(entryDirection: direction) {
+            self.updateTagFilterBar()
+            self.tableView.reloadData()
+            self.updateChrome()
+            if tag != nil {
+                // 滚动重置在提交内、快照层之下完成，新行按顶位入场，
+                // 不与入场位移打架；清除筛选保持原滚动位置（旧口径）。
+                self.tableView.setContentOffset(CGPoint(x: 0, y: -self.tableView.adjustedContentInset.top), animated: false)
+            }
         }
+    }
+
+    /// 筛选／换本内容过渡（预览定版③）：旧表快照层盖住提交瞬间，
+    /// 旧内容 micro 淡出并沿入场反方向移 12pt，新可见行 normal
+    /// 淡入并自 entryDirection×12pt 落位；只动 transform／opacity。
+    /// 提交（reload／筛选条／滚动重置）同步完成，数据源与表计数
+    /// 全程一致，不靠延后提交换动画。减动效／多选态／不在窗／
+    /// 截不到快照时直接提交瞬时落终值。空态背景走 updateChrome
+    /// 自有淡入，在快照层之下完成，不叠第二套行入场；骨架同理。
+    func transitionFilterContent(entryDirection: CGFloat, changes: () -> Void) {
+        filterTransitionGeneration += 1
+        let generation = filterTransitionGeneration
+        filterTransitionSnapshot?.removeFromSuperview()
+        filterTransitionSnapshot = nil
+        guard BearyMotion.animated(true), tableView.window != nil, !view.isHidden,
+              batchSelect?.isActive != true,
+              let snapshot = tableView.snapshotView(afterScreenUpdates: false) else {
+            changes()
+            return
+        }
+        snapshot.frame = tableView.frame
+        snapshot.isUserInteractionEnabled = false
+        view.addSubview(snapshot)
+        filterTransitionSnapshot = snapshot
+        changes()
+        tableView.layoutIfNeeded()
+        let newCells = tableView.visibleCells
+        for cell in newCells {
+            cell.alpha = 0
+            cell.transform = CGAffineTransform(translationX: 0, y: entryDirection * BearySpace.md)
+        }
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                       options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                       animations: {
+            snapshot.alpha = 0
+            snapshot.transform = CGAffineTransform(translationX: 0, y: -entryDirection * BearySpace.md)
+        }, completion: { [weak self] _ in
+            snapshot.removeFromSuperview()
+            if self?.filterTransitionSnapshot === snapshot {
+                self?.filterTransitionSnapshot = nil
+            }
+        })
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                       animations: {
+            for cell in newCells {
+                cell.alpha = 1
+                cell.transform = .identity
+            }
+        }, completion: { [weak self] _ in
+            // 被更新一轮筛选打断时不复位：新一轮已接管这些行。
+            guard self?.filterTransitionGeneration == generation else { return }
+            for cell in newCells {
+                cell.alpha = 1
+                cell.transform = .identity
+            }
+        })
     }
 
     /// 筛选条显隐与文案（筛选态藏日历卡，表头高度随之重算）。
@@ -448,7 +523,7 @@ class BearyTimelineViewController: UIViewController {
     }
     /// N3：切日入场错峰队列（willDisplay 起播，播过即摘；代际见
     /// daySwitchGeneration，与分页 staggerInsertOrder 同机制不同队列，
-    /// 步进 0.03s、封顶 0.24s，下偏 6pt）。selectDay / 清选区 / 整表重载时清掉。
+    /// 步进 0.03s、封顶 0.24s，下偏 12pt）。selectDay / 清选区 / 整表重载时清掉。
     /// 切日行仍走本口径（与月历一致），不套首屏入场配置。
     var daySwitchStagger: [IndexPath: Int] = [:]
     var daySwitchGeneration = 0

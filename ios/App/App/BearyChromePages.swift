@@ -235,9 +235,9 @@ extension BearyChromeViewController {
         lastRetapPage = nil
         lastRetapDidScrollToTop = false
         let previousPage = currentPage
-        // 淡入复加（Li 拍板，0.26s 只做透明度）：先记下离场页视图，暂不立即隐藏，
-        // 下方与入场页做交叉淡入；减动效时仍走旧的即时显隐。M4 删的是整页淡入+滑动，
-        // 这里只动 alpha，不加位移、不改转场代理。
+        // 淡入复加（Li 拍板）：先记下离场页视图，暂不立即隐藏，下方与入场页做
+        // 交叉淡入；减动效时仍走旧的即时显隐。M4 删的是整页滑动，2026-12-15
+        // 预览④在此基础上加方向性轻位移（见下方 tabShift），不恢复整页滑。
         let outgoingView: UIView?
         if let prev = currentPage {
             outgoingView = pageView(for: prev).view
@@ -274,6 +274,10 @@ extension BearyChromeViewController {
         timelineDrawerVC?.close(animated: false)
         currentPage = page
         let incomingView: UIView = pageView(for: page).view
+        // 快速反向切回时入场页可能正淡出中（未隐藏、transform 在途），
+        // 记下是否真隐藏：真隐藏才预置位移起点，在途的靠
+        // beginFromCurrentState 从当前帧接续，不 snap。
+        let incomingWasHidden = incomingView.isHidden
         incomingView.isHidden = false
         // 入场页接管时机不变：切换开始即恢复交互。快速反向切页时，入场页可能
         // 正是上一段交叉淡入的离场页（当时被禁用）；不等上一段动画完成回调，
@@ -312,30 +316,56 @@ extension BearyChromeViewController {
             // 离页时记下的阅读位置（个人页 pageDidReturn 同口径）。
             searchVC?.pageDidReturn()
         }
-        // 淡入复加：主 tab 0.26s 交叉淡入、搜索页淡入、二级页（.user 等容器页）推入淡入，
-        // 均走同一条 showPage 路径；只做透明度动画。减动效或首亮（无离场页）时直接显隐。
+        // 淡入＋轻位移（预览④，2026-12-15）：时间线↔回顾（底栏两段）交叉淡入
+        // 的同时带 ±12pt 方向位移——去回顾（右段）内容向左移：入场页自右
+        // +12 落位、离场页向左 -12 退出；回时间线反之。与分段器选中格移动
+        // 方向一致，给方向感但不整页滑。只移页视图本身：顶栏、同步缝线、
+        // 底栏、抽屉钮都是容器层兄弟视图，不在页视图内，不跟着移。
+        // 搜索／记忆／他人页不在底栏两段内，无段序方向，保持纯淡入（shift 0，
+        // 同时把上一段在途位移收回 identity）。RTL 下段序镜像，符号随之翻。
+        // 减动效或首亮（无离场页，含首次启动／登录后首进）直接显隐、不位移。
+        let tabShift: CGFloat
+        switch (previousPage, page) {
+        case (.some(.timeline), .me): tabShift = BearySpace.md
+        case (.some(.me), .timeline): tabShift = -BearySpace.md
+        default: tabShift = 0
+        }
+        let shift = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -tabShift : tabShift
         if UIAccessibility.isReduceMotionEnabled || outgoingView == nil {
             outgoingView?.isHidden = true
             outgoingView?.alpha = 1
+            outgoingView?.transform = .identity
             incomingView.alpha = 1
+            incomingView.transform = .identity
             // 审计四轮增量 07：减动效/首亮无淡入，离场页已直接隐藏——
             // 在此停景深封面与节日墙纸（淡入完成回调里同款调用）。
             stopCoverMotionForLeavingPage(previousPage)
         } else if let outgoing = outgoingView, outgoing !== incomingView {
-            incomingView.alpha = 0
+            // alpha／位移起点只给真隐藏的入场页预置；在途反向切回的页
+            // 保持当前呈现帧（动画外改 alpha／transform 会 snap），
+            // 动画块内回 alpha 1／identity 即沿返回方向继续移动。
+            if incomingWasHidden {
+                incomingView.alpha = 0
+                incomingView.transform = CGAffineTransform(translationX: shift, y: 0)
+            }
             // 离场页交互：切换开始即禁用。动画仍带 .allowUserInteraction（入场页
-            // 0.26s 内即可点按，时长与交叉淡入本身不动）；离场页在淡出过程中
+            // 0.25s 内即可点按，时长与交叉淡入本身不动）；离场页在淡出过程中
             // 仍可见、未 isHidden，此前点按会落到旧页，本行起不再落到旧页。
             outgoing.isUserInteractionEnabled = false
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
                 incomingView.alpha = 1
+                incomingView.transform = .identity
                 outgoing.alpha = 0
-            }) { _ in
+                outgoing.transform = CGAffineTransform(translationX: -shift, y: 0)
+            }) { finished in
                 // 快速连续切页时：离场页若已被重新亮起（即当前页），不隐藏、不复位；
                 // 入场页若已不是当前页，不强制拉回 alpha=1（由它自己的离场动画收尾）。
                 if self.currentPage != previousPage {
                     outgoing.isHidden = true
                     outgoing.alpha = 1
+                    // 位移终态复位：隐藏页不留 ±12 残移，下次入场由
+                    // incomingWasHidden 分支重新预置起点。
+                    outgoing.transform = .identity
                     // 审计四轮增量 07：淡入结束、离场页已隐藏才停景深封面与
                     // 节日墙纸——淡入中途冻结会让淡出的封面定住；切回由
                     // pageDidReturn() 恢复。快速反向切回时本分支不进，
@@ -350,19 +380,24 @@ extension BearyChromeViewController {
                     // 在动画结束后仍保持禁用（上方入场恢复已先行，属双保险）。
                     outgoing.isUserInteractionEnabled = true
                 }
-                if self.currentPage == page {
+                // 只在本段播完时复位入场页；被打断时新动画已接管，
+                // 动画外复位会 snap 呈现帧。
+                if finished, self.currentPage == page {
                     incomingView.alpha = 1
+                    incomingView.transform = .identity
                 }
             }
         }
-        // 2026-10-26 切 tab 滑动重播排查：M4 的整页淡入+滑动仍不恢复（见上方 0.26s
-        // 纯透明度交叉淡入，Li 拍板复加）；除该透明度淡入与顶栏高度结构动画外，
-        // 页本身不做位移、不重播其他入场动效。
+        // 2026-10-26 切 tab 滑动重播排查：M4 的整页滑动仍不恢复；2026-12-15
+        // 预览④只加 ±12pt 轻位移（见上方 tabShift），除交叉淡入、该轻位移与
+        // 顶栏高度结构动画外，页本身不重播其他入场动效、滚动位置不重置
+        // （transform 不动 contentOffset）。
         updateTabSelection()
         updateDesktopLayout()
         // 64 包反馈修：52 批“他页恒收起无动画”决定作废——切页时顶栏收起/展开一并走
-        // setHeaderVisible 的 0.26s 高度动效（减动效时内部直达）；页的透明度淡入
-        // 见上方复加段（仅 alpha，不含 M4 的滑动）。
+        // setHeaderVisible 的高度动效（减动效时内部直达）；页的淡入＋轻位移
+        // 见上方段（不含 M4 的整页滑动）。顶栏／底栏显隐动画与页位移同为
+        // normal 档、并行不叠加：栏本身不移，抽屉钮淡入在 updateTabSelection。
         setHeaderVisible(page == .timeline, animated: true)
         // E 批搜索藏栏（Li 2026-10-24 拍板：搜索页打开时 bnav 藏）：
         // 容器切页只改 isHidden、不触发子页 appearance 回调，故藏/恢复只能落

@@ -117,20 +117,58 @@ extension BearyEntryImageViewerViewController {
         }
     }
 
+    /// 上下栏成员：上栏计数＋返回钮（＋计数下的边缘加载提示），
+    /// 下栏圆点＋「查看日记」钮。重试钮/加载圈是状态反馈、不是
+    /// 上下栏，不在此列，藏栏时失败重试照常可见可点。无「查看
+    /// 日记」入口时不碰懒加载钮，免得为藏栏把它实例化出来。
+    var chromeViews: [UIView] {
+        var views: [UIView] = [counterLabel, closeButton, loadMoreStack, dotsStack]
+        if hasViewEntry {
+            views.append(viewEntryButton)
+        }
+        return views
+    }
+
+    /// chrome alpha 唯一真相源：显隐态 × (1-拖关进度)。点按切换
+    /// 与拖关跟手都只改各自的状态量再走这里合成，互不冲掉——
+    /// 藏栏时拖关 chrome 保持全透、只淡遮罩；松手回弹后恢复
+    /// 藏栏态，不会自己冒出来。只动 opacity。
+    /// 无障碍：藏栏只藏视觉，不动无障碍树——计数/返回/查看日记
+    /// 仍可被 VoiceOver 找到并激活（alpha 为 0 的元素读屏仍可达），
+    /// 读屏用户不靠舞台点按也能关场；圆点本就是纯装饰无元素。
+    func applyChromeAlpha() {
+        let baseAlpha: CGFloat = chromeVisible ? 1 : 0
+        let alpha = baseAlpha * (1 - dismissDragProgress)
+        for chromeView in chromeViews {
+            chromeView.alpha = alpha
+        }
+    }
+
+    /// 点按显隐上下栏（动效预览⑥）：micro 档淡入淡出，只动
+    /// opacity，可打断、连点以最后一次为准；减动效直接显隐。
+    /// 不自动藏、不起定时器；翻页/缩放/长按实况都不改本态。
+    func setChromeVisible(_ visible: Bool) {
+        chromeVisible = visible
+        if BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                self.applyChromeAlpha()
+            })
+        } else {
+            applyChromeAlpha()
+        }
+    }
+
     /// 下甩跟手时的 chrome/底色同步：图往下走多少，底色与 chrome 就淡多少；
-    /// 取消时传 0 恢复原样。
+    /// 取消时传 0 恢复原样。chrome 部分走 applyChromeAlpha 合成
+    /// 显隐态，藏栏时拖关不把上下栏带出来。
     func applyDismissDragProgress(_ progress: CGFloat) {
         let p = max(0, min(1, progress))
+        dismissDragProgress = p
         // ①-6：只改最底层遮罩的 opacity（0.92→0，与拖动进度同驱）；
         // view 背景已是透明，不再改 backgroundColor。遮罩全透后露出的
         // 即拖动开始时插好的后面界面（见 prepareUnderlyingViewForDismissDrag）。
         dismissScrimView.alpha = 0.92 * (1 - p)
-        counterLabel.alpha = 1 - p
-        dotsStack.alpha = 1 - p
-        closeButton.alpha = 1 - p
-        // 审计 15 项第 11 项：底部“查看日记”钮同套渐隐，取消时由下
-        // 方 resetDismissDragAppearance 一并恢复。
-        viewEntryButton.alpha = 1 - p
+        applyChromeAlpha()
     }
 
     /// 拖动开始即把后面界面提前放进底层（R14 P2-13 同款）：presenting
@@ -172,10 +210,9 @@ extension BearyEntryImageViewerViewController {
     func resetDismissDragAppearance() {
         // ①-6：复位同步改遮罩 alpha 回 0.92（与 applyDismissDragProgress 同口径）。
         dismissScrimView.alpha = 0.92
-        counterLabel.alpha = 1
-        dotsStack.alpha = 1
-        closeButton.alpha = 1
-        viewEntryButton.alpha = 1
+        // 拖关进度清零，chrome 回到点按显隐态（藏栏时回弹后仍藏）。
+        dismissDragProgress = 0
+        applyChromeAlpha()
     }
 
     // MARK: - E-G12 淡入转场 + 回到原处关场

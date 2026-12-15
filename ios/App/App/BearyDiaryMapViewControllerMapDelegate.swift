@@ -22,6 +22,10 @@ extension BearyDiaryMapViewController {
                 marker = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: reuseId)
             }
             marker.annotation = annotation
+            // 复用池复位：上一根针的淡入残值（alpha/transform）不带
+            // 进簇针；簇针本身不播淡入，不与系统聚合动画打架。
+            marker.alpha = 1
+            marker.transform = .identity
             marker.canShowCallout = false
             marker.markerTintColor = BearyColors.orange
             marker.glyphTintColor = BearyColors.onBrand
@@ -41,6 +45,12 @@ extension BearyDiaryMapViewController {
             marker = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: reuseId)
         }
         marker.annotation = annotation
+        // 复用池复位：上一根针淡入未跑完就被复用时，alpha/transform
+        // 先落终值；本针是不是新针、要不要淡入由 didAdd 凭
+        // pendingAnnotationFadeIds 决定，不在 viewFor 里播（此时
+        // 视图还没进地图层级）。
+        marker.alpha = 1
+        marker.transform = .identity
         marker.clusteringIdentifier = "DiaryMapPin"
         marker.canShowCallout = true
         // 预览口径：层级名常显在针下（浙江省／宁波市／鄞州区／具体地点）。
@@ -100,13 +110,37 @@ extension BearyDiaryMapViewController {
         let latSpan = maxLat - minLat
         let lngSpan = maxLng - minLng
         if latSpan < 0.001 && lngSpan < 0.001 {
-            didTapShowAllLocations()
+            // 借道回地点列表弹 sheet，不是回全图：区域不飞。
+            showAllLocations(flyToFit: false)
             presentListSheet()
             return
         }
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
         let span = MKCoordinateSpan(latitudeDelta: max(latSpan * 1.6, 0.01), longitudeDelta: max(lngSpan * 1.6, 0.01))
         mapView.setRegion(MKCoordinateRegion(center: center, span: span), animated: BearyMotion.animated(true))
+    }
+
+    /// 新针淡入落定（动效预览⑤）：只淡 refreshClusterAnnotations
+    /// 登记过的新聚合针（首批成图、逐批编出、跨档换档的新针），
+    /// alpha＋轻缩放 normal 档，只动 opacity/transform，可打断；
+    /// 已在图的针与系统簇针不在登记表里，平移重现、聚合拆合都
+    /// 不重播。减动效直接显（登记照样消费，不留给下次）。
+    func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+        for view in views {
+            guard let pin = view.annotation as? DiaryMapAnnotation,
+                  pendingAnnotationFadeIds.remove(pin.clusterId) != nil else { continue }
+            guard BearyMotion.animated(true) else {
+                view.alpha = 1
+                view.transform = .identity
+                continue
+            }
+            view.alpha = 0
+            view.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                view.alpha = 1
+                view.transform = .identity
+            })
+        }
     }
 
     /// 缩放跨档才重建聚合（国家→省/州→城市→区→具体地点逐级细化）；
