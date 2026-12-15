@@ -330,33 +330,67 @@ final class BearyCloudKitSyncTests: XCTestCase {
     func testLocalRoadKickStartsNoLegs() {
         // No iCloud (disabled here), no LAN peer, no override: the kick must
         // stay local — no legs run, no server request, state stays .usingLocal.
+        //
+        // Self-contained clean baseline first: the whole suite shares the
+        // BearyEntrySync singleton under this same accountId, and setUp
+        // does not clear its in-memory flags. Leftover synced/trash-synced
+        // flags from the iCloud kick test above make this kick publish
+        // .synced instead of .usingLocal (leftover syncing/failed flags
+        // publish those states), so waiting for a .usingLocal publish
+        // times out (flaked 2026-12-10/11/15, and 2026-12-15 as a 60s
+        // wait timeout). noteLoggedOut clears the flags on the sync
+        // queue and resets currentSyncState on the main queue; drain
+        // both queues (same pattern as BearyLANRoutingTests) so the
+        // reset has landed before this kick starts.
+        let sync = BearyEntrySync.shared
+        sync.noteLoggedOut()
+        sync.queue.sync {}
+        let baselineDrained = expectation(description: "main queue drained to baseline")
+        DispatchQueue.main.async { baselineDrained.fulfill() }
+        wait(for: [baselineDrained], timeout: 30)
+        XCTAssertEqual(sync.currentSyncState, .usingLocal)
+
+        // kickIfNeeded returns without publishing at all when the
+        // wifi-only preference blocks an automatic round, so pin it off
+        // for this test and restore whatever was there afterwards.
+        let wifiOnlyBefore = BearySyncPreferences.wifiOnly
+        BearySyncPreferences.wifiOnly = false
+        defer { BearySyncPreferences.wifiOnly = wifiOnlyBefore }
+
         BearyCloudKitSync.isEnabled = false
         SessionManager.shared.currentUser = makeTestUser(id: accountId)
-        // Wait for this kick's own state publish, not a fixed delay: the
-        // shared singleton may still read .synced from the iCloud kick
-        // test above, and on a loaded runner the local publish can take
-        // longer than any fixed sleep to reach the main thread (flaked
-        // 2026-12-10/11/15 with synced != usingLocal). The publish
-        // notification posts on the main queue just before
-        // currentSyncState updates in the same block, so observing on
-        // .main and re-checking state + road here only fulfills once
-        // the update has landed.
+        // Wait for this kick's own state publish, not a fixed delay: on a
+        // loaded runner the local publish can take longer than any fixed
+        // sleep to reach the main thread. The publish notification posts
+        // on the main queue just before currentSyncState updates in the
+        // same block, so the observer only matches account + published
+        // state; the snapshot and road are asserted after the wait (and
+        // a final drain) instead of being re-checked at notify time.
         let settled = expectation(description: "local kick publishes usingLocal")
+        var settledFulfilled = false
         let observer = NotificationCenter.default.addObserver(
             forName: .bearySyncStateDidPublish, object: nil, queue: .main
         ) { note in
-            guard note.userInfo?["accountId"] as? Int == self.accountId,
-                  note.userInfo?["state"] as? String == BearySyncState.usingLocal.rawValue,
-                  BearyEntrySync.shared.currentSyncState == .usingLocal,
-                  BearyEntrySync.shared.currentRoadKind == .local else { return }
+            guard !settledFulfilled,
+                  note.userInfo?["accountId"] as? Int == self.accountId,
+                  note.userInfo?["state"] as? String == BearySyncState.usingLocal.rawValue
+            else { return }
+            settledFulfilled = true
             settled.fulfill()
         }
         defer { NotificationCenter.default.removeObserver(observer) }
-        BearyEntrySync.shared.kickIfNeeded(userId: accountId)
+        sync.kickIfNeeded(userId: accountId)
         wait(for: [settled], timeout: 60)
-        XCTAssertEqual(BearyEntrySync.shared.currentSyncState, .usingLocal)
-        XCTAssertNil(BearyEntrySync.shared.lastCombinedSyncDate())
-        XCTAssertEqual(BearyEntrySync.shared.currentRoadKind, .local)
+        // Drain once more so the kick's own queue block and its main-queue
+        // publish block have both landed before asserting the snapshot,
+        // even if a stale publish satisfied the wait first.
+        sync.queue.sync {}
+        let publishDrained = expectation(description: "main queue drained after kick")
+        DispatchQueue.main.async { publishDrained.fulfill() }
+        wait(for: [publishDrained], timeout: 30)
+        XCTAssertEqual(sync.currentSyncState, .usingLocal)
+        XCTAssertNil(sync.lastCombinedSyncDate())
+        XCTAssertEqual(sync.currentRoadKind, .local)
     }
 }
 
