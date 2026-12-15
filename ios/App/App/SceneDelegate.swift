@@ -417,6 +417,13 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamView: BearySyncSeamView?
     /// 慢同步延迟浮现的计时（同步开始后 2.5 秒仍在同步才显示）。
     var syncSeamDelayWork: DispatchWorkItem?
+    /// 缝线显式目标态（2026-12-15 审计异动 10）：true 才允许
+    /// 触摸/读屏/顶栏恢复时淡回；隐藏动画中途 alpha/isHidden
+    /// 都不作状态判断，防隐形热区与顶栏切换复活已藏缝线。
+    var syncSeamWantsVisible = false
+    /// 「已同步」停留 0.8 秒的计时（可取消）：状态一变就取消，
+    /// 不让旧计时藏掉后来显示的缝线。
+    var syncSeamLingerWork: DispatchWorkItem?
     /// 本轮同步已浮现过缝线（完成时才显「已同步」停留再淡出；
     /// 快同步全程没浮现过，完成也不冒字）。
     var syncSeamShownSyncing = false

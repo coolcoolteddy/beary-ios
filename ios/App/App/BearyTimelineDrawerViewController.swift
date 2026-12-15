@@ -116,6 +116,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 当前选中的筛选标签（宿主打开抽屉前同步进来，点选时本文件更新）。
     var selectedTagFilter: String?
+    /// 本轮打开已播过 pop 的选中标签（外层 nil=还没播；内层
+    /// nil=全部行）：reloadContent 重建行不让勾反复缩放，
+    /// 每次真打开（open/beginInteractiveOpen）重置后才再播。
+    private var checkPopPlayedForTag: String??
 
     /// 当前日记本 id（标签列表／篇数／筛选只算本内日记；nil 为全部范围，
     /// 含未归本日记——未归本不自动进默认本，与现行未分类口径一致）。
@@ -800,7 +804,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
         check.tintColor = BearyColors.orange
         check.isHidden = !isSelected
-        if isSelected {
+        if isSelected, checkPopPlayedForTag != .some(tag) {
+            checkPopPlayedForTag = .some(tag)
             // 行建好插入抽屉后才有 window，下一轮再 pop，避免建行时空播。
             DispatchQueue.main.async { [weak check] in
                 guard let check = check, check.window != nil, !check.isHidden else { return }
@@ -972,7 +977,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let wasOpen = isOpen
         // 揭露过渡期冻结封面景深，落位完成才恢复（neutral 按落位姿态校准）。
         setCoverMotionSuspended(true)
-        if wasOpen == false { reloadContent() }
+        if wasOpen == false {
+            checkPopPlayedForTag = nil
+            reloadContent()
+        }
         isOpen = true
         view.isHidden = false
         view.setNeedsLayout()
@@ -1012,6 +1020,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     func beginInteractiveOpen() {
         guard !isOpen else { return }
         setCoverMotionSuspended(true)
+        checkPopPlayedForTag = nil
         reloadContent()
         interactiveStartProgress = progress
         view.isHidden = false
