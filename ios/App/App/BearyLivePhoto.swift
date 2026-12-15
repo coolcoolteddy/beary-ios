@@ -350,6 +350,13 @@ final class BearyLivePhotoLoader {
         // （实况视频与静态图同款；见 BearyCloudKitSync.localMediaData(forKey:)）。
         if let local = BearyCloudKitSync.localMediaData(forKey: key), !local.isEmpty,
            isCurrentGeneration(gen, bucket: bucket) {
+            // 本地命中也要物化进实况磁盘缓存再回调：buildLivePhoto 只认
+            // BearyLiveCache 里的视频/静图文件（PHLivePhoto.request 凭文件
+            // URL 组装），只回 data 不写盘会让本地发布的实况必失败
+            // （2026-12-15 真机：静帧正常、角标「实况加载失败」）。
+            // writeDisk 同步落盘且自带代次门控，与网络路径同口径；
+            // 缓存 TTL/容量淘汰与已下载的私密媒体一致。
+            writeDisk(data: local, key: key, ext: ext, bucket: bucket, generation: gen)
             completion(local)
             return
         }
@@ -653,16 +660,46 @@ enum BearyLiveLongPress {
         }
     }
 
+    /// 点是否落在实况照片区域：命中视图及其祖先的直接子视图里有可见且
+    /// 已配 liveKey 的实况覆盖层即算（覆盖层本身不接触摸，命中落到槽位/
+    /// 格子上）。多选长按入口凭此避让：实况图上长按只播实况，图片外
+    /// 长按才进多选（2026-12-15 Li 定）；非实况图无覆盖层，照常进多选。
+    static func isLivePhotoArea(_ hitView: UIView?) -> Bool {
+        var view = hitView
+        while let current = view {
+            if let overlay = current as? BearyLivePhotoView, !overlay.isHidden, overlay.hasLiveKey {
+                return true
+            }
+            if current.subviews.contains(where: {
+                guard let overlay = $0 as? BearyLivePhotoView else { return false }
+                return !overlay.isHidden && overlay.hasLiveKey
+            }) {
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
     /// 长按处理：began 播实况并立 3 秒点按压制；ended/cancelled 抬手补 0.35 秒窗。
     static func handleLongPress(_ sender: UILongPressGestureRecognizer, liveViews: [BearyLivePhotoView]) {
         let index = sender.view?.tag ?? -1
         guard index >= 0, index < liveViews.count else { return }
-        let overlay = liveViews[index]
+        handleLongPress(sender, overlay: liveViews[index])
+    }
+
+    /// 单覆盖层版（时间线缩略图/九宫格格子自带覆盖层，不走槽位数组）。
+    static func handleLongPress(_ sender: UILongPressGestureRecognizer, overlay: BearyLivePhotoView) {
         if sender.state == .began {
-            overlay.startPlayback()
+            // 播放/重试真触发才给轻触感（加载中长按不震、不立压制窗）。
+            if overlay.startPlayback() {
+                BearyHaptics.selection()
+            }
             // 抬手点按压制：播完抬手那次点按不进灯箱（3 秒覆盖按住时长）。
             overlay.suppressTapUntil = Date().addingTimeInterval(playbackSuppressDuration)
         } else if sender.state == .ended || sender.state == .cancelled {
+            // 松手即停（2026-12-15 Li 定）：长按播、抬手停，不播完整段。
+            overlay.stopPlayback()
             let until = Date().addingTimeInterval(releaseSuppressDuration)
             if let existing = overlay.suppressTapUntil, existing > until {
                 // 按住超 0.35 秒后的抬手仍在 began 的 3 秒窗内，不缩短。
@@ -825,7 +862,7 @@ final class BearyLivePhotoView: UIView {
                 self.liveView.livePhoto = photo
                 self.loadFailed = false
                 // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
-                if BearyLivePhotoAutoplay.shouldAutoplay {
+                if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
                     self.liveView.startPlayback(with: .full)
                 }
             } else {
@@ -858,9 +895,17 @@ final class BearyLivePhotoView: UIView {
     /// 长按播实况：已就绪即播；加载中已有转圈可见（不是空操作）；加载
     /// 失败时长按重试一次。返回 true 表示播了或触发了重试，false 表示
     /// 正在加载中（调用方不立抬手压制窗，点按照常）。
+    /// 松手停播：PHLivePhotoView 停回静态帧。
+    func stopPlayback() {
+        liveView.stopPlayback()
+    }
+
     @discardableResult
     func startPlayback() -> Bool {
         if liveView.livePhoto != nil {
+            // Reduce Motion 不播（2026-12-15 Li 定）；长按仍算被消费，
+            // 调用方照常压制抬手点按，不误进灯箱/多选。
+            guard !UIAccessibility.isReduceMotionEnabled else { return true }
             liveView.startPlayback(with: .full)
             return true
         }

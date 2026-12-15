@@ -43,11 +43,14 @@ extension BearyEntryImageViewerViewController {
             // startPlayback 返回 false（正在加载中）时不立压制窗，点按照常。
             guard liveOverlay?.hasLivePhoto == true || liveOverlay?.hasLiveKey == true else { return }
             livePlaybackStarted = liveOverlay?.startPlayback() ?? false
+            if livePlaybackStarted { BearyHaptics.selection() }
         } else if sender.state == .ended || sender.state == .cancelled {
             // 抬手后只屏蔽一次误触，不持续屏蔽后续主动点击。旧的 3 秒窗 +
             // ended 0.35 秒缩短分支一并删除：该分支对常规长按（按住 < 2.65 秒）
             // 恒不生效（began 的 3 秒窗总比 ended 的 0.35 秒窗晚到期），等于
             // 全程跑满 3 秒；按住超 2.65 秒才走到的缩短逻辑亦随时间窗机制废止。
+            // 松手即停（2026-12-15 Li 定），与时间线/详情同口径。
+            liveOverlay?.stopPlayback()
             if livePlaybackStarted {
                 suppressNextStageTapAfterLive = true
             }

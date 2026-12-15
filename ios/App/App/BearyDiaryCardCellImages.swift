@@ -132,7 +132,7 @@ extension BearyDiaryCardCell {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
             imageCarousel.deactivate(scrollView: imagesScrollView)
-            inlineGridView.configure(imageKeys: keys)
+            inlineGridView.configure(imageKeys: keys, liveVideos: isLockFoamActive ? nil : liveVideos)
             return
         }
         if imageSlots.isEmpty { makeImageSlots() }

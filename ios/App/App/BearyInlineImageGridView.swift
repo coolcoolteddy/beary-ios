@@ -15,6 +15,9 @@ final class BearyInlineImageGridView: UIView {
     var onCellTapped: ((Int, CGRect?, UIImage?) -> Void)?
 
     private var imageKeys: [String] = []
+    /// 实况映射（静图 key → 实况视频 key）；格子长按播实况，
+    /// 与图片条同口径（2026-12-15 Li 定：实况图上长按只播实况）。
+    private var liveVideos: [String: String]?
 
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
@@ -62,8 +65,9 @@ final class BearyInlineImageGridView: UIView {
 
     /// 配图（调用方已按图片条同款口径滤过内联图；此处再截断到 9 张，
     /// 与图片条／九宫格页上限一致）。
-    func configure(imageKeys: [String]) {
+    func configure(imageKeys: [String], liveVideos: [String: String]? = nil) {
         self.imageKeys = Array(imageKeys.prefix(9))
+        self.liveVideos = liveVideos
         collectionView.reloadData()
         updateHeight()
     }
@@ -112,6 +116,29 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
             return UICollectionViewCell()
         }
         cell.configure(imageKey: imageKeys[indexPath.item], index: indexPath.item + 1, total: imageKeys.count)
+        // 实况覆盖层：复用格先摘旧覆盖层与旧长按，再按本格实况重挂。
+        for sub in cell.contentView.subviews where sub is BearyLivePhotoView {
+            sub.removeFromSuperview()
+        }
+        for gesture in cell.gestureRecognizers ?? [] where gesture.name == "bearyGridLivePress" {
+            cell.removeGestureRecognizer(gesture)
+        }
+        let key = imageKeys[indexPath.item]
+        if let liveKey = liveVideos?[key], !liveKey.isEmpty {
+            let overlay = BearyLivePhotoView(contentMode: .aspectFill)
+            cell.contentView.addSubview(overlay)
+            NSLayoutConstraint.activate([
+                overlay.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
+                overlay.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
+            ])
+            overlay.configure(staticKey: key, liveKey: liveKey)
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(gridLiveLongPressed(_:)))
+            press.name = "bearyGridLivePress"
+            press.minimumPressDuration = BearyLiveLongPress.minimumPressDuration
+            cell.addGestureRecognizer(press)
+        }
         return cell
     }
 
@@ -120,8 +147,26 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
         return CGSize(width: side, height: side)
     }
 
+    /// 九宫格实况长按：播实况（松手停/触感/Reduce Motion 不播）；
+    /// 多选态不播，点选照常。
+    @objc private func gridLiveLongPressed(_ sender: UILongPressGestureRecognizer) {
+        guard !BearyBatchSelectController.isAnyActive else { return }
+        guard let cell = sender.view,
+              let overlay = cell.subviews.compactMap({ $0 as? BearyLivePhotoView }).first
+                ?? cell.subviews.flatMap({ $0.subviews }).compactMap({ $0 as? BearyLivePhotoView }).first
+        else { return }
+        BearyLiveLongPress.handleLongPress(sender, overlay: overlay)
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
+        // 多选态点格只点选；实况长按抬手压制窗内不进灯箱。
+        guard !BearyBatchSelectController.isAnyActive else { return }
+        if let cell = collectionView.cellForItem(at: indexPath),
+           let overlay = cell.contentView.subviews.compactMap({ $0 as? BearyLivePhotoView }).first,
+           let until = overlay.suppressTapUntil, until > Date() {
+            return
+        }
         // 失败格点按只重试本格图片，不进灯箱（九宫格页同款）。
         if let photoCell = collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell, photoCell.isFailed {
             photoCell.retryLoading()

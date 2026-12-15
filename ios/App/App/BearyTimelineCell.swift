@@ -287,6 +287,10 @@ final class BearyTimelineCell: UITableViewCell {
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
+    /// 缩略图实况覆盖层（与 thumbImageViews 同下标；无实况的槽为 nil）。
+    /// 时间线此前没挂覆盖层，长按实况图只会进多选（2026-12-15 Li 定：
+    /// 实况图上长按播实况，图片外长按才进多选）。
+    private var thumbLiveViews: [BearyLivePhotoView?] = []
     /// 轮播档槽宽约束（与 thumbImageViews 同下标；复用时随缩略图一并清空）。
     private var thumbWidthConstraints: [NSLayoutConstraint] = []
 
@@ -761,6 +765,7 @@ final class BearyTimelineCell: UITableViewCell {
             imageView.removeFromSuperview()
         }
         thumbImageViews = []
+        thumbLiveViews = []
         thumbWidthConstraints = []
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
@@ -1117,6 +1122,26 @@ final class BearyTimelineCell: UITableViewCell {
                 thumbRetry.widthAnchor.constraint(equalToConstant: 28),
                 thumbRetry.heightAnchor.constraint(equalToConstant: 28),
             ])
+            // 实况覆盖层＋长按播放（上锁未揭示不挂：泡沫下不播不漏角标；
+            // 多选入口凭覆盖层避让，见 BearyBatchSelect）。
+            let lockedNow = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+            if let liveKey = entry.liveVideos?[key], !liveKey.isEmpty, !lockedNow {
+                let liveView = BearyLivePhotoView(contentMode: .aspectFill)
+                imageView.addSubview(liveView)
+                NSLayoutConstraint.activate([
+                    liveView.topAnchor.constraint(equalTo: imageView.topAnchor),
+                    liveView.bottomAnchor.constraint(equalTo: imageView.bottomAnchor),
+                    liveView.leadingAnchor.constraint(equalTo: imageView.leadingAnchor),
+                    liveView.trailingAnchor.constraint(equalTo: imageView.trailingAnchor),
+                ])
+                liveView.configure(staticKey: key, liveKey: liveKey)
+                let press = UILongPressGestureRecognizer(target: self, action: #selector(timelineLiveLongPressed(_:)))
+                press.minimumPressDuration = BearyLiveLongPress.minimumPressDuration
+                imageView.addGestureRecognizer(press)
+                thumbLiveViews.append(liveView)
+            } else {
+                thumbLiveViews.append(nil)
+            }
             // 卡片糊同款：时间线条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
             // 当前网络是弱网档时只加载缩略图；blurUp 也随之关掉（否则
             // blurUp 会接着拉原图），点开大图才拉原图。
@@ -1138,7 +1163,8 @@ final class BearyTimelineCell: UITableViewCell {
             imageCarousel.deactivate(scrollView: thumbsScrollView)
         }
         if useGrid {
-            inlineGridView.configure(imageKeys: imageKeys)
+            let lockedNow = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+            inlineGridView.configure(imageKeys: imageKeys, liveVideos: lockedNow ? nil : entry.liveVideos)
         }
         // 批 E 补漏：位置行（图片条 → 引用卡 → 位置行 → 足行）；无位置、或他人视角下
         // 无区级时整组隐藏，不留空行（文案与脱敏走 BearyLocationDisplay，
@@ -1411,7 +1437,27 @@ final class BearyTimelineCell: UITableViewCell {
 
     @objc private func didTapThumb(_ sender: UITapGestureRecognizer) {
         guard let sourceView = sender.view as? UIImageView else { return }
+        // 多选态点按只点选（多选控制器自己的点选手势处理），不进灯箱；
+        // 实况长按抬手压制窗内不进灯箱。
+        guard !BearyBatchSelectController.isAnyActive else { return }
+        if sourceView.tag >= 0, sourceView.tag < thumbLiveViews.count,
+           let until = thumbLiveViews[sourceView.tag]?.suppressTapUntil, until > Date() {
+            return
+        }
         openThumb(at: sourceView.tag, sourceView: sourceView)
+    }
+
+    /// 时间线实况长按：播实况（松手停、轻触感、Reduce Motion 不播，
+    /// 见 BearyLiveLongPress）；多选态不播，上锁先验锁。
+    @objc private func timelineLiveLongPressed(_ sender: UILongPressGestureRecognizer) {
+        guard !BearyBatchSelectController.isAnyActive else { return }
+        guard !isLockFoamActive else {
+            if sender.state == .began { guardLockAccessThen {} }
+            return
+        }
+        let index = sender.view?.tag ?? -1
+        guard index >= 0, index < thumbLiveViews.count, let overlay = thumbLiveViews[index] else { return }
+        BearyLiveLongPress.handleLongPress(sender, overlay: overlay)
     }
 
     /// 图片条打开灯箱（点按手势与读屏双击共用同一路）：下标取自
