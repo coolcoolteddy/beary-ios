@@ -219,6 +219,9 @@ final class BearyDraftSyncTests: XCTestCase {
     // MARK: - 落盘应用
 
     func testApplySyncedDraftsRoundTrip() {
+        if let url = BearyDraftStore.fileURL(for: testAccountId) {
+            try? FileManager.default.removeItem(at: url)
+        }
         let d1 = makeDraft(id: "draft-store-1", content: "first draft", updatedAt: 1000)
         let d2 = makeDraft(id: "draft-store-2", content: "second draft", updatedAt: 2000)
         XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1, d2], deletedIds: [], forAccount: testAccountId))
@@ -264,6 +267,15 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertTrue(merged.contains(where: { $0.content == "guest old" && $0.draftId != "d1" }))
     }
 
+    func testMergedDraftsRetryDoesNotAccumulateConflictCopy() {
+        let target = makeDraft(id: "d1", content: "account old", updatedAt: 1000)
+        let guest = makeDraft(id: "d1", content: "guest new", updatedAt: 2000)
+        let merged = BearyDraftStore.mergedDrafts(target: [target], incoming: [guest])
+        XCTAssertEqual(merged.count, 2)
+        let retried = BearyDraftStore.mergedDrafts(target: merged, incoming: [guest])
+        XCTAssertEqual(retried.count, 2)
+    }
+
     func testMergedDraftsSameContentOnlyTimestampDiffersNoCopy() {
         let target = makeDraft(id: "d1", content: "same", updatedAt: 1000)
         let guest = makeDraft(id: "d1", content: "same", updatedAt: 2000)
@@ -272,28 +284,30 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(merged.first?.updatedAt, 2000)
     }
 
-    func testMergeLocalDraftBucketUnionClearsGuestSource() {
-        let guestId = -1
+    func testMergeLegacyDraftBucketUnion() {
         defer {
-            if let url = BearyDraftStore.fileURL(for: guestId) {
-                try? FileManager.default.removeItem(at: url)
-            }
-            if let url = BearyDraftStore.fileURL(for: testAccountId) {
+            if let url = BearyDraftStore.fileURL(for: -1) {
                 try? FileManager.default.removeItem(at: url)
             }
         }
         XCTAssertTrue(BearyDraftStore.saveAll(
-            [makeDraft(id: "d1", content: "account", updatedAt: 1000)],
-            forAccount: testAccountId))
-        XCTAssertTrue(BearyDraftStore.saveAll(
-            [makeDraft(id: "d1", content: "guest newer", updatedAt: 2000),
-             makeDraft(id: "d2", content: "guest only", updatedAt: 2000)],
-            forAccount: guestId))
-        XCTAssertTrue(BearyDraftStore.mergeLocalDraftBucket(into: testAccountId))
-        let all = BearyDraftStore.loadAll(forAccount: testAccountId)
+            [makeDraft(id: "d1", content: "local", updatedAt: 1000)],
+            forAccount: -1))
+        // 存量账号草稿文件直写 legacy 路径。
+        let base = BearyDraftStore.fileURL(for: -1)!.deletingLastPathComponent()
+        let legacyURL = base.appendingPathComponent("beary_draft_v3_\(testAccountId).json")
+        defer { try? FileManager.default.removeItem(at: legacyURL) }
+        let legacyDrafts = [makeDraft(id: "d1", content: "legacy newer", updatedAt: 2000),
+                            makeDraft(id: "d2", content: "legacy only", updatedAt: 2000)]
+        let data = try! JSONEncoder().encode(legacyDrafts)
+        try! data.write(to: legacyURL, options: .atomic)
+        XCTAssertTrue(BearyDraftStore.mergeLegacyDraftBucket(from: testAccountId))
+        let all = BearyDraftStore.loadAll(forAccount: -1)
         XCTAssertEqual(all.count, 3)
-        XCTAssertEqual(all.first(where: { $0.draftId == "d1" })?.content, "guest newer")
-        XCTAssertTrue(all.contains(where: { $0.content == "account" }))
-        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: guestId).isEmpty)
+        XCTAssertEqual(all.first(where: { $0.draftId == "d1" })?.content, "legacy newer")
+        XCTAssertTrue(all.contains(where: { $0.content == "local" }))
+        // 源不删。
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
+
 }

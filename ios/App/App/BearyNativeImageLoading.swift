@@ -355,7 +355,7 @@ enum BearyOwnMediaStore {
 
     static func directory(accountId: Int) -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("beary_own_media_\(accountId)", isDirectory: true)
+            .appendingPathComponent("beary_own_media_-1", isDirectory: true)
     }
 
     private static func registryURL(accountId: Int) -> URL? {
@@ -599,7 +599,7 @@ final class BearyImageLoader {
     private var generations: [String: UInt64] = [:]
 
     private func bucketName(_ bucket: Int?) -> String {
-        bucket.map(String.init) ?? "local"
+        "local" // 单桶：缓存不认账号
     }
 
     private func generation(for bucket: Int?) -> UInt64 {
@@ -706,33 +706,7 @@ final class BearyImageLoader {
         if changed { _currentAccountId = id }
         accountLock.unlock()
         guard changed else { return }
-        // 本地化批4支17：切号逐出旧号本人媒体持久库并清内存，新号
-        // 不可达旧号媒体。未登录在调用方是哨兵 -1 而非 nil，两者同
-        // 按未登录：退出只记待逐出旧号、不立即删（与退出不清日记同
-        // 口径），重登原账号整桶复用，下次登不同账号时在此逐出；
-        // 直切另一账号立即逐出旧号；游客桶登真号时照旧逐出。
-        let previousReal = previous.flatMap { $0 > 0 ? $0 : nil }
-        let newReal = id.flatMap { $0 > 0 ? $0 : nil }
-        if let newReal = newReal {
-            if let pending = UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int {
-                UserDefaults.standard.removeObject(forKey: Self.pendingOwnMediaPurgeKey)
-                if pending != newReal {
-                    BearyOwnMediaStore.purge(accountId: pending)
-                    cache.removeAllObjects()
-                }
-            }
-            if let previous = previous, previous != newReal {
-                BearyOwnMediaStore.purge(accountId: previous)
-                cache.removeAllObjects()
-            }
-        } else if let previousReal = previousReal {
-            // 已有更早的待逐出旧号（正常时序不可达）先逐出，不覆盖丢失。
-            if let pending = UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int,
-               pending != previousReal {
-                BearyOwnMediaStore.purge(accountId: pending)
-            }
-            UserDefaults.standard.set(previousReal, forKey: Self.pendingOwnMediaPurgeKey)
-        }
+        // 单桶（2026-12-15）：切号不逐出本人媒体，媒体随日记走。
         // 缓存优先：不清内存——旧桶条目切号后即不可达（键含桶），
         // 隔离仍由键保证；清掉只会让切回重走磁盘／网络。
     }
@@ -754,7 +728,7 @@ final class BearyImageLoader {
         cancelInFlight(forBucket: id)
         cache.removeAllObjects()
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("BearyImageCache").appendingPathComponent("\(id)")
+            .appendingPathComponent("BearyImageCache").appendingPathComponent("local")
         // 代次推进与目录删除在 diskWriteLock 内原子完成（见本方法注释）；
         // 写盘侧的校验＋落盘在同一锁内，两者互斥，旧写入不再重建目录。
         diskWriteLock.lock()
@@ -815,7 +789,7 @@ final class BearyImageLoader {
     /// currentAccountId——切号夹在请求与回包之间时不再写进新号桶。
     private func diskFileURL(for url: URL, bucket: Int?) -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let bucket = bucket.map(String.init) ?? "local"
+        let bucket = "local"
         let key = BearyCrypto.sha256Hex(url.absoluteString)
         return caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucket).appendingPathComponent(key)
     }
@@ -1005,7 +979,7 @@ final class BearyImageLoader {
     private func enforceDiskCacheCap(bucket: Int?, writtenDelta: Int64) {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
 
-        let bucketName = bucket.map(String.init) ?? "local"
+        let bucketName = "local"
 
         let dir = caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucketName)
 
@@ -1036,7 +1010,7 @@ final class BearyImageLoader {
     /// 第七轮 #6：bucket 由调用方传入——入口单次快照后整条链路用同一
     /// 个值，不再在键生成处重读当前账号（切号瞬间会读到新旧混杂值）。
     private func memoryKey(for url: URL, downsampleToWidth: CGFloat?, bucket: Int?) -> NSString {
-        let bucket = bucket.map(String.init) ?? "local"
+        let bucket = "local"
         if let width = downsampleToWidth {
             return "\(bucket)|\(url.absoluteString)|downsample:\(width)" as NSString
         }

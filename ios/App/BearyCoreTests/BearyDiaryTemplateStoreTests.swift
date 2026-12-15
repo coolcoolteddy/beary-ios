@@ -92,30 +92,35 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
 
     // MARK: - 游客模板并入
 
-    func testMergeGuestTemplatesUnionAndConflictCopy() throws {
+    func testMergeLegacyTemplatesUnionAndConflictCopy() throws {
         let shared = BearyDiaryTemplate(
-            id: "shared", name: "Shared", body: "account body",
+            id: "shared", name: "Shared", body: "local body",
             createdAt: 1000, updatedAt: 1000)
         XCTAssertTrue(BearyDiaryTemplateStore.saveState(
-            accountId: testAccountId, state: .init(templates: [shared])))
-        var guestShared = shared
-        guestShared.body = "guest newer body"
-        guestShared.updatedAt = 2000
-        let guestOnly = BearyDiaryTemplate(
-            id: "guest-only", name: "Guest", body: "guest body",
+            accountId: -1, state: .init(templates: [shared])))
+        var legacyShared = shared
+        legacyShared.body = "legacy newer body"
+        legacyShared.updatedAt = 2000
+        let legacyOnly = BearyDiaryTemplate(
+            id: "legacy-only", name: "Legacy", body: "legacy body",
             createdAt: 1500, updatedAt: 1500)
-        XCTAssertTrue(BearyDiaryTemplateStore.saveState(
-            accountId: -1, state: .init(templates: [guestShared, guestOnly])))
+        let legacyURL = try XCTUnwrap(BearyDiaryTemplateStore.legacyFileURL(accountId: testAccountId))
+        defer { try? FileManager.default.removeItem(at: legacyURL) }
+        let data = try JSONEncoder().encode(
+            BearyDiaryTemplateStore.State(templates: [legacyShared, legacyOnly]))
+        try data.write(to: legacyURL, options: .atomic)
 
-        XCTAssertTrue(BearyDiaryTemplateStore.mergeGuestTemplates(into: testAccountId))
-        let loaded = BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId)
+        XCTAssertTrue(BearyDiaryTemplateStore.mergeLegacyTemplates(from: testAccountId))
+        let loaded = BearyDiaryTemplateStore.loadTemplates(accountId: -1)
         XCTAssertEqual(loaded.count, 3)
-        XCTAssertEqual(loaded.first(where: { $0.id == "shared" })?.body, "guest newer body")
-        XCTAssertTrue(loaded.contains(where: { $0.body == "account body" && $0.id != "shared" }))
-        XCTAssertTrue(loaded.contains(where: { $0.id == "guest-only" }))
-        // 源已清，重复并入为空操作。
-        XCTAssertTrue(BearyDiaryTemplateStore.loadTemplates(accountId: -1).isEmpty)
-        XCTAssertTrue(BearyDiaryTemplateStore.mergeGuestTemplates(into: testAccountId))
-        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).count, 3)
+        XCTAssertEqual(loaded.first(where: { $0.id == "shared" })?.body, "legacy newer body")
+        XCTAssertTrue(loaded.contains(where: { $0.body == "local body" && $0.id != "shared" }))
+        XCTAssertTrue(loaded.contains(where: { $0.id == "legacy-only" }))
+        // 源不删（留存由迁移引擎改名）；整桶重试重复并入幂等，
+        // 输家副本已在目标里不再增生。
+        XCTAssertTrue(BearyDiaryTemplateStore.mergeLegacyTemplates(from: testAccountId))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: -1).count, 3)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
+
 }

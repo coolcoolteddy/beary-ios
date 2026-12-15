@@ -124,31 +124,10 @@ extension BearyEntrySync {
     /// 并入写盘不记 diaryWriteSequence：并入篇带 localOrigin 标记，
     /// 在途轮次收尾凭保留集跳过不删，不必作废整轮快照重跑。
     func mergeLocalBucketThenKick(userId: Int, authorName: String?, authorHandle: String?, completion: @escaping (BearyEntrySyncStore.LocalBucketMergeOutcome) -> Void) {
-        localBucketMergeGenerationLock.lock()
-        localBucketMergeGeneration += 1
-        let generation = localBucketMergeGeneration
-        localBucketMergeGenerationLock.unlock()
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            let outcome = BearyEntrySyncStore.mergeLocalBucket(
-                into: userId, authorName: authorName, authorHandle: authorHandle,
-                shouldContinue: { [weak self] in
-                    guard let self = self else { return false }
-                    self.localBucketMergeGenerationLock.lock()
-                    defer { self.localBucketMergeGenerationLock.unlock() }
-                    return self.localBucketMergeGeneration == generation
-                })
-            // 代次仍当前才 kick：切号／退出后的旧并入不 kick 旧号；
-            // 目标桶坏日等中止（aborted 但代次未变）照常 kick 同步，
-            // 并入下次登录重试，不因并入失败拖住整轮同步。
-            localBucketMergeGenerationLock.lock()
-            let stillCurrent = localBucketMergeGeneration == generation
-            localBucketMergeGenerationLock.unlock()
-            if stillCurrent {
-                self.kickIfNeeded(userId: userId)
-            }
-            DispatchQueue.main.async { completion(outcome) }
-        }
+        // 单桶后登录不再认领游客桶（-1 即活桶）；保留入口兼容旧调用，
+        // 只 kick 同步并回空结果。存量桶迁移在启动时完成。
+        kickIfNeeded(userId: userId)
+        DispatchQueue.main.async { completion(BearyEntrySyncStore.LocalBucketMergeOutcome()) }
     }
 
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {

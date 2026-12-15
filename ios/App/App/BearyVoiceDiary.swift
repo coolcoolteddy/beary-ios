@@ -46,7 +46,7 @@ enum BearyVoiceStore {
     static func directory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId,
               let base = FileManager.appSupportDirectory else { return nil }
-        let dir = base.appendingPathComponent("beary_voice_\(accountId)", isDirectory: true)
+        let dir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }

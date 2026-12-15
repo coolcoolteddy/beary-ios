@@ -93,6 +93,8 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     }
 
     func testLocalExportEntriesEmptyBucketIsComplete() {
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }
         let result = BearyDiaryBookStore.localExportEntries(accountId: 987650013)
         XCTAssertTrue(result.entries.isEmpty)
         XCTAssertTrue(result.complete)

@@ -100,8 +100,10 @@ enum BearySyncStateStore {
     }
 }
 
-/// 时间线日缓存的磁盘持久层：按账号分桶、按北京日归档。
-/// 目录：Application Support / beary_entry_sync_<uid>/，文件 <YYYY-MM-DD>.json（Entry 数组）。
+/// 时间线日缓存的磁盘持久层：单桶（2026-12-15 Li 定，日记不认账号）、按北京日归档。
+/// 目录恒为 Application Support / beary_entry_sync_-1/（复用原游客桶），
+/// 文件 <YYYY-MM-DD>.json（Entry 数组）。入参 accountId 只作调用方身份，
+/// 不再决定落盘位置；存量账号桶由 migrateLegacyBucketsToSingleBucket 并入。
 enum BearyEntrySyncStore {
     static let directoryPrefix = "beary_entry_sync"
 
@@ -130,8 +132,18 @@ enum BearyEntrySyncStore {
     }
 
     static func accountDir(accountId: Int) -> URL? {
+        legacyAccountDir(accountId: localBucketAccountId)
+    }
+
+    /// 存量账号桶目录（迁移/测试播种用，日常读写不走这里）。
+    static func legacyAccountDir(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
+    }
+
+    static func legacyBackupDir(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("\(directoryPrefix)_\(accountId).bak", isDirectory: true)
     }
 
     static func dayFileURL(accountId: Int, dayKey: String) -> URL? {
@@ -153,21 +165,21 @@ enum BearyEntrySyncStore {
     /// staging 桶：新版本先写这里，校验通过后才换盘成活盘。
     static func stagingDir(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
-        return base.appendingPathComponent("\(directoryPrefix)_\(accountId).staging", isDirectory: true)
+        return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId).staging", isDirectory: true)
     }
 
     /// 上一份完整版本：换盘时活盘整个搬过来的备份（commitFullSync 成功后保留，
     /// 下次成功换盘时才被替换；loadDay 在活盘文件缺失/损坏时回落到这里）。
     static func backupDir(accountId: Int) -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        return base.appendingPathComponent("\(directoryPrefix)_\(accountId).bak", isDirectory: true)
+        return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId).bak", isDirectory: true)
     }
 
     /// 同步状态文件（BearySyncStateRecord）：与日目录平行的单文件，不进日目录，
     /// 以免被当成日文件枚举。
     static func stateFileURL(accountId: Int) -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        return base.appendingPathComponent("\(directoryPrefix)_\(accountId)_state.json")
+        return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId)_state.json")
     }
 
     /// 目录里的日文件键（只认 YYYY-MM-DD.json；进度文件等其他文件不动）。
@@ -216,7 +228,6 @@ enum BearyEntrySyncStore {
     /// 同步读盘，调用方须在后台队列调。
     static func loadAllEntries(accountId: Int) -> [Entry]? {
         guard let marker = loadCompletion(accountId: accountId),
-              marker.accountId == accountId,
               let dir = accountDir(accountId: accountId) else { return nil }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         var merged: [Entry] = []
@@ -283,8 +294,7 @@ enum BearyEntrySyncStore {
     /// 标记或当全量用。默认 true，存量调用方语义不变。
     static func loadReadableEntries(accountId: Int, requireCompletionMarker: Bool = true) -> [Entry]? {
         if requireCompletionMarker {
-            guard let marker = loadCompletion(accountId: accountId),
-                  marker.accountId == accountId else { return nil }
+            guard loadCompletion(accountId: accountId) != nil else { return nil }
         }
         guard let dir = accountDir(accountId: accountId) else { return nil }
         var merged: [Entry] = []
@@ -344,8 +354,7 @@ enum BearyEntrySyncStore {
             .map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         if markerExists == false && keys.isEmpty { return false }
         if markerExists {
-            guard let marker = loadCompletion(accountId: accountId),
-                  marker.accountId == accountId else { return true }
+            guard let marker = loadCompletion(accountId: accountId) else { return true }
             if marker.entryCount > 0 && keys.isEmpty { return true }
         }
         for dayKey in keys {
@@ -415,19 +424,19 @@ enum BearyEntrySyncStore {
             }
         }
         let marker = loadCompletion(accountId: accountId)
-        if let marker = marker, marker.accountId == accountId {
+        if let marker = marker {
             if marker.entryCount != total, writeCompletion(accountId: accountId, entryCount: total) {
                 result.markerHealed = true
             }
-        } else if accountId == localBucketAccountId {
+        } else {
             // 本地桶无标记且有日文件：读侧恒 nil（日记在合集/记忆/搜索
             // 全看不到），补写标记即恢复可读；真空（无日文件）不建标记，
             // 与「从未写过」保持可区分。
             if total > 0 || !keys.isEmpty {
                 result.markerHealed = writeCompletion(accountId: accountId, entryCount: total)
+            } else if !keys.isEmpty {
+                result.archiveIncomplete = true
             }
-        } else if !keys.isEmpty {
-            result.archiveIncomplete = true
         }
         return result
     }
@@ -559,12 +568,8 @@ enum BearyEntrySyncStore {
         // 记忆/搜索里全看不到——本地桶每次写盘成功后全量重扫对齐标记
         // （存量数据下一次任意 saveDay 即恢复可读；不走增量计数，免
         // 跨日重复 id 等情形下计数漂移后无人重写），口径见 heal 函数。
-        let delta = resolved.count - oldCount
-        if accountId == localBucketAccountId {
-            healLocalBucketCompletion(accountId: accountId)
-        } else if delta != 0 {
-            adjustCompletionCount(accountId: accountId, delta: delta)
-        }
+        _ = oldCount
+        healLocalBucketCompletion(accountId: accountId)
         // 语音删除传播落点：写盘成功后删本地语音库里该篇文件
         // （按约定在此按路径删，不引 BearyVoiceStore——它不在
         // 测试 target，见 mergeLocalVoiceSidecars 同款口径）。
@@ -581,7 +586,7 @@ enum BearyEntrySyncStore {
     /// 跟来源走）；消毒口径与 BearyVoiceStore.sanitizedId 同款。
     private static func deleteLocalVoiceFile(accountId: Int, entryId: String) {
         guard let base = FileManager.appSupportDirectory else { return }
-        let dir = base.appendingPathComponent("beary_voice_\(accountId)", isDirectory: true)
+        let dir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         var stem = ""
         for scalar in entryId.unicodeScalars {
@@ -693,8 +698,7 @@ enum BearyEntrySyncStore {
 
     /// 存档是否可确认为完整：标记存在且账号相符（篇数核对在 loadAllEntries 里做）。
     static func isArchiveComplete(accountId: Int) -> Bool {
-        guard let marker = loadCompletion(accountId: accountId) else { return false }
-        return marker.accountId == accountId
+        loadCompletion(accountId: accountId) != nil
     }
 
     /// 写完整性标记（分批收尾 finishDiaryRun 校验通过后调；commitFullSync 内调）。
@@ -705,7 +709,7 @@ enum BearyEntrySyncStore {
     static func writeCompletion(accountId: Int, entryCount: Int) -> Bool {
         guard let url = completionMarkerURL(accountId: accountId) else { return false }
         let marker = EntrySyncCompletion(
-            accountId: accountId,
+            accountId: localBucketAccountId,
             entryCount: entryCount,
             syncedAtMs: Date.nowMs
         )
@@ -1323,9 +1327,7 @@ enum BearyEntrySyncStore {
                 bumpRevision(accountId: accountId)
                 // 本地桶标记靠全量重扫对齐（见 saveDay），删文件不走
                 // saveDay，这里补一次，免标记计数偏大。
-                if accountId == localBucketAccountId {
-                    healLocalBucketCompletion(accountId: accountId)
-                }
+                healLocalBucketCompletion(accountId: accountId)
             }
             return true
         }
@@ -1386,9 +1388,7 @@ enum BearyEntrySyncStore {
         // 清掉旧日文件即活盘内容变了，记一次修订号（一次清理只记一次）。
         if removedAny {
             bumpRevision(accountId: accountId)
-            if accountId == localBucketAccountId {
-                healLocalBucketCompletion(accountId: accountId)
-            }
+            healLocalBucketCompletion(accountId: accountId)
         }
         return ok
     }
@@ -1534,10 +1534,6 @@ enum BearyEntrySyncStore {
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
         else { return false }
-        if accountId != localBucketAccountId,
-           let authorId = entry.authorId, authorId != accountId {
-            return false
-        }
         var dayEntries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         if let index = dayEntries.firstIndex(where: { $0.id == entryId }) {
             let existing = dayEntries[index]
@@ -2005,6 +2001,9 @@ enum BearyEntrySyncStore {
     /// 已写进捕获桶的日保留、源不清除，下次登录重试去重续并）。
     /// 幂等：源清空后重复调用为空操作（附属映射同理）。
     static func mergeLocalBucket(into targetAccountId: Int, authorName: String?, authorHandle: String?, shouldContinue: () -> Bool) -> LocalBucketMergeOutcome {
+        // 单桶后登录不再认领游客桶（-1 即活桶，自并自清会删活数据）；
+        // 存量账号桶由 migrateLegacyBucketsToSingleBucket 在启动时并入。
+        return LocalBucketMergeOutcome()
         var outcome = LocalBucketMergeOutcome()
         guard targetAccountId != localBucketAccountId,
               let targetDir = accountDir(accountId: targetAccountId),
@@ -2402,6 +2401,498 @@ enum BearyEntrySyncStore {
             try? FileManager.default.removeItem(at: sourceDir.appendingPathComponent(name))
         }
     }
+    // MARK: - 单桶迁移（2026-12-15 Li 定）
+    //
+    // 日记不认账号：存量账号桶在升级后首次启动、进主界面前并入单桶
+    // （-1）。合并以不丢为准：同 id 同内容留一条，不同内容新者为正文、
+    // 输家存冲突副本（暗格/上锁/deviceOnly 输家不进冲突副本）；收藏取
+    // 并集；日记本同名合并/冲突改名；草稿留最新、输家进冲突副本；
+    // 快照随日记走。任一源桶失败：源不动、下次启动重试（幂等去重）。
+    // 全部成功并校验后，源文件整组改名进
+    // beary_single_bucket_legacy_backup_<id>_<ts>/ 留 30 天，到期自动清，
+    // 数据管理可手动提前清（清除本机数据一并清）。备份不进同步目录。
+
+    struct SingleBucketMigrationReport: Codable {
+        var mergedEntryCount: Int = 0
+        var sourceAccountIds: [Int] = []
+        var failedSourceAccountIds: [Int] = []
+        var completedAtMs: Int64 = 0
+    }
+
+    private static let singleBucketDoneKey = "beary.singleBucket.migration.v1.done"
+    private static let singleBucketReportKey = "beary.singleBucket.migration.v1.report"
+    static let singleBucketBackupPrefix = "beary_single_bucket_legacy_backup_"
+
+    static func singleBucketMigrationReport() -> SingleBucketMigrationReport? {
+        guard let data = UserDefaults.standard.data(forKey: singleBucketReportKey) else { return nil }
+        return try? JSONDecoder().decode(SingleBucketMigrationReport.self, from: data)
+    }
+
+    /// 存量账号 id 扫描：文件名前缀 + UserDefaults 键。只认正整数 id。
+    static func legacyAccountIds() -> [Int] {
+        var ids = Set<Int>()
+        let filePrefixes = [
+            "beary_entry_sync_", "beary_trash_sync_", "beary_sync_conflict_snapshots_",
+            "beary_draft_v3_", "beary_diary_books_", "beary_diary_templates_",
+            "beary_voice_", "beary_entry_attachments_", "beary_draft_attachments_",
+            "beary_draft_images_", "beary_diary_book_covers_", "beary_own_media_",
+            "beary_edit_checkpoint_", "beary_snapshot_cache_",
+        ]
+        if let base = FileManager.appSupportDirectory,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in names {
+                if name.hasPrefix(singleBucketBackupPrefix) { continue }
+                for prefix in filePrefixes where name.hasPrefix(prefix) {
+                    let rest = String(name.dropFirst(prefix.count))
+                    var digits = ""
+                    for ch in rest {
+                        if ch.isNumber { digits.append(ch) } else { break }
+                    }
+                    if let id = Int(digits), id > 0 { ids.insert(id) }
+                }
+            }
+        }
+        let keyPrefixes = ["beary.v2.bookmarks.", "beary.v2.bookmarks.removed.",
+                           "beary.v2.profileAssets.", "beary.pastSelf.v1."]
+        for key in UserDefaults.standard.dictionaryRepresentation().keys {
+            for prefix in keyPrefixes where key.hasPrefix(prefix) {
+                let rest = String(key.dropFirst(prefix.count))
+                var digits = ""
+                for ch in rest {
+                    if ch.isNumber { digits.append(ch) } else { break }
+                }
+                if let id = Int(digits), id > 0 { ids.insert(id) }
+            }
+        }
+        return ids.sorted()
+    }
+
+    private static func cleanupExpiredSingleBucketBackups() {
+        guard let base = FileManager.appSupportDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+        let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
+        for name in names where name.hasPrefix(singleBucketBackupPrefix) {
+            let url = base.appendingPathComponent(name)
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            if let modified = modified, modified < cutoff {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// 启动迁移入口（同步执行，调用方在进主界面前调；幂等）。
+    @discardableResult
+    static func migrateLegacyBucketsToSingleBucket() -> SingleBucketMigrationReport {
+        cleanupExpiredSingleBucketBackups()
+        var report = singleBucketMigrationReport() ?? SingleBucketMigrationReport()
+        let sourceIds = legacyAccountIds()
+        if sourceIds.isEmpty {
+            if !UserDefaults.standard.bool(forKey: singleBucketDoneKey) {
+                UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
+                report.completedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+                saveSingleBucketReport(report)
+            }
+            return report
+        }
+        var failed: [Int] = []
+        for sourceId in sourceIds {
+            let result = mergeLegacyBucket(from: sourceId)
+            report.mergedEntryCount += result.mergedEntryCount
+            if result.fullySucceeded {
+                if !report.sourceAccountIds.contains(sourceId) {
+                    report.sourceAccountIds.append(sourceId)
+                }
+                retireLegacyBucketFiles(sourceAccountId: sourceId)
+            } else {
+                failed.append(sourceId)
+            }
+        }
+        report.failedSourceAccountIds = failed
+        report.completedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if failed.isEmpty {
+            UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
+        }
+        saveSingleBucketReport(report)
+        healLocalBucketCompletion(accountId: localBucketAccountId)
+        return report
+    }
+
+    private static func saveSingleBucketReport(_ report: SingleBucketMigrationReport) {
+        if let data = try? JSONEncoder().encode(report) {
+            UserDefaults.standard.set(data, forKey: singleBucketReportKey)
+        }
+    }
+
+    /// 单个存量账号桶并入单桶。任一步失败整桶判负、源保留重试。
+    static func mergeLegacyBucket(from sourceAccountId: Int) -> LocalBucketMergeOutcome {
+        var outcome = LocalBucketMergeOutcome()
+        if sourceAccountId == localBucketAccountId { return outcome }
+        guard let sourceDir = legacyAccountDir(accountId: sourceAccountId),
+              let targetDir = accountDir(accountId: localBucketAccountId) else {
+            outcome.aborted = true
+            return outcome
+        }
+        // 源日枚举：活盘与 .bak 并集。
+        var sourceDayKeySet = Set(dayKeys(in: sourceDir))
+        if let backup = legacyBackupDir(accountId: sourceAccountId) {
+            sourceDayKeySet.formUnion(dayKeys(in: backup))
+        }
+        let sourceDayKeys = sourceDayKeySet.sorted()
+        // 目标全量索引；任一目标日读不出即中止（fail-closed）。
+        var targetDays: [String: [Entry]] = [:]
+        var targetIndex: [String: (dayKey: String, entry: Entry)] = [:]
+        if !sourceDayKeys.isEmpty {
+            for dayKey in dayKeys(in: targetDir) {
+                guard let entries = loadDay(accountId: localBucketAccountId, dayKey: dayKey) else {
+                    outcome.aborted = true
+                    return outcome
+                }
+                targetDays[dayKey] = entries
+                for entry in entries {
+                    if let id = entry.id { targetIndex[id] = (dayKey, entry) }
+                }
+            }
+        }
+        var dirtyTargetDays = Set<String>()
+        var failedSourceDays = Set<String>()
+        var sourceEntryIds = Set<String>()
+        for sourceDayKey in sourceDayKeys {
+            guard let sourceEntries = loadDayFile(dayKey: sourceDayKey, directory: sourceDir)
+                    ?? loadDayFile(dayKey: sourceDayKey, directory: legacyBackupDir(accountId: sourceAccountId)) else {
+                failedSourceDays.insert(sourceDayKey)
+                continue
+            }
+            for sourceEntry in sourceEntries {
+                guard let id = sourceEntry.id, !id.isEmpty else {
+                    failedSourceDays.insert(sourceDayKey)
+                    continue
+                }
+                if sampleEntryIds.contains(id) { continue }
+                sourceEntryIds.insert(id)
+                var incoming = sourceEntry
+                incoming.isMine = true
+                incoming.localOrigin = true
+                if let existing = targetIndex[id] {
+                    let incomingStamp = max(incoming.updatedAt ?? 0, incoming.createdAt ?? 0)
+                    let existingStamp = max(existing.entry.updatedAt ?? 0, existing.entry.createdAt ?? 0)
+                    let sameContent = contentFingerprint(incoming) == contentFingerprint(existing.entry)
+                    if sameContent {
+                        // 同内容留一条；隐私标记取或，防暗格/上锁被洗掉。
+                        var kept = existing.entry
+                        kept.archived = (existing.entry.isArchived || incoming.isArchived) ? 1 : existing.entry.archived
+                        kept.faceLocked = (existing.entry.isFaceLocked || incoming.isFaceLocked) ? 1 : existing.entry.faceLocked
+                        kept.deviceOnly = (existing.entry.deviceOnly ?? false) || (incoming.deviceOnly ?? false)
+                        if kept.archived != existing.entry.archived
+                            || kept.faceLocked != existing.entry.faceLocked
+                            || kept.deviceOnly != existing.entry.deviceOnly {
+                            if var dayEntries = targetDays[existing.dayKey],
+                               let index = dayEntries.firstIndex(where: { $0.id == id }) {
+                                dayEntries[index] = kept
+                                targetDays[existing.dayKey] = dayEntries
+                            }
+                            targetIndex[id] = (existing.dayKey, kept)
+                            dirtyTargetDays.insert(existing.dayKey)
+                        }
+                        continue
+                    }
+                    let incomingWins = incomingStamp > existingStamp
+                    var winner = incomingWins ? incoming : existing.entry
+                    let loser = incomingWins ? existing.entry : incoming
+                    let loserMasked = loser.isArchived || loser.isFaceLocked || loser.isDeviceOnly
+                        || winner.isArchived || winner.isFaceLocked || winner.isDeviceOnly
+                    if !loserMasked,
+                       !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                           accountId: localBucketAccountId, entryId: id,
+                           content: loser.content ?? "", title: loser.title) {
+                        failedSourceDays.insert(sourceDayKey)
+                        continue
+                    }
+                    winner.archived = (winner.isArchived || loser.isArchived) ? 1 : winner.archived
+                    winner.faceLocked = (winner.isFaceLocked || loser.isFaceLocked) ? 1 : winner.faceLocked
+                    winner.deviceOnly = (winner.deviceOnly ?? false) || (loser.deviceOnly ?? false)
+                    winner.isMine = true
+                    winner.localOrigin = true
+                    // 胜者按自己的 createdAt/tz 落日桶：改过日期的
+                    // 胜者不能留在输家的日文件里。
+                    let winnerDayKey = winner.createdAt.flatMap {
+                        BearyBeijingDay.dayKey(ofMs: $0, tzName: winner.tzName)
+                    } ?? existing.dayKey
+                    if var dayEntries = targetDays[existing.dayKey],
+                       let index = dayEntries.firstIndex(where: { $0.id == id }) {
+                        if winnerDayKey == existing.dayKey {
+                            dayEntries[index] = winner
+                        } else {
+                            dayEntries.remove(at: index)
+                            targetDays[winnerDayKey, default: []].append(winner)
+                            dirtyTargetDays.insert(winnerDayKey)
+                        }
+                        targetDays[existing.dayKey] = dayEntries
+                    }
+                    targetIndex[id] = (winnerDayKey, winner)
+                    dirtyTargetDays.insert(existing.dayKey)
+                    if incomingWins { outcome.mergedEntryCount += 1 }
+                } else {
+                    guard let createdAt = incoming.createdAt,
+                          let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: incoming.tzName) else {
+                        failedSourceDays.insert(sourceDayKey)
+                        continue
+                    }
+                    targetDays[dayKey, default: []].append(incoming)
+                    targetIndex[id] = (dayKey, incoming)
+                    dirtyTargetDays.insert(dayKey)
+                    outcome.mergedEntryCount += 1
+                }
+            }
+        }
+        for dayKey in dirtyTargetDays.sorted() {
+            var entries = targetDays[dayKey] ?? []
+            entries.sort { (a, b) in
+                if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+                return (a.id ?? "") > (b.id ?? "")
+            }
+            if !saveDay(accountId: localBucketAccountId, dayKey: dayKey, entries: entries) {
+                failedSourceDays.formUnion(sourceDayKeys)
+            }
+        }
+        outcome.failedDayKeys = sourceDayKeys.filter { failedSourceDays.contains($0) }
+        // 校验：源每篇在单桶或回收站可达（同 id 输家已进冲突副本，
+        // 正文篇恒在单桶）。缺一篇即判负保留源。
+        if outcome.failedDayKeys.isEmpty && !sourceEntryIds.isEmpty {
+            let present = Set((loadReadableEntries(accountId: localBucketAccountId, requireCompletionMarker: false) ?? [])
+                .compactMap { $0.id })
+            if !sourceEntryIds.isSubset(of: present) {
+                outcome.failedDayKeys = sourceDayKeys
+            }
+        }
+        // 附属数据并集。
+        let booksOk = BearyDiaryBookStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: sampleEntryIds)
+        let attachmentsOk = BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: sampleEntryIds)
+        let bookmarksOk = BearyBookmarkSyncStore.mergeLegacyBookmarks(from: sourceAccountId)
+        let trashOk = BearyTrashSyncStore.mergeLegacyTrash(from: sourceAccountId)
+        let templatesOk = BearyDiaryTemplateStore.mergeLegacyTemplates(from: sourceAccountId)
+        let snapshotsOk = BearySyncConflictSnapshotStore.mergeLegacySnapshots(from: sourceAccountId)
+        let checkpointsOk = mergeLegacyEditCheckpoints(from: sourceAccountId)
+        let voiceOk = mergeLegacyVoiceSidecars(from: sourceAccountId)
+        let draftsOk = BearyDraftStore.mergeLegacyDraftBucket(from: sourceAccountId)
+        let profileOk = BearyProfileAssetsStore.mergeLegacySet(from: sourceAccountId)
+        let pastSelfOk = mergeLegacyPastSelf(from: sourceAccountId)
+        let ownMediaOk = mergeLegacyOwnMedia(from: sourceAccountId)
+        let snapshotCacheOk = mergeLegacySnapshotCache(from: sourceAccountId)
+        outcome.sidecarsFailed = !(booksOk && attachmentsOk && bookmarksOk && trashOk
+            && templatesOk && snapshotsOk && checkpointsOk && voiceOk && draftsOk
+            && profileOk && pastSelfOk && ownMediaOk && snapshotCacheOk)
+        return outcome
+    }
+
+    private static func mergeLegacyVoiceSidecars(from sourceAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let sourceDir = base.appendingPathComponent("beary_voice_\(sourceAccountId)", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
+        let targetDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
+        var ok = true
+        for name in names {
+            let stem = (name as NSString).deletingPathExtension
+            if sampleEntryIds.contains(stem) { continue }
+            let source = sourceDir.appendingPathComponent(name)
+            var destination = targetDir.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                // 同名同字节去重；同名不同字节不能静默丢源语音：
+                // 另存 legacy 副本保留（播放仍按原名取胜者那份），
+                // 副本已在且同字节即重试幂等，副本被占且不同字节
+                // 则判负保留源，不放行退役。
+                let sourceData = try? Data(contentsOf: source)
+                if let sourceData,
+                   (try? Data(contentsOf: destination)) == sourceData { continue }
+                let ext = (name as NSString).pathExtension
+                let altName = ext.isEmpty
+                    ? "\(stem)-legacy-\(sourceAccountId)"
+                    : "\(stem)-legacy-\(sourceAccountId).\(ext)"
+                destination = targetDir.appendingPathComponent(altName)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    if let sourceData,
+                       (try? Data(contentsOf: destination)) == sourceData { continue }
+                    ok = false
+                    continue
+                }
+            }
+            do {
+                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: source, to: destination)
+            } catch { ok = false }
+        }
+        return ok
+    }
+
+    private static func mergeLegacyOwnMedia(from sourceAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let sourceDir = base.appendingPathComponent("beary_own_media_\(sourceAccountId)", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
+        let targetDir = base.appendingPathComponent("beary_own_media_\(localBucketAccountId)", isDirectory: true)
+        var ok = true
+        for name in names {
+            let destination = targetDir.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            do {
+                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
+            } catch { ok = false }
+        }
+        return ok
+    }
+
+    private static func mergeLegacySnapshotCache(from sourceAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let prefix = "beary_snapshot_cache_\(sourceAccountId)_"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
+        var ok = true
+        for name in names where name.hasPrefix(prefix) {
+            let destination = base.appendingPathComponent(
+                "beary_snapshot_cache_\(localBucketAccountId)_" + String(name.dropFirst(prefix.count)))
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            do {
+                try FileManager.default.copyItem(at: base.appendingPathComponent(name), to: destination)
+            } catch { ok = false }
+        }
+        return ok
+    }
+
+    /// PastSelf 留话：旧账号 key 数组与单桶按 id 并集（墓碑/撤回以
+    /// revokedAtMs 非空者胜的近似：同 id 留 revoked 或 updated 新者；
+    /// 解不出判负保留源键）。
+    private static func mergeLegacyPastSelf(from sourceAccountId: Int) -> Bool {
+        let sourceKey = "beary.pastSelf.v1.\(sourceAccountId)"
+        guard let sourceData = UserDefaults.standard.data(forKey: sourceKey) else { return true }
+        guard let source = try? JSONDecoder().decode([PastSelfMessage].self, from: sourceData) else { return false }
+        let targetKey = "beary.pastSelf.v1.\(localBucketAccountId)"
+        var target: [PastSelfMessage] = []
+        if let targetData = UserDefaults.standard.data(forKey: targetKey) {
+            guard let decoded = try? JSONDecoder().decode([PastSelfMessage].self, from: targetData) else { return false }
+            target = decoded
+        }
+        var byId: [String: PastSelfMessage] = [:]
+        for message in target { byId[message.id] = message }
+        for message in source {
+            if let existing = byId[message.id] {
+                if existing.revokedAtMs == nil && message.revokedAtMs != nil {
+                    byId[message.id] = message
+                }
+            } else {
+                byId[message.id] = message
+            }
+        }
+        let merged = byId.values.sorted { $0.createdAtMs < $1.createdAtMs }
+        guard let data = try? JSONEncoder().encode(merged) else { return false }
+        UserDefaults.standard.set(data, forKey: targetKey)
+        return UserDefaults.standard.data(forKey: targetKey) == data
+    }
+
+    private static func mergeLegacyEditCheckpoints(from sourceAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let prefix = "beary_edit_checkpoint_\(sourceAccountId)_"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
+        var ok = true
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let sourceURL = base.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: sourceURL),
+                  var checkpoint = try? JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: data) else {
+                ok = false
+                continue
+            }
+            if sampleEntryIds.contains(checkpoint.entryId) { continue }
+            let targetName = "beary_edit_checkpoint_\(localBucketAccountId)_" + String(name.dropFirst(prefix.count))
+            let targetURL = base.appendingPathComponent(targetName)
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                guard let targetData = try? Data(contentsOf: targetURL),
+                      let existing = try? JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: targetData) else {
+                    ok = false
+                    continue
+                }
+                if checkpoint.updatedAt <= existing.updatedAt { continue }
+                // 输家正文存冲突副本（暗格/上锁/deviceOnly 不存）。
+                let entry = loadReadableEntries(accountId: localBucketAccountId, byIds: [checkpoint.entryId])?
+                    .first(where: { $0.id == checkpoint.entryId })
+                let masked = entry?.isArchived == true || entry?.isFaceLocked == true || entry?.isDeviceOnly == true
+                if !masked && existing.content != checkpoint.content,
+                   !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                       accountId: localBucketAccountId, entryId: checkpoint.entryId,
+                       content: existing.content, title: existing.title) {
+                    ok = false
+                    continue
+                }
+            }
+            checkpoint.accountId = localBucketAccountId
+            guard let encoded = try? JSONEncoder().encode(checkpoint) else {
+                ok = false
+                continue
+            }
+            do {
+                try encoded.write(to: targetURL, options: .atomic)
+            } catch { ok = false }
+        }
+        return ok
+    }
+
+    /// 迁移成功后源文件整组改名留存 30 天（防删掉的日记被旧桶复活，
+    /// 也给回滚留底）。改名失败不判负：下次启动幂等重并后重试改名。
+    private static func retireLegacyBucketFiles(sourceAccountId: Int) {
+        guard let base = FileManager.appSupportDirectory else { return }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let backupDir = base.appendingPathComponent(
+            "\(singleBucketBackupPrefix)\(sourceAccountId)_\(stamp)", isDirectory: true)
+        let names = [
+            "beary_entry_sync_\(sourceAccountId)",
+            "beary_entry_sync_\(sourceAccountId).staging",
+            "beary_entry_sync_\(sourceAccountId).bak",
+            "beary_entry_sync_\(sourceAccountId)_state.json",
+            "beary_entry_sync_\(sourceAccountId)_outbox.json",
+            "beary_trash_sync_\(sourceAccountId)",
+            "beary_trash_sync_\(sourceAccountId)_state.json",
+            "beary_sync_conflict_snapshots_\(sourceAccountId)",
+            "beary_draft_v3_\(sourceAccountId).json",
+            "beary_draft_images_\(sourceAccountId)",
+            "beary_diary_books_\(sourceAccountId).json",
+            "beary_diary_book_covers_\(sourceAccountId)",
+            "beary_diary_templates_\(sourceAccountId).json",
+            "beary_voice_\(sourceAccountId)",
+            "beary_entry_attachments_\(sourceAccountId)",
+            "beary_draft_attachments_\(sourceAccountId)",
+            "beary_own_media_\(sourceAccountId)",
+            "beary_mine_search_\(sourceAccountId).sqlite3",
+            "beary_mine_search_\(sourceAccountId).sqlite3-wal",
+            "beary_mine_search_\(sourceAccountId).sqlite3-shm",
+            "beary_mine_search_\(sourceAccountId).sqlite3-journal",
+        ]
+        var movedAny = false
+        for name in names {
+            let source = base.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: source.path) else { continue }
+            do {
+                try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: source, to: backupDir.appendingPathComponent(name))
+                movedAny = true
+            } catch {
+                // 留在原地，下次启动重并（幂等）后重试。
+            }
+        }
+        // 前缀文件：编辑检查点、快照缓存。
+        let prefixes = ["beary_edit_checkpoint_\(sourceAccountId)_",
+                        "beary_snapshot_cache_\(sourceAccountId)_"]
+        if let existing = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in existing where prefixes.contains(where: { name.hasPrefix($0) }) {
+                do {
+                    try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(
+                        at: base.appendingPathComponent(name),
+                        to: backupDir.appendingPathComponent(name))
+                    movedAny = true
+                } catch { }
+            }
+        }
+        _ = movedAny
+    }
+
 }
 
 /// 同步冲突快照（本地）：拉取时服务端版更新、且本机有未提交编辑（编辑检查点）时，
@@ -2439,6 +2930,10 @@ enum BearySyncConflictSnapshotStore {
     }
 
     private static func directoryURL(accountId: Int) -> URL? {
+        legacyDirectoryURL(accountId: BearyEntrySyncStore.localBucketAccountId)
+    }
+
+    static func legacyDirectoryURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
     }
@@ -2573,9 +3068,49 @@ enum BearySyncConflictSnapshotStore {
     /// 截断——上限是防无限攒的，下一次 saveConflictSnapshot
     /// 时自然收敛，并入当下截断会真丢输家版。示例篇快照
     /// 不并。任一文件解不出保留源并计失败，成功删源文件。
+    /// 单桶迁移：存量账号冲突副本并入单桶，源不删。
+    @discardableResult
+    static func mergeLegacySnapshots(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
+        guard let sourceDir = legacyDirectoryURL(accountId: sourceAccountId) else { return false }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return true }
+        var ok = true
+        for name in names where name.hasSuffix(".json") {
+            let sourceURL = sourceDir.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: sourceURL),
+                  let sourceSnapshots = try? BearyJSON.decoder.decode([BearyEntrySnapshot].self, from: data) else {
+                ok = false
+                continue
+            }
+            let entryId = sourceSnapshots.first?.entryId ?? String(name.dropLast(".json".count))
+            if BearyEntrySyncStore.sampleEntryIds.contains(entryId) { continue }
+            var merged = loadConflictSnapshots(accountId: BearyEntrySyncStore.localBucketAccountId, entryId: entryId)
+            for snapshot in sourceSnapshots {
+                let duplicate = merged.contains {
+                    $0.content == snapshot.content && $0.title == snapshot.title && $0.createdAt == snapshot.createdAt
+                }
+                if !duplicate { merged.append(snapshot) }
+            }
+            merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            guard let targetURL = fileURL(accountId: BearyEntrySyncStore.localBucketAccountId, entryId: entryId),
+                  let encoded = try? BearyJSON.encoder.encode(merged) else {
+                ok = false
+                continue
+            }
+            do {
+                try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try encoded.write(to: targetURL, options: .atomic)
+            } catch {
+                ok = false
+            }
+        }
+        return ok
+    }
+
     @discardableResult
     static func mergeGuestSnapshots(into targetAccountId: Int) -> Bool {
         let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        if targetAccountId == guestAccountId { return true }
         guard targetAccountId != guestAccountId,
               let guestDir = directoryURL(accountId: guestAccountId) else { return false }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: guestDir.path) else {
@@ -2593,7 +3128,6 @@ enum BearySyncConflictSnapshotStore {
             let entryId = guestSnapshots.first?.entryId
                 ?? String(name.dropLast(".json".count))
             if BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
-                try? FileManager.default.removeItem(at: sourceURL)
                 continue
             }
             var merged = loadConflictSnapshots(accountId: targetAccountId, entryId: entryId)
@@ -2620,7 +3154,7 @@ enum BearySyncConflictSnapshotStore {
                 ok = false
                 continue
             }
-            try? FileManager.default.removeItem(at: sourceURL)
+            // 单桶后 guest 即活桶，不清源。
         }
         return ok
     }
@@ -2631,6 +3165,7 @@ enum BearySyncConflictSnapshotStore {
 /// 空数组文件是有意义的“已同步、回收站为空”，只有文件缺失/损坏才回网络；空了不删文件。
 enum BearyTrashSyncStore {
     static let directoryPrefix = "beary_trash_sync"
+    static let localBucketAccountId = -1
 
     /// 复用 coder（B-P1-4）：plain（默认）共享实例——旧版落盘与单测 legacy JSON
     /// 均为驼峰键，不可经 snake coder 重写（snake 口径已走 BearyJSON）；
@@ -2652,8 +3187,18 @@ enum BearyTrashSyncStore {
     }
 
     static func accountDir(accountId: Int) -> URL? {
+        legacyAccountDir(accountId: localBucketAccountId)
+    }
+
+    /// 存量账号桶目录（迁移/测试播种用，日常读写不走这里）。
+    static func legacyAccountDir(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
+    }
+
+    static func legacyBackupDir(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("\(directoryPrefix)_\(accountId).bak", isDirectory: true)
     }
 
     static func fileURL(accountId: Int) -> URL? {
@@ -2670,7 +3215,7 @@ enum BearyTrashSyncStore {
     /// 同步状态文件（BearySyncStateRecord）：与回收站目录平行的单文件，不进桶目录。
     static func stateFileURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
-        return base.appendingPathComponent("\(directoryPrefix)_\(accountId)_state.json")
+        return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId)_state.json")
     }
 
     private static func loadAllFile(url: URL?) -> [TrashItem]? {
@@ -2988,9 +3533,64 @@ enum BearyTrashSyncStore {
     /// 时用输家的。示例篇不并。任一侧文件在却解不出即失败
     /// 保留源（不拿空集覆盖）；写盘成功才清游客源桶。
     /// 锁内读-改-写与全部回收站写盘同锁。
+    /// 单桶迁移：存量账号回收站并入单桶，源不删。同 id deletedAt 新者胜，
+    /// 输家非暗格/上锁且文字不同存冲突副本，隐私标记取或。
+    @discardableResult
+    static func mergeLegacyTrash(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == localBucketAccountId { return true }
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard let sourceDir = legacyAccountDir(accountId: sourceAccountId) else { return false }
+        let sourceURL = sourceDir.appendingPathComponent("trash.json")
+        let sourceBackupURL = sourceDir.appendingPathComponent("trash.json.bak")
+        guard FileManager.default.fileExists(atPath: sourceURL.path)
+                || FileManager.default.fileExists(atPath: sourceBackupURL.path) else { return true }
+        guard let sourceItems = loadAllFile(url: sourceURL) ?? loadAllFile(url: sourceBackupURL) else { return false }
+        let incoming = sourceItems.filter {
+            !BearyEntrySyncStore.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
+        }
+        if incoming.isEmpty { return true }
+        if let targetURL = fileURL(accountId: localBucketAccountId),
+           FileManager.default.fileExists(atPath: targetURL.path),
+           loadAll(accountId: localBucketAccountId) == nil {
+            return false
+        }
+        var merged = loadAll(accountId: localBucketAccountId) ?? []
+        for sourceItem in incoming {
+            var incomingItem = sourceItem
+            incomingItem.isLocalOrigin = true
+            guard let index = merged.firstIndex(where: { $0.id == incomingItem.id }) else {
+                merged.append(incomingItem)
+                continue
+            }
+            let existing = merged[index]
+            let textDiffers = (incomingItem.content ?? "") != (existing.content ?? "")
+                || (incomingItem.title ?? "") != (existing.title ?? "")
+            let incomingWins = (incomingItem.deletedAt ?? 0) > (existing.deletedAt ?? 0)
+            var winner = incomingWins ? incomingItem : existing
+            let loser = incomingWins ? existing : incomingItem
+            if textDiffers && !loser.isVaulted && !loser.isFaceLocked
+                && !winner.isVaulted && !winner.isFaceLocked
+                && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                    accountId: localBucketAccountId, entryId: incomingItem.id,
+                    content: loser.content ?? "", title: loser.title) {
+                return false
+            }
+            winner.isVaulted = existing.isVaulted || incomingItem.isVaulted
+            winner.isFaceLocked = existing.isFaceLocked || incomingItem.isFaceLocked
+            winner.isDeviceOnly = existing.isDeviceOnly || incomingItem.isDeviceOnly
+            if winner.entrySnapshot == nil { winner.entrySnapshot = loser.entrySnapshot }
+            merged[index] = winner
+        }
+        merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        noteTrashWrite()
+        return publishTrashFileAtomically(accountId: localBucketAccountId, items: merged)
+    }
+
     @discardableResult
     static func mergeGuestTrash(into targetAccountId: Int) -> Bool {
         let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        if targetAccountId == guestAccountId { return true }
         guard targetAccountId != guestAccountId else { return false }
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
@@ -3056,12 +3656,7 @@ enum BearyTrashSyncStore {
     /// 清游客回收站源桶（调用方须已持 trashFileLock；只删桶
     /// 目录与状态文件，不走 purgeAccount 免得重入锁）。
     private static func purgeGuestTrashSource(guestAccountId: Int) {
-        if let dir = accountDir(accountId: guestAccountId) {
-            try? FileManager.default.removeItem(at: dir)
-        }
-        if let stateURL = stateFileURL(accountId: guestAccountId) {
-            try? FileManager.default.removeItem(at: stateURL)
-        }
+        // 单桶后 guest 即活桶，清源等于删活回收站；保留空实现。
     }
 
     /// 恢复/彻底删除：按 id 清桶（桶不存在时不建桶；空桶保留空数组文件）。

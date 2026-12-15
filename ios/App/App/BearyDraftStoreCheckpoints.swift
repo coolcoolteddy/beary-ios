@@ -7,7 +7,7 @@ extension BearyDraftStore {
     /// 检查点文件名：entryId 只留字母/数字/-/_，其余字符换成 "-"，防路径穿越；
     /// 按账号分桶，与草稿 v3 文件同目录（Application Support）。
     private static func editCheckpointFileURL(entryId: String, forAccount accountId: Int?) -> URL? {
-        guard let accountId = accountId, !entryId.isEmpty else { return nil }
+        guard !entryId.isEmpty else { return nil } // 单桶：检查点恒 -1
         guard let base = FileManager.appSupportDirectory else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
@@ -17,7 +17,7 @@ extension BearyDraftStore {
         for scalar in entryId.unicodeScalars {
             safeEntryId.append(allowed.contains(scalar) ? Character(scalar) : "-")
         }
-        let fileName = "beary_edit_checkpoint_\(accountId)_\(safeEntryId).json"
+        let fileName = "beary_edit_checkpoint_-1_\(safeEntryId).json"
         let url = base.appendingPathComponent(fileName)
         let dirPath = base.standardized.path
         let filePath = url.standardized.path
@@ -54,7 +54,7 @@ extension BearyDraftStore {
         guard let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
         let checkpoint = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: data)
-        if let checkpoint = checkpoint, checkpoint.entryId == entryId, checkpoint.accountId == accountId {
+        if let checkpoint = checkpoint, checkpoint.entryId == entryId, (checkpoint.accountId == -1 || checkpoint.accountId == (accountId ?? -1)) {
             lastEditCheckpointError = nil
             return checkpoint
         }

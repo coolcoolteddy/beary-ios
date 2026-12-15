@@ -251,12 +251,12 @@ final class PastSelfStore {
         self.defaults = defaults
     }
 
-    private var storageKey: String { "beary.pastSelf.v1.\(userId)" }
+    private var storageKey: String { "beary.pastSelf.v1.-1" }
 
     /// 审计新一轮 05：上一份好数据的备份 key。UserDefaults 里没有文件，
     /// 备份不用文件 .bak，另用独立 key 存上一次成功写入前的原始数据
     /// （只存能解码的；损坏的原始数据不进备份，它原样留在主 key 里）。
-    private var backupKey: String { "beary.pastSelf.v1.\(userId).bak" }
+    private var backupKey: String { "beary.pastSelf.v1.-1.bak" }
 
     /// 审计新一轮 05：读取结果——“确实没有记录”和“原始记录读取失败”
     /// 必须分开，此前两条路径都回 []，调用方分不出来。

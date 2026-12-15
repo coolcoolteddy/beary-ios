@@ -335,12 +335,19 @@ extension BearySettingsViewController {
         let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
         let autoplayRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row
+        // 清除本机数据（2026-12-15 单桶定版）：卡末行，游客也可见
+        // （本组搭建不按登录态藏行）；注销只删服务器账号，清本机
+        // 日记走这一行。无现成垃圾桶图标可用，先不补图标、不带箭头
+        // （点按直接进确认，不进子页），图标待预览时与现有图标对过再定。
+        let clearLocalContent = makeRow(title: NSLocalizedString("settings.clear_local_data.title", comment: ""))
+        let clearLocalButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.clear_local_data.title", comment: ""), target: self, action: #selector(clearLocalDataButtonTapped))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.data_sync_group", comment: ""), rows: [
             makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
             makeSettingsTappableRow(content: qualityContent, button: qualityButton),
             autoplayRow,
+            makeSettingsTappableRow(content: clearLocalContent, button: clearLocalButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }

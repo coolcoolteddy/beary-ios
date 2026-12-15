@@ -34,8 +34,9 @@ extension BearyDraftStore {
     /// 件缺失时先读穿旧全局 v3 文件，旧草稿不会在窗口内误显为空；迁移任务
     /// 与 ioQueue 内写任务同队列串行，不插队。
     static func setAccount(_ id: Int?, onLegacyMigrated: ((Bool) -> Void)? = nil) {
-        currentAccountId = id
-        guard let id = id else { return }
+        // 单桶（2026-12-15）：草稿不认账号，恒本地桶；入参只作触发旧迁移。
+        currentAccountId = SessionManager.localAccountId
+        let id = SessionManager.localAccountId
         ioQueue.async {
             let migrated = Self.migrateLegacyFiles(for: id)
             if migrated {
@@ -131,11 +132,70 @@ extension BearyDraftStore {
             if draft.updatedAt > existing.updatedAt {
                 result[index] = draft
             }
+            // 重试幂等：输家副本已在结果里（内容同、id 已换新）
+            // 就不再造一份，整桶重试不累积冲突草稿。
+            var loserBody = loser
+            loserBody.draftId = ""
+            loserBody.clientReq = ""
+            loserBody.updatedAt = 0
+            let copyExists = result.contains { candidate in
+                guard candidate.draftId != draft.draftId else { return false }
+                var candidateBody = candidate
+                candidateBody.draftId = ""
+                candidateBody.clientReq = ""
+                candidateBody.updatedAt = 0
+                return sameContent(candidateBody, loserBody)
+            }
+            if copyExists { continue }
             loser.draftId = newDraftId()
             loser.clientReq = newClientReq()
             result.append(loser)
         }
         return result
+    }
+
+    /// 单桶迁移：存量账号草稿整库并入单桶（mergedDrafts 并集＋冲突副本），
+    /// 草稿图目录逐文件拷入（目标同名优先），源不删。调用方须已持 writeLock
+    /// 或在启动迁移串行上下文调用。
+    @discardableResult
+    static func mergeLegacyDraftBucket(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == SessionManager.localAccountId { return true }
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let sourceURL = base.appendingPathComponent("beary_draft_v3_\(sourceAccountId).json")
+        var ok = true
+        if FileManager.default.fileExists(atPath: sourceURL.path) {
+            guard let sourceData = try? Data(contentsOf: sourceURL),
+                  let sourceDrafts = try? JSONDecoder().decode([BearyDraft].self, from: sourceData) else { return false }
+            if !sourceDrafts.isEmpty {
+                var targetDrafts: [BearyDraft] = []
+                if let targetURL = fileURL(for: SessionManager.localAccountId),
+                   FileManager.default.fileExists(atPath: targetURL.path) {
+                    guard let targetData = try? Data(contentsOf: targetURL),
+                          let decoded = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+                    targetDrafts = decoded
+                }
+                guard saveAll(mergedDrafts(target: targetDrafts, incoming: sourceDrafts),
+                              forAccount: SessionManager.localAccountId) else { return false }
+                noteCommittedWrite()
+            }
+        }
+        let sourceImageDir = base.appendingPathComponent("beary_draft_images_\(sourceAccountId)", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sourceImageDir.path),
+           let targetImageDir = BearyDraftImageStore.directory(forAccount: SessionManager.localAccountId) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceImageDir.path) else { return false }
+            for name in names {
+                let destination = targetImageDir.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                do {
+                    try FileManager.default.createDirectory(at: targetImageDir, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: sourceImageDir.appendingPathComponent(name), to: destination)
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    ok = false
+                }
+            }
+        }
+        return ok
     }
 
     /// 本地免登：未登录本地桶（localAccountId）的草稿并入本号桶。
@@ -145,6 +205,8 @@ extension BearyDraftStore {
     /// 文件，下次切号再跑即重试。写盘成功才删源。
     /// 图片目录只在草稿合并成功后并（见 mergeLocalImageDir），免得图先走了、草稿还在旧桶。
     static func mergeLocalDraftBucket(into accountId: Int) -> Bool {
+        // 单桶后源即活桶，自并会删活草稿；恒空操作。
+        return true
         guard let localURL = fileURL(for: SessionManager.localAccountId),
               FileManager.default.fileExists(atPath: localURL.path),
               let targetURL = fileURL(for: accountId) else { return false }

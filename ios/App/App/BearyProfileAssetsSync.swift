@@ -217,7 +217,7 @@ enum BearyProfileAssetsStore {
     private static let mutationLock = NSLock()
 
     static func key(accountId: Int) -> String {
-        "beary.v2.profileAssets.\(accountId)"
+        "beary.v2.profileAssets.-1"
     }
 
     /// 本机稳定 deviceId（头像 LWW 破平局用）：首次生成后落盘复用，
@@ -546,6 +546,25 @@ enum BearyProfileAssetsStore {
         guard merged != account else { return false }
         save(merged, accountId: accountId)
         postChanged()
+        return true
+    }
+
+    /// 单桶迁移：存量账号 profile-assets 整集（头像/表情/评论）并入单桶，
+    /// 源键不删。示例篇评论不并。
+    @discardableResult
+    static func mergeLegacySet(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == -1 { return true }
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard let data = UserDefaults.standard.data(forKey: "beary.v2.profileAssets.\(sourceAccountId)") else { return true }
+        guard var source = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return false }
+        source.comments.removeAll { sampleEntryIds.contains($0.entryId) }
+        let local = set(accountId: -1)
+        let merged = BearyProfileAssetsSet.merge(local: local, remote: source)
+        if merged != local {
+            save(merged, accountId: -1)
+            postChanged()
+        }
         return true
     }
 

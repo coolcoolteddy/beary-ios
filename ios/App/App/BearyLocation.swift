@@ -298,7 +298,7 @@ enum BearyLocationDisplayNames {
 
     private static func diskURL(accountId: Int) -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("beary_geocode_cache_\(accountId).json")
+            .appendingPathComponent("beary_geocode_cache_-1.json")
     }
 
     /// 按当前账号桶载入落盘缓存（调用方须在主线程，与本枚举既有口径

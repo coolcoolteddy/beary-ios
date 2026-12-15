@@ -98,12 +98,14 @@ extension BearyLANSync {
             connection.request(hello) { result in
                 switch result {
                 case .success(let reply):
+                    // The reply's accountId is not checked (single bucket:
+                    // pairing belongs to the device, not an account); the
+                    // PSK handshake plus the expected peer ID are the gate.
+                    // We still send our uid above for older peers.
                     guard let payload = reply.payload,
                           let peerDeviceId = payload["peerDeviceId"] as? String,
-                          let peerAccountId = payload["accountId"] as? Int,
                           let proto = payload["proto"] as? Int,
                           peerDeviceId == expectedPeerDeviceId,
-                          peerAccountId == self.accountId,
                           proto == BearyLANConstants.protocolVersion else {
                         connection.close()
                         completeOnce(.failure(.unauthorized))

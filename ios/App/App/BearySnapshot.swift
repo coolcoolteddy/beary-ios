@@ -157,7 +157,7 @@ enum BearySnapshotCache {
     }
 
     private static func fileURL(accountId: Int, entryId: String) -> URL? {
-        baseDirectory()?.appendingPathComponent("\(filePrefix)\(accountId)_\(safeEntryId(entryId)).json")
+        baseDirectory()?.appendingPathComponent("\(filePrefix)-1_\(safeEntryId(entryId)).json")
     }
 
     /// 读缓存（ioQueue 解码、主线程回包）；无文件／损坏／已 purge 回 nil。
@@ -196,7 +196,7 @@ enum BearySnapshotCache {
         bumpGeneration(for: accountId)
         ioQueue.async {
             guard let base = baseDirectory() else { return }
-            let prefix = "\(filePrefix)\(accountId)_"
+            let prefix = "\(filePrefix)-1_"
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
             for name in names where name.hasPrefix(prefix) {
                 try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
@@ -208,7 +208,7 @@ enum BearySnapshotCache {
     /// 刚写的这份修改时间最新、不会被自己挤掉。
     private static func enforceLimit(accountId: Int) {
         guard let base = baseDirectory() else { return }
-        let prefix = "\(filePrefix)\(accountId)_"
+        let prefix = "\(filePrefix)-1_"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
         let files = names.filter { $0.hasPrefix(prefix) }.map { name -> (url: URL, modified: Date) in
             let url = base.appendingPathComponent(name)

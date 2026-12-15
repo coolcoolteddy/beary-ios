@@ -503,82 +503,17 @@ final class SessionManager {
     /// 用户自己 iCloud 里的数据不在此清，注销 toast 文案已按此收口，
     /// 不再说全部删除。
     func clearLocalDataForDeletedAccount(accountId: Int) {
-        // 媒体引用集先扫（删桶前）：该账号名下 JSON 里引用的内容
-        // 哈希，减去其他桶 JSON 仍引用的，才是可删集。取不到
-        // base 时引用集为空、共享媒体不动（不误伤），图片/实况
-        // 账号桶照清。
-        let base = FileManager.appSupportDirectory
-        var mediaHashesToPurge: Set<String> = []
-        if let base = base {
-            mediaHashesToPurge = Self.deletedAccountMediaHashes(base: base, accountId: accountId)
-        }
-        // 图片/实况走各自 purgeAccount 的代次屏障，在途写入不会把
-        // 已清的账号桶写回来。
-        BearyImageLoader.shared.purgeAccount(accountId)
-        BearyLivePhotoLoader.shared.purgeAccount(accountId)
-        BearyCloudKitSync.purgeMediaFiles(hashes: mediaHashesToPurge)
-        // 搜索索引同步关库删文件；小组件／本地通知按归属清。
-        BearyMineSearchIndex.shared.purge(accountId: accountId)
+        // 单桶（2026-12-15）：注销只删服务器账号与登录态，本地日记
+        // 不动（日记不认账号）。这里只清账号资产：转录同意/额度、
+        // 小组件与本地通知归属、资料缓存。清本机日记走设置里独立的
+        // 「清除本机数据」（Face ID＋二次确认），与注销是两个动作。
         BearyWidgetSnapshotWriter.purgeForDeletedAccount(accountId: accountId)
         BearyLocalNotifications.shared.purgeForDeletedAccount(accountId: accountId)
-        // 日历／统计／照片缓存先走各自 purge 的代次屏障（弃写排队
-        // 中的写），文件本身再随下方名单同步删，不等异步队列。
-        BearyCalendarSnapshotStore.purge(accountId: accountId)
-        BearyProfileStatsCache.purge(bucket: "\(accountId)")
-        BearyProfilePhotosCache.purge(bucket: "\(accountId)")
-        guard let base = base else { return }
-        let names = [
-            "beary_entry_sync_\(accountId)",
-            "beary_entry_sync_\(accountId).staging",
-            "beary_entry_sync_\(accountId).bak",
-            "beary_entry_sync_\(accountId)_state.json",
-            "beary_draft_v3_\(accountId).json",
-            "beary_draft_images_\(accountId)",
-            "beary_diary_books_\(accountId).json",
-            "beary_diary_book_covers_\(accountId)",
-            "beary_sync_conflict_snapshots_\(accountId)",
-            // 语音录音＋转录 sidecar 同桶；附件草稿桶与日记桶；
-            // 模板；搜索索引边车（主库已由索引 purge 关库后删，
-            // 此处兜底）；日历／统计／照片缓存文件。
-            "beary_voice_\(accountId)",
-            "beary_draft_attachments_\(accountId)",
-            "beary_entry_attachments_\(accountId)",
-            "beary_diary_templates_\(accountId).json",
-            "beary_mine_search_\(accountId).sqlite3",
-            "beary_mine_search_\(accountId).sqlite3-wal",
-            "beary_mine_search_\(accountId).sqlite3-shm",
-            "beary_mine_search_\(accountId).sqlite3-journal",
-            "beary_calendar_snapshot_\(accountId)",
-            "beary_profile_stats_cache_\(accountId).json",
-            "beary_profile_photos_cache_\(accountId).json",
-        ]
-        for name in names {
-            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
-        }
-        // 前缀扫：草稿损坏备份、编辑检查点（含 .tmp 与损坏备份，
-        // 文件名 beary_edit_checkpoint_<id>_<entryId>.json*）。
-        let prefixes = [
-            "beary_draft_v3_\(accountId).json.corrupt-",
-            "beary_edit_checkpoint_\(accountId)_",
-        ]
-        let existing = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
-        for name in existing where prefixes.contains(where: { name.hasPrefix($0) }) {
-            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
-        }
-        UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.\(accountId)")
-        // 转录同意与额度按账号记在 UserDefaults，同清。
         UserDefaults.standard.removeObject(forKey: "beary_transcript_consent_v1_\(accountId)")
         let remainingPrefix = "beary_transcript_remaining_\(accountId)_"
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(remainingPrefix) {
             UserDefaults.standard.removeObject(forKey: key)
         }
-        // 正文快照缓存按账号分桶（beary_detail_cache_<id>_*.json 等）：
-        // 此前注销不清，详情/搜索快照里的日记正文留在本机，与
-        // 「本机日记已删除」的提示不符（C8-5 残留）。
-        BearyDetailCache.purge(bucket: "\(accountId)")
-        BearySearchCache.purge(bucket: "\(accountId)")
-        // 快照列表缓存（批3支11）同为正文副本，按账号桶整清。
-        BearySnapshotCache.purge(accountId: accountId)
         BearyProfileCache.purge(bucket: "\(accountId)")
         BearyProfileCache.purgeViewerBuckets(viewerId: accountId)
     }

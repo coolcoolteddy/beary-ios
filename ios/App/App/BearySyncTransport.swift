@@ -232,12 +232,12 @@ enum BearyBookmarkSyncStore {
 
     /// Live table key (entryId -> bookmarkedAt ms).
     static func key(accountId: Int) -> String {
-        "beary.v2.bookmarks.\(accountId)"
+        "beary.v2.bookmarks.-1"
     }
 
     /// Un-bookmark tombstone table key (entryId -> un-bookmarkedAt ms).
     static func removedKey(accountId: Int) -> String {
-        "beary.v2.bookmarks.removed.\(accountId)"
+        "beary.v2.bookmarks.removed.-1"
     }
 
     /// That account's live table.
@@ -311,9 +311,42 @@ enum BearyBookmarkSyncStore {
     /// 写回并回读核对后才清游客双表——清源防再登录别的账号时
     /// 串并；任一步对不上保留游客表、下次登录重试（幂等）。
     /// 无游客记录时空操作回 true。
+    /// 单桶迁移：存量账号收藏双表并入单桶（LWW，墓碑同毫秒胜），源键不删。
+    @discardableResult
+    static func mergeLegacyBookmarks(from sourceAccountId: Int) -> Bool {
+        if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
+        let live = UserDefaults.standard.dictionary(forKey: "beary.v2.bookmarks.\(sourceAccountId)") as? [String: Int] ?? [:]
+        let removed = UserDefaults.standard.dictionary(forKey: "beary.v2.bookmarks.removed.\(sourceAccountId)") as? [String: Int] ?? [:]
+        var records: [BearyBookmarkSyncRecord] = []
+        for (entryId, at) in live where !BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
+        }
+        for (entryId, at) in removed where !BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 1))
+        }
+        guard !records.isEmpty else { return true }
+        let merged = BearyBookmarkSyncRecord.merge(
+            local: allRecords(accountId: BearyEntrySyncStore.localBucketAccountId), remote: records)
+        var newLive: [String: Int] = [:]
+        var newRemoved: [String: Int] = [:]
+        for record in merged {
+            if record.deleted == 0 { newLive[record.entryId] = Int(record.bookmarkedAt) }
+            else { newRemoved[record.entryId] = Int(record.bookmarkedAt) }
+        }
+        UserDefaults.standard.set(newLive, forKey: key(accountId: BearyEntrySyncStore.localBucketAccountId))
+        UserDefaults.standard.set(newRemoved, forKey: removedKey(accountId: BearyEntrySyncStore.localBucketAccountId))
+        guard bookmarks(accountId: BearyEntrySyncStore.localBucketAccountId) == newLive,
+              removedTable(accountId: BearyEntrySyncStore.localBucketAccountId) == newRemoved else { return false }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+        }
+        return true
+    }
+
     @discardableResult
     static func mergeGuestBookmarks(into accountId: Int) -> Bool {
         let guestAccountId = BearyEntrySyncStore.localBucketAccountId
+        if accountId == guestAccountId { return true }
         guard accountId != guestAccountId else { return false }
         let guestRecords = allRecords(accountId: guestAccountId)
             .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.entryId) }
@@ -333,8 +366,7 @@ enum BearyBookmarkSyncStore {
         UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
         guard bookmarks(accountId: accountId) == live,
               removedTable(accountId: accountId) == removed else { return false }
-        UserDefaults.standard.removeObject(forKey: key(accountId: guestAccountId))
-        UserDefaults.standard.removeObject(forKey: removedKey(accountId: guestAccountId))
+        // 单桶后 guest 即活桶，不清源。
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
         }
@@ -399,7 +431,7 @@ enum BearyTombstoneStore {
     private static let lock = NSLock()
 
     private static func key(accountId: Int) -> String {
-        "beary.tombstone.pending.\(accountId)"
+        "beary.tombstone.pending.-1"
     }
 
     private static func load(accountId: Int) -> [String: String] {
