@@ -188,7 +188,7 @@ extension BearyTimelineViewController {
         container.addSubview(stateView)
         NSLayoutConstraint.activate([
             stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             stateView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: BearySpace.lg),
             stateView.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -BearySpace.lg),
         ])

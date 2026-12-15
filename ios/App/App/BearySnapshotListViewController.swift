@@ -135,7 +135,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySheetChrome.listBottomPadding),
 
             emptyStateView.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: tableView.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
 

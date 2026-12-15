@@ -75,7 +75,6 @@ final class BearyConflictSnapshotsViewController: UIViewController {
     private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let listStack = UIStackView()
     private let emptyStateView = BearyStateView()
-    private let emptyTopSpacer = UIView()
 
     // MARK: - 生命周期
 
@@ -147,12 +146,14 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         headerRow.addArrangedSubview(headerSpacer)
         contentStack.addArrangedSubview(headerRow)
         contentStack.addArrangedSubview(listStack)
-        emptyTopSpacer.backgroundColor = .clear
-        emptyTopSpacer.translatesAutoresizingMaskIntoConstraints = false
-        emptyTopSpacer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        emptyTopSpacer.isHidden = true
-        contentStack.addArrangedSubview(emptyTopSpacer)
-        contentStack.addArrangedSubview(emptyStateView)
+        // 空态／失败态光学中心（规范 §9 上移 40），不进滚动栈顶部堆叠。
+        view.addSubview(emptyStateView)
+        NSLayoutConstraint.activate([
+            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
     }
@@ -239,7 +240,6 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         let hasItems = !snapshots.isEmpty
         BearyMotion.setHidden(!hasItems, on: listStack)
         emptyStateView.isHidden = hasItems
-        emptyTopSpacer.isHidden = hasItems
     }
 
     /// 行卡片（收藏页同款结构：摘要＋时间；行尾垃圾桶删单条）。

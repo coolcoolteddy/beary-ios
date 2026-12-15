@@ -19,7 +19,6 @@ extension BearyTrashViewController {
             (row as? BearyTrashSkeletonRowView)?.setShimmerActive(showSkeleton)
         }
         emptyStateView.isHidden = hasItems || trashLoading || trashFirstLoadFailed || trashLoginEmpty || trashStaleEmpty
-        emptyTopSpacer.isHidden = emptyStateView.isHidden
         // B-G14（页顶说明行已删，Li 2026-11-23 定）：空态下 headerRow 后的 6pt
         // 间距会叠在 40pt 垫上（46pt），故空态用 0、只剩垫的 40pt；非空态恢复 6。
         contentStack.setCustomSpacing(emptyStateView.isHidden ? 6 : 0, after: headerRow)
