@@ -25,6 +25,9 @@ struct MCPKeyItem: Codable {
     var lastUsedAt: Int64?
     var callCount: Int?
     var revokedAt: Int64?
+    /// 权限档（2026-12-15 MCP 完整化）：read=只读／write=读写；
+    /// 存量 key 服务端默认 write，旧回包缺字段时 nil 按读写显示。
+    var scope: String?
 }
 
 /// MCP key 新建回包（POST /mcp/api/keys）：完整 key 只在这里出现一次。
@@ -35,6 +38,7 @@ struct MCPKeyCreateResponse: Decodable {
     var keyPrefix: String?
     var name: String?
     var createdAt: Int64?
+    var scope: String?
     var error: String?
     var message: String?
 }
@@ -110,11 +114,12 @@ extension BearyAPI {
         }
     }
 
-    /// MCP key 新建：POST /mcp/api/keys {name}（需登录；name 可空，服务端默认“豆包”）。
+    /// MCP key 新建：POST /mcp/api/keys {name, scope}（需登录；name 可空，
+    /// 服务端默认“豆包”；scope=read 只读／write 读写，缺省读写）。
     /// 完整 key 只在回包里出现一次，调用方只拿去当页展示，不记日志、不落盘。
     @discardableResult
-    func mcpKeyCreate(name: String?, completion: @escaping (Result<MCPKeyCreateResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        var body: [String: Any] = [:]
+    func mcpKeyCreate(name: String?, scope: String = "write", completion: @escaping (Result<MCPKeyCreateResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["scope": scope == "read" ? "read" : "write"]
         if let name = name, !name.isEmpty { body["name"] = name }
         return perform("/mcp/api/keys", method: "POST", jsonBody: body) { [weak self] data, status, error in
             guard let self = self else { return }
@@ -174,15 +179,197 @@ extension BearyAPI {
 // created_at DESC）；POST /beary/api/mcp-inbox/ack {ids:[...]} →
 // 服务端立刻删该篇（Li 定：一台设备拉到确认即删，未 ACK 永不删）。
 // 鉴权走登录会话（非 MCP key）。
+// 2026-12-15 MCP 完整化：create 可带 date（补记日）／book_name
+// （日记本名）／location_name（地点名，后者 Entry 已有字段直解）；
+// date／book_name 不是 Entry 字段，单独解在 MCPInboxItem 上，
+// 落本地时由 BearyMCPInboxSync 认（改 createdAt 到该日、按名找本
+// 指派），不进 Entry 模型、不随同步载荷外发。
+
+/// 收件箱一篇：Entry 本体 + MCP create 的附加指定（均可空）。
+struct MCPInboxItem: Decodable {
+    var entry: Entry
+    /// 指定日期（yyyy-MM-dd，补记）；缺失用服务端 created_at。
+    var date: String?
+    /// 指定日记本名；本机无此名本时落未分类，不新建本。
+    var bookName: String?
+    /// 指定日记本 id（服务端若直给优先于名字）。
+    var bookId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case date, bookName, bookId
+    }
+
+    init(entry: Entry) {
+        self.entry = entry
+        self.date = nil
+        self.bookName = nil
+        self.bookId = nil
+    }
+
+    init(from decoder: Decoder) throws {
+        entry = try Entry(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        date = try container.decodeIfPresent(String.self, forKey: .date)
+        bookName = try container.decodeIfPresent(String.self, forKey: .bookName)
+        bookId = try container.decodeIfPresent(String.self, forKey: .bookId)
+    }
+}
+
+private struct MCPInboxListResponse: Decodable {
+    var entries: [MCPInboxItem]?
+}
+
 extension BearyAPI {
 
-    func mcpInboxList(limit: Int, completion: @escaping (Result<[Entry], APIError>) -> Void) {
-        request("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"]) { (result: Result<EntryList, APIError>) in
+    func mcpInboxList(limit: Int, completion: @escaping (Result<[MCPInboxItem], APIError>) -> Void) {
+        request("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"]) { (result: Result<MCPInboxListResponse, APIError>) in
             completion(result.map { $0.entries ?? [] })
         }
     }
 
     func mcpInboxAck(ids: [String], completion: @escaping (Result<Void, APIError>) -> Void) {
         requestVoid("/beary/api/mcp-inbox/ack", method: "POST", jsonBody: ["ids": ids], completion: completion)
+    }
+}
+
+// MCP 调用记录（2026-12-15 MCP 完整化）：GET /mcp/api/calls，
+// 只回元数据（time/tool/status），不含正文与参数；设置页 MCP
+// 页列最近记录。time 毫秒时间戳（服务端也可能给秒／ISO 串，
+// 解码三态容错，展示层统一成 Date）。
+
+struct MCPCallItem: Decodable {
+    var time: Int64?
+    var tool: String?
+    var status: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case time, tool, status, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tool = try container.decodeIfPresent(String.self, forKey: .tool)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        if let ms = (try? container.decodeIfPresent(Int64.self, forKey: .time)) ?? nil {
+            time = ms < 100_000_000_000 ? ms * 1000 : ms
+        } else if let text = (try? container.decodeIfPresent(String.self, forKey: .time)) ?? nil {
+            time = Self.parseTime(text)
+        } else if let ms = (try? container.decodeIfPresent(Int64.self, forKey: .createdAt)) ?? nil {
+            time = ms < 100_000_000_000 ? ms * 1000 : ms
+        } else {
+            time = nil
+        }
+    }
+
+    private static func parseTime(_ text: String) -> Int64? {
+        if let number = Int64(text) {
+            return number < 100_000_000_000 ? number * 1000 : number
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) {
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        formatter.formatOptions = [.withInternetDateTime]
+        if let date = formatter.date(from: text) {
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        return nil
+    }
+}
+
+private struct MCPCallListResponse: Decodable {
+    var ok: Bool?
+    var calls: [MCPCallItem]?
+    var items: [MCPCallItem]?
+    var error: String?
+    var message: String?
+}
+
+extension BearyAPI {
+
+    /// MCP 调用记录：GET /mcp/api/calls（需登录；最近在前）。
+    @discardableResult
+    func mcpCallList(completion: @escaping (Result<[MCPCallItem], APIError>) -> Void) -> URLSessionDataTask? {
+        return perform("/mcp/api/calls", method: "GET") { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(MCPCallListResponse.self, from: data) {
+                if resp.ok == true || resp.calls != nil || resp.items != nil {
+                    completion(.success(resp.calls ?? resp.items ?? []))
+                    return
+                }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_calls_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+}
+
+// MCP 指令队列（2026-12-15 MCP 完整化，定版 plan-final）：
+// AI 工具调用在服务端入队，App 登录会话原子 claim 一批
+// （GET /beary/api/mcp-commands，租约 120s），本地执行后
+// POST /beary/api/mcp-commands/result 回传结果。payload／result
+// 形状随工具变，本层只透传原始 JSON 对象，解析与执行在
+// BearyMCPCommandSync（App target）；服务端未部署时 404，
+// 调用方静默失败、下轮重试。
+
+extension BearyAPI {
+
+    /// 原子 claim 一批待执行指令：回原始 JSON（{commands:[...]}）。
+    func mcpCommandsClaim(completion: @escaping (Result<[String: Any], APIError>) -> Void) {
+        perform("/beary/api/mcp-commands", method: "GET") { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data,
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if (200...299).contains(status) {
+                    completion(.success(object))
+                } else {
+                    completion(.failure(.http(status, self.errorSnippet(from: data))))
+                }
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// 回传一条指令结果：{id, command_id, status, ok, result, error}。
+    /// id 与 command_id 同值双写，服务端认哪个都行；status=done／failed。
+    func mcpCommandResult(id: String, status: String, result: [String: Any],
+                          completion: @escaping (Result<Void, APIError>) -> Void) {
+        let ok = status == "done"
+        let idValue: Any = Int(id) ?? id
+        var body: [String: Any] = [
+            "id": idValue,
+            "command_id": idValue,
+            "status": status,
+            "ok": ok,
+            "result": result,
+        ]
+        if let error = result["error"] as? String {
+            body["error"] = error
+        }
+        requestVoid("/beary/api/mcp-commands/result", method: "POST", jsonBody: body, completion: completion)
     }
 }

@@ -12,6 +12,9 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     private var freshKey: String?
     /// 新建在途（防重复点按）。
     private var isCreatingKey = false
+    /// 调用记录（nil = 还没拉到；只元数据 time/tool/status）。
+    private var calls: [MCPCallItem]?
+    private var callsFailed = false
 
     init() { super.init(title: NSLocalizedString("settings.security.mcp_title", comment: "")) }
 
@@ -32,6 +35,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         // 离开本页再回来：刚建好的 key 不再显示（只出现一次）。
         freshKey = nil
         refreshKeys()
+        refreshCalls()
         render()
     }
 
@@ -47,6 +51,23 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     self.keysFailed = false
                 case .failure:
                     self.keysFailed = true
+                }
+                self.render()
+            }
+        }
+    }
+
+    /// 拉调用记录（失败只记态、不弹 toast，key 区照常可用）。
+    private func refreshCalls() {
+        BearyAPI.shared.mcpCallList { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let items):
+                    self.calls = items
+                    self.callsFailed = false
+                case .failure:
+                    self.callsFailed = true
                 }
                 self.render()
             }
@@ -98,6 +119,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 } else {
                     details.append(NSLocalizedString("settings.security.mcp_never_used", comment: ""))
                 }
+                details.append(NSLocalizedString(item.scope == "read" ? "settings.security.mcp_scope_read" : "settings.security.mcp_scope_write", comment: ""))
                 details.append(String(format: NSLocalizedString("settings.security.mcp_calls", comment: ""), item.callCount ?? 0))
                 if item.revokedAt != nil {
                     details.append(NSLocalizedString("settings.security.mcp_revoked", comment: ""))
@@ -126,6 +148,41 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             }
         }
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_title", comment: ""), rows: keyRows))
+
+        // 调用记录：最近在前，只显时间／工具／状态（元数据）。
+        var callRows: [UIView] = []
+        if callsFailed {
+            let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+            label.text = NSLocalizedString("settings.security.mcp_calls_failed", comment: "")
+            callRows.append(label)
+        } else if let calls = calls {
+            if calls.isEmpty {
+                let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+                label.text = NSLocalizedString("settings.security.mcp_calls_empty", comment: "")
+                callRows.append(label)
+            }
+            for call in calls.prefix(50) {
+                let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
+                titleLabel.text = call.tool ?? NSLocalizedString("settings.security.mcp_title", comment: "")
+                var details: [String] = []
+                if let time = call.time {
+                    details.append(BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(time) / 1000.0)))
+                }
+                if let status = call.status, !status.isEmpty {
+                    details.append(status)
+                }
+                let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+                detailLabel.text = details.joined(separator: " · ")
+                let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+                textStack.axis = .vertical
+                textStack.spacing = BearySpace.xs
+                textStack.alignment = .fill
+                callRows.append(textStack)
+            }
+        }
+        if !callRows.isEmpty {
+            contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_calls_title", comment: ""), rows: callRows))
+        }
     }
 
     // MARK: - 接口地址／新 key 复制
@@ -159,18 +216,22 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             textField.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel))
-        alert.addAction(UIAlertAction(title: NSLocalizedString("settings.security.mcp_create_action", comment: ""), style: .default) { [weak self, weak alert] _ in
-            guard let self = self else { return }
-            let name = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.createKey(name: name)
-        })
+        // scope 选择：只读只能查、读写可改删（服务端按 scope 过滤工具）。
+        for (titleKey, scope) in [("settings.security.mcp_create_write", "write"),
+                                  ("settings.security.mcp_create_read", "read")] {
+            alert.addAction(UIAlertAction(title: NSLocalizedString(titleKey, comment: ""), style: .default) { [weak self, weak alert] _ in
+                guard let self = self else { return }
+                let name = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.createKey(name: name, scope: scope)
+            })
+        }
         present(alert, animated: BearyMotion.animated(true))
     }
 
-    private func createKey(name: String?) {
+    private func createKey(name: String?, scope: String) {
         guard !isCreatingKey else { return }
         isCreatingKey = true
-        BearyAPI.shared.mcpKeyCreate(name: name) { [weak self] result in
+        BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isCreatingKey = false
