@@ -336,7 +336,8 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         button.setEnabledVisual(filled && testState != .testing)
     }
 
-    /// 一行输入：标题＋输入框（上下排布，框高 44pt 命中目标）。
+    /// 一行输入：标题＋输入框（上下排布；框走共享 BearyInputContainer：
+    /// surface2 底、通用最小高 48、聚焦阴影，与通用输入框同口径）。
     private func makeField(
         titleKey: String, placeholderKey: String, text: String,
         keyboardType: UIKeyboardType, textContentType: UITextContentType?,
@@ -371,8 +372,6 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         field.isSecureTextEntry = isSecure
         // 测试中锁定表单，免得测的是旧值、存的是新值。
         field.isEnabled = testState != .testing
-        // 最小 44（命中目标），大字号下随字长高不裁字（原等式固定高）。
-        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         BearyFormField.configure(
             field,
             placeholder: NSLocalizedString(placeholderKey, comment: ""),
@@ -383,7 +382,8 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             changeTarget: self,
             changeAction: changeAction
         )
-        let stack = UIStackView(arrangedSubviews: [titleLabel, field])
+        let fieldContainer = BearyInputContainer(content: field, fixedHeight: BearyInputMetrics.standardHeight)
+        let stack = UIStackView(arrangedSubviews: [titleLabel, fieldContainer])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = BearySpace.sm

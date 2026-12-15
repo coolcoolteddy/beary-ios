@@ -22,16 +22,17 @@ extension BearyEditProfileViewController {
         return labelValue
     }
 
-    /// F15：表单行包容器（网页 ed-row 口径：上下 15 内边距）。
+    /// F15：表单行包容器（上下 7 内边距＋输入容器最小高 44，行总高 58
+    /// 与原 15＋28＋15 同值，命中区由 28 补到 44）。
     /// 字段内联提示行（数据同步审阅 #10）：位置与上下边距走表单行同款
-    /// （文案左缘 72 = 标签 58＋间隙 14，与输入框左缘对齐）；默认隐藏，
+    /// （文案左缘 86 = 标签 58＋间隙 14＋容器内边距 14，与输入文字左缘对齐）；默认隐藏，
     /// stack 会收起。约束只用 constant，不走 stack spacing（lint 口径）。
     func makeFieldHintWrap(label: UILabel) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 72),
+            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 86),
             label.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
             label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 8),
             label.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
@@ -46,10 +47,10 @@ extension BearyEditProfileViewController {
         inner.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(inner)
         NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 15),
+            inner.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 7),
             inner.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
             inner.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            inner.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -15),
+            inner.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -7),
         ])
         return wrap
     }
@@ -98,7 +99,12 @@ extension BearyEditProfileViewController {
             avatarCamBadge.bottomAnchor.constraint(equalTo: avatarWrap.bottomAnchor, constant: 2),
         ])
         // F15：表单（网页 ed-form 口径：顶边线 + 58 标签行 + 行分隔线）。
-        let nameRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.name_label", comment: "")), nameField])
+        // 输入走共享容器：surface2 底、行内最小高 44、聚焦阴影、错误红边。
+        let nameContainer = BearyInputContainer(content: nameField, fixedHeight: BearyInputMetrics.inlineRowHeight)
+        nameFieldContainer = nameContainer
+        let signatureContainer = BearyInputContainer(content: signatureField, fixedHeight: BearyInputMetrics.inlineRowHeight)
+        signatureFieldContainer = signatureContainer
+        let nameRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.name_label", comment: "")), nameContainer])
         nameRow.translatesAutoresizingMaskIntoConstraints = false
         nameRow.axis = .horizontal
         nameRow.spacing = 14 // beary-lint: allow
@@ -108,14 +114,15 @@ extension BearyEditProfileViewController {
         handleInner.axis = .horizontal
         handleInner.spacing = 0
         handleInner.alignment = .center
-        let handleRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.handle_label", comment: "")), handleInner])
+        let handleContainer = BearyInputContainer(content: handleInner, fixedHeight: BearyInputMetrics.inlineRowHeight)
+        let handleRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.handle_label", comment: "")), handleContainer])
         handleRow.translatesAutoresizingMaskIntoConstraints = false
         handleRow.axis = .horizontal
         handleRow.spacing = 14 // beary-lint: allow
         handleRow.alignment = .center
         // 批 D 签名行：位置在名字行下方（与个人页名字下方签名行对应）、
         // 用户名行上方；与名字/用户名行同款 58 标签 + 输入框结构。
-        let signatureRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.signature_label", comment: "")), signatureField])
+        let signatureRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.signature_label", comment: "")), signatureContainer])
         signatureRow.translatesAutoresizingMaskIntoConstraints = false
         signatureRow.axis = .horizontal
         signatureRow.spacing = 14 // beary-lint: allow
@@ -192,10 +199,7 @@ extension BearyEditProfileViewController {
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
             saveButton.widthAnchor.constraint(equalToConstant: 44),
-            // U7：三输入框高度改最小 28（默认档外观不变），大字号时随字长高、不裁字。
-            nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            signatureField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            handleField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            // 输入高度由容器最小高 44 定（BearyInputMetrics.inlineRowHeight），大字号随字长高。
         ])
         // 头像点按钮后加（层级最上），换头像点按不受影响。
         scrollView.addSubview(avatarTapButton)

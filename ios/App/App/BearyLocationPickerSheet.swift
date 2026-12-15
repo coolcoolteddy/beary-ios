@@ -167,7 +167,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             searchField.leftView = iconView
             searchField.leftViewMode = .always
         }
-        let fieldContainer = BearyInputContainer(content: searchField, fixedHeight: 48)
+        let fieldContainer = BearyInputContainer(content: searchField, fixedHeight: BearyInputMetrics.standardHeight)
 
         currentCard.translatesAutoresizingMaskIntoConstraints = false
         currentCard.backgroundColor = BearyColors.surface2

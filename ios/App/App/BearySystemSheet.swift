@@ -1185,12 +1185,14 @@ final class BearySheetCardView: UIView {
     ) -> UIView {
         let rowView = BearySheetSwitchRowView(toggle: toggle)
         titleLabel.text = title
-        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        // 开关标题统一定版 secondaryFont 15（原 diaryBodyFont 17，与设置／确认弹窗不一致）。
+        titleLabel.font = BearyDynamicType.secondaryFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        BearySwitchStyle.apply(to: toggle)
         toggle.isOn = isOn
         toggle.isEnabled = isEnabled
         titleLabel.isAccessibilityElement = false

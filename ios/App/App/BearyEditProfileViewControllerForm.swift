@@ -6,6 +6,9 @@ extension BearyEditProfileViewController {
 
     @objc func signatureFieldChanged() {
         signatureEdited = true
+        // 改动即清错误红边与提示（与名字行改动清提示同口径）。
+        signatureFieldContainer?.isError = false
+        if let wrap = signatureHintWrap, !wrap.isHidden { BearyMotion.setHidden(true, on: wrap) }
     }
 
     /// 改昵称防抖预检（数据同步审阅 #10）：输入停 0.6s 后调 search
@@ -57,15 +60,18 @@ extension BearyEditProfileViewController {
 
     func showNameHint(message: String) {
         nameHintLabel.text = message
+        nameFieldContainer?.isError = true
         if let wrap = nameHintWrap { BearyMotion.setHidden(false, on: wrap) }
     }
 
     func hideNameHint() {
+        nameFieldContainer?.isError = false
         if let wrap = nameHintWrap { BearyMotion.setHidden(true, on: wrap) }
     }
 
     func showSignatureHint(message: String) {
         signatureHintLabel.text = message
+        signatureFieldContainer?.isError = true
         if let wrap = signatureHintWrap { BearyMotion.setHidden(false, on: wrap) }
     }
 

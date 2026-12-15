@@ -489,8 +489,11 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         typeSegmented.selectedSegmentTintColor = BearyColors.ink
         typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.secondaryFont()], for: .normal)
         typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallSemiboldFont(), .foregroundColor: BearyColors.bg], for: .selected)
-        let textContainer = UIView()
-        textContainer.translatesAutoresizingMaskIntoConstraints = false
+        // 输入区走共享容器：surface2 底（与 descCard 的 surface1 分层）、
+        // 聚焦阴影，与通用输入框同口径；多行框高仍由下方 160 约束定。
+        let textContainer = BearyInputContainer(
+            content: textView,
+            insets: UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md))
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.delegate = self
         textView.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
@@ -505,16 +508,12 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         placeholderLabel.textColor = BearyColors.gray
         placeholderLabel.numberOfLines = 0
         placeholderLabel.text = Self.descriptionPlaceholder
-        textContainer.addSubview(textView)
         textContainer.addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
-            textView.topAnchor.constraint(equalTo: textContainer.topAnchor),
-            textView.leadingAnchor.constraint(equalTo: textContainer.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: textContainer.trailingAnchor),
-            textView.bottomAnchor.constraint(equalTo: textContainer.bottomAnchor),
-            placeholderLabel.topAnchor.constraint(equalTo: textContainer.topAnchor, constant: 8),
-            placeholderLabel.leadingAnchor.constraint(equalTo: textContainer.leadingAnchor),
-            placeholderLabel.trailingAnchor.constraint(equalTo: textContainer.trailingAnchor),
+            // 占位与正文首字对齐：容器内边距 12＋textView 内边距上 8＋容器上 8。
+            placeholderLabel.topAnchor.constraint(equalTo: textContainer.topAnchor, constant: 16),
+            placeholderLabel.leadingAnchor.constraint(equalTo: textContainer.leadingAnchor, constant: 12),
+            placeholderLabel.trailingAnchor.constraint(equalTo: textContainer.trailingAnchor, constant: -12),
         ])
         let descInner = UIStackView(arrangedSubviews: [typeSegmented, textContainer])
         descInner.translatesAutoresizingMaskIntoConstraints = false
