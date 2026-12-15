@@ -65,6 +65,12 @@ enum BearyToast {
             guard let old = oldToast as? BearyToastView else { continue }
             if !newHasAction, old.hasActionEntry {
                 keptActionToast = old
+            } else if BearyMotion.animated(true), old.window != nil {
+                // 旧条 micro 淡出与新条淡入重叠，不瞬间消失跳一下。
+                old.isUserInteractionEnabled = false
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
+                    old.alpha = 0
+                }, completion: { _ in old.removeFromSuperview() })
             } else {
                 old.removeFromSuperview()
             }
@@ -367,7 +373,15 @@ private final class BearyToastView: UIView {
     /// U9：点动作先撤 toast（到点闭包弱持有旧视图，撤后为空操作，不会
     /// 二次清理），再执行回调；动效只走既有 alpha 淡入淡出，不新增。
     @objc private func actionTapped() {
-        removeFromSuperview()
+        // 回调立即执行（点按即终态），条本身 micro 淡出后摘除。
+        if BearyMotion.animated(true), window != nil {
+            isUserInteractionEnabled = false
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
+                self.alpha = 0
+            }, completion: { _ in self.removeFromSuperview() })
+        } else {
+            removeFromSuperview()
+        }
         actionHandler?()
     }
 

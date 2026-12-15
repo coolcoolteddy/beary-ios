@@ -35,7 +35,7 @@ extension BearySearchViewController {
     /// 清空钮显隐与输入框右缘约束同步切换。
     func updateClearButtonVisibility() {
         let showClear = !(searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        clearButton.isHidden = !showClear
+        BearyMotion.setHidden(!showClear, on: clearButton)
         searchFieldToBoxTrailing?.isActive = !showClear
         searchFieldToClearLeading?.isActive = showClear
     }

@@ -112,6 +112,11 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     }
 
     private func render() {
+        // 状态行整段重刷交叉淡化（数字/可用态不硬切）；首渲未进窗口直设。
+        BearyMotion.crossfade(contentStack) { self.renderContent() }
+    }
+
+    private func renderContent() {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -144,7 +149,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         let syncNowButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.lan_sync.sync_now", comment: ""), target: self, action: #selector(syncNowTapped))
         syncNowButton.isEnabled = canSyncNow
         let syncNowRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.sync_now", comment: ""), detail: state == .syncing ? NSLocalizedString("settings.sync_status.syncing", comment: "") : nil), button: syncNowButton)
-        syncNowRow.alpha = canSyncNow ? 1 : 0.5
+        syncNowRow.alpha = canSyncNow ? 1 : 0.5 // 可用态随整页交叉淡化过渡
         statusRows.append(syncNowRow)
         // 冲突副本入口只留同步页一处（Li 2026-12-15 定版，负一屏
         // 入口已删）：有可见副本才显行，计数与列表同一可见分类

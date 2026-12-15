@@ -173,8 +173,27 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         panGesture = nil
         tapGesture = nil
         removeRowShift(animated: true)
-        topBar.removeFromSuperview()
-        actionBar.removeFromSuperview()
+        // 顶栏上滑淡出、操作条下滑淡出，与行复位同 normal 档；
+        // 动画中重新进入多选时完成回调不摘新覆盖层（isActive 守卫）。
+        if BearyMotion.animated(true), topBar.window != nil {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                self.topBar.alpha = 0
+                self.topBar.transform = CGAffineTransform(translationX: 0, y: -12)
+                self.actionBar.alpha = 0
+                self.actionBar.transform = CGAffineTransform(translationX: 0, y: 12)
+            }, completion: { [weak self] _ in
+                guard let self = self, !self.isActive else { return }
+                self.topBar.removeFromSuperview()
+                self.actionBar.removeFromSuperview()
+                self.topBar.alpha = 1
+                self.actionBar.alpha = 1
+                self.topBar.transform = .identity
+                self.actionBar.transform = .identity
+            })
+        } else {
+            topBar.removeFromSuperview()
+            actionBar.removeFromSuperview()
+        }
         for view in checkViews.values { view.removeFromSuperview() }
         checkViews.removeAll()
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
@@ -320,6 +339,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
         ])
         layoutChecks(animatedShift: true)
+        // 顶栏自上滑入淡入、操作条自下滑入淡入（transform+opacity，
+        // 与行右移同 normal 档，可打断）；减动效直落终值。
+        if BearyMotion.animated(true), container.window != nil {
+            topBar.alpha = 0
+            topBar.transform = CGAffineTransform(translationX: 0, y: -12)
+            actionBar.alpha = 0
+            actionBar.transform = CGAffineTransform(translationX: 0, y: 12)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                self.topBar.alpha = 1
+                self.topBar.transform = .identity
+                self.actionBar.alpha = 1
+                self.actionBar.transform = .identity
+            })
+        }
     }
 
     @objc private func cancelTapped() { deactivate() }
@@ -513,8 +546,17 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         let visibleIds = Set(rows.map { $0.0 })
         for (entryId, view) in checkViews
         where !visibleIds.contains(entryId) || !selected.contains(entryId) {
-            view.removeFromSuperview()
             checkViews.removeValue(forKey: entryId)
+            if !selected.contains(entryId), visibleIds.contains(entryId),
+               BearyMotion.animated(true), view.window != nil {
+                // 取消勾选：勾选圈 micro 缩小淡出后摘除；滚出屏的直接摘。
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                    view.alpha = 0
+                    view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+                }, completion: { _ in view.removeFromSuperview() })
+            } else {
+                view.removeFromSuperview()
+            }
         }
         for (entryId, _, rowView) in rows where selected.contains(entryId) {
             guard let rowView = rowView else { continue }
@@ -524,9 +566,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             // 圈冻结在旧坐标压错行、还透过半透明顶栏压日历/sticky 头；
             // 挂行内后由列表自身裁剪与层级管辖）。本地 x 取负让位量
             // + 左边距，行右移后圈落在屏幕左侧留白区垂直居中。
+            let isNewCheck = checkViews[entryId] == nil
             if view.superview !== rowView {
                 rowView.addSubview(view)
                 checkViews[entryId] = view
+                if isNewCheck { BearyMotion.popIn(view) }
             }
             view.frame = CGRect(x: BearySpace.sm - rowShift,
                                 y: rowView.bounds.midY - 12, width: 24, height: 24)
@@ -611,13 +655,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     private func updateChrome() {
         updateSelectAllIcon()
-        countPill.text = String(format: NSLocalizedString("batch.selected_count_format", comment: ""),
-                                selected.count)
+        BearyLabelFade.setText(String(format: NSLocalizedString("batch.selected_count_format", comment: ""),
+                                selected.count), on: countPill, duration: BearyMotion.micro)
         countPill.accessibilityLabel = countPill.text
         let enabled = !selected.isEmpty
         for button in actionButtons {
             button.isEnabled = enabled
-            button.alpha = enabled ? 1 : 0.35
+            BearyMotion.animateAlpha(button, to: enabled ? 1 : 0.35)
         }
         if enabled {
             UIAccessibility.post(notification: .announcement, argument: countPill.text ?? "")

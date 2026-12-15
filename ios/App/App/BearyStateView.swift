@@ -258,6 +258,21 @@ final class BearyStateView: UIView {
     /// actionIconName：动作钮左侧图标（失败态统一重试钮传 "icon_refresh"，其余态不传；
     /// 不传时动作钮无图标，旧调用方视觉一字不动）。
     func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, onAction: (() -> Void)? = nil) {
+        // 已在屏时换态（加载→空→错误）：内容交叉淡化＋高度让位；
+        // 同态重复 configure 不重播，未进窗口/减动效直设。
+        let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")"
+        let shouldCrossfade = window != nil && !isHidden && lastConfigureSignature != nil && lastConfigureSignature != newSignature
+        lastConfigureSignature = newSignature
+        if shouldCrossfade {
+            BearyMotion.crossfade(stack) { self.applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction) }
+            return
+        }
+        applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction)
+    }
+
+    private var lastConfigureSignature: String?
+
+    private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, onAction: (() -> Void)? = nil) {
         let isLoading = (kind == .loading)
         if let name = iconName, isLoading == false {
             iconCircle.isHidden = false

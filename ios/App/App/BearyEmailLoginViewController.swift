@@ -389,12 +389,12 @@ final class BearyEmailLoginViewController: UIViewController {
         let isCodeStep = step == .code && !isPasswordMode
         emailContainer.isHidden = false
         emailErrorLabel.isHidden = emailErrorLabel.text?.isEmpty ?? true
-        codeContainer.isHidden = !isCodeStep
-        codeStatusRow.isHidden = !isCodeStep
+        BearyMotion.setHidden(!isCodeStep, on: codeContainer)
+        BearyMotion.setHidden(!isCodeStep, on: codeStatusRow)
         codeErrorLabel.isHidden = !isCodeStep || (codeErrorLabel.text?.isEmpty ?? true)
-        passwordContainer.isHidden = !isPasswordMode
+        BearyMotion.setHidden(!isPasswordMode, on: passwordContainer)
         passwordErrorLabel.isHidden = !isPasswordMode || (passwordErrorLabel.text?.isEmpty ?? true)
-        changeEmailButton.isHidden = !isCodeStep
+        BearyMotion.setHidden(!isCodeStep, on: changeEmailButton)
         passwordToggleButton.setTitle(
             NSLocalizedString(isPasswordMode ? "login.email.use_code" : "login.email.use_password", comment: ""),
             for: .normal)
@@ -731,15 +731,15 @@ final class BearyEmailLoginViewController: UIViewController {
         switch field {
         case .email:
             emailErrorLabel.text = message
-            emailErrorLabel.isHidden = false
+            BearyMotion.setHidden(false, on: emailErrorLabel)
             emailContainer.isError = true
         case .code:
             codeErrorLabel.text = message
-            codeErrorLabel.isHidden = false
+            BearyMotion.setHidden(false, on: codeErrorLabel)
             codeContainer.isError = true
         case .password:
             passwordErrorLabel.text = message
-            passwordErrorLabel.isHidden = false
+            BearyMotion.setHidden(false, on: passwordErrorLabel)
             passwordContainer.isError = true
         }
         // 错误出现时把对应框滚到可见处（键盘可能盖住它）。

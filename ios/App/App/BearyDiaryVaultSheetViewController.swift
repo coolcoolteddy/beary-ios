@@ -525,14 +525,14 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     }
 
     private func refreshWarningVisibility() {
-        warningLabel.isHidden = !entry.isDeviceOnly
+        BearyMotion.setHidden(!entry.isDeviceOnly, on: warningLabel)
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let pending = entry.id.map {
             BearyDeviceOnlyRemotePurge.pendingRoads(entryId: $0, accountId: accountId)
         } ?? []
         let showPending = entry.isDeviceOnly && !pending.isEmpty
-        pendingLabel.isHidden = !showPending
-        retryButton.isHidden = !showPending
+        BearyMotion.setHidden(!showPending, on: pendingLabel)
+        BearyMotion.setHidden(!showPending, on: retryButton)
         if showPending {
             let names = pending.map { road -> String in
                 switch road {
