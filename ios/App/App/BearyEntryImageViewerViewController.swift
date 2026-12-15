@@ -29,6 +29,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 时手指离屏常被识别成一次点按），挡完即清，不再用时间窗持续屏蔽。
     /// 普通图（无可播实况）长按不立此旗，抬手后点按立即生效。
     var suppressNextStageTapAfterLive = false
+    /// 单击挂起任务与最近双击时刻（0.19s 判定窗，见 stageTapped）。
+    var pendingSingleTapWorkItem: DispatchWorkItem?
+    var lastDoubleTapAt: TimeInterval = 0
     /// 上下栏显隐态（动效预览⑥）：单击照片切换，不自动藏，翻页/
     /// 缩放不重置。与拖关进度 dismissDragProgress 合成 chrome
     /// alpha 的唯一真相源（见 applyChromeAlpha）：拖关时在显隐态
@@ -374,7 +377,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         singleTap.numberOfTapsRequired = 1
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(stageDoubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
-        singleTap.require(toFail: doubleTap)
+        // 单击判定窗自管 0.19s（系统 require(toFail:) 约 0.3s+，
+        // 上下栏切换显迟钝）：单击先挂起、双击到达即取消。
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinchChanged(_:)))
         pinch.delegate = self
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panChanged(_:)))

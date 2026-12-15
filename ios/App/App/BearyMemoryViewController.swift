@@ -639,6 +639,17 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let showEmpty = data != nil && hasEntries == false && loadFailed == false && showSkeleton == false
         BearyMotion.setHidden(hasEntries == false, on: tableView)
         BearyMotion.setHidden((showEmpty || showFailure) == false, on: emptyContainer)
+        // 空/失败同位互换不重叠：进场态淡入时退场态先瞬藏，
+        // 不双态同屏淡入淡出 0.2s（骨架与容器同理只留一主角，
+        // 骨架退场由 setHidden 淡出、空态在其下淡入）。
+        if showEmpty && !failureStateView.isHidden {
+            failureStateView.layer.removeAllAnimations()
+            failureStateView.alpha = 0
+        }
+        if showFailure && !emptyStateView.isHidden {
+            emptyStateView.layer.removeAllAnimations()
+            emptyStateView.alpha = 0
+        }
         emptyStateView.isHidden = showEmpty == false
         failureStateView.isHidden = showFailure == false
         guard let data = data, hasEntries else { return }

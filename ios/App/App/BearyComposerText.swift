@@ -304,7 +304,33 @@ extension BearyComposerViewController {
     /// 正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环/计数已删；
     /// 本函数只剩占位显隐。
     func updateCountLabel() {
-        BearyMotion.setHidden(!textView.text.isEmpty, on: placeholderLabel)
+        // 占位字先清后入不重叠：打字时 0.07s 快速淡出（旧写法
+        // micro 淡出与首字重叠糊在一起）；删空时延迟同档再淡入，
+        // 连续删改不闪。减动效/未进窗口直设。
+        let hasText = !textView.text.isEmpty
+        guard BearyMotion.animated(true), placeholderLabel.window != nil else {
+            placeholderLabel.isHidden = hasText
+            placeholderLabel.alpha = 1
+            return
+        }
+        if hasText {
+            guard !placeholderLabel.isHidden else { return }
+            UIView.animate(withDuration: 0.07, delay: 0, // beary-lint: allow（占位字先清定版 0.06-0.08s）
+                           options: [.curveEaseIn, .beginFromCurrentState],
+                           animations: { self.placeholderLabel.alpha = 0 },
+                           completion: { [weak self] _ in
+                guard let self = self, !self.textView.text.isEmpty else { return }
+                self.placeholderLabel.isHidden = true
+                self.placeholderLabel.alpha = 1
+            })
+        } else {
+            if !placeholderLabel.isHidden, placeholderLabel.alpha == 1 { return }
+            placeholderLabel.isHidden = false
+            placeholderLabel.alpha = 0
+            UIView.animate(withDuration: 0.07, delay: 0.07, // beary-lint: allow（占位字后入定版 0.06-0.08s）
+                           options: [.curveEaseOut, .beginFromCurrentState],
+                           animations: { self.placeholderLabel.alpha = 1 })
+        }
     }
 
     func hasUploadingImage() -> Bool {

@@ -233,10 +233,23 @@ extension BearyComposerViewController {
         for row in rows where row.visible && row.view.isHidden && row.view.alpha == 1 {
             row.view.alpha = 0
         }
+        // 移除行先快照再藏：旧写法卡先消失、空白高度再缩；
+        // 快照叠层同钟淡出，高度照常收起，不留空缩。
+        var outgoingSnapshots: [UIView] = []
+        for row in rows where !row.visible && !row.view.isHidden {
+            if let snapshot = row.view.snapshotView(afterScreenUpdates: false) {
+                snapshot.frame = row.view.convert(row.view.bounds, to: view)
+                snapshot.isUserInteractionEnabled = false
+                view.addSubview(snapshot)
+                outgoingSnapshots.append(snapshot)
+            }
+        }
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { [self] in
             applyLayout()
             contentStack.layoutIfNeeded()
+            for snapshot in outgoingSnapshots { snapshot.alpha = 0 }
         }, completion: { [weak self] finished in
+            for snapshot in outgoingSnapshots { snapshot.removeFromSuperview() }
             guard let self = self else { return }
             // 隐藏行 alpha 复位 1，下次亮起由上方逻辑重新置 0 起淡。只在
             // 本段完整播完时复位：被打断时新动画已接管，动画外改 alpha

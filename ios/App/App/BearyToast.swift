@@ -65,13 +65,9 @@ enum BearyToast {
             guard let old = oldToast as? BearyToastView else { continue }
             if !newHasAction, old.hasActionEntry {
                 keptActionToast = old
-            } else if BearyMotion.animated(true), old.window != nil {
-                // 旧条 micro 淡出与新条淡入重叠，不瞬间消失跳一下。
-                old.isUserInteractionEnabled = false
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
-                    old.alpha = 0
-                }, completion: { _ in old.removeFromSuperview() })
             } else {
+                // 顶替即摘旧条：同位淡出+淡入会双文案重影；
+                // 新条自有淡入承接，不叠两层。
                 old.removeFromSuperview()
             }
         }
