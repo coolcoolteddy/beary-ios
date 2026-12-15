@@ -7,6 +7,21 @@ extension BearyTimelineViewController {
     // MARK: - 当日面板（TL-7/TL-8）
 
 
+    /// 切日入场队列装填（预览定版③）：按当日面板分区在当前分区表里
+    /// 的真实序号装填——置顶区在时面板不在第 0 组，旧写法写死 section 0
+    /// 会把入场播到置顶行上、面板行反而瞬时出现。面板行以分区 entries
+    /// 为准（置顶／暗格篇已在 buildSections 摘出面板，不占队列）。
+    func armDaySwitchStagger() {
+        guard UIAccessibility.isReduceMotionEnabled == false else { return }
+        let sections = currentSections()
+        guard let panelIndex = dayPanelSectionIndex(in: sections) else { return }
+        daySwitchStagger = Dictionary(uniqueKeysWithValues: sections[panelIndex].entries.indices.map {
+            (tableIndexPath(forEntryRow: $0, section: panelIndex), $0)
+        })
+        daySwitchGeneration = staggerGeneration
+        daySwitchTitleFade = true
+    }
+
     /// 审计四轮增量 06：缓存命中面板（内存命中与落盘回填后共用）——
     /// 整表重载仍保留：换日整表重载是 66 包闪退修法，缓存使重载直接渲染
     /// 出数据，不再有“空面板等网络”的白屏，时间线行因数据未变不闪
@@ -16,14 +31,12 @@ extension BearyTimelineViewController {
         dayEntries = entries
         dayEntriesKey = key
         dayState = .loaded
+        if reduceMotion == false {
+            armDaySwitchStagger()
+        }
         tableView.reloadData()
         updateChrome()
         refreshHeaderHeight()
-        if reduceMotion == false {
-            daySwitchStagger = Dictionary(uniqueKeysWithValues: entries.indices.map { (tableIndexPath(forEntryRow: $0, section: 0), $0) })
-            daySwitchGeneration = staggerGeneration
-            daySwitchTitleFade = true
-        }
         fetchDayEntries(key: key, clear: false)
     }
 
@@ -155,7 +168,9 @@ extension BearyTimelineViewController {
                 return isDayPanelSection(path.section, in: currentSections())
             }
             if exitingCells.isEmpty == false {
-                let exitY: CGFloat = daySwitchSlideDirection == .later ? 8 : -8
+                // 预览定版③：旧行沿入场反方向移 12pt 淡出（micro），
+                // 新行自 ±12pt 淡入（normal），进退同距、方向可逆。
+                let exitY: CGFloat = daySwitchSlideDirection == .later ? BearySpace.md : -BearySpace.md
                 UIView.animate(withDuration: BearyMotion.micro, animations: {
                     for cell in exitingCells {
                         cell.alpha = 0
@@ -369,6 +384,12 @@ extension BearyTimelineViewController {
             dayEntriesKey = key
             dayEntriesCache[key] = local
             dayState = .loaded
+            // 切日提交走本地路时同样播入场（此前整表瞬时换）；同日静默
+            // 刷新（clear:false、无 arrival 标志）不播，数据对齐不动效。
+            if clear, daySwitchArrivalKey == key {
+                daySwitchArrivalKey = nil
+                armDaySwitchStagger()
+            }
             tableView.reloadData()
             updateChrome()
             refreshHeaderHeight()
@@ -384,6 +405,10 @@ extension BearyTimelineViewController {
             dayEntriesKey = key
             dayEntriesCache[key] = local
             dayState = .loaded
+            if clear, daySwitchArrivalKey == key {
+                daySwitchArrivalKey = nil
+                armDaySwitchStagger()
+            }
             tableView.reloadData()
             updateChrome()
             refreshHeaderHeight()
@@ -496,8 +521,7 @@ extension BearyTimelineViewController {
                     // 全权交给 willDisplay（与首屏 insertRows .none 同口径，
                     // 避免 .automatic 淡入与错峰叠播）；分区数守卫仍在，
                     // 守卫失败回落整表重载并清错峰队列（防旧队列日后重播）。
-                    strongSelf.daySwitchStagger = Dictionary(uniqueKeysWithValues: strongSelf.dayEntries.indices.map { (strongSelf.tableIndexPath(forEntryRow: $0, section: 0), $0) })
-                    strongSelf.daySwitchGeneration = strongSelf.staggerGeneration
+                    strongSelf.armDaySwitchStagger()
                     if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .none) {
                         strongSelf.daySwitchStagger.removeAll()
                         strongSelf.tableView.reloadData()

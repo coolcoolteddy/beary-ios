@@ -51,6 +51,7 @@ extension BearyDiaryMapViewController {
         groupDisplayNames.removeAll()
         locatedCoordinates.removeAll()
         clusterAnnotations.removeAll()
+        pendingAnnotationFadeIds.removeAll()
         groupHierarchies.removeAll()
         hierarchyResolveAttempted.removeAll()
         lastClusterRawLevel = nil

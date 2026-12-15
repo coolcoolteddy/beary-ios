@@ -93,23 +93,32 @@ extension BearyEntryImageViewerViewController {
         let point = sender.location(in: view)
         // 重试钮自身 target/action 已处理：舞台手势在此放行，避免同一触摸
         // 再走失败分支重复调 loadCurrent（代次 +1、重复取图）；钮隐藏时
-        // 该区域仍走原路径（失败分支／关闭），行为不变。
+        // 该区域仍走原路径（失败分支／显隐上下栏），行为不变。
         if retryButton.isHidden == false && retryButton.frame.contains(point) {
             return
         }
-        // 失败图点按重试，不关闭（网页 img-err 口径）；关闭钮点按由按钮自身处理。
+        // 失败图点按重试，不切上下栏（网页 img-err 口径）；重试钮不在
+        // 上下栏成员里，藏栏时失败态照常可见可点。
         if isFailed == true {
             loadCurrent()
             return
         }
-        // 审计 P2-25：放大后单点不关闭（scale > 1 时只做缩放/拖动，关闭走关闭钮或缩回后点按）。
-        if scale > 1 {
+        // 上下栏按钮自身点按不触发显隐：返回钮/「查看日记」钮的
+        // target/action 已处理（单点手势等双击失败才认，按钮先发）。
+        // 只在栏可见时放行——藏栏后按钮 alpha 为 0 不接触摸，点在
+        // 原位置应把栏点回来，不能被隐形热区吞掉。
+        if chromeVisible && closeButton.frame.contains(point) {
             return
         }
-        if closeButton.frame.contains(point) {
+        if chromeVisible && hasViewEntry && viewEntryButton.isHidden == false && viewEntryButton.frame.contains(point) {
             return
         }
-        closeTapped()
+        // 动效预览⑥：单击照片上下栏淡出只剩照片，再点回来，不自动
+        // 藏。放大态同样可切（原审计 P2-25「放大后单点不关闭」随
+        // 点按关闭一并退役：单击不再关场，关场走返回钮/拖关）。
+        // 双击缩放靠 singleTap.require(toFail: doubleTap) 分流，
+        // 横滑翻页/拖关走 pan、捏合走 pinch、实况走长按，均不进这里。
+        setChromeVisible(!chromeVisible)
     }
 
     @objc func stageDoubleTapped(_ sender: UITapGestureRecognizer) {

@@ -150,6 +150,11 @@ extension BearyDiaryMapViewController {
             refreshGlyph(for: annotation, count: totalCount)
         }
         if !newAnnotations.isEmpty {
+            // 新针登记待淡入（didAddAnnotationViews 消费）；就地更新的
+            // 旧针不在此列，篇数/标题变化不重播入场。
+            for annotation in newAnnotations {
+                pendingAnnotationFadeIds.insert(annotation.clusterId)
+            }
             mapView.addAnnotations(newAnnotations)
         }
     }
@@ -173,6 +178,7 @@ extension BearyDiaryMapViewController {
     func removeClusterAnnotations(notIn wantedIds: Set<String>) {
         let staleIds = clusterAnnotations.keys.filter { !wantedIds.contains($0) }
         for id in staleIds {
+            pendingAnnotationFadeIds.remove(id)
             if let annotation = clusterAnnotations.removeValue(forKey: id) {
                 mapView.removeAnnotation(annotation)
             }
@@ -237,7 +243,13 @@ extension BearyDiaryMapViewController {
             // 期间用户拖动／缩放过，链尾再 showAnnotations 就是抢视角。
             // 旗标照样立（本次机会已过，之后批次不再抢区域）。
             if !userMovedMap {
-                mapView.setRegion(fitRegion(for: located.map { $0.coordinate }), animated: false)
+                // 动效预览⑤：首次视野平滑飞过去（screen 档语义；MapKit
+                // 自带动画时长不可控，不另造时长 token），减动效瞬移。
+                // 飞行中用户拖图即打断（MapKit 取消动画），之后批次
+                // 本就不抢区域。紧接着的 refreshClusterAnnotations 按
+                // 飞行前跨度算档，落定后 regionDidChange 跨档再刷一次，
+                // 新档针在落定后淡入，不在飞行途中闪换。
+                mapView.setRegion(fitRegion(for: located.map { $0.coordinate }), animated: BearyMotion.animated(true))
                 refreshClusterAnnotations()
             }
         } else if !didInitialGeocode, located.isEmpty, !userMovedMap {
@@ -289,7 +301,10 @@ extension BearyDiaryMapViewController {
             let region = MKCoordinateRegion(
                 center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
                 latitudinalMeters: 5000, longitudinalMeters: 5000)
-            self.mapView.setRegion(region, animated: false)
+            // 无图钉居中当前城市同走区域飞行（screen 档语义，MapKit
+            // 自带时长）；授权/未动过地图/只做一次的守卫一字不动，
+            // 减动效瞬移。
+            self.mapView.setRegion(region, animated: BearyMotion.animated(true))
         }
     }
 
@@ -324,25 +339,69 @@ extension BearyDiaryMapViewController {
         selectedEntryDisplayLines.removeAll()
         tableView.reloadData()
         refreshListSheetSizing()
+        flyToGroupIfNeeded(group)
         // 点图钉进组时列表可能收着：先弹出底部弹窗，再把列表顶到可见区。
         presentListSheet()
         // 选中后把列表顶到可见区，不用用户再往下翻找。
         if tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
             tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: BearyMotion.animated(true))
         }
+        // 新组日记行淡入（sheet 刚弹出时列表未进窗口，行随 sheet
+        // 入场一起到，不另播；sheet 已开着时可见行淡入）。
+        fadeMainSectionCellsOnce()
+    }
+
+    /// 动效预览⑤ 切组区域飞行（screen 档语义，MapKit 自带动画
+    /// 时长不可控，减动效瞬移）：组有坐标、且当前视野还没把该地点
+    /// 看清时才飞——跨度大于区档（0.5，与 fitRegion 单点跨度同口径）
+    /// 时收进区档，已在区档以内只平移居中、保留用户缩放；地点已在
+    /// 当前视野内且跨度够细（如点具体地点针进组）不动视角，针不被
+    /// 居中到 sheet 底下。无坐标（未定位/定位中）不飞，列表照常进。
+    /// 这是用户点选触发的飞行，与数据刷新不抢区域是两回事：刷新
+    /// 路径不调本函数。
+    func flyToGroupIfNeeded(_ group: BearyLocationMapGroup) {
+        guard let coordinate = locatedCoordinates[group.id] else { return }
+        let region = mapView.region
+        let insideRegion = abs(coordinate.latitude - region.center.latitude) <= region.span.latitudeDelta / 2
+            && abs(coordinate.longitude - region.center.longitude) <= region.span.longitudeDelta / 2
+        guard region.span.latitudeDelta > 0.5 || !insideRegion else { return }
+        let span = MKCoordinateSpan(
+            latitudeDelta: min(region.span.latitudeDelta, 0.5),
+            longitudeDelta: min(region.span.longitudeDelta, 0.5))
+        mapView.setRegion(MKCoordinateRegion(center: coordinate, span: span), animated: BearyMotion.animated(true))
+    }
+
+    /// 回「所有地点」时区域飞回围住全部已定位组（screen 档语义，
+    /// MapKit 自带时长，减动效瞬移）；无已定位组不飞。用户点按
+    /// 触发，飞行可被拖图打断；数据刷新不调本函数、不抢区域。
+    func flyToAllLocatedGroups() {
+        let coordinates = groups.compactMap { locatedCoordinates[$0.id] }
+        guard !coordinates.isEmpty else { return }
+        mapView.setRegion(fitRegion(for: coordinates), animated: BearyMotion.animated(true))
     }
 
     /// 标题旁「所有地点」：清除选中、回到地点列表。点标记／点地点行
     /// 进入同一组日记（selectGroup），这是唯一的返回入口——此前
     /// selectedGroup = nil 只在切账号时出现，无用户可点的清除选中。
     @objc func didTapShowAllLocations() {
+        showAllLocations(flyToFit: true)
+    }
+
+    /// 清除选中回地点列表。flyToFit 只给标题旁「所有地点」点按：
+    /// 簇针成员重合时借道本函数弹列表（zoomIntoCluster），那不是
+    /// 用户要回全图，区域不动、不把人从簇针处甩回全图。
+    func showAllLocations(flyToFit: Bool) {
         // 同上：清除选中即用户新操作，旧返回记忆作废。
         clearMapReturnContext()
         selectedGroup = nil
         tableView.reloadData()
         refreshListSheetSizing()
+        if flyToFit {
+            flyToAllLocatedGroups()
+        }
         if tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
             tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: BearyMotion.animated(true))
         }
+        fadeMainSectionCellsOnce()
     }
 }

@@ -133,69 +133,124 @@ extension BearyComposerViewController {
         contentStack.setCustomSpacing(12, after: quoteSection)
     }
 
-    /// 引用区状态：stack 内的隐藏项高塌掉，但区后自定义间距不塌（见函数内 defer），
-    /// 空区时须把间距归 0，否则正文被多顶下 12pt（2026-11-22 纵向位置修）。
+    /// 引用区状态：stack 内的隐藏项高塌掉，但区后自定义间距不塌
+    /// （见 applyQuoteSectionVisibility），空区时须把间距归 0，
+    /// 否则正文被多顶下 12pt（2026-11-22 纵向位置修）。
     /// 新建未选 → 挑按钮；新建已选 → 共享卡 + 右上 15px ×（网页 quoteChipX 口径，点即清除引用）；
     /// 编辑 → 锁定的共享卡（面板入口锁定，× 仍可删）或都不显示。
     /// 共享卡口径变化（相对原自绘卡）：正文 13.5 且最多 3 行（原不限行 16.5）、
     /// 图条 42（原 118）、日期走共享卡 feedTimeString（原 BearyText.timeString）。
     func refreshQuoteSection() {
+        let quote = isEditMode ? lockedQuote : selectedQuote
+        // C6：编辑模式引用可改可删（有引用露共享卡 + ×，无引用则本区塌掉）；
+        // 引用改走工具栏引用钮；@ 改走工具栏 @ 钮。
+        // 先算目标显隐、卡先 configure 再亮起：旧写法先 setHidden(false) 起动画、
+        // 后 configure 改卡高，高度变化落在动画块外、下一帧布局直接跳到新高。
+        var showCard = false
+        var showDeleted = false
+        var showUnavailable = false
+        var showFetchFailed = false
+        if let shown = quote {
+            if shown.isDeleted {
+                // 已删态：不画共享卡（无作者/正文/图片可信），只留灰字行 + “移除”钮；
+                // 已删引用仍占槽位（清除后才可经工具栏引用钮再选）。
+                showDeleted = true
+            } else if shown.isUnavailable || shown.isPendingVerification {
+                // B6 暂时看不到 / 审计 26-2 未验权占位：不画共享卡（旧预览正文/缩略图
+                // 不渲染），只留灰字行 + “移除”钮；isUnavailable 是旧预览已清，
+                // isPendingVerification 是快照未验权（旧正文/缩略图在内存里、验权
+                // 通过前不显示，验权失败也不误判丢失）；两种态引用 ID 都仍占槽位
+                // （清除后才可经工具栏引用钮再选；下次恢复重新校验，可恢复）。
+                showUnavailable = true
+            } else {
+                showCard = true
+                // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
+                // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
+                quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
+            }
+        } else {
+            // 补拉失败态（lockedQuote 尚未回填）才露失败行；在途时暂隐防重复点按，
+            // 非失败态（新建未选 / 编辑已删引用已清）本行塌掉不留空位。
+            showFetchFailed = editQuoteFetchFailed && !editQuoteFetchInFlight
+        }
+        applyQuoteSectionVisibility(card: showCard, deleted: showDeleted, unavailable: showUnavailable, fetchFailed: showFetchFailed)
+        updatePreferredContentSize()
+    }
+
+    /// 引用区高度生长／收起＋淡入（预览②落位，2026-12-15）：选引用落卡、
+    /// 点 × 移除、编辑补拉／验权回包、已删／不可见状态行互换，全走同一时钟——
+    /// 四行显隐、区后 12pt 间距、正文区高度（撑满口径下卡高多少正文矮多少，
+    /// 见 updateTextViewHeight）同在 normal 动画块里 layoutIfNeeded，下方
+    /// 元信息／标签行随之平滑让位，不再间距与正文高在动画外瞬跳。
+    /// 旧写法四行各调 BearyMotion.setHidden（micro）＋ defer 里改间距／正文高，
+    /// 三个时钟对不齐；此处收成一个，不改面板内四态的 setHidden 口径。
+    /// 减动效／未进窗口（建视图、编辑初载）直设终值；快速连点移除／重选靠
+    /// beginFromCurrentState 从当前帧接续，终态以最后一次调用为准：
+    /// 完成回调只复位仍隐藏行的 alpha，被新动画接管的行不碰。
+    /// 键盘升起时移除／回包：正文帧变矮可能把光标挤出可视区，动画落定后
+    /// 若正文仍是第一响应者把选区滚回可见（已可见时为 no-op，不动外层偏移、
+    /// 不与键盘 inset 逻辑抢滚动）。
+    func applyQuoteSectionVisibility(card: Bool, deleted: Bool, unavailable: Bool, fetchFailed: Bool) {
+        let rows: [(view: UIView, visible: Bool)] = [
+            (quoteCardWrap, card),
+            (quoteDeletedRow, deleted),
+            (quoteUnavailableRow, unavailable),
+            (quoteFetchFailedRow, fetchFailed),
+        ]
+        let sectionVisible = card || deleted || unavailable || fetchFailed
         // 2026-11-22 纵向位置修（问题 A）：引用区插在图片块后面（见 buildQuoteSection），
         // 无引用时四行全藏、区高塌为 0，但 setCustomSpacing(12, after: quoteSection) 的 12pt
         // 仍照算——UIStackView 里塌掉的 arranged 子项两侧间距照算，下面的内容被多顶下 12pt
         // （旧位置 134 实测：标题分隔线→正文首行 36pt，设计值约 24pt）。
-        // 故区空时间距归 0、有内容时才留 12；defer 使四条返回路径都走同一口径。
-        defer {
-            let sectionVisible = !quoteCardWrap.isHidden || !quoteDeletedRow.isHidden || !quoteUnavailableRow.isHidden || !quoteFetchFailedRow.isHidden
+        // 故区空时间距归 0、有内容时才留 12；与显隐同动画块，间距随高度一起长／收。
+        let applySpacing = { [self] in
             contentStack.setCustomSpacing(sectionVisible ? 12 : 0, after: quoteSection)
             // 引用卡/状态行显隐改内容栈高（选引用、清引用、删引用、验权回包都走这里）：
-            // 正文高按旧 othersHeight 滞留，底部留空；defer 使四条返回路径都重算。
+            // 正文高按旧 othersHeight 滞留，底部留空；与显隐同块重算才同时钟让位。
             updateTextViewHeight()
         }
-        let quote = isEditMode ? lockedQuote : selectedQuote
-        // C6：编辑模式引用可改可删（有引用露共享卡 + ×，无引用则本区塌掉）；
-        // 引用改走工具栏引用钮；@ 改走工具栏 @ 钮。
-        guard let shown = quote else {
-            BearyMotion.setHidden(true, on: quoteCardWrap)
-            BearyMotion.setHidden(true, on: quoteDeletedRow)
-            BearyMotion.setHidden(true, on: quoteUnavailableRow)
-            // 补拉失败态（lockedQuote 尚未回填）才露失败行；在途时暂隐防重复点按，
-            // 非失败态（新建未选 / 编辑已删引用已清）本行塌掉不留空位。
-            BearyMotion.setHidden(!(editQuoteFetchFailed && !editQuoteFetchInFlight), on: quoteFetchFailedRow)
-            updatePreferredContentSize()
+        let applyLayout = { [self] in
+            for row in rows {
+                row.view.isHidden = !row.visible
+                row.view.alpha = row.visible ? 1 : 0
+            }
+            applySpacing()
+        }
+        // 同态重复 refresh（回包重刷、trait 变化等）不重播动画、也不碰
+        // alpha，只补间距／正文高；显隐真变才走高度生长。
+        let visibilityChanged = rows.contains { $0.view.isHidden == $0.visible }
+        guard BearyMotion.animated(true), view.window != nil, visibilityChanged else {
+            if visibilityChanged {
+                applyLayout()
+                for row in rows { row.view.alpha = 1 }
+            } else {
+                applySpacing()
+            }
             return
         }
-        if shown.isDeleted {
-            // 已删态：不画共享卡（无作者/正文/图片可信），只留灰字行 + “移除”钮；
-            // 已删引用仍占槽位（清除后才可经工具栏引用钮再选）。
-            BearyMotion.setHidden(true, on: quoteCardWrap)
-            BearyMotion.setHidden(false, on: quoteDeletedRow)
-            BearyMotion.setHidden(true, on: quoteFetchFailedRow)
-            BearyMotion.setHidden(true, on: quoteUnavailableRow)
-            updatePreferredContentSize()
-            return
+        // 新亮起的行从透明起淡；已在屏／正淡出的行不预置 alpha
+        // （动画外改 alpha 会 snap 呈现帧），靠 beginFromCurrentState 接续。
+        for row in rows where row.visible && row.view.isHidden && row.view.alpha == 1 {
+            row.view.alpha = 0
         }
-        if shown.isUnavailable || shown.isPendingVerification {
-            // B6 暂时看不到 / 审计 26-2 未验权占位：不画共享卡（旧预览正文/缩略图
-            // 不渲染），只留灰字行 + “移除”钮；isUnavailable 是旧预览已清，
-            // isPendingVerification 是快照未验权（旧正文/缩略图在内存里、验权
-            // 通过前不显示，验权失败也不误判丢失）；两种态引用 ID 都仍占槽位
-            // （清除后才可经工具栏引用钮再选；下次恢复重新校验，可恢复）。
-            BearyMotion.setHidden(true, on: quoteCardWrap)
-            BearyMotion.setHidden(true, on: quoteDeletedRow)
-            BearyMotion.setHidden(true, on: quoteFetchFailedRow)
-            BearyMotion.setHidden(false, on: quoteUnavailableRow)
-            updatePreferredContentSize()
-            return
-        }
-        BearyMotion.setHidden(true, on: quoteDeletedRow)
-        BearyMotion.setHidden(true, on: quoteUnavailableRow)
-        BearyMotion.setHidden(true, on: quoteFetchFailedRow)
-        BearyMotion.setHidden(false, on: quoteCardWrap)
-        // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
-        // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
-        quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
-        updatePreferredContentSize()
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { [self] in
+            applyLayout()
+            contentStack.layoutIfNeeded()
+        }, completion: { [weak self] finished in
+            guard let self = self else { return }
+            // 隐藏行 alpha 复位 1，下次亮起由上方逻辑重新置 0 起淡。只在
+            // 本段完整播完时复位：被打断时新动画已接管，动画外改 alpha
+            // 会把呈现帧 snap 回 1；未复位的隐藏行下次亮起走动画块内
+            // alpha 0→1 同样淡入，不依赖复位。
+            if finished {
+                for row in rows where row.view.isHidden {
+                    row.view.alpha = 1
+                }
+            }
+            if finished, self.textView.isFirstResponder {
+                self.textView.scrollRangeToVisible(self.textView.selectedRange)
+            }
+        })
     }
 
     /// C1：引用入口为工具栏引用钮（见 didTapQuoteTool）与时间线卡片右滑「引用」（见 presetQuote）；正文中部挑钮已删。
@@ -321,11 +376,18 @@ extension BearyComposerViewController {
         BearyMotion.setHidden(!loadingVisible, on: quotePanelSpinnerWrap)
         let stateVisible = loadingVisible || !quotePanelEmptyLabel.isHidden || !quotePanelRetryButton.isHidden
         BearyMotion.setHidden(!stateVisible, on: quotePanelStateStack)
-        quotePanelStateBottomConstraint?.isActive = stateVisible
         let hasRows = !quotePanelRows.arrangedSubviews.isEmpty
-        quotePanelStateTopToPanelConstraint?.isActive = stateVisible && !hasRows
-        quotePanelStateTopToRowsConstraint?.isActive = stateVisible && hasRows
-        quotePanelRowsBottomConstraint?.isActive = !(stateVisible && hasRows)
+        // 约束切换与状态栈淡入同时钟（micro）：旧写法约束在动画外瞬切，
+        // 加载→空／失败／列表时状态区高度先跳、淡入随后；现约束改动走
+        // layout 动画，面板内高度平滑生长／收起。未进窗口（建面板、关面板
+        // 卸载后）BearyMotion.layout 直设终值，不播。行列表本身的错峰
+        // 入场（renderQuotePanelRows）不动，滚动区内容高随行落栈更新。
+        BearyMotion.layout(quotePanel, duration: BearyMotion.micro) {
+            quotePanelStateBottomConstraint?.isActive = stateVisible
+            quotePanelStateTopToPanelConstraint?.isActive = stateVisible && !hasRows
+            quotePanelStateTopToRowsConstraint?.isActive = stateVisible && hasRows
+            quotePanelRowsBottomConstraint?.isActive = !(stateVisible && hasRows)
+        }
     }
 
     /// 选择引用现为通顶底部弹窗（2026-11-17 Li 定：内嵌面板改底 sheet）：
@@ -334,11 +396,16 @@ extension BearyComposerViewController {
     /// 面板开关而隐藏／恢复（旧 qp-mode 整编态已删）；标题不再改“选择引用”
     ///（sheet 自带标题）。#1756 的内嵌面板开关动画随呈现方式走 sheet 转场，
     /// 合入变基时再对。编辑模式同样可用（C6），不再早退。
-    func setQuotePanelOpen(_ open: Bool) {
+    /// completion 仅关闭路用：选引用后等 sheet 退场完再 refreshQuoteSection，
+    /// 引用卡高度生长发生在编辑器已露面时（预览②），不在 sheet 底下播完；
+    /// 已关／转场中早退时也回调，调用方的落位刷新不丢。
+    func setQuotePanelOpen(_ open: Bool, completion: (() -> Void)? = nil) {
         if open == quotePanelOpen {
+            completion?()
             return
         }
         if quoteSheetTransitioning {
+            completion?()
             return
         }
         if open {
@@ -371,6 +438,7 @@ extension BearyComposerViewController {
             clearQuoteWeatherEmotes()
             guard let sheet = quoteSheet else {
                 quoteSheetTransitioning = false
+                completion?()
                 return
             }
             quoteSheetTransitioning = true
@@ -379,12 +447,14 @@ extension BearyComposerViewController {
                 uninstallQuotePanelFromSheet()
                 quoteSheet = nil
                 quoteSheetTransitioning = false
+                completion?()
                 return
             }
             sheet.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
                 self?.uninstallQuotePanelFromSheet()
                 self?.quoteSheet = nil
                 self?.quoteSheetTransitioning = false
+                completion?()
             }
         }
     }
@@ -1027,8 +1097,11 @@ extension BearyComposerViewController {
             // 网页选篇后 saveDraftQuiet 立即落盘，不走防抖。
             saveDraftNow()
         }
-        setQuotePanelOpen(false)
-        refreshQuoteSection()
+        // 落卡刷新等 sheet 退场完（见 setQuotePanelOpen completion）：
+        // 高度生长在编辑器露面后播；发布态与落盘不等退场，立即更新。
+        setQuotePanelOpen(false) { [weak self] in
+            self?.refreshQuoteSection()
+        }
         updatePublishState()
     }
 

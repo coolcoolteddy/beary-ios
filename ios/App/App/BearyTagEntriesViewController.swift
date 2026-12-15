@@ -181,6 +181,12 @@ final class BearyTagEntriesViewController: UIViewController {
         controller.installEntryGesture()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 详情页置顶／取消后回本页：落盘态对齐（syncPinStateFromLocal）。
+        syncPinStateFromLocal()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
@@ -269,7 +275,7 @@ final class BearyTagEntriesViewController: UIViewController {
             if let snap = snap {
                 let head = BearyTagCache.visibleHead(snap.entries)
                 if !head.isEmpty {
-                    self.entries = head
+                    self.entries = self.pinnedFirstOrder(head)
                     self.hasMore = snap.hasMore
                     self.loadFailed = false
                     self.loadMoreFailed = false
@@ -341,7 +347,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 暗格篇不进标签页（2026-12-09 暗格）：服务端标签
                     // scope 不保证滤暗格，客户端再挡一道（上锁篇留行、
                     // 卡片遮罩，口径同时间线）。
-                    self.entries = BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }).filter { !$0.isArchived }
+                    self.entries = self.pinnedFirstOrder(BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }).filter { !$0.isArchived })
                     self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。
@@ -355,7 +361,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 失败本身不亮失败态（静默刷新失败留快照口径一致）。
                     if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
                         let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId) ?? []
-                        self.entries = local.filter { !$0.isArchived && ($0.tags ?? []).contains(self.tag) }
+                        self.entries = self.pinnedFirstOrder(local.filter { !$0.isArchived && ($0.tags ?? []).contains(self.tag) })
                         self.hasMore = false
                         if wasShowingSkeleton {
                             self.tableView.reloadData()
@@ -382,7 +388,13 @@ final class BearyTagEntriesViewController: UIViewController {
     }
 
     private func loadMore() {
-        guard !loading, hasMore, let last = entries.last else { return }
+        // 分页游标取已加载里最旧一篇（置顶区在列表最前，尾行不再
+        // 恒为最旧；全置顶时尾行是置顶时间最旧者、非创建时间最旧者）。
+        guard !loading, hasMore,
+              let last = entries.min(by: { a, b in
+                  if (a.createdAt ?? 0) != (b.createdAt ?? 0) { return (a.createdAt ?? 0) < (b.createdAt ?? 0) }
+                  return (a.id ?? "") < (b.id ?? "")
+              }) else { return }
         loading = true
         loadMoreFailed = false
         updateLoadMoreFooter()
@@ -415,18 +427,35 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
-    /// 标签翻页一页落表（在线页与离线本地页共用）：纯追加插新行，
-    /// 表行数与模型对不上时整表重载并恢复滚动锚点。
+    /// 标签翻页一页落表（在线页与离线本地页共用）：新页置顶篇并入
+    /// 顶部置顶区、其余追加尾部，只插新行；表行数与模型对不上时
+    /// 整表重载并恢复滚动锚点。置顶新行插在屏外顶部时系统保持
+    /// 可见内容位置，不拽滚动（真机待验，见 NOTES）。
     private func appendTagPage(_ fresh: [Entry]) {
         updateLoadMoreFooter()
         guard !fresh.isEmpty else { return }
         let anchor = captureScrollAnchor()
-        let startIndex = entries.count
-        entries.append(contentsOf: fresh)
-        BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: startIndex, insert: {
-            // 纯追加只插新行：旧 cell 不重建，头像/图片不闪。
-            let indexPaths = (startIndex..<(startIndex + fresh.count)).map { IndexPath(row: $0, section: 0) }
-            self.tableView.insertRows(at: indexPaths, with: BearyMotion.rowAnimation)
+        let oldCount = entries.count
+        let oldIds = Set(entries.compactMap { $0.id })
+        entries = pinnedFirstOrder(entries + fresh)
+        let freshIds = Set(fresh.compactMap { $0.id })
+        let insertPaths = entries.indices
+            .filter { entries[$0].id.map { freshIds.contains($0) } ?? false }
+            .map { IndexPath(row: $0, section: 0) }
+        // 新页 id 须齐全、页内不重、且不与旧行相交，插行路径才
+        // 一一对应新行（只比数量会把旧同 id 行误选成插入行）。
+        guard fresh.allSatisfy({ $0.id != nil }),
+              freshIds.count == fresh.count,
+              freshIds.isDisjoint(with: oldIds),
+              insertPaths.count == fresh.count else {
+            // 新页有无 id／重 id 篇，插行计数对不齐：整表对齐保锚点。
+            reloadDataPreservingScrollPosition(anchor: anchor)
+            updateLoadMoreFooter()
+            return
+        }
+        BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: oldCount, insert: {
+            // 只插新行：旧 cell 不重建，头像/图片不闪。
+            self.tableView.insertRows(at: insertPaths, with: BearyMotion.rowAnimation)
         }, fallback: {
             // 表行数与模型对不上时才整表重载，并按首个可见日记恢复滚动。
             self.reloadDataPreservingScrollPosition(anchor: anchor)
@@ -469,7 +498,7 @@ final class BearyTagEntriesViewController: UIViewController {
                 let currentAccountId = SessionManager.shared.currentUser?.id
                     ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
                 guard currentAccountId == accountId,
-                      self.entries.last?.id == cursorId else { return }
+                      self.entries.contains(where: { $0.id == cursorId }) else { return }
                 guard let page = page, !page.entries.isEmpty else {
                     // 翻页失败亮脚部重试态：已有内容可看，不弹 toast；
                     // 点脚部“加载失败，重试”再拉一次，下一轮滑到底也会再试。
@@ -736,10 +765,12 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
-    /// 只改置顶两字段（pinned／pinnedAt）：本页模型同改、可见行重刷
-    /// （不整表重载、不动滚动位置）。
+    /// 只改置顶两字段（pinned／pinnedAt）：本页模型同改、行飞到置顶区／
+    /// 原日期位置（animatePinRowMove；不整表重载）。
     private func updatePinLocally(entry: Entry) {
         guard let entryId = entry.id else { return }
+        let oldIndex = entries.firstIndex(where: { $0.id == entryId })
+        let wasPinned = oldIndex.map { entries[$0].isPinned } ?? false
         for index in entries.indices where entries[index].id == entryId {
             entries[index].pinned = entry.pinned
             entries[index].pinnedAt = entry.pinnedAt
@@ -753,7 +784,106 @@ final class BearyTagEntriesViewController: UIViewController {
                 _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
             }
         }
-        reloadVisibleRow(entryId: entryId)
+        guard let oldIndex = oldIndex else { return }
+        entries = pinnedFirstOrder(entries)
+        animatePinRowMove(entryId: entryId, oldIndex: oldIndex, wasPinned: wasPinned)
+    }
+
+    /// 置顶区顺序（预览定版①，本页与时间线同口径）：置顶篇排列表最前，
+    /// 按置顶时间倒序；其余按创建时间倒序（取消置顶即飞回原日期位置）。
+    /// 数据顺序与 UI 顺序恒一致——重载／分页／详情返回都经本函数，
+    /// 行不会飞过去又在下一次重载跳回来。
+    private func pinnedFirstOrder(_ list: [Entry]) -> [Entry] {
+        let pinned = list.filter { $0.isPinned }.sorted { a, b in
+            if (a.pinnedAt ?? 0) != (b.pinnedAt ?? 0) { return (a.pinnedAt ?? 0) > (b.pinnedAt ?? 0) }
+            return (a.createdAt ?? 0) > (b.createdAt ?? 0)
+        }
+        let rest = list.filter { !$0.isPinned }.sorted { a, b in
+            if (a.createdAt ?? 0) != (b.createdAt ?? 0) { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return pinned + rest
+    }
+
+    /// 置顶／取消置顶行迁移（预览定版①，normal 档）：源行与目标位
+    /// 都在屏时 moveRow 真飞、标记同批淡入；只有一端在屏或正在拖动／
+    /// 减速时 delete+insert .fade 原地淡出淡入，不飞出屏外、不拽滚动；
+    /// 减动效／多选态／不在窗／两端都不在屏时无动画瞬时落终值。
+    /// 调用前 entries 已是 pinnedFirstOrder 新序、行数不变。
+    private func animatePinRowMove(entryId: String, oldIndex: Int, wasPinned: Bool) {
+        guard let newIndex = entries.firstIndex(where: { $0.id == entryId }) else { return }
+        let oldPath = IndexPath(row: oldIndex, section: 0)
+        let newPath = IndexPath(row: newIndex, section: 0)
+        if oldIndex == newIndex {
+            // 原地只换标记；成功回包对齐、标记没变时不重播。
+            if wasPinned != entries[newIndex].isPinned,
+               tableView.indexPathsForVisibleRows?.contains(newPath) == true {
+                tableView.reloadRows(at: [newPath], with: BearyMotion.rowAnimation)
+            }
+            return
+        }
+        guard tableView.numberOfRows(inSection: 0) == entries.count else {
+            tableView.reloadData()
+            return
+        }
+        let visiblePaths = Set(tableView.indexPathsForVisibleRows ?? [])
+        let sourceVisible = visiblePaths.contains(oldPath)
+        let destVisible = visiblePaths.contains(newPath)
+        let canAnimate = BearyMotion.animated(true)
+            && tableView.window != nil && !view.isHidden
+            && batchSelect?.isActive != true
+        let fly = canAnimate && sourceVisible && destVisible
+            && !tableView.isDragging && !tableView.isDecelerating
+        let fade = canAnimate && !fly && (sourceVisible || destVisible)
+            && !tableView.isDragging && !tableView.isDecelerating
+        let applyBatch = {
+            self.tableView.performBatchUpdates({
+                if fly {
+                    // 同批 move+reload 同一行计数口径不稳，标记重刷
+                    // 挪到 completion 落位后。
+                    self.tableView.moveRow(at: oldPath, to: newPath)
+                } else {
+                    let animation: UITableView.RowAnimation = fade ? .fade : .none
+                    self.tableView.deleteRows(at: [oldPath], with: animation)
+                    self.tableView.insertRows(at: [newPath], with: animation)
+                }
+            }, completion: { [weak self] _ in
+                if fly { self?.reloadVisibleRow(entryId: entryId) }
+            })
+        }
+        if fly || fade {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction],
+                           animations: applyBatch)
+        } else {
+            UIView.performWithoutAnimation(applyBatch)
+        }
+    }
+
+    /// 详情页置顶后回本页对齐：详情置顶只通知时间线（容器接线），
+    /// 本页模型里的置顶字段靠落盘态同步——回页时（pop 转场中）瞬时
+    /// 对齐顺序与标记，不在转场上叠飞行动画；滚动锚点按篇恢复，
+    /// 详情返回锚点随后按新位置落位。无变化不碰表。
+    private func syncPinStateFromLocal() {
+        guard !entries.isEmpty, !showingSkeleton else { return }
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let localById = Dictionary(
+            BearyDiaryBookStore.localEntries(accountId: accountId)
+                .compactMap { entry in entry.id.map { ($0, entry) } },
+            uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for index in entries.indices {
+            guard let entryId = entries[index].id, let local = localById[entryId] else { continue }
+            if entries[index].pinned != local.pinned || entries[index].pinnedAt != local.pinnedAt {
+                entries[index].pinned = local.pinned
+                entries[index].pinnedAt = local.pinnedAt
+                changed = true
+            }
+        }
+        guard changed else { return }
+        let anchor = captureScrollAnchor()
+        entries = pinnedFirstOrder(entries)
+        reloadDataPreservingScrollPosition(anchor: anchor)
     }
 
     /// 可见行单行重刷（.fade 让位，减动效 .none）：行在视野内时刷，不在不刷。
