@@ -53,8 +53,6 @@ private enum BearyShareImageMetrics {
     /// 缺图补下载等待上限（秒，opt-A17）：超时按现有缓存继续，
     /// 不让一次卡死的下载堵死分享。
     static let missingPhotoDownloadTimeout: TimeInterval = 15
-    /// 开关行最小高（44pt 命中目标之上，留余量；暗格页同档）。
-    static let rowMinHeight: CGFloat = 52
     /// 分享钮高（BearyButton primaryPill 同档）。
     static let shareButtonHeight: CGFloat = 44
     /// 开关页实时预览高（aspectFit，长图等比缩进此高，不裁剪）。
@@ -521,7 +519,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             isOn: options.showAuthor && nickname != nil,
             isEnabled: nickname != nil,
             disabledHint: NSLocalizedString("share_image.avatar_name_unavailable_hint", comment: ""),
-            minHeight: BearyShareImageMetrics.rowMinHeight,
+            minHeight: BearySwitchStyle.rowMinHeight,
             target: self,
             action: #selector(authorSwitchChanged(_:))))
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
@@ -531,7 +529,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             isOn: options.showDate && dateString != nil,
             isEnabled: dateString != nil,
             disabledHint: NSLocalizedString("share_image.date_unavailable_hint", comment: ""),
-            minHeight: BearyShareImageMetrics.rowMinHeight,
+            minHeight: BearySwitchStyle.rowMinHeight,
             target: self,
             action: #selector(dateSwitchChanged(_:))))
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
@@ -540,7 +538,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             title: NSLocalizedString("share_image.logo", comment: ""),
             isOn: options.showLogo,
             isEnabled: true,
-            minHeight: BearyShareImageMetrics.rowMinHeight,
+            minHeight: BearySwitchStyle.rowMinHeight,
             target: self,
             action: #selector(logoSwitchChanged(_:))))
 

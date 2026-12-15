@@ -230,7 +230,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
         // 邮箱框＋行内错误。
         contentStack.addArrangedSubview(emailContainer)
-        emailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        emailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
         emailErrorLabel.translatesAutoresizingMaskIntoConstraints = false
         emailErrorLabel.font = BearyDynamicType.captionFont()
         emailErrorLabel.textColor = BearyColors.destructiveText
@@ -241,7 +241,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
         // 验证码框＋发送状态行（绿字＋重发钮）＋行内错误。
         contentStack.addArrangedSubview(codeContainer)
-        codeContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        codeContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
         codeStatusRow.translatesAutoresizingMaskIntoConstraints = false
         codeStatusRow.axis = .horizontal
         codeStatusRow.alignment = .center
@@ -273,7 +273,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
         // 密码框（仅密码模式）＋行内错误。
         contentStack.addArrangedSubview(passwordContainer)
-        passwordContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        passwordContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
         passwordErrorLabel.translatesAutoresizingMaskIntoConstraints = false
         passwordErrorLabel.font = BearyDynamicType.captionFont()
         passwordErrorLabel.textColor = BearyColors.destructiveText

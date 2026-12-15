@@ -205,22 +205,28 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             if let subtitle = toggle.subtitle, !subtitle.isEmpty {
                 let toggleSubtitleLabel = UILabel()
                 toggleSubtitleLabel.text = subtitle
-                toggleSubtitleLabel.font = BearyDynamicType.secondaryFont()
+                // 开关说明统一定版 captionFont 13（原 secondaryFont 15，与设置开关行不一致）。
+                toggleSubtitleLabel.font = BearyDynamicType.captionFont()
                 toggleSubtitleLabel.adjustsFontForContentSizeCategory = true
                 toggleSubtitleLabel.textColor = BearyColors.gray
                 toggleSubtitleLabel.numberOfLines = 0
                 toggleTextStack.addArrangedSubview(toggleSubtitleLabel)
             }
             let toggleSwitch = UISwitch()
+            BearySwitchStyle.apply(to: toggleSwitch)
             toggleSwitch.isOn = toggle.isOn
             toggleSwitch.setContentHuggingPriority(.required, for: .horizontal)
             toggleSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
             toggleSwitch.accessibilityLabel = toggle.title
             toggleSwitch.addTarget(self, action: #selector(toggleValueChanged(_:)), for: .valueChanged)
-            let row = UIStackView(arrangedSubviews: [toggleTextStack, toggleSwitch])
+            // 整行可点拨开关（与设置／分享成图同口径）：行身走开关行栈，
+            // 手势装到整张卡（含上下留白），点开关本体不重复触发。
+            let row = BearySettingsSwitchRowStackView(arrangedSubviews: [toggleTextStack, toggleSwitch])
             row.axis = .horizontal
             row.spacing = BearySpace.md
             row.alignment = .center
+            row.bearySwitchToggle = toggleSwitch
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySwitchStyle.rowMinHeight).isActive = true
             // 卡内留白：上下 12、左右 16（内容不贴卡边）。
             row.isLayoutMarginsRelativeArrangement = true
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
@@ -228,6 +234,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             card.backgroundColor = BearyColors.surface3
             card.layer.cornerRadius = BearyCorners.groupedCard
             card.addRow(row)
+            row.bearyInstallSwitchTap(on: card)
             toggleCard = card
         }
 

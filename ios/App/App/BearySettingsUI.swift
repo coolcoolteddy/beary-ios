@@ -1,5 +1,19 @@
 import UIKit
 
+/// 开关统一样式（2026-12-15 界面不一致第三组定版）：设置／分享成图／
+/// 确认弹窗／开发者模式四处共用。标题 secondaryFont 15、说明 captionFont
+/// 13、文字栈 spacing 2、行 spacing md、整行可点（点开关本体不重复触发）、
+/// 可点行高最小 52。系统开关颜色：开态走墨色（墨＝行动与选中，底子黑白灰
+/// 不用系统绿）、滑块走 bg（深浅反色）；关态保留系统灰轨。
+enum BearySwitchStyle {
+    static let rowMinHeight: CGFloat = 52
+
+    static func apply(to toggle: UISwitch) {
+        toggle.onTintColor = BearyColors.ink
+        toggle.thumbTintColor = BearyColors.bg
+    }
+}
+
 /// 设置页共享 UI 工厂（可复用资源第十六批第 4 项）。
 ///
 /// 主设置页 `BearySettingsViewController` 与设置子页基类
@@ -210,7 +224,8 @@ enum BearySettingsUI {
     // MARK: - 开关行
 
     /// 开关行（审查批3条48：主页 makeSwitchRow／子页 bearySettingsSwitchContent／
-    /// 音效行／生物锁行四处合一）。标题 15 + 说明 12 灰 + UISwitch；纵向栈
+    /// 音效行／生物锁行四处合一）。标题 15 + 说明 13 灰 + UISwitch（样式见
+    /// BearySwitchStyle 定版）；纵向栈
     /// spacing 2、横向栈 spacing md、居中对齐，各现行数值不变。
     /// - detail: nil 时不建说明标签（子页／生物锁可用态现行）；传字符串（含空串）
     ///   建标签，与旧 makeSwitchRow 非可选口径一致。
@@ -224,6 +239,7 @@ enum BearySettingsUI {
         titleLabel.lineBreakMode = lineBreakMode
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let toggle = UISwitch()
+        BearySwitchStyle.apply(to: toggle)
         // polish-p3-1：开关工厂内绑标题，调用方丢弃 toggle 时读屏也报得出是哪个开关。
         toggle.accessibilityLabel = title
         toggle.isOn = isOn

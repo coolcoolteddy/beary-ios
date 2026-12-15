@@ -313,7 +313,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     }
 
     private func switchRow(title: String, detail: String? = nil, isOn: Bool, onChange: @escaping (Bool) -> Void) -> UIView {
-        let row = UIStackView()
+        let row = BearySettingsSwitchRowStackView()
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.md
@@ -333,6 +333,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let spacer = UIView()
         row.addArrangedSubview(spacer)
         let toggle = UISwitch()
+        BearySwitchStyle.apply(to: toggle)
+        toggle.accessibilityLabel = title
         toggle.isOn = isOn
         // 闭包弱引控件：UIAction 被控件持有，强引会造成控件自循环泄漏。
         toggle.addAction(UIAction { [weak toggle] _ in
@@ -340,6 +342,9 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             onChange(toggle.isOn)
         }, for: .valueChanged)
         row.addArrangedSubview(toggle)
+        // 整行可点（开关统一定版，与设置开关行同口径）。
+        row.bearySwitchToggle = toggle
+        row.bearyInstallSwitchTap(on: row)
         return row
     }
 

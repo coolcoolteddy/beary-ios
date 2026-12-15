@@ -120,7 +120,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         inputField.accessibilityLabel = sheetTitle
         inputField.text = fieldInitialText
         let fieldContainer = BearyInputContainer(content: inputField)
-        fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+        fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.standardHeight).isActive = true
         self.fieldContainer = fieldContainer
         scrollContentView.addSubview(fieldContainer)
 

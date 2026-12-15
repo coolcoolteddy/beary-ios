@@ -342,6 +342,10 @@ class BearyEditProfileViewController: UIViewController {
         return labelValue
     }()
     var nameHintWrap: UIView?
+    /// 输入容器（surface2 底＋聚焦阴影＋错误红边，buildLayout 里建）；
+    /// 名字／签名内联提示出现时同步亮红边。
+    var nameFieldContainer: BearyInputContainer?
+    var signatureFieldContainer: BearyInputContainer?
     /// 签名行下方的内联提示：只用于上次保存失败复现（signature_too_long），
     /// 与名字行同款；签名无输入时预检。
     let signatureHintLabel: UILabel = {
