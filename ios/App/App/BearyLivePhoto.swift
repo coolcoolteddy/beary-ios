@@ -712,7 +712,7 @@ enum BearyLiveLongPress {
 
 final class BearyLivePhotoView: UIView {
     private let liveView = PHLivePhotoView()
-    private let photoContentMode: PHImageContentMode
+    private var photoContentMode: PHImageContentMode
     private var currentLiveKey: String?
     private var loadToken = 0
     /// 失败后长按重试要用的 key（configure 时记下，clear 时清掉）。
@@ -727,6 +727,13 @@ final class BearyLivePhotoView: UIView {
 
     /// 长按播完抬手时，调用方凭此压住紧随其后的那次点按（防长按变进灯箱）。
     var suppressTapUntil: Date?
+
+    /// 轮播完整显示（aspect fit）／横列裁切（aspectFill）切换：
+    /// 调用方按图片排版档调用，静态帧与实况播放同口径不裁切。
+    func setPhotoContentMode(_ mode: PHImageContentMode) {
+        photoContentMode = mode
+        liveView.contentMode = (mode == .aspectFill) ? .scaleAspectFill : .scaleAspectFit
+    }
 
     var hasLivePhoto: Bool {
         return liveView.livePhoto != nil

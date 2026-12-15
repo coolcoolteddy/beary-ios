@@ -86,9 +86,11 @@ extension BearyDiaryCardCell {
             // 高度约束不动。
             widthConstraint.priority = UILayoutPriority(999)
             imageSlotWidthConstraints.append(widthConstraint)
+            let slotHeight = slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
+            imageSlotHeightConstraints.append(slotHeight)
             NSLayoutConstraint.activate([
                 widthConstraint,
-                slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+                slotHeight,
             ])
             let retry = bearyFeedRetryButton(target: self, action: #selector(feedRetryTapped(_:)))
             slot.addSubview(retry)
@@ -152,7 +154,22 @@ extension BearyDiaryCardCell {
             return
         }
         imagesScrollView.isHidden = false
-        imageHeightConstraint?.constant = BearyImageStrip.height
+        // 轮播统一高（完整显示不裁切）／横列 216，与详情／时间线同公式。
+        let containerHeight = useCarousel
+            ? BearyImageStrip.carouselHeight(pageWidth: imagesScrollView.bounds.width)
+            : BearyImageStrip.height
+        imageHeightConstraint?.constant = containerHeight
+        for heightConstraint in imageSlotHeightConstraints {
+            heightConstraint.constant = containerHeight
+        }
+        for (slotIndex, slot) in imageSlots.enumerated() {
+            slot.contentMode = useCarousel ? .scaleAspectFit : .scaleAspectFill
+            slot.backgroundColor = useCarousel ? BearyColors.carouselBackdrop
+                : (cardMode == .feed ? BearyColors.line : BearyColors.surface2)
+            if slotIndex < imageSlotLiveViews.count {
+                imageSlotLiveViews[slotIndex].setPhotoContentMode(useCarousel ? .aspectFit : .aspectFill)
+            }
+        }
         // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
         // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
         let pageWidth = imagesScrollView.bounds.width
@@ -213,6 +230,11 @@ extension BearyDiaryCardCell {
                 guard let self = self else { return }
                 for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
                     self.imageSlotWidthConstraints[index].constant = width
+                }
+                let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                self.imageHeightConstraint?.constant = height
+                for heightConstraint in self.imageSlotHeightConstraints {
+                    heightConstraint.constant = height
                 }
             }
         } else {

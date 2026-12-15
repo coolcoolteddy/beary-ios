@@ -64,7 +64,8 @@ extension BearyDetailViewController {
             renderHeaderMeta()
             // 116：头信息文案变化时只淡入真正变化的元素（天气图标为图片，
             // 到达即显，不在此淡入；气温是文字，变了才淡入）。
-            if timeChanged { fadeLabel(timeLabel) }
+            // 日期行已删、顶栏小字 alpha 由滚动定，时间变化不淡入
+            // （renderHeaderMeta 已按滚动位重算 alpha）。
             if recipientChanged { fadeLabel(recipientLabel) }
             if weatherChanged && !weatherTempLabel.isHidden { fadeLabel(weatherTempLabel) }
         } else if weatherChanged {
@@ -101,7 +102,8 @@ extension BearyDetailViewController {
         } else if imageDimsChanged || liveMapChanged {
             for (slotIndex, imageKey) in newImageKeys.enumerated() {
                 guard slotIndex < imageSlots.count, slotIndex < imageSlotWidthConstraints.count else { continue }
-                if imageDimsChanged {
+                if imageDimsChanged && !imageStripFullBleed {
+                    // 撑满档槽宽恒为页宽，尺寸变化不纠宽（完整显示靠 fit）。
                     imageSlotWidthConstraints[slotIndex].constant = bearyStripWidth(forKey: imageKey, dims: merged.imgDims, height: BearyImageStrip.height)
                 }
                 if liveMapChanged {

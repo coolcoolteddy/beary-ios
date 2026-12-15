@@ -173,35 +173,41 @@ enum BearyLocalizedDate {
     static func yearMonthString(from date: Date, timeZone: TimeZone? = nil) -> String {
         formatter(template: "yyyyMMMM", zhFormat: "yyyy年M月", timeZone: timeZone).string(from: date)
     }
-    /// yyyy/M/d（Plus 有效期／注销倒计时里的短日期）。
+    /// 短日期（Plus 有效期／注销倒计时）：中文 yyyy年M月d日（2026-12-15
+    /// Li 定不用斜杠日期），非中文走系统 locale 模板（月日年顺序随地区）。
     static func shortDateString(from date: Date, timeZone: TimeZone? = nil) -> String {
-        formatter(template: "yyyyMd", zhFormat: "yyyy/M/d", timeZone: timeZone).string(from: date)
+        formatter(template: "yyyyMd", zhFormat: "yyyy年M月d日", timeZone: timeZone).string(from: date)
     }
-    /// yyyy/M/d HH:mm（注销倒计时括号里的短日期时间）。
+    /// 短日期时间（注销倒计时括号里）：中文 yyyy年M月d日 HH:mm，
+    /// 非中文走系统 locale 模板。
     static func shortDateTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
-        formatter(template: "yyyyMdjmm", zhFormat: "yyyy/M/d HH:mm", timeZone: timeZone).string(from: date)
+        formatter(template: "yyyyMdjmm", zhFormat: "yyyy年M月d日 HH:mm", timeZone: timeZone).string(from: date)
     }
-    /// 日记“/”绝对日期（2026-11-25 Li 定，取代 M月d日 H:mm）：
-    /// 同年只写月日、跨年带年，月日顺序跟地区走（中文／美式 11/25、英式 25/11），
-    /// 不带时分；年份判定与显示走传入时区（nil = 设备时区，日记时区由 #2094 接线）。
+    /// 日记绝对日期（统一入口；函数名沿用 slash* 免全仓改名，输出已
+    /// 不再是斜杠式）：2026-12-15 Li 定按语言习惯——中文「12月15日」
+    /// 不用 12/15，非中文走系统 locale 模板（MMMMd，如 December 15）；
+    /// 同年只写月日、跨年带年，不带时分；年份判定与显示走传入时区
+    /// （nil = 设备时区）。顶栏／时间线／卡片／收藏／暗格／回收站等
+    /// 日记日期同走本入口，一处改全跟走。
     static func slashDateString(from date: Date, timeZone: TimeZone? = nil) -> String {
         let year = calendar(for: timeZone).component(.year, from: date)
         let currentYear = calendar(for: timeZone).component(.year, from: Date())
         if year == currentYear {
-            return formatter(template: "Md", zhFormat: "M/d", timeZone: timeZone).string(from: date)
+            return monthDayString(from: date, timeZone: timeZone)
         }
-        return formatter(template: "yMd", zhFormat: "yyyy/M/d", timeZone: timeZone).string(from: date)
+        return yearMonthDayString(from: date, timeZone: timeZone)
     }
-    /// 日记详情页时间（2026-11-25 Li 定）：日期＋时刻；同年 M/d H:mm、
-    /// 跨年 yyyy/M/d H:mm；英文时刻跟系统 12/24 小时制（模板 jmm）。
-    /// 时分只在详情页显示，卡片等处用 slashDateString。
+    /// 日记日期＋时刻（统一入口，名沿用 slash*）：中文同年「12月15日
+    /// 18:23」、跨年带年；非中文走系统 locale 模板、时刻跟系统
+    /// 12/24 小时制。详情顶栏无障碍文案／评论／批注时间同走本入口
+    /// （批注在途支变基后自动跟随）。
     static func slashDateTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
         let year = calendar(for: timeZone).component(.year, from: date)
         let currentYear = calendar(for: timeZone).component(.year, from: Date())
         if year == currentYear {
-            return formatter(template: "Mdhmm", zhFormat: "M/d H:mm", timeZone: timeZone).string(from: date)
+            return monthDayTimeString(from: date, timeZone: timeZone)
         }
-        return formatter(template: "yMdhmm", zhFormat: "yyyy/M/d H:mm", timeZone: timeZone).string(from: date)
+        return formatter(template: "yyyyMMMMdjmm", zhFormat: "yyyy年M月d日 H:mm", timeZone: timeZone).string(from: date)
     }
     /// yyyy年M月d日 HH:mm（账号类日期时间）。
     static func yearMonthDayTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {

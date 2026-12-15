@@ -74,22 +74,35 @@ extension BearyDetailViewController {
     }
 
     func renderHeaderMeta() {
+        // 顶栏中间小字「日记本名 · 日期」（2026-12-15 Li 定）：正文
+        // 上方日期行已删；日期走统一 formatter（中文 12月15日，
+        // 跨年带年），无本名只显日期、无日期只显本名。完整日期＋
+        // 时刻（＋公开篇编辑于）只进无障碍文案，视觉不占行。
+        let bookName: String? = {
+            guard let entryId = entry.id, !entryId.isEmpty else { return nil }
+            let state = BearyDiaryBookStore.loadState(accountId: BearyDiaryLock.currentAccountId)
+            guard let bookId = state.assignments[entryId] else { return nil }
+            let name = state.books.first(where: { $0.id == bookId })?.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (name?.isEmpty == false) ? name : nil
+        }()
         if let createdAt = entry.createdAt {
-            // 冲突清单第 4 条：公开内容显示「编辑于 X」（编辑过才显；私密不显）。
-            // 详情页时间（2026-11-25 Li 定）：日期＋时刻（11/25 14:20；英文跟系统
-            // 12/24 小时制），见 BearyLocalizedDate.slashDateTimeString；时分只在详情页显示。
-            // 日记时区（2026-11-21 v20 §二）：创建时间与编辑时间均按本篇时区显示。
-            let createdText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+            let createdDate = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
+            let dateText = BearyLocalizedDate.slashDateString(from: createdDate, timeZone: entry.diaryTimeZone)
+            topCenterLabel.text = bookName.map { $0 + " · " + dateText } ?? dateText
+            let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
                 let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
-                timeLabel.text = String(format: NSLocalizedString("detail.edited_at", comment: ""), createdText, editedText)
+                topCenterLabel.accessibilityLabel = String(format: NSLocalizedString("detail.edited_at", comment: ""), createdText, editedText)
             } else {
-                timeLabel.text = createdText
+                topCenterLabel.accessibilityLabel = createdText
             }
         } else {
-            timeLabel.text = nil
+            topCenterLabel.text = bookName
+            topCenterLabel.accessibilityLabel = bookName
         }
+        updateTopCenterLabelAlpha()
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             BearyMotion.setHidden(false, on: recipientRow)
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。

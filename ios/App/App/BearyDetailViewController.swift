@@ -164,6 +164,24 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyGlassButton.navCircle(type: .custom)
+    /// 顶栏中间小字「日记本名 · 日期」（2026-12-15 Li 定）：标题滚出
+    /// 后淡入（见 Scroll 的 updateTopCenterLabelAlpha），正文上方
+    /// 日期行已删；完整日期＋时刻＋编辑于只进本标签无障碍文案。
+    /// alpha 0 时不进无障碍树（Scroll 同步开关），不挡触摸。
+    let topCenterLabel: UILabel = {
+        let lb = UILabel()
+        lb.translatesAutoresizingMaskIntoConstraints = false
+        lb.font = BearyDynamicType.captionFont()
+        lb.adjustsFontForContentSizeCategory = true
+        lb.textColor = BearyColors.gray
+        lb.textAlignment = .center
+        lb.numberOfLines = 1
+        lb.lineBreakMode = .byTruncatingTail
+        lb.alpha = 0
+        lb.isUserInteractionEnabled = false
+        lb.isAccessibilityElement = false
+        return lb
+    }()
     /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；纯文本展示。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。
@@ -193,18 +211,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.alignment = .center
         st.isHidden = true
         return st
-    }()
-    // 109：详情时间行与卡片同口径（13pt 灰 + 动态字号跟随；此前仅
-    // UILabel() 默认，实为 17pt 默认色，与文件头“时间 13 灰”注释不符）。
-    // 2026-12-06 Li 定：头行只留时间一行（日期＋时分），不放头像昵称皇冠。
-    let timeLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.secondaryFont()
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
-        lb.numberOfLines = 1
-        return lb
     }()
     let weatherImageView: UIImageView = BearyIconImageView.make(isHidden: true)
     /// 天气图标的 15×15 盒：图标在盒内居中；盒与气温标签同在左下角天气行。
@@ -321,6 +327,19 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         return st
     }()
     var imageHeightConstraint: NSLayoutConstraint?
+    /// 图片区占位（2026-12-15 轮播撑满屏宽）：占位在 bodyStack 里
+    /// 撑高／定间距，imagesScrollView 作 contentColumnView 子视图
+    /// 钉占位上下、左右按档切换列宽／屏宽（见 Layout buildImages）。
+    let imageStripPlaceholder = UIView()
+    var imageStripColumnLeading: NSLayoutConstraint?
+    var imageStripColumnTrailing: NSLayoutConstraint?
+    var imageStripBleedLeading: NSLayoutConstraint?
+    var imageStripBleedTrailing: NSLayoutConstraint?
+    /// 当前是否撑满屏宽（轮播多图／单图为真，横列多图／九宫格为假）。
+    var imageStripFullBleed = false
+    /// 图片条本应显示（占位态整藏时靠它恢复，不重跑 renderImages）。
+    var imageStripShouldShow = false
+    var imageSlotHeightConstraints: [NSLayoutConstraint] = []
     var imageSlots: [UIImageView] = []
     var imageSlotWidthConstraints: [NSLayoutConstraint] = []
     var imageSlotRetryButtons: [BearyFeedRetryButton] = []
@@ -481,9 +500,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
     var commentPlaceholderTopConstraint: NSLayoutConstraint?
-    /// 评论输入框单行高（Li 定搜索框口径 50 高）。
-    static let commentInputSingleLineHeight: CGFloat = 50
-    /// 输入框单行上下内边距：单行时框高 50、文字垂直居中（(50 − 行高) / 2）。
+    /// 评论输入框单行高（2026-12-15 Li 定胶囊压扁：50→44）。
+    static let commentInputSingleLineHeight: CGFloat = 44
+    /// 输入框单行上下内边距：单行时框高 44、文字垂直居中（(44 − 行高) / 2）。
     var commentInputVerticalPad: CGFloat {
         let lineHeight = (commentInputTextView.font ?? BearyDynamicType.fieldFont()).lineHeight
         return max(BearySpace.sm, (Self.commentInputSingleLineHeight - lineHeight) / 2)
@@ -660,6 +679,18 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         super.viewDidLayoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
+        // 单图撑满档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
+        if imageStripFullBleed, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
+            let width = imagesScrollView.bounds.width
+            if let firstWidth = imageSlotWidthConstraints.first, firstWidth.constant != width {
+                firstWidth.constant = width
+                let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                imageHeightConstraint?.constant = height
+                for heightConstraint in imageSlotHeightConstraints {
+                    heightConstraint.constant = height
+                }
+            }
+        }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
@@ -675,7 +706,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             commentReplyBarNarrowTrailing?.isActive = !wantWide
             commentReplyBarWideWidth?.isActive = wantWide
             commentReplyBarWideCenterX?.isActive = wantWide
+            updateImageStripBleedConstraints()
         }
+        updateTopCenterLabelAlpha()
         // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
         updateCommentInputHeight()
         // 批注手绘线覆盖层跟正文框走（宽变／旋转后重画）。
@@ -695,10 +728,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 附件区当前列（renderAttachments 从 sidecar 读回的单源事实；预览数据源同读这里）。
     var detailAttachments: [BearyDiaryAttachment] = []
 
-    /// 回复条实测高（未布局时按版式值算：上下各 8＋输入框 50）。
+    /// 回复条实测高（未布局时按版式值算：上下各 8＋输入框单行高）。
     var commentReplyBarHeight: CGFloat {
         let measured = commentReplyBar.bounds.height
-        return measured > 0 ? measured : BearySpace.sm * 2 + 50
+        return measured > 0 ? measured : BearySpace.sm * 2 + Self.commentInputSingleLineHeight
     }
 
     /// 2026-11-05 Li 定（推翻 2026-10-29「失败清内容」）：后台补齐失败时
