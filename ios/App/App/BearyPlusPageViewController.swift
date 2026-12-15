@@ -201,7 +201,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// 页边距（截图版：标题／卡片／CTA 左右各 20pt）。
-    private var pageMargin: CGFloat { BearySpace.xl }
+    private var pageMargin: CGFloat { BearySpace.lg }
 
     private func hairline() -> UIView {
         let line = UIView()
@@ -298,7 +298,7 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(titleLabel)
         wrap.addSubview(subtitleLabel)
         NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
+            titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
             titleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             titleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
@@ -342,7 +342,7 @@ final class BearyPlusPageViewController: UIViewController {
         segmentControl = control
         wrap.addSubview(control)
         NSLayoutConstraint.activate([
-            control.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
+            control.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
             control.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             control.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             control.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -434,7 +434,7 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(bubble)
         wrap.addSubview(bear)
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl + 11),
+            card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl + 11),
             card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -533,10 +533,10 @@ final class BearyPlusPageViewController: UIViewController {
         content.addSubview(divider)
         content.addSubview(renewColumn)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.xl),
+            content.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.xxl),
             content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
             content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
-            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.xl),
+            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.xxl),
             leftStack.topAnchor.constraint(equalTo: content.topAnchor),
             leftStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             leftStack.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -BearySpace.md),
@@ -718,7 +718,7 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(grid)
         wrap.addSubview(entry)
         NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xl),
+            grid.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
             grid.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             grid.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             entry.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.lg),
@@ -939,7 +939,7 @@ final class BearyPlusPageViewController: UIViewController {
         foot.addSubview(renewNoteLabel)
         foot.addSubview(legalLinksRow)
         NSLayoutConstraint.activate([
-            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xl),
+            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xxl),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
             mainButton.heightAnchor.constraint(equalToConstant: 55),

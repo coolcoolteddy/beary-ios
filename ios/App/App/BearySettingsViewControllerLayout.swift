@@ -151,7 +151,7 @@ extension BearySettingsViewController {
         scrollView.contentInsetAdjustmentBehavior = .never
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
-        contentStack.spacing = BearySpace.xl
+        contentStack.spacing = BearySpace.xxl
         contentStack.alignment = .fill
         view.addSubview(topBar)
         view.addSubview(scrollView)
@@ -204,38 +204,38 @@ extension BearySettingsViewController {
 
         generalNotifyWrap.translatesAutoresizingMaskIntoConstraints = false
         generalNotifyWrap.axis = .vertical
-        generalNotifyWrap.spacing = BearySpace.xl
+        generalNotifyWrap.spacing = BearySpace.xxl
         generalNotifyWrap.alignment = .fill
         buildGeneralSection()
 
         personalizeWrap.translatesAutoresizingMaskIntoConstraints = false
         personalizeWrap.axis = .vertical
-        personalizeWrap.spacing = BearySpace.xl
+        personalizeWrap.spacing = BearySpace.xxl
         personalizeWrap.alignment = .fill
         buildPersonalizeSection()
 
         storageDataWrap.translatesAutoresizingMaskIntoConstraints = false
         storageDataWrap.axis = .vertical
-        storageDataWrap.spacing = BearySpace.xl
+        storageDataWrap.spacing = BearySpace.xxl
         storageDataWrap.alignment = .fill
         buildStorageDataSection()
 
         plusWrap.translatesAutoresizingMaskIntoConstraints = false
         plusWrap.axis = .vertical
-        plusWrap.spacing = BearySpace.xl
+        plusWrap.spacing = BearySpace.xxl
         plusWrap.alignment = .fill
         plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
         buildPlusSection()
 
         accountSecurityWrap.translatesAutoresizingMaskIntoConstraints = false
         accountSecurityWrap.axis = .vertical
-        accountSecurityWrap.spacing = BearySpace.xl
+        accountSecurityWrap.spacing = BearySpace.xxl
         accountSecurityWrap.alignment = .fill
         buildPrivacySecuritySection()
 
         dataFeedbackWrap.translatesAutoresizingMaskIntoConstraints = false
         dataFeedbackWrap.axis = .vertical
-        dataFeedbackWrap.spacing = BearySpace.xl
+        dataFeedbackWrap.spacing = BearySpace.xxl
         dataFeedbackWrap.alignment = .fill
         buildDataFeedbackSection()
 

@@ -9,14 +9,14 @@
 #   spacing  裸间距：spacing:/.spacing/UIEdgeInsets(/NSDirectionalEdgeInsets(/
 #            contentInset/layoutMargins/sectionInset/separatorInset/
 #            minimumLineSpacing/minimumInteritemSpacing 位置上的非零数字。
-#            正路：BearySpace（xs 4/sm 8/md 12/lg 16/xl 20 仅组间距/xxl 24/xxxl 32）。
+#            正路：BearySpace（xs 4/sm 8/md 12/lg 16/xxl 24/xxxl 32）。
 #   corner   裸圆角：cornerRadius = <数字>（layer.cornerRadius 同）。正路：
-#            BearyCorners（small 8/single 12/groupedCard 16/cardLarge 20），
+#            BearyCorners（small 8/single 12/groupedCard 16），
 #            底 sheet 悬浮圆角走 BearySheetChrome（上 28／下同心）。放行：0、1、2
 #            （微元素小角，规范 §1 例外）、999（全圆）；半高药丸写 height/2 表达式，
 #            不写字面量。
 #   duration 裸时长：withDuration: <数字>、animate/Animator 行的 duration: <数字>。
-#            正路：BearyMotion（micro 0.20/normal 0.25/screen 0.38，
+#            正路：BearyMotion（micro/normal 0.25/screen 0.38，
 #            定义在 BearyNativeDesign.swift）。放行：0、
 #            0.6（定位高亮背景色渐变，规范 §6 例外）。
 #   day      裸日界：86400 / 86_400。日界算术走 Calendar（startOfDay、
@@ -133,19 +133,19 @@ function check_line(file, lineno, raw,    code, n) {
     if (code ~ /cornerRadius[[:space:]]*[=:]/) {
         n = num_right_after(code, "cornerRadius[[:space:]]*[=:]")
         if (n != "" && (n + 0) != 0 && (n + 0) != 1 && (n + 0) != 2 && (n + 0) != 999) {
-            report(file, lineno, "corner", "裸圆角：走 BearyCorners（small 8/single 12/groupedCard 16/cardLarge 20）", raw); return
+            report(file, lineno, "corner", "裸圆角：走 BearyCorners（small 8/single 12/groupedCard 16）", raw); return
         }
     }
     # duration：裸时长；放行 0 与 0.6（定位高亮渐变，规范 §6 例外）。
     n = num_right_after(code, "withDuration:")
     if (n == "" && (code ~ /animate/ || code ~ /Animator/)) n = num_right_after(code, "duration:")
     if (n != "" && (n + 0) != 0 && (n + 0) != 0.6) {
-        report(file, lineno, "duration", "裸时长：走 BearyMotion（micro 0.20/normal 0.25/screen 0.38）", raw); return
+        report(file, lineno, "duration", "裸时长：走 BearyMotion（micro/normal 0.25/screen 0.38）", raw); return
     }
     # spacing：裸间距位置上的非零数字；lineSpacing（行高）除外。
     if ((code ~ /spacing[[:space:]]*:/ || code ~ /\.spacing[[:space:]]*=/ || code ~ /UIEdgeInsets\(/ || code ~ /NSDirectionalEdgeInsets\(/ || code ~ /contentInset/ || code ~ /layoutMargins/ || code ~ /sectionInset/ || code ~ /separatorInset/ || code ~ /minimumLineSpacing/ || code ~ /minimumInteritemSpacing/) && !(code ~ /lineSpacing/ && code !~ /minimumLineSpacing/)) {
         if (has_nonzero_number(code)) {
-            report(file, lineno, "spacing", "裸间距：走 BearySpace（xs 4/sm 8/md 12/lg 16/xl 20 仅组间距/xxl 24/xxxl 32）", raw); return
+            report(file, lineno, "spacing", "裸间距：走 BearySpace（xs 4/sm 8/md 12/lg 16/xxl 24/xxxl 32）", raw); return
         }
     }
 }

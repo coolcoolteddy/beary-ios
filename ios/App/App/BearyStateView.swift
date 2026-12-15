@@ -238,7 +238,7 @@ final class BearyStateView: UIView {
         stack.addArrangedSubview(subtitleLabel)
         stack.addArrangedSubview(actionButton)
         stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
-        stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitleLabel)
 
         // mood=.none 时 wrap 高与旧图标圆一致（56），他页布局一字不动；
         // 三页氛围态长到光晕径（72），给光晕与小装饰留位。
@@ -366,7 +366,7 @@ final class BearyStateView: UIView {
         subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = (subtitle == nil)
         // 无副文时标题直达动作钮：标题后距改 20（有副文时 8 接副文、副文后 20 接钮）。
-        stack.setCustomSpacing(subtitle == nil ? BearySpace.xl : BearySpace.sm, after: titleLabel)
+        stack.setCustomSpacing(subtitle == nil ? BearySpace.xxl : BearySpace.sm, after: titleLabel)
         // polish-p3-31：标题＋副文案合并为一个读屏停靠；错误态变化时播报。
         // Word wrapping: English breaks at word boundaries and Chinese
         // wraps as before; spaceless long runs get break opportunities
@@ -720,8 +720,8 @@ final class BearyEmptyStateView: UIView {
         stack.addArrangedSubview(subtitleButton)
         stack.addArrangedSubview(actionButton)
         stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
-        stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
-        stack.setCustomSpacing(BearySpace.xl, after: subtitleButton)
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitleLabel)
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitleButton)
 
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
@@ -756,7 +756,7 @@ final class BearyEmptyStateView: UIView {
         subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = subtitle == nil || subtitleAction != nil
         // 无副文（标签与可点钮都隐藏）时标题直达动作钮：标题后距改 20。
-        stack.setCustomSpacing(subtitle == nil ? BearySpace.xl : BearySpace.sm, after: titleLabel)
+        stack.setCustomSpacing(subtitle == nil ? BearySpace.xxl : BearySpace.sm, after: titleLabel)
         // polish-p3-31：标题＋副文案合并为一个读屏停靠；副文案可点时它本身是按钮、单独停靠。
         if subtitleAction == nil, let subtitle = subtitle, !subtitle.isEmpty {
             titleLabel.isAccessibilityElement = true

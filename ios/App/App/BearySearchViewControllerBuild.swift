@@ -169,7 +169,7 @@ extension BearySearchViewController {
         // 左右内边距 20 保留原网页 .addr-retry 口径。
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-        retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
+        retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xxl, bottom: 0, right: BearySpace.xxl)
         retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()

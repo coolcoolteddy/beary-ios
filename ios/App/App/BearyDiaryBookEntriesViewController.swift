@@ -124,8 +124,8 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             colWidth,
             stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xl),
-            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
+            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
         reload()
         installBatchSelect()

@@ -381,8 +381,8 @@ extension BearyChromeViewController {
         syncSeamView = seam
         NSLayoutConstraint.activate([
             seam.topAnchor.constraint(equalTo: topGlass.bottomAnchor, constant: -12),
-            seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.xl),
-            seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.xl),
+            seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             seam.heightAnchor.constraint(equalToConstant: 36),
         ])
         NotificationCenter.default.addObserver(

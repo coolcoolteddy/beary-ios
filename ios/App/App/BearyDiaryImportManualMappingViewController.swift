@@ -103,7 +103,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         scrollView.contentInsetAdjustmentBehavior = .never
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
-        contentStack.spacing = BearySpace.xl
+        contentStack.spacing = BearySpace.xxl
         contentStack.alignment = .fill
 
         hintLabel.translatesAutoresizingMaskIntoConstraints = false

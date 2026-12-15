@@ -147,7 +147,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         stack.axis = .vertical
         stack.spacing = BearySpace.sm
         stack.alignment = .fill
-        stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitleLabel)
         stack.setCustomSpacing(BearySpace.lg, after: startButton)
         headerView.addSubview(stack)
         NSLayoutConstraint.activate([
