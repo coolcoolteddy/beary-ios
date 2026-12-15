@@ -38,19 +38,25 @@ extension BearyProfilePhotosViewController {
         setTitleTextFaded(String(format: NSLocalizedString("profile.photos.count_title", comment: ""), photosValue.count))
         // 月份节一变即重算跳转条（本函数是各路数据写回后的公共出口）。
         updateMonthJumpStrip()
+        // 状态切换渐显（2026-12-15 全 App 硬蹦清查）：只在显隐真变时
+        // 走 BearyMotion.setHidden 淡入淡出，同态重复刷新不重播。
+        func show(_ view: UIView, _ visible: Bool) {
+            guard view.isHidden == visible else { return }
+            BearyMotion.setHidden(!visible, on: view)
+        }
         guard photosValue.isEmpty else {
-            emptyStateView.isHidden = true
-            photosLoadingPlaceholderView.isHidden = true
-            collectionView.isHidden = false
+            show(emptyStateView, false)
+            show(photosLoadingPlaceholderView, false)
+            show(collectionView, true)
             return
         }
-        collectionView.isHidden = true
+        show(collectionView, false)
         // r24-#2：切号重拉进行中显加载占位，不把“正在拉新账号照片”画成“没有照片”。
         if isReloadingPhotos {
-            emptyStateView.isHidden = true
-            photosLoadingPlaceholderView.isHidden = false
+            show(emptyStateView, false)
+            show(photosLoadingPlaceholderView, true)
         } else if photosEmptyLoadFailed {
-            photosLoadingPlaceholderView.isHidden = true
+            show(photosLoadingPlaceholderView, false)
             emptyStateView.configure(
                 kind: .error,
                 title: NSLocalizedString("photowall.load_failed", comment: ""),
@@ -60,12 +66,12 @@ extension BearyProfilePhotosViewController {
                 actionIconName: "icon_refresh",
                 onAction: { [weak self] in self?.emptyRetryButtonTapped() }
             )
-            emptyStateView.isHidden = false
+            show(emptyStateView, true)
         } else if photosHasMore {
-            emptyStateView.isHidden = true
-            photosLoadingPlaceholderView.isHidden = false
+            show(emptyStateView, false)
+            show(photosLoadingPlaceholderView, true)
         } else {
-            photosLoadingPlaceholderView.isHidden = true
+            show(photosLoadingPlaceholderView, false)
             emptyStateView.configure(
                 kind: .empty,
                 title: NSLocalizedString("profile.photos.empty_title", comment: ""),
@@ -73,7 +79,7 @@ extension BearyProfilePhotosViewController {
                 iconName: "icon_image",
                 actionTitle: nil
             )
-            emptyStateView.isHidden = false
+            show(emptyStateView, true)
         }
     }
 
