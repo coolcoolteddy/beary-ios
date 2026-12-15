@@ -7,7 +7,7 @@ import UIKit
 // 单独编译 BearyPastSelf.swift 时找不到它，故抽成独立文件、双 target 注册。
 
 enum BearyColors {
-    static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.96, alpha: 1) : .black } }
+    static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.92, alpha: 1) : .black } }
     // 审查批2-30：Increase Contrast 开启时才加深／提亮：
     // 次级文字与图标浅色 0.40→0.25、深色 0.72→0.85。
     // 2026-12-15 Li 定灰字提亮：深色 0.66→0.72（bg #0B0B0D 上对比
