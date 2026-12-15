@@ -30,7 +30,8 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         let devices = viewModel.pairedDevices.map {
             "\($0.peerDeviceId):\($0.peerDeviceName ?? ""):\(viewModel.onlinePeerIDs.contains($0.peerDeviceId))"
         }.joined(separator: ",")
-        return "\(BearyLANSyncEnabled.isEnabled)|\(viewModel.isPeerOnline)|\(devices)|\(syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()))"
+        let candidates = discoveryCandidates.map { "\($0.rand):\($0.epoch)" }.joined(separator: ",")
+        return "\(BearyLANSyncEnabled.isEnabled)|\(viewModel.isPeerOnline)|\(devices)|\(syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()))|\(accountId ?? 0)|\(candidates)|\(discoveryBusy)|\(connectingCandidateRand ?? "-")"
     }
 
     /// 状态行直读引擎按账号存的发布快照（游客 -1 单独成键）：守卫后的
@@ -52,6 +53,17 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
     private weak var revealedDeviceRow: BearyLANDeviceRowView?
 
+    // Same-account discovery state. The service exists only while a
+    // signed-in account is on this page; stopping clears its keys.
+    private var discoveryService: BearyLANDiscoveryService?
+    private var discoveryAccountId: Int?
+    private var discoveryCandidates: [BearyLANDiscoveryCandidate] = []
+    private var discoveryBusy = false
+    private var connectingCandidateRand: String?
+    private var isPageVisible = false
+    private var discoveryPausedForPairingSheet = false
+    private var lastConfirmWasInitiator = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         viewModel = makeViewModel()
@@ -70,6 +82,14 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             self, selector: #selector(lanSwitchChangedElsewhere),
             name: BearyLANSyncEnabled.didChangeNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil
+        )
         render()
     }
 
@@ -79,6 +99,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        isPageVisible = true
         // 切号后回来：view-model 按新号重建，设备列表与状态即按新号读。
         if viewModel.accountId != accountId {
             viewModel = makeViewModel()
@@ -87,7 +108,24 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         }
         viewModel.refreshDevices()
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
+        startDiscoveryIfNeeded()
         render()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isPageVisible = false
+        stopDiscovery()
+    }
+
+    @objc private func appDidEnterBackground() {
+        stopDiscovery()
+    }
+
+    @objc private func appWillEnterForeground() {
+        if isPageVisible {
+            startDiscoveryIfNeeded()
+        }
     }
 
     private func makeViewModel() -> BearyLANSyncViewModel {
@@ -140,6 +178,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         renderSwitchCard()
         renderStatusCard()
         renderDevicesCard()
+        if accountId != nil {
+            renderSameAccountCard()
+        }
         renderPairCard()
         renderSyncNowButton()
     }
@@ -222,6 +263,327 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             title: NSLocalizedString("settings.lan_sync.devices_title", comment: ""),
             rows: rows
         ))
+    }
+
+    // MARK: - Same-account discovery card
+
+    private func renderSameAccountCard() {
+        var rows: [UIView] = []
+        if discoveryCandidates.isEmpty {
+            rows.append(BearySettingsUI.makeFullWidthRow(
+                text: NSLocalizedString("settings.lan_sync.same_account_empty", comment: "")
+            ))
+        } else {
+            for (index, candidate) in discoveryCandidates.enumerated() {
+                rows.append(makeSameAccountRow(candidate: candidate, index: index))
+            }
+        }
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.lan_sync.same_account_title", comment: ""),
+            rows: rows
+        ))
+    }
+
+    private func makeSameAccountRow(candidate: BearyLANDiscoveryCandidate, index: Int) -> UIView {
+        let nameLabel = BearySettingsUI.makeLabel(
+            font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0,
+            lineBreakMode: .byTruncatingTail
+        )
+        nameLabel.text = NSLocalizedString("settings.lan_sync.same_account_device", comment: "")
+        let connectButton = UIButton(type: .custom)
+        connectButton.translatesAutoresizingMaskIntoConstraints = false
+        let isConnecting = connectingCandidateRand == candidate.rand
+        connectButton.setTitle(
+            NSLocalizedString(
+                isConnecting
+                    ? "settings.lan_sync.same_account_connecting"
+                    : "settings.lan_sync.same_account_connect",
+                comment: ""
+            ),
+            for: .normal
+        )
+        connectButton.setTitleColor(BearyColors.ink, for: .normal)
+        connectButton.setTitleColor(BearyColors.gray, for: .disabled)
+        connectButton.titleLabel?.font = BearyDynamicType.smallActionFont()
+        connectButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        connectButton.isEnabled = !discoveryBusy
+        connectButton.tag = index
+        connectButton.addTarget(self, action: #selector(sameAccountConnectTapped(_:)), for: .touchUpInside)
+        connectButton.bearyAddPressFeedback()
+        connectButton.accessibilityLabel = NSLocalizedString(
+            "settings.lan_sync.same_account_connect", comment: ""
+        )
+        let row = UIStackView(arrangedSubviews: [nameLabel, connectButton])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        connectButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        return row
+    }
+
+    @objc private func sameAccountConnectTapped(_ sender: UIButton) {
+        guard discoveryCandidates.indices.contains(sender.tag), !discoveryBusy else { return }
+        let candidate = discoveryCandidates[sender.tag]
+        connectingCandidateRand = candidate.rand
+        render()
+        discoveryService?.connect(to: candidate)
+    }
+
+    // MARK: - Same-account discovery wiring
+
+    /// Starts discovery for the signed-in account. Guests never fetch
+    /// keys and never advertise. An account change rebuilds the
+    /// service so the old account's keys are cleared first.
+    private func startDiscoveryIfNeeded() {
+        guard isPageVisible, let accountId else {
+            stopDiscovery()
+            return
+        }
+        if discoveryAccountId != accountId {
+            discoveryService?.stop()
+            discoveryService = nil
+            discoveryCandidates = []
+            discoveryBusy = false
+            connectingCandidateRand = nil
+            discoveryAccountId = accountId
+        }
+        if discoveryService == nil {
+            discoveryService = makeDiscoveryService(accountId: accountId)
+        }
+        if !discoveryPausedForPairingSheet {
+            discoveryService?.start()
+        }
+    }
+
+    private func stopDiscovery() {
+        discoveryService?.stop()
+        if !discoveryCandidates.isEmpty || discoveryBusy || connectingCandidateRand != nil {
+            discoveryCandidates = []
+            discoveryBusy = false
+            connectingCandidateRand = nil
+            if isViewLoaded {
+                render()
+            }
+        }
+    }
+
+    private func makeDiscoveryService(accountId: Int) -> BearyLANDiscoveryService {
+        let service = BearyLANDiscoveryService(accountId: accountId) { completion in
+            let authEpoch = BearyAPI.shared.authEpoch
+            BearyAPI.shared.request(
+                "/api/account/lan-discovery",
+                suppressUnauthorized: true, timeout: 15
+            ) { (result: Result<BearyLANDiscoveryResponse, APIError>) in
+                // The bundle is only valid for the account and auth
+                // generation that asked for it.
+                guard SessionManager.shared.currentUser?.id == accountId,
+                      BearyAPI.shared.authEpoch == authEpoch else {
+                    completion(.failure(APIError.network(URLError(.cancelled))))
+                    return
+                }
+                switch result {
+                case .success(let response):
+                    if let bundle = response.bundle() {
+                        completion(.success(bundle))
+                    } else {
+                        completion(.failure(APIError.network(URLError(.badServerResponse))))
+                    }
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+        }
+        service.onCandidatesChanged = { [weak self] candidates in
+            guard let self else { return }
+            self.discoveryCandidates = candidates
+            if self.renderKey() != self.lastRenderKey {
+                self.render()
+            }
+        }
+        service.onBusyChanged = { [weak self] busy in
+            guard let self else { return }
+            self.discoveryBusy = busy
+            if !busy {
+                self.connectingCandidateRand = nil
+            }
+            if self.renderKey() != self.lastRenderKey {
+                self.render()
+            }
+        }
+        service.onConfirmRequest = { [weak self] request, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.lastConfirmWasInitiator = request.isInitiator
+            self.presentDiscoveryConfirm(request: request, completion: completion, attempts: 0)
+        }
+        service.onConfirmInvalidated = { [weak self] in
+            guard let self, !self.lastConfirmWasInitiator else { return }
+            // The initiator gets a failure toast from the event below;
+            // the listener only hears about it here, since its sheet
+            // may still be showing a code that no longer matters.
+            BearyToast.show(
+                in: self.view,
+                message: NSLocalizedString("settings.lan_sync.same_account_failed", comment: "")
+            )
+        }
+        service.onEvent = { [weak self] event in
+            self?.handleDiscoveryEvent(event)
+        }
+        return service
+    }
+
+    private func presentDiscoveryConfirm(
+        request: BearyLANDiscoveryService.ConfirmRequest,
+        completion: @escaping (Bool) -> Void,
+        attempts: Int
+    ) {
+        guard isPageVisible, viewIfLoaded?.window != nil else {
+            completion(false)
+            return
+        }
+        if presentedViewController != nil {
+            // Another sheet is up or dismissing. Wait briefly for it to
+            // clear; if it stays, refuse rather than stack sheets.
+            guard attempts < 4 else {
+                completion(false)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                self.presentDiscoveryConfirm(
+                    request: request, completion: completion, attempts: attempts + 1
+                )
+            }
+            return
+        }
+        let name = request.peerDeviceName.isEmpty
+            ? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+            : request.peerDeviceName
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("settings.lan_sync.same_account_confirm_title", comment: ""),
+            message: String(
+                format: NSLocalizedString(
+                    "settings.lan_sync.same_account_confirm_message", comment: ""
+                ),
+                name, request.sas
+            ),
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.lan_sync.same_account_confirm", comment: ""),
+                    style: .default,
+                    handler: { completion(true) }
+                ),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("common.cancel", comment: ""),
+                    style: .cancel,
+                    handler: { completion(false) }
+                ),
+            ],
+            onDismissWithoutAction: { completion(false) }
+        )
+    }
+
+    private func handleDiscoveryEvent(_ event: BearyLANDiscoveryService.Event) {
+        connectingCandidateRand = nil
+        switch event {
+        case .paired(let result, _):
+            viewModel.refreshDevices()
+            render()
+            askAutoSync(result: result, attempts: 0)
+        case .alreadyPaired(_, let isInitiator):
+            render()
+            if isInitiator {
+                BearyToast.show(
+                    in: view,
+                    message: NSLocalizedString(
+                        "settings.lan_sync.same_account_already_paired", comment: ""
+                    )
+                )
+            }
+        case .failed(let isInitiator):
+            render()
+            if isInitiator {
+                BearyToast.show(
+                    in: view,
+                    message: NSLocalizedString("settings.lan_sync.same_account_failed", comment: "")
+                )
+            }
+        }
+    }
+
+    /// After pairing, both sides are asked whether to turn auto sync
+    /// on. Only a yes records the first-sync confirmation; dismissing
+    /// the sheet counts as not now. When this page is not in the
+    /// foreground the question is skipped and a toast is shown instead.
+    private func askAutoSync(result: BearyLANPairingResult, attempts: Int) {
+        let name = result.peerDeviceName?.isEmpty == false
+            ? result.peerDeviceName!
+            : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+        guard isPageVisible, viewIfLoaded?.window != nil else {
+            BearyToast.show(
+                in: view,
+                message: String(
+                    format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
+                    name
+                )
+            )
+            return
+        }
+        if presentedViewController != nil {
+            guard attempts < 4 else {
+                BearyToast.show(
+                    in: view,
+                    message: String(
+                        format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
+                        name
+                    )
+                )
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.askAutoSync(result: result, attempts: attempts + 1)
+            }
+            return
+        }
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("settings.lan_sync.same_account_auto_sync_title", comment: ""),
+            message: String(
+                format: NSLocalizedString(
+                    "settings.lan_sync.same_account_auto_sync_message", comment: ""
+                ),
+                name
+            ),
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString(
+                        "settings.lan_sync.same_account_auto_sync_enable", comment: ""
+                    ),
+                    style: .default,
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        self.viewModel.markFirstSyncConfirmed(peerDeviceId: result.peerDeviceId)
+                        BearyLANSyncEnabled.setEnabled(true)
+                        self.viewModel.applyEnabledChange(isOn: true)
+                        self.render()
+                    }
+                ),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString(
+                        "settings.lan_sync.same_account_auto_sync_later", comment: ""
+                    ),
+                    style: .cancel
+                ),
+            ]
+        )
     }
 
     private func renderPairCard() {
@@ -328,7 +690,16 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     private func presentPairingSheet(mode: BearyLANPairingSheetViewController.Mode) {
+        // The pairing-code flow and same-account discovery never run
+        // at the same time.
+        discoveryPausedForPairingSheet = true
+        discoveryService?.stop()
         let sheet = BearyLANPairingSheetViewController(mode: mode, viewModel: viewModel)
+        sheet.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.discoveryPausedForPairingSheet = false
+            self.startDiscoveryIfNeeded()
+        }
         sheet.onEvent = { [weak self] event in
             guard let self else { return }
             switch event {
@@ -751,8 +1122,12 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         }
     }
 
+    /// Fires when the sheet leaves the screen, however it was closed.
+    var onDismiss: (() -> Void)?
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        onDismiss?()
         expiryTimer?.invalidate()
         expiryTimer = nil
         // 下滑关页：流程还停在配对态即取消（亮码停监听、输码停浏览），

@@ -77,6 +77,7 @@
 	<array>
 		<string>_beary-sync._tcp</string>
 		<string>_beary-pair._tcp</string>
+		<string>_beary-disc._tcp</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

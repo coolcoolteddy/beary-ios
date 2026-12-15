@@ -416,6 +416,12 @@ final class BearyLANSyncViewModel {
         return statusStore.lastLANSyncDate(accountId: effectiveAccountId)
     }
 
+    /// Records the first-sync confirmation after a same-account
+    /// discovery pairing, when the user opts into auto sync.
+    func markFirstSyncConfirmed(peerDeviceId: String) {
+        pairingManager.markFirstSyncConfirmed(peerDeviceId: peerDeviceId)
+    }
+
     func unpair(peerDeviceId: String) {
         pairingManager.unpair(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
         statusStore.clear(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
