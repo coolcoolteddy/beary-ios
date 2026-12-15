@@ -345,6 +345,9 @@ final class BearyTimelineCell: UITableViewCell {
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
     private var currentEntry: Entry?
+    /// 当前回应 chip／+ 钮（configure 每轮新建）：回应变更后单行
+    /// reload 再对它播 popIn，见 popInResponseChip。
+    private weak var responseChipView: UIView?
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF，
     /// 只播可见的；长按 GIF 弹「添加表情」进我的库。
     private let bodyGIFOverlay = BearyInlineGIFOverlay()
@@ -1185,10 +1188,12 @@ final class BearyTimelineCell: UITableViewCell {
             chip.overlayButton.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()
             footStack.addArrangedSubview(chip)
+            responseChipView = chip
         } else {
             let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
             add.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             footStack.addArrangedSubview(add)
+            responseChipView = add
         }
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -1196,6 +1201,12 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+    }
+
+    /// 回应变更后 chip 入场：只认当前仍是同一篇的行（复用串篇不播）。
+    func popInResponseChip(entryId: String) {
+        guard currentEntry?.id == entryId, let chip = responseChipView else { return }
+        BearyBearResponse.popIn(chip)
     }
 
     @objc private func responseTapped() {

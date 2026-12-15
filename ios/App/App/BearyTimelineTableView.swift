@@ -433,11 +433,12 @@ extension BearyTimelineViewController {
                 let updated = BearyBearResponse.applying(key: pickedKey, to: entry)
                 self.applyTimelineResponse(entry: updated)
                 BearyBearResponse.persist(entry: updated)
-                BearyBearResponse.submit(previous: entry, updated: updated) { [weak self] ok in
-                    guard let self = self, !ok,
-                          self.timelineEntries.first(where: { $0.id == entry.id }).map({ BearyBearResponse.currentKey(entry: $0) }) == BearyBearResponse.currentKey(entry: updated) else { return }
-                    self.applyTimelineResponse(entry: entry)
-                    BearyBearResponse.persist(entry: entry)
+                BearyBearResponse.submit(previous: entry, updated: updated) { [weak self] rollback in
+                    // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
+                    // 回滚到服务端确认态（见 BearyBearResponse.submit）。
+                    guard let self = self, let rollback = rollback else { return }
+                    self.applyTimelineResponse(entry: rollback)
+                    BearyBearResponse.persist(entry: rollback)
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
                 }
             }
@@ -445,7 +446,9 @@ extension BearyTimelineViewController {
         BearySystemSheet.present(sheet, from: self)
     }
 
-    /// 把回应结果写回时间线三处模型并刷可见行。
+    /// 把回应结果写回时间线三处模型，只重刷该篇所在行（置顶区与
+    /// 日期区可能各有一行，全刷），chip 0.14s 淡入＋0.92→1，
+    /// 不再整表 reloadData（审计 1215 动效缺口：回应 chip 整表刷新）。
     private func applyTimelineResponse(entry: Entry) {
         guard let entryId = entry.id else { return }
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
@@ -463,7 +466,32 @@ extension BearyTimelineViewController {
             }
             if changed { dayEntriesCache[key] = list }
         }
-        cachedSections = nil
-        tableView.reloadData()
+        // 分区快照就地补丁 emotes（标签筛选态的分区来自盘上数据，
+        // 落盘未到时重建会读回旧回应）；行位不因回应变化而变。
+        var sections = currentSections()
+        var indexPaths: [IndexPath] = []
+        for sectionIndex in sections.indices {
+            for row in sections[sectionIndex].entries.indices
+            where sections[sectionIndex].entries[row].id == entryId {
+                sections[sectionIndex].entries[row].emotes = entry.emotes
+                indexPaths.append(IndexPath(row: row, section: sectionIndex))
+            }
+        }
+        cachedSections = sections
+        guard !indexPaths.isEmpty else { return }
+        // 表内已渲染行数与分区快照对不上（数据刚变未刷）时单行 reload
+        // 会越界，退回整表刷新保正确。
+        let rendered = indexPaths.allSatisfy {
+            $0.section < tableView.numberOfSections
+                && $0.row < tableView.numberOfRows(inSection: $0.section)
+        }
+        if rendered {
+            tableView.reloadRows(at: indexPaths, with: .none)
+        } else {
+            tableView.reloadData()
+        }
+        for indexPath in indexPaths {
+            (tableView.cellForRow(at: indexPath) as? BearyTimelineCell)?.popInResponseChip(entryId: entryId)
+        }
     }
 }
