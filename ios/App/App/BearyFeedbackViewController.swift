@@ -519,7 +519,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         let descInner = UIStackView(arrangedSubviews: [typeSegmented, textContainer])
         descInner.translatesAutoresizingMaskIntoConstraints = false
         descInner.axis = .vertical
-        descInner.spacing = 12
+        descInner.spacing = BearySpace.md
         descCard.addSubview(descInner)
         NSLayoutConstraint.activate([
             typeSegmented.heightAnchor.constraint(equalToConstant: 36),
@@ -560,7 +560,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachRow.translatesAutoresizingMaskIntoConstraints = false
         attachRow.axis = .horizontal
         attachRow.alignment = .center
-        attachRow.spacing = 8
+        attachRow.spacing = BearySpace.sm
         attachCard.addSubview(attachRow)
         NSLayoutConstraint.activate([
             attachRow.topAnchor.constraint(equalTo: attachCard.topAnchor, constant: 8),
@@ -581,7 +581,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachProgressRow.translatesAutoresizingMaskIntoConstraints = false
         attachProgressRow.axis = .horizontal
         attachProgressRow.alignment = .center
-        attachProgressRow.spacing = 8
+        attachProgressRow.spacing = BearySpace.sm
         attachProgressRow.isHidden = true
         attachProgressRow.addArrangedSubview(attachProgressSpinner)
         attachProgressRow.addArrangedSubview(attachProgressLabel)
@@ -673,7 +673,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         submitHintRow.translatesAutoresizingMaskIntoConstraints = false
         submitHintRow.axis = .horizontal
         submitHintRow.alignment = .center
-        submitHintRow.spacing = 4
+        submitHintRow.spacing = BearySpace.xs
         shareButton.translatesAutoresizingMaskIntoConstraints = false
         if let shareIcon = BearyIconImages.image(named: "icon_share", pointSize: 16) {
             shareButton.setImage(shareIcon, for: .normal)
@@ -701,7 +701,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         let diagnosticsHeaderContent = UIStackView(arrangedSubviews: [diagnosticsTitleLabel, UIView(), diagnosticsChevron])
         diagnosticsHeaderContent.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsHeaderContent.axis = .horizontal
-        diagnosticsHeaderContent.spacing = 12
+        diagnosticsHeaderContent.spacing = BearySpace.md
         diagnosticsHeaderContent.alignment = .center
         let diagnosticsHeaderWrap = UIView()
         diagnosticsHeaderWrap.translatesAutoresizingMaskIntoConstraints = false

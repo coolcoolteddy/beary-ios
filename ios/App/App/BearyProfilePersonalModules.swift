@@ -736,7 +736,7 @@ final class BearyMonthlyCharsChartView: UIView {
         dismissValuePopover()
         let bubble = UIView()
         bubble.backgroundColor = BearyColors.surface3
-        bubble.layer.cornerRadius = 8
+        bubble.layer.cornerRadius = BearyCorners.small
         bubble.translatesAutoresizingMaskIntoConstraints = false
         let label = UILabel()
         label.font = BearyDynamicType.numberFont()
@@ -1002,7 +1002,7 @@ final class BearyYearReviewViewController: UIViewController {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
-        stack.spacing = 8
+        stack.spacing = BearySpace.sm
         stack.alignment = .center
         return stack
     }()

@@ -225,7 +225,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
 
         let contentStack = UIStackView()
         contentStack.axis = .vertical
-        contentStack.spacing = 12
+        contentStack.spacing = BearySpace.md
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(fieldContainer)
         contentStack.addArrangedSubview(noticeRow)

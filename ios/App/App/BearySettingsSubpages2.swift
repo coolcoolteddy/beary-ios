@@ -187,7 +187,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         usedValue.textAlignment = .right
         let usedRow = UIStackView(arrangedSubviews: [usedTitle, usedValue])
         usedRow.axis = .horizontal
-        usedRow.spacing = 12
+        usedRow.spacing = BearySpace.md
         usedRow.alignment = .center
         let bar = BearyStorageBarView()
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -226,7 +226,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         let topStack = UIStackView(arrangedSubviews: [usedRow, bar, shareCaption, legend])
         topStack.translatesAutoresizingMaskIntoConstraints = false
         topStack.axis = .vertical
-        topStack.spacing = 12
+        topStack.spacing = BearySpace.md
         topStack.alignment = .fill
         let topCard = UIView()
         topCard.translatesAutoresizingMaskIntoConstraints = false

@@ -28,7 +28,7 @@ func bearyMakeWordprintScopeBadge() -> UIView {
     let row = UIStackView()
     row.translatesAutoresizingMaskIntoConstraints = false
     row.axis = .horizontal
-    row.spacing = 4
+    row.spacing = BearySpace.xs
     row.alignment = .center
     let label = UILabel()
     label.translatesAutoresizingMaskIntoConstraints = false
@@ -149,7 +149,7 @@ final class BearyWordprintView: UIView {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = BearySpace.md
         return stack
     }()
 
@@ -169,7 +169,7 @@ final class BearyWordprintView: UIView {
         headerRow.addArrangedSubview(headerSpacer)
         headerRow.addArrangedSubview(yearLabel)
         if mode == .compact {
-            rowsStack.spacing = 8
+            rowsStack.spacing = BearySpace.sm
             titleLabel.font = UIFont.systemFont(ofSize: 13, weight: .bold)
         }
         NSLayoutConstraint.activate([
@@ -179,7 +179,7 @@ final class BearyWordprintView: UIView {
         let outer = UIStackView(arrangedSubviews: [headerRow, scopeContainer, rowsStack])
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
-        outer.spacing = 8
+        outer.spacing = BearySpace.sm
         addSubview(outer)
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: topAnchor),
@@ -278,7 +278,7 @@ final class BearyWordprintView: UIView {
         let wordRow = UIStackView(arrangedSubviews: [wordLabel, wordRowSpacer, countLabel])
         wordRow.translatesAutoresizingMaskIntoConstraints = false
         wordRow.axis = .horizontal
-        wordRow.spacing = 8
+        wordRow.spacing = BearySpace.sm
         wordRow.alignment = .center
         wordRows.append((wordLabel: wordLabel, countLabel: countLabel, wordRow: wordRow, spacer: wordRowSpacer))
         let barBackground = UIView()
@@ -316,7 +316,7 @@ final class BearyWordprintView: UIView {
         let rowStack = UIStackView(arrangedSubviews: [wordRow, barBackground])
         rowStack.translatesAutoresizingMaskIntoConstraints = false
         rowStack.axis = .vertical
-        rowStack.spacing = 4
+        rowStack.spacing = BearySpace.xs
         row.addSubview(rowStack)
         NSLayoutConstraint.activate([
             rowStack.topAnchor.constraint(equalTo: row.topAnchor),
@@ -402,7 +402,7 @@ final class BearyWordprintDetailViewController: UIViewController {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = BearySpace.lg
         scrollView.addSubview(stack)
         NSLayoutConstraint.activate([
             backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
@@ -458,7 +458,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             let monthCount = item.monthDocCounts[month] ?? 0
             let row = UIStackView()
             row.axis = .horizontal
-            row.spacing = 8
+            row.spacing = BearySpace.sm
             row.alignment = .center
             let monthLabel = UILabel()
             monthLabel.font = BearyDynamicType.secondaryFont()

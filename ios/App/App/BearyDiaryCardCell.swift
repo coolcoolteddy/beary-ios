@@ -343,7 +343,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [locationIconView, locationLabel, locationWeatherSpacer, weatherGroup, locationTrailingSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.alignment = .center
         return st
     }()
@@ -352,7 +352,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [locationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.isHidden = true
         return st
     }()
@@ -364,7 +364,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 8
+        st.spacing = BearySpace.sm
         st.alignment = .center
         return st
     }()
@@ -621,7 +621,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 8
+        st.spacing = BearySpace.sm
         st.alignment = .fill
         st.distribution = .fill
         return st
@@ -742,7 +742,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [pinIconView, pinLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.alignment = .center
         st.isHidden = true
         return st
