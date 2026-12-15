@@ -383,6 +383,147 @@ extension BearyTimelineViewController {
     }
 
 
+    /// 分区级局部 diff（动效 A1/A2）：旧快照与当前分区按 dayKey＋同键
+    /// 出现序认分区（当日面板与同日日期组可同键并存），分区增删走
+    /// insert/deleteSections、行增删改走 insert/delete/reloadRows，
+    /// 动画统一 BearyMotion.rowAnimation（减动效 .none）。
+    /// 前提不成立一律返回 false 由调用方回落 reloadData：表未在屏、
+    /// 已渲染行数与旧快照对不上、保留分区相对顺序变了、保留分区内
+    /// 有无 id／重复 id、保留行相对顺序变了（重排不靠插删冒充）。
+    /// 分区增删与行重刷同批时重刷坐标会随分区移位，延到批完成按新
+    /// 坐标 reloadRows（行数再核一遍，对不上宁可不刷也不带病刷）。
+    @discardableResult
+    func applySectionDiff(oldSections: [DaySection], completion: (() -> Void)? = nil) -> Bool {
+        guard view.window != nil, !view.isHidden else { return false }
+        guard tableView.numberOfSections == oldSections.count else { return false }
+        for section in oldSections.indices {
+            guard tableView.numberOfRows(inSection: section)
+                == expectedRowCount(for: section, entriesCount: oldSections[section].entries.count)
+            else { return false }
+        }
+        let newSections = currentSections()
+        func identities(_ sections: [DaySection]) -> [String] {
+            var counts: [String: Int] = [:]
+            return sections.map { section in
+                let occurrence = counts[section.dayKey, default: 0]
+                counts[section.dayKey] = occurrence + 1
+                return "\(section.dayKey)#\(occurrence)"
+            }
+        }
+        let oldIdentities = identities(oldSections)
+        let newIdentities = identities(newSections)
+        var newIndexByIdentity: [String: Int] = [:]
+        for (index, identity) in newIdentities.enumerated() { newIndexByIdentity[identity] = index }
+        var oldIndexByIdentity: [String: Int] = [:]
+        for (index, identity) in oldIdentities.enumerated() { oldIndexByIdentity[identity] = index }
+        // 当日面板与同日日期组双分区并存时出现序认身份，面板增删会
+        // 让日期组身份漂移（2→1／1→2）——这种结构变化回落整表，
+        // 不拿错配分区做行 diff。单分区增删（0↔1）身份不漂，照走。
+        if let selectedKey = selectedDayKey, selectedTagFilter == nil {
+            let oldSelectedCount = oldSections.filter { $0.dayKey == selectedKey }.count
+            let newSelectedCount = newSections.filter { $0.dayKey == selectedKey }.count
+            if oldSelectedCount != newSelectedCount,
+               max(oldSelectedCount, newSelectedCount) >= 2 {
+                return false
+            }
+        }
+        let matchedOld = oldIdentities.filter { newIndexByIdentity[$0] != nil }
+        let matchedNew = newIdentities.filter { oldIndexByIdentity[$0] != nil }
+        guard matchedOld == matchedNew else { return false }
+        var sectionDeletes = IndexSet()
+        var sectionInserts = IndexSet()
+        for (index, identity) in oldIdentities.enumerated() where newIndexByIdentity[identity] == nil {
+            sectionDeletes.insert(index)
+        }
+        for (index, identity) in newIdentities.enumerated() where oldIndexByIdentity[identity] == nil {
+            sectionInserts.insert(index)
+        }
+        var rowDeletes: [IndexPath] = []
+        var rowInserts: [IndexPath] = []
+        var rowReloadsOld: [IndexPath] = []
+        var rowReloadsNew: [(path: IndexPath, entryId: String)] = []
+        for (oldSection, identity) in oldIdentities.enumerated() {
+            guard let newSection = newIndexByIdentity[identity] else { continue }
+            let oldRows = oldSections[oldSection].entries
+            let newRows = newSections[newSection].entries
+            var oldRowById: [String: Int] = [:]
+            for (row, entry) in oldRows.enumerated() {
+                guard let entryId = entry.id, !entryId.isEmpty, oldRowById[entryId] == nil else { return false }
+                oldRowById[entryId] = row
+            }
+            var newRowById: [String: Int] = [:]
+            for (row, entry) in newRows.enumerated() {
+                guard let entryId = entry.id, !entryId.isEmpty, newRowById[entryId] == nil else { return false }
+                newRowById[entryId] = row
+            }
+            let commonOld = oldRows.compactMap { $0.id }.filter { newRowById[$0] != nil }
+            let commonNew = newRows.compactMap { $0.id }.filter { oldRowById[$0] != nil }
+            guard commonOld == commonNew else { return false }
+            for (entryId, oldRow) in oldRowById where newRowById[entryId] == nil {
+                rowDeletes.append(tableIndexPath(forEntryRow: oldRow, section: oldSection))
+            }
+            for (entryId, newRow) in newRowById {
+                if let oldRow = oldRowById[entryId] {
+                    let oldEntry = oldRows[oldRow]
+                    let newEntry = newRows[newRow]
+                    // 签名不含暗格／上锁／只留本机，单列比对，免得
+                    // 锁态翻转被判无变化、行恒显旧遮罩。
+                    if entrySignature(oldEntry) != entrySignature(newEntry)
+                        || oldEntry.isArchived != newEntry.isArchived
+                        || oldEntry.isFaceLocked != newEntry.isFaceLocked
+                        || oldEntry.isDeviceOnly != newEntry.isDeviceOnly {
+                        rowReloadsOld.append(tableIndexPath(forEntryRow: oldRow, section: oldSection))
+                        rowReloadsNew.append((tableIndexPath(forEntryRow: newRow, section: newSection), entryId))
+                    }
+                } else {
+                    rowInserts.append(tableIndexPath(forEntryRow: newRow, section: newSection))
+                }
+            }
+        }
+        if sectionDeletes.isEmpty, sectionInserts.isEmpty, rowDeletes.isEmpty,
+           rowInserts.isEmpty, rowReloadsOld.isEmpty {
+            completion?()
+            return true
+        }
+        // 旧错峰队列的 indexPath 在分区增删后失效，清掉防在错行重播。
+        staggerInsertOrder.removeAll()
+        let animation = BearyMotion.rowAnimation
+        // 同批有任何行/分区增删时 reload 旧坐标都可能随移位错行，
+        // 一律延到批完成按新坐标+核 id 刷；纯 reload 批才同批刷。
+        let deferReloads = !sectionDeletes.isEmpty || !sectionInserts.isEmpty
+            || !rowDeletes.isEmpty || !rowInserts.isEmpty
+        tableView.performBatchUpdates({
+            if !sectionDeletes.isEmpty { self.tableView.deleteSections(sectionDeletes, with: animation) }
+            if !sectionInserts.isEmpty { self.tableView.insertSections(sectionInserts, with: animation) }
+            if !rowDeletes.isEmpty { self.tableView.deleteRows(at: rowDeletes, with: animation) }
+            if !rowInserts.isEmpty { self.tableView.insertRows(at: rowInserts, with: animation) }
+            if !deferReloads, !rowReloadsOld.isEmpty {
+                self.tableView.reloadRows(at: rowReloadsOld, with: animation)
+            }
+        }, completion: { [weak self] _ in
+            guard let self = self else { return }
+            if deferReloads, !rowReloadsNew.isEmpty,
+               self.tableView.numberOfSections == newSections.count {
+                // 批完成前模型可能又变：按当前分区核行 id 仍在原位，
+                // 对不上宁可不刷（下一次刷新自会纠正），不刷错行。
+                let current = self.currentSections()
+                let valid = rowReloadsNew.filter { item in
+                    item.path.section < current.count
+                        && item.path.row < current[item.path.section].entries.count
+                        && current[item.path.section].entries[item.path.row].id == item.entryId
+                        && self.tableView.numberOfRows(inSection: item.path.section)
+                            == self.expectedRowCount(for: item.path.section,
+                                                      entriesCount: current[item.path.section].entries.count)
+                }
+                if valid.count == rowReloadsNew.count {
+                    self.tableView.reloadRows(at: valid.map { $0.path }, with: animation)
+                }
+            }
+            completion?()
+        })
+        return true
+    }
+
     /// 暗格隐私页变化同步（2026-12-09 暗格）：时间线／当日面板／日缓存里的
     /// 副本就地改 archived／archivedAt／
     /// deviceOnly；改动的日缓存同步写落盘，冷启动快照不复活旧态。改完重建
@@ -390,6 +531,9 @@ extension BearyTimelineViewController {
     /// 不离时间线）。容器在详情页隐私开关变化时调（放进暗格后容器另关详情）。
     func applyVaultChanged(_ updated: Entry) {
         guard let entryId = updated.id, !entryId.isEmpty else { return }
+        // 动效 A1：变前拍旧分区，移入走单行／单分区退场、移出走
+        // 插入，不再整表 reloadData 硬切；diff 前提不成立回落整表。
+        let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].archived = updated.archived
             timelineEntries[index].archivedAt = updated.archivedAt
@@ -415,7 +559,12 @@ extension BearyTimelineViewController {
             }
         }
         cachedSections = nil
-        tableView.reloadData()
+        if !applySectionDiff(oldSections: oldSections, completion: { [weak self] in
+            self?.updateChrome()
+        }) {
+            tableView.reloadData()
+            updateChrome()
+        }
     }
 
     /// 日记上锁切换（2026-12-11）：先验 Face ID（上锁与取消上锁都要验，应用锁
@@ -446,6 +595,8 @@ extension BearyTimelineViewController {
     /// （上锁不离时间线，只换模糊＋小锁；解锁同理）。容器在详情页切换锁态时调。
     func applyLockChanged(_ updated: Entry) {
         guard let entryId = updated.id, !entryId.isEmpty else { return }
+        // 动效 A1：同 applyVaultChanged，单行 reloadRows 换遮罩。
+        let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].faceLocked = updated.faceLocked
             timelineEntries[index].faceLockedAt = updated.faceLockedAt
@@ -471,7 +622,12 @@ extension BearyTimelineViewController {
             }
         }
         cachedSections = nil
-        tableView.reloadData()
+        if !applySectionDiff(oldSections: oldSections, completion: { [weak self] in
+            self?.updateChrome()
+        }) {
+            tableView.reloadData()
+            updateChrome()
+        }
     }
 
     /// 归档失败 toast 文案（仿 BearyDiaryPin.errorMessage 口径；标签页／

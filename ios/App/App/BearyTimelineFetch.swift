@@ -257,8 +257,14 @@ extension BearyTimelineViewController {
     /// diff 成功即插删改、否则整表重载；结束下拉头/菊花；补调 completion
     /// 与在途暂存的 completion。
     func finishTimelineFirstPage(diffEligible: Bool, oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)?) {
-        if diffEligible, hadOldRows, tableView.window != nil,
-           applyFirstPageDiff(oldSections: oldSections) {
+        // 动效 A2：分区结构变了（新日期分区／空表首篇）首屏行 diff
+        // 必回落，改走分区 diff 局部插删；骨架首载仍走下方整表＋
+        // 错峰入场，不被分区 diff 抢。空表无骨架（空态在屏）时
+        // 首篇以 insertSections fade 落点，空态由 updateChrome 退场。
+        if diffEligible, tableView.window != nil,
+           (hadOldRows || !didShowTimelineSkeleton),
+           applyFirstPageDiff(oldSections: oldSections)
+            || applySectionDiff(oldSections: oldSections) {
             // diff 已插删改，跳过整表重载。
         } else {
             tableView.reloadData()
@@ -538,6 +544,9 @@ extension BearyTimelineViewController {
                     "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
                 }
                 guard mergedSignature != currentSignature else { return }
+                // 动效 A2：已并入本地篇走分区 diff 局部插入（含新
+                // 日期分区），不再整表 reloadData 硬出现。
+                let oldSections = self.currentSections()
                 self.timelineEntries = merged
                 // 当日面板同款并入（选中日已加载时），面板与时间线
                 // 两副本一致；buildSections 对选中日只显面板一份。
@@ -550,7 +559,9 @@ extension BearyTimelineViewController {
                     hasMore: self.timelineHasMore,
                     trashCount: self.trashCountValue,
                     counts: self.countsValue)
-                self.tableView.reloadData()
+                if !self.applySectionDiff(oldSections: oldSections) {
+                    self.tableView.reloadData()
+                }
                 self.updateChrome()
             }
         }
