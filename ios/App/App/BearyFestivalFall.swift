@@ -1,0 +1,714 @@
+import UIKit
+
+// ===== 节日飘落（2026-12-15 Li 定版）=====
+// 节日当天首次进时间线飘一次：现有节日 Lottie 表情从顶栏底部像下雪
+// 一样慢慢飘落（表情自身动画停掉、只停安静完成帧，12 枚各自动太闹，
+// 2026-12-15 Li 定），顶栏下整幅宽度洒下节日主题色光（由强变弱、
+// 长约屏高一半、极轻呼吸），光里有少量微尘粒子慢沉，约 7 秒后全部
+// 移除。点按穿透，滑动或
+// 点一下整体淡出。设置个性化组有开关（默认开）；开发者模式可指定
+// 某个节日反复看（见 BearyFestivalFallDevOverride）。
+// 现有节日壁纸代码（BearyFestivalWallpaperView）只有壁纸渲染、没有
+// 节日日期判定，故日期判定在本文件新写：公历节日按月日，春节/元宵/
+// 七夕/中秋走系统农历（Calendar chinese，闰月不算），复活节走
+// Computus 算法，亡灵节 11/1–11/2 且只用花烛类表情、不用骷髅。
+
+/// 十组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
+/// emote_picker.festival.<id>，不另加 key）。
+enum BearyFestival: String, CaseIterable {
+    case newyear
+    case spring
+    case lantern
+    case easter
+    case children
+    case qixi
+    case midautumn
+    case halloween
+    case dayofthedead
+    case christmas
+
+    /// 节日名文案 key（复用选择器现成 key）。
+    var titleKey: String { "emote_picker.festival.\(rawValue)" }
+
+    /// 每组 8 个代表表情 key（辨识度优先；亡灵节只挑花烛类）。
+    var representativeKeys: [String] {
+        switch self {
+        case .newyear:
+            return ["clockstrikesmidnight", "partypopper", "newyearclink", "sparklerstar",
+                    "countdownskyburst", "balloonpair", "firstnewyearsunrise", "starwishjar"]
+        case .spring:
+            return ["lantern", "redenvelope", "firecracker", "liondance",
+                    "ingot", "mandarinoranges", "chineseknot", "newyearfirework"]
+        case .lantern:
+            return ["revolvinglantern", "yuanxiaoinspoon", "rabbitpaperlantern", "goldfishlantern",
+                    "lotuslampopens", "lanternsonwire", "rollyuanxiao", "floatinglanternreflection"]
+        case .easter:
+            return ["chickhatching", "eggdyedip", "easterbasket", "rabbitbehindfence",
+                    "carrottug", "paintedeasteregg", "daffodilopens", "littlespringlamb"]
+        case .children:
+            return ["paperplanebanks", "blowandpopbubbles", "fourbladepinwheel", "kitepullsline",
+                    "balloondog", "playgroundswing", "toytrainrolls", "windupduck"]
+        case .qixi:
+            return ["magpiesbuildbridge", "milkywaytwoshores", "threadtheneedle", "weavingshuttle",
+                    "qiaoguoonplate", "weaverhairpin", "cowherdstrawhat", "qixistarmap"]
+        case .midautumn:
+            return ["moonbehindcloud", "splitmooncake", "jaderabbitpestle", "osmanthusinbreeze",
+                    "rabbithugsmoon", "bridgeundermoon", "mooncakedrawer", "moonindiary"]
+        case .halloween:
+            return ["pumpkin", "ghost", "bat", "witchhat",
+                    "candy", "spider", "hauntedcandle", "blackcat"]
+        case .dayofthedead:
+            return ["marigoldbloom", "pathofpetals", "marigoldarch", "ofrendacandles",
+                    "papelpicadogarland", "basketofmarigolds", "marigoldflowercrown", "flowersonofrenda"]
+        case .christmas:
+            return ["christmastree", "snowglobe", "surprisegift", "jinglereindeer",
+                    "snowflakecrystal", "twinchristmasbells", "candycanes", "christmasstocking"]
+        }
+    }
+
+    /// 主题光三层：主色全幅、左侧辅色、右侧辅色（RGB 0–255 与 alpha
+    /// 上限 0–255；圣诞为定版值，其余节日同结构同上限）。
+    var lightColors: [(red: Double, green: Double, blue: Double, alpha: Double)] {
+        switch self {
+        case .newyear:
+            return [(255, 205, 110, 150), (230, 80, 90, 40), (90, 140, 255, 34)]
+        case .spring:
+            return [(245, 120, 70, 150), (220, 50, 50, 40), (255, 190, 80, 34)]
+        case .lantern:
+            return [(255, 170, 80, 150), (230, 70, 60, 40), (255, 210, 110, 34)]
+        case .easter:
+            return [(255, 180, 200, 150), (140, 230, 180, 40), (150, 200, 255, 34)]
+        case .children:
+            return [(130, 200, 255, 150), (255, 160, 190, 40), (255, 220, 110, 34)]
+        case .qixi:
+            return [(255, 160, 200, 150), (110, 150, 255, 40), (180, 140, 255, 34)]
+        case .midautumn:
+            return [(255, 214, 140, 150), (240, 170, 80, 40), (170, 200, 240, 34)]
+        case .halloween:
+            return [(255, 140, 50, 150), (150, 90, 220, 40), (110, 220, 140, 34)]
+        case .dayofthedead:
+            return [(255, 170, 60, 150), (230, 90, 160, 40), (80, 200, 190, 34)]
+        case .christmas:
+            return [(255, 196, 107, 150), (229, 72, 77, 40), (46, 139, 87, 34)]
+        }
+    }
+
+    /// 某天是哪个节日（本地时区口径）；同一天撞两个节日时农历优先。
+    static func festival(on date: Date, calendar: Calendar = .current) -> BearyFestival? {
+        // 农历节日：春节正月初一、元宵正月十五、七夕七月初七、中秋八月十五。
+        // 闰月同月同日不算（isLeapMonth 时跳过）。
+        // 农历日历默认 GMT 时区，必须钉到本地时区，否则东八区节日
+        // 当天凌晨会误判成前一天（Muse/DeepSeek 三方审查指出）。
+        var chinese = Calendar(identifier: .chinese)
+        chinese.timeZone = calendar.timeZone
+        let lunar = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
+        if lunar.isLeapMonth != true, let month = lunar.month, let day = lunar.day {
+            switch (month, day) {
+            case (1, 1): return .spring
+            case (1, 15): return .lantern
+            case (7, 7): return .qixi
+            case (8, 15): return .midautumn
+            default: break
+            }
+        }
+        // 公历节日强制 Gregorian（系统日历可能非公历），时区同本地。
+        var gregorianCalendar = Calendar(identifier: .gregorian)
+        gregorianCalendar.timeZone = calendar.timeZone
+        let gregorian = gregorianCalendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = gregorian.year, let month = gregorian.month, let day = gregorian.day else {
+            return nil
+        }
+        switch (month, day) {
+        case (1, 1): return .newyear
+        case (6, 1): return .children
+        case (10, 31): return .halloween
+        case (11, 1), (11, 2): return .dayofthedead
+        case (12, 24), (12, 25): return .christmas
+        default: break
+        }
+        let easter = easterSunday(year: year)
+        if easter.month == month, easter.day == day { return .easter }
+        return nil
+    }
+
+    /// 复活节（西方教会口径，Anonymous Gregorian Computus）。
+    static func easterSunday(year: Int) -> (month: Int, day: Int) {
+        let a = year % 19
+        let b = year / 100
+        let c = year % 100
+        let d = b / 4
+        let e = b % 4
+        let f = (b + 8) / 25
+        let g = (b - f + 1) / 3
+        let h = (19 * a + b - d - g + 15) % 30
+        let i = c / 4
+        let k = c % 4
+        let l = (32 + 2 * e + 2 * i - h - k) % 7
+        let m = (a + 11 * h + 22 * l) / 451
+        let month = (h + l - 7 * m + 114) / 31
+        let day = ((h + l - 7 * m + 114) % 31) + 1
+        return (month, day)
+    }
+}
+
+/// 设置开关与当日已飘记录（本机存，不同步）。
+enum BearyFestivalFallSettings {
+    private static let enabledKey = "beary_festival_fall_enabled"
+    private static let lastShownKey = "beary_festival_fall_last_shown"
+
+    /// 默认开；写过档按档走。
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledKey)
+    }
+
+    /// 当天这个节日飘过没有（一天一次；圣诞 24/25 各算一天）。
+    static func hasShown(festival: BearyFestival, on date: Date) -> Bool {
+        UserDefaults.standard.string(forKey: lastShownKey) == shownStamp(festival: festival, on: date)
+    }
+
+    static func markShown(festival: BearyFestival, on date: Date) {
+        UserDefaults.standard.set(shownStamp(festival: festival, on: date), forKey: lastShownKey)
+    }
+
+    private static func shownStamp(festival: BearyFestival, on date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)-\(festival.rawValue)"
+    }
+}
+
+/// 开发者模式指定节日（互斥单选，本机存、不上云；开发者模式关着时
+/// 不生效，退出开发者模式后重进恢复选择，与 Plus 覆盖同口径）。
+enum BearyFestivalFallDevOverride {
+    private static let key = "beary_dev_festival_fall"
+
+    /// 当前指定节日；未指定或开发者模式未开时为 nil。
+    static var selected: BearyFestival? {
+        guard BearyDeveloperMode.shared.isEnabled,
+              let raw = UserDefaults.standard.string(forKey: key) else { return nil }
+        return BearyFestival(rawValue: raw)
+    }
+
+    /// 选中某节日（互斥：新选覆盖旧选）；传 nil 清除、恢复正常逻辑。
+    static func setSelected(_ festival: BearyFestival?) {
+        if let festival = festival {
+            UserDefaults.standard.set(festival.rawValue, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// 开关行初值用：不看开发者模式总开关，只看存档选择。
+    static var storedSelection: BearyFestival? {
+        guard let raw = UserDefaults.standard.string(forKey: key) else { return nil }
+        return BearyFestival(rawValue: raw)
+    }
+}
+
+/// 节日飘落覆盖层：光 + 12 枚表情，整体点按穿透。
+/// 动画只走 transform/opacity（CAKeyframeAnimation），不占主线程重活；
+/// 光是一张预渲染渐变图（解析式平滑，等效大半径模糊）。
+final class BearyFestivalFallOverlayView: UIView {
+
+    /// 总时长与单枚飘落时长（定版：总约 7 秒，单枚约 5.6 秒）。
+    static let totalDuration: TimeInterval = 7.0
+    private static let fallDuration: TimeInterval = 5.6
+    private static let lightFadeIn: TimeInterval = 0.6
+    private static let lightHoldUntil: TimeInterval = 5.0
+
+    private let festival: BearyFestival
+    private let topBarBottom: CGFloat
+    private let lightView = UIImageView()
+    private var particleLayers: [CALayer] = []
+    private var pieceViews: [BearyEmoteView] = []
+    private var cleanupWorkItem: DispatchWorkItem?
+    private var didStart = false
+    private var isDismissing = false
+    private var isFinished = false
+
+    /// 飘完或被淡出移除时回调（宿主清掉持有引用）。
+    var onFinished: (() -> Void)?
+
+    init(festival: BearyFestival, topBarBottom: CGFloat) {
+        self.festival = festival
+        self.topBarBottom = topBarBottom
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        lightView.contentMode = .scaleToFill
+        lightView.alpha = 0
+        addSubview(lightView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let lightHeight = bounds.height * 0.48
+        lightView.frame = CGRect(x: 0, y: topBarBottom, width: bounds.width, height: lightHeight)
+        if !didStart, bounds.width > 0, bounds.height > 0 {
+            didStart = true
+            start()
+        }
+    }
+
+    /// 一枚的轨迹参数（定版预览同款分布，延迟压缩到总时长内）。
+    private struct Piece {
+        let xFraction: CGFloat
+        let delay: TimeInterval
+        let size: CGFloat
+        let sway: CGFloat
+        let rotationDegrees: CGFloat
+        let drift: CGFloat
+        let phase: Double
+    }
+
+    private static let pieces: [Piece] = [
+        Piece(xFraction: 0.16, delay: 0.00, size: 62, sway: 10, rotationDegrees: 4, drift: 12, phase: 0.0),
+        Piece(xFraction: 0.40, delay: 0.14, size: 57, sway: 13, rotationDegrees: 5, drift: -8, phase: 1.4),
+        Piece(xFraction: 0.64, delay: 0.06, size: 50, sway: 15, rotationDegrees: 5, drift: 7, phase: 2.2),
+        Piece(xFraction: 0.85, delay: 0.25, size: 60, sway: 11, rotationDegrees: 4, drift: -11, phase: 0.8),
+        Piece(xFraction: 0.28, delay: 0.45, size: 58, sway: 12, rotationDegrees: 4, drift: 10, phase: 2.9),
+        Piece(xFraction: 0.56, delay: 0.56, size: 56, sway: 13, rotationDegrees: 5, drift: -7, phase: 1.9),
+        Piece(xFraction: 0.78, delay: 0.70, size: 53, sway: 12, rotationDegrees: 5, drift: 8, phase: 3.5),
+        Piece(xFraction: 0.13, delay: 0.81, size: 55, sway: 11, rotationDegrees: 4, drift: 11, phase: 1.1),
+        Piece(xFraction: 0.47, delay: 0.95, size: 50, sway: 14, rotationDegrees: 4, drift: -10, phase: 4.1),
+        Piece(xFraction: 0.70, delay: 1.09, size: 48, sway: 13, rotationDegrees: 5, drift: 7, phase: 2.6),
+        Piece(xFraction: 0.33, delay: 1.23, size: 44, sway: 16, rotationDegrees: 5, drift: -8, phase: 0.5),
+        Piece(xFraction: 0.89, delay: 1.34, size: 46, sway: 10, rotationDegrees: 4, drift: -12, phase: 3.1),
+    ]
+
+    private func start() {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        lightView.image = Self.makeLightImage(
+            size: lightView.bounds.size,
+            colors: festival.lightColors,
+            dark: traitCollection.userInterfaceStyle == .dark
+        )
+        animateLight()
+        // 微尘在光之上、表情之下：先加粒子层，再加表情。
+        if !reduceMotion {
+            addDustParticles(dark: traitCollection.userInterfaceStyle == .dark)
+        }
+        let keys = festival.representativeKeys
+        for (index, piece) in Self.pieces.enumerated() {
+            // 表情自身动画停掉：animated:false 停在完成帧（安静姿势），
+            // 只随飘落轨迹动（2026-12-15 Li 定，自身动画太闹）。
+            let emote = BearyEmoteView(key: keys[index % keys.count], animated: false)
+            emote.isUserInteractionEnabled = false
+            emote.isAccessibilityElement = false
+            emote.frame = CGRect(x: 0, y: 0, width: piece.size, height: piece.size)
+            emote.alpha = 0
+            addSubview(emote)
+            pieceViews.append(emote)
+            if reduceMotion {
+                placeStatic(emote, piece: piece, index: index)
+            } else {
+                animateFall(emote, piece: piece)
+            }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.finish()
+        }
+        cleanupWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.totalDuration, execute: work)
+    }
+
+    /// 光：淡入 0.6s、保持到 5.0s、淡出 2.0s（只动 opacity）；
+    /// 保持期内极轻呼吸：opacity 在 0.96–1.00 间正弦起伏、周期 4.2s
+    /// （Gemini/DeepSeek 共识；不做光纹流动、不摆边缘、不动画 blur）。
+    private func animateLight() {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let samples = 40
+        var values: [NSNumber] = []
+        var keyTimes: [NSNumber] = []
+        for i in 0...samples {
+            let t = Self.totalDuration * Double(i) / Double(samples)
+            var envelope: Double
+            if t < Self.lightFadeIn {
+                envelope = t / Self.lightFadeIn
+            } else if t > Self.lightHoldUntil {
+                envelope = max(0, (Self.totalDuration - t) / (Self.totalDuration - Self.lightHoldUntil))
+            } else {
+                envelope = 1
+            }
+            if !reduceMotion, envelope > 0 {
+                let breath = 0.98 + 0.02 * sin((t - Self.lightFadeIn) / 4.2 * 2 * Double.pi)
+                envelope *= min(1, breath)
+            }
+            values.append(NSNumber(value: envelope))
+            keyTimes.append(NSNumber(value: Double(i) / Double(samples)))
+        }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.duration = Self.totalDuration
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        lightView.layer.add(animation, forKey: "festivalFallLight")
+    }
+
+    /// 微尘粒子（Gemini/DeepSeek 共识，2026-12-15）：深色约 20 枚、
+    /// 浅色约 12 枚柔边圆点（1–3pt 芯），很淡，集中在光强上半段，
+    /// 下沉慢于表情，约四成微微闪烁。少量 CALayer 手工动画 +
+    /// 预渲染柔边 sprite，不用 CAEmitterLayer；5 秒后不再生新粒子
+    /// （出生窗口 0.2–2.6s 天然满足），随光淡出、7 秒全移除。
+    private func addDustParticles(dark: Bool) {
+        let count = dark ? 20 : 12
+        let lightHeight = bounds.height * 0.48
+        let sprite = Self.makeDustSprite(color: dustColor(dark: dark))
+        var rng = DustRNG(seed: 0xB3A5_1215)
+        for index in 0..<count {
+            // 横向避开左右 12% 渐隐区；纵向按光强 (1-y)^2.2 加权采样
+            // （逆 CDF：y = 1-(1-u)^(1/3.2)），封顶光高 75%。
+            let x = bounds.width * (0.12 + 0.76 * rng.next())
+            let yFraction = min(0.75, 1 - pow(1 - rng.next(), 1 / 3.2))
+            let startY = topBarBottom + lightHeight * CGFloat(yFraction)
+            let core = 1 + 2 * rng.next()          // 芯直径 1–3pt
+            let diameter = core * 2.4              // 含柔边光晕
+            let sinkSpeed = 8 + 12 * rng.next()    // 8–20pt/s，慢于表情
+            let drift = (rng.next() - 0.5) * 8     // 横漂 ±4pt
+            let birth = 0.2 + 2.4 * rng.next()     // 出生 0.2–2.6s
+            let life = 2.6 + 1.4 * rng.next()      // 生命周期 2.6–4.0s
+            let end = min(Self.totalDuration, birth + life)
+            let peakAlpha = dark ? 0.12 + 0.20 * rng.next() : 0.06 + 0.08 * rng.next()
+            let twinkles = index % 5 < 2           // 约四成闪烁
+            let twinklePeriod = 1.8 + 1.6 * rng.next()
+            let twinklePhase = rng.next() * 2 * Double.pi
+
+            let layer = CALayer()
+            layer.contents = sprite?.cgImage
+            layer.contentsScale = traitCollection.displayScale
+            layer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            layer.position = CGPoint(x: x, y: startY)
+            layer.opacity = 0
+            self.layer.addSublayer(layer)
+            particleLayers.append(layer)
+
+            // 位置：出生前停在起点（透明），之后慢沉 + 轻横漂。
+            let samples = 24
+            var positions: [NSValue] = []
+            var opacities: [NSNumber] = []
+            var keyTimes: [NSNumber] = []
+            for i in 0...samples {
+                let t = Self.totalDuration * Double(i) / Double(samples)
+                let age = max(0, t - birth)
+                let px = x + CGFloat(drift) * CGFloat(min(1, age / max(0.1, end - birth)))
+                    + CGFloat(sin(age * 0.9 + twinklePhase) * 1.5)
+                let py = startY + CGFloat(sinkSpeed * age)
+                positions.append(NSValue(cgPoint: CGPoint(x: px, y: py)))
+                var alpha = 0.0
+                if t >= birth, t <= end {
+                    let fadeIn = min(1, (t - birth) / 0.5)
+                    let fadeOut = min(1, (end - t) / 1.0)
+                    // 随光一起淡出：5 秒后整体收。
+                    let lightFade = t > Self.lightHoldUntil
+                        ? max(0, (Self.totalDuration - t) / (Self.totalDuration - Self.lightHoldUntil))
+                        : 1
+                    alpha = peakAlpha * fadeIn * fadeOut * lightFade
+                    if twinkles {
+                        alpha *= 1 + 0.25 * sin((t - birth) / twinklePeriod * 2 * Double.pi + twinklePhase)
+                    }
+                }
+                opacities.append(NSNumber(value: max(0, alpha)))
+                keyTimes.append(NSNumber(value: Double(i) / Double(samples)))
+            }
+            let position = CAKeyframeAnimation(keyPath: "position")
+            position.values = positions
+            position.keyTimes = keyTimes
+            position.duration = Self.totalDuration
+            position.fillMode = .both
+            position.isRemovedOnCompletion = false
+            layer.add(position, forKey: "festivalFallDustPosition")
+            let opacity = CAKeyframeAnimation(keyPath: "opacity")
+            opacity.values = opacities
+            opacity.keyTimes = keyTimes
+            opacity.duration = Self.totalDuration
+            opacity.fillMode = .both
+            opacity.isRemovedOnCompletion = false
+            layer.add(opacity, forKey: "festivalFallDustOpacity")
+        }
+    }
+
+    /// 微尘颜色：深色主题色提亮混白，浅色主题色压暗（不用白点）。
+    private func dustColor(dark: Bool) -> UIColor {
+        let main = festival.lightColors[0]
+        if dark {
+            return UIColor(
+                red: CGFloat((main.red * 0.3 + 255 * 0.7) / 255),
+                green: CGFloat((main.green * 0.3 + 255 * 0.7) / 255),
+                blue: CGFloat((main.blue * 0.3 + 255 * 0.7) / 255),
+                alpha: 1
+            )
+        }
+        return UIColor(
+            red: CGFloat(main.red * 0.62 / 255),
+            green: CGFloat(main.green * 0.62 / 255),
+            blue: CGFloat(main.blue * 0.62 / 255),
+            alpha: 1
+        )
+    }
+
+    /// 柔边圆点 sprite 预渲染（径向渐变，中心实、边缘虚）。
+    private static func makeDustSprite(color: UIColor) -> UIImage? {
+        let side: CGFloat = 24
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        return renderer.image { context in
+            let cg = context.cgContext
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            var alpha: CGFloat = 0
+            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            let colors = [
+                UIColor(red: red, green: green, blue: blue, alpha: 1).cgColor,
+                UIColor(red: red, green: green, blue: blue, alpha: 0).cgColor,
+            ] as CFArray
+            guard let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors,
+                locations: [0, 1]
+            ) else { return }
+            cg.drawRadialGradient(
+                gradient,
+                startCenter: CGPoint(x: side / 2, y: side / 2),
+                startRadius: 0,
+                endCenter: CGPoint(x: side / 2, y: side / 2),
+                endRadius: side / 2,
+                options: []
+            )
+        }
+    }
+
+    /// 确定性伪随机（微尘布局稳定，不用系统随机源）。
+    private struct DustRNG {
+        private var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+    }
+
+    /// 单枚飘落：位置/旋转/透明度关键帧（下雪式慢落轻晃）。
+    private func animateFall(_ emote: BearyEmoteView, piece: Piece) {
+        let startY = topBarBottom + piece.size * 0.2
+        let endY = bounds.height * 0.84
+        let baseX = bounds.width * piece.xFraction
+        emote.center = CGPoint(x: baseX, y: startY)
+
+        let samples = 28
+        var positions: [NSValue] = []
+        var rotations: [NSNumber] = []
+        for i in 0...samples {
+            let local = Double(i) / Double(samples)
+            let swayX = sin(local * Double.pi * 3 + piece.phase) * Double(piece.sway)
+            let x = Double(baseX) + Double(piece.drift) * local + swayX
+            let y = Double(startY) + Double(endY - startY) * local
+            positions.append(NSValue(cgPoint: CGPoint(x: x, y: y)))
+            let degrees = sin(local * Double.pi * 3 + piece.phase) * Double(piece.rotationDegrees)
+            rotations.append(NSNumber(value: degrees * Double.pi / 180))
+        }
+
+        let begin = CACurrentMediaTime() + piece.delay
+        let position = CAKeyframeAnimation(keyPath: "position")
+        position.values = positions
+        position.duration = Self.fallDuration
+        position.beginTime = begin
+        position.fillMode = .both
+        position.isRemovedOnCompletion = false
+        emote.layer.add(position, forKey: "festivalFallPosition")
+
+        let rotation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        rotation.values = rotations
+        rotation.duration = Self.fallDuration
+        rotation.beginTime = begin
+        rotation.fillMode = .both
+        rotation.isRemovedOnCompletion = false
+        emote.layer.add(rotation, forKey: "festivalFallRotation")
+
+        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+        opacity.values = [0, 1, 1, 0]
+        opacity.keyTimes = [0, 0.1, 0.78, 1]
+        opacity.duration = Self.fallDuration
+        opacity.beginTime = begin
+        opacity.fillMode = .both
+        opacity.isRemovedOnCompletion = false
+        emote.layer.add(opacity, forKey: "festivalFallOpacity")
+    }
+
+    /// Reduce Motion：不飘落，静态散布在上半屏，整体淡入淡出。
+    private func placeStatic(_ emote: BearyEmoteView, piece: Piece, index: Int) {
+        let yFraction: CGFloat = 0.24 + CGFloat(index % 4) * 0.11
+        emote.center = CGPoint(x: bounds.width * piece.xFraction, y: bounds.height * yFraction)
+        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+        opacity.values = [0, 1, 1, 0]
+        opacity.keyTimes = [
+            0,
+            NSNumber(value: Self.lightFadeIn / Self.totalDuration),
+            NSNumber(value: Self.lightHoldUntil / Self.totalDuration),
+            1,
+        ]
+        opacity.duration = Self.totalDuration
+        opacity.fillMode = .both
+        opacity.isRemovedOnCompletion = false
+        emote.layer.add(opacity, forKey: "festivalFallStaticOpacity")
+    }
+
+    /// 滑动或点一下：整体淡出并移除（幂等）。
+    func dismiss() {
+        guard !isDismissing else { return }
+        isDismissing = true
+        cleanupWorkItem?.cancel()
+        cleanupWorkItem = nil
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
+            self.alpha = 0
+        } completion: { [weak self] _ in
+            self?.finish()
+        }
+    }
+
+    private func finish() {
+        guard !isFinished else { return }
+        isFinished = true
+        cleanupWorkItem?.cancel()
+        cleanupWorkItem = nil
+        for layer in particleLayers {
+            layer.removeAllAnimations()
+            layer.removeFromSuperlayer()
+        }
+        particleLayers = []
+        for emote in pieceViews {
+            emote.stop()
+            emote.removeFromSuperview()
+        }
+        pieceViews = []
+        removeFromSuperview()
+        onFinished?()
+        onFinished = nil
+    }
+
+    /// 光图预渲染：整幅宽、(1-y)^2.2 由强变弱、左右各 12% smoothstep
+    /// 渐隐、三层主题色叠加；浅色模式 alpha 收到约 45% 保正文可读。
+    /// 半分辨率渲染 + 解析式平滑，等效定版的大半径模糊。
+    private static func makeLightImage(
+        size: CGSize,
+        colors: [(red: Double, green: Double, blue: Double, alpha: Double)],
+        dark: Bool
+    ) -> UIImage? {
+        let width = max(2, Int(size.width / 2))
+        let height = max(2, Int(size.height / 2))
+        let alphaScale = dark ? 1.0 : 0.45
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let edge = Double(width) * 0.12
+        for row in 0..<height {
+            let y = Double(row) / Double(height)
+            // 顶部 4.5% 小斜坡，避免顶栏下出现硬边（预览同款）。
+            let topRamp = min(1.0, y / 0.045)
+            let vertical = pow(1 - y, 2.2) * topRamp
+            for col in 0..<width {
+                let x = Double(col) / Double(width)
+                let edgeDistance = min(Double(col), Double(width - 1 - col))
+                var horizontal = min(1.0, edgeDistance / edge)
+                horizontal = horizontal * horizontal * (3 - 2 * horizontal)
+                // 三层叠加：主层全幅、左辅色靠左、右辅色靠右。
+                let weights = [1.0, 1 - x, x]
+                var alpha = 0.0
+                var red = 0.0
+                var green = 0.0
+                var blue = 0.0
+                for (index, color) in colors.enumerated() {
+                    let layerAlpha = color.alpha / 255 * alphaScale * vertical * horizontal * weights[index]
+                    let contribution = layerAlpha * (1 - alpha)
+                    red += color.red * contribution
+                    green += color.green * contribution
+                    blue += color.blue * contribution
+                    alpha += contribution
+                }
+                let offset = (row * width + col) * 4
+                // 预乘 alpha 写回（CGImage premultipliedLast 口径）。
+                pixels[offset] = UInt8(min(255, red))
+                pixels[offset + 1] = UInt8(min(255, green))
+                pixels[offset + 2] = UInt8(min(255, blue))
+                pixels[offset + 3] = UInt8(min(255, alpha * 255))
+            }
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let cgImage = context.makeImage() else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
+/// 触发判定与挂载（时间线进页时调）。
+enum BearyFestivalFall {
+    /// 该不该飘、飘哪个：开发者指定优先（每次进时间线都飘，绕过
+    /// 设置开关与低电量，方便反复看）；否则设置开关开、非低电量、
+    /// 今天是节日且当天还没飘过才飘。
+    static func festivalToShow(now: Date = Date()) -> BearyFestival? {
+        if let override = BearyFestivalFallDevOverride.selected {
+            return override
+        }
+        guard BearyFestivalFallSettings.isEnabled else { return nil }
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
+        let today = effectiveToday(now: now)
+        guard let festival = BearyFestival.festival(on: today) else { return nil }
+        guard !BearyFestivalFallSettings.hasShown(festival: festival, on: today) else { return nil }
+        return festival
+    }
+
+    /// 真正挂载并开始飘；正常节日逻辑在此记当日已飘。
+    @discardableResult
+    static func showIfNeeded(in host: UIView, topBarBottom: CGFloat) -> BearyFestivalFallOverlayView? {
+        guard host.bounds.width > 0, host.bounds.height > 0 else { return nil }
+        guard let festival = festivalToShow() else { return nil }
+        if BearyFestivalFallDevOverride.selected == nil {
+            BearyFestivalFallSettings.markShown(festival: festival, on: effectiveToday(now: Date()))
+        }
+        let overlay = BearyFestivalFallOverlayView(festival: festival, topBarBottom: topBarBottom)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        return overlay
+    }
+
+    /// 开发者模式时间旅行时按假今天判节日，与时间线日期口径一致。
+    private static func effectiveToday(now: Date) -> Date {
+        if BearyDeveloperMode.shared.isEnabled,
+           let fake = BearyDevPreviewState.fakeTodayDate() {
+            return fake
+        }
+        return now
+    }
+}
+
+/// 节日飘落点按淡出的手势代理：与列表等手势同时识别，不抢触摸。
+final class BearyFestivalFallTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = BearyFestivalFallTapDelegate()
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}

@@ -318,6 +318,10 @@ extension BearyTimelineViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
+        if scrollView.isDragging {
+            festivalFallOverlay?.dismiss()
+        }
         updateCustomPullIndicator()
         updateStickyHeader()
         // 滚动收栏（Li 2026-12-13 定）：上滑藏顶栏、底栏与悬浮 +，

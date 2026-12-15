@@ -143,6 +143,29 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
+        // 节日飘落（2026-12-15 Li 定）：十个节日各一个开关、互斥单选；
+        // 打开哪个回时间线就飘哪个（每次进页都飘），全关恢复正常逻辑。
+        // 选择本机存、不上云（BearyFestivalFallDevOverride）。
+        var festivalFallRows: [UIView] = []
+        let festivalFallNote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        festivalFallNote.text = NSLocalizedString("devmode.festival_fall.detail", comment: "")
+        festivalFallRows.append(festivalFallNote)
+        for festival in BearyFestival.allCases {
+            let row = switchRow(title: NSLocalizedString(festival.titleKey, comment: ""), isOn: BearyFestivalFallDevOverride.storedSelection == festival) { [weak self] isOn in
+                if isOn {
+                    BearyFestivalFallDevOverride.setSelected(festival)
+                    self?.syncFestivalFallSwitches(selected: festival)
+                } else if BearyFestivalFallDevOverride.storedSelection == festival {
+                    BearyFestivalFallDevOverride.setSelected(nil)
+                }
+            }
+            if let toggle = Self.findSwitch(in: row) {
+                festivalFallSwitches[festival.rawValue] = toggle
+            }
+            festivalFallRows.append(row)
+        }
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.festival_fall.section", comment: ""), rows: festivalFallRows))
+
         // 难触发状态（2026-12-15 Li 定）：开关点开直接触发真实状态的
         // 呈现层，假数据只放内存，退出开发者模式即清。注销成功、暗格
         // Face ID、游客合并（静默并桶无可见状态）、回收站自动清除
@@ -265,6 +288,24 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     // MARK: - 行
 
     private var datePicker: UIDatePicker?
+
+    /// 节日飘落十个开关的引用（互斥同步用），key 为节日 rawValue。
+    private var festivalFallSwitches: [String: UISwitch] = [:]
+
+    /// 互斥同步：选中一个，其余开关当场关掉。
+    private func syncFestivalFallSwitches(selected: BearyFestival) {
+        for (rawValue, toggle) in festivalFallSwitches where rawValue != selected.rawValue {
+            toggle.setOn(false, animated: true)
+        }
+    }
+
+    private static func findSwitch(in view: UIView) -> UISwitch? {
+        if let toggle = view as? UISwitch { return toggle }
+        for sub in view.subviews {
+            if let found = findSwitch(in: sub) { return found }
+        }
+        return nil
+    }
 
     private func switchRow(title: String, detail: String? = nil, isOn: Bool, onChange: @escaping (Bool) -> Void) -> UIView {
         let row = UIStackView()
