@@ -247,6 +247,14 @@ final class BearyArchivedViewController: UIViewController {
             listStack.addArrangedSubview(rowView)
         }
         let hasItems = !archivedEntries.isEmpty
+        // 整表重渲染：新行错峰淡入（总预算封顶），已在屏的空/失败态
+        // 由 StateView 自有淡入承接；减动效直显。
+        if hasItems, BearyMotion.animated(true), listStack.window != nil {
+            for (index, row) in listStack.arrangedSubviews.enumerated() {
+                row.alpha = 0
+                UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(index) * 0.03, 0.24), options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { row.alpha = 1 })
+            }
+        }
         listStack.isHidden = !hasItems
         emptyStateView.isHidden = hasItems || archivedLoadFailed
         failureStateView.isHidden = hasItems || archivedLoadFailed == false
@@ -473,9 +481,22 @@ final class BearyArchivedViewController: UIViewController {
     private func removeRow(entryId: String) {
         if let rowView = rowViewsByIdentifier[entryId] {
             rowGIFOverlays.removeValue(forKey: ObjectIdentifier(rowView))
-            listStack.removeArrangedSubview(rowView)
-            rowView.removeFromSuperview()
             rowViewsByIdentifier.removeValue(forKey: entryId)
+            // 移出暗格：回收站同款淡出＋高度收起，其余行平滑让位；
+            // 减动效/未进窗口直接摘行。
+            if BearyMotion.animated(true), rowView.window != nil {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                    rowView.alpha = 0
+                    rowView.isHidden = true
+                    self.listStack.layoutIfNeeded()
+                }, completion: { _ in
+                    self.listStack.removeArrangedSubview(rowView)
+                    rowView.removeFromSuperview()
+                })
+            } else {
+                listStack.removeArrangedSubview(rowView)
+                rowView.removeFromSuperview()
+            }
         }
         unarchiveButtons.removeAll { $0.entry.id == entryId }
         let hasItems = !archivedEntries.isEmpty

@@ -460,12 +460,12 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         reloadVisibleRow(entryId: entryId)
     }
 
-    /// 可见行单行重刷（.none，不播行动画）：行在视野内时刷，不在不刷。
+    /// 可见行单行重刷（.fade 让位，减动效 .none）：行在视野内时刷，不在不刷。
     private func reloadVisibleRow(entryId: String) {
         guard let row = entries.firstIndex(where: { $0.id == entryId }) else { return }
         let path = IndexPath(row: row, section: 0)
         if tableView.indexPathsForVisibleRows?.contains(path) == true {
-            tableView.reloadRows(at: [path], with: .none)
+            tableView.reloadRows(at: [path], with: BearyMotion.rowAnimation)
         }
     }
 
@@ -516,7 +516,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return }
         if updated.isArchived {
             entries.remove(at: index)
-            tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: .none)
+            tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: BearyMotion.rowAnimation)
             refreshEmptyState()
         } else {
             entries[index].archived = updated.archived
@@ -559,13 +559,13 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return nil }
         let entry = entries[index]
         entries.remove(at: index)
-        tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: .none)
+        tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: BearyMotion.rowAnimation)
         refreshEmptyState()
         return BearyChromeViewController.ListPageDeleteRemoval(restore: { [weak self] in
             guard let self = self, !self.entries.contains(where: { $0.id == entryId }) else { return }
             let at = min(index, self.entries.count)
             self.entries.insert(entry, at: at)
-            self.tableView.insertRows(at: [IndexPath(row: at, section: 0)], with: .none)
+            self.tableView.insertRows(at: [IndexPath(row: at, section: 0)], with: BearyMotion.rowAnimation)
             self.refreshEmptyState()
         })
     }

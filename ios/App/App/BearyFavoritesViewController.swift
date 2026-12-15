@@ -245,6 +245,14 @@ final class BearyFavoritesViewController: UIViewController {
             listStack.addArrangedSubview(rowView)
         }
         let hasItems = !favoriteEntries.isEmpty
+        // 整表重渲染：新行错峰淡入（总预算封顶），已在屏的空/失败态
+        // 由 StateView 自有淡入承接；减动效直显。
+        if hasItems, BearyMotion.animated(true), listStack.window != nil {
+            for (index, row) in listStack.arrangedSubviews.enumerated() {
+                row.alpha = 0
+                UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(index) * 0.03, 0.24), options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { row.alpha = 1 })
+            }
+        }
         listStack.isHidden = !hasItems
         emptyStateView.isHidden = hasItems || favoritesLoadFailed
         failureStateView.isHidden = hasItems || favoritesLoadFailed == false

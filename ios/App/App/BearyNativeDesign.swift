@@ -227,6 +227,96 @@ enum BearyMotion {
     /// 通知卡片动画共用缓动曲线（三次贝塞尔 0.32/0.72 → 0.35/1）：错峰入场、
     /// 卡片展开、收起快照三处共用；曲线一改三处同改，防三段手感分裂。
     static let cardCurve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.32, y: 0.72), controlPoint2: CGPoint(x: 0.35, y: 1))
+
+    /// 列表行增删/重刷动画：减动效时 .none 直达终值，其余 .fade 让位。
+    static var rowAnimation: UITableView.RowAnimation { animated(true) ? .fade : .none }
+
+    /// 显隐淡入淡出（只动 opacity，可打断）：显示时先落位再淡入；
+    /// 隐藏时淡出完成才真正隐藏，被新动画打断（finished=false）不藏，
+    /// 快速反复切换以最后一次为准。减动效/未进窗口直设终值。
+    static func setHidden(_ hidden: Bool, on view: UIView, duration: TimeInterval = micro) {
+        // 控件可用态立即落终值：淡出中的钮不可再点，淡入中的钮可点。
+        if let control = view as? UIControl { control.isEnabled = !hidden }
+        guard animated(true), view.window != nil else {
+            view.isHidden = hidden
+            view.alpha = 1
+            view.transform = .identity
+            return
+        }
+        // 栈内视图：显隐与高度让位同动画，避免淡出完才塌高跳一下。
+        if let stack = view.superview as? UIStackView {
+            if hidden { guard !view.isHidden else { return } }
+            if !hidden { view.alpha = 0 }
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                view.isHidden = hidden
+                view.alpha = hidden ? 0 : 1
+                stack.layoutIfNeeded()
+            }, completion: { finished in
+                if finished, hidden { view.alpha = 1 }
+            })
+            return
+        }
+        if hidden {
+            guard !view.isHidden else { return }
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                view.alpha = 0
+            }, completion: { finished in
+                guard finished else { return }
+                view.isHidden = true
+                view.alpha = 1
+            })
+        } else {
+            let wasHidden = view.isHidden
+            view.isHidden = false
+            if wasHidden { view.alpha = 0 }
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                view.alpha = 1
+            })
+        }
+    }
+
+    /// 内容交叉淡化（换字/换图/整表重刷）：旧画面淡出、新画面淡入，
+    /// 只动 opacity；减动效/未进窗口直接执行 changes。
+    static func crossfade(_ view: UIView, duration: TimeInterval = micro, changes: @escaping () -> Void) {
+        guard animated(true), view.window != nil else { changes(); return }
+        UIView.transition(with: view, duration: duration, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction], animations: changes)
+    }
+
+    /// alpha 目标值过渡（可用态/忙碌态）：同值不重播，可打断。
+    static func animateAlpha(_ view: UIView, to alpha: CGFloat, duration: TimeInterval = micro) {
+        guard animated(true), view.window != nil, view.alpha != alpha else {
+            view.alpha = alpha
+            return
+        }
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+            view.alpha = alpha
+        })
+    }
+
+    /// 布局让位动画（展开/收起/行高）：先改约束与显隐，再动画
+    /// layoutIfNeeded，内容随高度平滑让位；减动效直设终值。
+    static func layout(_ container: UIView?, duration: TimeInterval = normal, changes: () -> Void) {
+        changes()
+        guard animated(true), let container = container, container.window != nil else { return }
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+            container.layoutIfNeeded()
+        })
+    }
+
+    /// 小元素出现（勾选圈/清除钮/发送钮）：轻缩放＋淡入，落定回 identity。
+    static func popIn(_ view: UIView, duration: TimeInterval = micro) {
+        guard animated(true), view.window != nil else {
+            view.alpha = 1
+            view.transform = .identity
+            return
+        }
+        view.alpha = 0
+        view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+            view.alpha = 1
+            view.transform = .identity
+        })
+    }
 }
 
 

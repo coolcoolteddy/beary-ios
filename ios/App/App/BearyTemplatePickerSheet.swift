@@ -231,13 +231,15 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         }
         let customs = BearyDiaryTemplateStore.loadTemplates(accountId: accountId)
         let hasCustoms = !customs.isEmpty
-        customSectionContainer.isHidden = !hasCustoms
-        customStack.isHidden = !hasCustoms
+        BearyMotion.setHidden(!hasCustoms, on: customSectionContainer)
+        BearyMotion.setHidden(!hasCustoms, on: customStack)
         // 空自定义时预置段后不再留 lg 间距（存为行已钉底出栈，
         // 栈尾隐藏段不该再撑出一截空白）。
         contentStack.setCustomSpacing(hasCustoms ? BearySpace.lg : 0, after: presetStack)
         for template in customs {
-            customStack.addArrangedSubview(makeRow(template: template, isCustom: true))
+            let row = makeRow(template: template, isCustom: true)
+            customStack.addArrangedSubview(row)
+            BearyLabelFade.fadeIn(row, duration: BearyMotion.micro)
         }
         updatePreferredContentSize()
     }

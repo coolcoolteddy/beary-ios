@@ -426,7 +426,7 @@ final class BearyTagEntriesViewController: UIViewController {
         BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: startIndex, insert: {
             // 纯追加只插新行：旧 cell 不重建，头像/图片不闪。
             let indexPaths = (startIndex..<(startIndex + fresh.count)).map { IndexPath(row: $0, section: 0) }
-            self.tableView.insertRows(at: indexPaths, with: .none)
+            self.tableView.insertRows(at: indexPaths, with: BearyMotion.rowAnimation)
         }, fallback: {
             // 表行数与模型对不上时才整表重载，并按首个可见日记恢复滚动。
             self.reloadDataPreservingScrollPosition(anchor: anchor)
@@ -756,12 +756,12 @@ final class BearyTagEntriesViewController: UIViewController {
         reloadVisibleRow(entryId: entryId)
     }
 
-    /// 可见行单行重刷（.none，不播行动画）：行在视野内时刷，不在不刷。
+    /// 可见行单行重刷（.fade 让位，减动效 .none）：行在视野内时刷，不在不刷。
     private func reloadVisibleRow(entryId: String) {
         guard let row = entries.firstIndex(where: { $0.id == entryId }) else { return }
         let path = IndexPath(row: row, section: 0)
         if tableView.indexPathsForVisibleRows?.contains(path) == true {
-            tableView.reloadRows(at: [path], with: .none)
+            tableView.reloadRows(at: [path], with: BearyMotion.rowAnimation)
         }
     }
 
@@ -812,7 +812,7 @@ final class BearyTagEntriesViewController: UIViewController {
         guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return }
         if updated.isArchived {
             entries.remove(at: index)
-            tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: .none)
+            tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: BearyMotion.rowAnimation)
             refreshStateLabel()
             updateLoadMoreFooter()
         } else {
@@ -856,14 +856,14 @@ final class BearyTagEntriesViewController: UIViewController {
         guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return nil }
         let entry = entries[index]
         entries.remove(at: index)
-        tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: .none)
+        tableView.deleteRows(at: [IndexPath(row: index, section: 0)], with: BearyMotion.rowAnimation)
         refreshStateLabel()
         updateLoadMoreFooter()
         return BearyChromeViewController.ListPageDeleteRemoval(restore: { [weak self] in
             guard let self = self, !self.entries.contains(where: { $0.id == entryId }) else { return }
             let at = min(index, self.entries.count)
             self.entries.insert(entry, at: at)
-            self.tableView.insertRows(at: [IndexPath(row: at, section: 0)], with: .none)
+            self.tableView.insertRows(at: [IndexPath(row: at, section: 0)], with: BearyMotion.rowAnimation)
             self.refreshStateLabel()
             self.updateLoadMoreFooter()
         })

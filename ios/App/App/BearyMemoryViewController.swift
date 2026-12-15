@@ -628,7 +628,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let hasEntries = data?.entries.isEmpty == false
         // 首帧（聚合未落定）与失败重试中出骨架，不露空白；已有内容重算不出。
         let showSkeleton = loadFailed == false && hasEntries == false && (data == nil || showingSkeletonForRetry)
-        skeletonView.isHidden = showSkeleton == false
+        BearyMotion.setHidden(showSkeleton == false, on: skeletonView)
         if showSkeleton {
             skeletonDateLabel.text = todayDateText()
             skeletonShimmer?.startShimmer()
@@ -637,8 +637,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
         let showFailure = loadFailed && hasEntries == false
         let showEmpty = data != nil && hasEntries == false && loadFailed == false && showSkeleton == false
-        tableView.isHidden = hasEntries == false
-        emptyContainer.isHidden = (showEmpty || showFailure) == false
+        BearyMotion.setHidden(hasEntries == false, on: tableView)
+        BearyMotion.setHidden((showEmpty || showFailure) == false, on: emptyContainer)
         emptyStateView.isHidden = showEmpty == false
         failureStateView.isHidden = showFailure == false
         guard let data = data, hasEntries else { return }
@@ -650,7 +650,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         if let key = selectedWeather {
             let filtered = filteredEntries
             let earliest = filtered.min { ($0.createdAt ?? Int.max) < ($1.createdAt ?? Int.max) }
-            bigCard.isHidden = false
+            BearyMotion.setHidden(false, on: bigCard)
             let unit = Self.weatherUnitName(for: key)
             let number = NSMutableAttributedString(string: "\(filtered.count)", attributes: [.font: BearyDynamicType.memoryBigNumberFont()])
             number.append(NSAttributedString(string: " " + String(format: NSLocalizedString("memory.big_unit", comment: ""), unit), attributes: [.font: BearyDynamicType.memoryBigNumberUnitFont()]))
@@ -662,33 +662,33 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 bigEarliestLabel.text = nil
             }
         } else {
-            bigCard.isHidden = true
+            BearyMotion.setHidden(true, on: bigCard)
         }
 
         // 天气 pill 行：只显示有日记的 key；一个没有时整行藏起。
         let weatherKeys = Self.weatherKeys.filter { (data.weatherCounts[$0] ?? 0) > 0 }
-        weatherLabel.isHidden = weatherKeys.isEmpty
-        weatherScroll.isHidden = weatherKeys.isEmpty
+        BearyMotion.setHidden(weatherKeys.isEmpty, on: weatherLabel)
+        BearyMotion.setHidden(weatherKeys.isEmpty, on: weatherScroll)
         rebuildPills(in: weatherStack, scroll: weatherScroll, heightConstraints: &weatherScrollHeight, items: weatherKeys.map { key in
             (name: Self.weatherPillName(for: key), count: data.weatherCounts[key] ?? 0, selected: selectedWeather == key, action: #selector(weatherPillTapped(_:)), tag: key)
         })
 
         // 季节 pill 行：只显示有日记的季节。
         let seasons = Season.allCases.filter { (data.seasonCounts[$0] ?? 0) > 0 }
-        seasonLabel.isHidden = seasons.isEmpty
-        seasonScroll.isHidden = seasons.isEmpty
+        BearyMotion.setHidden(seasons.isEmpty, on: seasonLabel)
+        BearyMotion.setHidden(seasons.isEmpty, on: seasonScroll)
         rebuildPills(in: seasonStack, scroll: seasonScroll, heightConstraints: &seasonScrollHeight, items: seasons.map { season in
             (name: Self.seasonPillName(for: season), count: data.seasonCounts[season] ?? 0, selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
         })
 
         // “全部”展开后按钮原位变「收起」，点按收回默认篇数（polish-p1-12）；
         // 总数不超过默认篇数时按钮不出。
-        showAllButton.isHidden = filteredTotalCount <= Self.recentLimit
+        BearyMotion.setHidden(filteredTotalCount <= Self.recentLimit, on: showAllButton)
         showAllButton.setTitle(NSLocalizedString(showingAll ? "memory.collapse" : "memory.all", comment: ""), for: .normal)
         showAllButton.accessibilityTraits = showingAll ? [.button, .selected] : .button
         sectionHeadStack.isHidden = false
 
-        tableView.reloadData()
+        BearyMotion.crossfade(tableView) { self.tableView.reloadData() }
         sizeHeaderToFit()
     }
 
@@ -724,7 +724,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 stack.insertArrangedSubview(button, at: index)
             }
             button.setTitle(String(format: NSLocalizedString("memory.pill.title_format", comment: ""), item.name, item.count), for: .normal)
-            BearyPillButton.applySelected(button, selected: item.selected)
+            if button.accessibilityTraits.contains(.selected) != item.selected {
+                BearyMotion.crossfade(button) { BearyPillButton.applySelected(button, selected: item.selected) }
+            } else {
+                BearyPillButton.applySelected(button, selected: item.selected)
+            }
             button.accessibilityLabel = String(format: NSLocalizedString("memory.pill.accessibility_label", comment: ""), item.name, item.count)
             if firstButton == nil { firstButton = button }
             if item.selected { selectedButton = button }

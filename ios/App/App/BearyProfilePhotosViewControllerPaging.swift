@@ -109,8 +109,12 @@ extension BearyProfilePhotosViewController {
                     let newKeys = strongSelf.photosValue.map { $0.imageKey }
                     let isPureAppend = newPhotoCount >= oldPhotoCount && Array(newKeys.prefix(oldPhotoCount)) == oldKeys
                     guard isPureAppend else {
-                        strongSelf.collectionView.reloadData()
                         let removedKeys = Set(oldKeys).subtracting(newKeys)
+                        if removedKeys.isEmpty {
+                            BearyMotion.crossfade(strongSelf.collectionView) { strongSelf.collectionView.reloadData() }
+                        } else {
+                            strongSelf.collectionView.reloadData()
+                        }
                         if !removedKeys.isEmpty {
                             strongSelf.presentedViewer?.pruneImageKeys(removedKeys)
                         }
