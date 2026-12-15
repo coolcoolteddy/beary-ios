@@ -173,7 +173,7 @@ class BearyProfileViewController: UIViewController {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.text = NSLocalizedString("memory.tab.review", comment: "")
-        labelValue.font = BearyDynamicType.reviewTitleFont()
+        labelValue.font = BearyDynamicType.largeTitleFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.accessibilityTraits = .header

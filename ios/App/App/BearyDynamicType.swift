@@ -133,10 +133,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .bold), textStyle: .headline)
     }
 
-    /// 语义：回顾页大标题「回顾」。定版值：28 bold，scaled（2026-12-14 Li 定：
-    /// 页标题档 18 太小，放大到展示档；.largeTitle 曲线跟随 Dynamic Type）。
-    static func reviewTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .bold), textStyle: .largeTitle)
+    /// 语义：独立页头大标题（抽屉「整理」／回顾页「回顾」共用，2026-12-15 Li 定
+    /// 同规格）。定版值：24 bold 系统字（.default，英文 SF Pro、中文苹方，
+    /// 不用 rounded 圆体），scaled（.title2 曲线跟随 Dynamic Type；
+    /// 基底 24pt 决定默认字号，曲线只管缩放倍率）。顶栏标题仍走 pageTitleFont
+    /// 18 bold，不走本入口；衬线展示字／Plus／登录大标题各有定版，不并入。
+    static func largeTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 24, weight: .bold), textStyle: .title2)
     }
 
     /// 语义：写作统计数值。定版值：20 semibold，scaled（2026-12-14 统计卡统一升档）。
