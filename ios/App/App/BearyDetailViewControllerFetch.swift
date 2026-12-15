@@ -94,7 +94,7 @@ extension BearyDetailViewController {
         let safeArea = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             placeholderStateView.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
-            placeholderStateView.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor),
+            placeholderStateView.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             placeholderStateView.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 24),
             placeholderStateView.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -24),
         ])

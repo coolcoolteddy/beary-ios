@@ -55,6 +55,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
         return stackValue
     }()
 
+    private var emptyStateView: BearyStateView?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
@@ -105,11 +107,21 @@ final class BearyPlusBenefitsViewController: UIViewController {
             contentStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
+        emptyStateView?.removeFromSuperview()
+        emptyStateView = nil
         if groups.isEmpty {
             let empty = BearyStateView()
             empty.translatesAutoresizingMaskIntoConstraints = false
             empty.configure(kind: .empty, title: NSLocalizedString("plus.benefits.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
-            contentStack.insertArrangedSubview(empty, at: 0)
+            emptyStateView = empty
+            // 空态光学中心（规范 §9 上移 40），不进内容栈顶部。
+            view.addSubview(empty)
+            NSLayoutConstraint.activate([
+                empty.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                empty.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+                empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+                empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            ])
             return
         }
         var index = 0

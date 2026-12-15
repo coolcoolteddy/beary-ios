@@ -153,7 +153,14 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         contentStack.addArrangedSubview(rangeLabel)
         contentStack.addArrangedSubview(forecastCard)
         contentStack.addArrangedSubview(sampleCard)
-        contentStack.addArrangedSubview(emptyStateView)
+        // 空态光学中心（规范 §9 上移 40），不跟内容栈顶部堆叠。
+        view.addSubview(emptyStateView)
+        NSLayoutConstraint.activate([
+            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         contentStack.setCustomSpacing(BearySpace.md, after: countLabel)
         contentStack.setCustomSpacing(BearySpace.md, after: rangeLabel)
         NSLayoutConstraint.activate([

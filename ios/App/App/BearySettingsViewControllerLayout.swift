@@ -243,7 +243,14 @@ extension BearySettingsViewController {
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
-        contentStack.addArrangedSubview(failureStateView)
+        // 失败态光学中心（规范 §9 上移 40），不进内容栈顶部。
+        view.addSubview(failureStateView)
+        NSLayoutConstraint.activate([
+            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         // Plus 入口在设置页最顶部（2026-12-11 Li 定）：一行「Plus」带皇冠。
         contentStack.addArrangedSubview(plusWrap)
         contentStack.addArrangedSubview(personalizeWrap)

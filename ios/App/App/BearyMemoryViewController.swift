@@ -506,11 +506,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         emptyContainer.addSubview(failureStateView)
         NSLayoutConstraint.activate([
             emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
             failureStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
         ])

@@ -123,7 +123,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     // 空态走 BearyStateView（contentStack 的 arranged subview）。
     let emptyStateView = BearyStateView()
     // B-G14: trash empty-state 40pt top pad (web trashEmptyHtml padding-top:40).
-    let emptyTopSpacer = UIView()
     // B 批示范接入：失败态改走统一 BearyStateView（错误重试态），失败文案与重试动作不变；
     // 空态已走 BearyStateView（本批）；登录态 loginWrap 不动；Feed/Profile 各页的接入留给卡片线。
     // 失败块屏中居中：不进 contentStack（栈内位置随头行／列表走、不在屏中），

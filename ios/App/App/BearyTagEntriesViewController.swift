@@ -142,12 +142,12 @@ final class BearyTagEntriesViewController: UIViewController {
             tagColWidth,
 
             stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
 
             tagStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            tagStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            tagStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             tagStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             tagStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])

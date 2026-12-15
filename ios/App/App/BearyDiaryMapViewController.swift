@@ -82,7 +82,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         container.addSubview(stateView)
         NSLayoutConstraint.activate([
             stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             stateView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
             stateView.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -20),
         ])
@@ -251,7 +251,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             mapView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             mapView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxxl),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxxl),
         ])

@@ -62,11 +62,32 @@ enum BearyStateKind {
     case login
 }
 
+/// 空态氛围（2026-12-15 Li 定：暗格/收藏/回收站三页区分）。
+/// 图标仍用各页现有官方图标居中、文字规范不变，区别只靠图标圆底色、
+/// 一圈低透明光晕与克制的图标小动画；默认 .none，其余页面一字不动。
+enum BearyStateMood {
+    case none
+    case vault
+    case favorites
+    case trash
+}
+
 final class BearyStateView: UIView {
 
+    /// 整页空态光学中心：规范 §9 整体上移 40（屏中再上移，非顶部堆叠）。
+    static let opticalCenterYOffset: CGFloat = -40
+
     private let stack = UIStackView()
+    private let iconWrap = UIView()
+    private let haloView = UIView()
     private let iconCircle = UIView()
     private let iconView = UIImageView()
+    private var sparkleViews: [UIImageView] = []
+    private var paperViews: [UIView] = []
+    private var paperBaseTransforms: [CGAffineTransform] = []
+    private var iconWrapHeightConstraint: NSLayoutConstraint?
+    private var iconWrapWidthConstraint: NSLayoutConstraint?
+    private var mood: BearyStateMood = .none
     private let loadingDots = BearyThreeDotsView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -112,7 +133,9 @@ final class BearyStateView: UIView {
                 } else {
                     alpha = 1
                 }
+                startMoodAnimationIfNeeded()
             } else {
+                stopMoodAnimation()
                 if BearyMotion.animated(true) && alpha > 0 {
                     visibilityGeneration += 1
                     fadeOutInFlight = true
@@ -160,6 +183,14 @@ final class BearyStateView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
+        iconWrap.translatesAutoresizingMaskIntoConstraints = false
+        iconWrap.isAccessibilityElement = false
+        haloView.backgroundColor = .clear
+        haloView.layer.cornerRadius = Self.haloDiameter / 2
+        haloView.isUserInteractionEnabled = false
+        haloView.translatesAutoresizingMaskIntoConstraints = false
+        haloView.isAccessibilityElement = false
+        iconWrap.addSubview(haloView)
         iconCircle.backgroundColor = BearyColors.surface2
         iconCircle.layer.borderWidth = 0
         iconCircle.layer.cornerRadius = Self.iconCircleDiameter / 2
@@ -198,8 +229,10 @@ final class BearyStateView: UIView {
         actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
         actionButton.bearyAddPressFeedback()
 
-        stack.addArrangedSubview(iconCircle)
+        stack.addArrangedSubview(iconWrap)
+        iconWrap.addSubview(iconCircle)
         iconCircle.addSubview(iconView)
+        buildMoodDecorations()
         stack.addArrangedSubview(loadingDots)
         stack.addArrangedSubview(titleLabel)
         stack.addArrangedSubview(subtitleLabel)
@@ -207,6 +240,14 @@ final class BearyStateView: UIView {
         stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
 
+        // mood=.none 时 wrap 高与旧图标圆一致（56），他页布局一字不动；
+        // 三页氛围态长到光晕径（72），给光晕与小装饰留位。
+        let wrapHeight = iconWrap.heightAnchor.constraint(equalToConstant: Self.iconCircleDiameter)
+        wrapHeight.isActive = true
+        self.iconWrapHeightConstraint = wrapHeight
+        let wrapWidth = iconWrap.widthAnchor.constraint(equalToConstant: Self.iconCircleDiameter)
+        wrapWidth.isActive = true
+        self.iconWrapWidthConstraint = wrapWidth
         let heightConstraint = actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.actionButtonMinHeight)
         heightConstraint.isActive = true
         self.actionHeightConstraint = heightConstraint
@@ -216,6 +257,12 @@ final class BearyStateView: UIView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            haloView.centerXAnchor.constraint(equalTo: iconWrap.centerXAnchor),
+            haloView.centerYAnchor.constraint(equalTo: iconWrap.centerYAnchor),
+            haloView.widthAnchor.constraint(equalToConstant: Self.haloDiameter),
+            haloView.heightAnchor.constraint(equalToConstant: Self.haloDiameter),
+            iconCircle.centerXAnchor.constraint(equalTo: iconWrap.centerXAnchor),
+            iconCircle.centerYAnchor.constraint(equalTo: iconWrap.centerYAnchor),
             iconCircle.widthAnchor.constraint(equalToConstant: Self.iconCircleDiameter),
             iconCircle.heightAnchor.constraint(equalToConstant: Self.iconCircleDiameter),
             iconView.centerXAnchor.constraint(equalTo: iconCircle.centerXAnchor),
@@ -230,6 +277,7 @@ final class BearyStateView: UIView {
 
     /// 批1合一数值：图标圆 56／圆内图标 28／副文宽上限 280／动作钮高下限 48。
     private static let iconCircleDiameter: CGFloat = 56
+    private static let haloDiameter: CGFloat = 72
     private static let iconPointSize: CGFloat = 28
     private static let subtitleMaxWidth: CGFloat = 280
     private static let actionButtonMinHeight: CGFloat = 48
@@ -245,6 +293,11 @@ final class BearyStateView: UIView {
     /// configure 时未挂窗的错误态，挂进 window 后补播报一次（去重口径同 configure）。
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil {
+            startMoodAnimationIfNeeded()
+        } else {
+            stopMoodAnimation()
+        }
         guard window != nil, let pending = pendingErrorAnnouncement,
               pending != lastAnnouncedErrorText else { return }
         pendingErrorAnnouncement = nil
@@ -257,17 +310,17 @@ final class BearyStateView: UIView {
     /// 则动作钮隐藏；actionStyle 变化时动作钮按新样式重建（工厂钮样式在 init 后不可换）。
     /// actionIconName：动作钮左侧图标（失败态统一重试钮传 "icon_refresh"，其余态不传；
     /// 不传时动作钮无图标，旧调用方视觉一字不动）。
-    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, onAction: (() -> Void)? = nil) {
+    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, onAction: (() -> Void)? = nil) {
         // 已在屏时换态（加载→空→错误）：内容交叉淡化＋高度让位；
         // 同态重复 configure 不重播，未进窗口/减动效直设。
-        let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")"
+        let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")|\(mood)"
         let shouldCrossfade = window != nil && !isHidden && lastConfigureSignature != nil && lastConfigureSignature != newSignature
         lastConfigureSignature = newSignature
         if shouldCrossfade {
             // 换态高度同钟：先落新态再动画 superview 布局，高度
             // 让位与内容淡入同一 micro（旧 crossfade 只淡内容、
             // 高度瞬跳）。
-            applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction)
+            applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, onAction: onAction)
             stack.alpha = 0
             stack.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
             UIView.animate(withDuration: BearyMotion.micro, delay: 0,
@@ -279,25 +332,30 @@ final class BearyStateView: UIView {
             })
             return
         }
-        applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, onAction: onAction)
+        applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, onAction: onAction)
     }
 
     private var lastConfigureSignature: String?
 
-    private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, onAction: (() -> Void)? = nil) {
+    private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, onAction: (() -> Void)? = nil) {
         let isLoading = (kind == .loading)
+        self.mood = mood
+        applyMoodStyle()
         if let name = iconName, isLoading == false {
+            iconWrap.isHidden = false
             iconCircle.isHidden = false
             iconView.isHidden = false
             loadingDots.isHidden = true
             loadingDots.stopAnimating()
             iconView.image = BearyIconImages.image(named: name, pointSize: Self.iconPointSize)
         } else if isLoading {
+            iconWrap.isHidden = true
             iconCircle.isHidden = true
             iconView.isHidden = true
             loadingDots.isHidden = false
             loadingDots.startAnimating()
         } else {
+            iconWrap.isHidden = true
             iconCircle.isHidden = true
             iconView.isHidden = true
             loadingDots.isHidden = true
@@ -411,6 +469,163 @@ final class BearyStateView: UIView {
     @objc private func actionTapped() {
         self.actionHandler?()
     }
+
+
+    // MARK: - 空态氛围（暗格光晕呼吸 / 收藏星闪 / 回收站纸片飘）
+    // 克制原则：光晕透明度低、位移 ≤4pt、周期 2.8–4.2 秒往返；
+    // Reduce Motion 时全部停在静态终值（光晕与小装饰仍在，只是不动）。
+
+    private func buildMoodDecorations() {
+        // 收藏：三颗现有官方小星（icon_star_fill），大小错落贴在图标圆外。
+        let sparkleSpecs: [(CGFloat, CGFloat, CGFloat)] = [(6, 4, 11), (54, 10, 8), (50, 52, 9)]
+        for spec in sparkleSpecs {
+            let star = UIImageView(image: BearyIconImages.image(named: "icon_star_fill", pointSize: spec.2))
+            star.tintColor = BearyColors.bookmarkGold
+            star.contentMode = .scaleAspectFit
+            star.isUserInteractionEnabled = false
+            star.isAccessibilityElement = false
+            star.isHidden = true
+            star.frame = CGRect(x: spec.0, y: spec.1, width: spec.2, height: spec.2)
+            iconWrap.addSubview(star)
+            sparkleViews.append(star)
+        }
+        // 回收站：三片小纸片（圆角小矩形），浅蓝灰、微转。
+        let paperSpecs: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (4, 14, 7, 9, -0.18), (58, 24, 6, 8, 0.22), (48, 54, 7, 9, -0.12),
+        ]
+        for spec in paperSpecs {
+            let paper = UIView(frame: CGRect(x: spec.0, y: spec.1, width: spec.2, height: spec.3))
+            paper.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.35)
+                    : UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.45)
+            }
+            paper.layer.cornerRadius = 2
+            paper.transform = CGAffineTransform(rotationAngle: spec.4)
+            paper.isUserInteractionEnabled = false
+            paper.isAccessibilityElement = false
+            paper.isHidden = true
+            iconWrap.addSubview(paper)
+            paperViews.append(paper)
+            paperBaseTransforms.append(paper.transform)
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reduceMotionChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    @objc private func reduceMotionChanged() {
+        stopMoodAnimation()
+        startMoodAnimationIfNeeded()
+    }
+
+    private func applyMoodStyle() {
+        switch mood {
+        case .none:
+            iconCircle.backgroundColor = BearyColors.surface2
+            haloView.backgroundColor = .clear
+        case .vault:
+            iconCircle.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 42.0 / 255.0, green: 39.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
+                    : UIColor(red: 233.0 / 255.0, green: 230.0 / 255.0, blue: 242.0 / 255.0, alpha: 1)
+            }
+            haloView.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 168.0 / 255.0, green: 156.0 / 255.0, blue: 205.0 / 255.0, alpha: 0.16)
+                    : UIColor(red: 168.0 / 255.0, green: 156.0 / 255.0, blue: 205.0 / 255.0, alpha: 0.20)
+            }
+        case .favorites:
+            iconCircle.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 58.0 / 255.0, green: 47.0 / 255.0, blue: 26.0 / 255.0, alpha: 1)
+                    : UIColor(red: 255.0 / 255.0, green: 243.0 / 255.0, blue: 214.0 / 255.0, alpha: 1)
+            }
+            haloView.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 1, green: 204.0 / 255.0, blue: 0, alpha: 0.10)
+                    : UIColor(red: 1, green: 204.0 / 255.0, blue: 0, alpha: 0.14)
+            }
+        case .trash:
+            iconCircle.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 35.0 / 255.0, green: 43.0 / 255.0, blue: 50.0 / 255.0, alpha: 1)
+                    : UIColor(red: 226.0 / 255.0, green: 234.0 / 255.0, blue: 240.0 / 255.0, alpha: 1)
+            }
+            haloView.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.12)
+                    : UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.16)
+            }
+        }
+        iconWrapHeightConstraint?.constant = mood == .none ? Self.iconCircleDiameter : Self.haloDiameter
+        iconWrapWidthConstraint?.constant = mood == .none ? Self.iconCircleDiameter : Self.haloDiameter
+        sparkleViews.forEach { $0.isHidden = mood != .favorites }
+        paperViews.forEach { $0.isHidden = mood != .trash }
+        startMoodAnimationIfNeeded()
+    }
+
+    private func startMoodAnimationIfNeeded() {
+        guard mood != .none, window != nil, !isHidden, !iconWrap.isHidden else { return }
+        stopMoodAnimation()
+        // 静态终值先落位；Reduce Motion 到此为止，不再叠动画。
+        haloView.alpha = 1
+        haloView.transform = .identity
+        iconView.transform = .identity
+        sparkleViews.forEach { $0.alpha = 0.85; $0.transform = .identity }
+        for (index, paper) in paperViews.enumerated() { paper.transform = paperBaseTransforms[index] }
+        guard BearyMotion.animated(true) else { return }
+        switch mood {
+        case .none:
+            break
+        case .vault:
+            // 光晕呼吸：透明度与缩放都只走一小步，像小夜灯。
+            haloView.alpha = 0.55
+            UIView.animate(withDuration: Self.vaultBreathDuration, delay: 0,
+                           options: [.curveEaseInOut, .autoreverse, .repeat, .allowUserInteraction],
+                           animations: {
+                self.haloView.alpha = 1
+                self.haloView.transform = CGAffineTransform(scaleX: 1.07, y: 1.07)
+                self.iconView.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
+            })
+        case .favorites:
+            for (index, star) in sparkleViews.enumerated() {
+                star.alpha = 0.35
+                UIView.animate(withDuration: Self.sparkleDuration,
+                               delay: Double(index) * Self.sparkleStagger,
+                               options: [.curveEaseInOut, .autoreverse, .repeat, .allowUserInteraction],
+                               animations: {
+                    star.alpha = 0.95
+                    star.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+                })
+            }
+        case .trash:
+            for (index, paper) in paperViews.enumerated() {
+                let base = paperBaseTransforms[index]
+                paper.transform = base
+                UIView.animate(withDuration: Self.paperDriftDuration,
+                               delay: Double(index) * Self.paperStagger,
+                               options: [.curveEaseInOut, .autoreverse, .repeat, .allowUserInteraction],
+                               animations: {
+                    paper.transform = base.concatenating(
+                        CGAffineTransform(translationX: index == 1 ? -3 : 3, y: 4))
+                })
+            }
+        }
+    }
+
+    private func stopMoodAnimation() {
+        haloView.layer.removeAllAnimations()
+        iconView.layer.removeAllAnimations()
+        sparkleViews.forEach { $0.layer.removeAllAnimations() }
+        paperViews.forEach { $0.layer.removeAllAnimations() }
+    }
+
+    private static let vaultBreathDuration: TimeInterval = 3.2
+    private static let sparkleDuration: TimeInterval = 1.6
+    private static let sparkleStagger: TimeInterval = 0.45
+    private static let paperDriftDuration: TimeInterval = 2.8
+    private static let paperStagger: TimeInterval = 0.6
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)

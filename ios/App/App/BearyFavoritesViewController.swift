@@ -46,7 +46,6 @@ final class BearyFavoritesViewController: UIViewController {
     private let listStack = UIStackView()
     private let emptyStateView = BearyStateView()
     private let failureStateView = BearyStateView()
-    private let emptyTopSpacer = UIView()
 
     // MARK: - 生命周期
 
@@ -118,7 +117,7 @@ final class BearyFavoritesViewController: UIViewController {
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil)
+        emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil, mood: .favorites)
         emptyStateView.isHidden = true
         // 失败态照回收站现行样式：.error＋icon_cloud_off＋带刷新图标的重试钮。
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
@@ -135,13 +134,21 @@ final class BearyFavoritesViewController: UIViewController {
         headerRow.addArrangedSubview(headerSpacer)
         contentStack.addArrangedSubview(headerRow)
         contentStack.addArrangedSubview(listStack)
-        emptyTopSpacer.backgroundColor = .clear
-        emptyTopSpacer.translatesAutoresizingMaskIntoConstraints = false
-        emptyTopSpacer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        emptyTopSpacer.isHidden = true
-        contentStack.addArrangedSubview(emptyTopSpacer)
-        contentStack.addArrangedSubview(emptyStateView)
-        contentStack.addArrangedSubview(failureStateView)
+        // 空态／失败态光学中心（规范 §9 上移 40），不进滚动栈顶部堆叠。
+        view.addSubview(emptyStateView)
+        NSLayoutConstraint.activate([
+            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
+        view.addSubview(failureStateView)
+        NSLayoutConstraint.activate([
+            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
     }
@@ -279,7 +286,6 @@ final class BearyFavoritesViewController: UIViewController {
         listStack.isHidden = !hasItems
         emptyStateView.isHidden = hasItems || favoritesLoadFailed
         failureStateView.isHidden = hasItems || favoritesLoadFailed == false
-        emptyTopSpacer.isHidden = hasItems
         // 空态进出：高度让位与 StateView 淡入同钟，不瞬跳。
         if emptyToggled, BearyMotion.animated(true), contentStack.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,

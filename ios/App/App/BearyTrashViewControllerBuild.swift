@@ -68,7 +68,7 @@ extension BearyTrashViewController {
         // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期
         // 信息改写进空态副文案，不常驻页顶。
         // 保留期单档 30 天（Plus 已下线）。
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "30"), iconName: "icon_trash", actionTitle: nil)
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "30"), iconName: "icon_trash", actionTitle: nil, mood: .trash)
         emptyStateView.isHidden = true
 
         // B 批示范：失败态由 BearyStateView 承载（标题“加载失败”+ 紧凑描边重试钮，
@@ -135,12 +135,14 @@ extension BearyTrashViewController {
         contentStack.addArrangedSubview(trashStaleLabel)
         contentStack.addArrangedSubview(listStack)
         contentStack.addArrangedSubview(skeletonStack)
-        emptyTopSpacer.backgroundColor = .clear
-        emptyTopSpacer.translatesAutoresizingMaskIntoConstraints = false
-        emptyTopSpacer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        emptyTopSpacer.isHidden = true
-        contentStack.addArrangedSubview(emptyTopSpacer)
-        contentStack.addArrangedSubview(emptyStateView)
+        // 空态光学中心（规范 §9 上移 40），不进滚动栈顶部堆叠。
+        view.addSubview(emptyStateView)
+        NSLayoutConstraint.activate([
+            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         contentStack.addArrangedSubview(loginWrap)
         contentStack.addArrangedSubview(loadMoreFooterView)
         contentStack.addArrangedSubview(loadMoreRetryWrap)
@@ -148,7 +150,7 @@ extension BearyTrashViewController {
         view.addSubview(failureStateView)
         NSLayoutConstraint.activate([
             failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
