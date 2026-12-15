@@ -1,13 +1,15 @@
 import UIKit
 
-// ===== 节日飘落（2026-12-15 Li 定版）=====
+// ===== 节日飘落（2026-12-15 Li 定版，同日减量）=====
 // 节日当天首次进时间线飘一次：现有节日 Lottie 表情从顶栏底部像下雪
-// 一样慢慢飘落（表情自身动画停掉、只停安静完成帧，12 枚各自动太闹，
-// 2026-12-15 Li 定），顶栏下整幅宽度洒下节日主题色光（由强变弱、
+// 一样慢慢飘落（表情自身动画停掉、只停安静完成帧；8 枚、峰值透明度
+// 0.85，不盖正文），顶栏下整幅宽度洒下节日主题色光（由强变弱、
 // 长约屏高一半、极轻呼吸），光里有少量微尘粒子慢沉，约 7 秒后全部
-// 移除。点按穿透，滑动或
-// 点一下整体淡出。设置个性化组有开关（默认开）；开发者模式可指定
-// 某个节日反复看（见 BearyFestivalFallDevOverride）。
+// 移除。点按穿透，滑动或点一下整体淡出。Reduce Motion 下整套不挂载
+// （飘落、光、微尘全关，不做静态散布）；播放中打开 Reduce Motion、
+// 旋转改尺寸或切深浅色时直接收尾，不留过期轨迹。设置个性化组有
+// 开关（默认开）；开发者模式可指定某个节日反复看
+// （见 BearyFestivalFallDevOverride）。
 // 现有节日壁纸代码（BearyFestivalWallpaperView）只有壁纸渲染、没有
 // 节日日期判定，故日期判定在本文件新写：公历节日按月日，春节/元宵/
 // 七夕/中秋走系统农历（Calendar chinese，闰月不算），复活节走
@@ -252,7 +254,7 @@ enum BearyFestivalFallDevOverride {
     }
 }
 
-/// 节日飘落覆盖层：光 + 12 枚表情，整体点按穿透。
+/// 节日飘落覆盖层：光 + 8 枚表情，整体点按穿透。
 /// 动画只走 transform/opacity（CAKeyframeAnimation），不占主线程重活；
 /// 光是一张预渲染渐变图（解析式平滑，等效大半径模糊）。
 final class BearyFestivalFallOverlayView: UIView {
@@ -272,6 +274,11 @@ final class BearyFestivalFallOverlayView: UIView {
     private var didStart = false
     private var isDismissing = false
     private var isFinished = false
+    /// 开飘时的尺寸与深浅色：轨迹、光图、微尘都按它们算，
+    /// 任一变化即收尾。
+    private var startedSize: CGSize?
+    private var startedDark: Bool?
+    private var isFinishScheduled = false
 
     /// 飘完或被淡出移除时回调（宿主清掉持有引用）。
     var onFinished: (() -> Void)?
@@ -285,6 +292,35 @@ final class BearyFestivalFallOverlayView: UIView {
         lightView.contentMode = .scaleToFill
         lightView.alpha = 0
         addSubview(lightView)
+        // 播放中打开 Reduce Motion 立即收尾，不等 7 秒走完。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceMotionStatusChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func reduceMotionStatusChanged() {
+        guard UIAccessibility.isReduceMotionEnabled else { return }
+        scheduleFinish()
+    }
+
+    /// 异步收尾（去重）：避开布局/通知回调中途摘视图。
+    private func scheduleFinish() {
+        guard !isFinishScheduled, !isFinished else { return }
+        isFinishScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.finish()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -295,13 +331,34 @@ final class BearyFestivalFallOverlayView: UIView {
         super.layoutSubviews()
         let lightHeight = bounds.height * 0.48
         lightView.frame = CGRect(x: 0, y: topBarBottom, width: bounds.width, height: lightHeight)
-        if !didStart, bounds.width > 0, bounds.height > 0 {
-            didStart = true
-            start()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if didStart {
+            // 旋转/分屏改尺寸后轨迹与光图都过期：直接收尾，
+            // 不按旧尺寸继续飘（异步移除，避开布局中途摘视图）。
+            if let startedSize,
+               abs(startedSize.width - bounds.width) > 0.5
+                || abs(startedSize.height - bounds.height) > 0.5 {
+                scheduleFinish()
+            }
+            return
         }
+        // 已被 dismiss/finish 的覆盖层不再开飘，防收尾后复活。
+        guard !isDismissing, !isFinished else { return }
+        start()
     }
 
-    /// 一枚的轨迹参数（定版预览同款分布，延迟压缩到总时长内）。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 切深浅色后光图与微尘颜色过期：直接收尾，不留旧色。
+        guard didStart, let startedDark,
+              traitCollection.userInterfaceStyle != .unspecified,
+              (traitCollection.userInterfaceStyle == .dark) != startedDark
+        else { return }
+        scheduleFinish()
+    }
+
+    /// 一枚的轨迹参数（8 枚横向铺开、正好用满 8 个代表表情，
+    /// 尺寸 34–44pt，延迟错开）。
     private struct Piece {
         let xFraction: CGFloat
         let delay: TimeInterval
@@ -313,22 +370,27 @@ final class BearyFestivalFallOverlayView: UIView {
     }
 
     private static let pieces: [Piece] = [
-        Piece(xFraction: 0.16, delay: 0.00, size: 62, sway: 10, rotationDegrees: 4, drift: 12, phase: 0.0),
-        Piece(xFraction: 0.40, delay: 0.14, size: 57, sway: 13, rotationDegrees: 5, drift: -8, phase: 1.4),
-        Piece(xFraction: 0.64, delay: 0.06, size: 50, sway: 15, rotationDegrees: 5, drift: 7, phase: 2.2),
-        Piece(xFraction: 0.85, delay: 0.25, size: 60, sway: 11, rotationDegrees: 4, drift: -11, phase: 0.8),
-        Piece(xFraction: 0.28, delay: 0.45, size: 58, sway: 12, rotationDegrees: 4, drift: 10, phase: 2.9),
-        Piece(xFraction: 0.56, delay: 0.56, size: 56, sway: 13, rotationDegrees: 5, drift: -7, phase: 1.9),
-        Piece(xFraction: 0.78, delay: 0.70, size: 53, sway: 12, rotationDegrees: 5, drift: 8, phase: 3.5),
-        Piece(xFraction: 0.13, delay: 0.81, size: 55, sway: 11, rotationDegrees: 4, drift: 11, phase: 1.1),
-        Piece(xFraction: 0.47, delay: 0.95, size: 50, sway: 14, rotationDegrees: 4, drift: -10, phase: 4.1),
-        Piece(xFraction: 0.70, delay: 1.09, size: 48, sway: 13, rotationDegrees: 5, drift: 7, phase: 2.6),
-        Piece(xFraction: 0.33, delay: 1.23, size: 44, sway: 16, rotationDegrees: 5, drift: -8, phase: 0.5),
-        Piece(xFraction: 0.89, delay: 1.34, size: 46, sway: 10, rotationDegrees: 4, drift: -12, phase: 3.1),
+        Piece(xFraction: 0.16, delay: 0.00, size: 44, sway: 10, rotationDegrees: 4, drift: 12, phase: 0.0),
+        Piece(xFraction: 0.40, delay: 0.14, size: 40, sway: 13, rotationDegrees: 5, drift: -8, phase: 1.4),
+        Piece(xFraction: 0.64, delay: 0.06, size: 36, sway: 15, rotationDegrees: 5, drift: 7, phase: 2.2),
+        Piece(xFraction: 0.85, delay: 0.25, size: 42, sway: 11, rotationDegrees: 4, drift: -11, phase: 0.8),
+        Piece(xFraction: 0.28, delay: 0.55, size: 41, sway: 12, rotationDegrees: 4, drift: 10, phase: 2.9),
+        Piece(xFraction: 0.56, delay: 0.75, size: 38, sway: 13, rotationDegrees: 5, drift: -7, phase: 1.9),
+        Piece(xFraction: 0.78, delay: 0.95, size: 34, sway: 12, rotationDegrees: 5, drift: 8, phase: 3.5),
+        Piece(xFraction: 0.13, delay: 1.15, size: 35, sway: 11, rotationDegrees: 4, drift: 11, phase: 1.1),
     ]
 
     private func start() {
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        guard !didStart, !isDismissing, !isFinished else { return }
+        didStart = true
+        startedSize = bounds.size
+        startedDark = traitCollection.userInterfaceStyle == .dark
+        // Reduce Motion 整套不播：判定层已拦，这里兜住挂载后
+        // 才打开的极小窗口（异步收尾，避开布局中途摘视图）。
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            scheduleFinish()
+            return
+        }
         lightView.image = Self.makeLightImage(
             size: lightView.bounds.size,
             colors: festival.lightColors,
@@ -336,9 +398,7 @@ final class BearyFestivalFallOverlayView: UIView {
         )
         animateLight()
         // 微尘在光之上、表情之下：先加粒子层，再加表情。
-        if !reduceMotion {
-            addDustParticles(dark: traitCollection.userInterfaceStyle == .dark)
-        }
+        addDustParticles(dark: traitCollection.userInterfaceStyle == .dark)
         let keys = festival.representativeKeys
         for (index, piece) in Self.pieces.enumerated() {
             // 表情自身动画停掉：animated:false 停在完成帧（安静姿势），
@@ -350,11 +410,7 @@ final class BearyFestivalFallOverlayView: UIView {
             emote.alpha = 0
             addSubview(emote)
             pieceViews.append(emote)
-            if reduceMotion {
-                placeStatic(emote, piece: piece, index: index)
-            } else {
-                animateFall(emote, piece: piece)
-            }
+            animateFall(emote, piece: piece)
         }
         let work = DispatchWorkItem { [weak self] in
             self?.finish()
@@ -367,7 +423,6 @@ final class BearyFestivalFallOverlayView: UIView {
     /// 保持期内极轻呼吸：opacity 在 0.96–1.00 间正弦起伏、周期 4.2s
     /// （Gemini/DeepSeek 共识；不做光纹流动、不摆边缘、不动画 blur）。
     private func animateLight() {
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let samples = 40
         var values: [NSNumber] = []
         var keyTimes: [NSNumber] = []
@@ -381,7 +436,7 @@ final class BearyFestivalFallOverlayView: UIView {
             } else {
                 envelope = 1
             }
-            if !reduceMotion, envelope > 0 {
+            if envelope > 0 {
                 let breath = 0.98 + 0.02 * sin((t - Self.lightFadeIn) / 4.2 * 2 * Double.pi)
                 envelope *= min(1, breath)
             }
@@ -576,8 +631,9 @@ final class BearyFestivalFallOverlayView: UIView {
         rotation.isRemovedOnCompletion = false
         emote.layer.add(rotation, forKey: "festivalFallRotation")
 
+        // 峰值 0.85：飘过正文时不完全盖住字。
         let opacity = CAKeyframeAnimation(keyPath: "opacity")
-        opacity.values = [0, 1, 1, 0]
+        opacity.values = [0, 0.85, 0.85, 0]
         opacity.keyTimes = [0, 0.1, 0.78, 1]
         opacity.duration = Self.fallDuration
         opacity.beginTime = begin
@@ -586,30 +642,18 @@ final class BearyFestivalFallOverlayView: UIView {
         emote.layer.add(opacity, forKey: "festivalFallOpacity")
     }
 
-    /// Reduce Motion：不飘落，静态散布在上半屏，整体淡入淡出。
-    private func placeStatic(_ emote: BearyEmoteView, piece: Piece, index: Int) {
-        let yFraction: CGFloat = 0.24 + CGFloat(index % 4) * 0.11
-        emote.center = CGPoint(x: bounds.width * piece.xFraction, y: bounds.height * yFraction)
-        let opacity = CAKeyframeAnimation(keyPath: "opacity")
-        opacity.values = [0, 1, 1, 0]
-        opacity.keyTimes = [
-            0,
-            NSNumber(value: Self.lightFadeIn / Self.totalDuration),
-            NSNumber(value: Self.lightHoldUntil / Self.totalDuration),
-            1,
-        ]
-        opacity.duration = Self.totalDuration
-        opacity.fillMode = .both
-        opacity.isRemovedOnCompletion = false
-        emote.layer.add(opacity, forKey: "festivalFallStaticOpacity")
-    }
-
     /// 滑动或点一下：整体淡出并移除（幂等）。
     func dismiss() {
-        guard !isDismissing else { return }
+        guard !isDismissing, !isFinished else { return }
         isDismissing = true
         cleanupWorkItem?.cancel()
         cleanupWorkItem = nil
+        // 还没开飘就被收掉：直接 finish，不走淡出动画，
+        // 免得布局随后把已收尾的覆盖层又开飘起来。
+        guard didStart else {
+            finish()
+            return
+        }
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
             self.alpha = 0
         } completion: { [weak self] _ in
@@ -620,6 +664,11 @@ final class BearyFestivalFallOverlayView: UIView {
     private func finish() {
         guard !isFinished else { return }
         isFinished = true
+        NotificationCenter.default.removeObserver(
+            self,
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
         cleanupWorkItem?.cancel()
         cleanupWorkItem = nil
         for layer in particleLayers {
@@ -700,10 +749,13 @@ final class BearyFestivalFallOverlayView: UIView {
 
 /// 触发判定与挂载（时间线进页时调）。
 enum BearyFestivalFall {
-    /// 该不该飘、飘哪个：开发者指定优先（每次进时间线都飘，绕过
+    /// 该不该飘、飘哪个：Reduce Motion 下整套不挂载（飘落、光、
+    /// 微尘全关，开发者指定也不绕过；不记当日已飘，关掉减动效后
+    /// 当天仍可飘）。其余开发者指定优先（每次进时间线都飘，绕过
     /// 设置开关与低电量，方便反复看）；否则设置开关开、非低电量、
     /// 今天是节日且当天还没飘过才飘。
     static func festivalToShow(now: Date = Date()) -> BearyFestival? {
+        guard !UIAccessibility.isReduceMotionEnabled else { return nil }
         if let override = BearyFestivalFallDevOverride.selected {
             return override
         }
