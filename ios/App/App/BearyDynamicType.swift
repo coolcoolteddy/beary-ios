@@ -107,7 +107,7 @@ enum BearyDynamicType {
 // 只新增转发入口，旧入口（diaryBodyFont / cardTitleFont / scaledFont /
 // cappedFont）全部保留不动，全仓调用点一处不改，故任何实际显示字号不变。
 // 每条新入口的底值均取自现行调用点已在用的内联写法，不是新定字号：
-// - pageTitleFont：顶栏标题 18 bold scaled（2026-12-14 字阶整档升 17→18；
+// - pageTitleFont：顶栏标题 20 bold scaled（2026-12-15 Li 定 18→20，与正文 17 拉开层级；
 //   规范第 11 节子页标题；Composer / DMChat /
 //   DMConversations / Login 顶栏标题现行写法；固定高度容器内的 17 标题
 //   仍走原 cappedFont 调用点，本入口不覆盖那种情形）。
@@ -126,11 +126,11 @@ enum BearyDynamicType {
 // diaryBodyFont（正文）与 cardTitleFont（卡片标题）本身已是按角色命名，
 // 直接列入语义清单，不重复造入口。
 extension BearyDynamicType {
-    /// 语义：页面/顶栏标题。定版值：18 bold，scaled（2026-12-14 字阶整档升
-    /// 17→18，字重保留现行 bold；统一方案写 18 semibold 与旧定版冲突，待 Li 裁决）。
+    /// 语义：页面/顶栏标题。定版值：20 bold，scaled（2026-12-15 Li 定
+    /// 18→20，与正文 17 拉开层级）。
     /// L4：缩放走 .headline 文本样式曲线。
     static func pageTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .bold), textStyle: .headline)
+        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold), textStyle: .headline)
     }
 
     /// 语义：独立页头大标题（抽屉「整理」／回顾页「回顾」共用，2026-12-15 Li 定
@@ -149,7 +149,7 @@ extension BearyDynamicType {
 
     /// 语义：底部 sheet 标题。定版值：18 semibold，scaled（2026-12-14 字阶整档升
     /// 17→18 并 token 化，原内联在 BearyNativeDesign.configureTitle）。
-    /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 同档不同字重。
+    /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 相邻档不同字重。
     static func sheetTitleFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold), textStyle: .headline)
     }

@@ -210,9 +210,6 @@ enum BearyCorners {
     static let single: CGFloat = 12
     /// 选项弹窗微明度分组卡圆角（2026-12-14 Li 定）：16。
     static let groupedCard: CGFloat = 16
-    /// 大卡圆角（Plus 价格卡现行值）：20。权益小卡仍走 single，
-    /// 两档是否并一档属可见改动，待预览定版后再动数值。
-    static let cardLarge: CGFloat = 20
 }
 
 /// Application Support 目录共享入口（可复用扫查第七遍第 7 条）：

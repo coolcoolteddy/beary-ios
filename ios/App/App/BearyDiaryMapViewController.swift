@@ -268,7 +268,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         listEntryConfig.baseForegroundColor = BearyColors.ink
         listEntryConfig.background.backgroundColor = BearyColors.surface2
         listEntryConfig.background.cornerRadius = 999
-        listEntryConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: BearySpace.xl, bottom: 0, trailing: BearySpace.xl)
+        listEntryConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: BearySpace.lg, bottom: 0, trailing: BearySpace.lg)
         listEntryConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = BearyDynamicType.buttonSmallFont()

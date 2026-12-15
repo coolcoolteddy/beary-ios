@@ -220,15 +220,15 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         stackView.addArrangedSubview(chineseFontRow)
         stackView.addArrangedSubview(englishFontLabel)
         stackView.addArrangedSubview(englishFontRow)
-        stackView.setCustomSpacing(BearySpace.xl, after: nameField)
-        stackView.setCustomSpacing(BearySpace.xl, after: collectionView)
+        stackView.setCustomSpacing(BearySpace.xxl, after: nameField)
+        stackView.setCustomSpacing(BearySpace.xxl, after: collectionView)
         stackView.setCustomSpacing(BearySpace.sm, after: chineseFontLabel)
         stackView.setCustomSpacing(BearySpace.sm, after: englishFontLabel)
         // 保存钮钉底不进滚动区：内容超 detent 88% 封顶时打开也看得见保存。
         view.addSubview(saveButton)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: saveButton.topAnchor, constant: -BearySpace.xl),
+            scrollView.bottomAnchor.constraint(equalTo: saveButton.topAnchor, constant: -BearySpace.xxl),
             saveButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             saveButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             saveButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
@@ -528,7 +528,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         )
         let bottomInset = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
         // 顶距 lg＋内容＋钮上距 xl＋保存钮高＋钮下距 sm＋底安全区。
-        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xl
+        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
         if transitionCoordinator != nil {
             if abs(height - lastPreferredSheetHeight) > 0.5 {
@@ -875,7 +875,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
 
         // 顶部方形预览：当前草稿（图优先、纯色其次、空态纯底色＋加号）。
         previewCoverView.translatesAutoresizingMaskIntoConstraints = false
-        previewCoverView.layer.cornerRadius = BearyCorners.cardLarge
+        previewCoverView.layer.cornerRadius = BearyCorners.groupedCard
         previewCoverView.addSubview(previewPlusImageView)
         let previewWrap = UIView()
         previewWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -916,16 +916,16 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         stackView.addArrangedSubview(hintLabel)
         stackView.addArrangedSubview(photoLabel)
         stackView.addArrangedSubview(photoCardButton)
-        stackView.setCustomSpacing(BearySpace.xl, after: previewWrap)
+        stackView.setCustomSpacing(BearySpace.xxl, after: previewWrap)
         stackView.setCustomSpacing(BearySpace.sm, after: solidLabel)
-        stackView.setCustomSpacing(BearySpace.xl, after: hintLabel)
+        stackView.setCustomSpacing(BearySpace.xxl, after: hintLabel)
         stackView.setCustomSpacing(BearySpace.sm, after: photoLabel)
         // 完成钮钉底不进滚动区（同编辑页保存钮口径）：内容超 detent 88%
         // 封顶时打开也看得见完成。
         view.addSubview(doneButton)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: doneButton.topAnchor, constant: -BearySpace.xl),
+            scrollView.bottomAnchor.constraint(equalTo: doneButton.topAnchor, constant: -BearySpace.xxl),
             doneButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             doneButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             doneButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
@@ -1084,7 +1084,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     private func buildPhotoCard() {
         photoCardButton.translatesAutoresizingMaskIntoConstraints = false
         photoCardButton.backgroundColor = BearyColors.surface1
-        photoCardButton.layer.cornerRadius = BearyCorners.cardLarge
+        photoCardButton.layer.cornerRadius = BearyCorners.groupedCard
         photoCardButton.layer.borderWidth = 1
         photoCardButton.layer.bearyDynamicBorderColor = BearyColors.line
         photoCardButton.accessibilityLabel = NSLocalizedString("books.cover_custom_photo_pick", comment: "")
@@ -1244,7 +1244,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         )
         let bottomInset = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
         // 顶距 lg＋内容＋钮上距 xl＋完成钮高＋钮下距 sm＋底安全区。
-        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xl
+        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
         guard abs(height - lastPreferredSheetHeight) > 0.5 else { return }
         lastPreferredSheetHeight = height

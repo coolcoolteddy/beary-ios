@@ -897,7 +897,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
                 stack.addArrangedSubview(divider)
                 stack.setCustomSpacing(0, after: columns[index - 1])
-                stack.setCustomSpacing(BearySpace.xl, after: divider)
+                stack.setCustomSpacing(BearySpace.xxl, after: divider)
             }
             stack.addArrangedSubview(column)
         }
@@ -1073,7 +1073,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(BearySpace.xl, after: bars)
+        stack.setCustomSpacing(BearySpace.xxl, after: bars)
         return stack
     }
 
@@ -1193,7 +1193,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(BearySpace.xl, after: timeRow)
+        stack.setCustomSpacing(BearySpace.xxl, after: timeRow)
         return stack
     }
 
@@ -1503,7 +1503,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
         stack.setCustomSpacing(28, after: row)
-        stack.setCustomSpacing(BearySpace.xl, after: grid)
+        stack.setCustomSpacing(BearySpace.xxl, after: grid)
         return stack
     }
 

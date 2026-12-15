@@ -100,7 +100,7 @@ extension BearyDetailViewController {
         NSLayoutConstraint.activate([
             commentSectionDividerView.heightAnchor.constraint(equalToConstant: 0.5),
         ])
-        bodyStack.setCustomSpacing(BearySpace.xl, after: commentSectionDividerView)
+        bodyStack.setCustomSpacing(BearySpace.xxl, after: commentSectionDividerView)
         bodyStack.addArrangedSubview(commentsSectionStack)
         buildCommentReplyBar()
     }

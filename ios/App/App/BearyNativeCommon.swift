@@ -47,7 +47,7 @@ enum BearyLocalBucket {
 // 动态色 token 见 BearyColors.swift（App 与 BearyCoreTests 双 target 共用，只依赖 UIKit）。
 
 /// 间距 token（视觉清单 Grok 项 1.1）：页面只引用 token，不再写散落数字。
-/// xs 组内间距 / sm 相关间距 / md 卡片内边距 / lg 页边距 / xl 基础档（规格附录第 1 项已定：20 入档，与 24／32 并列；现有页面不逐页重排）。
+/// xs 组内间距 / sm 相关间距 / md 卡片内边距 / lg 页边距 / xxl 组间距 / xxxl 大间距（2026-12-15 Li 定删 20 档：页边距归 lg、组间距归 xxl）。
 /// 按钮内边距（图标-文字间距 6、横向内边距 12、chip 内边距、宽横向内边距 16）
 /// 同收本枚举，不另立 BearySpacing。
 enum BearySpace {
@@ -55,7 +55,6 @@ enum BearySpace {
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
     static let lg: CGFloat = 16
-    static let xl: CGFloat = 20
     static let xxl: CGFloat = 24
     static let xxxl: CGFloat = 32
     /// 卡内边距 14（设置卡／反馈卡／撤销条等卡内四边主流值）：语义内边距，

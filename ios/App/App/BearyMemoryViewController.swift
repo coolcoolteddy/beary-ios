@@ -400,9 +400,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         bigCard.addSubview(bigStack)
         NSLayoutConstraint.activate([
             bigStack.topAnchor.constraint(equalTo: bigCard.topAnchor, constant: BearySpace.xxl),
-            bigStack.leadingAnchor.constraint(equalTo: bigCard.leadingAnchor, constant: BearySpace.xl),
-            bigStack.trailingAnchor.constraint(equalTo: bigCard.trailingAnchor, constant: -BearySpace.xl),
-            bigStack.bottomAnchor.constraint(equalTo: bigCard.bottomAnchor, constant: -BearySpace.xl),
+            bigStack.leadingAnchor.constraint(equalTo: bigCard.leadingAnchor, constant: BearySpace.xxl),
+            bigStack.trailingAnchor.constraint(equalTo: bigCard.trailingAnchor, constant: -BearySpace.xxl),
+            bigStack.bottomAnchor.constraint(equalTo: bigCard.bottomAnchor, constant: -BearySpace.xxl),
         ])
 
         weatherLabel.font = BearyDynamicType.secondaryFont()
@@ -469,9 +469,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         seasonScroll.isHidden = true
         sectionHeadStack.isHidden = true
         headerStack.setCustomSpacing(BearySpace.lg, after: dateLabel)
-        headerStack.setCustomSpacing(BearySpace.xl, after: bigCard)
+        headerStack.setCustomSpacing(BearySpace.xxl, after: bigCard)
         headerStack.setCustomSpacing(BearySpace.sm, after: weatherLabel)
-        headerStack.setCustomSpacing(BearySpace.xl, after: weatherScroll)
+        headerStack.setCustomSpacing(BearySpace.xxl, after: weatherScroll)
         headerStack.setCustomSpacing(BearySpace.sm, after: seasonLabel)
         headerStack.setCustomSpacing(BearySpace.xxl, after: seasonScroll)
         tableView.tableHeaderView = headerView
@@ -507,12 +507,12 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         NSLayoutConstraint.activate([
             emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
             emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
             failureStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
             failureStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
-            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
     }
 
@@ -559,8 +559,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         bigSkeletonCard.addSubview(bigSkeletonStack)
         NSLayoutConstraint.activate([
             bigSkeletonStack.topAnchor.constraint(equalTo: bigSkeletonCard.topAnchor, constant: BearySpace.xxl),
-            bigSkeletonStack.leadingAnchor.constraint(equalTo: bigSkeletonCard.leadingAnchor, constant: BearySpace.xl),
-            bigSkeletonStack.trailingAnchor.constraint(lessThanOrEqualTo: bigSkeletonCard.trailingAnchor, constant: -BearySpace.xl),
+            bigSkeletonStack.leadingAnchor.constraint(equalTo: bigSkeletonCard.leadingAnchor, constant: BearySpace.xxl),
+            bigSkeletonStack.trailingAnchor.constraint(lessThanOrEqualTo: bigSkeletonCard.trailingAnchor, constant: -BearySpace.xxl),
             bigSkeletonStack.bottomAnchor.constraint(equalTo: bigSkeletonCard.bottomAnchor, constant: -BearySpace.xxl),
         ])
 

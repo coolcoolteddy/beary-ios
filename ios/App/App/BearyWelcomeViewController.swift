@@ -305,7 +305,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func buildLoginCard() {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
-        loginCard.layer.cornerRadius = BearyCorners.cardLarge
+        loginCard.layer.cornerRadius = BearyCorners.groupedCard
         BearyShadow.applyCard(to: loginCard.layer)
         view.addSubview(loginCard)
 
@@ -393,7 +393,7 @@ final class BearyWelcomeViewController: UIViewController {
         loginStack.addArrangedSubview(legalLabel)
 
         // 按钮到游客链接 20、链接到提醒 12、提醒到法律行 8（纵向节奏拉开）。
-        loginStack.setCustomSpacing(BearySpace.xl, after: secondaryRow)
+        loginStack.setCustomSpacing(BearySpace.xxl, after: secondaryRow)
         loginStack.setCustomSpacing(BearySpace.md, after: guestButton)
         loginStack.setCustomSpacing(BearySpace.sm, after: backupReminderLabel)
 
@@ -412,9 +412,9 @@ final class BearyWelcomeViewController: UIViewController {
             loginCard.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             loginCard.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.xxxl),
             loginStack.topAnchor.constraint(equalTo: loginCard.topAnchor, constant: BearySpace.xxl),
-            loginStack.leadingAnchor.constraint(equalTo: loginCard.leadingAnchor, constant: BearySpace.xl),
-            loginStack.trailingAnchor.constraint(equalTo: loginCard.trailingAnchor, constant: -BearySpace.xl),
-            loginStack.bottomAnchor.constraint(equalTo: loginCard.bottomAnchor, constant: -BearySpace.xl),
+            loginStack.leadingAnchor.constraint(equalTo: loginCard.leadingAnchor, constant: BearySpace.xxl),
+            loginStack.trailingAnchor.constraint(equalTo: loginCard.trailingAnchor, constant: -BearySpace.xxl),
+            loginStack.bottomAnchor.constraint(equalTo: loginCard.bottomAnchor, constant: -BearySpace.xxl),
             // polish-p3-8：品牌语底避让登录卡（见 buildHeader）。
             sloganLabel.bottomAnchor.constraint(lessThanOrEqualTo: loginCard.topAnchor, constant: -BearySpace.md),
         ])
