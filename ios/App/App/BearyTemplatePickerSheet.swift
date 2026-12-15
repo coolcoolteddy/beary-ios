@@ -41,7 +41,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     private let customSectionLabel = UILabel()
     private let customStack = UIStackView()
 
-    private static let rowHeight: CGFloat = 56
+    private static let rowHeight: CGFloat = BearySheetChrome.listRowTwoLineMinHeight
 
     init(accountId: Int, onSelect: @escaping (BearyDiaryTemplate) -> Void, onSaveAsTemplate: @escaping () -> Void) {
         self.accountId = accountId
@@ -101,7 +101,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
             saveRow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             saveRow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             saveRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
-            saveRow.heightAnchor.constraint(equalToConstant: Self.rowHeight),
+            saveRow.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.rowHeight),
             scrollContentView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
             scrollContentView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             scrollContentView.topAnchor.constraint(equalTo: scrollView.topAnchor),
@@ -182,7 +182,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     private func makeRow(template: BearyDiaryTemplate, isCustom: Bool) -> UIView {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
+        container.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.rowHeight).isActive = true
         let button = makeRowButton(iconName: "icon_file_text", title: template.name, subtitle: BearyDiaryTemplateStore.previewSubtitle(for: template), showsMore: isCustom)
         button.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)

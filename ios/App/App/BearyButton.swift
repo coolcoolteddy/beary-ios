@@ -478,6 +478,7 @@ enum BearyNavRow {
         button.addSubview(iconView)
         let nameLabel = UILabel()
         nameLabel.font = BearyDynamicType.secondaryFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.ink
         nameLabel.text = title
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -494,6 +495,7 @@ enum BearyNavRow {
         if let subtitle = subtitle, !subtitle.isEmpty {
             let subtitleLabel = UILabel()
             subtitleLabel.font = BearyDynamicType.captionFont()
+            subtitleLabel.adjustsFontForContentSizeCategory = true
             subtitleLabel.textColor = BearyColors.gray
             subtitleLabel.text = subtitle
             subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -503,6 +505,8 @@ enum BearyNavRow {
                 subtitleLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
                 subtitleLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
                 subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),
+                // 副行底距给下限约束：行高只设最小高时大字号靠它把行撑高不裁字。
+                subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.compactInset),
             ])
         } else {
             constraints.append(nameLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor))

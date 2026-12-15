@@ -900,7 +900,7 @@ extension BearyComposerViewController {
                 rowButton.addSubview(checkView)
                 NSLayoutConstraint.activate([
                     checkView.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
-                    checkView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                    checkView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -16),
                     checkView.widthAnchor.constraint(equalToConstant: 24),
                     checkView.heightAnchor.constraint(equalToConstant: 24),
                     checkImageView.centerXAnchor.constraint(equalTo: checkView.centerXAnchor),
@@ -950,7 +950,7 @@ extension BearyComposerViewController {
                 NSLayoutConstraint.activate([
                     imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: BearySpace.compactInset),
                     imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
-                    imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                    imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -16),
                     imagesScrollView.heightAnchor.constraint(equalToConstant: 118),
                     imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
                     imagesStack.bottomAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.bottomAnchor),
@@ -964,14 +964,14 @@ extension BearyComposerViewController {
             NSLayoutConstraint.activate([
                 headerStack.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
                 headerStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
-                headerStack.trailingAnchor.constraint(lessThanOrEqualTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
+                headerStack.trailingAnchor.constraint(lessThanOrEqualTo: rowButton.trailingAnchor, constant: isSelectedRow ? -48 : -16),
                 contentLabel.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 4),
                 contentLabel.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
-                contentLabel.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
+                contentLabel.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: isSelectedRow ? -48 : -16),
                 separator.topAnchor.constraint(equalTo: lastBottomAnchor, constant: lastBottomConstant),
                 // 分隔线 leading 与正文左边缘对齐（均为 16）。
                 separator.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
-                separator.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                separator.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -16),
                 // 2026-10-29 第 26 项：行间分隔线按详情页口径用 2pt（原 1pt）；
                 // leading/trailing 不动。
                 // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。

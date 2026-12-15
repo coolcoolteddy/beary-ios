@@ -85,10 +85,13 @@ extension BearySearchViewController {
         stateTitleLabel.isHidden = (title == nil)
         stateSubLabel.text = sub
         stateSubLabel.isHidden = (sub == nil)
+        // 无副文时标题直达按钮：标题后距 24（有副文时 8 接副文），
+        // 与 BearyStateView／BearyEmptyStateView 同口径。
+        stateStack.setCustomSpacing(sub == nil ? BearySpace.xxl : BearySpace.sm, after: stateTitleLabel)
         retryButton.isHidden = !showRetry
         stateIconView.isHidden = loading
         stateRingView.isHidden = !loading
-        // 空态（审查 G16）：CTA 在时藏起 54 圆＋放大镜，改亮 44pt 裸熊脸＋CTA；
+        // 空态（审查 G16）：CTA 在时藏起 56 圆＋放大镜，改亮 56pt 裸熊脸＋CTA；
         // 其余态 CTA 恒藏、熊脸恒藏。
         let isNoneState = emptyActionTitle != nil
         stateCircle.isHidden = isNoneState

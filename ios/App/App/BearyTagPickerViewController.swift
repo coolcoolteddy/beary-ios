@@ -75,7 +75,11 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private let confirmButton = BearyButton(style: .primaryPill(.ink))
     private var tagsAreaHeightConstraint: NSLayoutConstraint?
 
-    private static let rowHeight: CGFloat = 44
+    /// 单行档最小高 44；大字号下按正文字高＋上下内边距长高不裁字。
+    private static var rowHeight: CGFloat {
+        max(BearySheetChrome.listRowMinHeight,
+            ceil(BearyDynamicType.diaryBodyFont().lineHeight) + BearySheetChrome.listRowVerticalPadding * 2)
+    }
     private static let maxVisibleRows = 6
 
     init(selected: [String], onConfirm: @escaping ([String]) -> Void) {

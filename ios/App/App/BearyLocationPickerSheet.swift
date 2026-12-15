@@ -98,7 +98,12 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private var currentNameTrailingToCard: NSLayoutConstraint?
     private var currentNameTrailingToClear: NSLayoutConstraint?
 
-    private static let rowHeight: CGFloat = 56
+    /// 两行档最小高 56；大字号下按标题＋副行字高＋上下内边距长高不裁字。
+    private static var rowHeight: CGFloat {
+        max(BearySheetChrome.listRowTwoLineMinHeight,
+            ceil(BearyDynamicType.titleBoldFont().lineHeight + BearyDynamicType.secondaryFont().lineHeight)
+                + BearySheetChrome.listRowVerticalPadding * 2)
+    }
     private static let maxVisibleRows = 8
 
     /// 当前显示的行：搜索态为手输行＋建议行，浏览态为附近行。

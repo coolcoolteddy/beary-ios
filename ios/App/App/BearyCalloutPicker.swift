@@ -65,9 +65,9 @@ final class BearyBubbleMenuView: UIView {
     private static let arrowHeight: CGFloat = 10
     private static let arrowHalfWidth: CGFloat = 8
     private static let cornerRadius: CGFloat = BearyCorners.single
-    private static let verticalPadding: CGFloat = 8
+    private static let verticalPadding: CGFloat = BearySheetChrome.listRowVerticalPadding
     private static let horizontalPadding: CGFloat = 8
-    private static let rowHeight: CGFloat = 44
+    private static let rowHeight: CGFloat = BearySheetChrome.listRowMinHeight
     private static let separatorHeight: CGFloat = 0.5
 
     /// 气泡底走 surface3（2026-11-11 视觉审计第 9 项：旧硬编码值深 #26262c／浅 white 0.96

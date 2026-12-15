@@ -119,22 +119,22 @@ extension BearySearchViewController {
         //（黑白灰新标准，橙圈已删）。
         stateCircle.backgroundColor = BearyColors.surface2
         stateCircle.layer.borderWidth = 0
-        // 8-11：初值 27 = 54/2（首次布局前 bounds 未定时的正确帧；布局后由
-        // viewDidLayoutSubviews 按高/2 重算，见该处注释）。
-        stateCircle.layer.cornerRadius = 27 // beary-lint: allow
+        // 初值 28 = 56/2（首次布局前 bounds 未定时的正确帧；布局后由
+        // viewDidLayoutSubviews 按高/2 重算，见该处注释）。同槽三态统一
+        // 整页空态档：圆 56／圆内图 28／无结果熊脸 56（与失败态
+        // BearyStateView 56/28 同值，切换不跳尺寸）。
+        stateCircle.layer.cornerRadius = 28 // beary-lint: allow
         stateCircle.layer.masksToBounds = true
         stateStack.addArrangedSubview(stateCircle)
 
         stateIconView.translatesAutoresizingMaskIntoConstraints = false
-        // 8-12 例外：状态圆内图标 25 不归 21 档——它是 54 圆的圆内比例，
-        // 统一组件 BearyStateView 同款 54 圆亦用 25，故保留。
-        stateIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 25)
+        stateIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 28)
         stateIconView.tintColor = BearyColors.ink
         stateIconView.contentMode = .scaleAspectFit
         stateCircle.addSubview(stateIconView)
 
         stateRingView.translatesAutoresizingMaskIntoConstraints = false
-        stateRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 25)
+        stateRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 28)
         stateRingView.tintColor = BearyColors.gray
         stateRingView.contentMode = .scaleAspectFit
         stateRingView.isHidden = true
@@ -148,7 +148,7 @@ extension BearySearchViewController {
         stateTitleLabel.numberOfLines = 0
         stateTitleLabel.lineBreakMode = .byCharWrapping
         stateBearIconView.translatesAutoresizingMaskIntoConstraints = false
-        stateBearIconView.image = BearyIconImages.image(named: "icon_mood", pointSize: 44)
+        stateBearIconView.image = BearyIconImages.image(named: "icon_mood", pointSize: 56)
         stateBearIconView.tintColor = BearyColors.ink
         stateBearIconView.contentMode = .scaleAspectFit
         stateBearIconView.isHidden = true
@@ -161,7 +161,7 @@ extension BearySearchViewController {
         stateSubLabel.adjustsFontForContentSizeCategory = true
         stateSubLabel.textColor = BearyColors.gray
         stateSubLabel.textAlignment = .center
-        stateSubLabel.numberOfLines = 0
+        stateSubLabel.numberOfLines = 2
         stateSubLabel.lineBreakMode = .byCharWrapping
         stateStack.addArrangedSubview(stateSubLabel)
 
@@ -313,21 +313,21 @@ extension BearySearchViewController {
             stateStack.trailingAnchor.constraint(equalTo: stateWrap.trailingAnchor, constant: -20),
             stateStack.bottomAnchor.constraint(equalTo: stateWrap.bottomAnchor, constant: -20),
 
-            stateCircle.widthAnchor.constraint(equalToConstant: 54),
-            stateCircle.heightAnchor.constraint(equalToConstant: 54),
+            stateCircle.widthAnchor.constraint(equalToConstant: 56),
+            stateCircle.heightAnchor.constraint(equalToConstant: 56),
 
-            stateBearIconView.widthAnchor.constraint(equalToConstant: 44),
-            stateBearIconView.heightAnchor.constraint(equalToConstant: 44),
+            stateBearIconView.widthAnchor.constraint(equalToConstant: 56),
+            stateBearIconView.heightAnchor.constraint(equalToConstant: 56),
 
             stateIconView.centerXAnchor.constraint(equalTo: stateCircle.centerXAnchor),
             stateIconView.centerYAnchor.constraint(equalTo: stateCircle.centerYAnchor),
-            stateIconView.widthAnchor.constraint(equalToConstant: 25),
-            stateIconView.heightAnchor.constraint(equalToConstant: 25),
+            stateIconView.widthAnchor.constraint(equalToConstant: 28),
+            stateIconView.heightAnchor.constraint(equalToConstant: 28),
 
             stateRingView.centerXAnchor.constraint(equalTo: stateCircle.centerXAnchor),
             stateRingView.centerYAnchor.constraint(equalTo: stateCircle.centerYAnchor),
-            stateRingView.widthAnchor.constraint(equalToConstant: 25),
-            stateRingView.heightAnchor.constraint(equalToConstant: 25),
+            stateRingView.widthAnchor.constraint(equalToConstant: 28),
+            stateRingView.heightAnchor.constraint(equalToConstant: 28),
         ])
         // P2-1：列宽二选一约束（初始按桌面态建，viewDidLayoutSubviews 的
         // updateColumnLayout 按实际宽度纠正；窄屏满宽约束与上限约束永不同时激活）。
@@ -346,10 +346,11 @@ extension BearySearchViewController {
         searchFieldToClearLeading = searchField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: 1)
         searchFieldToBoxTrailing?.isActive = true
         searchFieldToClearLeading?.isActive = false
-        // 标题与副文案间距：网页 .addr-state b margin-bottom 4；圆到底部文案间距 11。
-        stateStack.setCustomSpacing(11, after: stateCircle)
-        stateStack.setCustomSpacing(BearySpace.md, after: stateBearIconView)
-        stateStack.setCustomSpacing(4, after: stateTitleLabel)
-        stateStack.setCustomSpacing(10, after: stateSubLabel)
+        // 同槽间距与整页空态同档：图标→标题 16／标题→副文 8／副文→钮 24；
+        // 无副文时标题→钮 24 由 showState 按态切换（与两空态组件同口径）。
+        stateStack.setCustomSpacing(BearySpace.lg, after: stateCircle)
+        stateStack.setCustomSpacing(BearySpace.lg, after: stateBearIconView)
+        stateStack.setCustomSpacing(BearySpace.sm, after: stateTitleLabel)
+        stateStack.setCustomSpacing(BearySpace.xxl, after: stateSubLabel)
     }
 }
