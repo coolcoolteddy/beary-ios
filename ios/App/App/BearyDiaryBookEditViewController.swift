@@ -157,7 +157,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.textAlignment = .center
         titleLabel.text = editingBook == nil ? NSLocalizedString("books.create", comment: "") : NSLocalizedString("books.rename", comment: "")
 
         // 审查批3-32：走字段工厂，字体传原 diaryBodyFont 保缩放曲线；
