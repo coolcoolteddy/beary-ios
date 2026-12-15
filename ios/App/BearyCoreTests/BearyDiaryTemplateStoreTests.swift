@@ -116,9 +116,10 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         XCTAssertEqual(loaded.first(where: { $0.id == "shared" })?.body, "legacy newer body")
         XCTAssertTrue(loaded.contains(where: { $0.body == "local body" && $0.id != "shared" }))
         XCTAssertTrue(loaded.contains(where: { $0.id == "legacy-only" }))
-        // 源不删（留存由迁移引擎改名），重复并入不增生冲突副本：
-        // 同 id 同内容去重，输家副本 id 已换新、再次并入会再造一份，
-        // 故迁移只在源改名退役前跑一次；此处只核源文件仍在。
+        // 源不删（留存由迁移引擎改名）；整桶重试重复并入幂等，
+        // 输家副本已在目标里不再增生。
+        XCTAssertTrue(BearyDiaryTemplateStore.mergeLegacyTemplates(from: testAccountId))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: -1).count, 3)
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
 

@@ -267,6 +267,15 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertTrue(merged.contains(where: { $0.content == "guest old" && $0.draftId != "d1" }))
     }
 
+    func testMergedDraftsRetryDoesNotAccumulateConflictCopy() {
+        let target = makeDraft(id: "d1", content: "account old", updatedAt: 1000)
+        let guest = makeDraft(id: "d1", content: "guest new", updatedAt: 2000)
+        let merged = BearyDraftStore.mergedDrafts(target: [target], incoming: [guest])
+        XCTAssertEqual(merged.count, 2)
+        let retried = BearyDraftStore.mergedDrafts(target: merged, incoming: [guest])
+        XCTAssertEqual(retried.count, 2)
+    }
+
     func testMergedDraftsSameContentOnlyTimestampDiffersNoCopy() {
         let target = makeDraft(id: "d1", content: "same", updatedAt: 1000)
         let guest = makeDraft(id: "d1", content: "same", updatedAt: 2000)

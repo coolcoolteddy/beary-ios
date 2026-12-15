@@ -385,6 +385,49 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(snapshots.first?.content, "old local")
     }
 
+    func testSingleBucketMigrationWinnerLandsInOwnDayBucket() {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        var existing = BearySyncTestHelpers.makeEntry(id: "c2", createdAtMs: 1735689600000, updatedAtMs: 1735689600000, content: "old local")
+        existing.localOrigin = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localBucketId, dayKey: "2025-01-01", entries: [existing]))
+        // 胜者改过日期：createdAt 在 1 月 2 日，须落 1 月 2 日桶。
+        let incoming = guestEntry(id: "c2", createdAtMs: 1735776000000, updatedAtMs: 1735862400000, content: "new legacy")
+        writeLegacyDay(dayKey: "2025-01-02", entries: [incoming])
+
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertTrue(outcome.fullySucceeded)
+        XCTAssertTrue((BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01") ?? []).isEmpty)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-02")?.first?.content, "new legacy")
+    }
+
+    func testSingleBucketMigrationVoiceSameNameDifferentBytesKept() {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        let base = FileManager.appSupportDirectory!
+        let targetVoice = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
+        let sourceVoice = base.appendingPathComponent("beary_voice_\(testAccountId)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: targetVoice, withIntermediateDirectories: true)
+        try! FileManager.default.createDirectory(at: sourceVoice, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sourceVoice) }
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: targetVoice.appendingPathComponent("v9.m4a").path, contents: Data("target".utf8)))
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: sourceVoice.appendingPathComponent("v9.m4a").path, contents: Data("source".utf8)))
+        writeLegacyDay(dayKey: "2025-01-01", entries: [guestEntry(id: "v9", createdAtMs: 1735689600000)])
+
+        let outcome = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertTrue(outcome.fullySucceeded)
+        // 原名保留目标份，源份另存 legacy 副本，不静默丢弃；重试不增生。
+        XCTAssertEqual(try? Data(contentsOf: targetVoice.appendingPathComponent("v9.m4a")), Data("target".utf8))
+        let alt = targetVoice.appendingPathComponent("v9-legacy-\(testAccountId).m4a")
+        XCTAssertEqual(try? Data(contentsOf: alt), Data("source".utf8))
+        let again = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertTrue(again.fullySucceeded)
+    }
+
     func testSingleBucketMigrationArchivedLoserSkipsSnapshot() {
         purgeLocalBucketAndSidecars()
         purgeLegacyBucket()

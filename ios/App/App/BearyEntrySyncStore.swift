@@ -2612,12 +2612,23 @@ enum BearyEntrySyncStore {
                     winner.deviceOnly = (winner.deviceOnly ?? false) || (loser.deviceOnly ?? false)
                     winner.isMine = true
                     winner.localOrigin = true
+                    // 胜者按自己的 createdAt/tz 落日桶：改过日期的
+                    // 胜者不能留在输家的日文件里。
+                    let winnerDayKey = winner.createdAt.flatMap {
+                        BearyBeijingDay.dayKey(ofMs: $0, tzName: winner.tzName)
+                    } ?? existing.dayKey
                     if var dayEntries = targetDays[existing.dayKey],
                        let index = dayEntries.firstIndex(where: { $0.id == id }) {
-                        dayEntries[index] = winner
+                        if winnerDayKey == existing.dayKey {
+                            dayEntries[index] = winner
+                        } else {
+                            dayEntries.remove(at: index)
+                            targetDays[winnerDayKey, default: []].append(winner)
+                            dirtyTargetDays.insert(winnerDayKey)
+                        }
                         targetDays[existing.dayKey] = dayEntries
                     }
-                    targetIndex[id] = (existing.dayKey, winner)
+                    targetIndex[id] = (winnerDayKey, winner)
                     dirtyTargetDays.insert(existing.dayKey)
                     if incomingWins { outcome.mergedEntryCount += 1 }
                 } else {
@@ -2683,11 +2694,31 @@ enum BearyEntrySyncStore {
         for name in names {
             let stem = (name as NSString).deletingPathExtension
             if sampleEntryIds.contains(stem) { continue }
-            let destination = targetDir.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            let source = sourceDir.appendingPathComponent(name)
+            var destination = targetDir.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                // 同名同字节去重；同名不同字节不能静默丢源语音：
+                // 另存 legacy 副本保留（播放仍按原名取胜者那份），
+                // 副本已在且同字节即重试幂等，副本被占且不同字节
+                // 则判负保留源，不放行退役。
+                let sourceData = try? Data(contentsOf: source)
+                if let sourceData,
+                   (try? Data(contentsOf: destination)) == sourceData { continue }
+                let ext = (name as NSString).pathExtension
+                let altName = ext.isEmpty
+                    ? "\(stem)-legacy-\(sourceAccountId)"
+                    : "\(stem)-legacy-\(sourceAccountId).\(ext)"
+                destination = targetDir.appendingPathComponent(altName)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    if let sourceData,
+                       (try? Data(contentsOf: destination)) == sourceData { continue }
+                    ok = false
+                    continue
+                }
+            }
             do {
                 try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
+                try FileManager.default.copyItem(at: source, to: destination)
             } catch { ok = false }
         }
         return ok

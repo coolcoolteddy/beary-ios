@@ -133,6 +133,11 @@ enum BearyDiaryTemplateStore {
             let incomingStamp = max(template.updatedAt, template.createdAt)
             var loser = incomingStamp > existingStamp ? existing : template
             if incomingStamp > existingStamp { target.templates[index] = template }
+            // 重试幂等：附属失败整桶重试时，输家副本已在目标里
+            // （同名同正文、id 已换新）就不再造一份，免得累积。
+            if target.templates.contains(where: {
+                $0.id != template.id && $0.name == loser.name && $0.body == loser.body
+            }) { continue }
             loser.id = UUID().uuidString
             target.templates.append(loser)
         }

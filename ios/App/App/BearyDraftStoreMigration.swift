@@ -132,6 +132,21 @@ extension BearyDraftStore {
             if draft.updatedAt > existing.updatedAt {
                 result[index] = draft
             }
+            // 重试幂等：输家副本已在结果里（内容同、id 已换新）
+            // 就不再造一份，整桶重试不累积冲突草稿。
+            var loserBody = loser
+            loserBody.draftId = ""
+            loserBody.clientReq = ""
+            loserBody.updatedAt = 0
+            let copyExists = result.contains { candidate in
+                guard candidate.draftId != draft.draftId else { return false }
+                var candidateBody = candidate
+                candidateBody.draftId = ""
+                candidateBody.clientReq = ""
+                candidateBody.updatedAt = 0
+                return sameContent(candidateBody, loserBody)
+            }
+            if copyExists { continue }
             loser.draftId = newDraftId()
             loser.clientReq = newClientReq()
             result.append(loser)
