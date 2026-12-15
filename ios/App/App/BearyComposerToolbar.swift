@@ -383,9 +383,12 @@ extension BearyComposerViewController {
         tagMetaButton.bearyAddPressFeedback()
         tagMetaButton.translatesAutoresizingMaskIntoConstraints = false
         tagMetaButton.setContentHuggingPriority(.required, for: .horizontal)
-        // 窄屏让步顺序：地址先换行（251），标签 chip 次之可截尾（750），
-        // 天气 chip required 保全（Muse 讨论：标签先折叠、天气保图标+温度）。
-        tagMetaButton.setContentCompressionResistancePriority(UILayoutPriority(750), for: .horizontal)
+        // 窄屏让步顺序：spacer 先归零、地址再换行（251），天气与标签
+        // chip 均 required 保全——标签是入口，常驻可见可点，不许被行宽
+        // 挤没（2026-12-15 Li 真机：天气右边看不到添加标签，三方复核
+        // 为压缩优先级组合问题：标签 750 时空间不足被压到不可见）。
+        tagMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        tagMetaButton.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
         metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metaRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -485,8 +488,11 @@ extension BearyComposerViewController {
         tagMetaButton.setImage(BearyIconImages.image(named: "icon_tag", pointSize: 15), for: .normal)
         tagMetaButton.tintColor = BearyColors.ink
         tagMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
-        // 元信息行常驻（地址/标签入口永在），不再整行隐藏。
+        // 元信息行常驻（地址/标签入口永在），不再整行隐藏；标签 chip
+        // 显式落终值，防动效残留 alpha/isHidden 把入口藏掉。
         metaRowStack.isHidden = false
+        tagMetaButton.isHidden = false
+        tagMetaButton.alpha = 1
         updatePreferredContentSize()
         updateTextViewHeight()
         // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
