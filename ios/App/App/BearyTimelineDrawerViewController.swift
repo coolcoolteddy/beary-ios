@@ -800,6 +800,13 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
         check.tintColor = BearyColors.orange
         check.isHidden = !isSelected
+        if isSelected {
+            // 行建好插入抽屉后才有 window，下一轮再 pop，避免建行时空播。
+            DispatchQueue.main.async { [weak check] in
+                guard let check = check, check.window != nil, !check.isHidden else { return }
+                BearyMotion.popIn(check)
+            }
+        }
         check.isAccessibilityElement = false
         check.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(icon)

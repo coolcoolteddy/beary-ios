@@ -102,11 +102,11 @@ extension BearyDetailViewController {
             timeLabel.text = nil
         }
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
-            recipientRow.isHidden = false
+            BearyMotion.setHidden(false, on: recipientRow)
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
             recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
         } else {
-            recipientRow.isHidden = true
+            BearyMotion.setHidden(true, on: recipientRow)
             recipientLabel.text = nil
         }
         renderWeatherTemp()
@@ -129,32 +129,32 @@ extension BearyDetailViewController {
         if let weatherKey = entry.weather, !weatherKey.isEmpty,
            let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
             weatherImageView.image = weatherImage
-            weatherImageView.isHidden = false
-            weatherWrapLabel.isHidden = false
+            BearyMotion.setHidden(false, on: weatherImageView)
+            BearyMotion.setHidden(false, on: weatherWrapLabel)
             // 天气图标改动态 Lottie（卡片落点行同款）。
             playWeatherLottie()
         } else {
             weatherImageView.image = nil
-            weatherImageView.isHidden = true
-            weatherWrapLabel.isHidden = true
+            BearyMotion.setHidden(true, on: weatherImageView)
+            BearyMotion.setHidden(true, on: weatherWrapLabel)
         }
         // 中文天气名（BearyText.weatherNames）：有映射才显，无 key 或查不到
         // 映射时隐藏、不留空位。
         if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
             weatherNameLabel.text = weatherName
-            weatherNameLabel.isHidden = false
+            BearyMotion.setHidden(false, on: weatherNameLabel)
         } else {
             weatherNameLabel.text = nil
-            weatherNameLabel.isHidden = true
+            BearyMotion.setHidden(true, on: weatherNameLabel)
         }
         // 气温跟天气图标走同一处（卡片同款门：有气温且有天气类型才显）。
         // #427 的气温显示保留。
         if let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
             weatherTempLabel.text = String(temp) + "°"
-            weatherTempLabel.isHidden = false
+            BearyMotion.setHidden(false, on: weatherTempLabel)
         } else {
             weatherTempLabel.text = nil
-            weatherTempLabel.isHidden = true
+            BearyMotion.setHidden(true, on: weatherTempLabel)
         }
         // 底行显隐跟图标／中文名／气温走：三者全无时整行隐藏、不占位
         // （地址行随后 renderLocation 再结算一次）。

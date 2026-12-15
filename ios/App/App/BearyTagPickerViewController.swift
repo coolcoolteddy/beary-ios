@@ -349,9 +349,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 已选计数刷新：按钮文案恒为「确定」（viewDidLoad 已设），计数只显在标题行。
     private func refreshSelectedCount() {
         let count = selectedTags.count
-        selectedCountLabel.isHidden = count == 0
+        BearyMotion.setHidden(count == 0, on: selectedCountLabel)
         if count > 0 {
-            selectedCountLabel.text = String(format: NSLocalizedString("tag_picker.selected_count", comment: ""), count)
+            BearyLabelFade.setText(String(format: NSLocalizedString("tag_picker.selected_count", comment: ""), count), on: selectedCountLabel, duration: BearyMotion.micro)
         }
     }
 
@@ -365,7 +365,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedTags.append(tag)
         }
         refreshSelectedCount()
-        tagsTableView.reloadData()
+        BearyMotion.crossfade(tagsTableView) { self.tagsTableView.reloadData() }
     }
 
     @objc private func addTapped() {

@@ -612,13 +612,13 @@ final class BearyPlusPageViewController: UIViewController {
             case .lifetime: suffix = ""
             }
         }
-        priceMainLabel.attributedText = planPriceAttributed(main: display, suffix: suffix)
+        BearyMotion.crossfade(priceMainLabel) { priceMainLabel.attributedText = self.planPriceAttributed(main: display, suffix: suffix) }
         updatePerDayLine()
         updateSaveLine()
         // 右列（自动续费／可随时取消）只订阅档有；永久买断没有续费。
         let isSubscription = selectedPlan != .lifetime
-        priceRenewColumn?.isHidden = !isSubscription
-        priceDivider?.isHidden = !isSubscription
+        if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(!isSubscription, on: priceRenewColumn) }
+        if let priceDivider = priceDivider { BearyMotion.setHidden(!isSubscription, on: priceDivider) }
     }
 
     /// 日均行：包月按 30 天、包年按 365 天；日均不到 0.1 主币单位时
@@ -972,14 +972,14 @@ final class BearyPlusPageViewController: UIViewController {
     /// 切档、恢复、关闭一并禁用，档位与所付一致、回调不落空页。
     private func applyBusyState() {
         let busy = isPurchasing || isRestoring
-        mainButton.alpha = busy ? 0.6 : 1
-        restoreButton.alpha = busy ? 0.6 : 1
+        BearyMotion.animateAlpha(mainButton, to: busy ? 0.6 : 1)
+        BearyMotion.animateAlpha(restoreButton, to: busy ? 0.6 : 1)
         restoreButton.isEnabled = !busy
-        manageSubscriptionButton.alpha = busy ? 0.6 : 1
+        BearyMotion.animateAlpha(manageSubscriptionButton, to: busy ? 0.6 : 1)
         manageSubscriptionButton.isEnabled = !busy
-        topRestoreButton?.alpha = busy ? 0.6 : 1
+        if let topRestoreButton = topRestoreButton { BearyMotion.animateAlpha(topRestoreButton, to: busy ? 0.6 : 1) }
         topRestoreButton?.isEnabled = !busy
-        closeButton?.alpha = busy ? 0.6 : 1
+        if let closeButton = closeButton { BearyMotion.animateAlpha(closeButton, to: busy ? 0.6 : 1) }
         closeButton?.isEnabled = !busy
         segmentControl?.setButtonsEnabled(!busy)
         isModalInPresentation = busy
@@ -999,8 +999,8 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.isEnabled = !isPurchasing && !isRestoring
             updateCTA()
         }
-        restoreButton.isHidden = isPlusValue
-        termsRestoreSeparator.isHidden = isPlusValue
+        BearyMotion.setHidden(isPlusValue, on: restoreButton)
+        BearyMotion.setHidden(isPlusValue, on: termsRestoreSeparator)
         topRestoreButton?.isHidden = isPlusValue
     }
 

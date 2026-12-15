@@ -302,7 +302,7 @@ extension BearyComposerViewController {
     /// 正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环/计数已删；
     /// 本函数只剩占位显隐。
     func updateCountLabel() {
-        placeholderLabel.isHidden = !textView.text.isEmpty
+        BearyMotion.setHidden(!textView.text.isEmpty, on: placeholderLabel)
     }
 
     func hasUploadingImage() -> Bool {
@@ -424,13 +424,13 @@ extension BearyComposerViewController {
         if isPublishing {
             publishButton.titleLabel?.alpha = 0
             publishButton.accessibilityLabel = BearyRepeatedCopy.saving
-            publishRingView.isHidden = false
+            BearyMotion.setHidden(false, on: publishRingView)
             publishRingView.startSpinning()
         } else {
             publishButton.titleLabel?.alpha = 1
             publishButton.accessibilityLabel = NSLocalizedString("books.save", comment: "")
             publishRingView.stopSpinning()
-            publishRingView.isHidden = true
+            BearyMotion.setHidden(true, on: publishRingView)
         }
     }
 
@@ -879,15 +879,15 @@ extension BearyComposerViewController {
     func markUploading(_ item: ComposerImageItem) {
         item.uploading = true
         item.failed = false
-        item.failView.isHidden = true
-        item.imageView.isHidden = false
+        BearyMotion.setHidden(true, on: item.failView)
+        BearyMotion.setHidden(false, on: item.imageView)
         item.imageView.alpha = 1.0
         item.spinner.startSpinning()
         // F7：新一轮起传即清进度（上一轮残值不带进本轮）；条仍隐藏，
         // 首个上传字节进度回调到达时再亮（见 updateUploadProgress）。
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
-        item.progressView.isHidden = true
+        BearyMotion.setHidden(true, on: item.progressView)
         // 审计-编辑器详情：上传中 × 即取消入口，VoiceOver 明说。
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.cancel_upload", comment: "")
         refreshAttachmentAccessibilityLabels()
@@ -905,7 +905,7 @@ extension BearyComposerViewController {
             guard let self, let item, item.uploading, generation == self.lockedUploadGeneration(of: item) else { return }
             guard value > item.uploadProgressValue else { return }
             item.uploadProgressValue = value
-            item.progressView.isHidden = false
+            BearyMotion.setHidden(false, on: item.progressView)
             item.progressView.setProgress(value, animated: true)
         }
     }
@@ -919,14 +919,14 @@ extension BearyComposerViewController {
         // 故这里递增编辑版本；紧随其后的 liveVideoKey 赋值是同一主线程
         // turn，不另增。
         editorEditVersion += 1
-        item.failView.isHidden = true
-        item.imageView.isHidden = false
+        BearyMotion.setHidden(true, on: item.failView)
+        BearyMotion.setHidden(false, on: item.imageView)
         item.imageView.alpha = 1.0
         item.spinner.stopSpinning()
         // F7：上传完成即撤行内进度条。
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
-        item.progressView.isHidden = true
+        BearyMotion.setHidden(true, on: item.progressView)
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
@@ -938,13 +938,13 @@ extension BearyComposerViewController {
         //（上传失败同样是内容变化；与 B1 合入后失败态进草稿快照，
         // 本支单看时重存一次只是幂等复写，无害）。
         editorEditVersion += 1
-        item.failView.isHidden = false
-        item.imageView.isHidden = true
+        BearyMotion.setHidden(false, on: item.failView)
+        BearyMotion.setHidden(true, on: item.imageView)
         item.spinner.stopSpinning()
         // F7：上传失败即撤行内进度条（只亮红底重试块，不动失败态）。
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
-        item.progressView.isHidden = true
+        BearyMotion.setHidden(true, on: item.progressView)
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }

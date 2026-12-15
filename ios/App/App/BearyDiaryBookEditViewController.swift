@@ -317,7 +317,11 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         for (index, chip) in fontChips.enumerated() {
             let selected = BearyBookCoverFont.all[index].id == selectedCoverFont
             chip.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
-            chip.backgroundColor = selected ? BearyColors.alpha(BearyColors.orange, 0.15) : BearyColors.surface2
+            if chip.accessibilityTraits.contains(.selected) != selected {
+                BearyMotion.crossfade(chip) { chip.backgroundColor = selected ? BearyColors.alpha(BearyColors.orange, 0.15) : BearyColors.surface2 }
+            } else {
+                chip.backgroundColor = selected ? BearyColors.alpha(BearyColors.orange, 0.15) : BearyColors.surface2
+            }
             chip.layer.borderWidth = selected ? 2 : 1
             chip.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : BearyColors.line
             if selected {
@@ -491,7 +495,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             self.pendingCoverImageChanged = imageChanged
             self.pendingCoverColorHex = hex
             self.selectedChoice = .custom
-            self.collectionView.reloadData()
+            BearyMotion.crossfade(self.collectionView) { self.collectionView.reloadData() }
         }
         BearySystemSheet.present(page, from: self)
     }
@@ -652,7 +656,7 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
         coverView.layer.borderWidth = selected ? Self.selectedBorderWidth : 0
         coverView.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : nil
-        checkBadge.isHidden = !selected
+        checkBadge.isHidden = !selected // cell 复用不播，选中变化由整表交叉淡化承接
         if selected {
             accessibilityTraits.insert(.selected)
         } else {
@@ -745,7 +749,7 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
             pendingCoverImage = nil
             pendingCoverImageChanged = false
             pendingCoverColorHex = nil
-            collectionView.reloadData()
+            BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
         case .custom:
             presentCustomCoverPage()
         }
@@ -1156,7 +1160,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
                 circle.layer.borderWidth = selected ? 2 : 0
                 circle.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : nil
             }
-            button.viewWithTag(2)?.isHidden = !selected
+            button.viewWithTag(2)?.isHidden = !selected // cell 复用不播
             if selected {
                 button.accessibilityTraits.insert(.selected)
             } else {

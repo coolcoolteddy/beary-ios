@@ -297,7 +297,7 @@ extension BearyComposerViewController {
         bookButton.showsMenuAsPrimaryAction = true
         bookButton.bearyAddPressFeedback()
         bookButton.translatesAutoresizingMaskIntoConstraints = false
-        bookButton.isHidden = isEditMode
+        BearyMotion.setHidden(isEditMode, on: bookButton)
         topBar.addSubview(bookButton)
         NSLayoutConstraint.activate([
             cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
@@ -472,10 +472,10 @@ extension BearyComposerViewController {
     /// 显时正文右留 44pt 不让末字被 44pt 命中钮盖住（原 28pt 只够 22pt 视觉钮）。
     func refreshHeadlineChrome() {
         let empty = (headlineField.attributedText?.length ?? 0) == 0
-        headlinePlaceholderLabel.isHidden = !empty
+        BearyMotion.setHidden(!empty, on: headlinePlaceholderLabel)
         let showClear = headlineField.isFirstResponder && !empty
-        headlineClearButton.isHidden = !showClear
-        headlineClearHitButton.isHidden = !showClear
+        BearyMotion.setHidden(!showClear, on: headlineClearButton)
+        BearyMotion.setHidden(!showClear, on: headlineClearHitButton)
         headlineField.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: showClear ? 44 : 0) // beary-lint: allow
         updateHeadlineHeight()
     }

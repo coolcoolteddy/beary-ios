@@ -31,7 +31,7 @@ extension BearyProfileViewController {
                 pastSelfRefreshLayout()
             } else {
                 currentWalkEntry = nil
-                randomCard.isHidden = true
+                BearyMotion.setHidden(true, on: randomCard)
                 pastSelfRefreshLayout()
                 BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
             }
@@ -179,10 +179,10 @@ extension BearyProfileViewController {
             // 卡片隐藏时必须同步清空当前条目：旧代码只藏卡不清空，
             // 隐藏后的旧篇仍留在 currentWalkEntry 里，可被点按传进详情。
             currentWalkEntry = nil
-            randomCard.isHidden = true
+            BearyMotion.setHidden(true, on: randomCard)
             return
         }
-        randomCard.isHidden = false
+        BearyMotion.setHidden(false, on: randomCard)
         if let current = currentWalkEntry, visible.contains(where: { $0.id == current.id }) {
             // 语料刷新后当前卡仍在池内：保留，不在用户眼皮底下换卡。
         } else if let next = BearyProfilePersonalLogic.memoryEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
@@ -191,11 +191,11 @@ extension BearyProfileViewController {
         } else {
             // 同上：隐藏分支必须清空当前条目，防旧篇残留后被点按。
             currentWalkEntry = nil
-            randomCard.isHidden = true
+            BearyMotion.setHidden(true, on: randomCard)
             return
         }
         guard let entry = currentWalkEntry else {
-            randomCard.isHidden = true
+            BearyMotion.setHidden(true, on: randomCard)
             return
         }
         // 直接渲染路径（语料刷新、切号复位、卡片点按重抽）：立即赋值、不淡变；
@@ -215,16 +215,16 @@ extension BearyProfileViewController {
     func renderYear(visible: [Entry]) {
         // 只本人可见；今年 0 篇时整卡隐藏（年报入口对着空年没有意义）。
         guard isOwnProfile else {
-            yearCard.isHidden = true
+            BearyMotion.setHidden(true, on: yearCard)
             return
         }
         let year = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
         let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: visible, year: year, calendar: BearyBeijingDay.deviceCalendar)
         guard !yearEntries.isEmpty else {
-            yearCard.isHidden = true
+            BearyMotion.setHidden(true, on: yearCard)
             return
         }
-        yearCard.isHidden = false
+        BearyMotion.setHidden(false, on: yearCard)
         yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), yearEntries.count)
         yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
     }

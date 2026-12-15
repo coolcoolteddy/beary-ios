@@ -260,7 +260,9 @@ final class BearyCalendarDayButton: UIButton {
     }
 
     func configure(day: BearyCalendarDay) {
+        let selectionFlipped = dayValue != nil && dayValue?.key == day.key && dayValue?.isSelected != day.isSelected
         dayValue = day
+        if selectionFlipped { BearyLabelFade.fadeIn(numberLabel, duration: BearyMotion.micro) }
         numberLabel.text = String(day.day)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
@@ -723,7 +725,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             calendarFailedRetryButton.accessibilityLabel = text + NSLocalizedString("timeline.calendar.retry_suffix", comment: "")
         }
         guard calendarFailedRow.isHidden != shouldHide else { return false }
-        calendarFailedRow.isHidden = shouldHide
+        BearyMotion.setHidden(shouldHide, on: calendarFailedRow)
         return true
     }
 
@@ -839,7 +841,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// timeline.hint.* key（旧拖拽提示已无引用，值随本支改成按钮口径）。
     private func updateToggleChevron() {
         let expanded = currentMode == .month
-        toggleButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+        if BearyMotion.animated(true), toggleButton.window != nil {
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                self.toggleButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+            })
+        } else {
+            toggleButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+        }
         toggleButton.accessibilityLabel = NSLocalizedString(expanded ? "timeline.hint.collapse_month" : "timeline.hint.expand_week", comment: "")
     }
 
