@@ -84,7 +84,7 @@ extension BearySettingsViewController {
             meUser = cached
             failureStateView.isHidden = true
             loadingView.stopSpinning()
-            loadingView.isHidden = true
+            BearyMotion.setHidden(true, on: loadingView)
             plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
             accountActionWrap.isHidden = false
             refreshAccountCard()
@@ -119,7 +119,7 @@ extension BearySettingsViewController {
             return
         }
         loadingView.startSpinning()
-        loadingView.isHidden = false
+        BearyMotion.setHidden(false, on: loadingView)
         failureStateView.isHidden = true
         // 五组结构常驻：/me 在途时 Plus／账号与隐私组照常在位，
         // 账号行先按游客登录引导画，回包到了只换行内容不跳变。
@@ -138,7 +138,7 @@ extension BearySettingsViewController {
                 let meAnchor = self.captureSettingsScrollAnchor(candidates: [self.generalNotifyWrap, self.storageDataWrap, self.dataFeedbackWrap, self.versionFooterWrap])
                 let meWasScrolled = self.scrollView.contentOffset.y > 0
                 defer { self.finishSettingsLayoutChange(anchor: meAnchor, wasScrolled: meWasScrolled) }
-                self.loadingView.isHidden = true
+                BearyMotion.setHidden(true, on: self.loadingView)
                 switch result {
                 case .success(let user):
                     guard let userValue = user else {
@@ -309,7 +309,7 @@ extension BearySettingsViewController {
     /// 加载图标旋转；终结时恢复。标题文案与确认步骤不变。
     func setDeleteBusy(_ busy: Bool) {
         deleteRowButton.isEnabled = !busy
-        deleteRowButton.alpha = busy ? 0.6 : 1
+        BearyMotion.animateAlpha(deleteRowButton, to: busy ? 0.6 : 1)
         if busy { deleteSpinner.startSpinning() } else { deleteSpinner.stopSpinning() }
     }
 }

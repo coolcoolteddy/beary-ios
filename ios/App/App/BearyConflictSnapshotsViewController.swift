@@ -237,7 +237,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
             listStack.addArrangedSubview(makeRowView(snapshot: snapshot, index: index))
         }
         let hasItems = !snapshots.isEmpty
-        listStack.isHidden = !hasItems
+        BearyMotion.setHidden(!hasItems, on: listStack)
         emptyStateView.isHidden = hasItems
         emptyTopSpacer.isHidden = hasItems
     }

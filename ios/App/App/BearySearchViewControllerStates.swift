@@ -223,7 +223,7 @@ extension BearySearchViewController {
            let label = banner.subviews.first as? UILabel {
             // 同横幅只换文案：高度可能随词长/字号变化，按差量补偏移。
             let oldHeight = banner.frame.height
-            label.text = text
+            BearyLabelFade.setText(text, on: label, duration: BearyMotion.micro)
             view.layoutIfNeeded()
             adjustContentOffsetForBannerHeightDelta(banner.frame.height - oldHeight)
             return
@@ -248,6 +248,7 @@ extension BearySearchViewController {
         ])
         resultStatusBanner = wrap
         resultsStack.insertArrangedSubview(wrap, at: 0)
+        BearyLabelFade.fadeIn(wrap, duration: BearyMotion.micro)
         // 横幅插在栈首位会把其下所有结果行整体顶下去：按新旧横幅高度差
         // 同步修正偏移，让当前可见结果行停在原屏幕位置。
         view.layoutIfNeeded()
@@ -304,7 +305,7 @@ extension BearySearchViewController {
             return .hidden
         }()
         searchLoadMoreFooterView.setState(footerState)
-        searchFooterRow.isHidden = footerState == .hidden
+        BearyMotion.setHidden(footerState == .hidden, on: searchFooterRow)
         // 内容不满一屏时滑不到底：渲染完即预取下一页，免得有更多却拉不动；
         // loadMore 自带 isLoadingMore/hasMore 守卫，不会重入。
         if footerState == .hidden, hasMore, !isLoadingMore, !loadMoreFailed, showingResults,

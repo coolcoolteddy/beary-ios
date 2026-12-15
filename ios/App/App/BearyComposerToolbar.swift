@@ -415,7 +415,7 @@ extension BearyComposerViewController {
         // 天气 chip 三态（2026-12-14）：有天气显图标+名+气温；代码认不出
         // 只显气温；取数中弱占位；网络失败显重试；其余隐藏。
         if let weather = selectedWeather, let name = BearyText.weatherNames[BearyText.weatherStaticKey(for: weather)] {
-            weatherChipButton.isHidden = false
+            BearyMotion.setHidden(false, on: weatherChipButton)
             let weatherTitle = selectedTemperature != nil ? "\(name) \(selectedTemperature!)°" : name
             weatherChipButton.setTitle(weatherTitle, for: .normal)
             let icon = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
@@ -430,7 +430,7 @@ extension BearyComposerViewController {
             weatherChipButton.isUserInteractionEnabled = false
         } else if let displayTemp = weatherDisplayOnlyTemperature {
             // 代码认不出、气温有效：只显气温，不给重试（重试回来同一代码）。
-            weatherChipButton.isHidden = false
+            BearyMotion.setHidden(false, on: weatherChipButton)
             weatherChipButton.setTitle(String(format: NSLocalizedString("composer.weather_temp_only", comment: ""), displayTemp), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -439,7 +439,7 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
-            weatherChipButton.isHidden = false
+            BearyMotion.setHidden(false, on: weatherChipButton)
             weatherChipButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -449,7 +449,7 @@ extension BearyComposerViewController {
         } else if weatherPlaceholderVisible {
             // 取数中弱占位：固定高 pill（与天气 chip 同高不跳行），灰字省略号；
             // 约 3 秒未回收起（beginWeatherPlaceholder），不延迟弹出。
-            weatherChipButton.isHidden = false
+            BearyMotion.setHidden(false, on: weatherChipButton)
             weatherChipButton.setTitle("···", for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
@@ -458,7 +458,7 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else {
-            weatherChipButton.isHidden = true
+            BearyMotion.setHidden(true, on: weatherChipButton)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.isUserInteractionEnabled = false
         }
@@ -494,6 +494,8 @@ extension BearyComposerViewController {
         // 地址显隐不再变化（常驻），旧 FLIP 位移动画退役：天气 chip 出现/
         // 消失由 stack 布局直接落位，不再反向位移（animated 参数保留兼容调用点）。
         _ = animated
+        // chip 换字/换宽：元信息行交叉淡化＋布局让位同 micro 档。
+        BearyMotion.crossfade(metaRowStack) { self.metaRowStack.layoutIfNeeded() }
         locationMetaButton.alpha = 1
         locationMetaButton.transform = .identity
         weatherChipButton.transform = .identity
@@ -931,7 +933,7 @@ extension BearyComposerViewController {
         draftStatusGroup.translatesAutoresizingMaskIntoConstraints = false
         draftStatusGroup.addArrangedSubview(draftStatusIcon)
         draftStatusGroup.addArrangedSubview(draftStatusLabel)
-        draftStatusGroup.isHidden = true
+        BearyMotion.setHidden(true, on: draftStatusGroup)
         statusRow.axis = .horizontal
         statusRow.spacing = 10 // beary-lint: allow
         statusRow.alignment = .center
@@ -970,7 +972,7 @@ extension BearyComposerViewController {
         contentStack.setCustomSpacing(hasVisibleContent ? 8 : 0, after: statusRow)
         statusRowMinHeightConstraint?.isActive = hasVisibleContent
         guard statusRow.isHidden != shouldHide else { return }
-        statusRow.isHidden = shouldHide
+        BearyMotion.setHidden(shouldHide, on: statusRow)
         updatePreferredContentSize()
     }
 
@@ -980,24 +982,24 @@ extension BearyComposerViewController {
     /// 的回包里传真，平时调用不重播。
     func updateDraftStatusLabel(animated: Bool = false) {
         if isEditMode {
-            draftStatusGroup.isHidden = true
-            draftStatusIcon.isHidden = true
+            BearyMotion.setHidden(true, on: draftStatusGroup)
+            BearyMotion.setHidden(true, on: draftStatusIcon)
             setDraftStatusBannerVisible(false)
             return
         }
         guard let level = draftStatusLevel else {
-            draftStatusGroup.isHidden = true
-            draftStatusIcon.isHidden = true
+            BearyMotion.setHidden(true, on: draftStatusGroup)
+            BearyMotion.setHidden(true, on: draftStatusIcon)
             BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
             setDraftStatusBannerVisible(false)
             return
         }
-        draftStatusGroup.isHidden = false
+        BearyMotion.setHidden(false, on: draftStatusGroup)
         // D-G14：落盘后停掉保存中转圈、换回对勾图；仅 lvl2 显示图标（lvl1/失败态网页均无图标）。
         BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
         draftStatusIcon.image = BearyIconImages.image(named: "icon_check", pointSize: 15)
         draftStatusIcon.tintColor = BearyColors.blue
-        draftStatusIcon.isHidden = level != 2
+        BearyMotion.setHidden(level != 2, on: draftStatusIcon)
         if level == 2 {
             // 109：文案缩短为「已保存」（对勾图标已在左侧，合起来即「✓ 已保存」，意思不变），
             // 压缩阻力拉到 required，优先保全文案、不再被左侧图标组与字数圆环挤成「草…」。
@@ -1192,7 +1194,7 @@ extension BearyComposerViewController {
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
             // 不再与图标抢宽；工具行间距仍按自适应口径（只剩图标）。
             draftStatusRetryButton.isHidden = true
-            if !draftStatusGroup.isHidden { draftStatusGroup.isHidden = true }
+            if !draftStatusGroup.isHidden { BearyMotion.setHidden(true, on: draftStatusGroup) }
             setDraftStatusBannerVisible(true)
             setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 6 * 24 + 8, containerWidth: width), in: toolRow)
         }

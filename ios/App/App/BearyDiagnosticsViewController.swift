@@ -62,7 +62,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         copyButton.setTitleColor(BearyColors.ink, for: .normal)
         // 第十轮审计文案 g：未读到日志前先隐藏，reloadLog 按有无日志决定显隐；
         // 按钮标题恒为「复制全部」，不把说明文字塞进操作按钮。
-        copyButton.isHidden = true
+        BearyMotion.setHidden(true, on: copyButton)
         copyButton.titleLabel?.font = BearyDynamicType.smallActionFont()
         copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
         copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
@@ -160,11 +160,11 @@ final class BearyDiagnosticsViewController: UIViewController {
                 self.textView.textColor = BearyColors.gray
                 // 第十轮审计文案 g：无日志时隐藏「复制全部」钮（规范 §12），
                 // 空态说明只由正文区「暂无诊断日志」承担，不把说明文字塞进操作按钮。
-                self.copyButton.isHidden = true
+                BearyMotion.setHidden(true, on: self.copyButton)
             } else {
                 self.textView.text = lines.joined(separator: "\n")
                 self.textView.textColor = BearyColors.ink
-                self.copyButton.isHidden = false
+                BearyMotion.setHidden(false, on: self.copyButton)
             }
         }
     }

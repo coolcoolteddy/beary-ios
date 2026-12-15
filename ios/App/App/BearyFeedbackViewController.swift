@@ -288,7 +288,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     private func showStatusBadgeFaded() {
         let wasHidden = statusBadge.isHidden
-        statusBadge.isHidden = false
+        BearyMotion.setHidden(false, on: statusBadge)
         guard wasHidden else { statusBadge.alpha = 1; return }
         BearyLabelFade.fadeIn(statusBadge, duration: BearyMotion.localStateDuration)
     }
@@ -461,7 +461,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         statusBadge.backgroundColor = BearyColors.deepGreen
         statusBadge.layer.cornerRadius = 13
         statusBadge.clipsToBounds = true
-        statusBadge.isHidden = true
+        BearyMotion.setHidden(true, on: statusBadge)
         statusBadge.addSubview(badgeCheck)
         NSLayoutConstraint.activate([
             statusBadge.widthAnchor.constraint(equalToConstant: 26),
@@ -555,7 +555,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachClearButton.accessibilityLabel = NSLocalizedString("feedback.clear_attachments_accessibility", comment: "")
         attachClearButton.addTarget(self, action: #selector(clearAttachmentsTapped), for: .touchUpInside)
         attachClearButton.bearyAddPressFeedback()
-        attachClearButton.isHidden = true
+        BearyMotion.setHidden(true, on: attachClearButton)
         let attachRow = UIStackView(arrangedSubviews: [attachLabelButton, attachClearButton])
         attachRow.translatesAutoresizingMaskIntoConstraints = false
         attachRow.axis = .horizontal
@@ -814,12 +814,12 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         if attachments.isEmpty {
             attachLabelButton.setTitle(NSLocalizedString("feedback.add_media", comment: ""), for: .normal)
             attachLabelButton.accessibilityLabel = NSLocalizedString("feedback.add_media", comment: "")
-            attachClearButton.isHidden = true
+            BearyMotion.setHidden(true, on: attachClearButton)
         } else {
             // 审计 r2 D3：可见标题只留「已选 N 个」，点按重选的说明仍在无障碍名称里。
             attachLabelButton.setTitle(String(format: NSLocalizedString("feedback.selected_count", comment: ""), attachments.count), for: .normal)
             attachLabelButton.accessibilityLabel = String(format: NSLocalizedString("feedback.selected_count_accessibility", comment: ""), attachments.count)
-            attachClearButton.isHidden = false
+            BearyMotion.setHidden(false, on: attachClearButton)
         }
         refreshSubmitHint()
     }
@@ -978,7 +978,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             } else {
                 self.zipReady = false
                 self.setStatusTextFaded(NSLocalizedString("feedback.prepare_failed", comment: ""))
-                self.statusBadge.isHidden = true
+                BearyMotion.setHidden(true, on: self.statusBadge)
                 BearyAppLog.event("feedback zip failed")
                 ready = false
             }
@@ -997,9 +997,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 外观（沿用提交钮已有的 isEnabled + alpha 0.4 口径），不改文案与选项。
     private func setShareButtonsBusy(_ busy: Bool) {
         shareButton.isEnabled = !busy
-        shareButton.alpha = busy ? 0.4 : 1.0
+        BearyMotion.animateAlpha(shareButton, to: busy ? 0.4 : 1.0)
         logOnlyButton.isEnabled = !busy
-        logOnlyButton.alpha = busy ? 0.4 : 1.0
+        BearyMotion.animateAlpha(logOnlyButton, to: busy ? 0.4 : 1.0)
     }
 
     // MARK: - 操作

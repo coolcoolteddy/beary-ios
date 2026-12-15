@@ -580,9 +580,9 @@ final class BearyLoadMoreFooterView: UIView {
         }
         state = newState
         stopDots()
-        dotsStack.isHidden = newState != .loading
-        endLabel.isHidden = newState != .end
-        retryButton.isHidden = newState != .failed
+        BearyMotion.setHidden(newState != .loading, on: dotsStack)
+        BearyMotion.setHidden(newState != .end, on: endLabel)
+        BearyMotion.setHidden(newState != .failed, on: retryButton)
         if newState == .loading { startDots() }
     }
 

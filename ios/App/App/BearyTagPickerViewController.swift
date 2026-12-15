@@ -317,8 +317,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         let count = myTags.count
         // 失败时空态文案让位给重试行；有本地行时重试行排在列表下方多占一行。
         emptyStateView.isHidden = count != 0 || loadFailed
-        loadRetryButton.isHidden = !loadFailed
-        tagsTableView.isHidden = count == 0
+        BearyMotion.setHidden(!loadFailed, on: loadRetryButton)
+        BearyMotion.setHidden(count == 0, on: tagsTableView)
         tagsTableView.isScrollEnabled = count > Self.maxVisibleRows
         if count == 0 && !loadFailed {
             // 空态 StateView（图标＋标题）比一行高，区高单独放；

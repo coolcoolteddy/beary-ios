@@ -221,7 +221,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         noticeRow.translatesAutoresizingMaskIntoConstraints = false
         noticeRow.addArrangedSubview(noticeSpinner)
         noticeRow.addArrangedSubview(noticeLabel)
-        noticeRow.isHidden = true
+        BearyMotion.setHidden(true, on: noticeRow)
 
         let contentStack = UIStackView()
         contentStack.axis = .vertical
@@ -442,19 +442,19 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         if let current = currentLocation, !current.isEmpty {
             currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(current.name ?? current.district ?? "")
             currentSublineLabel.text = currentSubline(for: current, isCurrentPosition: false)
-            currentClearButton.isHidden = false
+            BearyMotion.setHidden(false, on: currentClearButton)
             currentNameTrailingToCard?.isActive = false
             currentNameTrailingToClear?.isActive = true
-            currentCard.isHidden = false
+            BearyMotion.setHidden(false, on: currentCard)
         } else if let place = gpsPlace {
             currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(place.name ?? place.district ?? "")
             currentSublineLabel.text = currentSubline(for: place, isCurrentPosition: true)
-            currentClearButton.isHidden = true
+            BearyMotion.setHidden(true, on: currentClearButton)
             currentNameTrailingToCard?.isActive = true
             currentNameTrailingToClear?.isActive = false
-            currentCard.isHidden = false
+            BearyMotion.setHidden(false, on: currentCard)
         } else {
-            currentCard.isHidden = true
+            BearyMotion.setHidden(true, on: currentCard)
         }
         updatePreferredContentSize()
     }
@@ -490,13 +490,13 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             rows = [.manual(query: query)] + searchCompletions.map { Row.completion($0) }
-            emptyLabel.isHidden = true
-            listTableView.isHidden = false
+            BearyMotion.setHidden(true, on: emptyLabel)
+            BearyMotion.setHidden(false, on: listTableView)
         } else {
             rows = nearbyItems.map { Row.nearby($0) }
             if rows.isEmpty {
-                emptyLabel.isHidden = false
-                listTableView.isHidden = true
+                BearyMotion.setHidden(false, on: emptyLabel)
+                BearyMotion.setHidden(true, on: listTableView)
                 if nearbyLoading {
                     emptyLabel.text = NSLocalizedString("location_picker.searching_nearby", comment: "")
                 } else if locationDenied {
@@ -505,11 +505,11 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
                     emptyLabel.text = NSLocalizedString("location_picker.empty.no_nearby", comment: "")
                 }
             } else {
-                emptyLabel.isHidden = true
-                listTableView.isHidden = false
+                BearyMotion.setHidden(true, on: emptyLabel)
+                BearyMotion.setHidden(false, on: listTableView)
             }
         }
-        listTableView.reloadData()
+        BearyMotion.crossfade(listTableView) { self.listTableView.reloadData() }
         listTableView.isScrollEnabled = rows.count > Self.maxVisibleRows
         listAreaHeightConstraint?.constant = rows.isEmpty ? Self.rowHeight : CGFloat(min(rows.count, Self.maxVisibleRows)) * Self.rowHeight
         updatePreferredContentSize()
@@ -559,14 +559,14 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         } else {
             noticeSpinner.stopAnimating()
         }
-        noticeRow.isHidden = false
+        BearyMotion.setHidden(false, on: noticeRow)
         updatePreferredContentSize()
     }
 
     /// 提示行隐藏（转圈停）；隐藏后重算 sheet 高。
     private func hideNotice() {
         noticeSpinner.stopAnimating()
-        noticeRow.isHidden = true
+        BearyMotion.setHidden(true, on: noticeRow)
         updatePreferredContentSize()
     }
 

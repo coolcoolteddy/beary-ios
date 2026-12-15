@@ -325,7 +325,7 @@ extension BearyTimelineViewController {
     /// 已有内容刷新失败条显隐（RefreshFailedBanner，四页共用）：只换表顶约束，不碰
     /// contentOffset、不清列表，滚动位置不动；显隐变化后吸顶日期头重算（条在屏时让位）。
     func setRefreshFailedBannerVisible(_ visible: Bool) {
-        refreshFailedBanner.setVisible(visible, animated: false)
+        refreshFailedBanner.setVisible(visible, animated: true)
         tableViewTopToViewTopConstraint?.isActive = !visible
         tableViewTopToBannerConstraint?.isActive = visible
         updateStickyHeader()

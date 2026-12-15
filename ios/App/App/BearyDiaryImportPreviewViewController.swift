@@ -189,9 +189,9 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         countLabel.text = String(format: NSLocalizedString("settings.import.preview_count", comment: ""), entries.count)
         guard let first = entries.first, let last = entries.last else {
             // 0 篇：显空态、藏预告/样例空卡，确认钮禁用（点了也导不了）。
-            rangeLabel.isHidden = true
-            forecastCard.isHidden = true
-            sampleCard.isHidden = true
+            BearyMotion.setHidden(true, on: rangeLabel)
+            BearyMotion.setHidden(true, on: forecastCard)
+            BearyMotion.setHidden(true, on: sampleCard)
             emptyStateView.configure(
                 kind: .empty,
                 title: NSLocalizedString("settings.import.empty", comment: ""),
@@ -201,7 +201,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             )
             emptyStateView.isHidden = false
             confirmButton.isEnabled = false
-            confirmButton.alpha = 0.4
+            BearyMotion.animateAlpha(confirmButton, to: 0.4)
             return
         }
         let startText = Self.dayString(ms: first.createdAtMs, tzName: first.tzName)

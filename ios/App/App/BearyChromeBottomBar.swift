@@ -58,7 +58,7 @@ extension BearyChromeViewController {
             refreshBottomSegmentIcons()
         }
         // 时间线抽屉入口只在时间线页显示（其他页没有抽屉）；左边缘手势同口径开关。
-        drawerMenuButton?.isHidden = currentPage != .timeline
+        if let drawerMenuButton = drawerMenuButton { BearyMotion.setHidden(currentPage != .timeline, on: drawerMenuButton) }
         drawerEdgePan?.isEnabled = currentPage == .timeline
     }
 }

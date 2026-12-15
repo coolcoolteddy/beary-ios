@@ -58,8 +58,8 @@ extension BearySearchViewController {
     /// （2026-10-29 第 21 项：框下“正在搜索…”行已删，只留框内圈；
     /// sweep32-2：尾行另有“加载更多”与翻页失败重试态，见 updateSearchFooter。）
     func setBoxBusy(_ busy: Bool) {
-        searchIconView.isHidden = busy
-        boxRingView.isHidden = !busy
+        BearyMotion.setHidden(busy, on: searchIconView)
+        BearyMotion.setHidden(!busy, on: boxRingView)
         if busy {
             BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
         } else {
