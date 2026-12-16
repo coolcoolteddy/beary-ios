@@ -200,6 +200,8 @@ extension BearyEntrySync {
                 self.syncingAccountId = userId
                 // 重跑清掉上次的失败态，状态行先显“正在同步”。
                 self.diaryFailedAccountId = nil
+                self.diaryFailureReasonText = nil
+                self.syncRoundStartedAtByAccount[userId] = Date()
                 // 提交守卫基线：记下拉取开始时的写盘代际。
                 self.diarySyncStartSequence[userId] = self.diaryWriteSequence
                 // r17-C2：换盘中途崩溃的恢复（活盘缺失且 .bak 存在即搬回）。
@@ -235,6 +237,7 @@ extension BearyEntrySync {
                     BearyEntrySyncStore.clearDiaryProgress(accountId: userId)
                 }
                 self.diaryRuns[userId] = diaryRun
+                self.scheduleDiaryWatchdog(run: diaryRun)
                 self.fetchDiaryPage(run: diaryRun)
             }
             // 回收站腿：同批触发，失败不拖日记腿，下次 kick 独立重跑。
@@ -243,6 +246,10 @@ extension BearyEntrySync {
             if road.kind != .local && road.kind != .iCloud && self.trashSyncingAccountId != userId && self.trashSyncedAccountIdThisLaunch != userId {
                 self.trashSyncingAccountId = userId
                 self.trashFailedAccountId = nil
+                self.trashFailureReasonText = nil
+                if self.syncRoundStartedAtByAccount[userId] == nil {
+                    self.syncRoundStartedAtByAccount[userId] = Date()
+                }
                 // 5-26 提交守卫基线：记下拉取开始时的回收站写盘代际。
                 self.trashSyncStartSequence[userId] = BearyTrashSyncStore.currentWriteSequence()
                 // 第四轮增量 11：同日记腿，捕获各路自己的 epoch 与任务代次。
@@ -265,6 +272,7 @@ extension BearyEntrySync {
                     BearyTrashSyncStore.clearTrashProgress(accountId: userId)
                 }
                 self.trashRuns[userId] = trashRun
+                self.scheduleTrashWatchdog(run: trashRun)
                 self.fetchTrashPage(run: trashRun)
             }
             // 收藏腿：与日记腿同批触发，单次往返、无分页；失败不拖日记腿，
@@ -343,6 +351,13 @@ extension BearyEntrySync {
             self.profileAssetsSyncedAccountIdThisLaunch = nil
             self.diaryFailedAccountId = nil
             self.trashFailedAccountId = nil
+            self.diaryFailureReasonText = nil
+            self.trashFailureReasonText = nil
+            for work in self.diaryWatchdogWorkItems.values { work.cancel() }
+            self.diaryWatchdogWorkItems.removeAll()
+            for work in self.trashWatchdogWorkItems.values { work.cancel() }
+            self.trashWatchdogWorkItems.removeAll()
+            self.syncRoundStartedAtByAccount.removeAll()
             self.diarySyncStartSequence.removeAll()
             self.trashSyncStartSequence.removeAll()
             // 第四轮增量 11：退出时令全部在途同步任务整体失效——已发请求的

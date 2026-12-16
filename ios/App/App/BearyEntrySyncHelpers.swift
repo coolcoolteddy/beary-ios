@@ -131,6 +131,81 @@ extension BearyEntrySync {
         }
     }
 
+    /// 路的展示名（同步页状态行与失败原因共用）。
+    static func roadDisplayName(_ kind: BearySyncTransportKind) -> String {
+        switch kind {
+        case .dropbox: return NSLocalizedString("settings.sync_status.road_dropbox", comment: "")
+        case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
+        case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
+        case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
+        case .cloud: return NSLocalizedString("vault.device_only.road_server", comment: "")
+        case .local: return NSLocalizedString("settings.sync_prefs.log_local", comment: "")
+        }
+    }
+
+    /// 失败原因翻大白话：只说用户能懂、能行动的，不报错误码。
+    static func plainSyncFailureReason(_ error: APIError) -> String {
+        switch error {
+        case .network(let underlying):
+            if let urlError = underlying as? URLError {
+                switch urlError.code {
+                case .timedOut:
+                    return NSLocalizedString("settings.sync.failure_reason_timeout", comment: "")
+                case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+                     .networkConnectionLost, .dnsLookupFailed:
+                    return NSLocalizedString("settings.sync.failure_reason_unreachable", comment: "")
+                case .userAuthenticationRequired:
+                    return NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
+                default:
+                    break
+                }
+            }
+            return NSLocalizedString("settings.sync.failure_reason_unreachable", comment: "")
+        case .unauthorized, .authFailure:
+            return NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
+        case .notFound:
+            return NSLocalizedString("settings.sync.failure_reason_not_found", comment: "")
+        case .decoding:
+            return NSLocalizedString("settings.sync.failure_reason_bad_data", comment: "")
+        case .http, .server:
+            return NSLocalizedString("settings.sync.failure_reason_server", comment: "")
+        case .cancelled:
+            return NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
+        }
+    }
+
+    /// 腿看门狗（队列上调）：到时该腿还没收尾就判失败落终态，
+    /// 迟到的回包凭任务身份校验丢弃，不会把失败态改回去。
+    func scheduleDiaryWatchdog(run: DiarySyncRun) {
+        diaryWatchdogWorkItems[run.accountId]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.queue.async { [weak self] in
+                guard let self = self, self.diaryRuns[run.accountId] === run else { return }
+                BearyLog.debug(tag: "BearyEntrySync", message: "diary leg watchdog timeout, abandoning sync")
+                self.abandonDiaryRun(run, failed: true,
+                                     reason: NSLocalizedString("settings.sync.failure_reason_timeout", comment: ""))
+            }
+        }
+        diaryWatchdogWorkItems[run.accountId] = work
+        queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
+    }
+
+    func scheduleTrashWatchdog(run: TrashSyncRun) {
+        trashWatchdogWorkItems[run.accountId]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.queue.async { [weak self] in
+                guard let self = self, self.trashRuns[run.accountId] === run else { return }
+                BearyLog.debug(tag: "BearyEntrySync", message: "trash leg watchdog timeout, abandoning sync")
+                self.abandonTrashRun(run, failed: true,
+                                     reason: NSLocalizedString("settings.sync.failure_reason_timeout", comment: ""))
+            }
+        }
+        trashWatchdogWorkItems[run.accountId] = work
+        queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
+    }
+
     /// 第四轮审计 15：按当前账号算组合状态并推到主线程快照＋广播。
     /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
     func publishCombinedSyncState(for accountId: Int) {
@@ -184,6 +259,33 @@ extension BearyEntrySync {
         // 两腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
         // 故标题赋值放在状态去重守卫之前。
         let diaryFailed = diaryFailedAccountId == accountId
+        // 失败全文：路＋哪条腿＋大白话原因，用户一眼知道哪条路出问题。
+        let failureText: String? = {
+            guard state == .failed else { return nil }
+            let road = Self.roadDisplayName(roadKind(for: accountId))
+            if diaryFailedAccountId == accountId {
+                let reason = diaryFailureReasonText
+                    ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
+                return String(format: NSLocalizedString("settings.sync.failure_text_format", comment: ""),
+                              road, NSLocalizedString("search.result.diary", comment: ""), reason)
+            }
+            let reason = trashFailureReasonText
+                ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
+            return String(format: NSLocalizedString("settings.sync.failure_text_format", comment: ""),
+                          road, NSLocalizedString("timeline.drawer.trash", comment: ""), reason)
+        }()
+        let syncingLegTitles: [String] = [
+            syncingAccountId == accountId ? NSLocalizedString("search.result.diary", comment: "") : nil,
+            trashSyncingAccountId == accountId ? NSLocalizedString("timeline.drawer.trash", comment: "") : nil,
+        ].compactMap { $0 }
+        let roundStartedAt = syncRoundStartedAtByAccount[accountId]
+        if state != .syncing {
+            diaryWatchdogWorkItems[accountId]?.cancel()
+            diaryWatchdogWorkItems[accountId] = nil
+            trashWatchdogWorkItems[accountId]?.cancel()
+            trashWatchdogWorkItems[accountId] = nil
+            syncRoundStartedAtByAccount[accountId] = nil
+        }
         let failedLegTitles: [String] = [
             diaryFailedAccountId == accountId ? NSLocalizedString("search.result.diary", comment: "") : nil,
             trashFailedAccountId == accountId ? NSLocalizedString("timeline.drawer.trash", comment: "") : nil,
@@ -204,6 +306,9 @@ extension BearyEntrySync {
             // 仍只给当前登录账号。
             self.publishedSyncStates[accountId] = state
             self.publishedFailedLegTitles[accountId] = failedLegTitles
+            self.publishedSyncFailureTexts[accountId] = failureText
+            self.publishedSyncingLegTitles[accountId] = syncingLegTitles
+            self.publishedSyncStartedAt[accountId] = state == .syncing ? roundStartedAt : nil
             NotificationCenter.default.post(
                 name: .bearySyncStateDidPublish, object: nil,
                 userInfo: [
@@ -224,7 +329,13 @@ extension BearyEntrySync {
             }
             guard SessionManager.shared.currentUser?.id == accountId else { return }
             self.currentFailedLegTitles = failedLegTitles
-            guard self.currentSyncState != state else { return }
+            self.currentSyncFailureText = failureText
+            guard self.currentSyncState != state else {
+                // 状态没变也要广播：已用秒数/失败原因可能刚更新，
+                // 同步页状态行靠这条刷新（页面自行过滤账号）。
+                NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+                return
+            }
             self.currentSyncState = state
             NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
         }
