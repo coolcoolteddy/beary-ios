@@ -160,24 +160,25 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 31.0/255.0, green: 31.0/255.0, blue: 37.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 242.0/255.0, blue: 247.0/255.0, alpha: 1)
     } }
-    /// 底部弹窗内卡片底兜底（Threads 式分组，2026-11-30 Li 定）：
-    /// 分组弹窗实际卡色走 surface3 覆盖，本值只作
-    /// BearySheetCardView 未覆盖时的兜底——浅 surface1／深 surface2，
-    /// 与调暗后弹窗底同档相近，新增用处须显式选 surface3
-    /// 或与底错开一档。直接 resolved 跟随两档 token（含高对比分支），
+    /// 弹窗内卡片底（2026-12-16 Li 定贴合主体）：浅 surface1
+    /// #F2F2F7（页面卡）／深 surface2 #1F1F24，与弹窗底错开一档。
+    /// 直接 resolved 跟随两档 token（含高对比分支），
     /// 不再写死数值。卡片无描边（2026-12-06 Li 定：分层只用颜色
     /// 微明度区分，不加描边框）；边界靠底色差＋圆角剪影＋16pt 边距认出。
     static var sheetCard: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark ? BearyColors.surface2.resolvedColor(with: t) : BearyColors.surface1.resolvedColor(with: t)
     } }
-    /// 选项弹窗微明度分组专用底/卡（2026-12-14 Li 定，Threads 式灰底白卡；
-    /// 同日 Li 再定调暗：旧浅底 #F2F2F7／白卡、深底 #17171B／卡 #26262C
-    /// 太亮与背景脱离，底卡各压暗一档、微明度差保留）：底浅 #E5E5EB／
-    /// 深 #13131A，卡走 surface3（浅 #F2F2F7／深 #1F1F25，与普通弹窗同档）。
-    /// 普通弹窗（含网格/公告/草稿等未分组者）底走 surface3 同值，
-    /// 两套底已对齐同档，不再并存两套亮度。
+    /// 全弹窗统一底（2026-12-16 Li 定贴合主体，推翻 12-14 调暗：
+    /// 旧分组底浅 #E5E5EB 比页面卡还深一档、层级与主体反了）：
+    /// 浅纯白（页面底）／深 surface1 #17171B（页面卡），
+    /// 卡走 sheetCard（浅 #F2F2F7／深 #1F1F24），与页面同一套层级。
+    /// 深色 resolved 跟随 surface1（含高对比分支）。
+    static var sheetBackground: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white
+    } }
+    /// 分组弹窗底与普通弹窗同值（旧调用点保留此名，勿再分叉两套）。
     static var groupedSheetBackground: UIColor { UIColor { t in
-        t.userInterfaceStyle == .dark ? UIColor(red: 19.0/255.0, green: 19.0/255.0, blue: 26.0/255.0, alpha: 1) : UIColor(red: 229.0/255.0, green: 229.0/255.0, blue: 235.0/255.0, alpha: 1)
+        BearyColors.sheetBackground.resolvedColor(with: t)
     } }
     /// 时间线可见性裸图标灰（2026-12-15 灰字统一）：深浅都跟 gray
     /// 同值——旧浅色 #8E8E93 白底仅 3.26:1、surface1 上 2.92:1，

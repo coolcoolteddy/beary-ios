@@ -503,7 +503,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         titleLabel.text = NSLocalizedString("diary.save_image", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
 
-        cardView.backgroundColor = BearyColors.surface3
+        cardView.backgroundColor = BearyColors.sheetCard
         cardView.layer.cornerRadius = BearyCorners.groupedCard
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical

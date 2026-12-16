@@ -231,7 +231,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             row.isLayoutMarginsRelativeArrangement = true
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
             let card = BearySheetCardView()
-            card.backgroundColor = BearyColors.surface3
+            card.backgroundColor = BearyColors.sheetCard
             card.layer.cornerRadius = BearyCorners.groupedCard
             card.addRow(row)
             row.bearyInstallSwitchTap(on: card)
@@ -461,7 +461,7 @@ final class BearyGroupedSheetCardView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.surface3
+        backgroundColor = BearyColors.sheetCard
         layer.cornerRadius = BearyCorners.groupedCard
         clipsToBounds = true
         stackView.translatesAutoresizingMaskIntoConstraints = false
