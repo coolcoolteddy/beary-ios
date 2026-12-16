@@ -611,14 +611,22 @@ enum BearySystemSheet {
             // 旧圆角 rim，里面颜色换了底还是原来那样）。宿主之前、
             // 与宿主框相交且尺寸相近的系统层一律同轮廓裁剪；自加的
             // scrim／pad／shadow 排除，全屏压暗层尺寸对不上自然排除。
-            let candidates = containerView.subviews[..<hostIndex].filter { candidate in
-                candidate !== shadowView
+            // 系统底板也可能在 host 内部、sheetView 之前（2026-12-16
+            // 145 真机地点弹窗底角灰弧露到屏底）：两处都扫，只认
+            // 尺寸与 host 相近的层，抓手小尺寸自然排除。
+            var pool = Array(containerView.subviews[..<hostIndex])
+            if let sheetIndex = host.subviews.firstIndex(of: sheetView) {
+                pool += host.subviews[..<sheetIndex]
+            }
+            let candidates = pool.filter { candidate in
+                let frame = candidate.convert(candidate.bounds, to: containerView)
+                return candidate !== shadowView
                     && candidate !== padView
                     && candidate !== scrimView
-                    && candidate.frame.intersects(host.frame)
-                    && abs(candidate.frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
-                    && candidate.frame.height >= host.frame.height - 2 // beary-lint: allow（底板尺寸识别容差）
-                    && candidate.frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
+                    && frame.intersects(host.frame)
+                    && abs(frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
+                    && frame.height >= host.frame.height - 2 // beary-lint: allow（底板尺寸识别容差）
+                    && frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
             }
             // 已裁层里不在候选中的摘 mask（系统换底板时旧层不残留）。
             for (view, mask) in maskedBackgrounds where !candidates.contains(view) {
@@ -630,9 +638,10 @@ enum BearySystemSheet {
                 maskedBackgrounds[background] = mask
                 // 卡框已是 container 坐标，落到底板自身坐标系；只在
                 // 卡框变化或 mask 被系统换掉时写，displayLink 空转不重设。
+                let backgroundFrame = background.convert(background.bounds, to: containerView)
                 let cardInBackground = cardFrame.offsetBy(
-                    dx: background.bounds.minX - background.frame.minX,
-                    dy: background.bounds.minY - background.frame.minY
+                    dx: background.bounds.minX - backgroundFrame.minX,
+                    dy: background.bounds.minY - backgroundFrame.minY
                 )
                 if background.layer.mask !== mask || mask.path?.boundingBox != cardInBackground {
                     mask.frame = background.bounds
