@@ -276,6 +276,24 @@ class BearyEditProfileViewController: UIViewController {
         return buttonValue
     }()
 
+    /// 头像外框口径（Li 2026-12-16）：默认头像（Winkfold 原样形状）不套
+    /// 外框、完整外形显示；自定义头像保留圆形外框裁切。
+    func applyAvatarFrame(isDefaultAvatar: Bool) {
+        if isDefaultAvatar {
+            avatarImageView.contentMode = .scaleAspectFit
+            avatarImageView.backgroundColor = .clear
+            avatarImageView.clipsToBounds = false
+            avatarImageView.layer.cornerRadius = 0
+            avatarImageView.layer.borderWidth = 0
+        } else {
+            avatarImageView.contentMode = .scaleAspectFill
+            avatarImageView.backgroundColor = BearyColors.surface2
+            avatarImageView.clipsToBounds = true
+            avatarImageView.layer.cornerRadius = 40 // beary-lint: allow 头像直径 80 的一半，圆形半径无 token
+            avatarImageView.layer.borderWidth = 3.5
+        }
+    }
+
     let nameField: UITextField = {
         let fieldValue = UITextField()
         // F15：网页 ed-rinput 口径——16 字、无边框矩形框；占位文案同网页。
@@ -405,6 +423,7 @@ class BearyEditProfileViewController: UIViewController {
         // 回落服务端路径（未迁移的存量头像）。
         if let localAvatarData = BearyProfileAssetsStore.avatarData(accountId: BearyAvatarLocal.accountId),
            let localAvatarImage = UIImage(data: localAvatarData) {
+            applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(localAvatarData))
             avatarImageView.image = localAvatarImage
         } else if let avatarPath = initialAvatarUrl, !avatarPath.isEmpty {
             if avatarPath.hasPrefix("data:"),
@@ -413,12 +432,14 @@ class BearyEditProfileViewController: UIViewController {
                let avatarImage = UIImage(data: avatarData) {
                 // /me 下发的 avatar 本就是 data:image;base64（账户 Worker 直接存 dataURL），
                 // BearyImageURLs.avatarURL 遇 data: 会返回 nil，故这里直接解码显示。
+                applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(avatarData))
                 avatarImageView.image = avatarImage
             } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
+                applyAvatarFrame(isDefaultAvatar: false)
                 avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil)
             }
         } else {
-            avatarImageView.contentMode = .scaleAspectFit
+            applyAvatarFrame(isDefaultAvatar: true)
             avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
         }
         updateDynamicLayerColors()

@@ -130,8 +130,8 @@ extension BearyEditProfileViewController {
             guard let self = self, !self.isSaving else { return }
             self.pendingAvatarData = data
             self.avatarChanged = true
+            self.applyAvatarFrame(isDefaultAvatar: true)
             self.avatarImageView.image = image
-            self.avatarImageView.contentMode = .scaleAspectFit
         }
         let nav = UINavigationController(rootViewController: picker)
         nav.modalPresentationStyle = .pageSheet
