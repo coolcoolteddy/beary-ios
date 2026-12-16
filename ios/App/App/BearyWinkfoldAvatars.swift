@@ -2,10 +2,16 @@ import CryptoKit
 import UIKit
 
 // Winkfold 默认头像（@winkfold/avatars 2.3.0，MIT，见 Assets.xcassets/Winkfold/LICENSE.txt）：
-// 6 包 118 款原样形状静态图，不加圆底不裁圆。无头像时按账号 id 种子稳定随机一款；
-// 编辑资料分组选择后按普通头像数据保存同步。
+// 原样形状静态图，不加圆底不裁圆。Li 2026-12-16 定只留黄脸（Doodles 暖黄
+// 手绘脸 20 款），其余 5 包不再进选择页、无头像种子也不再落到它们；
+// allGroups/allAssetNames 保留 118 款全量与原顺序，只供识别已保存的存量
+// 默认头像（不套外框口径），已选其他包的用户不强制换。
 enum BearyWinkfoldAvatars {
-    static let groups: [(title: String, slugs: [String])] = [
+    /// 选择页与无头像种子只用黄脸组。
+    static var groups: [(title: String, slugs: [String])] { [allGroups[0]] }
+
+    /// 118 款全量（原顺序不动）：只供存量默认头像识别，勿排序/去重/过滤。
+    static let allGroups: [(title: String, slugs: [String])] = [
         ("Doodles", ["side-eye", "frustrated", "frowning", "gritting-teeth", "outraged", "grimacing", "unimpressed", "sulking", "squealing", "tongue-out", "winking", "sparkling", "starry-grin", "smirking", "blissful", "beaming", "laughing-tear", "sunglasses", "heart-eyes", "shy"]),
         ("Blocks", ["dismayed-towers", "bright-eyed", "bummed-stagger", "tall-deadpan", "side-eye-smirk", "suspicious-glare", "squint-grumble", "manic-glee", "unbothered-lids", "shocked-monolith", "mischievous-plot", "zen-bliss", "existential-void", "furious-furnace", "shy-glance", "wink-swagger", "dizzy-scale", "snooze-drift", "cheeky-bleb", "ecstatic-pop", "sunny-grin", "curious-tilt", "cozy-doze", "gentle-calm", "starry-beam", "thoughtful-hm"]),
         ("Profiles", ["bald-moustache", "blue-boater", "blue-visor", "brush-pompadour", "charcoal-fade", "chestnut-fringe", "combed-side-part", "copper-side-part", "crown-tuft", "felt-fedora", "first-curl", "flat-top", "floppy-dog", "flower-bob", "golden-quiff", "green-helmet", "grey-ball-cap", "hero-side-part", "hero-yellow-band", "notched-fringe", "rolled-quiff", "round-frames", "scalloped-bob", "silver-bun", "square-frames", "swept-bun", "tabby-cat", "temple-comb", "victory-roll", "warm-receding", "yellow-bow", "yellow-hard-hat"]),
@@ -15,16 +21,16 @@ enum BearyWinkfoldAvatars {
     ]
 
     static var allAssetNames: [String] {
-        groups.flatMap { group in group.slugs.map { assetName(packTitle: group.title, slug: $0) } }
+        allGroups.flatMap { group in group.slugs.map { assetName(packTitle: group.title, slug: $0) } }
     }
 
     static func assetName(packTitle: String, slug: String) -> String {
         "winkfold-\(packTitle.lowercased())-\(slug)"
     }
 
-    /// FNV-1a 种子：同账号恒定一款，游客（-1）亦稳定。
+    /// FNV-1a 种子：同账号恒定一款黄脸，游客（-1）亦稳定。
     static func defaultAssetName(accountId: Int) -> String {
-        let names = allAssetNames
+        let names = groups.flatMap { group in group.slugs.map { assetName(packTitle: group.title, slug: $0) } }
         var hash: UInt64 = 1469598103934665603
         for byte in "winkfold-\(accountId)".utf8 {
             hash ^= UInt64(byte)
