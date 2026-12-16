@@ -134,11 +134,11 @@ extension BearyDetailViewController {
     /// 查不到不等于不存在，见 hasLocalAuthority 的本人全文兜底）。
     static func localStoredEntry(id: String, createdAt: Int? = nil, tzName: String? = nil, authorId: Int? = nil) -> Entry? {
         guard !id.isEmpty else { return nil }
-        var buckets = [SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId]
-        // 登录后游客篇尚未并入账号桶时仍在本地桶，作者为本地桶号才查它，
-        // 切号后前账号的篇不在当前桶、不误放行。
-        if authorId == SessionManager.localAccountId, !buckets.contains(SessionManager.localAccountId) {
-            buckets.append(SessionManager.localAccountId)
+        // 单桶（2026-12-15 Li 定）：日记不认账号、恒在本地桶，
+        // 登录／未登录都先查本地桶，账号桶只作旧数据兜底。
+        var buckets = [SessionManager.localAccountId]
+        if let uid = SessionManager.shared.currentUser?.id, !buckets.contains(uid) {
+            buckets.append(uid)
         }
         for bucket in buckets {
             // 日文件按 createdAt＋篇时区定日（groupByDay 同口径）：当
@@ -170,24 +170,14 @@ extension BearyDetailViewController {
     /// decideFetchedDetail 同口径，旧会话标记不给新账号放行。
     static func hasLocalAuthority(_ entry: Entry) -> Bool {
         guard let id = entry.id, !id.isEmpty else { return false }
-        // 作者明确是别人时不在本人桶里，直接判无权威、不扫盘。
-        if let authorId = entry.authorId,
-           authorId != SessionManager.localAccountId,
-           authorId != SessionManager.shared.currentUser?.id {
-            return false
-        }
+        // 单桶后作者号不作门：未登录时本机日记作者仍是旧账号号，
+        // 按作者拦会把自己的日记判成找不到（2026-12-16 145 真机）。
         if localStoredEntry(id: id, createdAt: entry.createdAt, tzName: entry.tzName, authorId: entry.authorId) != nil {
             return true
         }
         guard entry.placeholder != true else { return false }
-        let viewerId = SessionManager.shared.currentUser?.id
-        let isOwn: Bool
-        if let authorId = entry.authorId {
-            isOwn = authorId == SessionManager.localAccountId || (viewerId != nil && authorId == viewerId)
-        } else {
-            isOwn = entry.isMine == true
-        }
-        guard isOwn else { return false }
+        // 社交已删、本机列表里的篇都是自己的，作者号不作门（同上）。
+
         if entry.isLocalOnlyEntry { return true }
         let hasText = !(entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

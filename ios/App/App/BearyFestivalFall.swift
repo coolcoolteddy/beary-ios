@@ -823,7 +823,10 @@ enum BearyChristmasHat {
 
     /// 现在是不是圣诞节日期间（真实日期或开发者强制）。
     static var isChristmasPeriod: Bool {
-        BearyFestival.currentPeriodFestival() == .christmas
+        // 开发者「节日期间」开关开即模拟圣诞（积雪／帽子测试入口），
+        // 不受节日飘落选中残留影响（2026-12-16 145 真机没积雪）。
+        BearyFestivalPeriodDevOverride.isOn
+            || BearyFestival.festival(on: Date()) == .christmas
     }
 
     /// 真实圣诞当天（不含开发者强制）：当季只自动切换一次的记账
