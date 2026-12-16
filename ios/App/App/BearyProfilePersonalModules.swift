@@ -1460,6 +1460,11 @@ final class BearyProfilePersonalModulesCard: UIView {
         return nil
     }
 
+    /// 相邻卡暖灰档（回顾模块奇数位卡），无描边无投影。
+    func setWarmSurface(_ warm: Bool) {
+        backgroundColor = warm ? BearyColors.surface1Warm : BearyColors.surface1
+    }
+
     // 04：四工厂全部改走 Dynamic Type 入口。
     // 12 / 15 有现成同值语义入口（captionFont / secondaryFont）；statValue
     // 20 semibold（2026-12-14 统计卡统一升档，原 16 bold），scaledFont 跟随字号档。

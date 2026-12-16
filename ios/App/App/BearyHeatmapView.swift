@@ -79,6 +79,10 @@ final class BearyHeatmapView: UIView {
     private var todayDay = 0
     /// 转子当前所指月下标；未用转子时为 nil，摘要默认取当前月。
     private var rotorIndex: Int?
+    /// 入场连线描画进度（1＝画满）；只在模块入场时从 0 描一次。
+    private var lineProgress: CGFloat = 1
+    private var lineDisplayLink: CADisplayLink?
+    private var lineAnimationStart: CFTimeInterval = 0
     private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
 
     override init(frame: CGRect) {
@@ -87,6 +91,41 @@ final class BearyHeatmapView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    deinit { lineDisplayLink?.invalidate() }
+
+    /// 相邻卡暖灰档：模块组奇数位卡调用，其余保持 surface1。
+    func setWarmSurface(_ warm: Bool) {
+        backgroundColor = warm ? BearyColors.surface1Warm : BearyColors.surface1
+    }
+
+    /// 连写线入场描一次（0.35s easeOut）；减动效直接画满。
+    func playEntranceLineAnimation() {
+        lineDisplayLink?.invalidate()
+        guard BearyMotion.animated(true), !monthsList.isEmpty else {
+            lineProgress = 1
+            canvas.setNeedsDisplay()
+            return
+        }
+        lineProgress = 0
+        lineAnimationStart = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(lineAnimationTick(_:)))
+        link.add(to: .main, forMode: .common)
+        lineDisplayLink = link
+        canvas.setNeedsDisplay()
+    }
+
+    @objc private func lineAnimationTick(_ link: CADisplayLink) {
+        let elapsed = link.timestamp - lineAnimationStart
+        let raw = min(max(elapsed / BearyMotion.inkLineDraw, 0), 1)
+        lineProgress = CGFloat(1 - pow(1 - raw, 3))
+        canvas.setNeedsDisplay()
+        if raw >= 1 {
+            lineProgress = 1
+            link.invalidate()
+            lineDisplayLink = nil
+        }
+    }
 
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false
@@ -246,6 +285,9 @@ final class BearyHeatmapView: UIView {
                 rangeTotal(), longestStreak())
         }
         updateCanvasAccessibilityLabel()
+        lineDisplayLink?.invalidate()
+        lineDisplayLink = nil
+        lineProgress = 1
         canvas.setNeedsDisplay()
     }
 
@@ -459,24 +501,42 @@ final class BearyHeatmapView: UIView {
             }
         }
         // 连写线先画、点后画（线不压点）：同排相邻两天都写了才连。
+        // 入场时按段序描画（lineProgress），平时恒为 1 全画。
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        var totalSegments = 0
+        for ref in monthsList {
+            for day in 1..<daysInMonth(ref)
+            where (day - 1) % columnsPerRow != columnsPerRow - 1
+                && !isFuture(ref, day: day + 1)
+                && count(ref, day: day) > 0 && count(ref, day: day + 1) > 0 {
+                totalSegments += 1
+            }
+        }
+        var segmentIndex = 0
         for (index, ref) in monthsList.enumerated() {
             for day in 1..<daysInMonth(ref) {
                 guard (day - 1) % columnsPerRow != columnsPerRow - 1,
                       !isFuture(ref, day: day + 1),
                       count(ref, day: day) > 0,
                       count(ref, day: day + 1) > 0 else { continue }
+                defer { segmentIndex += 1 }
+                let segmentStart = totalSegments > 0 ? CGFloat(segmentIndex) / CGFloat(totalSegments) : 0
+                guard lineProgress > segmentStart else { continue }
+                let segmentFraction = totalSegments > 0
+                    ? min(max((lineProgress - segmentStart) * CGFloat(totalSegments), 0), 1) : 1
                 let a = center(monthIndex: index, day: day, geo: geo)
                 let b = center(monthIndex: index, day: day + 1, geo: geo)
+                let end = CGPoint(x: a.x + (b.x - a.x) * segmentFraction, y: a.y + (b.y - a.y) * segmentFraction)
                 let path = CGMutablePath()
                 path.move(to: a)
                 for step in 1...2 {
                     let t = CGFloat(step) / 3
+                    guard t < segmentFraction else { break }
                     let wobble = Self.jitter(seed: seed(ref, day: day, layer: 7, vertex: step)) * 0.35 * geo.scale
                     path.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + wobble))
                 }
-                path.addLine(to: b)
+                path.addLine(to: end)
                 context.addPath(path)
                 context.setStrokeColor(BearyColors.alpha(ink, 0.38).cgColor)
                 context.setLineWidth(0.9 * geo.scale)

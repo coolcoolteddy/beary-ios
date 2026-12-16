@@ -252,6 +252,45 @@ extension UIView {
         addGestureRecognizer(press)
     }
 
+    /// 回顾模块卡按压：整卡缩 0.98（按下 0.1s／松开 0.18s），
+    /// 触摸落在卡内按钮上时不叠加（按钮自带 0.95 反馈）。
+    func bearyAddCardPressFeedback() {
+        let press = BearyCardPressGestureRecognizer(target: self, action: #selector(bearyCardPressChanged(_:)))
+        press.minimumPressDuration = 0
+        press.cancelsTouchesInView = false
+        press.delaysTouchesBegan = false
+        press.delaysTouchesEnded = false
+        addGestureRecognizer(press)
+    }
+
+    @objc func bearyCardPressChanged(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            if BearyMotion.animated(true) {
+                UIView.animate(withDuration: BearyMotion.cardPressDown, delay: 0,
+                               options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+                    self.transform = CGAffineTransform(scaleX: 0.98, y: 0.98)
+                })
+            } else {
+                alpha = 0.9
+            }
+        case .ended, .cancelled, .failed:
+            if BearyMotion.animated(true) {
+                UIView.animate(withDuration: BearyMotion.cardPressRelease, delay: 0,
+                               usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0,
+                               options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+                    self.transform = .identity
+                    self.alpha = 1
+                })
+            } else {
+                transform = .identity
+                alpha = 1
+            }
+        default:
+            break
+        }
+    }
+
     @objc func bearyRowPressChanged(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
@@ -261,5 +300,23 @@ extension UIView {
         default:
             break
         }
+    }
+}
+
+
+/// 模块卡按压手势：触摸起点在 UIControl 内时不接收，避免与按钮反馈叠缩。
+private final class BearyCardPressGestureRecognizer: UILongPressGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first, let hit = view?.hitTest(touch.location(in: view), with: event) {
+            var current: UIView? = hit
+            while let candidate = current, candidate !== view {
+                if candidate is UIControl {
+                    state = .failed
+                    return
+                }
+                current = candidate.superview
+            }
+        }
+        super.touchesBegan(touches, with: event)
     }
 }

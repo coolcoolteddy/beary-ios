@@ -311,6 +311,22 @@ class BearyProfileViewController: UIViewController {
         return stackValue
     }()
 
+    /// 回顾整页空态（语料到齐且零篇时整页只显它，不逐卡空态）。
+    let modulesEmptyStateView: BearyStateView = {
+        let stateView = BearyStateView()
+        stateView.translatesAutoresizingMaskIntoConstraints = false
+        stateView.isHidden = true
+        stateView.configure(kind: .empty,
+                            title: NSLocalizedString("profile.modules.empty_title", comment: ""),
+                            subtitle: nil,
+                            iconName: "icon_grid_four",
+                            actionTitle: nil,
+                            mood: .review)
+        return stateView
+    }()
+    /// 模块入场只播一次（错峰淡入上移）；数据刷新不重播。
+    var modulesEntrancePlayed = false
+
     /// 写作统计卡：2×2 小数字格 + 最常用心情 / 天气行（小数字，不做报表）。
     let statsCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.writing_stats_title", comment: ""))
     /// 写作热力图模块：GitHub 式 27 周 × 7 天格子，放写作统计卡上方（预览 v5 定版）。
@@ -906,6 +922,10 @@ class BearyProfileViewController: UIViewController {
         super.viewWillAppear(animated)
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
+        playModulesEntranceIfNeeded()
+        if !modulesEmptyStateView.isHidden {
+            modulesEmptyStateView.replayMoodAnimationIfNeeded()
+        }
         chromeScrollTracker.reset()
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }

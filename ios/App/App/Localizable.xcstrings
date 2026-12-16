@@ -4,4 +4,5 @@
 "timeline.composer.add_weather":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add weather"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"添加天气"}}}},
 "composer.weather_clear":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Clear weather"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"清除天气"}}}},
 "composer.weather_picker_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Weather"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"天气"}}}},
-"settings.privacy.auto_weather_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Auto weather"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自动获取天气"}}}}},"version":"1.0"}
+"settings.privacy.auto_weather_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Auto weather"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自动获取天气"}}}},
+"profile.modules.empty_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write your first entry, and this page will slowly grow."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写下第一篇，这里慢慢长出来。"}}}}},"version":"1.0"}
