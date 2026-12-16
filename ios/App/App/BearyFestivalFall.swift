@@ -922,7 +922,7 @@ final class BearyChristmasSnowCapView: UIImageView {
     static func install(on target: UIView, in host: UIView,
                         height: CGFloat, overlap: CGFloat,
                         horizontalInset: CGFloat = 0) -> BearyChristmasSnowCapView {
-        let cap = BearyChristmasSnowCapView()
+        let cap = BearyChristmasSnowCapView(frame: .zero)
         cap.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(cap)
         NSLayoutConstraint.activate([
@@ -1067,7 +1067,7 @@ enum BearyChristmasSnow {
         let devForced = BearyFestivalPeriodDevOverride.isOn
         guard devForced || !hasSnowedThisSession else { return nil }
         if !devForced { hasSnowedThisSession = true }
-        let overlay = BearyChristmasSnowOverlayView()
+        let overlay = BearyChristmasSnowOverlayView(frame: .zero)
         overlay.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(overlay)
         NSLayoutConstraint.activate([
