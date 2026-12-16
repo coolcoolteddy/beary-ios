@@ -217,7 +217,8 @@ enum BearyCorners {
     /// 存量散写随各页批次收口，本支不逐处迁。
     static let small: CGFloat = 8
     static let single: CGFloat = 12
-    /// 选项弹窗微明度分组卡圆角（2026-12-14 Li 定）：16。
+    /// 弹窗内微明度分组卡圆角（2026-12-14 Li 定）：16。
+    /// 页面分组卡（设置页及同类行分组）走 single 12，勿用本档（2026-12-16 Li 定）。
     static let groupedCard: CGFloat = 16
 }
 

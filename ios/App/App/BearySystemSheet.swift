@@ -867,7 +867,7 @@ final class BearySheetKeyboardAvoidance {
 }
 
 /// 底部弹窗里的分组卡片（Threads 式分组，2026-11-30 Li 定）：
-/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、圆角 single（12）。
+/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、圆角 groupedCard（16，弹窗分组卡档）。
 /// 放本文件里：底部 sheet 的共用基础设施已在此，不另开文件（新文件须在工程里逐 target 注册）。
 /// 卡片无描边（2026-12-06 Li 定：分层只用颜色微明度区分，不加描边框）：
 /// 浅色卡白对弹窗底 surface3 #F5F5F5 约 1.09:1、深色 surface2 对 #18181C 约 1.13:1，
@@ -881,7 +881,7 @@ final class BearySheetCardView: UIView {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = BearyColors.sheetCard
-        layer.cornerRadius = BearyCorners.single
+        layer.cornerRadius = BearyCorners.groupedCard
         clipsToBounds = true
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical

@@ -1150,7 +1150,7 @@ extension BearyDetailViewController {
         view.layoutIfNeeded()
         let card = UIView(frame: startFrame.insetBy(dx: BearySpace.lg, dy: BearySpace.sm))
         card.backgroundColor = BearyColors.surface1
-        card.layer.cornerRadius = BearyCorners.groupedCard
+        card.layer.cornerRadius = BearyCorners.single
         BearyShadow.applyRaised(to: card.layer)
         card.isUserInteractionEnabled = false
         var labelX = BearySpace.lg

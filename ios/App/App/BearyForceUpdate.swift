@@ -399,7 +399,6 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         // 行间 1px 分隔线；字色都走 ink（稍后是取消等价项、垫底即可）。
         let card = BearySheetCardView()
         card.backgroundColor = BearyColors.sheetCard
-        card.layer.cornerRadius = BearyCorners.groupedCard
         let updateRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.update_now", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
         updateRow.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
         updateRow.bearyAddPressFeedback()
