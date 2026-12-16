@@ -1300,12 +1300,12 @@ final class BearyTimelineCell: UITableViewCell {
         timelineTagsScrollView.accessibilityElementsHidden = locked
     }
 
-    /// 泡沫区域贴合（2026-12-14 Li 定）：文字块／图片区／引用卡／
+    /// 圆点遮罩区域贴合（2026-12-14 Li 定）：文字块／图片区／引用卡／
     /// 位置标签小片各一层，区域间留白清晰。layout 时按各子视图实际
     /// frame 换算到遮罩坐标系；隐藏或零高的行不产区域。
     private func updateLockFoamRegions() {
         guard lockBlurView.bounds.width > 1 else { return }
-        var rects: [CGRect] = []
+        var rects: [BearyDiaryLockBlurView.Region] = []
         func frameInFoam(_ view: UIView) -> CGRect? {
             guard !view.isHidden, view.bounds.height > 1 else { return nil }
             return view.convert(view.bounds, to: lockBlurView)
@@ -1313,27 +1313,27 @@ final class BearyTimelineCell: UITableViewCell {
         // 文字块：标题（藏时正文）顶到正文底，横向撑满遮罩宽。
         let textTop = frameInFoam(titleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
         if let textTop, let contentFrame = frameInFoam(contentLabel) {
-            rects.append(CGRect(x: 0, y: max(0, textTop - 2),
+            rects.append(.init(rect: CGRect(x: 0, y: max(0, textTop - 2),
                                 width: lockBlurView.bounds.width,
-                                height: contentFrame.maxY + 6 - max(0, textTop - 2)))
+                                height: contentFrame.maxY + 6 - max(0, textTop - 2)), kind: .text))
         }
         // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满）。
         if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(thumbsScrollView) {
-            rects.append(imageFrame)
+            rects.append(.init(rect: imageFrame, kind: .image))
         }
         // 引用卡单独一片。
         if let quoteFrame = frameInFoam(quoteCard) {
-            rects.append(CGRect(x: 0, y: quoteFrame.minY - 4,
+            rects.append(.init(rect: CGRect(x: 0, y: quoteFrame.minY - 4,
                                 width: lockBlurView.bounds.width,
-                                height: quoteFrame.height + 8))
+                                height: quoteFrame.height + 8), kind: .text))
         }
         // 位置＋标签小片：两行并集。
         let footFrames = [frameInFoam(timelineLocationStack), frameInFoam(timelineTagsScrollView)].compactMap { $0 }
         if let first = footFrames.first {
             let union = footFrames.dropFirst().reduce(first) { $0.union($1) }
-            rects.append(CGRect(x: 0, y: union.minY - 4,
+            rects.append(.init(rect: CGRect(x: 0, y: union.minY - 4,
                                 width: lockBlurView.bounds.width,
-                                height: union.height + 8))
+                                height: union.height + 8), kind: .meta))
         }
         lockBlurView.setRegions(rects)
     }
