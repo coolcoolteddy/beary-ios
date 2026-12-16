@@ -484,7 +484,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentSectionDividerView = UIView()
     let commentsTitleLabel = UILabel()
     let commentsListStack = UIStackView()
-    let commentsEmptyLabel = UILabel()
+    /// 评论区块空态（2026-12-17 Li 选 A＋小物件漂浮，再轻一点、
+    /// 小物件去色）：暖色圆底官方 comment 图标居中＋一句文案＋三件
+    /// 中性灰小物件轻轻漂浮，无评论时显、有评论即藏；高度自适应。
+    let commentsEmptyView = BearyCommentsEmptyView()
     /// 评论加载失败重试行：失败时替代空态文案，点按重拉，不许装作没评论。
     let commentsRetryButton = BearyHit44Button(type: .system)
     let commentInputTextView = UITextView()
@@ -653,6 +656,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         titleGIFOverlay.setVisible(true)
         bodyMoodOverlay.setVisible(true)
         titleMoodOverlay.setVisible(true)
+        commentsEmptyView.setPageVisible(true)
         refreshGIFOverlays()
         // 停留计时：只在首次出现时起计；其上再弹灯箱／picker 后回页不重置。
         if dwellStart == nil && !dwellReported {
@@ -667,6 +671,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         titleGIFOverlay.setVisible(false)
         bodyMoodOverlay.setVisible(false)
         titleMoodOverlay.setVisible(false)
+        commentsEmptyView.setPageVisible(false)
         // 只在详情本身被 dismiss 时上报与回调（其上弹灯箱／picker 不触发）。
         guard isBeingDismissed else { return }
         // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，
