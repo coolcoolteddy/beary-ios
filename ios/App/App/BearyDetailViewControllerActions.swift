@@ -17,6 +17,7 @@ extension BearyDetailViewController {
     // MARK: - 动作
 
     @objc func closeTapped() {
+        BearySoundPlayer.suppressNavigationSounds()
         dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 

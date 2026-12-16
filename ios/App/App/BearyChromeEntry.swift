@@ -342,6 +342,7 @@ extension BearyChromeViewController {
             self?.presentTagPage(tag: tag)
         }
         detail.onRequireLogin = { [weak self] in self?.presentLoginGate() }
+        BearySoundPlayer.suppressNavigationSounds()
         topmostViewController().present(detail, animated: BearyMotion.animated(true))
         return detail
     }

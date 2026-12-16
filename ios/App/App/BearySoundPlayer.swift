@@ -79,8 +79,24 @@ enum BearySoundPlayer {
         schedulePrewarmIfNeeded()
     }
 
+    /// 导航转场抑制窗（2026-12-16 Li 报进出详情页有莫名音效）：详情页
+    /// 本身无音效触发点，全仓 play 只在删除/写日记/登录/表情/拒绝/发布
+    /// 成功等有意义事件；进出详情时来源页重入与转场手势可能间接触发
+    /// 上述事件的延迟音，听着像导航音。转场开始时开窗，窗内 play 直接
+    /// 丢弃（不排队补播），有意义事件在窗外照常响。
+    private static var navigationSuppressUntil: TimeInterval = 0
+    static func suppressNavigationSounds(duration: TimeInterval = 0.6) {
+        poolLock.lock()
+        navigationSuppressUntil = max(navigationSuppressUntil, ProcessInfo.processInfo.systemUptime + duration)
+        poolLock.unlock()
+    }
+
     static func play(_ sound: BearySound) {
         guard isEnabled else { return }
+        poolLock.lock()
+        let suppressed = ProcessInfo.processInfo.systemUptime < navigationSuppressUntil
+        poolLock.unlock()
+        guard !suppressed else { return }
         // 审计动效组：后台/锁屏不播音效（此前无此守卫；前台用户操作触发时恒为 active）。
         guard UIApplication.shared.applicationState == .active else { return }
         // 审计动效组：高频短音 0.1s 节流——同音 0.1s 内重复触发直接丢弃

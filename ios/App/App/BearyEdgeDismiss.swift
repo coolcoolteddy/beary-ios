@@ -642,6 +642,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 } else {
                     // 1:1 跟手改版：松手过阈值走正常 dismiss，退场弹簧动画从手指
                     // 停下的位置接管；提前插入的底层画面按 R14 交接口径由 animator 接管。
+                    BearySoundPlayer.suppressNavigationSounds()
                     presented.dismiss(animated: BearyMotion.animated(true))
                 }
             } else if activeFlight != nil {
