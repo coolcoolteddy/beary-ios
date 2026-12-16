@@ -116,7 +116,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier, for: indexPath) as? BearyTimelineCell else {
             return UITableViewCell()
         }
-        cell.configure(entry: sections[indexPath.section].entries[entryRow])
+        cell.configure(entry: sections[indexPath.section].entries[entryRow],
+                       showsPinnedDate: isPinnedSection(indexPath.section, in: sections))
         // 第 14 项 B + 2026-10-31 同日竖线不断：首行 top 0、末行 bottom -8、
         // 中间行 0/0——同日各篇的线在 cell 交界处相接、连续贯通。
         cell.setTimelineLineEdges(

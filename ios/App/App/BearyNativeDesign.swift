@@ -1007,10 +1007,10 @@ enum BearyGlass {
 
 
 /// 渐进模糊（规范 §6 滚动交界）：毛玻璃＋渐变遮罩，模糊从贴体处最强、向内容方向渐弱至透明。
-/// 底栏垫 v2（Li 2026-12-14 19:20 点头）：只留分段胶囊后方一小块——宽为胶囊宽＋两侧
-/// 羽化边距，底边贴屏幕底边强度 1、向上 smoothstep 渐弱约 150pt 消失，横向两侧
-/// 40pt 羽化、胶囊宽内平台，两侧内容保持清晰；深色叠黑 tint 压暗、浅色叠白 tint，
-/// 不再全宽横贯（旧全宽垫在深色下把亮内容扩散成横贯亮带、读作发光）。
+/// 底栏垫（Li 2026-12-16 定全宽）：铺满屏幕宽度（+ 号橙钮区域也在
+/// 渐变内），底边贴屏幕底边强度 1、向上 smoothstep 渐弱约 150pt
+/// 消失，横向不羽化（到边即满强度）；深色叠黑 tint 压暗（0.62，
+/// 文字滚到底栏区被压暗可读、亮内容不扩散成发光带）、浅色叠白 tint。
 /// 材质 systemUltraThinMaterial（小半径模糊，扩散不远）；Reduce Transparency 开启
 /// 直接隐藏垫片（不回退实色，免深色再成亮带）。
 /// 垫片永不拦截触摸；遮罩烘焙为静态 alpha 图（纵横 smoothstep 相乘），尺寸/缩放
@@ -1021,8 +1021,6 @@ enum BearyGlass {
 enum BearyProgressiveBlur {
     /// 垫片高：底边最强、向上渐弱至此高度完全消失。
     static let padHeight: CGFloat = 150
-    /// 横向羽化宽：垫宽＝胶囊宽＋两侧各一份羽化。
-    static let featherWidth: CGFloat = 40
 
     enum Fade {
         /// 贴体边在下、向上方内容渐弱（底栏）。现行唯一方向。
@@ -1086,7 +1084,7 @@ final class BearyProgressiveBlurView: UIView {
         tint.isUserInteractionEnabled = false
         tint.backgroundColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
-                ? UIColor.black.withAlphaComponent(0.45)
+                ? UIColor.black.withAlphaComponent(0.62)
                 : UIColor.white.withAlphaComponent(0.18)
         }
         tint.translatesAutoresizingMaskIntoConstraints = false
@@ -1133,13 +1131,12 @@ final class BearyProgressiveBlurView: UIView {
     }
 
     /// 烘焙遮罩：纵向底边强度 1、向上 smoothstep 渐弱至顶边 0；
-    /// 横向两侧 featherWidth 内 smoothstep 羽化、中间平台；两者相乘。
+    /// 横向全宽满强度不羽化（Li 2026-12-16 全宽定版）。
     private static func bakeMask(size: CGSize, scale: CGFloat) -> CGImage? {
         let width = max(1, Int((size.width * scale).rounded()))
         let height = max(1, Int((size.height * scale).rounded()))
         // CALayer.mask 只认 alpha：强度写进 RGBA 的 alpha 通道（预乘白）。
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let feather = Double(BearyProgressiveBlur.featherWidth * scale)
         func smoothstep(_ t: Double) -> Double {
             let x = min(max(t, 0), 1)
             return x * x * (3 - 2 * x)
@@ -1148,9 +1145,7 @@ final class BearyProgressiveBlurView: UIView {
             // row 0 在顶：距底边越近越强，底边行强度 1。
             let vertical = smoothstep(Double(row + 1) / Double(height))
             for column in 0..<width {
-                let left = smoothstep(Double(column + 1) / feather)
-                let right = smoothstep(Double(width - column) / feather)
-                let alpha = vertical * min(left, right)
+                let alpha = vertical
                 let value = UInt8((alpha * 255).rounded())
                 let offset = (row * width + column) * 4
                 pixels[offset] = value
