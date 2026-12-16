@@ -361,6 +361,13 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
+        // 滚动区高贴内容高（2026-12-16 Li 真机：说明与选项卡中间
+        // 空一大块）：detent 若比内容高一截，多出的高度原先全堆进
+        // 滚动区成空隙；贴住后多余高度只能进按钮组均分，不再空。
+        // 封顶压短时 999 先断、滚动区塌短纵滚，长内容口径不变。
+        let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
+        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        scrollHeight.isActive = true
         NSLayoutConstraint.activate([
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),

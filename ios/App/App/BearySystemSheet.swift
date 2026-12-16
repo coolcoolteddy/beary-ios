@@ -212,7 +212,13 @@ enum BearySystemSheet {
                 target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
             ).height)
         }
-        height += bottomPadding + vc.view.safeAreaInsets.bottom + extraBottomInset
+        // 安全区只算悬浮口径一份（2026-12-16 Li 真机：语言弹窗说明与
+        // 选项卡中间空一大块）：系统 sheet 的 view 安全区底可能仍是
+        // 窗口的 34（additionalSafeAreaInsets 压到 16 未生效），量高
+        // 若照单全收，detent 比内容高一截，多出的高度全堆进滚动区
+        // 成空隙。封顶 floatingBottomSafeArea，与进场前 extra 传值
+        // 同口径，进场前后量高一致；iPad 安全区底为 0 不受影响。
+        height += bottomPadding + min(vc.view.safeAreaInsets.bottom, floatingBottomSafeArea) + extraBottomInset
         let preferred = CGSize(width: width, height: height)
         if vc.preferredContentSize != preferred {
             vc.preferredContentSize = preferred
@@ -393,7 +399,6 @@ enum BearySystemSheet {
         private let contentMask = CAShapeLayer()
         private var lastCardInRoot: CGRect?
         private var lastShadowSize: CGSize?
-        private var lastPlateCardRect: CGRect?
         /// 跟随宿主 presentation 位置：呈现/退场动画与下滑拖动动的是
         /// 系统宿主，sheetView 在宿主内的 frame 不变，KVO center 跟不
         /// 到；displayLink 采样宿主 presentation frame 的偏移，阴影
@@ -413,8 +418,7 @@ enum BearySystemSheet {
         /// 轮廓 mask，留边才真透明露出压暗背景；不用 clear（颜色在
         /// 内层 material，外层清色无效）、不用 hidden（抓手可能在
         /// 底板子树里）。抓手在顶部中央、落在裁切轮廓内，不受影响。
-        private let backgroundMask = CAShapeLayer()
-        private weak var maskedBackground: UIView?
+        private var maskedBackgrounds: [UIView: CAShapeLayer] = [:]
         /// 键盘升档两侧垫色（2026-12-14 Li 定）：放大贴边后卡左右
         /// 留边 8 露系统底板色、与卡面不一致；pad 垫满宿主框、
         /// 色取 sheet 底色，上圆角同卡顶，键盘态显示、收起隐藏，
@@ -646,33 +650,42 @@ enum BearySystemSheet {
             }
             guard host.superview === containerView,
                   let hostIndex = containerView.subviews.firstIndex(of: host) else { return }
+            // 系统底板可能不止一层（material＋描边层），且框可能比宿主
+            // 大一圈（贴到容器底、宿主悬浮内缩 8）：只裁认出的一层、
+            // 或尺寸容差太严漏裁，漏掉的那层就以系统单值圆角 28 露在
+            // 内容轮廓外成双层边（2026-12-16 Li 真机：弹窗底部一圈
+            // 旧圆角 rim，里面颜色换了底还是原来那样）。宿主之前、
+            // 与宿主框相交且尺寸相近的系统层一律同轮廓裁剪；自加的
+            // scrim／pad／shadow 排除，全屏压暗层尺寸对不上自然排除。
             let candidates = containerView.subviews[..<hostIndex].filter { candidate in
                 candidate !== shadowView
-                    && abs(candidate.frame.width - host.frame.width) <= 2 // beary-lint: allow（底板尺寸识别容差）
-                    && abs(candidate.frame.height - host.frame.height) <= 2 // beary-lint: allow（底板尺寸识别容差）
+                    && candidate !== padView
+                    && candidate !== scrimView
+                    && candidate.frame.intersects(host.frame)
+                    && abs(candidate.frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
+                    && candidate.frame.height >= host.frame.height - 2 // beary-lint: allow（底板尺寸识别容差）
+                    && candidate.frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
             }
-            guard let background = candidates.first(where: {
-                String(describing: type(of: $0)).contains("Background")
-            }) ?? candidates.first else { return }
-            if maskedBackground !== background {
-                if let old = maskedBackground, old.layer.mask === backgroundMask {
-                    old.layer.mask = nil
-                }
-                maskedBackground = background
-                lastPlateCardRect = nil
+            // 已裁层里不在候选中的摘 mask（系统换底板时旧层不残留）。
+            for (view, mask) in maskedBackgrounds where !candidates.contains(view) {
+                if view.layer.mask === mask { view.layer.mask = nil }
+                maskedBackgrounds.removeValue(forKey: view)
             }
-            // 卡框已是 container 坐标，落到底板自身坐标系；只在卡框
-            // 变化或 mask 被系统换掉时写，displayLink 空转不重设。
-            let cardInBackground = cardFrame.offsetBy(
-                dx: background.bounds.minX - background.frame.minX,
-                dy: background.bounds.minY - background.frame.minY
-            )
-            if background.layer.mask !== backgroundMask || lastPlateCardRect != cardInBackground {
-                lastPlateCardRect = cardInBackground
-                backgroundMask.frame = background.bounds
-                backgroundMask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
-                if background.layer.mask !== backgroundMask {
-                    background.layer.mask = backgroundMask
+            for background in candidates {
+                let mask = maskedBackgrounds[background] ?? CAShapeLayer()
+                maskedBackgrounds[background] = mask
+                // 卡框已是 container 坐标，落到底板自身坐标系；只在
+                // 卡框变化或 mask 被系统换掉时写，displayLink 空转不重设。
+                let cardInBackground = cardFrame.offsetBy(
+                    dx: background.bounds.minX - background.frame.minX,
+                    dy: background.bounds.minY - background.frame.minY
+                )
+                if background.layer.mask !== mask || mask.path?.boundingBox != cardInBackground {
+                    mask.frame = background.bounds
+                    mask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
+                    if background.layer.mask !== mask {
+                        background.layer.mask = mask
+                    }
                 }
             }
         }
@@ -883,10 +896,10 @@ enum BearySystemSheet {
             restoreBackground()
             observations.forEach { $0.invalidate() }
             observations = []
-            if let maskedBackground = maskedBackground, maskedBackground.layer.mask === backgroundMask {
-                maskedBackground.layer.mask = nil
+            for (view, mask) in maskedBackgrounds where view.layer.mask === mask {
+                view.layer.mask = nil
             }
-            maskedBackground = nil
+            maskedBackgrounds.removeAll()
             // 内容 mask 是本 handler 按呈现期卡框装的，摘掉免同一 VC
             // 复用再呈现时残留旧框（configure 会重装悬浮裁剪）。
             if let sheetView = sheet?.view, sheetView.layer.mask === contentMask {
