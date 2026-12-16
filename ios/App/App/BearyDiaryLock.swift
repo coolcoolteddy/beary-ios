@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 日记上锁（2026-12-11 Li 定）=====
 // 与暗格不同：上锁的日记依旧留在时间线（标题／正文／图片／位置标签分区域盖
-// 剧透泡沫＋时间行小锁，时间／菜单／操作行清晰），
+// 圆点遮罩＋时间行小锁，时间／菜单／操作行清晰），
 // 点开、编辑、删除、看快照、引用都要先过 Face ID；置顶、收藏不露内容，不用验。
 // 验证复用应用锁同款 LAContext（BearyAppLockSettings.evaluate，生物识别或
 // 设备密码均可，取消／失败返回 false、无跳过）；每次点开都验，不做会话内免验。
@@ -249,7 +249,7 @@ enum BearyDiaryLock {
 
     // MARK: - 泡沫消散注册表
 
-    /// 在屏泡沫遮罩弱注册表（entryId → 遮罩）：验锁通过后按 id 找到可见
+    /// 在屏圆点遮罩弱注册表（entryId → 遮罩）：验锁通过后按 id 找到可见
     /// 那张卡播逐行消散；同篇多卡同屏（时间线＋个人页）取在 window 里的
     /// 一张播，其余靠揭示态在下次 configure 时直接露。复用／离屏即注销，
     /// 防串篇。
@@ -270,7 +270,7 @@ enum BearyDiaryLock {
         foamViewsByEntryId.removeValue(forKey: entryId)
     }
 
-    /// 验锁通过后播泡沫逐行消散，播完调 completion（调用方再进详情／
+    /// 验锁通过后播圆点逐行消散，播完调 completion（调用方再进详情／
     /// 灯箱）；找不到在屏遮罩（深链／搜索直达）或减动效时立即 completion，
     /// 不拖慢导航。
     static func dissolveFoamIfVisible(entry: Entry, completion: @escaping () -> Void) {
@@ -360,32 +360,51 @@ enum BearyDiaryLock {
     }
 }
 
-// MARK: - 剧透泡沫遮罩（2026-12-14 Li 定）
+// MARK: - 圆点隐私遮罩（2026-12-16 Li 定，预览 v3）
 
-/// 上锁卡片的剧透泡沫遮罩：分区域贴合（文字块／图片区／位置标签小片
+/// 上锁卡片的圆点遮罩：分区域贴合（文字块／图片区／位置标签小片
 /// 各一层，区域间留白清晰，时间／菜单／操作行不糊），每层 =
-/// systemThinMaterial 真模糊兜底（现行已验读不出笔画）＋一层半透明纱
-/// 再降对比＋细颗粒泡沫做质感（2026-12-16 Li 选 A 版：颗粒直径
-/// 1.7–5.2pt、主体 2–3pt、每颗各自微漂微闪，无整层平移轮播感；
-/// 旧大圆泡平铺纹理整层漂移作废）。泡沫只是质感、不可读靠模糊＋纱，
-/// 不靠粒子密度硬遮。颗粒 CAEmitterLayer 发射，只在可见卡跑，
-/// 离屏／退后台／低电量／减动效冻结为静态颗粒；
-/// 区域数 ≤4（通常 2–3），backdrop blur 次数随区域数走，真机滚动帧率待验。
+/// systemThinMaterial 真模糊底（只剩色块轮廓）＋一层半透明纱
+/// 再降对比＋大小不一的小圆点代替内容（文字段小墨点按假行成簇、
+/// 词间留空，图片区大一号半透明彩点散布，位置标签点更小更灰）。
+/// 圆点不贴真实字位／词长／行长（假排版、伪随机簇长与段尾，
+/// 防按结构猜内容），边缘微不规则、无描边无高光，不像矢量图；
+/// 不可读靠模糊＋纱保底，不靠圆点密度硬遮。
+/// 圆点离屏一次性画成 3 张静态图分 3 组错相位微呼吸（透明度＋
+/// ±1pt 微漂＋极微缩放，周期 4.3／5.7／7.1 秒，2026-12-16 Li
+/// 要求加点微动效、三方定版），只动 transform／opacity；
+/// 只在可见卡跑，离屏／退后台／低电量／减动效冻结为静态圆点。
+/// 区域数 ≤4（通常 2–3），backdrop blur 次数随区域数走。
 /// 圆角裁切的四角必须落在字形外的空白区：cell 传区域 rect 时四边外扩到
 /// 内容周围的留白里，圆角切掉的只是空白，不露未模糊的笔画尖。
-/// 减透明度时纱换实体色垫满，保证不可读；减动效颗粒静止、不播消散、直接露出。
+/// 减透明度时纱换实体色垫满，保证不可读；减动效圆点静止、不播消散、直接露出。
 final class BearyDiaryLockBlurView: UIView {
 
-    /// 单个泡沫区域：外层承接消散 mask，内层 clipView 做圆角裁切，
+    /// 区域种类：决定圆点排法（文字成簇／图片散布／小片更小更灰）。
+    enum RegionKind: Equatable {
+        case text
+        case image
+        case meta
+    }
+
+    struct Region: Equatable {
+        let rect: CGRect
+        let kind: RegionKind
+    }
+
+    /// 单个遮罩区域：外层承接消散 mask，内层 clipView 做圆角裁切，
     /// 两者分层避免 mask 与 masksToBounds 互相干扰（Muse 核对指出须分开）。
     private final class RegionView: UIView {
         let clipView = UIView()
         let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
         let veilView = UIView()
-        let emitterLayer = CAEmitterLayer()
-        private var emitterArea: CGFloat = 0
-        private var emitterDark: Bool?
+        /// 圆点分 3 组静态图层，错相位微呼吸（见类注释）。
+        let dotLayers: [CALayer] = (0..<3).map { _ in CALayer() }
+        var kind: RegionKind = .text
+        private var renderedKey: String?
+        private var dark: Bool?
         private var drifting = false
+        private var driftPhase: TimeInterval = 0
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -402,32 +421,58 @@ final class BearyDiaryLockBlurView: UIView {
                 sub.isUserInteractionEnabled = false
                 clipView.addSubview(sub)
             }
-            emitterLayer.emitterShape = .rectangle
-            emitterLayer.renderMode = .unordered
-            clipView.layer.addSublayer(emitterLayer)
+            for layer in dotLayers {
+                layer.frame = clipView.bounds
+                layer.contentsGravity = .resize
+                clipView.layer.addSublayer(layer)
+            }
         }
 
-        /// 静息微动：颗粒各自低速漂移＋透明度微闪（发射器参数），
-        /// 不是整层平移。启停靠冻结／恢复发射器时钟：停时颗粒
-        /// 原地静止（减动效／低电量／离屏仍是满铺静态泡沫，
-        /// 不消失），恢复时从冻结时刻续跑，不跳变不重铺。
-        func startDrift(phase _: TimeInterval) {
+        /// 微动：3 组圆点错相位呼吸（透明度 0.84↔1、微漂 ±1pt、
+        /// 缩放 0.996↔1.006），周期互质防机械同步；只动
+        /// transform／opacity，静态图不重绘。停时摘动画回终值，
+        /// 圆点原地静止不消失。
+        func startDrift(phase: TimeInterval) {
+            driftPhase = phase
             guard !drifting else { return }
             drifting = true
-            let paused = emitterLayer.timeOffset
-            emitterLayer.speed = 1
-            emitterLayer.timeOffset = 0
-            emitterLayer.beginTime = 0
-            let timeSincePause = emitterLayer.convertTime(CACurrentMediaTime(), from: nil) - paused
-            emitterLayer.beginTime = timeSincePause
+            let periods: [TimeInterval] = [4.3, 5.7, 7.1]
+            let drifts: [(CGFloat, CGFloat)] = [(1, 0.6), (-0.8, 1), (0.6, -1)]
+            for (index, layer) in dotLayers.enumerated() {
+                let period = periods[index]
+                let begin = CACurrentMediaTime() - phase - Double(index) * 1.37
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.84
+                fade.toValue = 1
+                fade.duration = period / 2
+                fade.autoreverses = true
+                fade.repeatCount = .infinity
+                fade.beginTime = begin
+                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                layer.add(fade, forKey: "dotBreath")
+                let move = CABasicAnimation(keyPath: "transform")
+                move.fromValue = CATransform3DMakeTranslation(-drifts[index].0, -drifts[index].1, 0)
+                move.toValue = CATransform3DScale(
+                    CATransform3DMakeTranslation(drifts[index].0, drifts[index].1, 0),
+                    1.006, 1.006, 1)
+                move.duration = period / 2
+                move.autoreverses = true
+                move.repeatCount = .infinity
+                move.beginTime = begin
+                move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                layer.add(move, forKey: "dotDrift")
+            }
         }
 
         func stopDrift() {
             guard drifting else { return }
             drifting = false
-            let paused = emitterLayer.convertTime(CACurrentMediaTime(), from: nil)
-            emitterLayer.speed = 0
-            emitterLayer.timeOffset = paused
+            for layer in dotLayers {
+                layer.removeAnimation(forKey: "dotBreath")
+                layer.removeAnimation(forKey: "dotDrift")
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+            }
         }
 
         required init?(coder: NSCoder) { return nil }
@@ -437,16 +482,13 @@ final class BearyDiaryLockBlurView: UIView {
             clipView.frame = bounds
             blurView.frame = clipView.bounds
             veilView.frame = clipView.bounds
-            emitterLayer.frame = clipView.bounds
-            emitterLayer.emitterPosition = CGPoint(x: clipView.bounds.midX,
-                                                   y: clipView.bounds.midY)
-            emitterLayer.emitterSize = clipView.bounds.size
-            rebuildEmitterIfNeeded()
+            for layer in dotLayers { layer.frame = clipView.bounds }
+            renderDotsIfNeeded()
         }
 
         func applyAppearance(dark: Bool) {
             if UIAccessibility.isReduceTransparencyEnabled {
-                // 减透明度：实体垫满，泡沫颗粒仍在上层保留质感。
+                // 减透明度：实体垫满，圆点仍在上层保留质感。
                 veilView.backgroundColor = dark
                     ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1)
                     : UIColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
@@ -457,64 +499,35 @@ final class BearyDiaryLockBlurView: UIView {
                     ? UIColor.black.withAlphaComponent(0.32)
                     : UIColor.white.withAlphaComponent(0.36)
             }
-            if emitterDark != dark {
-                emitterDark = dark
-                emitterArea = 0
-                rebuildEmitterIfNeeded()
+            if self.dark != dark {
+                self.dark = dark
+                renderedKey = nil
+                renderDotsIfNeeded()
             }
         }
 
-        /// 颗粒发射器：密度约 18 颗/100pt² 封顶（整卡约 6800 颗
-        /// 口径按区域面积分摊），直径五档 1.7–5.2pt 权重照预览，
-        /// 白／灰两色族（深色灰占比更高、颗粒改深灰底＋高光，
-        /// 不泛白）。寿命 7 秒、出生率＝目标颗数/寿命稳态满铺；
-        /// beginTime 提前一个寿命预铺满，首帧即满、不从空长起。
-        /// 面积变化超两成才重建，滚动复用不反复建层。
-        private func rebuildEmitterIfNeeded() {
-            let area = bounds.width * bounds.height
-            guard area > 1 else { return }
-            if emitterArea > 0, abs(area - emitterArea) / emitterArea < 0.2,
-               emitterLayer.emitterCells != nil { return }
-            emitterArea = area
-            let dark = emitterDark ?? false
-            let target = min(area * 0.18, 6800)
-            let lifetime: Float = 7
-            let totalRate = Float(target) / lifetime
-            let diameters: [CGFloat] = [1.7, 2.4, 3.2, 4.2, 5.2]
-            let weights: [Float] = [0.34, 0.32, 0.20, 0.10, 0.04]
-            let grayShare: Float = dark ? 0.6 : 0.45
-            var cells: [CAEmitterCell] = []
-            for (index, diameter) in diameters.enumerated() {
-                for gray in [false, true] {
-                    let cell = CAEmitterCell()
-                    cell.contents = BearyDiaryLockBlurView.foamSprite(
-                        dark: dark, gray: gray, large: diameter >= 4.2)?.cgImage
-                    cell.contentsScale = 3
-                    cell.scale = diameter / 12
-                    cell.birthRate = totalRate * weights[index] * (gray ? grayShare : 1 - grayShare)
-                    cell.lifetime = lifetime
-                    cell.lifetimeRange = 2
-                    cell.velocity = 0.35
-                    cell.velocityRange = 0.45
-                    cell.emissionRange = .pi * 2
-                    cell.alphaRange = 0.2
-                    cell.alphaSpeed = -0.015
-                    cells.append(cell)
-                }
+        /// 圆点静态图：尺寸／种类／深浅／纵向位置任一变才重画，
+        /// 滚动复用同尺寸直接命中缓存（见 dotImages 缓存）。
+        private func renderDotsIfNeeded() {
+            let size = bounds.size
+            guard size.width > 1, size.height > 1 else { return }
+            let key = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark ?? false)-\(Int(frame.minY.rounded()))"
+            guard key != renderedKey else { return }
+            renderedKey = key
+            let images = BearyDiaryLockBlurView.dotImages(
+                kind: kind, size: size, dark: dark ?? false,
+                seed: UInt64(bitPattern: Int64(key.hashValue)))
+            for (index, layer) in dotLayers.enumerated() {
+                layer.contents = images[index].cgImage
+                layer.contentsScale = images[index].scale
             }
-            emitterLayer.emitterCells = cells
-            // 预铺满后先冻结成静态；refreshDrift 判定可动再恢复。
-            let wasDrifting = drifting
-            emitterLayer.beginTime = CACurrentMediaTime() - Double(lifetime)
-            emitterLayer.speed = 0
-            emitterLayer.timeOffset = CACurrentMediaTime()
-            drifting = false
-            if wasDrifting { startDrift(phase: 0) }
+            // 重画后若在微动，动画挂在图层上不受 contents 影响，无须重起。
+            _ = driftPhase
         }
     }
 
     private var regionViews: [RegionView] = []
-    private var regionRects: [CGRect] = []
+    private var regions: [Region] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -547,7 +560,7 @@ final class BearyDiaryLockBlurView: UIView {
     }
 
     /// 微动启停总闸：上屏＋上锁可见＋非减动效＋非低电量
-    /// ＋App 在前台，五条全过才跑；任一不过冻结回静态颗粒。
+    /// ＋App 在前台，五条全过才跑；任一不过冻结回静态圆点。
     private func refreshDrift() {
         let shouldDrift = window != nil && !isHidden && lockedState == true
             && !UIAccessibility.isReduceMotionEnabled
@@ -566,54 +579,130 @@ final class BearyDiaryLockBlurView: UIView {
         return nil
     }
 
-    // MARK: - 泡沫颗粒图（预渲染小图）
+    // MARK: - 圆点静态图（离屏预渲染）
 
-    private static var foamSpriteCache: [String: UIImage] = [:]
+    private static var dotImageCache: [String: [UIImage]] = [:]
 
-    /// 12pt 颗粒图：圆体＋左上细高光，大颗粒右下淡阴影边给体积；
-    /// 发射器按直径档缩放。浅色白／灰两族，深色深灰底＋高光。
-    static func foamSprite(dark: Bool, gray: Bool, large: Bool) -> UIImage? {
-        let key = "\(dark)-\(gray)-\(large)"
-        if let cached = foamSpriteCache[key] { return cached }
-        let side: CGFloat = 12
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 3
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
-            let cg = ctx.cgContext
-            let body: UIColor
-            if dark {
-                body = gray ? UIColor(white: 0.30, alpha: 0.95)
-                            : UIColor(white: 0.45, alpha: 0.95)
-            } else {
-                body = gray ? UIColor(red: 0.82, green: 0.83, blue: 0.85, alpha: 0.95)
-                            : UIColor(red: 1, green: 0.99, blue: 0.96, alpha: 0.95)
-            }
-            cg.setFillColor(body.cgColor)
-            cg.fillEllipse(in: CGRect(x: 0.5, y: 0.5, width: side - 1, height: side - 1))
-            if large {
-                cg.setStrokeColor(UIColor.black.withAlphaComponent(dark ? 0.25 : 0.14).cgColor)
-                cg.setLineWidth(0.8)
-                cg.strokeEllipse(in: CGRect(x: 0.7, y: 0.7, width: side - 1.4, height: side - 1.4))
-            }
-            cg.setFillColor(UIColor.white.withAlphaComponent(0.9).cgColor)
-            cg.fillEllipse(in: CGRect(x: side * 0.24, y: side * 0.18,
-                                      width: side * 0.3, height: side * 0.3))
+    /// 确定性伪随机（LCG）：同尺寸同种子画同一张，复用不闪变；
+    /// 不读真实文字，簇长／段尾全是假的。
+    private struct DotRandom {
+        var state: UInt64
+        mutating func next() -> CGFloat {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((state >> 33) & 0xFFFFFF) / CGFloat(0xFFFFFF)
         }
-        foamSpriteCache[key] = image
-        return image
+        mutating func range(_ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            lo + next() * (hi - lo)
+        }
+    }
+
+    /// 画 3 组圆点图（微动错相位用）：每颗随机分到一组。
+    /// 文字：假行成簇（首行标题点大一号，其后正文行，末行随机
+    /// 段尾）；小片：更小更灰；图片：抖动网格大彩点半透明散布，
+    /// 底下模糊底透出原图色块，彩点只添质感不描轮廓。
+    static func dotImages(kind: RegionKind, size: CGSize,
+                          dark: Bool, seed: UInt64) -> [UIImage] {
+        let cacheKey = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark)-\(seed)"
+        if let cached = dotImageCache[cacheKey] { return cached }
+        var rng = DotRandom(state: seed | 1)
+        // 先算全部圆点（中心／直径／颜色），再分组落图。
+        var dots: [(center: CGPoint, diameter: CGFloat, color: UIColor)] = []
+        let ink = dark ? UIColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1)
+                       : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
+        switch kind {
+        case .text, .meta:
+            let meta = kind == .meta
+            let pitch: CGFloat = meta ? 11 : 13
+            var y: CGFloat = meta ? 8 : 11
+            var row = 0
+            while y < size.height - 4 {
+                let titleRow = !meta && row == 0 && size.height > 44
+                let isLast = y + pitch >= size.height - 4
+                // 末行随机段尾（假的，不跟真实行长）。
+                let rowEnd = isLast && row > 0
+                    ? size.width * rng.range(0.35, 0.85) : size.width - 8
+                var x: CGFloat = rng.range(6, 12)
+                while x < rowEnd {
+                    let cluster = Int(rng.range(3, 7.99))
+                    for _ in 0..<cluster {
+                        guard x < rowEnd else { break }
+                        let diameter = titleRow ? rng.range(5.6, 7.6)
+                            : meta ? rng.range(3, 4.4) : rng.range(3.8, 6)
+                        let alpha = meta ? rng.range(0.2, 0.34)
+                            : dark ? rng.range(0.3, 0.5) : rng.range(0.38, 0.6)
+                        dots.append((CGPoint(x: x, y: y + rng.range(-1, 1)),
+                                     diameter, ink.withAlphaComponent(alpha)))
+                        x += diameter + rng.range(2.4, 4.2)
+                    }
+                    x += rng.range(9, 15) // 词间留空（假词长）
+                }
+                y += pitch
+                row += 1
+            }
+        case .image:
+            // 降饱和暖色板，半透明盖在模糊底上，底色透出来定调。
+            let palette: [UIColor] = [
+                UIColor(red: 0.78, green: 0.52, blue: 0.42, alpha: 1),
+                UIColor(red: 0.55, green: 0.62, blue: 0.52, alpha: 1),
+                UIColor(red: 0.5, green: 0.58, blue: 0.68, alpha: 1),
+                UIColor(red: 0.82, green: 0.72, blue: 0.55, alpha: 1),
+                UIColor(red: 0.68, green: 0.55, blue: 0.62, alpha: 1),
+                UIColor(red: 0.6, green: 0.6, blue: 0.62, alpha: 1),
+            ]
+            var gy: CGFloat = 12
+            while gy < size.height - 6 {
+                var gx: CGFloat = 12
+                while gx < size.width - 6 {
+                    let roll = rng.next()
+                    let diameter = roll < 0.7 ? rng.range(8, 12)
+                        : roll < 0.95 ? rng.range(12, 15) : rng.range(15, 18)
+                    let color = palette[Int(rng.next() * CGFloat(palette.count)) % palette.count]
+                    dots.append((CGPoint(x: gx + rng.range(-6, 6),
+                                         y: gy + rng.range(-6, 6)),
+                                 diameter,
+                                 color.withAlphaComponent(rng.range(0.42, 0.66))))
+                    gx += 21
+                }
+                gy += 21
+            }
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        var groups: [[(center: CGPoint, diameter: CGFloat, color: UIColor)]] = [[], [], []]
+        for dot in dots {
+            groups[Int(rng.next() * 3) % 3].append(dot)
+        }
+        let images = groups.map { group in
+            UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                let cg = ctx.cgContext
+                var shapeRng = DotRandom(state: seed &+ 97)
+                for dot in group {
+                    // 边缘微不规则：宽高比抖动，无描边无高光。
+                    let w = dot.diameter * shapeRng.range(0.88, 1.12)
+                    let h = dot.diameter * shapeRng.range(0.88, 1.12)
+                    cg.setFillColor(dot.color.cgColor)
+                    cg.fillEllipse(in: CGRect(x: dot.center.x - w / 2,
+                                              y: dot.center.y - h / 2,
+                                              width: w, height: h))
+                }
+            }
+        }
+        if dotImageCache.count > 60 { dotImageCache.removeAll() }
+        dotImageCache[cacheKey] = images
+        return images
     }
 
     // MARK: - 区域布局
 
-    /// cell 在 layoutSubviews 传区域 rect（本视图坐标系）：文字／图片／
-    /// 位置标签。rect 未变不重摆；区域子视图按需增减复用。
-    func setRegions(_ rects: [CGRect]) {
+    /// cell 在 layoutSubviews 传区域（rect＋种类）：文字／图片／
+    /// 位置标签。未变不重摆；区域子视图按需增减复用。
+    func setRegions(_ newRegions: [Region]) {
         // 消散中不重摆区域（layout 触发会打断 mask 分带动画）。
         guard !dissolving else { return }
-        let cleaned = rects.filter { $0.width > 1 && $0.height > 1 }
-        guard cleaned != regionRects else { return }
-        regionRects = cleaned
+        let cleaned = newRegions.filter { $0.rect.width > 1 && $0.rect.height > 1 }
+        guard cleaned != regions else { return }
+        regions = cleaned
         while regionViews.count < cleaned.count {
             let region = RegionView()
             region.applyAppearance(dark: traitCollection.userInterfaceStyle == .dark)
@@ -622,8 +711,10 @@ final class BearyDiaryLockBlurView: UIView {
         }
         for (index, region) in regionViews.enumerated() {
             if index < cleaned.count {
-                region.frame = cleaned[index]
+                region.kind = cleaned[index].kind
+                region.frame = cleaned[index].rect
                 region.isHidden = false
+                region.setNeedsLayout()
             } else {
                 region.isHidden = true
             }
@@ -633,14 +724,14 @@ final class BearyDiaryLockBlurView: UIView {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        // 深浅切换／减透明度变化：泡沫纹理与纱色不随 trait 自动跟随，手动刷。
+        // 深浅切换／减透明度变化：圆点图与纱色不随 trait 自动跟随，手动刷。
         let dark = traitCollection.userInterfaceStyle == .dark
         for region in regionViews {
             region.applyAppearance(dark: dark)
         }
     }
 
-    // MARK: - 加／去泡沫动效
+    // MARK: - 加／去遮罩动效
 
     /// 上一帧锁态与篇 id：只有同一篇在屏上真切换锁态才动画；
     /// 首配、复用换篇、滚动进屏都直接定终值，不逐格播动画。
@@ -661,7 +752,7 @@ final class BearyDiaryLockBlurView: UIView {
         pending.forEach { $0() }
     }
 
-    /// 同步锁态。加泡沫淡入、去泡沫（取消上锁）淡出，BearyMotion.normal；
+    /// 同步锁态。加遮罩淡入、去遮罩（取消上锁）淡出，BearyMotion.normal；
     /// 上锁／解锁都刚验过 Face ID、内容本就可见，渐糊不泄漏新信息；
     /// 减动效、未上屏、首配与换篇直接定终值。验锁揭示的逐行消散走
     /// playDissolve，不走这里（揭示后 configure 以 locked=false 同步终值）。
@@ -721,7 +812,7 @@ final class BearyDiaryLockBlurView: UIView {
         dissolveCompletions.append(completion)
         guard !dissolving else { return }
         dissolving = true
-        // 微动不提前停：冻结会让颗粒定格，消散照常分带淡掉，
+        // 微动不提前停：冻结会让圆点定格，消散照常分带淡掉，
         // 播完 applyFinalLocked 藏起时一并停。
         blurGeneration += 1
         let generation = blurGeneration
@@ -793,7 +884,7 @@ final class BearyDiaryLockBlurView: UIView {
         BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         lockedState = nil
         lockedEntryId = nil
-        regionRects = []
+        regions = []
         UIView.performWithoutAnimation {
             alpha = 1
             isHidden = true
