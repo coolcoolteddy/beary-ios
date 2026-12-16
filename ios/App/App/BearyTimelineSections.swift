@@ -311,17 +311,14 @@ extension BearyTimelineViewController {
             }
         }
         lastChromeBackgroundKind = newBackgroundKind
-        // 第 14 项 B：分页向同组追加行时，旧末行不会重走 cellForRowAt，
-        // 其 bottom -8 会在新行（top 0）上方留 8px 断口；此处按当前分区
-        // 重刷可见行的线边距，旧末行改回中间行 0/0，组内恢复通长。
-        // updateChrome 在首屏/分页/当日回包后均被调用，且只碰可见行、无重载。
+        // 分页追加后重刷可见行位置（卡顶间距），只碰可见行、无重载。
         for visibleCell in tableView.visibleCells {
             guard let timelineCell = visibleCell as? BearyTimelineCell else { continue }
             guard let indexPath = tableView.indexPath(for: timelineCell) else { continue }
             guard indexPath.section < sections.count,
                   let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
                   entryRow < sections[indexPath.section].entries.count else { continue }
-            timelineCell.setTimelineLineEdges(
+            timelineCell.setTimelineRowPosition(
                 isFirstInDay: entryRow == 0,
                 isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
             )

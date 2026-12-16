@@ -110,8 +110,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 对称分割线式（2026-10-31 Li 点头预览后施工，取代 #254 卡片式与
     /// #251 非对称分割线）：cardView 只作内容列容器，不再有卡片外框
     /// （无边线、无阴影、无圆角、底色即页面底 bg）；行间分隔只靠底缘的
-    /// dividerView 横线——左起内容列左缘 20pt（竖线轨道收窄后留出，
-    /// 绝不碰竖线与圆点）、右沿屏边减 16pt。
+    /// dividerView 横线——左起正文左线 16pt、右沿屏边减 16pt。
     private let dividerView: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -341,27 +340,10 @@ final class BearyTimelineCell: UITableViewCell {
         return view
     }()
 
-    // TL-1 竖线 + 圆点：轨道收窄至 20（2026-12-14 文字线 52→36）——
-    // 线 x=9 宽 2、圆点中心 x=10 与线对齐且居中于轨道，
-    // 9pt 空心圆（configure 统一口径：公开橙边／私密蓝边，2.5pt 边、bg 填充）。
-    // 第 14 项 B + 2026-10-31 Li 定（同日竖线不要断）：竖线按日通长连续
-    // （网页 .tl:before 口径：每个日期组容器一条线，组头 .date-h 在组外、线不穿头）。
-    // 原生无组容器，改为按行拼线：首行 top 0（线顶抵 cell 顶缘）、末行
-    // bottom -8、中间行 top/bottom 均为 0——相邻行的线在 cell 交界处恰好
-    // 相接，同日各篇之间连续贯通、不按行分段留缺口；末行 -8 只停在组头之前，
-    // 跨日组间断开是分组本身（组头处不穿头），不是同日断线。
-    // 边距由 VC 在 cellForRowAt 按行在组内的位置设定（setTimelineLineEdges），
-    // 分页向同组追加行时旧末行由 updateChrome 的可见行重刷改回中间行边距。
-    private let timelineLineView = UIView()
-    private var timelineLineTopConstraint: NSLayoutConstraint?
-    private var timelineLineBottomConstraint: NSLayoutConstraint?
+    // 2026-12-16 Li 定：时间线去竖线圆点，日期＋日间距撑层级，
+    // 正文左线统一 16（卡片左 0＋栈内边距 16）。
     private var cardTopConstraint: NSLayoutConstraint?
     private var cardStackTopConstraint: NSLayoutConstraint?
-    private let dotRingView = UIView()
-    private let dotView = UIView()
-    private var dotSizeConstraint: NSLayoutConstraint?
-    private var dotRingSizeConstraint: NSLayoutConstraint?
-    private var dotCenterYConstraint: NSLayoutConstraint?
     // TL-3 引用卡与私密操作行：C4 起复用公共 BearyQuoteCardView，
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
@@ -479,14 +461,6 @@ final class BearyTimelineCell: UITableViewCell {
         footStack.spacing = BearySpace.lg
         footStack.alignment = .center
 
-        timelineLineView.translatesAutoresizingMaskIntoConstraints = false
-        timelineLineView.backgroundColor = BearyColors.line
-        dotRingView.translatesAutoresizingMaskIntoConstraints = false
-        dotRingView.backgroundColor = BearyColors.line
-        dotRingView.layer.masksToBounds = true
-        dotView.translatesAutoresizingMaskIntoConstraints = false
-        dotView.layer.masksToBounds = true
-
         quoteCard.translatesAutoresizingMaskIntoConstraints = false
         // 点按走共享卡 onTapped（卡片手势 + 来源行按钮同一路）；gone/locked
         // 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
@@ -537,47 +511,23 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.addSubview(lockBlurView)
         contentView.addSubview(cardView)
         contentView.addSubview(dividerView)
-        contentView.addSubview(timelineLineView)
-        contentView.addSubview(dotRingView)
-        contentView.addSubview(dotView)
-        dotSizeConstraint = dotView.widthAnchor.constraint(equalToConstant: 14)
-        dotRingSizeConstraint = dotRingView.widthAnchor.constraint(equalToConstant: 17)
-        dotCenterYConstraint = dotView.centerYAnchor.constraint(equalTo: metaStack.centerYAnchor)
-        timelineLineTopConstraint = timelineLineView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0)
-        timelineLineBottomConstraint = timelineLineView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
-        NSLayoutConstraint.activate([
-            timelineLineView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 9),
-            timelineLineView.widthAnchor.constraint(equalToConstant: 2),
-            dotRingView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.compactInset),
-            dotRingView.centerYAnchor.constraint(equalTo: dotView.centerYAnchor),
-            dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.compactInset),
-        ])
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
         cardTopConstraint = cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.tightGap)
         cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.cardInset)
-        dotCenterYConstraint?.isActive = true
-        timelineLineTopConstraint?.isActive = true
-        timelineLineBottomConstraint?.isActive = true
-        dotSizeConstraint?.isActive = true
-        dotRingSizeConstraint?.isActive = true
         cardTopConstraint?.isActive = true
         cardStackTopConstraint?.isActive = true
-        dotView.heightAnchor.constraint(equalTo: dotView.widthAnchor).isActive = true
-        dotRingView.heightAnchor.constraint(equalTo: dotRingView.widthAnchor).isActive = true
         NSLayoutConstraint.activate([
-            // 对称分割线式：内容列上下 6 / 8、左右 20 / 16（2026-12-14
-            // 日期轨道 36→20 收窄，栈内边距 16 不动，文字线 52→36；
+            // 对称分割线式：卡片左 0＋栈内边距 16，正文左线 16、右 -16；
             // 115 批：内容到底线顶留白由 20pt 改 12pt（与首页 12pt 对齐），只改栈底
             // 14 → 6：内容到底线顶留白 = 栈底 6 + 列底 8 − 线高 1 = 13pt（线改细后 +1）；
             // 分割线钉 cell 底缘、
             // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -8 定）。
-            // 分割线左 20 = 内容列左缘（竖线轨道留出，绝不碰竖线与圆点），
-            // 右 -16；日期组头／吸顶日期同取左 20 对齐内容列左缘；
+            // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
-            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-            dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+            dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             dividerView.heightAnchor.constraint(equalToConstant: 0.5),
@@ -586,8 +536,7 @@ final class BearyTimelineCell: UITableViewCell {
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
             // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
             // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方
-            // 的自带留白，不糊时间字；左缘取文字线左扩 8，即内容列左缘 +8，
-            // 轨道收窄后仍不进竖线轨道、不碰圆点）。
+            // 的自带留白，不糊时间字；左缘取文字线左扩 8）。
             lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -8),
             lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
             lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: 8),
@@ -616,8 +565,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 2-1 降级（不折行）：metaStack 是单行横向 UIStackView，本身无换行
     /// 能力；改双行需按实测宽在布局时搬运天气/心情行，复用 + 旋转下
     /// 易震荡且本机无法验真机，故按简报降级为窄屏隐藏。窄屏判定用
-    /// meta 实测宽 < 260（轨道 20 + 卡片左右各 16 内边距 + 右 16：
-    /// 320 屏 meta 约 252、375 屏约 307，阈值仍卡在两者之间；
+    /// meta 实测宽 < 260（卡片左右各 16 内边距 + 右 16：
+    /// 去轨道后 meta 更宽，阈值仍卡在两者之间；
     /// iPad 600 居中列远高于阈值，
     /// 永不触发）。窄屏只藏天气/心情行，时间 + pill + 写给全保；
     /// 宽屏/旋转回宽时恢复显示。只改 isHidden（栈自动排除隐藏项），
@@ -671,16 +620,6 @@ final class BearyTimelineCell: UITableViewCell {
         super.traitCollectionDidChange(previousTraitCollection)
         // 对称分割线式：内容列底色与分割线均走动态色（bg / line），
         // 深浅切换自动跟随，无外框 chrome 可刷。
-        timelineLineView.backgroundColor = BearyColors.line
-        dotRingView.backgroundColor = BearyColors.line
-        // C1：圆点边框按当前态重设（统一蓝边；可见性已删，不再按公开态分色），
-        // 不得无条件写 bg（否则主题切换后蓝圈变隐形）。
-        if currentEntry != nil {
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
-        } else {
-            dotView.layer.bearyDynamicBorderColor = BearyColors.bg
-        }
     }
 
     /// 2026-11-14 Li 定：点按／长按不再给内容列变色——原 U14 的
@@ -721,19 +660,9 @@ final class BearyTimelineCell: UITableViewCell {
         })
     }
 
-    /// 第 14 项 B + 2026-10-31 Li 定（同日竖线不要断）：按行在日组内的位置
-    /// 定竖线边距，同日各篇之间竖线连续贯通——首行 top 0（线顶抵 cell 顶缘，
-    /// 组头与首行之间不留缺口）、中间行 top/bottom 均为 0（相邻行的线在
-    /// cell 交界处恰好相接）、末行 bottom -8（线停在组头之前，跨日组间
-    /// 断开是分组本身、组头处不穿头，不是同日断线）；单行组 top 0、bottom -8。
-    /// VC 在 cellForRowAt 设定，复用前 prepareForReuse 复位为 0/-8，
-    /// 防中间行状态漏到单行组；分页追加时 updateChrome 重刷可见行边距，
-    /// 旧末行改回中间行 0/0，组内恢复通长。
-    /// isFirstInDay 保留供调用方语义（顶边现已恒为 0，不再按首行区分）。
-    func setTimelineLineEdges(isFirstInDay: Bool, isLastInDay: Bool) {
-        timelineLineTopConstraint?.constant = 0
-        timelineLineBottomConstraint?.constant = isLastInDay ? -8 : 0
-        // 2026-12-13 Li 定：蓝点上方纵向空隙收小——首篇卡顶 6→0、栈顶
+    /// 按行在日组内的位置定卡顶间距（首篇贴日期、后续篇留间距）。
+    func setTimelineRowPosition(isFirstInDay: Bool, isLastInDay: Bool) {
+        // 2026-12-13 Li 定：日期下方纵向空隙收小——首篇卡顶 6→0、栈顶
         // 14→1（连组头下边距 8→2 共收 25pt，日期到时间行 39→14）；
         // 非首篇恢复 6/14，同日后续篇间距不动。每路径写绝对值防复用残留。
         cardTopConstraint?.constant = isFirstInDay ? 0 : 6
@@ -764,7 +693,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 80 包 A4/A2-3④：错峰改 cell.alpha/transform，对称复位，防复用残留。
         alpha = 1
         transform = .identity
-        setTimelineLineEdges(isFirstInDay: true, isLastInDay: true)
+        setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
         currentEntry = nil
         titleLabel.text = nil
         titleLabel.isHidden = true
@@ -973,14 +902,6 @@ final class BearyTimelineCell: UITableViewCell {
         if entry.isFaceLocked {
             metaStack.addArrangedSubview(lockIconView)
         }
-        // 竖线圆点统一口径（9pt 空心 + 12pt 环，蓝边）。
-        dotSizeConstraint?.constant = 9
-        dotRingSizeConstraint?.constant = 12
-        dotView.backgroundColor = BearyColors.bg
-        dotView.layer.borderWidth = 2.5
-        dotView.layer.bearyDynamicBorderColor = BearyColors.blue
-        dotView.layer.cornerRadius = 4.5 // beary-lint: allow — 圆点 9pt 直径的一半，几何必需值
-        dotRingView.isHidden = true
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
         // 2026-12-11 Li 定：天气回 meta 行、跟在时间后面（逆转展示审计 G1-06

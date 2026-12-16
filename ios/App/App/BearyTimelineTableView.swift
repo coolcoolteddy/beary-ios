@@ -21,11 +21,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     /// 时间线行高估算（正文行距 pitch = 字号×1.41、lineSpacing 口径，不折叠，与卡片
-    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：内容列左 20
-    /// （2026-12-14 轨道收窄、文字线 52→36）+ 栈左右各 16，右 16，共 68。
+    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：左 16 + 右 16，共 32。
     /// 引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
-        let contentWidth = max(0, tableWidth - 68)
+        let contentWidth = max(0, tableWidth - 32)
         let text = entry.content ?? ""
         let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)), font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
@@ -118,9 +117,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         }
         cell.configure(entry: sections[indexPath.section].entries[entryRow],
                        showsPinnedDate: isPinnedSection(indexPath.section, in: sections))
-        // 第 14 项 B + 2026-10-31 同日竖线不断：首行 top 0、末行 bottom -8、
-        // 中间行 0/0——同日各篇的线在 cell 交界处相接、连续贯通。
-        cell.setTimelineLineEdges(
+        cell.setTimelineRowPosition(
             isFirstInDay: entryRow == 0,
             isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
         )
@@ -218,9 +215,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let holder = UIView()
         holder.addSubview(label)
         label.translatesAutoresizingMaskIntoConstraints = false
-        // TL-1：时间线日期头与内容列左缘对齐（2026-12-14 轨道收窄后取 20，
-        // 文字线 36）；当日面板头按网页 .cal-day-t 取 16，不随轨道动。
-        let leading: CGFloat = isDayPanel ? 16 : 20
+        // 日期头与正文左线对齐，统一 16。
+        let leading: CGFloat = 16
         var bottomView: UIView = label
         // B-G8: day header uses web .cal-day-t (top 16, bottom 4); timeline section
         // headers keep .date-h (top 18, bottom 2 since 2026-12-13 Li 定蓝点上方
@@ -254,11 +250,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                 bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
             ])
         }
-        // 第 9 项：组头处无圆点、竖线不穿头——R1 补段已拆除，组头不再补
-        // 14px 墨圆 + 17px line 色外环与满高竖线（网页 .date-h 在 .tl 组外同口径）。
-        // 第 14 项 B：竖线按日通长连续——组内行按首/中/末拼线（见 TL-1 注释），
-        // 组与组之间由组头隔开，线自然断开，不再是每行各 inset 8px 的分段。
-        // 第 10 项：表已改 grouped，头不吸顶，仍需不透明底防透字。
+        // 表已改 grouped，头不吸顶，仍需不透明底防透字。
         holder.backgroundColor = BearyColors.bg
         return holder
     }
