@@ -77,6 +77,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// ＋重试；服务器确认（静默刷新成功提交／网络首拉成功）后清掉。
     var trashStaleEmpty = false
     var trashBusyIdentifiers: Set<String> = []
+    /// 一键清空在途（收集全量／确认后执行）：期间清空钮禁用，
+    /// 防重复点按双开确认框或双跑清空。
+    var trashEmptying = false
     /// 恢复请求网络失败后未确认态的 id：请求可能已送达、只是回包丢了，
     /// 恢复与否未知——行按钮改成「重新检查」，点按先核对服务端状态，
     /// 确认仍在回收站才可再次恢复；核对完成（在／不在）即清掉。
@@ -111,6 +114,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     let headerRow = UIStackView()
     let titleLabel = UILabel()
     let closeButton = BearyGlassButton.navCircle(type: .custom)
+    /// 一键清空钮（页头右上角红色胶囊，有日记才出现，见 renderStateViews）。
+    let emptyAllButton = BearyHit44Button(type: .custom)
     /// C-P1-6：离线标注行（13pt 灰字，同搜索页横幅样式；隐藏即塌掉）。
     let trashStaleLabel = UILabel()
     let listStack = UIStackView()

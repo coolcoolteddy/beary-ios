@@ -14,6 +14,8 @@ extension BearyTrashViewController {
     }
 
     @objc func restoreTapped(_ sender: UIButton) {
+        // 一键清空收集／执行期间单篇操作互斥，防快照后恢复被误删。
+        guard trashEmptying == false else { return }
         guard let trashValue = restoreEntries.value(for: sender) else { return }
         let identifier = trashValue.entryIdentifier
         // 临到期假条目恢复只摘假行，不落盘、不传播。
@@ -135,6 +137,7 @@ extension BearyTrashViewController {
     }
 
     @objc func purgeTapped(_ sender: UIButton) {
+        guard trashEmptying == false else { return }
         guard let trashValue = purgeEntries.value(for: sender) else { return }
         let identifier = trashValue.entryIdentifier
         // 临到期假条目彻底删除只摘假行，不写墓碑、不传播。
@@ -237,6 +240,217 @@ extension BearyTrashViewController {
         // 审计-时间线：此处不加 presentedViewController 守卫——本确认框可由左滑菜单的 action 回调触发，
         // 回调执行时菜单尚未完成 dismiss，守卫会误拦；菜单本身已有守卫，叠页风险已由调用链控制。
         // （BearyConfirmSheet.show 本身亦不另加守卫，与原 alert 同口径。）
+    }
+
+
+    // MARK: - 一键清空
+
+    /// 一键清空入口：先收集全量（本地桶 ∪ 当前列表 ∪ 服务端全部分页），
+    /// 篇数确认无误才弹确认框——只清已加载页会漏掉未翻到的篇，
+    /// 确认文案的 N 也会对不上。收集失败不弹框、不清任何一篇。
+    @objc func emptyAllTapped() {
+        guard trashEmptying == false, trashItems.isEmpty == false,
+              trashBusyIdentifiers.isEmpty else { return }
+        trashEmptying = true
+        renderStateViews()
+        let requestAccountId = SessionManager.shared.currentUser?.id
+        let requestAuthEpoch = BearyAPI.shared.authEpoch
+        let accountId = requestAccountId ?? SessionManager.localAccountId
+        let finishGather: ([TrashItem]?) -> Void = { [weak self] serverItems in
+            guard let self = self else { return }
+            guard let serverItems = serverItems,
+                  self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+                self.trashEmptying = false
+                self.renderStateViews()
+                if serverItems == nil {
+                    self.showToast(message: NSLocalizedString("trash.refresh_failed_retry", comment: ""))
+                }
+                return
+            }
+            // 本地桶在同步串行队列上读，与恢复／彻底删除写同队列，
+            // 读到的是已落地的整桶；本地版覆盖服务端版，保住暗格／
+            // 上锁／只留本机标记与完整快照。
+            BearyEntrySync.shared.runDiskWrite(accountId: accountId) { [weak self] in
+                let localItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+                        self.trashEmptying = false
+                        self.renderStateViews()
+                        return
+                    }
+                    var byId: [String: TrashItem] = [:]
+                    for item in serverItems { byId[item.id] = item }
+                    for item in self.trashItems { byId[item.id] = item }
+                    for item in localItems { byId[item.id] = item }
+                    // 已彻底删除的墓碑篇不进确认计数（服务端残留副本
+                    // 不算回收站里还有的篇，刷新过滤同口径）。
+                    let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+                    let gathered = byId.values
+                        .filter { !purgedIds.contains($0.id) }
+                        .sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+                    guard gathered.isEmpty == false else {
+                        self.trashEmptying = false
+                        self.trashItems = []
+                        self.updateListRowsIncrementally()
+                        self.renderStateViews()
+                        return
+                    }
+                    self.confirmEmptyAll(items: gathered, accountId: accountId,
+                                         requestAccountId: requestAccountId,
+                                         requestAuthEpoch: requestAuthEpoch)
+                }
+            }
+        }
+        if requestAccountId == nil {
+            // 游客／会话过期不发服务端请求：本地桶 ∪ 当前列表即全量。
+            finishGather([])
+        } else {
+            fetchEmptyAllServerPage(before: nil, beforeId: nil, accumulated: [], completion: finishGather)
+        }
+    }
+
+    /// 服务端回收站全量分页（游标口径同静默刷新）；任一页失败或
+    /// 游标缺失回 nil，调用方中止清空，不拿半截集合冒充全量。
+    func fetchEmptyAllServerPage(before: String?, beforeId: String?, accumulated: [TrashItem],
+                                 completion: @escaping ([TrashItem]?) -> Void) {
+        BearyAPI.shared.fetchTrash(before: before, beforeId: beforeId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { completion(nil); return }
+                switch result {
+                case .failure:
+                    completion(nil)
+                case .success(let page):
+                    let all = accumulated + page.items
+                    if page.items.count < 50 {
+                        completion(all)
+                    } else if let last = page.items.last, let lastDeletedAt = last.deletedAt {
+                        if before == "\(lastDeletedAt)" && beforeId == last.id {
+                            completion(nil)
+                            return
+                        }
+                        self.fetchEmptyAllServerPage(before: "\(lastDeletedAt)", beforeId: last.id,
+                                                     accumulated: all, completion: completion)
+                    } else {
+                        completion(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 清空确认：暗格／上锁篇在内时先 Face ID 一次（批量彻底删除同口径），
+    /// 再弹确认框写清篇数与不可恢复后果。
+    func confirmEmptyAll(items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
+        guard trashBusyIdentifiers.isEmpty else {
+            trashEmptying = false
+            renderStateViews()
+            return
+        }
+        let showConfirm: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            BearyConfirmSheet.show(
+                from: self,
+                title: NSLocalizedString("trash.empty_all_title", comment: ""),
+                message: String(format: NSLocalizedString("trash.empty_all_message_format", comment: ""), items.count),
+                actions: [
+                    BearyConfirmSheet.Action(
+                        title: String(format: NSLocalizedString("trash.empty_all_action_format", comment: ""), items.count),
+                        style: .destructive,
+                        handler: { [weak self] in
+                            self?.executeEmptyAll(items: items, accountId: accountId,
+                                                  requestAccountId: requestAccountId,
+                                                  requestAuthEpoch: requestAuthEpoch)
+                        },
+                        iconName: "icon_trash"),
+                    BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel) { [weak self] in
+                        self?.trashEmptying = false
+                        self?.renderStateViews()
+                    },
+                ],
+                onDismissWithoutAction: { [weak self] in
+                    self?.trashEmptying = false
+                    self?.renderStateViews()
+                })
+        }
+        if items.contains(where: { $0.isVaulted || $0.isFaceLocked }) {
+            BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                guard let self = self else { return }
+                if granted {
+                    showConfirm()
+                } else {
+                    self.trashEmptying = false
+                    self.renderStateViews()
+                }
+            }
+        } else {
+            showConfirm()
+        }
+    }
+
+    /// 执行清空：逐篇走单篇彻底删除同一条本地先行路——记 purge
+    /// 墓碑＋清桶落盘为唯一真相，传播随后走同步路删各路远端副本。
+    /// purge 墓碑永久拦复活：服务端残留列表与 #3666 并集合并刷新
+    /// 都过滤墓碑 id（见 Load 过滤与 saveAll 过滤），清掉的篇
+    /// 不会被刷新捞回来。媒体随篇清理（图片缓存逐出＋附件目录删除）。
+    func executeEmptyAll(items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
+        guard isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+            trashEmptying = false
+            renderStateViews()
+            return
+        }
+        let fakeItems = items.filter { $0.id.hasPrefix("dev-fake-trash") }
+        let realItems = items.filter { $0.id.hasPrefix("dev-fake-trash") == false }
+        for item in fakeItems {
+            BearyDevPreviewState.trashFakeRemovedIds.insert(item.id)
+        }
+        let attachmentAccountId = BearyDraftStore.currentAccountId
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+            var succeeded: [TrashItem] = []
+            var failedCount = 0
+            for item in realItems {
+                if BearyTombstonePropagation.writePurge(accountId: accountId, entryId: item.id) {
+                    succeeded.append(item)
+                } else {
+                    failedCount += 1
+                }
+            }
+            DispatchQueue.main.async {
+                // 媒体清理不依赖页面存活与当前账号：关页／切号也不留孤儿。
+                for item in succeeded {
+                    BearyImageLoader.shared.evictEntryImages(
+                        keys: (item.imageKeys ?? []) + (item.entrySnapshot?.images ?? []))
+                    BearyDiaryAttachmentStore.deleteEntryAttachments(
+                        entryId: item.id, accountId: attachmentAccountId)
+                }
+                guard let self = self else { return }
+                self.trashEmptying = false
+                let succeededIds = Set(succeeded.map { $0.id }).union(fakeItems.map { $0.id })
+                for item in succeeded {
+                    self.trashRemovedDuringSilentRefresh.insert(item.id)
+                    self.onPurged?(item)
+                }
+                self.trashItems.removeAll { succeededIds.contains($0.id) }
+                if failedCount == 0 {
+                    self.trashHasMore = false
+                }
+                self.updateListRowsIncrementally()
+                self.renderStateViews()
+                BearyLocalNotifications.shared.refreshAll(force: true)
+                // 传播只触发一轮：墓碑已逐篇落盘，各路推阶段从墓碑
+                // 导出待删，失败下轮重试（单篇 notePurged 同口径）。
+                if succeeded.contains(where: { $0.isDeviceOnly == false && $0.isLocalOrigin == false }) {
+                    BearyTombstonePropagation.propagatePending(accountId: accountId)
+                }
+                if failedCount > 0 {
+                    self.showToast(message: BearyRepeatedCopy.deleteFailedRetry)
+                } else {
+                    self.showToast(message: String(
+                        format: NSLocalizedString("trash.empty_all_done_format", comment: ""),
+                        succeededIds.count))
+                }
+            }
+        }
     }
 
     /// 成功后原地移除该行：只动该行视图，不重建列表、不滚顶；空了则出空态。

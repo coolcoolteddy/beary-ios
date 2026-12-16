@@ -45,6 +45,16 @@ extension BearyTrashViewController {
         }
     }
 
+
+    /// purge 墓碑过滤：已彻底删除（含一键清空）的篇，服务端残留
+    /// 列表／本地 .bak 回落都不许把它们捞回来。墓碑永久保留，
+    /// 本地清空标记压过服务端列表（与同步腿 mergeTrashPage 同口径）。
+    func filteringPurgedTrashItems(_ items: [TrashItem], accountId: Int) -> [TrashItem] {
+        let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        guard purgedIds.isEmpty == false else { return items }
+        return items.filter { !purgedIds.contains($0.id) }
+    }
+
     func loadFirstPage() {
         // 开发者模式强制态（仅内存）：不读桶、不发请求，按强制态渲染。
         if BearyDevPreviewState.forcedTrash != .none {
@@ -151,7 +161,7 @@ extension BearyTrashViewController {
                     self.trashFirstLoadFailed = false
                     self.trashLoginEmpty = false
                     self.trashHasMore = false
-                    self.trashItems = BearyCursorPageLoad.dedupedById(localItems, id: { $0.id })
+                    self.trashItems = self.filteringPurgedTrashItems(BearyCursorPageLoad.dedupedById(localItems, id: { $0.id }), accountId: uid)
                     // C-P1-6：本次列表来自本地桶，立快照标注；随后静默刷新
                     // 成功提交时再摘掉（失败则保留，飞行模式下常驻）。
                     // 游客本地桶即权威、无静默刷新，不立快照标注。
@@ -198,7 +208,7 @@ extension BearyTrashViewController {
                     // 防回插：首屏请求在途时恢复/彻底删除成功的 id 不得被
                     // 迟到回包写回（回包快照生成于恢复之前，仍含该篇）；
                     // 过滤后集合即消费——同 id 日后再次进桶时不再拦。
-                    let filtered = list.items.filter { !self.trashRemovedDuringSilentRefresh.contains($0.id) }
+                    let filtered = self.filteringPurgedTrashItems(list.items.filter { !self.trashRemovedDuringSilentRefresh.contains($0.id) }, accountId: requestAccountId ?? SessionManager.localAccountId)
                     self.trashRemovedDuringSilentRefresh.removeAll()
                     // 纯本地口径：本地桶条目是终态，服务端列表只做并集补充，
                     // 不整批覆盖——本地删进回收站的篇服务端可能根本没有，
@@ -298,7 +308,7 @@ extension BearyTrashViewController {
                         self.trashSilentRefreshing = false
                         // 去重保底（游标页理论上不交叠；重复 id 进桶会在页内渲染成两行，故先清掉）。
                         var seen: Set<String> = []
-                        let deduped = BearyCursorPageLoad.fresh(all, id: { $0.id }, seen: &seen)
+                        let deduped = self.filteringPurgedTrashItems(BearyCursorPageLoad.fresh(all, id: { $0.id }, seen: &seen), accountId: accountId)
                         // 代次 + 已移除双重守卫（旧快照回插修复，全量同步同款口径）：
                         // 刷新开始后发生过任何 trash.json 写盘，或本轮已恢复/删除
                         // 的 id 仍在迟到快照里——旧快照已过期，整批丢弃：
@@ -466,7 +476,7 @@ extension BearyTrashViewController {
                         seenIdentifiers.insert(existing.entryIdentifier)
                     }
                     var appended: [TrashItem] = []
-                    for candidate in list.items {
+                    for candidate in self.filteringPurgedTrashItems(list.items, accountId: requestAccountId ?? SessionManager.localAccountId) {
                         if seenIdentifiers.contains(candidate.entryIdentifier) == false {
                             seenIdentifiers.insert(candidate.entryIdentifier)
                             appended.append(candidate)

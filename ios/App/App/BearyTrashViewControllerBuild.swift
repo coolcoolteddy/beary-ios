@@ -43,6 +43,28 @@ extension BearyTrashViewController {
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
 
+        // 一键清空钮：官方 icon_trash 染色＋「清空」红色胶囊（预览定版）；
+        // 视觉高 36、Hit44 扩热区到 44。初始隐藏，有日记才出现。
+        emptyAllButton.setTitle(NSLocalizedString("trash.empty_all", comment: ""), for: .normal)
+        emptyAllButton.setTitleColor(BearyColors.destructiveText, for: .normal)
+        emptyAllButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
+        emptyAllButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 16) {
+            emptyAllButton.setImage(trashImage, for: .normal)
+        }
+        emptyAllButton.imageView?.contentMode = .scaleAspectFit
+        emptyAllButton.tintColor = BearyColors.destructiveText
+        emptyAllButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
+        emptyAllButton.backgroundColor = BearyColors.alpha(BearyColors.destructiveText, 0.10)
+        emptyAllButton.layer.cornerRadius = 18 // beary-lint: allow（胶囊钮半高圆角，36 高的一半）
+        emptyAllButton.layer.cornerCurve = .continuous
+        emptyAllButton.contentEdgeInsets = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14) // beary-lint: allow
+        emptyAllButton.accessibilityLabel = NSLocalizedString("trash.empty_all_accessibility", comment: "")
+        emptyAllButton.addTarget(self, action: #selector(emptyAllTapped), for: .touchUpInside)
+        emptyAllButton.bearyAddPressFeedback()
+        emptyAllButton.isHidden = true
+        emptyAllButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+
 
         // C-P1-6：离线标注行（初始隐藏；updateTrashStaleLabel 按快照态显隐）。
         trashStaleLabel.font = BearyDynamicType.secondaryFont()
@@ -66,9 +88,9 @@ extension BearyTrashViewController {
         }
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期
-        // 信息改写进空态副文案，不常驻页顶。
-        // 保留期单档 30 天（Plus 已下线）。
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "30"), iconName: "icon_trash", actionTitle: nil, mood: .trash)
+        // 信息改写进空态副文案，不常驻页顶。保留期按门控动态天数
+        // （免费 30／Plus 90），renderStateViews 每次重配跟随 Plus 态。
+        refreshTrashEmptyState()
         emptyStateView.isHidden = true
 
         // B 批示范：失败态由 BearyStateView 承载（标题“加载失败”+ 紧凑描边重试钮，
@@ -131,6 +153,7 @@ extension BearyTrashViewController {
         headerRow.addArrangedSubview(closeButton)
         headerRow.addArrangedSubview(titleLabel)
         headerRow.addArrangedSubview(headerSpacer)
+        headerRow.addArrangedSubview(emptyAllButton)
         contentStack.addArrangedSubview(headerRow)
         contentStack.addArrangedSubview(trashStaleLabel)
         contentStack.addArrangedSubview(listStack)
@@ -190,5 +213,14 @@ extension BearyTrashViewController {
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: contentWrap.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: contentWrap.trailingAnchor, constant: -16),
         ])
+    }
+
+    /// 空态副文案保留期动态天数（免费 30／Plus 90，与行内倒计时
+    /// 同口径走 canUsePlusFeature）；buildViews 与 renderStateViews
+    /// 共用，Plus 态变化后下一次渲染即跟随，不写死 30。
+    func refreshTrashEmptyState() {
+        let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+            ? BearyPlusGate.plusTrashRetentionDays : BearyPlusGate.freeTrashRetentionDays
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "\(retentionDays)"), iconName: "icon_trash", actionTitle: nil, mood: .trash)
     }
 }
