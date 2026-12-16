@@ -345,7 +345,19 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 暗格篇不进标签页（2026-12-09 暗格）：服务端标签
                     // scope 不保证滤暗格，客户端再挡一道（上锁篇留行、
                     // 卡片遮罩，口径同时间线）。
-                    self.entries = self.pinnedFirstOrder(BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }).filter { !$0.isArchived })
+                    // 纯本地口径：快照先画的本地篇是终态，服务端列表只做
+                    // 并集补充，不整表覆盖——本地篇服务端可能没有，覆盖
+                    // 会让进页先看到的日记约一秒后消失（同回收站修复）。
+                    let remoteEntries = BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id }).filter { !$0.isArchived }
+                    // 远端 id 集合取未过滤版：服务端已归档的同 id 篇不能
+                    // 被误判本地独有、从快照加回绕过暗格过滤。
+                    let remoteIds = Set((list.entries ?? []).compactMap { $0.id })
+                    let localOnlyEntries = self.entries.filter { entry in
+                        if entry.isArchived { return false }
+                        guard let entryId = entry.id else { return true }
+                        return !remoteIds.contains(entryId)
+                    }
+                    self.entries = self.pinnedFirstOrder(remoteEntries + localOnlyEntries)
                     self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。
