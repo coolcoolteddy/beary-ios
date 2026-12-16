@@ -242,6 +242,12 @@ final class BearyTimelineCell: UITableViewCell {
         v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
         v.tintColor = BearyColors.deepOrangeText
         v.contentMode = .scaleAspectFit
+        // 固定 15 框＋高抗拉：横向栈的 slack 只许 spacer 吃，图标框
+        // 不被 fill 撑宽（撑宽时图钉居中漂到行中、与「置顶」分家）。
+        v.widthAnchor.constraint(equalToConstant: 15).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 15).isActive = true
+        v.setContentHuggingPriority(.required, for: .horizontal)
+        v.setContentCompressionResistancePriority(.required, for: .horizontal)
         return v
     }()
 
@@ -251,6 +257,8 @@ final class BearyTimelineCell: UITableViewCell {
         l.font = BearyDynamicType.captionSemiboldFont()
         l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.deepOrangeText
+        l.setContentHuggingPriority(.required, for: .horizontal)
+        l.setContentCompressionResistancePriority(.required, for: .horizontal)
         l.text = NSLocalizedString("diary.pin", comment: "")
         return l
     }()
