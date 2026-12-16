@@ -103,50 +103,130 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
+
+/// 时间线日期组头（真实组头与吸顶条共用同一组件、同一套指标，单源防漂）：
+/// 日期组上 18／下 2、当日面板上 BearySpace.sm／下 4，左缩进 16 与正文
+/// 左线对齐，13 粗体灰（daySectionHeaderFont），多行不截断，不透明底。
+/// 当日面板失败时日期旁出文字重试钮（onRetry 回调，重拉选中日不清行）。
+final class BearyTimelineDayHeaderView: UIView {
+    enum Kind {
+        case date
+        case dayPanel
+
+        var topInset: CGFloat { self == .date ? 18 : BearySpace.sm }
+        var bottomInset: CGFloat { self == .date ? 2 : 4 }
+    }
+
+    var onRetry: (() -> Void)?
+
+    private let kind: Kind
+    private let label = UILabel()
+    private var retryButton: UIButton?
+    private var labelTrailingEqual: NSLayoutConstraint?
+    private var labelTrailingAtMost: NSLayoutConstraint?
+
+    init(kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        backgroundColor = BearyColors.bg
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.daySectionHeaderFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.numberOfLines = 0
+        addSubview(label)
+        labelTrailingEqual = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        labelTrailingAtMost = label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: kind.topInset),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -kind.bottomInset),
+        ])
+        labelTrailingEqual?.isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(title: String, showsRetry: Bool = false) {
+        label.text = title
+        if showsRetry {
+            if retryButton == nil {
+                let button = BearyButton.retryInline()
+                button.translatesAutoresizingMaskIntoConstraints = false
+                button.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
+                button.bearyAddPressFeedback()
+                button.accessibilityLabel = NSLocalizedString("timeline.day_panel.retry_accessibility_label", comment: "")
+                addSubview(button)
+                NSLayoutConstraint.activate([
+                    button.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
+                    button.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+                    button.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+                ])
+                retryButton = button
+            }
+            retryButton?.isHidden = false
+            label.setContentCompressionResistancePriority(.init(749), for: .horizontal)
+            labelTrailingEqual?.isActive = false
+            labelTrailingAtMost?.isActive = true
+        } else {
+            retryButton?.isHidden = true
+            labelTrailingAtMost?.isActive = false
+            labelTrailingEqual?.isActive = true
+        }
+    }
+
+    /// 与约束同口径的组头高（吸顶顶替贴合点用，不等布局落定）：
+    /// 上下边距 + 标题在可用宽（总宽 − 左右 16）内的折行高。
+    static func height(title: String, width: CGFloat, kind: Kind) -> CGFloat {
+        let font = BearyDynamicType.daySectionHeaderFont()
+        // 宽未落定（布局前）按单行估，不让零宽折行把高度算爆。
+        guard width > 32 else { return kind.topInset + ceil(font.lineHeight) + kind.bottomInset }
+        let textWidth = width - 32
+        let textHeight = (title as NSString).boundingRect(
+            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font], context: nil).height
+        return kind.topInset + ceil(textHeight) + kind.bottomInset
+    }
+
+    @objc private func retryTapped() { onRetry?() }
+}
+
 extension BearyTimelineViewController {
 
     // MARK: - 表头搭建
 
 
-    /// 追加项二：悬浮日期头搭建。样式与现有时间线组头一致（13 粗体灰、
-    /// 左缩进 16（与组头／正文左线对齐）、
-    /// 上下边距 18/2，与组头同高——2026-12-13 组头下边距 8→2 后吸顶
-    /// 没跟，高出 6pt，顶替贴合点错位，2026-12-14 对齐）；不透明底；
-    /// 落在安全区下方（top 锚 safeAreaLayoutGuide）；本身不拦截触摸。
+    /// 日期吸顶搭建（2026-12-17 重做，Li 定方案 B：置顶不吸顶，只重做
+    /// 日期吸顶）。吸顶条与真实组头共用 BearyTimelineDayHeaderView 同一
+    /// 组件、同一套指标，不再双源手对齐。容器顶边跟顶栏显隐走（顶栏显
+    /// 时贴顶栏底边、收起时贴安全区顶，开发者横幅开着再叠其高），不与
+    /// 顶栏重叠；刷新失败条在屏时容器移到失败条底边（表框顶）让位。
+    /// 容器 clipsToBounds 裁掉顶替上滑出界的部分；本身不拦截触摸，
+    /// 无障碍隐藏（真实组头已可读，不重复播报）。
     func setupStickyHeader() {
-        // 容器钉在安全区顶沿、裁掉上滑出界的部分；显隐统一走容器，
-        // 吸顶条自身不再单独 isHidden（容器藏即全藏）。
         stickyHeaderContainer.translatesAutoresizingMaskIntoConstraints = false
         stickyHeaderContainer.backgroundColor = .clear
         stickyHeaderContainer.isUserInteractionEnabled = false
         stickyHeaderContainer.clipsToBounds = true
         stickyHeaderContainer.isHidden = true
+        stickyHeaderContainer.accessibilityElementsHidden = true
         view.addSubview(stickyHeaderContainer)
+        stickyHeaderTopConstraint = stickyHeaderContainer.topAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.topAnchor, constant: stickyHeaderTopOffset())
         NSLayoutConstraint.activate([
-            stickyHeaderContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            stickyHeaderTopConstraint!,
             stickyHeaderContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stickyHeaderContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         stickyHeaderView.translatesAutoresizingMaskIntoConstraints = false
-        stickyHeaderView.backgroundColor = BearyColors.bg
         stickyHeaderView.isUserInteractionEnabled = false
-        stickyHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
-        stickyHeaderLabel.font = BearyDynamicType.daySectionHeaderFont()
-        stickyHeaderLabel.adjustsFontForContentSizeCategory = true
-        stickyHeaderLabel.textColor = BearyColors.gray
-        stickyHeaderLabel.numberOfLines = 1
-        stickyHeaderLabel.isUserInteractionEnabled = false
-        stickyHeaderView.addSubview(stickyHeaderLabel)
         stickyHeaderContainer.addSubview(stickyHeaderView)
         NSLayoutConstraint.activate([
             stickyHeaderView.topAnchor.constraint(equalTo: stickyHeaderContainer.topAnchor),
             stickyHeaderView.leadingAnchor.constraint(equalTo: stickyHeaderContainer.leadingAnchor),
             stickyHeaderView.trailingAnchor.constraint(equalTo: stickyHeaderContainer.trailingAnchor),
             stickyHeaderView.bottomAnchor.constraint(equalTo: stickyHeaderContainer.bottomAnchor),
-            stickyHeaderLabel.topAnchor.constraint(equalTo: stickyHeaderView.topAnchor, constant: 18),
-            stickyHeaderLabel.leadingAnchor.constraint(equalTo: stickyHeaderView.leadingAnchor, constant: 16),
-            stickyHeaderLabel.trailingAnchor.constraint(equalTo: stickyHeaderView.trailingAnchor, constant: -16),
-            stickyHeaderLabel.bottomAnchor.constraint(equalTo: stickyHeaderView.bottomAnchor, constant: -2),
         ])
         statusBarBgView.translatesAutoresizingMaskIntoConstraints = false
         statusBarBgView.backgroundColor = BearyColors.bg
@@ -154,6 +234,7 @@ extension BearyTimelineViewController {
         statusBarBgView.isHidden = false
         view.insertSubview(statusBarBgView, belowSubview: stickyHeaderContainer)
         // 层级钉死：底色恒在表之上、吸顶容器之下，后续再加覆盖层也不至于把它压到表后。
+        // 同步缝线在容器层、随内容滚动，层级在吸顶条之下，不冲突（#3651 裁剪口径不动）。
         view.bringSubviewToFront(statusBarBgView)
         view.bringSubviewToFront(stickyHeaderContainer)
         NSLayoutConstraint.activate([
@@ -164,139 +245,133 @@ extension BearyTimelineViewController {
         ])
     }
 
-    /// 追加项二：悬浮日期头跟随。位置跟随只走 transform、不做 UIView 动画
-    /// （减动效下同样是跟随，无需分支）；日期变化时的新旧交替走
-    /// animateStickyDateChange（同一 label 两段衔接，只动 transform/opacity，
-    /// 减动效下直接换字）。顶替位移同样只动 transform，滚动回调不改约束、
-    /// 不调 layoutIfNeeded，滑出部分由容器裁掉。
-    /// 当前分区 = 组头已越过悬浮区顶沿、且分区底仍在顶沿下方的最末分区；
-    /// 当日面板分区是当前分区时悬浮头全程不出现（面板组头可见时不重复，
-    /// 面板行仍占顶时也不抢；面板整体滚出、后续分区接管时才出现）。
-    /// 接替口径（2026-12-14 Li 真机改）：组头顶沿一到悬浮区顶沿，悬浮头
-    /// 立即同位接替——两者同高同样式同文案，悬浮头不透明底盖住真实组头，
-    /// 重叠不可见。旧 112 门控（组头底沿滑出顶沿才亮）防双显，却在下一组
-    /// 头顶替完成后再留一整组头高的空档：current 已切下一组、其组头仍占
-    /// 悬浮区被门控藏起，须再推到组头快消失吸顶才出现。删门控后顶替与
-    /// 接替同帧衔接。日期文案与分组/排序/分页逻辑不动。
-    /// 下一分区组头顶进悬浮区时，吸顶条 transform.ty 随之变负、被顶上去
-    /// （标准顶替；滑出容器顶沿的部分被裁掉，不改高度、不改约束）。
+    /// 吸顶容器顶边距安全区顶的距离：失败条在屏时贴失败条底边（即表框
+    /// 顶，可见内容顶）；否则顶栏显时贴顶栏底边（60）、收起时贴安全区
+    /// 顶，开发者横幅开着再叠其高（横幅贴顶栏下方／安全区顶，见
+    /// BearyChromeTopBar.updateDevBannerPosition）。
+    func stickyHeaderTopOffset() -> CGFloat {
+        if stickyBannerVisible {
+            let bannerHeight = max(44, refreshFailedBanner.bounds.height)
+            let bannerTop = (refreshFailedBannerTopConstraint?.constant ?? 0)
+            return bannerTop + bannerHeight
+        }
+        return (stickyTopBarVisible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+    }
+
+    /// 顶栏显隐变化（容器 setHeaderVisible 通知）：吸顶顶边跟顶栏同速
+    /// 让位，不与顶栏重叠；减动效直设终值。
+    func topBarVisibilityChanged(visible: Bool, animated: Bool) {
+        stickyTopBarVisible = visible
+        moveStickyHeaderTop(animated: animated)
+    }
+
+    /// 刷新失败条显隐（setRefreshFailedBannerVisible 调用）：吸顶条移到
+    /// 失败条底边／移回顶栏底边，与失败条淡入淡出同速，不再生硬藏起。
+    func refreshBannerVisibilityChanged(visible: Bool) {
+        stickyBannerVisible = visible
+        moveStickyHeaderTop(animated: true)
+    }
+
+    /// 顶距口径变化（开发者横幅开关／安全区）后对齐吸顶顶边，无变化不动作。
+    func refreshStickyHeaderTop() {
+        guard let topConstraint = stickyHeaderTopConstraint,
+              topConstraint.constant != stickyHeaderTopOffset() else { return }
+        topConstraint.constant = stickyHeaderTopOffset()
+        updateStickyHeader()
+    }
+
+    private func moveStickyHeaderTop(animated: Bool) {
+        guard let topConstraint = stickyHeaderTopConstraint else { return }
+        let target = stickyHeaderTopOffset()
+        guard topConstraint.constant != target else { updateStickyHeader(); return }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                topConstraint.constant = target
+                self.view.layoutIfNeeded()
+            } completion: { _ in
+                self.updateStickyHeader()
+            }
+        } else {
+            topConstraint.constant = target
+            updateStickyHeader()
+        }
+    }
+
+    /// 日期吸顶跟随（2026-12-17 重做）：只由滚动偏移驱动顶替 transform
+    /// 1:1 跟手（减动效同样是跟随位移，无额外动画）；换日不播 label
+    /// 动画，日期随下一组头顶替推挤自然换。当前组只在可见行覆盖的
+    /// 分区范围内推导（组头实测 frame／可见行 frame 为准），不再逐帧
+    /// 全表扫描 rectForHeader。下一组头顶到吸顶位同帧接替：当前组切
+    /// 到下一组、吸顶条同位盖住真实组头（同组件同文案），无空档、
+    /// 无跳动、无迟滞。置顶区与当日面板本身不进吸顶（方案 B 定版），
+    /// 但其后第一组日期头一到吸顶位即同帧接管，不留空窗。
     func updateStickyHeader() {
-        // 刷新失败条在屏时吸顶日期头让位：两者同占内容顶区，叠加会重叠且错位；
-        // 条收起后 updateStickyHeader 重入即恢复。
-        if refreshFailedBanner.isBannerVisible { hideStickyHeader(); return }
         guard tableView.window != nil else { hideStickyHeader(); return }
         let sections = currentSections()
         let count = min(tableView.numberOfSections, sections.count)
-        guard count > 0 else { hideStickyHeader(); return }
-        let top = tableView.contentOffset.y + view.safeAreaInsets.top
-        // 顶替贴合点取吸顶条实测高度（布局后即准），未布局时回落字体算式。
-        let headerHeight = stickyHeaderView.bounds.height > 0
-            ? stickyHeaderView.bounds.height
-            : 18 + ceil(stickyHeaderLabel.font.lineHeight) + 2
-        let bottom = top + headerHeight
+        guard count > 0,
+              let visibleRows = tableView.indexPathsForVisibleRows,
+              let firstVisible = visibleRows.map(\.section).min(),
+              let lastVisible = visibleRows.map(\.section).max() else {
+            hideStickyHeader()
+            return
+        }
+        // 吸顶线在内容坐标里的位置：容器顶边（视图坐标）换算到表内容。
+        let stickyTopInView = view.safeAreaInsets.top + (stickyHeaderTopConstraint?.constant ?? 0)
+        let top = tableView.contentOffset.y + (stickyTopInView - tableView.frame.minY)
+        // 可见行 frame 按分区归拢（只碰可见行，数量有界）。
+        var cellTopBySection: [Int: CGFloat] = [:]
+        var cellBottomBySection: [Int: CGFloat] = [:]
+        for cell in tableView.visibleCells {
+            guard let indexPath = tableView.indexPath(for: cell) else { continue }
+            cellTopBySection[indexPath.section] = min(cellTopBySection[indexPath.section] ?? .greatestFiniteMagnitude, cell.frame.minY)
+            cellBottomBySection[indexPath.section] = max(cellBottomBySection[indexPath.section] ?? -.greatestFiniteMagnitude, cell.frame.maxY)
+        }
         var current: Int?
-        for index in 0..<count {
-            let headerTop = tableView.rectForHeader(inSection: index).minY
-            let sectionBottom = tableView.rect(forSection: index).maxY
+        for index in firstVisible...min(lastVisible, count - 1) {
+            let headerTop: CGFloat
+            if let headerView = tableView.headerView(forSection: index) {
+                headerTop = headerView.frame.minY
+            } else if let cellTop = cellTopBySection[index], cellTop <= top {
+                // 组头在首行之上、首行已越过吸顶线，组头必然已越过。
+                headerTop = top
+            } else {
+                headerTop = tableView.rectForHeader(inSection: index).minY
+            }
+            let sectionBottom = cellBottomBySection[index] ?? tableView.rect(forSection: index).maxY
             if headerTop <= top && sectionBottom > top {
                 current = index
             }
         }
-        guard let current = current, current < sections.count else { hideStickyHeader(); return }
-        // 当日面板分区永不进悬浮头；置顶区无标题，也不进悬浮头。
-        if isDayPanelSection(current, in: sections) || isPinnedSection(current, in: sections) { hideStickyHeader(); return }
-        // 当前组头实测 frame 优先（headerView 仅在组头真实显示时返回，
-        // 不受估算行高影响）；取不到时回落 rectForHeader。组头仍与悬浮区
-        // 重叠即同位接替时刻（见上接替口径），不藏悬浮头。
-        let currentHeaderRect: CGRect
-        if let headerView = tableView.headerView(forSection: current) {
-            currentHeaderRect = headerView.frame
-        } else {
-            currentHeaderRect = tableView.rectForHeader(inSection: current)
-        }
-        var offset: CGFloat = 0
-        let next = current + 1
-        if next < count {
-            let nextHeaderTop = tableView.rectForHeader(inSection: next).minY
-            if nextHeaderTop < bottom {
-                offset = nextHeaderTop - bottom
-            }
+        guard let current = current,
+              !isDayPanelSection(current, in: sections),
+              !isPinnedSection(current, in: sections) else {
+            hideStickyHeader()
+            return
         }
         let title = sections[current].title
         if stickyHeaderCurrentSection != current || stickyHeaderCurrentTitle != title {
-            // 滚动接替（真实组头仍在悬浮区内同位、或正被下一组头顶替）
-            // 直接换字：滑入淡入会与同位真实组头错位双显、接替跳一截。
-            // 非接替的换日（跳滚/数据刷新后标题变）保留两段动效。
-            if currentHeaderRect.maxY > top || offset < 0 {
-                stickyHeaderLabel.layer.removeAllAnimations()
-                stickyHeaderLabel.transform = .identity
-                stickyHeaderLabel.alpha = 1
-                stickyHeaderLabel.text = title
-            } else {
-                animateStickyDateChange(to: title)
-            }
+            stickyHeaderView.configure(title: title)
             stickyHeaderCurrentSection = current
             stickyHeaderCurrentTitle = title
         }
-        // 顶替只动 transform：立即生效、不触发布局，滚动回调不改约束；
-        // 滑出容器顶沿的部分由容器裁掉，不进状态栏区。换日时旧条已被全裁
-        // （不可见），位移归零无可见跳变。
+        // 顶替贴合点取共用组件同口径量高，与真实组头同高。
+        let headerHeight = BearyTimelineDayHeaderView.height(
+            title: title, width: stickyHeaderContainer.bounds.width, kind: .date)
+        var offset: CGFloat = 0
+        let next = current + 1
+        if next < count, let nextHeader = tableView.headerView(forSection: next) {
+            let nextHeaderTop = nextHeader.frame.minY
+            if nextHeaderTop < top + headerHeight {
+                offset = max(nextHeaderTop - (top + headerHeight), -headerHeight)
+            }
+        }
         if stickyHeaderView.transform.ty != offset {
             stickyHeaderView.transform = CGAffineTransform(translationX: 0, y: offset)
         }
         if stickyHeaderContainer.isHidden {
             stickyHeaderContainer.isHidden = false
-        }
-    }
-
-    /// 吸顶日期换日动效：旧日期上滑淡出、新日期从下方滑入淡入，同时走、
-    /// 吸顶日期换日动效：同一 label 两段衔接、只动 transform/opacity。
-    /// 旧日期上滑淡出（motion.micro 0.18s easeIn）→ 在 alpha=0 时换字 → 新日期从下方
-    /// 滑入淡入（motion.micro 0.18s easeOut），总时长 0.36s；任何时刻只显示一个日期，
-    /// 相邻日期文案仅差一字时也不再出现双字重影。快速连续换日时新退场以
-    /// beginFromCurrentState 从当前呈现态平滑反向（不 snap）；只有最后一段
-    /// 退场完成时才换字，中途被取代的退场 completion 以 finished=false 回调、
-    /// 跳过换字，不闪中间日期。减动效下直接换字。
-    func animateStickyDateChange(to title: String) {
-        let wasHidden = stickyHeaderContainer.isHidden
-        if UIAccessibility.isReduceMotionEnabled {
-            stickyHeaderLabel.layer.removeAllAnimations()
-            stickyHeaderLabel.transform = .identity
-            stickyHeaderLabel.alpha = 1
-            stickyHeaderLabel.text = title
-            return
-        }
-        if wasHidden {
-            // 首次出现（刚从隐藏恢复）：容器尚不可见，打断复位无可见 snap；
-            // 只有出场（从下方滑入淡入），无旧日期可退。
-            stickyHeaderLabel.layer.removeAllAnimations()
-            stickyHeaderLabel.transform = .identity
-            stickyHeaderLabel.alpha = 1
-            stickyHeaderLabel.text = title
-            stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: 8)
-            stickyHeaderLabel.alpha = 0
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
-                self.stickyHeaderLabel.transform = .identity
-                self.stickyHeaderLabel.alpha = 1
-            }
-            return
-        }
-        // 可见态换日：不 removeAllAnimations（那会把呈现态 snap 回模型态），
-        // 新退场直接从当前呈现态起手；被取代的旧退场 completion 以
-        // finished=false 回调、跳过换字。
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-            self.stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: -8)
-            self.stickyHeaderLabel.alpha = 0
-        } completion: { finished in
-            guard finished else { return }
-            // 此时 alpha=0：换字与 transform 复位（上滑终态 -8 → 下方 +8）
-            // 均不可见，入场从 +8 滑回静止态，静止 frame 与基线与换日前一致。
-            self.stickyHeaderLabel.text = title
-            self.stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: 8)
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                self.stickyHeaderLabel.transform = .identity
-                self.stickyHeaderLabel.alpha = 1
-            }
         }
     }
 
@@ -308,11 +383,7 @@ extension BearyTimelineViewController {
         // 正是真实组头滑进状态栏区的时刻，底色必须留着盖住它。
         stickyHeaderCurrentSection = nil
         stickyHeaderCurrentTitle = nil
-        // 隐藏时在途动效一律打断并复位（此时容器不可见，无 snap 可见），
-        // 顶替位移同步归零，不留残影与残位移给下次出现。
-        stickyHeaderLabel.layer.removeAllAnimations()
-        stickyHeaderLabel.transform = .identity
-        stickyHeaderLabel.alpha = 1
+        // 顶替位移归零，不留残位移给下次出现（容器不可见，无可见跳变）。
         stickyHeaderView.transform = .identity
     }
 
