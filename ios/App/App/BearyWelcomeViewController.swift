@@ -661,7 +661,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 法律行（旧 BearyLoginViewController 原样搬来，文案顺序按本页定版）
 
-    /// 文案「继续即代表你同意《用户协议》和《隐私政策》」，两个协议名是
+    /// 文案「继续即代表你同意《隐私政策》和《用户协议》」，两个协议名是
     /// 真链接（App 内原生法律页打开），其余文字点按无动作。
     private func configureLegalLine() {
         legalLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1277,7 +1277,7 @@ private final class BearyEnvelopeStackView: UIView {
 
 
 /// 法律行文本：命中区上下各扩 12pt（视觉与排版不动，链接更好点中）。
-private final class BearyLegalTextView: UITextView {
+final class BearyLegalTextView: UITextView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: 0, dy: -BearySpace.md).contains(point)
     }
