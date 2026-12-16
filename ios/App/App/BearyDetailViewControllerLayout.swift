@@ -77,7 +77,7 @@ extension BearyDetailViewController {
         NSLayoutConstraint.activate([
             topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            // 左右各让出玻璃圆 44＋边距 16＋间隔 8，长本名截尾不压钮。
+            // 左右各让出玻璃圆 44＋边距 16＋间隔 8，长日期缩字号不压钮。
             topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 68),
             topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -68),
         ])
@@ -191,12 +191,9 @@ extension BearyDetailViewController {
         // 不可点（2026-12-11 Li 定：他人主页已删，点按只落占位页）。
         recipientRow.isUserInteractionEnabled = false
         headerStack.addArrangedSubview(recipientRow)
-        // 常显日期行在标题上方（2026-12-16 Li 定）。
-        headerStack.addArrangedSubview(detailDateLabel)
-        headerStack.setCustomSpacing(BearySpace.sm, after: detailDateLabel)
 
-        // 头行（2026-12-15 Li 定）：@ 行在前（有 @ 才显）、标题在后；
-        // 正文上方日期行已删，日期进顶栏中间小字（滚动淡入）；
+        // 头行：@ 行在前（有 @ 才显）、标题在后；日期时间常驻页标题位
+        // （顶栏中间，2026-12-17 Li 定），正文上方不重复日期行；
         // ⋯ 钮不进头行，挂顶栏（见下）。
         headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)

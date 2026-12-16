@@ -164,20 +164,25 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyGlassButton.navCircle(type: .custom)
-    /// 顶栏中间小字只显日期时间（2026-12-16 Li 定）：正文标题滚出
-    /// 后淡入（见 Scroll 的 updateTopCenterLabelAlpha）；编辑于只
-    /// 进本标签无障碍文案。
-    /// alpha 0 时不进无障碍树（Scroll 同步开关），不挡触摸。
+    /// 页标题位常驻日期时间（2026-12-17 Li 定：日期时间挪到页标题，
+    /// 进页就显、不等滚动；正文顶部不再重复日期行）。含星期；
+    /// 编辑于只进本标签无障碍文案。长日期／大字号在左右玻璃圆之间
+    /// 自动缩字号不截断（下限 0.7），不压返回／••• 钮。
+    /// 无日期或占位／失败态隐藏且不进无障碍树，不挡触摸。
     let topCenterLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.captionFont()
+        lb.font = BearyDynamicType.sheetTitleFont()
         lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
+        lb.adjustsFontSizeToFitWidth = true
+        lb.minimumScaleFactor = 0.7
+        lb.baselineAdjustment = .alignCenters
+        lb.textColor = BearyColors.ink
         lb.textAlignment = .center
         lb.numberOfLines = 1
         lb.lineBreakMode = .byTruncatingTail
-        lb.alpha = 0
+        lb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        lb.isHidden = true
         lb.isUserInteractionEnabled = false
         lb.isAccessibilityElement = false
         return lb
@@ -286,18 +291,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
-    /// 详情常显日期行（2026-12-16 Li 定：停在顶部也要看得到具体
-    /// 日期；顶栏滚动淡入的日期时间保留，滚下去才出现不重复）。
-    let detailDateLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.secondaryFont()
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
-        lb.numberOfLines = 1
-        lb.isHidden = true
-        return lb
-    }()
     let titleLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -729,7 +722,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             commentReplyBarWideCenterX?.isActive = wantWide
             updateImageStripBleedConstraints()
         }
-        updateTopCenterLabelAlpha()
         // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
         updateCommentInputHeight()
         // 批注手绘线覆盖层跟正文框走（宽变／旋转后重画）。

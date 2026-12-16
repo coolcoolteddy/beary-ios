@@ -71,10 +71,9 @@ extension BearyDetailViewController {
         // bodyStack 内，占位态须单独藏；恢复时按 renderImages 记的
         // 本应显示态还原，不重跑渲染。
         imagesScrollView.isHidden = visible ? !imageStripShouldShow : true
-        if !visible {
-            topCenterLabel.alpha = 0
-            topCenterLabel.isAccessibilityElement = false
-        }
+        // 页标题日期时间随内容显隐：占位／失败态藏，恢复时有日期即显。
+        topCenterLabel.isHidden = !visible || (topCenterLabel.text ?? "").isEmpty
+        topCenterLabel.isAccessibilityElement = visible && !(topCenterLabel.text ?? "").isEmpty
         if visible {
             refreshAuthorActions()
             updateDiaryStackSpacing()
