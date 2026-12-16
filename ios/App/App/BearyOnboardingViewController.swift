@@ -1102,7 +1102,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
 // MARK: - 约束优先级工具
 
-private extension NSLayoutConstraint {
+extension NSLayoutConstraint {
     func withPriority(_ priority: UILayoutPriority) -> NSLayoutConstraint {
         self.priority = priority
         return self
