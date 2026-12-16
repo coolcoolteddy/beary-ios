@@ -60,8 +60,12 @@ workflows:
           python3 - <<'PYEOF'
           import glob, os, plistlib, subprocess
           profiles = {}
-          pattern = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles/*.mobileprovision")
-          for path in glob.glob(pattern):
+          patterns = [
+              "~/Library/Developer/Xcode/UserData/Provisioning Profiles/*.mobileprovision",
+              "~/Library/MobileDevice/Provisioning Profiles/*.mobileprovision",
+          ]
+          paths = [p for pat in patterns for p in glob.glob(os.path.expanduser(pat))]
+          for path in paths:
               raw = subprocess.check_output(["security", "cms", "-D", "-i", path])
               info = plistlib.loads(raw)
               app_id = info.get("Entitlements", {}).get("application-identifier", "")
