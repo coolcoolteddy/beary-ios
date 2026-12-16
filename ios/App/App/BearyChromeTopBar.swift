@@ -216,7 +216,7 @@ extension BearyChromeViewController {
         // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
         //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
         NSLayoutConstraint.activate([
-            login.heightAnchor.constraint(equalToConstant: 40),
+            login.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
             login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30),
         ])
         loginButton = login

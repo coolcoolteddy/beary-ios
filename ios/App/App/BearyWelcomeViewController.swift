@@ -305,7 +305,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func buildLoginCard() {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
-        loginCard.layer.cornerRadius = BearyCorners.groupedCard
+        loginCard.layer.cornerRadius = max(BearyScreenCornerRadius.current - BearySpace.xxl, BearyCorners.groupedCard) // 跟屏幕角同心（规范 §14：登录卡跟屏幕角，卡内缩 24）
         BearyShadow.applyCard(to: loginCard.layer)
         view.addSubview(loginCard)
 

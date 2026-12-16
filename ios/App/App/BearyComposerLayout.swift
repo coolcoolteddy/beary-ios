@@ -326,7 +326,7 @@ extension BearyComposerViewController {
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             publishButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             // 玻璃胶囊高 44，与返回圆同高同基线。
-            publishButton.heightAnchor.constraint(equalToConstant: 44),
+            publishButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             topSeparator.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),

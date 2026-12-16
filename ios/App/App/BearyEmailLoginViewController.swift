@@ -252,7 +252,7 @@ final class BearyEmailLoginViewController: UIViewController {
         emailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
         emailErrorLabel.translatesAutoresizingMaskIntoConstraints = false
         emailErrorLabel.font = BearyDynamicType.captionFont()
-        emailErrorLabel.textColor = BearyColors.destructiveText
+        emailErrorLabel.textColor = BearyColors.loginErrorText
         emailErrorLabel.numberOfLines = 0
         emailErrorLabel.adjustsFontForContentSizeCategory = true
         emailErrorLabel.isHidden = true
@@ -284,7 +284,7 @@ final class BearyEmailLoginViewController: UIViewController {
         contentStack.addArrangedSubview(codeStatusRow)
         codeErrorLabel.translatesAutoresizingMaskIntoConstraints = false
         codeErrorLabel.font = BearyDynamicType.captionFont()
-        codeErrorLabel.textColor = BearyColors.destructiveText
+        codeErrorLabel.textColor = BearyColors.loginErrorText
         codeErrorLabel.numberOfLines = 0
         codeErrorLabel.adjustsFontForContentSizeCategory = true
         codeErrorLabel.isHidden = true
@@ -295,7 +295,7 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
         passwordErrorLabel.translatesAutoresizingMaskIntoConstraints = false
         passwordErrorLabel.font = BearyDynamicType.captionFont()
-        passwordErrorLabel.textColor = BearyColors.destructiveText
+        passwordErrorLabel.textColor = BearyColors.loginErrorText
         passwordErrorLabel.numberOfLines = 0
         passwordErrorLabel.adjustsFontForContentSizeCategory = true
         passwordErrorLabel.isHidden = true

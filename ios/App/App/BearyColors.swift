@@ -63,6 +63,9 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 107.0/255.0, blue: 97.0/255.0, alpha: 1) : UIColor(red: 201.0/255.0, green: 42.0/255.0, blue: 42.0/255.0, alpha: 1)
     } }
+    /// 登录错误红专用（规范 §7）：浅 #C81E1E／深 #E5484D，只登录页错误文字，
+    /// 不与通用危险色 destructiveText 混用。
+    static var loginErrorText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 229.0/255.0, green: 72.0/255.0, blue: 77.0/255.0, alpha: 1) : UIColor(red: 200.0/255.0, green: 30.0/255.0, blue: 30.0/255.0, alpha: 1) } }
     /// 点赞填色：亮红 #ff3b30（2026-10-29 Li 定，明显亮于语义红 #e5484d；仅点赞入口用——
     /// 删除按钮走 destructiveText，语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
     /// 刻意不用 .systemRed：深色 systemRed 为 #FF453A，与本值 #FF3B30 不同（M2 审计：与网页同值，故留字面量）。

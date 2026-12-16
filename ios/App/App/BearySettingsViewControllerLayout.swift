@@ -252,12 +252,15 @@ extension BearySettingsViewController {
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
         // Plus 入口在设置页最顶部（2026-12-11 Li 定）：一行「Plus」带皇冠。
+        // 五组顺序（规范 §3，2026-12-15 Li 批准重组）：Plus 入口最顶部
+        // （2026-12-11 Li 定）之下，数据与同步在最上、个性化前置、
+        // 账号与隐私合并、帮助（反馈在先）、语言／通用在最下。
         contentStack.addArrangedSubview(plusWrap)
-        contentStack.addArrangedSubview(personalizeWrap)
-        contentStack.addArrangedSubview(generalNotifyWrap)
         contentStack.addArrangedSubview(storageDataWrap)
+        contentStack.addArrangedSubview(personalizeWrap)
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
+        contentStack.addArrangedSubview(generalNotifyWrap)
         contentStack.addArrangedSubview(accountActionWrap)
         contentStack.addArrangedSubview(versionFooterWrap)
         // 2026-10-29 第 10 项：版本只留页底脚注一处（通用组版本行已删，

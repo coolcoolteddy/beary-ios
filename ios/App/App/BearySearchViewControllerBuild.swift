@@ -45,20 +45,22 @@ extension BearySearchViewController {
         searchBoxView.translatesAutoresizingMaskIntoConstraints = false
         searchBoxView.backgroundColor = BearyColors.surface2
         searchBoxView.layer.borderWidth = 0
-        searchBoxView.layer.cornerRadius = 25 // beary-lint: allow
+        searchBoxView.layer.cornerRadius = 22 // beary-lint: allow（规范 §5 主搜索胶囊半高）
         // 阴影须画出框外，masksToBounds 必须关；框内元素均有内边距，不会溢出圆角。
         searchBoxView.layer.masksToBounds = false
         topBar.addSubview(searchBoxView)
+        // 返回圆并进框内左侧，须压在框底色之上。
+        topBar.bringSubviewToFront(topBar.backButton)
 
         searchIconView.translatesAutoresizingMaskIntoConstraints = false
-        searchIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 21)
+        searchIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 24)
         searchIconView.tintColor = BearyColors.gray
         searchIconView.contentMode = .scaleAspectFit
         searchIconView.isAccessibilityElement = false
         searchBoxView.addSubview(searchIconView)
 
         boxRingView.translatesAutoresizingMaskIntoConstraints = false
-        boxRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 21)
+        boxRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 24)
         boxRingView.tintColor = BearyColors.gray
         boxRingView.contentMode = .scaleAspectFit
         boxRingView.isAccessibilityElement = false
@@ -141,7 +143,7 @@ extension BearySearchViewController {
         stateCircle.addSubview(stateRingView)
 
         stateTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateTitleLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)) // beary-lint: allow
+        stateTitleLabel.font = BearyDynamicType.sheetTitleFont()
         stateTitleLabel.adjustsFontForContentSizeCategory = true
         stateTitleLabel.textColor = BearyColors.ink
         stateTitleLabel.textAlignment = .center
@@ -315,24 +317,25 @@ extension BearySearchViewController {
             topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
 
-            // 搜索框：返回钮（44 命中）右侧占满，右距 16、垂直居中于 60 顶栏；
-            // 大字号走 capped 16 占位不撑高顶栏，框高恒 50。
-            searchBoxView.heightAnchor.constraint(equalToConstant: 50),
-            searchBoxView.leadingAnchor.constraint(equalTo: topBar.backButton.trailingAnchor, constant: BearySpace.sm),
+            // 搜索框（规范 §4／§5）：行 60、框高 44 居中、圆角 22 半高，
+            // 返回玻璃圆并进框内左侧（圆 44 与框同高、左缘与框齐平），
+            // 搜索图标与输入框顺次右移；大字号走 capped 16 不撑高顶栏。
+            searchBoxView.heightAnchor.constraint(equalToConstant: 44),
+            searchBoxView.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
             searchBoxView.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             searchBoxView.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
-            searchIconView.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 16),
+            searchIconView.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 52),
             searchIconView.centerYAnchor.constraint(equalTo: searchBoxView.centerYAnchor),
-            searchIconView.widthAnchor.constraint(equalToConstant: 21),
-            searchIconView.heightAnchor.constraint(equalToConstant: 21),
+            searchIconView.widthAnchor.constraint(equalToConstant: 24),
+            searchIconView.heightAnchor.constraint(equalToConstant: 24),
 
-            boxRingView.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 16),
+            boxRingView.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 52),
             boxRingView.centerYAnchor.constraint(equalTo: searchBoxView.centerYAnchor),
-            boxRingView.widthAnchor.constraint(equalToConstant: 21),
-            boxRingView.heightAnchor.constraint(equalToConstant: 21),
+            boxRingView.widthAnchor.constraint(equalToConstant: 24),
+            boxRingView.heightAnchor.constraint(equalToConstant: 24),
 
-            searchField.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 44),
+            searchField.leadingAnchor.constraint(equalTo: searchBoxView.leadingAnchor, constant: 84),
             searchField.topAnchor.constraint(equalTo: searchBoxView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchBoxView.bottomAnchor),
 

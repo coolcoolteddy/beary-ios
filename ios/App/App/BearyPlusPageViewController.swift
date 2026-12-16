@@ -233,7 +233,7 @@ final class BearyPlusPageViewController: UIViewController {
         // interactive 按压形变，工厂兜模板图 tint，叉正常显示。
         let close = BearyGlassButton.navCircle(type: .custom)
         close.translatesAutoresizingMaskIntoConstraints = false
-        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         close.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
         close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         let restore = UIButton(type: .custom)
@@ -920,7 +920,7 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xxl),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
-            mainButton.heightAnchor.constraint(equalToConstant: 55),
+            mainButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 55),
             renewNoteLabel.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: BearySpace.md),
             renewNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             renewNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
