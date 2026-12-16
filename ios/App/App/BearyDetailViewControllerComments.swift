@@ -1306,7 +1306,9 @@ final class BearyAnnotationLineView: UIView {
     var items: [BearyAnnotationLayoutItem] = []
     /// 覆盖层相对正文框的横向扩边（线走页边距不压字）与纵向扩边。
     var sideInset: CGFloat = 14
-    var topInset: CGFloat = 6
+    /// 纵向扩边须容下段顶横段＋抖动＋线宽：首段段顶线离正文顶
+    /// 仅 5pt，扩边太小横段会被覆盖层上沿间歇裁断。
+    var topInset: CGFloat = 14
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1350,18 +1352,22 @@ final class BearyAnnotationLineView: UIView {
             // 最短路径：选中中心在左半屏线走左侧、右半屏走右侧，
             // 绕段顶与侧边到段下批注行；同段多条车道逐条外移。
             let goesLeft = union.midX <= midX
-            // 车道步进 3pt、首道离字 5pt：14pt 扩边内同侧容 4 道不重合。
-            let laneOffset = CGFloat(item.lane) * 3
+            // 车道步进 2.5pt、首道离字 4pt，且钳在覆盖层内 7pt
+            // 安全边距内：行首／行尾选中时线不贴屏边，多条同段
+            // 超出车道宁可贴最外道，也不被屏边裁掉。
+            let laneOffset = CGFloat(item.lane) * 2.5
             let laneX = goesLeft
-                ? max(1.5, textLeft - 5 - laneOffset)
-                : min(bounds.width - 1.5, textRight + 5 + laneOffset)
+                ? max(7, textLeft - 4 - laneOffset)
+                : min(bounds.width - 7, textRight + 4 + laneOffset)
             let paragraphTop = (paragraphRects.first?.minY ?? firstSelected.minY) - 5
             let startX = goesLeft
                 ? min(union.maxX, textRight - 2)
                 : max(union.minX, textLeft + 2)
+            // 终点收进批注行边缘 4pt：底部横段够长，转角才圆得
+            // 起来（旧版横段仅约 2pt，必然是直角 L 形）。
             let endX = goesLeft
-                ? annotation.minX - 3
-                : annotation.maxX + 3
+                ? annotation.minX + 4
+                : annotation.maxX - 4
             let points = [
                 CGPoint(x: startX, y: paragraphTop),
                 CGPoint(x: laneX, y: paragraphTop),
@@ -1372,44 +1378,102 @@ final class BearyAnnotationLineView: UIView {
         }
     }
 
-    /// 手绘折线：沿路径每 6pt 一个点（缝线步进），垂直方向叠
-    /// sin(dist/14)*0.6 微弯（缝线同款）＋种子抖动 ±1.6pt，逐段
-    /// stroke 且线宽 1.4~2.6 随机，圆头圆角。
+    /// 手绘线：转角先切圆（二次贝塞尔，半径随种子 10~16pt，
+    /// 每条不同），再沿曲线每 3pt 采样，垂直方向叠微弯＋种子
+    /// 抖动（端点与转角处收小），逐段 stroke 且线宽平滑变化，
+    /// 圆头圆角；采样点钳在覆盖层安全边距内不被裁。
     private func drawHandPath(points: [CGPoint], seedText: String) {
         guard points.count > 1 else { return }
         var rng = BearyAnnotationSeededRNG(seedText: seedText)
-        // 先按步进采样整条路径（拐角保留），再逐段画。
-        var sampled: [CGPoint] = [points[0]]
-        var travelled: CGFloat = 0
+        // 折线转圆角曲线：每个内拐角退让半径距离起弧。
+        var curve: [CGPoint] = [points[0]]
         for index in 1..<points.count {
-            let from = points[index - 1]
-            let to = points[index]
-            let length = hypot(to.x - from.x, to.y - from.y)
+            let corner = points[index]
+            let previous = points[index - 1]
+            if index == points.count - 1 {
+                curve.append(corner)
+                break
+            }
+            let next = points[index + 1]
+            let inLength = hypot(corner.x - previous.x, corner.y - previous.y)
+            let outLength = hypot(next.x - corner.x, next.y - corner.y)
+            let radius = min(10 + rng.nextUnit() * 6, inLength / 2, outLength / 2)
+            guard radius > 1 else {
+                curve.append(corner)
+                continue
+            }
+            let arcStart = CGPoint(
+                x: corner.x - (corner.x - previous.x) / inLength * radius,
+                y: corner.y - (corner.y - previous.y) / inLength * radius)
+            let arcEnd = CGPoint(
+                x: corner.x + (next.x - corner.x) / outLength * radius,
+                y: corner.y + (next.y - corner.y) / outLength * radius)
+            curve.append(arcStart)
+            let arcSteps = max(3, Int(radius / 3))
+            for step in 1..<arcSteps {
+                let t = CGFloat(step) / CGFloat(arcSteps)
+                let a = (1 - t) * (1 - t)
+                let b = 2 * (1 - t) * t
+                let c = t * t
+                curve.append(CGPoint(
+                    x: a * arcStart.x + b * corner.x + c * arcEnd.x,
+                    y: a * arcStart.y + b * corner.y + c * arcEnd.y))
+            }
+            curve.append(arcEnd)
+        }
+        // 沿曲线采样并叠抖动；总长先算好，抖动在两端收小。
+        var lengths: [CGFloat] = []
+        var total: CGFloat = 0
+        for index in 1..<curve.count {
+            let length = hypot(
+                curve[index].x - curve[index - 1].x,
+                curve[index].y - curve[index - 1].y)
+            lengths.append(length)
+            total += length
+        }
+        guard total > 0 else { return }
+        var sampled: [CGPoint] = [curve[0]]
+        var travelled: CGFloat = 0
+        for index in 1..<curve.count {
+            let from = curve[index - 1]
+            let to = curve[index]
+            let length = lengths[index - 1]
             guard length > 0 else { continue }
-            let direction = CGPoint(x: (to.x - from.x) / length, y: (to.y - from.y) / length)
+            let direction = CGPoint(
+                x: (to.x - from.x) / length, y: (to.y - from.y) / length)
             let normal = CGPoint(x: -direction.y, y: direction.x)
-            var step: CGFloat = 6
+            var step: CGFloat = 3
             while step < length {
                 let dist = travelled + step
-                let wobble = sin(dist / 14) * 0.6 + rng.nextSigned() * 1.6
-                sampled.append(CGPoint(
+                let envelope = min(1, min(dist, total - dist) / 18)
+                let wobble = (sin(dist / 14) * 0.6 + rng.nextSigned() * 1.4) * envelope
+                sampled.append(clamped(CGPoint(
                     x: from.x + direction.x * step + normal.x * wobble,
-                    y: from.y + direction.y * step + normal.y * wobble))
-                step += 6
+                    y: from.y + direction.y * step + normal.y * wobble)))
+                step += 3
             }
             travelled += length
-            sampled.append(to)
+            sampled.append(clamped(to))
         }
         BearyColors.deepOrangeText.setStroke()
+        var width: CGFloat = 1.9
         for index in 1..<sampled.count {
+            width += (1.5 + rng.nextUnit() * 1.1 - width) * 0.35
             let path = UIBezierPath()
-            path.lineWidth = 1.4 + rng.nextUnit() * 1.2
+            path.lineWidth = width
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
             path.move(to: sampled[index - 1])
             path.addLine(to: sampled[index])
             path.stroke()
         }
+    }
+
+    /// 采样点钳进覆盖层安全边距（线宽一半＋余量），不贴边被裁。
+    private func clamped(_ point: CGPoint) -> CGPoint {
+        CGPoint(
+            x: min(max(point.x, 3), max(3, bounds.width - 3)),
+            y: min(max(point.y, 3), max(3, bounds.height - 3)))
     }
 }
 
