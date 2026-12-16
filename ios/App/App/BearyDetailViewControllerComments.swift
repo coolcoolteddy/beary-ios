@@ -153,6 +153,9 @@ extension BearyDetailViewController {
             commentCapsuleBackgroundView.cornerConfiguration = .capsule(maximumRadius: Double(Self.commentInputSingleLineHeight / 2))
         }
         commentInputTextView.delegate = self
+        // 正文选字菜单「批注」走同一 delegate（editMenuForTextIn）；
+        // 漏设则长按只有系统菜单、无批注入口。
+        bodyLabel.delegate = self
         commentInputTextView.isScrollEnabled = true
         commentInputTextView.returnKeyType = .default
         commentInputTextView.accessibilityLabel = NSLocalizedString("detail.comments.input_accessibility_label", comment: "")
