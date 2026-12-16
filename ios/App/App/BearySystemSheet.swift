@@ -161,12 +161,16 @@ enum BearySystemSheet {
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
-        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取上角值保底
-        // （2026-12-14 真机取下角 54 时宿主全角裁剪把上角也裁成约 54，
-        // 内容 mask 的上 28 完全被盖）；下角 54 靠呈现后 handler 清掉
-        // 宿主祖先层的系统圆角裁剪、由内容/底板同款 mask 定轮廓，
-        // 清不掉时退化为上下同 28，不再上角过大。
-        spc.preferredCornerRadius = BearySheetChrome.topCornerRadius
+        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取下角值。
+        // 系统玻璃底板与卡同框、圆角随此值走：下角与卡下角同心
+        // 对齐，角外不再露底板弧边（2026-12-17 146 真机量测：取
+        // 上角 28 时底板下角 28、卡下角 54，角外露一层折射地图色
+        // 的青蓝弧边，#3618/#3650 两轮底板 mask 都没盖住）；上角
+        // 底板切得比卡多，实色卡面盖住底板，视觉仍是上 28。
+        // 宿主祖先层的全角裁剪由 handler 每帧清零（见
+        // clearHostCornerClipping），不把卡上角裁成下角值；iPad
+        // 屏幕角小，bottomCornerRadius 回落 28，上下一致不变。
+        spc.preferredCornerRadius = BearySheetChrome.bottomCornerRadius
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
@@ -570,15 +574,15 @@ enum BearySystemSheet {
             maskSystemBackground(sheetView: sheetView, cardFrame: cardFrame)
         }
 
-        /// 清系统宿主的单值圆角裁剪：preferredCornerRadius 会落到
-        /// sheet view 的祖先宿主层上全角裁剪，与内容 mask 取交集——
-        /// 取下角 54 时上角被裁成 54（2026-12-14 Li 真机量测上下
-        /// 轮廓一致约 54），取上角 28 时下角又被裁小。祖先层圆角
-        /// 清零后，轮廓只由内容/底板同款 mask 定（上 28／下同心
-        /// 54）；masksToBounds 不动，仍按宿主矩形裁溢出。系统在
+        /// 清系统宿主的单值圆角裁剪：preferredCornerRadius（下角
+        /// 同心值）会落到 sheet view 的祖先宿主层上全角裁剪，与
+        /// 内容 mask 取交集，不清会把卡上角也裁成下角值
+        /// （2026-12-14 Li 真机量测上下轮廓一致约 54）。祖先层
+        /// 圆角清零后，轮廓只由内容/底板同款 mask 定（上 28／下
+        /// 同心）；masksToBounds 不动，仍按宿主矩形裁溢出。系统在
         /// detent 动画／布局时可能重设圆角，displayLink 每帧重申。
-        /// 底板自身的系统圆角不影响轮廓：底板在内容下层且已被
-        /// 同款 mask 裁到卡框，露边处本就透明。
+        /// 底板自身圆角随 preferredCornerRadius 取下角值，与卡
+        /// 下角对齐；同款 mask 再裁一遍兜底。
         private func clearHostCornerClipping(sheetView: UIView, containerView: UIView) {
             var node = sheetView.superview
             while let ancestor = node, ancestor !== containerView {
@@ -613,7 +617,11 @@ enum BearySystemSheet {
             // scrim／pad／shadow 排除，全屏压暗层尺寸对不上自然排除。
             // 系统底板也可能在 host 内部、sheetView 之前（2026-12-16
             // 145 真机地点弹窗底角灰弧露到屏底）：两处都扫，只认
-            // 尺寸与 host 相近的层，抓手小尺寸自然排除。
+            // 尺寸与 host 相近的层，抓手小尺寸自然排除。底板框是
+            // 卡框（host 内缩留边：宽 host-16、高 host-8），高度
+            // 下限须容到 host-16——旧下限 host-2 把卡框底板挡在
+            // 候选外从未裁到（2026-12-17 146 真机量测：底板与卡
+            // 同框、圆角 28，角外弧边即漏裁的它）。
             var pool = Array(containerView.subviews[..<hostIndex])
             if let sheetIndex = host.subviews.firstIndex(of: sheetView) {
                 pool += host.subviews[..<sheetIndex]
@@ -625,7 +633,7 @@ enum BearySystemSheet {
                     && candidate !== scrimView
                     && frame.intersects(host.frame)
                     && abs(frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
-                    && frame.height >= host.frame.height - 2 // beary-lint: allow（底板尺寸识别容差）
+                    && frame.height >= host.frame.height - BearySheetChrome.floatingMargin * 2
                     && frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
             }
             // 已裁层里不在候选中的摘 mask（系统换底板时旧层不残留）。
@@ -643,7 +651,8 @@ enum BearySystemSheet {
                     dx: background.bounds.minX - backgroundFrame.minX,
                     dy: background.bounds.minY - backgroundFrame.minY
                 )
-                if background.layer.mask !== mask || mask.path?.boundingBox != cardInBackground {
+                if background.layer.mask !== mask || mask.frame != background.bounds
+                    || mask.path?.boundingBox != cardInBackground {
                     mask.frame = background.bounds
                     mask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
                     if background.layer.mask !== mask {
