@@ -838,10 +838,11 @@ extension BearyChromeViewController {
         } else {
             toast = UILabel()
             toast.text = NSLocalizedString("settings.sync_seam.syncing_diary", comment: "")
-            toast.font = .systemFont(ofSize: 13) // beary-lint: allow 规格 13pt
-            toast.textColor = .white
+            toast.font = BearyDynamicType.captionFont()
+            toast.adjustsFontForContentSizeCategory = true
+            toast.textColor = BearyColors.toastText
             toast.textAlignment = .center
-            toast.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 0.92)
+            toast.backgroundColor = BearyColors.toastBackground
             toast.layer.cornerRadius = 20 // beary-lint: allow 规格圆角 20
             toast.layer.masksToBounds = true
             toast.isUserInteractionEnabled = false
@@ -850,7 +851,7 @@ extension BearyChromeViewController {
             NSLayoutConstraint.activate([
                 toast.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                 toast.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -96),
-                toast.heightAnchor.constraint(equalToConstant: 37),
+                toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 37),
                 toast.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             ])
             syncSeamToastView = toast

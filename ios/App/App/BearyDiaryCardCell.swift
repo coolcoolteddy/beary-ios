@@ -373,7 +373,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 让 bodyStack 把隐藏的整行压为 0。定高不能常驻——隐藏的
     /// arrangedSubview 若仍带高度约束会被栈重新撑开。
     lazy var tagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        tagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        tagsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
     }()
 
     lazy var tagsScrollView: BearyTimelineTagsScrollView = {
@@ -387,7 +387,8 @@ class BearyDiaryCardCell: UITableViewCell {
             tagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             tagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             tagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            tagsStack.heightAnchor.constraint(equalToConstant: 28),
+            tagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            sv.heightAnchor.constraint(equalTo: tagsStack.heightAnchor).withPriority(.defaultHigh),
         ])
         return sv
     }()

@@ -386,7 +386,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             actionsStack.leadingAnchor.constraint(equalTo: actionsView.leadingAnchor),
             actionsStack.trailingAnchor.constraint(equalTo: actionsView.trailingAnchor),
             actionsStack.bottomAnchor.constraint(equalTo: actionsView.bottomAnchor),
-            primaryButton.heightAnchor.constraint(equalToConstant: 52),
+            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
         ])
     }
 

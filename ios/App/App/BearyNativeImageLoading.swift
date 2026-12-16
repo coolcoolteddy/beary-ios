@@ -35,7 +35,7 @@ enum BearyTagChip {
         chip.setTitleColor(BearyColors.alpha(BearyColors.gray, 0.5), for: .disabled)
         chip.backgroundColor = BearyColors.surface2
         chip.layer.cornerRadius = 999
-        chip.contentEdgeInsets = BearySpace.chipInsets
+        chip.contentEdgeInsets = UIEdgeInsets(top: 5, left: BearySpace.chipInsets.left, bottom: 5, right: BearySpace.chipInsets.right) // beary-lint: allow（竖向 5 使默认字号 chip intrinsic 恰为定版 28，大字号随字长高不裁）
         chip.addTarget(target, action: action, for: .touchUpInside)
         return chip
     }

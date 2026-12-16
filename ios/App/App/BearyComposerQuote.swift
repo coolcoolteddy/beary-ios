@@ -95,7 +95,8 @@ extension BearyComposerViewController {
         quoteFetchFailedLabel.textColor = BearyColors.gray
         quoteFetchFailedRetryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         quoteFetchFailedRetryButton.setTitleColor(BearyColors.ink, for: .normal)
-        quoteFetchFailedRetryButton.titleLabel?.font = UIFont.systemFont(ofSize: 13) // beary-lint: allow
+        quoteFetchFailedRetryButton.titleLabel?.font = BearyDynamicType.captionFont()
+        quoteFetchFailedRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         quoteFetchFailedRetryButton.addTarget(self, action: #selector(didTapRetryEditQuoteFetch), for: .touchUpInside)
         quoteFetchFailedRetryButton.bearyAddPressFeedback()
         quoteFetchFailedRow.addArrangedSubview(quoteFetchFailedLabel)

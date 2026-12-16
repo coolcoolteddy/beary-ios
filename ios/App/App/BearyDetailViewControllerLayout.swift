@@ -620,7 +620,7 @@ extension BearyDetailViewController {
                 action: #selector(detailTagChipTapped(_:)),
                 makeButton: { BearyHit44Button(type: .system) }
             )
-            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: chipHeight).isActive = true
             chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
             detailTagsStack.addArrangedSubview(chip)
         }

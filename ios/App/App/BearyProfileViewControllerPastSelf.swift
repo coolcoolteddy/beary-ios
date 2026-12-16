@@ -516,11 +516,13 @@ extension BearyProfileViewController {
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.captionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.gray
         titleLabel.text = title
         let bodyLabel = UILabel()
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.font = UIFont.systemFont(ofSize: 13) // beary-lint: allow
+        bodyLabel.font = BearyDynamicType.captionFont()
+        bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.ink
         bodyLabel.numberOfLines = 0
         bodyLabel.attributedText = body
@@ -615,8 +617,8 @@ extension BearyProfileViewController {
         sideRow.distribution = .fillEqually
         sideRow.alignment = .top
         let originDate = origin.map { personalDateString(timestampMs: $0.createdAt) }
-        let originBody = origin.map { personalExcerptAttributed(entry: $0, limit: 200, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "") // beary-lint: allow
-        let originText = originBody.length == 0 ? (origin.map { personalTitleAttributed(entry: $0, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "")) : originBody // beary-lint: allow
+        let originBody = origin.map { personalExcerptAttributed(entry: $0, limit: 200, font: BearyDynamicType.captionFont()) } ?? NSAttributedString(string: "")
+        let originText = originBody.length == 0 ? (origin.map { personalTitleAttributed(entry: $0, font: BearyDynamicType.captionFont()) } ?? NSAttributedString(string: "")) : originBody
         // 外层括号只为让标题行与原行逐字节一致：存量文案不动，
         // i18n-guard 只扫新增行，右栏「今年留话」行同款未动。
         let originColumn = (pastSelfSideColumnWithBodyLabel(
@@ -633,7 +635,7 @@ extension BearyProfileViewController {
         let deliveredParagraph = NSMutableParagraphStyle()
         deliveredParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         sideRow.addArrangedSubview(pastSelfSideColumn(
-            title: String(format: NSLocalizedString("pastself.reply_title", comment: ""), writtenDate), body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
+            title: String(format: NSLocalizedString("pastself.reply_title", comment: ""), writtenDate), body: BearyText.inlineAttributedText(from: latestDelivered.body, font: BearyDynamicType.captionFont(), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
         section.addArrangedSubview(sideRow)
         // 年份链：原篇年 + 每条留话的送达年（已撤回行已在 liveChainMessages 里排除）。
         var chainParts: [String] = []
