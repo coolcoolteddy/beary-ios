@@ -46,6 +46,12 @@ extension BearyTrashViewController {
         listStack.isHidden = hasItems == false
         // B-G14: web trash has no trailing "已到底" footer (the list just ends);
         // this page no longer renders one.
+        // 一键清空钮有日记才出现；清空在途禁用防重复点按。
+        emptyAllButton.isHidden = hasItems == false
+        emptyAllButton.isEnabled = trashEmptying == false
+        emptyAllButton.alpha = trashEmptying ? 0.5 : 1
+        // 空态保留期天数跟随当前 Plus 态（免费 30／Plus 90）。
+        refreshTrashEmptyState()
         updateTrashStaleLabel()
     }
 
