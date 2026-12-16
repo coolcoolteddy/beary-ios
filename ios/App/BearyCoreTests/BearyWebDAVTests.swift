@@ -73,12 +73,14 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
         return out
     }
 
-    private static func rfc1123(_ date: Date) -> String {
+    /// 一份清单共用一个 formatter（逐条新建在 700 条清单上是
+    /// 秒级开销，见 BearyWebDAVMultistatusParser 同款注记）。
+    private static func rfc1123Formatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        return formatter
     }
 
     private func respond(status: Int, headers: [String: String] = [:], body: Data? = nil) {
@@ -90,6 +92,7 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
     }
 
     private func multistatusXML(path: String, children: [(href: String, etag: String?, lastModified: Date?, isCollection: Bool)]) -> Data {
+        let formatter = Self.rfc1123Formatter()
         var xml = """
             <?xml version="1.0" encoding="utf-8" ?>
             <D:multistatus xmlns:D="DAV:">
@@ -101,7 +104,7 @@ final class BearyWebDAVStubURLProtocol: URLProtocol {
                   <D:propstat>
                     <D:prop>
                       <D:getetag>\(child.etag.map { "\"\($0)\"" } ?? "")</D:getetag>
-                      <D:getlastmodified>\(child.lastModified.map { Self.rfc1123($0) } ?? "")</D:getlastmodified>
+                      <D:getlastmodified>\(child.lastModified.map { formatter.string(from: $0) } ?? "")</D:getlastmodified>
                       <D:resourcetype>\(child.isCollection ? "<D:collection/>" : "")</D:resourcetype>
                     </D:prop>
                     <D:status>HTTP/1.1 200 OK</D:status>
@@ -739,10 +742,11 @@ final class BearyWebDAVTests: XCTestCase {
     }
 
     /// 750 按原始资源数判：749 个非 json＋目录自身＝750，整轮失败，
-    /// 不因 json 数为 0 就当清单完整。
+    /// 不因 json 数为 0 就当清单完整。junk 直接放 /Beary 下，
+    /// 不走旧目录迁移（那会先 MOVE 近 700 个文件，徒增耗时）。
     func testPropfindCapCountsRawResourcesIncludingNonJSON() {
         for i in 0..<749 {
-            BearyWebDAVStubURLProtocol.files["/beary/entries/junk-\(i).txt"] =
+            BearyWebDAVStubURLProtocol.files["/Beary/entries/junk-\(i).txt"] =
                 .init(data: Data("x".utf8), etag: "j\(i)", lastModified: Date())
         }
         guard case .failure = fetchEntries() else {
@@ -753,7 +757,7 @@ final class BearyWebDAVTests: XCTestCase {
     /// 700 原始数预警：本轮照常成功，标记落 UserDefaults。
     func testPropfindWarnThresholdRecordsWarning() {
         for i in 0..<699 {
-            BearyWebDAVStubURLProtocol.files["/beary/entries/junk-\(i).txt"] =
+            BearyWebDAVStubURLProtocol.files["/Beary/entries/junk-\(i).txt"] =
                 .init(data: Data("x".utf8), etag: "j\(i)", lastModified: Date())
         }
         guard case .success = fetchEntries() else {

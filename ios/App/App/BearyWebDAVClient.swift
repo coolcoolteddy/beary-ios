@@ -384,6 +384,16 @@ private final class BearyWebDAVMultistatusParser: NSObject, XMLParserDelegate {
     private var currentText = ""
     private var currentElement = ""
     private var inResponse = false
+    /// 一份清单共用一个 formatter：逐条新建 DateFormatter 在
+    /// 700 条清单上是秒级开销，CI 负载下能把整轮拖过测试超时
+    /// （2026-12-16 main CI 阈值用例 30 秒超时实证）。
+    private let rfc1123Formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
 
     init(data: Data) {
         super.init()
@@ -425,7 +435,7 @@ private final class BearyWebDAVMultistatusParser: NSObject, XMLParserDelegate {
                 resources.append(BearyWebDAVResource(
                     href: href,
                     etag: currentETag,
-                    lastModified: currentLastModified.flatMap { Self.rfc1123Date($0) },
+                    lastModified: currentLastModified.flatMap { rfc1123Date($0) },
                     isCollection: currentIsCollection
                 ))
             }
@@ -434,11 +444,7 @@ private final class BearyWebDAVMultistatusParser: NSObject, XMLParserDelegate {
         currentText = ""
     }
 
-    private static func rfc1123Date(_ string: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.date(from: string)
+    private func rfc1123Date(_ string: String) -> Date? {
+        rfc1123Formatter.date(from: string)
     }
 }
