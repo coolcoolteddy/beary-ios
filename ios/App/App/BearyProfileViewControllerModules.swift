@@ -201,6 +201,49 @@ extension BearyProfileViewController {
         modulesStack.addArrangedSubview(randomCard)
         modulesStack.addArrangedSubview(yearCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
+
+        // 三方合版活化：相邻卡暖灰微差（奇数位暖档）＋整卡轻按压。
+        heatmapView.setWarmSurface(true)
+        thisDayCard.setWarmSurface(true)
+        yearCard.setWarmSurface(true)
+        for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
+            card.bearyAddCardPressFeedback()
+        }
+        heatmapView.bearyAddCardPressFeedback()
+        mapEntryRow.bearyAddCardPressFeedback()
+    }
+
+    /// 模块入场只播一次：可见卡错峰 40ms、淡入上移 4pt、0.25s 落定；
+    /// 热力连线随其卡延迟描一次。减动效直达终值。返回是否本轮播了。
+    @discardableResult
+    func playModulesEntranceIfNeeded() -> Bool {
+        guard !modulesEntrancePlayed, modulesCorpusComplete, !modulesCorpus.isEmpty,
+              !modulesContainer.isHidden, view.window != nil else { return false }
+        let cards: [UIView] = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard]
+            .filter { !$0.isHidden }
+        guard !cards.isEmpty else { return false }
+        modulesEntrancePlayed = true
+        guard BearyMotion.animated(true) else {
+            cards.forEach { $0.alpha = 1; $0.transform = .identity }
+            return true
+        }
+        for (index, card) in cards.enumerated() {
+            card.alpha = 0
+            card.transform = CGAffineTransform(translationX: 0, y: 4)
+            UIView.animate(withDuration: BearyMotion.normal,
+                           delay: Double(index) * BearyMotion.moduleStagger,
+                           options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+                card.alpha = 1
+                card.transform = .identity
+            })
+            if card === heatmapView {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * BearyMotion.moduleStagger) { [weak self] in
+                    guard let self = self, !self.heatmapView.isHidden else { return }
+                    self.heatmapView.playEntranceLineAnimation()
+                }
+            }
+        }
+        return true
     }
 
     /// 超大字号单列：辅助功能字号档（accessibility sizes）下 2×2 网格改单列，
@@ -419,6 +462,7 @@ extension BearyProfileViewController {
 
     func renderModules() {
         if modulesLoadFailed || modulesCorpusPartial {
+            modulesEmptyStateView.isHidden = true
             // 113 失败态 / 新一轮 06 部分态：已有语料（本轮已拉页、旧全量、
             // 缓存快照、游标缺失截断）照常渲染各卡 + 重试行；从未拉到页时
             // 各卡全藏、只留重试行——不再整组静默消失。部分语料下的统计等
@@ -461,6 +505,7 @@ extension BearyProfileViewController {
         }
         BearyMotion.setHidden(true, on: modulesRetryRow)
         guard modulesCorpusComplete else {
+            modulesEmptyStateView.isHidden = true
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
@@ -492,8 +537,10 @@ extension BearyProfileViewController {
         renderRandom(visible: visible)
         renderYear(visible: visible)
         let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let showEmptyState = modulesCorpus.isEmpty
+        modulesEmptyStateView.isHidden = !showEmptyState
         let modulesWasHidden = modulesContainer.isHidden
-        BearyMotion.setHidden(!anyVisible, on: modulesContainer)
+        BearyMotion.setHidden(showEmptyState || !anyVisible, on: modulesContainer)
         modulesHeightConstraint.isActive = !anyVisible
         if headerWidthValue > 0 {
             layoutHeaderForced(widthValue: headerWidthValue)
@@ -502,10 +549,12 @@ extension BearyProfileViewController {
         // 否则语料到齐后模块仍不出现在表格行下方。refreshFooter
         // 不回调 renderModules，无递归。
         refreshFooter()
-        // 116：模块组语料到齐首次出现时只淡入容器（须在 refreshFooter
-        // 接进脚部之后播，否则容器未进窗口、播不出）；已有卡片内容
-        // 变化时各卡只改文案，不重播本动画（wasHidden 守卫）。
-        fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+        if showEmptyState {
+            modulesEmptyStateView.replayMoodAnimationIfNeeded()
+        } else if !playModulesEntranceIfNeeded() {
+            // 入场已播过时容器再出现仍走原淡入；内容变化不重播错峰。
+            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+        }
     }
 
     /// 113 失败重试行文案与钮态：加载中显加载态、钮禁用；失败显重试。

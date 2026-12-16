@@ -139,6 +139,14 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 23.0/255.0, green: 23.0/255.0, blue: 27.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 242.0/255.0, blue: 247.0/255.0, alpha: 1)
     } }
+    /// 回顾模块相邻卡暖灰档（2026-12-16 三方合版）：与 surface1 明度差约
+    /// 1.5%、只带一点暖，无描边无投影；奇数位卡走本档、偶数位 surface1。
+    static var surface1Warm: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 35.0/255.0, green: 32.0/255.0, blue: 29.0/255.0, alpha: 1) : UIColor(red: 235.0/255.0, green: 228.0/255.0, blue: 218.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 27.0/255.0, green: 25.0/255.0, blue: 23.0/255.0, alpha: 1) : UIColor(red: 246.0/255.0, green: 241.0/255.0, blue: 234.0/255.0, alpha: 1)
+    } }
     static var surface2: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(red: 45.0/255.0, green: 45.0/255.0, blue: 52.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)

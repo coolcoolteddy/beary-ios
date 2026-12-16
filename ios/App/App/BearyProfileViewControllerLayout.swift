@@ -146,6 +146,25 @@ extension BearyProfileViewController {
         ])
         reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: columnWidth, height: titleHeight)
         totalHeight += 8 + titleHeight + 16
+        if !modulesEmptyStateView.isHidden {
+            // 整页空态：标题下光学中心区只放空态，照片墙与地图行不进页。
+            let emptyHeight: CGFloat = 320
+            moduleContentView.addSubview(modulesEmptyStateView)
+            let emptyFittingHeight = modulesEmptyStateView.systemLayoutSizeFitting(
+                CGSize(width: columnWidth, height: 0),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            modulesEmptyStateView.frame = CGRect(
+                x: columnX,
+                y: totalHeight + max((emptyHeight - emptyFittingHeight) / 2 + BearyStateView.opticalCenterYOffset, 0),
+                width: columnWidth,
+                height: emptyFittingHeight)
+            totalHeight += emptyHeight
+            moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
+            moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+            return
+        }
         if !modulesContainer.isHidden {
             let modulesWidth = columnWidth
             let modulesX = columnX
