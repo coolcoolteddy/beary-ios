@@ -19,10 +19,9 @@ extension BearySearchViewController {
         recentWrap.isHidden = true
         let wasResultsHidden = resultsStack.isHidden
         clearResultRows()
-        searchSkeletonRows = (0..<3).map { makeSearchSkeletonRow(index: $0) }
-        for row in searchSkeletonRows {
-            resultsStack.addArrangedSubview(row)
-        }
+        // 本地搜索不需要加载态（Li 2026-12-16）：不出骨架行，
+        // 结果回来直接画；等待期结果区留空。
+        searchSkeletonRows = []
         // 硬蹦补：骨架整区由隐藏变可见时淡入一次（已可见同态不重播，
         // 与结果行错峰不叠加；减动效/未进窗口直达终值）。
         if wasResultsHidden {

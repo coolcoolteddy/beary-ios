@@ -627,7 +627,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private func render() {
         let hasEntries = data?.entries.isEmpty == false
         // 首帧（聚合未落定）与失败重试中出骨架，不露空白；已有内容重算不出。
-        let showSkeleton = loadFailed == false && hasEntries == false && (data == nil || showingSkeletonForRetry)
+        let showSkeleton = false // 纯本地直接显示（Li 2026-12-16）：不出骨架屏
         BearyMotion.setHidden(showSkeleton == false, on: skeletonView)
         if showSkeleton {
             skeletonDateLabel.text = todayDateText()

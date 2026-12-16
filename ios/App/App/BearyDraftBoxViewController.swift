@@ -157,9 +157,9 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             draftsInitialLoaded = true
             updatePreferredContentSize()
             tryPlayEntrance()
-        } else {
-            showLoadingState()
         }
+        // 纯本地直接显示（Li 2026-12-16）：无缓存也不出加载圈，
+        // 读盘回来直接画表。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyUserDidChange, object: nil)
         loadDrafts { [weak self] in
             self?.hideLoadingState()

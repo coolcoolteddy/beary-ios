@@ -215,15 +215,10 @@ extension BearyTimelineViewController {
             // （空表下拉刷新必复现：下拉进入后 loadTimelineFirstPage 置
             // .loading 即走本分支）。这是挂载级禁用（backgroundView 置 nil），
             // 不是把背景 spinner 移出可视区。
-            if isCustomPullRefreshing {
-                tableView.backgroundView = nil
-                newBackgroundKind = "none"
-            } else {
-                // 加载三件套·骨架屏：首屏加载出 3 张骨架卡（减动效静态、不扫光）。
-                tableView.backgroundView = timelineSkeletonView
-                didShowTimelineSkeleton = true
-                newBackgroundKind = "loading-skeleton"
-            }
+            // 纯本地直接显示（Li 2026-12-16）：首屏加载不出骨架屏，
+            // 本地数据回来直接画行；加载中背景留空。
+            tableView.backgroundView = nil
+            newBackgroundKind = "none"
         } else if timelineState == .failed && timelineEntries.isEmpty && !hasRows {
             if isLoginEmpty {
                 tableView.backgroundView = emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
