@@ -50,7 +50,7 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var priceSaveLabel: UILabel?
     private weak var priceRenewColumn: UIView?
     private weak var priceDivider: UIView?
-    /// 大标题（已开通时改文案用）。
+    /// 大标题（购买成功后刷新用）。
     private weak var heroTitleLabel: UILabel?
     /// 顶行 X 钮（圆角按半高算，见 viewDidLayoutSubviews）。
     private weak var closeButton: UIButton?
@@ -83,7 +83,7 @@ final class BearyPlusPageViewController: UIViewController {
         return stackValue
     }()
 
-    /// 页尾 CTA：橙底黑字（A 版，2026-12-14 Li 定，橙底与硬阴影不变）；已开通按 v32 定版置灰“已开通”（不可点）。
+    /// 页尾 CTA：橙底黑字（A 版，2026-12-14 Li 定，橙底与硬阴影不变）；已开通改“已开通 · 管理订阅”可点（2026-12-16 Li 定，整页版式与未开通一致）。
     /// 标题带皇冠附件，走 attributedTitle；字号与 plain 标题同为 17 bold。
     private lazy var mainButton: UIButton = {
         let buttonValue = UIButton(type: .custom)
@@ -101,7 +101,7 @@ final class BearyPlusPageViewController: UIViewController {
         return buttonValue
     }()
 
-    /// CTA 下的续费行（跟选中套餐变；已开通只留取消提示）。
+    /// CTA 下的续费行（跟选中套餐变；已开通只留取消提示，与管理订阅入口不重复）。
     private let renewNoteLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
@@ -310,14 +310,8 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(wrap)
     }
 
-    /// Hero 标题：未开通是截图版大标题（皇冠附件＋两行），已开通是“已开通”。
+    /// Hero 标题：截图版大标题（皇冠附件＋两行），已开通同样显示（2026-12-16 Li 定）。
     private func heroTitleAttributed() -> NSAttributedString {
-        if isPlusValue {
-            return NSAttributedString(
-                string: NSLocalizedString("plus.status.subscribed", comment: ""),
-                attributes: [.font: BearyDynamicType.plusPaywallTitleFont(), .foregroundColor: BearyColors.ink]
-            )
-        }
         let text = NSLocalizedString("plus.paywall.hero_title", comment: "")
         return attributedWithCrown(text, font: BearyDynamicType.plusPaywallTitleFont(), color: BearyColors.ink, crownSize: 28)
     }
@@ -325,8 +319,7 @@ final class BearyPlusPageViewController: UIViewController {
     // MARK: - 三档切换（包月／包年／永久，默认包年）
 
     private func buildSegment() {
-        // 已开通不选套餐；未开通才显切换。
-        guard !isPlusValue else { return }
+        // 已开通同样显切换：可点切档看价，只看价不触发购买（CTA 已改管理订阅）。
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         let plans = BearyPlusProduct.allCases
@@ -379,10 +372,8 @@ final class BearyPlusPageViewController: UIViewController {
     // MARK: - 价格卡
 
     private func buildPriceCard() {
-        // 已开通不显价格卡（购买区隐藏，现行行为）：进页已是 Plus 时
-        // 不知道已购档位，留着卡会错显示默认包年价；刚买完那次不走这里，
-        // 卡留着显示刚买的档位，解锁动效也锚在它上面。
-        guard !isPlusValue else { return }
+        // 已开通同样显价格卡（2026-12-16 Li 定整页版式一致）；默认包年档，
+        // 切档只看价。刚买完那次卡留着显示刚买的档位，解锁动效锚在它上面。
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         let card = UIView()
@@ -973,7 +964,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func applyBusyState() {
         let busy = isPurchasing || isRestoring
         BearyMotion.animateAlpha(mainButton, to: busy ? 0.6 : 1)
-        mainButton.isEnabled = !busy && !isPlusValue
+        mainButton.isEnabled = !busy
         BearyMotion.animateAlpha(restoreButton, to: busy ? 0.6 : 1)
         restoreButton.isEnabled = !busy
         BearyMotion.animateAlpha(manageSubscriptionButton, to: busy ? 0.6 : 1)
@@ -1001,10 +992,10 @@ final class BearyPlusPageViewController: UIViewController {
         applyBusyState()
         if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
-            mainButton.setTitle(NSLocalizedString("plus.cta.subscribed", comment: ""), for: .normal)
-            mainButton.setTitleColor(BearyColors.disabledCTAButtonText, for: .normal)
-            mainButton.backgroundColor = BearyColors.disabledCTAButtonBackground
-            mainButton.isEnabled = false
+            mainButton.setTitle(NSLocalizedString("plus.cta.subscribed_manage", comment: ""), for: .normal)
+            mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
+            mainButton.backgroundColor = BearyColors.orange
+            mainButton.isEnabled = !isPurchasing && !isRestoring
         } else {
             mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
             mainButton.backgroundColor = BearyColors.orange
@@ -1109,7 +1100,12 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func purchaseButtonTapped() {
-        guard !isPurchasing, !isRestoring, !isPlusValue else { return }
+        guard !isPurchasing, !isRestoring else { return }
+        // 已开通 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，不触发购买。
+        if isPlusValue {
+            manageSubscriptionTapped()
+            return
+        }
         guard requireLogin(then: { [weak self] in self?.purchaseButtonTapped() }) else { return }
         guard let product = BearyRevenueCat.shared.product(for: selectedPlan) else {
             // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
@@ -1221,7 +1217,6 @@ final class BearyPlusPageViewController: UIViewController {
     private func applyPurchasedState() {
         isPlusValue = true
         heroTitleLabel?.attributedText = heroTitleAttributed()
-        segmentWrap?.isHidden = true
         applyMainButtonState()
         updateRenewNote()
         playUnlockAnimation()
