@@ -417,11 +417,10 @@ final class BearyChromeViewController: UIViewController {
     /// 开发者模式页 modal 的 EdgeDismiss 强持有（见 devBannerEnterTapped；
     /// dev banner 入口直 present，不走 presentSettingsPage）。
     var developerModeEdgeDismiss: BearyEdgeDismissController?
-    /// 同步缝线点按进同步页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
-    var syncPageEdgeDismiss: BearyEdgeDismissController?
     /// 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，替代顶栏云图标
     /// #3526）：顶栏下方手绘横线中间嵌状态字，已同步／纯本地不显示，
-    /// 快同步不冒线、慢同步才浮现，待同步／失败常驻可点进同步页。
+    /// 快同步不冒线、慢同步才浮现，待同步／失败常驻，点按立即同步
+    /// 不跳页（Li 2026-12-16 按 Gemini 版逐态补全）。
     var syncSeamView: BearySyncSeamView?
     /// 慢同步延迟浮现的计时（同步开始后 2.5 秒仍在同步才显示）。
     var syncSeamDelayWork: DispatchWorkItem?
@@ -437,6 +436,18 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamShownSyncing = false
     /// 待同步篇数（outbox 待推 save 数，后台数完回主线程刷缝线字）。
     var syncSeamPendingCount = 0
+    /// 待同步点按后的「等待网络恢复…」暂态（Gemini 版）：点线轻抖
+    /// ＋暂换字 2 秒，同时已触发立即同步；状态切到同步中即清暂态
+    /// 由同步中字接管，2 秒内没切走再恢复待同步字。
+    var syncSeamShowsWaitingNetwork = false
+    var syncSeamWaitingWork: DispatchWorkItem?
+    /// 同步中点线 Toast（Gemini 规格：底 96、1.8 秒、重复点重置计时）。
+    var syncSeamToastView: UIView?
+    var syncSeamToastWork: DispatchWorkItem?
+    /// 流程规格防闪烁：同步中浮现时刻（最短显示 800ms）与可见
+    /// 同步淡出后 3 秒冷却（冷却内新同步静默阈值 2.5→5 秒）。
+    var syncSeamSyncingVisibleSince: Date?
+    var syncSeamCooldownUntil: Date?
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。

@@ -256,8 +256,27 @@ final class BearyTimelineCell: UITableViewCell {
         return l
     }()
 
+    /// 置顶区日期（Li 2026-12-16 报置顶篇看不到具体日期）：置顶区无
+    /// 日期组头（多篇不同日、组头放不下各自日期），日期落每张置顶卡
+    /// 标识行左端，字形同日期组头（daySectionHeaderFont＋灰）；只在
+    /// 置顶区显示（configure 的 showsPinnedDate），日期组内已有组头
+    /// 不重复。spacer 独吞 slack，图钉＋「置顶」恒贴右端——旧行无
+    /// spacer 时栈 fill 把图标框撑宽、图钉漂到行中。
+    private let pinDateLabel: UILabel = {
+        let l = UILabel()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = BearyDynamicType.daySectionHeaderFont()
+        l.adjustsFontForContentSizeCategory = true
+        l.textColor = BearyColors.gray
+        l.isHidden = true
+        return l
+    }()
+
     private lazy var pinRow: UIStackView = {
-        let st = UIStackView(arrangedSubviews: [pinIconView, pinLabel])
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let st = UIStackView(arrangedSubviews: [pinDateLabel, spacer, pinIconView, pinLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.xs
@@ -917,11 +936,24 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry) {
+    func configure(entry: Entry, showsPinnedDate: Bool = false) {
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry
         pinRow.isHidden = !entry.isPinned
+        // 置顶区日期：同年「M月d日」、跨年带年（与回来卡同口径，
+        // 按日记自身时区定年）；无创建时间不显，不编造日期。
+        if showsPinnedDate, entry.isPinned, let createdMs = entry.createdAt {
+            let date = Date(millisecondsSince1970: createdMs)
+            let calendar = entry.diaryCalendar
+            pinDateLabel.text = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+                ? BearyLocalizedDate.monthDayString(from: date, timeZone: calendar.timeZone)
+                : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: calendar.timeZone)
+            pinDateLabel.isHidden = false
+        } else {
+            pinDateLabel.text = nil
+            pinDateLabel.isHidden = true
+        }
         for arranged in metaStack.arrangedSubviews {
             metaStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()

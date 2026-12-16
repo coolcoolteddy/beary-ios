@@ -5,16 +5,6 @@ import UIKit
 
 extension BearyChromeViewController {
 
-    /// 底栏选中格底色（系统指示器的 selectedSegmentTintColor）。
-    static var bottomSelectedTintColor: UIColor {
-        UIColor { trait in
-            if trait.userInterfaceStyle == .dark {
-                return BearyColors.bg.withAlphaComponent(0.52).resolvedColor(with: trait)
-            }
-            return UIColor.black.withAlphaComponent(0.12)
-        }
-    }
-
     /// 底栏段图标静态填色：选中段换填色版、未选段描边版，noSegment
     /// 两段全描边。填色版颜色烘进图里（浅色黑、深色纯白，与系统选中
     /// 描边同色同浓度），不走分段器 tintColor——tintColor 已定次级灰

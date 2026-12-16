@@ -95,6 +95,13 @@ extension BearyChromeViewController {
             banner.transform = CGAffineTransform(translationX: dx, y: 0)
             applyDrawerContentCorner(banner, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
+        // 同步缝线钉内容展示区顶部（Li 2026-12-16 定）：抽屉推开
+        // 内容时随内容同位移，不定死在顶栏下。位移经 seam 自身
+        // 合成（与按压轻缩叠加，不互相盖）。
+        if let seam = syncSeamView {
+            seam.drawerOffsetX = dx
+            applyDrawerContentCorner(seam, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
+        }
         // 提亮层兼作右侧拦截层（Li 2026-12-13 真机：负一屏打开后右侧
         // 时间线还能互动滑动）：它随内容右移、只盖 x>=dx 的右侧内容、
         // 不盖抽屉面板，progress>0 时开触摸，hitTest 停在它上面，
