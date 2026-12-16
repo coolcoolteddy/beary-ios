@@ -297,7 +297,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         if navigationController?.viewControllers.count ?? 0 > 1 {
             let pushedBackButton = BearyGlassButton.navCircle(type: .system)
             pushedBackButton.translatesAutoresizingMaskIntoConstraints = false
-            if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
+            if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
                 pushedBackButton.setImage(backImage, for: .normal)
             } else {
                 pushedBackButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)

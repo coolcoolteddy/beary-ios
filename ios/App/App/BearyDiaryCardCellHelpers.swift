@@ -234,7 +234,7 @@ extension BearyDiaryCardCell {
                 action: #selector(tagChipTapped(_:)),
                 makeButton: { BearyHit44Button(type: .system) }
             )
-            chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             chip.accessibilityLabel = String(format: NSLocalizedString("diary_card.tag_accessibility", comment: ""), tag)
             tagsStack.addArrangedSubview(chip)
         }

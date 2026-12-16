@@ -284,27 +284,28 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         row.alignment = .center
         scrollView.addSubview(row)
         NSLayoutConstraint.activate([
-            scrollView.heightAnchor.constraint(equalToConstant: Self.fontChipHeight),
+            scrollView.heightAnchor.constraint(equalTo: row.heightAnchor),
             row.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             row.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             row.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            row.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.fontChipHeight),
         ])
         for font in fonts {
             let chip = UIButton(type: .custom)
             chip.translatesAutoresizingMaskIntoConstraints = false
             chip.tag = fontChips.count
             chip.setTitle(font.displayName, for: .normal)
-            chip.titleLabel?.font = font.uiFont(size: BearyDynamicType.secondaryFont().pointSize + 2)
+            chip.titleLabel?.font = BearyDynamicType.scaledFont(for: font.uiFont(size: 17)) // beary-lint: allow（基值 17=次要 15+2，缩放只走 scaledFont 一层）
+            chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.titleLabel?.lineBreakMode = .byTruncatingTail
             chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
             chip.backgroundColor = BearyColors.surface2
-            chip.layer.cornerRadius = Self.fontChipHeight / 2
+            chip.layer.cornerRadius = 999 // 全圆：大字号 chip 长高后仍是药丸
             chip.accessibilityLabel = font.displayName
             chip.addTarget(self, action: #selector(fontChipTapped(_:)), for: .touchUpInside)
             chip.bearyAddPressFeedback()
-            chip.heightAnchor.constraint(equalToConstant: Self.fontChipHeight).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.fontChipHeight).isActive = true
             row.addArrangedSubview(chip)
             fontChips.append(chip)
         }
