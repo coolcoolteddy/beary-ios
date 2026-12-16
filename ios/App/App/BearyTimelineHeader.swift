@@ -352,12 +352,11 @@ extension BearyTimelineViewController {
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard scrollView === tableView else { return }
         // 自定义下拉触发（消息页同款）：手指原始行程满 140pt 松手才刷新。
-        // M12（91 包）：触发给一次轻触觉；程序触发的刷新不走这里。
+        // 触觉在填满那刻已渐强震到 medium（宿主侧），松手不再补震。
         let panTranslation = scrollView.panGestureRecognizer.translation(in: scrollView).y
         let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
         pullEngageTranslation = nil
         if fingerRaw >= 140 && timelineState != .loading && !isCustomPullRefreshing {
-            BearyHaptics.press()
             beginCustomPullRefresh()
         } else {
             // 未过阈值松手回弹：缝线进度清掉，恢复状态机显隐。
