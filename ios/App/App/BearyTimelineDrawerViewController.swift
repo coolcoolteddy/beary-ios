@@ -315,7 +315,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             bodyView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
-        // 设置行贴底（2026-12-15 Li 定：上方不加分割线）。
+        // 设置行沉底（2026-12-15 Li 定：上方不加分割线；2026-12-16
+        // Li 定左下角太靠边：底边离安全区留 lg，与内容列左 16 同档，
+        // 不贴死屏幕角）。
         let settingsRow = makeRow(iconName: "icon_settings", titleKey: "drawer.settings", action: #selector(didTapSettingsRow))
         bodyView.addSubview(settingsRow)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -328,7 +330,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         NSLayoutConstraint.activate([
             settingsRow.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             settingsRow.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
-            settingsRow.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor),
+            settingsRow.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
             scrollView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: bodyView.topAnchor),
