@@ -31,9 +31,8 @@ extension BearySettingsViewController {
         refreshSyncStatusRow()
     }
 
-    /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客显
-    /// 登录引导行＋设置头像行，组结构常驻不跳变。MCP 行、账号
-    /// 更多折叠、退出登录随登录态显隐（游客藏）。
+    /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
+    /// 登录引导行。MCP 行、账号更多折叠、退出登录随登录态显隐（游客藏）。
     func refreshAccountCard() {
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
@@ -58,14 +57,6 @@ extension BearySettingsViewController {
         let loginContent = makeRow(title: NSLocalizedString("common.login_action", comment: ""), detailLabel: nil, iconName: "icon_user", showChevron: true)
         let loginButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("common.login_action", comment: ""), target: self, action: #selector(loginButtonTapped))
         accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: loginContent, button: loginButton))
-        let guestSeparator = UIView()
-        guestSeparator.translatesAutoresizingMaskIntoConstraints = false
-        guestSeparator.backgroundColor = BearyColors.line
-        guestSeparator.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        accountRowsStack.addArrangedSubview(guestSeparator)
-        let avatarContent = makeRow(title: NSLocalizedString("settings.guest.set_avatar", comment: ""), detailLabel: nil, iconName: "icon_camera", showChevron: true)
-        let avatarButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guest.set_avatar", comment: ""), target: self, action: #selector(editProfileTapped))
-        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: avatarContent, button: avatarButton))
     }
 
     /// 账号行内容：头像＋名字＋打码邮箱（@handle · a***@x.com，
