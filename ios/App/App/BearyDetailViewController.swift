@@ -164,9 +164,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyGlassButton.navCircle(type: .custom)
-    /// 顶栏中间小字「日记本名 · 日期」（2026-12-15 Li 定）：标题滚出
-    /// 后淡入（见 Scroll 的 updateTopCenterLabelAlpha），正文上方
-    /// 日期行已删；完整日期＋时刻＋编辑于只进本标签无障碍文案。
+    /// 顶栏中间小字只显日期时间（2026-12-16 Li 定）：正文标题滚出
+    /// 后淡入（见 Scroll 的 updateTopCenterLabelAlpha）；编辑于只
+    /// 进本标签无障碍文案。
     /// alpha 0 时不进无障碍树（Scroll 同步开关），不挡触摸。
     let topCenterLabel: UILabel = {
         let lb = UILabel()
@@ -287,7 +287,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
     /// 详情常显日期行（2026-12-16 Li 定：停在顶部也要看得到具体
-    /// 日期；顶栏滚动淡入的「本名 · 日期」保留，滚下去才出现不重复）。
+    /// 日期；顶栏滚动淡入的日期时间保留，滚下去才出现不重复）。
     let detailDateLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
