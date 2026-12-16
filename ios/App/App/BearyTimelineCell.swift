@@ -251,6 +251,10 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
+    /// 置顶图钉静态偏角（度）：按篇 id 稳定哈希 -3…3，手账插钉感；
+    /// configure 写、微转读同一值，不从 transform 反推。
+    private var pinTiltDegrees: CGFloat = 0
+
     private let pinLabel: UILabel = {
         let l = UILabel()
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -687,6 +691,9 @@ final class BearyTimelineCell: UITableViewCell {
         onMoreEntry = nil
         onTagTapped = nil
         onResponseTapped = nil
+        pinIconView.layer.removeAnimation(forKey: "pinTwist")
+        pinIconView.transform = .identity
+        pinTiltDegrees = 0
         onTapImages = nil
         inlineGridView.configure(imageKeys: [])
         inlineGridView.isHidden = true
@@ -878,6 +885,12 @@ final class BearyTimelineCell: UITableViewCell {
         weatherIconView = nil
         currentEntry = entry
         pinRow.isHidden = !entry.isPinned
+        // 图钉偏角：FNV 稳定哈希（hashValue 每进程随机不用），同篇恒同角。
+        pinIconView.layer.removeAnimation(forKey: "pinTwist")
+        var pinHash: UInt32 = 2166136261
+        for byte in (entry.id ?? "").utf8 { pinHash = (pinHash ^ UInt32(byte)) &* 16777619 }
+        pinTiltDegrees = CGFloat(Int(pinHash % 7) - 3)
+        pinIconView.transform = CGAffineTransform(rotationAngle: pinTiltDegrees * .pi / 180)
         // 置顶区日期：同年「M月d日」、跨年带年（与回来卡同口径，
         // 按日记自身时区定年）；无创建时间不显，不编造日期。
         if showsPinnedDate, entry.isPinned, let createdMs = entry.createdAt {
@@ -1180,6 +1193,22 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+    }
+
+    /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
+    /// 进时间线/滚动不播；绕偏角 -8°→+2°→偏角，0.3s 停；减动效静态。
+    func playPinTwist(entryId: String) {
+        guard currentEntry?.id == entryId, currentEntry?.isPinned == true,
+              BearyMotion.animated(true), window != nil else { return }
+        let tilt = pinTiltDegrees * .pi / 180
+        let anim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        anim.values = [tilt, tilt - 8 * .pi / 180, tilt + 2 * .pi / 180, tilt]
+        anim.keyTimes = [0, 0.4, 0.75, 1]
+        anim.duration = 0.3 // beary-lint: allow（图钉微转定版 0.3s）
+        anim.timingFunctions = [CAMediaTimingFunction(name: .easeOut),
+                                CAMediaTimingFunction(name: .easeInEaseOut),
+                                CAMediaTimingFunction(name: .easeOut)]
+        pinIconView.layer.add(anim, forKey: "pinTwist")
     }
 
     /// 回应变更后 chip 入场：只认当前仍是同一篇的行（复用串篇不播）。

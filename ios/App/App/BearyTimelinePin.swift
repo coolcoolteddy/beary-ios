@@ -236,6 +236,7 @@ extension BearyTimelineViewController {
             if wasPinned != isPinned,
                tableView.indexPathsForVisibleRows?.contains(oldPath) == true {
                 tableView.reloadRows(at: [oldPath], with: BearyMotion.rowAnimation)
+                if isPinned { twistVisiblePin(entryId: entryId) }
             }
             return
         }
@@ -382,6 +383,10 @@ extension BearyTimelineViewController {
             }, completion: { [weak self] _ in
                 guard let self = self else { return }
                 if fly { self.reloadVisibleTimelineRow(entryId: entryId) }
+                // 置顶落位图钉微转一次（取消置顶不播）；布局落定后按 id 找行。
+                if self.currentSections().flatMap(\.entries).first(where: { $0.id == entryId })?.isPinned == true {
+                    self.twistVisiblePin(entryId: entryId)
+                }
                 // 跨屏不飞（目标不在屏/瞬时落位）补目标行短高亮；
                 // 本页不在屏（详情页置顶）记待高亮，返回时再闪。
                 if self.view.window == nil || self.view.isHidden {
@@ -409,6 +414,17 @@ extension BearyTimelineViewController {
                            animations: applyBatch)
         } else {
             UIView.performWithoutAnimation(applyBatch)
+        }
+    }
+
+    /// 对可见行里该篇的图钉播微转（cell 内守同篇/置顶/减动效）。
+    func twistVisiblePin(entryId: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.view.window != nil, !self.view.isHidden else { return }
+            self.tableView.layoutIfNeeded()
+            for cell in self.tableView.visibleCells {
+                (cell as? BearyTimelineCell)?.playPinTwist(entryId: entryId)
+            }
         }
     }
 
