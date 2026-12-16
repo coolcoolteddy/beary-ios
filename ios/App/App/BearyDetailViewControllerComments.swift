@@ -108,19 +108,21 @@ extension BearyDetailViewController {
     /// 底部悬浮回复条：输入框＋发送箭头，不加头像（2026-12-06 Li 定）。
     /// 发图钮（2026-12-09 Li 定加上；2026-12-11 Li 定收进输入框里）：编辑器图片钮
     /// 同款 icon_image 24pt，收进输入胶囊左侧、与发送钮同款贴输入框底部对齐；
-    /// 文字从图标后开始；单张，选完先在输入框上方出 72 高预览（可移除），点发送时
-    /// 压缩落盘拿哈希再建本地评论；GIF 钮仍不加。
-    /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
-    /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
-    /// 分隔线——胶囊就是条的主体。
+    /// 文字从图标后开始；单张，选完在胶囊内左上出 56 缩略图预览（可移除），
+    /// 点发送时压缩落盘拿哈希再建本地评论；GIF 钮仍不加。
+    /// 输入框按搜索框口径（2026-12-06 Li 定）：capped 16、灰占位；底色
+    /// 2026-12-16 Li 定改官方液态玻璃（BearyGlass 中性 tint，不自绘实色）。
+    /// 胶囊底色是独立一层，包住预览区＋输入行＋发送钮（2026-12-16 Li 定
+    /// 图片与发送都进胶囊）：没图一行高 44、圆角半高 22；有图胶囊长高，
+    /// 发送钮贴胶囊右下与输入行对齐。条本身不另画底色＋分隔线。
     /// 多行自适应（2026-12-06 Li 定 Threads 式）：字少时 50 高一行，字多了
     /// 框向上抬高、随内容长高，最多 5 行封顶、再多框内滚动；发送钮贴输入框
     /// 底部右边对齐。私信输入框 updateInputTextViewHeight 同款口径。
     /// UITextView 没有 BearySearchField 工厂：字号/颜色/占位按工厂同款手写
     /// （capped 16、墨色字、灰占位），占位用盖在框内的 label（私信同款）；
     /// 回车改换行（单行时回车发送随 UITextField 一起去掉），发送只走纸飞机钮。
-    /// 长度行为同搜索框清空钮（2026-12-06 Li 定）：默认满宽，有字时发送钮
-    /// 出现、输入框收窄让位，字删光恢复满宽，两条 trailing 约束切换。
+    /// 长度行为：发送钮在胶囊内右下，没字没图时藏起、文字用满宽；有字或
+    /// 有图时出现、文字右内边距收窄让开钮位（见 updateCommentSendButton）。
     func buildCommentReplyBar() {
         commentReplyBar.translatesAutoresizingMaskIntoConstraints = false
         commentReplyBar.backgroundColor = .clear
@@ -136,22 +138,36 @@ extension BearyDetailViewController {
                                         font: commentFont,
                                         verticalPad: commentInputVerticalPad,
                                         leftInset: commentInputTextLeftInset)
-        // 胶囊压扁（44 高）：圆角随半高 25→22（工厂写死 50 高口径，
-        // 此处按详情定版覆盖，不动共享工厂）。
-        commentInputTextView.layer.cornerRadius = Self.commentInputSingleLineHeight / 2
+        // 胶囊底色抽到独立层（包预览＋输入＋发送），输入框本身透明；
+        // clipsToBounds 必须开：工厂关了 masksToBounds，文字长过 5 行封顶高
+        // 时字会画出框外压到评论区（2026-12-16 Li 截图实证），开裁剪后
+        // 超出部分在框内滚动。
+        commentInputTextView.backgroundColor = .clear
+        commentInputTextView.layer.cornerRadius = 0
+        commentInputTextView.clipsToBounds = true
+        commentCapsuleBackgroundView.translatesAutoresizingMaskIntoConstraints = false
+        // 玻璃形状走 cornerConfiguration（layer 圆角只作低版本回退）；
+        // maximumRadius 封顶半高：带图/多行长高后圆角仍是 22，不随高涨成大药丸。
+        commentCapsuleBackgroundView.layer.cornerRadius = Self.commentInputSingleLineHeight / 2
+        if #available(iOS 26.0, *) {
+            commentCapsuleBackgroundView.cornerConfiguration = .capsule(maximumRadius: Double(Self.commentInputSingleLineHeight / 2))
+        }
         commentInputTextView.delegate = self
         commentInputTextView.isScrollEnabled = true
         commentInputTextView.returnKeyType = .default
         commentInputTextView.accessibilityLabel = NSLocalizedString("detail.comments.input_accessibility_label", comment: "")
         commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
+        commentPlaceholderTrailingConstraint = commentPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: commentInputTextView.trailingAnchor, constant: -commentInputTextRightInset)
         NSLayoutConstraint.activate([
             commentPlaceholderTopConstraint,
             commentPlaceholderLabel.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: commentInputTextLeftInset),
-            commentPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: commentInputTextView.trailingAnchor, constant: -BearySpace.lg),
+            commentPlaceholderTrailingConstraint,
         ].compactMap { $0 })
         commentInputHeightConstraint = commentInputTextView.heightAnchor.constraint(equalToConstant: Self.commentInputSingleLineHeight)
         commentInputHeightConstraint?.isActive = true
         commentSendButton.translatesAutoresizingMaskIntoConstraints = false
+        // 发送钮默认隐藏，打字或选图才出现（见 updateCommentSendButton）。
+        commentSendButton.isHidden = true
         commentSendButton.setImage(BearyFeedIconCache.image(named: "icon_send", pointSize: 24), for: .normal)
         commentSendButton.tintColor = BearyColors.ink
         commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
@@ -164,8 +180,8 @@ extension BearyDetailViewController {
         commentImageButton.accessibilityLabel = NSLocalizedString("detail.comments.add_image", comment: "")
         commentImageButton.addTarget(self, action: #selector(commentImageTapped), for: .touchUpInside)
         commentImageButton.bearyAddPressFeedback()
-        // 待发配图预览行：72 高缩略图＋移除钮；无图时高 0、间距 0，不占位（见
-        // updateCommentImagePreview）。
+        // 待发配图预览区：胶囊内左上 56 缩略图＋压图角的移除小圆；无图时
+        // 高 0 不占位（见 updateCommentImagePreview）。
         commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
         commentImagePreviewContainer.isHidden = true
         commentImagePreviewImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -173,19 +189,26 @@ extension BearyDetailViewController {
         commentImagePreviewImageView.clipsToBounds = true
         commentImagePreviewImageView.layer.cornerRadius = BearyCorners.single
         commentImageRemoveButton.translatesAutoresizingMaskIntoConstraints = false
-        commentImageRemoveButton.setImage(BearyFeedIconCache.image(named: "icon_close", pointSize: 20), for: .normal)
-        commentImageRemoveButton.tintColor = BearyColors.ink
+        commentImageRemoveButton.setImage(BearyFeedIconCache.image(named: "icon_close", pointSize: 12), for: .normal)
+        // 移除钮视觉是压图角的 20 深色小圆＋白 ×，热区由 Hit44 扩到 44。
+        let removeBadgeSize: CGFloat = 20
+        commentImageRemoveButton.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        commentImageRemoveButton.layer.cornerRadius = removeBadgeSize / 2
+        commentImageRemoveButton.tintColor = .white
         commentImageRemoveButton.accessibilityLabel = NSLocalizedString("detail.comments.remove_image", comment: "")
+        commentImageRemoveButton.isHidden = true
         commentImageRemoveButton.addTarget(self, action: #selector(commentImageRemoveTapped), for: .touchUpInside)
         commentImageRemoveButton.bearyAddPressFeedback()
         commentImagePreviewContainer.addSubview(commentImagePreviewImageView)
-        commentImagePreviewContainer.addSubview(commentImageRemoveButton)
+        // 移除钮挂回复条层（不挂预览区）：压图角时 Hit44 热区上半截伸出
+        // 预览区顶边，挂区内会被父视图 hitTest 截掉。
         commentImagePreviewHeightConstraint = commentImagePreviewContainer.heightAnchor.constraint(equalToConstant: 0)
-        commentImagePreviewSpacingConstraint = commentImagePreviewContainer.bottomAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: 0)
+        commentReplyBar.addSubview(commentCapsuleBackgroundView)
         commentReplyBar.addSubview(commentImagePreviewContainer)
         commentReplyBar.addSubview(commentImageButton)
         commentReplyBar.addSubview(commentInputTextView)
         commentReplyBar.addSubview(commentSendButton)
+        commentReplyBar.addSubview(commentImageRemoveButton)
         // 发图钮叠在输入框上层：输入框后加，框会盖住收进胶囊里的图标。
         commentReplyBar.bringSubviewToFront(commentImageButton)
         view.addSubview(commentReplyBar)
@@ -198,15 +221,11 @@ extension BearyDetailViewController {
         commentReplyBarWideCenterX = commentReplyBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         commentReplyBarWideWidth?.isActive = false
         commentReplyBarWideCenterX?.isActive = false
-        // 输入框右缘：发送钮出现时贴发送钮左缘−8、无发送钮时贴条右缘−16（两条约束互斥切换，搜索框清空钮同款）。
-        commentInputToBarTrailing = commentInputTextView.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md)
-        commentInputToSendLeading = commentInputTextView.trailingAnchor.constraint(equalTo: commentSendButton.leadingAnchor, constant: -BearySpace.sm)
-        commentInputToBarTrailing?.isActive = true
-        commentInputToSendLeading?.isActive = false
         NSLayoutConstraint.activate([
             commentSendButton.widthAnchor.constraint(equalToConstant: 24),
             commentSendButton.heightAnchor.constraint(equalToConstant: 24),
-            commentSendButton.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
+            // 发送钮进胶囊右下（2026-12-16 Li 定）：右距与发图钮左距同为 12。
+            commentSendButton.trailingAnchor.constraint(equalTo: commentCapsuleBackgroundView.trailingAnchor, constant: -BearySpace.md),
             // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
             // 单行框高 44 时底缘 −10 正好让钮中心落在单行文字中心上。
             commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -10),
@@ -216,24 +235,30 @@ extension BearyDetailViewController {
             commentImageButton.heightAnchor.constraint(equalToConstant: 24),
             commentImageButton.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.md),
             commentImageButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -10),
-            // 预览行钉条顶（无图时高 0、与输入框间距 0，不占位）；输入框顶改钉
-            // 预览行底（间距约束见 commentImagePreviewSpacingConstraint）。
-            commentImagePreviewContainer.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
-            commentImagePreviewContainer.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
-            commentImagePreviewContainer.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
+            // 胶囊底色层：左右各内缩 12、上下各 8，包住预览＋输入＋发送。
+            commentCapsuleBackgroundView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
+            commentCapsuleBackgroundView.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
+            commentCapsuleBackgroundView.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
+            commentCapsuleBackgroundView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
+            // 预览区钉胶囊顶（无图时高 0 不占位），底贴输入框顶；
+            // 缩略图 56 钉预览区左上（距胶囊左/上各 12），移除小圆压右上角。
+            commentImagePreviewContainer.topAnchor.constraint(equalTo: commentCapsuleBackgroundView.topAnchor),
+            commentImagePreviewContainer.leadingAnchor.constraint(equalTo: commentCapsuleBackgroundView.leadingAnchor),
+            commentImagePreviewContainer.trailingAnchor.constraint(equalTo: commentCapsuleBackgroundView.trailingAnchor),
+            commentImagePreviewContainer.bottomAnchor.constraint(equalTo: commentInputTextView.topAnchor),
             commentImagePreviewHeightConstraint,
-            commentImagePreviewSpacingConstraint,
-            commentImagePreviewImageView.topAnchor.constraint(equalTo: commentImagePreviewContainer.topAnchor),
-            commentImagePreviewImageView.bottomAnchor.constraint(equalTo: commentImagePreviewContainer.bottomAnchor),
-            commentImagePreviewImageView.leadingAnchor.constraint(equalTo: commentImagePreviewContainer.leadingAnchor),
-            commentImagePreviewImageView.widthAnchor.constraint(equalTo: commentImagePreviewImageView.heightAnchor),
-            commentImageRemoveButton.widthAnchor.constraint(equalToConstant: 24),
-            commentImageRemoveButton.heightAnchor.constraint(equalToConstant: 24),
-            commentImageRemoveButton.leadingAnchor.constraint(equalTo: commentImagePreviewImageView.trailingAnchor, constant: BearySpace.sm),
-            commentImageRemoveButton.centerYAnchor.constraint(equalTo: commentImagePreviewContainer.centerYAnchor),
-            // 输入胶囊满宽：左缘钉条左缘，图标叠在胶囊里面（见上，钮在框上层）。
-            commentInputTextView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
-            commentInputTextView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
+            commentImagePreviewImageView.topAnchor.constraint(equalTo: commentImagePreviewContainer.topAnchor, constant: BearySpace.md),
+            commentImagePreviewImageView.leadingAnchor.constraint(equalTo: commentImagePreviewContainer.leadingAnchor, constant: BearySpace.md),
+            commentImagePreviewImageView.widthAnchor.constraint(equalToConstant: 56),
+            commentImagePreviewImageView.heightAnchor.constraint(equalToConstant: 56),
+            commentImageRemoveButton.widthAnchor.constraint(equalToConstant: 20),
+            commentImageRemoveButton.heightAnchor.constraint(equalToConstant: 20),
+            commentImageRemoveButton.centerXAnchor.constraint(equalTo: commentImagePreviewImageView.trailingAnchor, constant: -2),
+            commentImageRemoveButton.centerYAnchor.constraint(equalTo: commentImagePreviewImageView.topAnchor, constant: 2),
+            // 输入框满胶囊宽：图标与发送钮叠在框上层，文字内边距让开两钮。
+            commentInputTextView.leadingAnchor.constraint(equalTo: commentCapsuleBackgroundView.leadingAnchor),
+            commentInputTextView.trailingAnchor.constraint(equalTo: commentCapsuleBackgroundView.trailingAnchor),
+            commentInputTextView.bottomAnchor.constraint(equalTo: commentCapsuleBackgroundView.bottomAnchor),
             commentReplyBarBottomConstraint,
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
@@ -743,9 +768,9 @@ extension BearyDetailViewController {
         )
     }
 
-    /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：
-    /// 没字且没图时发送钮藏、输入框钉条右缘满宽；有字或有图时发送钮出现、输入框
-    /// 钉发送钮左缘收窄让位。占位只跟文字走：只选了图没写字时占位仍显示。
+    /// 发送钮显隐与占位显隐同步切换：发送钮在胶囊内右下，默认隐藏，
+    /// 打字或选图才淡入＋轻微放大出现，清空/删图后隐藏。文字右内边距
+    /// 恒留钮位，显隐不让文字跳位。占位只跟文字走：只选图没写字仍显示。
     /// polish-p2-12：评论浮栏布局变化走微弹簧过渡（发送钮显隐挤压、
     /// 预览行出入、输入长高同口径）；减动效/未进窗口直设终值。
     func animateCommentBarLayout(_ changes: @escaping () -> Void) {
@@ -770,24 +795,34 @@ extension BearyDetailViewController {
         commentSendButton.isEnabled = !commentSending
         BearyMotion.animateAlpha(commentSendButton, to: commentSending ? 0.4 : 1)
         BearyMotion.setHidden(hasText, on: commentPlaceholderLabel)
-        commentInputToBarTrailing?.isActive = !canSend
-        commentInputToSendLeading?.isActive = canSend
-        if sendVisibilityChanged {
-            animateCommentBarLayout {}
+        if sendVisibilityChanged, BearyMotion.animated(true), view.window != nil {
+            if canSend {
+                commentSendButton.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+                BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                    self.commentSendButton.transform = .identity
+                })
+            } else {
+                BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                    self.commentSendButton.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+                })
+            }
         }
     }
 
-    /// 待发配图预览行显隐：有图时 72 高缩略图＋与输入框 8 间距，无图时高 0、
-    /// 间距 0，回复条回到无图时的高度（见 buildCommentReplyBar）。
+    /// 待发配图预览区显隐：有图时预览区 76 高（上距 12＋缩略图 56＋与
+    /// 输入行间距 8），胶囊随之长高；无图时高 0，胶囊回到一行高
+    /// （见 buildCommentReplyBar）。条高变了底内边距同步跟。
     func updateCommentImagePreview() {
         let hasImage = commentPendingImage != nil
         let previewVisibilityChanged = commentImagePreviewContainer.isHidden == hasImage
         commentImagePreviewImageView.image = commentPendingImage
         BearyMotion.setHidden(!hasImage, on: commentImagePreviewContainer)
-        commentImagePreviewHeightConstraint?.constant = hasImage ? 72 : 0
-        commentImagePreviewSpacingConstraint?.constant = hasImage ? -BearySpace.sm : 0
+        // 移除钮挂回复条层不在预览区内，显隐须单独同步。
+        BearyMotion.setHidden(!hasImage, on: commentImageRemoveButton)
+        commentImagePreviewHeightConstraint?.constant = hasImage ? 76 : 0
         if previewVisibilityChanged {
             animateCommentBarLayout {}
+            applyCommentBottomInsets()
         }
     }
 
@@ -800,7 +835,7 @@ extension BearyDetailViewController {
         // 字号变了（Dynamic Type）先刷新上下内边距与占位顶距，再量高。
         let verticalPad = commentInputVerticalPad
         if commentInputTextView.textContainerInset.top != verticalPad || commentInputTextView.textContainerInset.bottom != verticalPad {
-            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: commentInputTextLeftInset, bottom: verticalPad, right: BearySpace.lg)
+            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: commentInputTextLeftInset, bottom: verticalPad, right: commentInputTextRightInset)
             commentPlaceholderTopConstraint?.constant = verticalPad
         }
         let width = commentInputTextView.bounds.width
@@ -875,6 +910,10 @@ extension BearyDetailViewController {
     /// 不外发；游客走局域网腿口径）。
     func postComment(entryId: String, text: String, imageHash: String?,
                      localImage: UIImage?, anchor: BearyAnnotationAnchor? = nil) {
+        // 发送动效起点：清空前胶囊在页面上的位置（文末评论才飞，批注不动）。
+        let flightStartFrame = anchor == nil
+            ? commentCapsuleBackgroundView.convert(commentCapsuleBackgroundView.bounds, to: view)
+            : .zero
         commentInputTextView.text = ""
         persistCommentDraft()
         commentPendingImage = nil
@@ -911,8 +950,21 @@ extension BearyDetailViewController {
         if anchor != nil { clearPendingAnnotation() }
         reloadLocalComments(entryId: entryId)
         renderComments()
-        // 段下批注留在锚定段落处看线落下；文末直写滚到底。
-        if anchor == nil { scrollCommentsToBottom() }
+        // 段下批注留在锚定段落处看线落下；文末直写走发送动效：
+        // 文字+小图收成卡片从胶囊升到评论区末尾落定，页面同步上滚；
+        // 减动效/找不到新行时退回整行淡入＋滚到底。
+        if anchor == nil {
+            let row = commentsListStack.arrangedSubviews
+                .compactMap { $0 as? BearyCommentRowView }
+                .first { $0.commentKey == record.uuid }
+            if BearyMotion.animated(true), view.window != nil, let row = row,
+               flightStartFrame.height > 0 {
+                animateCommentSendFlight(text: text, image: localImage,
+                                         startFrame: flightStartFrame, row: row)
+            } else {
+                scrollCommentsToBottom()
+            }
+        }
         if !entry.isDeviceOnly {
             BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
@@ -1082,6 +1134,62 @@ extension BearyDetailViewController {
         view.layoutIfNeeded()
         let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
         scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: BearyMotion.animated(true))
+    }
+
+    /// 发送动效（2026-12-16 Li 点头预览）：文字+小图收成一张卡，从胶囊
+    /// 位置升到评论区末尾新行处落定，约 0.7 秒轻回弹，页面同步上滚
+    /// 让位，键盘不动；落定段卡片底/影淡出、新行淡入融入普通评论行。
+    private func animateCommentSendFlight(text: String, image: UIImage?,
+                                          startFrame: CGRect, row: UIView) {
+        view.layoutIfNeeded()
+        let card = UIView(frame: startFrame.insetBy(dx: BearySpace.lg, dy: BearySpace.sm))
+        card.backgroundColor = BearyColors.surface1
+        card.layer.cornerRadius = BearyCorners.groupedCard
+        BearyShadow.applyRaised(to: card.layer)
+        card.isUserInteractionEnabled = false
+        var labelX = BearySpace.lg
+        if let image = image {
+            let thumb = UIImageView(image: image)
+            thumb.contentMode = .scaleAspectFill
+            thumb.clipsToBounds = true
+            thumb.layer.cornerRadius = BearyCorners.single
+            thumb.frame = CGRect(x: BearySpace.md, y: BearySpace.md, width: 56, height: 56)
+            card.addSubview(thumb)
+            labelX = BearySpace.md + 56 + BearySpace.md
+        }
+        let label = UILabel()
+        label.text = text
+        label.font = BearyDynamicType.fieldFont()
+        label.textColor = BearyColors.ink
+        label.numberOfLines = 3
+        label.frame = CGRect(x: labelX, y: BearySpace.sm,
+                             width: max(0, card.bounds.width - labelX - BearySpace.lg),
+                             height: max(0, card.bounds.height - BearySpace.lg))
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        card.addSubview(label)
+        view.addSubview(card)
+        view.bringSubviewToFront(card)
+        // 新行先藏，落定段与卡片交叉淡入（renderComments 的整行淡入作废）。
+        row.layer.removeAllAnimations()
+        row.alpha = 0
+        let rowFrame = row.convert(row.bounds, to: view)
+        let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let delta = bottomOffset - scrollView.contentOffset.y
+        let targetFrame = rowFrame.offsetBy(dx: 0, dy: -delta)
+            .insetBy(dx: -BearySpace.md, dy: -BearySpace.sm)
+        UIView.animate(withDuration: 0.7, delay: 0, usingSpringWithDamping: 0.82, // beary-lint: allow（发送动效预览定版约 0.7 秒）
+                       initialSpringVelocity: 0.4,
+                       options: [.curveEaseOut, .allowUserInteraction], animations: {
+            card.frame = targetFrame
+            self.scrollView.contentOffset.y = bottomOffset
+        })
+        UIView.animate(withDuration: 0.28, delay: 0.42, options: [.curveEaseOut, .allowUserInteraction], animations: { // beary-lint: allow（发送动效落定交叉淡入，预览定版时序）
+            card.alpha = 0
+            row.alpha = 1
+        }, completion: { _ in
+            card.removeFromSuperview()
+            row.alpha = 1
+        })
     }
 
     // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：

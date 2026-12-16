@@ -939,6 +939,8 @@ enum BearySheetDrag {
 /// 弹窗背板改走 .systemUltraThinMaterial（无色、无亮面），盖住系统液态玻璃
 /// 自带的颜色与上下亮边，见 BearySystemSheet.installGlassBackdrop）。
 /// 返回／关闭玻璃圆（Li 2026-12-11 定）：全屏／子页左上返回箭头、整页
+/// 详情页评论输入胶囊（Li 2026-12-16 定：图片与发送都进胶囊，胶囊改
+/// 官方液态玻璃不自绘，中性 tint 与底栏同款）。
 /// 任务页右上关闭叉统一 BearyGlassButton.navCircle——系统默认 regular
 /// 玻璃、无 tint、interactive 按压形变；底部弹窗无关闭钮、根页无钮。
 /// 右下悬浮写日记 +（Li 2026-12-14 真机定）：外层圆走官方液态玻璃
