@@ -869,3 +869,213 @@ enum BearyChristmasHat {
         }
     }
 }
+
+/// 圣诞积雪（2026-12-16 Li 定 v7 深／v8 浅）：节日期间日期整块、
+/// 底栏胶囊与右下「+」顶一层薄积雪，稀疏雪花飘 5 秒停。
+/// 判定与圣诞帽同源（BearyChristmasHat.isChristmasPeriod，含开发者
+/// 「节日期间」开关）；过期自动恢复。积雪是正式资产
+/// christmas_snow_cap（深浅两版、中间可拉伸），雪花用官方圣诞
+/// 表情 snowflakecrystal 静帧。减动效只留静态积雪、不飘雪花。
+/// 三方合版（主代理＋DeepSeek 1214＋Gemini Argon）：积雪层不挡
+/// 触摸、回前台／跨天重算、雪花与节日飘落互斥、单次冷启动只飘
+/// 一次（开发者强制时每次进页可再飘，方便测）。
+final class BearyChristmasSnowCapView: UIImageView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        contentMode = .scaleToFill
+        let capInset: CGFloat = 28
+        image = UIImage(named: "christmas_snow_cap")?
+            .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: capInset, bottom: 0, right: capInset),
+                            resizingMode: .stretch)
+        refresh()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refresh),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refresh),
+            name: UIApplication.significantTimeChangeNotification, object: nil)
+        // 开发者「节日期间」开关切换当页即刷新，不等回前台。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refresh),
+            name: UserDefaults.didChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// 节日期间显、过期藏（回前台／跨天由通知重算，不缓存判定）。
+    @objc func refresh() {
+        isHidden = !BearyChristmasHat.isChristmasPeriod
+    }
+
+    /// 贴到目标顶边：左右与目标对齐（可内缩），底边压进目标
+    /// overlap pt 顺弧垂边；宿主须是目标的祖先且不裁剪顶边。
+    @discardableResult
+    static func install(on target: UIView, in host: UIView,
+                        height: CGFloat, overlap: CGFloat,
+                        horizontalInset: CGFloat = 0) -> BearyChristmasSnowCapView {
+        let cap = BearyChristmasSnowCapView(frame: .zero)
+        cap.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(cap)
+        NSLayoutConstraint.activate([
+            cap.leadingAnchor.constraint(equalTo: target.leadingAnchor, constant: horizontalInset),
+            cap.trailingAnchor.constraint(equalTo: target.trailingAnchor, constant: -horizontalInset),
+            cap.bottomAnchor.constraint(equalTo: target.topAnchor, constant: overlap),
+            cap.heightAnchor.constraint(equalToConstant: height),
+        ])
+        return cap
+    }
+}
+
+/// 稀疏雪花覆盖层：14 片官方雪花静帧慢落轻晃，5 秒淡出移除；
+/// 不挡触摸，滑动／点按由宿主 dismiss。减动效不挂载（判定层拦）。
+final class BearyChristmasSnowOverlayView: UIView {
+    static let totalDuration: TimeInterval = 5.0
+    private var flakeViews: [BearyEmoteView] = []
+    private var cleanupWorkItem: DispatchWorkItem?
+    private var didStart = false
+    private var isFinished = false
+    var onFinished: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reduceMotionStatusChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func reduceMotionStatusChanged() {
+        if UIAccessibility.isReduceMotionEnabled { finish() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0, !didStart, !isFinished else { return }
+        start()
+    }
+
+    private func start() {
+        didStart = true
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            finish()
+            return
+        }
+        // 确定性布局：横向铺开、大小错落、延迟错开，不用随机源。
+        let fractions: [CGFloat] = [0.08, 0.2, 0.33, 0.46, 0.58, 0.7, 0.82, 0.92,
+                                    0.14, 0.39, 0.52, 0.76, 0.27, 0.64]
+        for (index, fraction) in fractions.enumerated() {
+            let size: CGFloat = index % 3 == 0 ? 22 : (index % 3 == 1 ? 16 : 13)
+            let flake = BearyEmoteView(key: "snowflakecrystal", animated: false)
+            flake.isUserInteractionEnabled = false
+            flake.isAccessibilityElement = false
+            flake.frame = CGRect(x: 0, y: 0, width: size, height: size)
+            flake.alpha = 0
+            addSubview(flake)
+            flakeViews.append(flake)
+            animateFlake(flake, fraction: fraction, index: index)
+        }
+        let work = DispatchWorkItem { [weak self] in self?.finish() }
+        cleanupWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.totalDuration + 0.4, execute: work)
+    }
+
+    private func animateFlake(_ flake: BearyEmoteView, fraction: CGFloat, index: Int) {
+        let startY = bounds.height * 0.06
+        let endY = bounds.height * (0.42 + 0.05 * CGFloat(index % 4))
+        let baseX = bounds.width * fraction
+        let sway: CGFloat = index % 2 == 0 ? 9 : -7
+        let samples = 24
+        var positions: [NSValue] = []
+        for i in 0...samples {
+            let local = Double(i) / Double(samples)
+            let x = Double(baseX) + sin(local * Double.pi * 2.5 + Double(index)) * Double(sway)
+            let y = Double(startY) + Double(endY - startY) * local
+            positions.append(NSValue(cgPoint: CGPoint(x: x, y: y)))
+        }
+        flake.center = CGPoint(x: baseX, y: startY)
+        let delay = Double(index % 7) * 0.28
+        let begin = CACurrentMediaTime() + delay
+        // 每片时长扣掉延迟，全部在 5 秒内落完淡出，不被清理掐断。
+        let flakeDuration = Self.totalDuration - delay
+        let position = CAKeyframeAnimation(keyPath: "position")
+        position.values = positions
+        position.duration = flakeDuration
+        position.beginTime = begin
+        position.fillMode = .both
+        position.isRemovedOnCompletion = false
+        flake.layer.add(position, forKey: "christmasSnowPosition")
+        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+        opacity.values = [0, 0.6, 0.6, 0]
+        opacity.keyTimes = [0, 0.12, 0.8, 1]
+        opacity.duration = flakeDuration
+        opacity.beginTime = begin
+        opacity.fillMode = .both
+        opacity.isRemovedOnCompletion = false
+        flake.layer.add(opacity, forKey: "christmasSnowOpacity")
+    }
+
+    func dismiss() {
+        guard !isFinished else { return }
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
+            self.alpha = 0
+        } completion: { [weak self] _ in
+            self?.finish()
+        }
+    }
+
+    private func finish() {
+        guard !isFinished else { return }
+        isFinished = true
+        cleanupWorkItem?.cancel()
+        cleanupWorkItem = nil
+        for flake in flakeViews { flake.stop() }
+        flakeViews = []
+        removeFromSuperview()
+        onFinished?()
+        onFinished = nil
+    }
+}
+
+enum BearyChristmasSnow {
+    /// 单次冷启动只飘一次；开发者强制节日期间时不记账、每次进页
+    /// 都可飘（方便测，与节日飘落开发者口径一致）。
+    private static var hasSnowedThisSession = false
+
+    @discardableResult
+    static func showSnowIfNeeded(in host: UIView) -> BearyChristmasSnowOverlayView? {
+        guard BearyChristmasHat.isChristmasPeriod,
+              !UIAccessibility.isReduceMotionEnabled,
+              host.bounds.width > 0, host.bounds.height > 0 else { return nil }
+        let devForced = BearyFestivalPeriodDevOverride.isOn
+        guard devForced || !hasSnowedThisSession else { return nil }
+        if !devForced { hasSnowedThisSession = true }
+        let overlay = BearyChristmasSnowOverlayView(frame: .zero)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        return overlay
+    }
+}

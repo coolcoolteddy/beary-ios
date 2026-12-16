@@ -354,6 +354,14 @@ extension BearyChromeViewController {
             fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
             fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
         ])
+        // 圣诞积雪（2026-12-16 Li 定 v7/v8）：底栏胶囊顶一层顺弧
+        // 薄积雪、悬浮＋顶一小团；初始 alpha 0 随 setBarsVisible
+        // 翻转，不挡触摸，节日期间判定在积雪层内。
+        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 14, overlap: 6, horizontalInset: 6)
+        let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 16, overlap: 8, horizontalInset: 7)
+        segSnow.alpha = 0
+        fabSnow.alpha = 0
+        christmasSnowCaps = [segSnow, fabSnow]
         // 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版）：顶栏下方
         // 手绘横线嵌状态字，慢同步／待同步／失败才浮现，见 buildSyncSeam。
         buildSyncSeam()
@@ -1001,6 +1009,7 @@ extension BearyChromeViewController {
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
+        for cap in christmasSnowCaps { view.bringSubviewToFront(cap) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
         if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
         // 时间线抽屉在最下层（压在内容下面；关着时视图 hidden，不挡触摸）。
@@ -1206,6 +1215,11 @@ extension BearyChromeViewController {
             // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
             self.composeFabButton?.alpha = visible ? 1 : 0
             self.composeFabButton?.transform = self.chromeBottomBarTransform()
+            // 圣诞积雪随栏同显隐、同位移（节日期间判定走 isHidden）。
+            for cap in self.christmasSnowCaps {
+                cap.alpha = visible ? 1 : 0
+                cap.transform = self.chromeBottomBarTransform()
+            }
         }
         if !animated || UIAccessibility.isReduceMotionEnabled {
             applyBars()
