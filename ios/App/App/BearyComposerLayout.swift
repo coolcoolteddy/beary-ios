@@ -250,7 +250,14 @@ extension BearyComposerViewController {
         publishButton.glassInteractive = true
         // 标题走 cappedFont（上限 20），超大字号档不被固定高度裁剪。
         publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
-        publishButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        // 字号由 refreshPublishButtonWidth 按 trait 手动缩放并量宽，
+        // 关自动调整防双轨：自动缩放不认 20 上限、与量宽字体不一致。
+        publishButton.titleLabel?.adjustsFontForContentSizeCategory = false
+        // 保存两字恒横排：宽度按实际字号算（见 refreshPublishButtonWidth），
+        // 单行兜底，宽度差一线也不逐字竖排。
+        publishButton.titleLabel?.numberOfLines = 1
+        publishButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        publishButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         publishButton.titleEdgeInsets = .zero
         publishButton.bearyAddPressFeedback()
@@ -354,9 +361,22 @@ extension BearyComposerViewController {
     /// 胶囊内转圈＋文字隐去（refreshPublishBusyState），宽高不变、
     /// 邻钮不跳位，故宽度只认常态一档；字号档变化时重算（trait 回调）。
     func refreshPublishButtonWidth() {
-        let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
+        // 按本页 traitCollection 的实际字号档缩放再量宽：cappedFont 走
+        // UIFontMetrics.default 无 trait 口径（系统默认档），Li 的字号档
+        // 更大时 titleLabel 实际渲染字号比量宽用的大，胶囊宽差一截、
+        // 「保存」逐字竖排（2026-12-16 Li 真机）。量宽与渲染用同一字体，
+        // 上限仍 20、开发者字号倍率同 cappedFont 口径。
+        let base = UIFont.systemFont(ofSize: 16, weight: .bold) // beary-lint: allow
+        let devScale = BearyDevPreviewState.fontScale
+        let sized = devScale == 1.0 ? base : base.withSize(base.pointSize * CGFloat(devScale))
+        var font = UIFontMetrics.default.scaledFont(for: sized, compatibleWith: traitCollection)
+        if font.pointSize > BearyDynamicType.fixedContainerMaxPointSize {
+            font = base.withSize(BearyDynamicType.fixedContainerMaxPointSize)
+        }
+        publishButton.titleLabel?.font = font
         let textWidth = ceil((NSLocalizedString("books.save", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
-        publishWidthConstraint?.constant = publishButton.contentEdgeInsets.left + textWidth + publishButton.contentEdgeInsets.right
+        // +2 余量：两字宽与内边距恰好严丝合缝时，渲染取整差一线就换行。
+        publishWidthConstraint?.constant = publishButton.contentEdgeInsets.left + textWidth + BearySpace.xs / 2 + publishButton.contentEdgeInsets.right
     }
 
     /// 保存胶囊外观跟随启用态：可保存＝橙玻璃着色＋onBrand 深墨字

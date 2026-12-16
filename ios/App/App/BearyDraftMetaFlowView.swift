@@ -49,6 +49,12 @@ final class BearyDraftMetaFlowView: UIView {
         }
         if heightConstraint?.constant != totalHeight {
             heightConstraint?.constant = totalHeight
+            // 高度是在 layoutSubviews 里算出来的：只改约束常数不会让外层
+            // stack 在同一轮重排，状态行会停在旧位置压住 meta 行
+            // （2026-12-16 Li 真机：字数/正在写与草稿已保存重叠）。
+            // 让父视图再排一轮，高度才真正落到 stack 上（只在高度变化时
+            // 走到这里，不会循环）。
+            superview?.setNeedsLayout()
         }
     }
 }
