@@ -279,6 +279,10 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearyAutoFetch.setLocationEnabled(enabled)
             return true
+        case "beary_auto_fetch_weather_enabled":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearyAutoFetch.setWeatherEnabled(enabled)
+            return true
         case "beary_app_language":
             guard let mode = BearyAppLanguage.Mode(rawValue: entry.value) else { return false }
             BearyAppLanguage.setMode(mode)
@@ -341,6 +345,7 @@ final class BearySettingsSync {
             ("beary_upload_quality", BearyUploadQuality.current.rawValue),
             ("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false"),
             ("beary_auto_fetch_location_enabled", BearyAutoFetch.isLocationEnabled ? "true" : "false"),
+            ("beary_auto_fetch_weather_enabled", BearyAutoFetch.isWeatherEnabled ? "true" : "false"),
             ("beary_app_language", BearyAppLanguage.mode.rawValue),
             ("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false"),
             ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
@@ -361,6 +366,7 @@ final class BearySettingsSync {
             ("beary_upload_quality", BearyUploadQuality.original.rawValue),
             ("beary_live_photo_autoplay_enabled", "false"),
             ("beary_auto_fetch_location_enabled", "true"),
+            ("beary_auto_fetch_weather_enabled", "true"),
             ("beary_app_language", BearyAppLanguage.Mode.system.rawValue),
             ("beary.localNotifications.dailyReminder", "true"),
             ("beary.localNotifications.pastDay", "false"),
