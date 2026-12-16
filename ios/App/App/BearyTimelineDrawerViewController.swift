@@ -77,11 +77,12 @@ private enum BearyTimelineDrawerMetrics {
     /// 内容缩放（Li 2026-12-14 定 v6，参照 Threads 负一屏）：关着
     /// 0.92、全开 1.0，左中锚点随进度变大；减动效不缩放。
     static let contentScaleClosed: CGFloat = 0.92
-    /// 内容真模糊（同定版）：模糊强度上限 0.65，进度到 0.6 基本
-    /// 清晰，强度＝上限×clamp((0.6−p)/0.6)；挪开一点字可读只带
-    /// 一点糊，不叠清晰层、不发光。减动效不模糊。
+    /// 内容真模糊：模糊强度上限 0.65，随进度全程连续消退到全开
+    /// 才归零（Li 2026-12-16 真机：旧版进度 0.6 处硬切归零藏层，
+    /// 突然变清晰／变模糊）；强度走 smoothstep，两端斜率归零，
+    /// 跟手与落位都无跳变。不叠清晰层、不发光。减动效不模糊。
     static let blurMaxFraction: CGFloat = 0.65
-    static let blurClearProgress: CGFloat = 0.6
+    static let blurClearProgress: CGFloat = 1
     /// 模糊 scrub 动画器时长（只作 fractionComplete 刻度，不真跑）。
     static let blurScrubDuration: TimeInterval = 1
 }
@@ -272,6 +273,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             blurView.topAnchor.constraint(equalTo: panelView.topAnchor),
             blurView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
+        prepareBlurAnimatorIfNeeded()
     }
 
     private func buildHeader() {
@@ -1138,7 +1140,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 内容缩放＋真模糊（Li 2026-12-14 定 v6）：scale 0.92→1.0
     /// 左中锚点（contentView 与面板同尺寸，矩阵 tx=(s−1)×宽/2
     /// 即绕左缘中点缩放，不动 anchorPoint 免 Auto Layout 错位）；
-    /// 模糊强度上限 0.65、进度 0.6 清晰。减动效：不缩放不模糊，
+    /// 模糊强度上限 0.65、随进度全程 smoothstep 消退。减动效：不缩放不模糊，
     /// 内容 alpha 随进度淡入（点按打开另有淡入，见 animateProgress）。
     private func applyContentEffect(blurProgress: CGFloat) {
         let p = min(max(progress, BearyTimelineDrawerMetrics.progressClosed),
@@ -1162,12 +1164,27 @@ final class BearyTimelineDrawerViewController: UIViewController {
         setBlurFraction(blurFraction(forProgress: blurProgress))
     }
 
-    /// 进度→模糊强度：0.65×clamp((0.6−p)/0.6)，p≥0.6 为 0。
+    /// 进度→模糊强度：上限×smoothstep(clamp((1−p)))，全程连续、
+    /// 两端斜率归零，全开才归零，无中途硬切。
     private func blurFraction(forProgress p: CGFloat) -> CGFloat {
         let clear = BearyTimelineDrawerMetrics.blurClearProgress
         let ratio = min(max((clear - p) / clear, BearyTimelineDrawerMetrics.progressClosed),
                         BearyTimelineDrawerMetrics.progressOpen)
-        return BearyTimelineDrawerMetrics.blurMaxFraction * ratio
+        let smooth = ratio * ratio * (3 - 2 * ratio)
+        return BearyTimelineDrawerMetrics.blurMaxFraction * smooth
+    }
+
+    /// 预建模糊 scrub 动画器：首帧拖动时现建会让 effect 从无到有
+    /// 跳一帧，装配时先建好暂停，之后只 scrub fractionComplete。
+    private func prepareBlurAnimatorIfNeeded() {
+        guard blurAnimator == nil else { return }
+        blurView.effect = nil
+        let animator = UIViewPropertyAnimator(
+            duration: BearyTimelineDrawerMetrics.blurScrubDuration, curve: .linear) { [weak self] in
+            self?.blurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        animator.pauseAnimation()
+        blurAnimator = animator
     }
 
     /// scrub 模糊强度：暂停的 property animator 驱动 effect，
@@ -1181,15 +1198,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             blurView.isHidden = true
             return
         }
-        if blurAnimator == nil {
-            blurView.effect = nil
-            let animator = UIViewPropertyAnimator(
-                duration: BearyTimelineDrawerMetrics.blurScrubDuration, curve: .linear) { [weak self] in
-                self?.blurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-            }
-            animator.pauseAnimation()
-            blurAnimator = animator
-        }
+        prepareBlurAnimatorIfNeeded()
         blurView.isHidden = false
         blurAnimator?.fractionComplete = clamped
     }

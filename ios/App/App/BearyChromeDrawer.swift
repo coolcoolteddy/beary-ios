@@ -7,13 +7,10 @@ import UIKit
 
 /// 抽屉新形态度量（与 BearyTimelineDrawerViewController 侧同值，见该文件）。
 private enum BearyChromeDrawerMetrics {
-    /// 首页左缘圆角（pt）：右移后首页是一张浮在负一屏上的卡，左上／
-    /// 左下同半径。旧版取屏幕圆角（17 Pro 62pt），可见条只剩约 82pt，
-    /// 弧线吃掉大半、上下弧与顶／底栏各自的裁剪弧圆心还对不齐
-    /// （Li 2026-12-14 真机「上下圆角还没弄好」）；改卡片档 28
-    /// （与弹窗上圆角同档），且不超过屏幕圆角——关着时遮罩弧落在
-    /// 屏幕物理圆角之外，不切可见像素（SE 方角屏为 0，左缘方角）。
-    static var edgeRadius: CGFloat { min(28, BearyScreenCornerRadius.current) }
+    /// 首页左缘圆角（pt）：与屏幕圆角一致（Li 2026-12-16 定，
+    /// 推翻 12-14 卡片档 28）；右移后首页左上／左下同半径同圆心，
+    /// 页／顶栏／底栏／罩层走同一条轮廓遮罩（SE 方角屏为 0）。
+    static var edgeRadius: CGFloat { BearyScreenCornerRadius.current }
     /// 交界柔影模糊半径（pt）：影子沿左缘圆角轮廓投，不再是直竖渐变带
     /// （旧版 16pt 直带＋竖直描线，Li 同报「还有这直线」）。
     static let edgeShadowRadius: CGFloat = 18
@@ -53,7 +50,7 @@ extension BearyChromeViewController {
         }
         // 交界圆角恢复（Li 2026-12-13 问「之前的圆角怎么没了」）：旧形态
         // 面板右缘 20pt 圆角，2026-12-11 #3221 改抽屉沉底新形态时去掉；
-        // 新形态圆角落在右移后首页的左缘两角（卡片档 edgeRadius，见
+        // 新形态圆角落在右移后首页的左缘两角（屏幕圆角 edgeRadius，见
         // 度量注释），页／顶栏／底栏／提亮层走同一条轮廓遮罩同框同心，
         // 抽屉从弯角处露出来（深浅色同口径）。
         if let top = topGlass {
@@ -354,11 +351,10 @@ extension BearyChromeViewController {
     }
 }
 
-/// 抽屉交界曲边描线：只描右移后首页左上／左下两道弯角弧，不描竖边
-/// （旧版整条竖线＋直影带是 Li 2026-12-14 报的「直线」；竖边由沿轮廓
-/// 投的柔影界定）。浅色抽屉与首页同为白底，圆角切口同色不可见，靠
-/// 弧线显形；深色已有提亮色差，描线只补轮廓。半径与首页统一遮罩
-/// 同值同圆心，弧线贴遮罩边缘。路径内缩半线宽，免得描线被裁掉一半。
+/// 抽屉交界描线：沿右移后首页左缘整条轮廓描（两道弯角弧＋竖边
+/// 连成一线，Li 2026-12-16 定分界线要清晰；旧版只描弧、竖边靠
+/// 柔影，同色底下分界不清）。1pt line 色克制，alpha 绑进度。
+/// 半径与首页统一遮罩同值同圆心，描线贴遮罩边缘，内缩半线宽。
 private final class BearyDrawerEdgeStrokeView: UIView {
     private let strokeLayer = CAShapeLayer()
 
@@ -383,12 +379,12 @@ private final class BearyDrawerEdgeStrokeView: UIView {
             strokeLayer.path = nil
             return
         }
-        // 两道弧分开起笔：连笔会把竖边也描上（addArc 自动连线到弧起点）。
+        // 整条轮廓一笔：上弧→竖边→下弧，分界线连续清晰。
         let path = UIBezierPath()
         path.addArc(withCenter: CGPoint(x: radius, y: radius),
                     radius: radius - inset,
                     startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
-        path.move(to: CGPoint(x: inset, y: bounds.height - radius))
+        path.addLine(to: CGPoint(x: inset, y: bounds.height - radius))
         path.addArc(withCenter: CGPoint(x: radius, y: bounds.height - radius),
                     radius: radius - inset,
                     startAngle: .pi, endAngle: .pi / 2, clockwise: false)
