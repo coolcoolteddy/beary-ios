@@ -121,7 +121,7 @@ extension BearySearchViewController {
         stateCircle.layer.borderWidth = 0
         // 初值 28 = 56/2（首次布局前 bounds 未定时的正确帧；布局后由
         // viewDidLayoutSubviews 按高/2 重算，见该处注释）。同槽三态统一
-        // 整页空态档：圆 56／圆内图 28／无结果熊脸 56（与失败态
+        // 整页空态档：圆 56／圆内图 28（与失败态
         // BearyStateView 56/28 同值，切换不跳尺寸）。
         stateCircle.layer.cornerRadius = 28 // beary-lint: allow
         stateCircle.layer.masksToBounds = true
@@ -147,12 +147,48 @@ extension BearySearchViewController {
         stateTitleLabel.textAlignment = .center
         stateTitleLabel.numberOfLines = 0
         stateTitleLabel.lineBreakMode = .byCharWrapping
-        stateBearIconView.translatesAutoresizingMaskIntoConstraints = false
-        stateBearIconView.image = BearyIconImages.image(named: "icon_mood", pointSize: 56)
-        stateBearIconView.tintColor = BearyColors.ink
-        stateBearIconView.contentMode = .scaleAspectFit
-        stateBearIconView.isHidden = true
-        stateStack.addArrangedSubview(stateBearIconView)
+        // 无结果空态 v8：96 容器内 72 浅暖圆底、中心放大镜，圆外
+        // 铅笔/标签/日历三个官方手绘小物件灰淡散布（无星星/纸片/橙点）。
+        stateEmptyIconWrap.translatesAutoresizingMaskIntoConstraints = false
+        stateEmptyIconWrap.isAccessibilityElement = false
+        stateEmptyIconWrap.isHidden = true
+        stateEmptyCircleView.translatesAutoresizingMaskIntoConstraints = false
+        stateEmptyCircleView.backgroundColor = BearyColors.surface1Warm
+        stateEmptyCircleView.layer.cornerRadius = 36 // beary-lint: allow（72 圆底半高）
+        stateEmptyCircleView.isAccessibilityElement = false
+        stateEmptyIconWrap.addSubview(stateEmptyCircleView)
+        let emptySearchIcon = UIImageView(image: BearyIconImages.image(named: "icon_search", pointSize: 32))
+        emptySearchIcon.tintColor = BearyColors.ink
+        emptySearchIcon.contentMode = .scaleAspectFit
+        emptySearchIcon.translatesAutoresizingMaskIntoConstraints = false
+        emptySearchIcon.isAccessibilityElement = false
+        stateEmptyCircleView.addSubview(emptySearchIcon)
+        let emptyDecorSpecs: [(String, CGFloat, CGFloat, CGFloat)] = [
+            ("icon_edit", 0, 8, -0.5), ("icon_tag", 78, 5, 0.25), ("icon_calendar", 76, 64, 0.08),
+        ]
+        for spec in emptyDecorSpecs {
+            let decor = UIImageView(image: BearyIconImages.image(named: spec.0, pointSize: 18))
+            decor.tintColor = BearyColors.alpha(BearyColors.gray, 0.45)
+            decor.contentMode = .scaleAspectFit
+            decor.frame = CGRect(x: spec.1, y: spec.2, width: 18, height: 18)
+            decor.transform = CGAffineTransform(rotationAngle: spec.3)
+            decor.isUserInteractionEnabled = false
+            decor.isAccessibilityElement = false
+            stateEmptyIconWrap.addSubview(decor)
+            stateEmptyDecorViews.append(decor)
+            stateEmptyDecorBaseTransforms.append(decor.transform)
+        }
+        NSLayoutConstraint.activate([
+            stateEmptyCircleView.centerXAnchor.constraint(equalTo: stateEmptyIconWrap.centerXAnchor),
+            stateEmptyCircleView.centerYAnchor.constraint(equalTo: stateEmptyIconWrap.centerYAnchor),
+            stateEmptyCircleView.widthAnchor.constraint(equalToConstant: 72),
+            stateEmptyCircleView.heightAnchor.constraint(equalToConstant: 72),
+            emptySearchIcon.centerXAnchor.constraint(equalTo: stateEmptyCircleView.centerXAnchor),
+            emptySearchIcon.centerYAnchor.constraint(equalTo: stateEmptyCircleView.centerYAnchor),
+            emptySearchIcon.widthAnchor.constraint(equalToConstant: 32),
+            emptySearchIcon.heightAnchor.constraint(equalToConstant: 32),
+        ])
+        stateStack.addArrangedSubview(stateEmptyIconWrap)
 
         stateStack.addArrangedSubview(stateTitleLabel)
 
@@ -316,8 +352,8 @@ extension BearySearchViewController {
             stateCircle.widthAnchor.constraint(equalToConstant: 56),
             stateCircle.heightAnchor.constraint(equalToConstant: 56),
 
-            stateBearIconView.widthAnchor.constraint(equalToConstant: 56),
-            stateBearIconView.heightAnchor.constraint(equalToConstant: 56),
+            stateEmptyIconWrap.widthAnchor.constraint(equalToConstant: 96),
+            stateEmptyIconWrap.heightAnchor.constraint(equalToConstant: 96),
 
             stateIconView.centerXAnchor.constraint(equalTo: stateCircle.centerXAnchor),
             stateIconView.centerYAnchor.constraint(equalTo: stateCircle.centerYAnchor),
@@ -349,7 +385,7 @@ extension BearySearchViewController {
         // 同槽间距与整页空态同档：图标→标题 16／标题→副文 8／副文→钮 24；
         // 无副文时标题→钮 24 由 showState 按态切换（与两空态组件同口径）。
         stateStack.setCustomSpacing(BearySpace.lg, after: stateCircle)
-        stateStack.setCustomSpacing(BearySpace.lg, after: stateBearIconView)
+        stateStack.setCustomSpacing(BearySpace.lg, after: stateEmptyIconWrap)
         stateStack.setCustomSpacing(BearySpace.sm, after: stateTitleLabel)
         stateStack.setCustomSpacing(BearySpace.xxl, after: stateSubLabel)
     }
