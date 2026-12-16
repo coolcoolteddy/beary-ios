@@ -585,11 +585,53 @@ enum BearyLocationIcon {
 
 /// 当前位置解析（2026-12-13 定位不准修）：逆地理编码与最近 POI 并行，
 /// 显示优先级 店名/POI（距离印证过）→ 小区＋栋号（placemark 候选）→
-/// 街道门牌。最近 POI 采纳门槛：距坐标 ≤25 米且与第二近拉开 ≥15 米
-/// （密集商业区最近点易是隔壁店，无唯一性不采纳）；POI 请求 2.5 秒
+/// 街道门牌。大场馆 POI（商场/大学/医院等）优先于路名：其钉常在
+/// 场馆中心，人在场内边缘距钉可达百米，且场内小店密集会让普通 POI
+/// 的唯一性门槛永远过不了、落回路名（2026-12-16 Li 在万达广场被定
+/// 成路名）。故大场馆距坐标 ≤150 米且与第二近大场馆拉开 ≥30 米即
+/// 采纳，不受小店干扰。普通 POI 门槛不变：距坐标 ≤25 米且与第二近
+/// 拉开 ≥15 米（密集商业区最近点易是隔壁店，无唯一性不采纳）。
+/// POI 请求 2.5 秒
 /// 未回先按 placemark 结算，不阻塞。粗定位权限下不采纳店名/门牌，
 /// 只给区级（坐标是公里级，细名必错）。
 enum BearyCurrentPlaceResolver {
+    /// 大场馆类别（MapKit 无商场类别，商场靠名字标记识别）：占地大、钉在中心、人在里面是常态，名字就是
+    /// 人所在的地方（商场最典型）；小店/餐厅不在此列，仍走严格门槛。
+    private static let largeVenueCategories: Set<MKPointOfInterestCategory> = [
+        .university, .hospital, .museum, .stadium, .hotel,
+        .amusementPark, .airport, .zoo, .aquarium, .nationalPark,
+    ]
+
+    /// POI 候选里挑采纳名（纯函数，距离单位米）：先大场馆、后普通 POI，
+    /// 门槛见枚举头注释；都不合格回 nil，调用方落回 placemark 候选/路名。
+    static func adoptedPOIName(candidates: [(name: String, distance: CLLocationDistance, isLargeVenue: Bool)], accuracy: Double) -> String? {
+        // 同一 POI 可能被两个请求都拉回：按名去重（留最近距离、大场馆标记取或），
+        // 否则自己和自己比唯一性、永远拉不开。
+        var byName: [String: (name: String, distance: CLLocationDistance, isLargeVenue: Bool)] = [:]
+        for candidate in candidates {
+            if let existing = byName[candidate.name] {
+                byName[candidate.name] = (candidate.name, min(existing.distance, candidate.distance),
+                                          existing.isLargeVenue || candidate.isLargeVenue)
+            } else {
+                byName[candidate.name] = candidate
+            }
+        }
+        let deduped = Array(byName.values)
+        let venues = deduped.filter { $0.isLargeVenue }.sorted { $0.distance < $1.distance }
+        // 定位误差越大、采纳半径越收：误差 50 米时只认 100 米内的大场馆。
+        let venueLimit = max(80, 150 - accuracy)
+        if let nearest = venues.first, nearest.distance <= venueLimit,
+           venues.count == 1 || venues[1].distance >= nearest.distance + 30 {
+            return BearyLocationDisplay.dedupedAddressName(nearest.name)
+        }
+        let ranked = deduped.sorted { $0.distance < $1.distance }
+        if let nearest = ranked.first, nearest.distance <= 25,
+           ranked.count == 1 || ranked[1].distance >= nearest.distance + 15 {
+            return BearyLocationDisplay.dedupedAddressName(nearest.name)
+        }
+        return nil
+    }
+
     /// accuracy 为定位结算时的 horizontalAccuracy（米）：误差 >50 米
     /// 不产出街道级地名（name/street 置空、只给区级，POI 也不采纳——
     /// 距离印证用的同一粗坐标，印证不了），不拿粗坐标冒充街道
@@ -628,35 +670,56 @@ enum BearyCurrentPlaceResolver {
             }
         }
         guard streetLevelAllowed else { return }
-        let region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 150, longitudinalMeters: 150)
-        let search = MKLocalSearch(request: MKLocalPointsOfInterestRequest(coordinateRegion: region))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            guard !poiDone else { return }
-            search.cancel()
+        // 两个 POI 请求并行：普通请求（150 米区，店名严格门槛）＋大场馆
+        // 过滤请求（600 米区，只拉商场/大学/医院等大类）。只扩普通请求
+        // 区域会被场内小店把返回列表截断、商场本体反而拉不回来。
+        var poiCandidates: [(name: String, distance: CLLocationDistance, isLargeVenue: Bool)] = []
+        var poiPending = 2
+        var searches: [MKLocalSearch] = []
+        func poiSearchFinished() {
+            poiPending -= 1
+            guard poiPending == 0, !poiDone else { return }
             poiDone = true
+            poiName = adoptedPOIName(candidates: poiCandidates, accuracy: accuracy)
             finishIfReady()
         }
-        search.start { response, _ in
-            DispatchQueue.main.async {
-                guard !poiDone else { return }
-                poiDone = true
-                let origin = CLLocation(latitude: latitude, longitude: longitude)
-                let ranked = (response?.mapItems ?? [])
-                    .compactMap { item -> (name: String, distance: CLLocationDistance)? in
-                        guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                              !name.isEmpty else { return nil }
-                        let loc = CLLocation(latitude: item.placemark.coordinate.latitude,
-                                             longitude: item.placemark.coordinate.longitude)
-                        return (name, origin.distance(from: loc))
-                    }
-                    .sorted { $0.distance < $1.distance }
-                if let nearest = ranked.first, nearest.distance <= 25,
-                   ranked.count == 1 || ranked[1].distance >= nearest.distance + 15 {
-                    poiName = BearyLocationDisplay.dedupedAddressName(nearest.name)
+        func startPOISearch(regionMeters: CLLocationDistance, filter: MKPointOfInterestFilter?) {
+            let region = MKCoordinateRegion(center: coordinate, latitudinalMeters: regionMeters, longitudinalMeters: regionMeters)
+            let request = MKLocalPointsOfInterestRequest(coordinateRegion: region)
+            request.pointOfInterestFilter = filter
+            let search = MKLocalSearch(request: request)
+            searches.append(search)
+            search.start { response, _ in
+                DispatchQueue.main.async {
+                    guard !poiDone else { return }
+                    let origin = CLLocation(latitude: latitude, longitude: longitude)
+                    poiCandidates += (response?.mapItems ?? [])
+                        .compactMap { item -> (name: String, distance: CLLocationDistance, isLargeVenue: Bool)? in
+                            guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !name.isEmpty else { return nil }
+                            let loc = CLLocation(latitude: item.placemark.coordinate.latitude,
+                                                 longitude: item.placemark.coordinate.longitude)
+                            // 国内 POI 类别常缺失/粗糙：商场式名字也算大场馆
+                            // （标记用 unicode 转义，是匹配数据不是界面文案；
+                            // 不含「广场」，城市广场/楼盘名太泛）。
+                            let mallMarkers = ["\u{8D2D}\u{7269}\u{4E2D}\u{5FC3}", "\u{5546}\u{573A}", "\u{767E}\u{8D27}"]
+                            let isLargeVenue = (item.pointOfInterestCategory.map { largeVenueCategories.contains($0) } ?? false)
+                                || mallMarkers.contains(where: { name.contains($0) })
+                            return (name, origin.distance(from: loc), isLargeVenue)
+                        }
+                    poiSearchFinished()
                 }
-                finishIfReady()
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            guard !poiDone else { return }
+            searches.forEach { $0.cancel() }
+            poiDone = true
+            poiName = adoptedPOIName(candidates: poiCandidates, accuracy: accuracy)
+            finishIfReady()
+        }
+        startPOISearch(regionMeters: 300, filter: nil)
+        startPOISearch(regionMeters: 600, filter: MKPointOfInterestFilter(including: Array(largeVenueCategories)))
     }
 }
 
