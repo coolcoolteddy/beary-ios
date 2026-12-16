@@ -328,10 +328,8 @@ final class BearyTagEntriesViewController: UIViewController {
         tagStateView.isHidden = true
         // 首屏改骨架屏：大转圈撤掉；只有表里尚无内容（无快照可画）且非静默
         // 刷新时才出 3 行骨架卡，快照已画出／静默刷新不盖真实内容。
-        if !silent && entries.isEmpty {
-            showingSkeleton = true
-            tableView.reloadData()
-        }
+        // 纯本地直接显示（Li 2026-12-16）：首屏不出骨架行，
+        // 数据回来直接画；showingSkeleton 恒 false。
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／reload／指示器
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。

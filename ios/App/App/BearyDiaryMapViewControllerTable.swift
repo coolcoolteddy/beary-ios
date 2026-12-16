@@ -12,8 +12,7 @@ extension BearyDiaryMapViewController {
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if let selected = selectedGroup { return selected.entries.count }
-        // 骨架态：无组时出骨架行，不留“还没有带位置的日记”假空态。
-        if isLoadingEntries, groups.isEmpty { return skeletonRowCount }
+        // 纯本地直接显示（Li 2026-12-16）：加载中不出骨架行。
         // 未选中时 main 区是地点列表（每行一地点）；无组时 0 行——空态
         // 只走状态行那一句（2026-12-01 改版：删掉与状态行重复的空态卡片）。
         if groups.isEmpty { return 0 }
@@ -121,9 +120,6 @@ extension BearyDiaryMapViewController {
             cell.accessoryView = nil
             cell.accessoryType = .disclosureIndicator
             return cell
-        }
-        if isLoadingEntries, groups.isEmpty {
-            return tableView.dequeueReusableCell(withIdentifier: BearySkeletonCell.reuseIdentifier, for: indexPath)
         }
         // 未选中：地点列表行——地点名＋篇数，点行与点地图标记进同一组日记。
         // 编码失败的行留在原位，行内标出状态：暂时失败可点按重试，

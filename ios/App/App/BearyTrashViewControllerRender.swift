@@ -13,7 +13,7 @@ extension BearyTrashViewController {
         let loginWasHidden = loginWrap.isHidden
         let hasItems = trashItems.isEmpty == false
         // 首屏骨架：只在网络首拉在途且尚无行时出；有缓存秒显／静默重拉不出。
-        let showSkeleton = trashLoading && hasItems == false
+        let showSkeleton = false // 纯本地直接显示（Li 2026-12-16）：不出骨架屏
         skeletonStack.isHidden = showSkeleton == false
         for row in skeletonStack.arrangedSubviews {
             (row as? BearyTrashSkeletonRowView)?.setShimmerActive(showSkeleton)
