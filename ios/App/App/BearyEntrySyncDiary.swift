@@ -34,10 +34,11 @@ extension BearyEntrySync {
                     return
                 }
                 switch result {
-                case .failure:
-                    // 静默中止：只记失败态供设置页展示，不弹提示，下次触发重跑；
-                    // 已落盘的有效页保留，进度文件在，下次 kick 可续跑。
-                    self.abandonDiaryRun(run, failed: true)
+                case .failure(let error):
+                    // 中止记失败态＋大白话原因供同步页展示，不弹提示，
+                    // 下次触发重跑；已落盘的有效页保留，进度文件在可续跑。
+                    self.abandonDiaryRun(run, failed: true,
+                                         reason: Self.plainSyncFailureReason(error))
                 case .success(let list):
                     // 第四轮增量 04：entries 缺字段绝不能等同于空列表——服务端
                     // 恒下发数组（worker listPayload），nil 说明回包形状异常，
@@ -227,6 +228,7 @@ extension BearyEntrySync {
                         BearyTombstoneStore.clear(.restore, entryId: entryId, accountId: run.accountId)
                     }
                     self.diaryFailedAccountId = nil
+                    self.diaryFailureReasonText = nil
                     self.syncedAccountIdThisLaunch = run.accountId
                     // outbox 成功摘表（本地化批2支5）：本轮拉回集合
                     // 里的 save 项已确认在对端，摘掉；delete 项只摘
@@ -284,8 +286,11 @@ extension BearyEntrySync {
     /// 下次 kick 重跑，进度文件保留可续跑）；failed=false 是陈旧任务丢弃，
     /// 不记失败态。已落盘的页是有效服务端数据的 additive 合并，保留。
     /// 调用方须在同步串行队列上；非当前任务（已被新一轮替换）时不做任何事。
-    func abandonDiaryRun(_ run: DiarySyncRun, failed: Bool) {
+    func abandonDiaryRun(_ run: DiarySyncRun, failed: Bool, reason: String? = nil) {
         guard diaryRuns[run.accountId] === run else { return }
+        diaryWatchdogWorkItems[run.accountId]?.cancel()
+        diaryWatchdogWorkItems[run.accountId] = nil
+        if failed, let reason { diaryFailureReasonText = reason }
         diaryRuns[run.accountId] = nil
         diarySyncIdentity[run.accountId] = nil
         diarySyncStartSequence[run.accountId] = nil

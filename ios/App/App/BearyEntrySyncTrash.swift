@@ -35,9 +35,10 @@ extension BearyEntrySync {
                     return
                 }
                 switch result {
-                case .failure:
-                    // 静默中止：只记失败态供设置页展示，不弹提示，下次触发重跑。
-                    self.abandonTrashRun(run, failed: true)
+                case .failure(let error):
+                    // 中止记失败态＋大白话原因供同步页展示，不弹提示，下次触发重跑。
+                    self.abandonTrashRun(run, failed: true,
+                                         reason: Self.plainSyncFailureReason(error))
                 case .success(let page):
                     // LAN piece 2：已调和过的 lan id 先改写成云端 id 再合并，
                     // 免得 peer 的陈旧 lan 副本与云端副本并存。
@@ -164,6 +165,7 @@ extension BearyEntrySync {
                 if self.trashSyncingAccountId == run.accountId { self.trashSyncingAccountId = nil }
                 if ok {
                     self.trashFailedAccountId = nil
+                    self.trashFailureReasonText = nil
                     self.trashSyncedAccountIdThisLaunch = run.accountId
                 } else {
                     self.trashFailedAccountId = run.accountId
@@ -198,8 +200,11 @@ extension BearyEntrySync {
 
     /// 中止一次回收站同步：清在途标志与运行态（口径同日记腿 abandonDiaryRun）。
     /// 调用方须在同步串行队列上；非当前任务时不做任何事。
-    func abandonTrashRun(_ run: TrashSyncRun, failed: Bool) {
+    func abandonTrashRun(_ run: TrashSyncRun, failed: Bool, reason: String? = nil) {
         guard trashRuns[run.accountId] === run else { return }
+        trashWatchdogWorkItems[run.accountId]?.cancel()
+        trashWatchdogWorkItems[run.accountId] = nil
+        if failed, let reason { trashFailureReasonText = reason }
         trashRuns[run.accountId] = nil
         trashSyncIdentity[run.accountId] = nil
         trashSyncStartSequence[run.accountId] = nil
