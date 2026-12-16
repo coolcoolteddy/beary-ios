@@ -200,7 +200,12 @@ extension BearyTrashViewController {
                     // 过滤后集合即消费——同 id 日后再次进桶时不再拦。
                     let filtered = list.items.filter { !self.trashRemovedDuringSilentRefresh.contains($0.id) }
                     self.trashRemovedDuringSilentRefresh.removeAll()
-                    self.trashItems = BearyCursorPageLoad.dedupedById(filtered, id: { $0.id })
+                    // 纯本地口径：本地桶条目是终态，服务端列表只做并集补充，
+                    // 不整批覆盖——本地删进回收站的篇服务端可能根本没有，
+                    // 覆盖会让进页先看到的日记约一秒后消失（2026-12-17 Li 报）。
+                    self.trashItems = self.mergedTrashItems(
+                        local: self.trashItems,
+                        remote: BearyCursorPageLoad.dedupedById(filtered, id: { $0.id }))
                     // C-P1-6：网络首拉成功即新鲜内容，快照标注不亮。
                     self.trashShowingLocalSnapshot = false
                     self.trashSnapshotSavedAt = nil
@@ -323,16 +328,23 @@ extension BearyTrashViewController {
                             self.applyDevForcedTrash()
                             return
                         }
+                        // 纯本地口径：本地桶条目是终态，静默刷新只做并集补充，
+                        // 不整批覆盖。本地删进回收站的篇（只留本机／本地独有／
+                        // 走同步路删除）服务端列表里可能没有，整批覆盖会让
+                        // 进页先画出的日记约一秒后消失、落盘也一并抹掉
+                        // （2026-12-17 Li 报；saveAll 只保带标记条目，内存
+                        // 覆盖连带标记的一起刷没）。
+                        let mergedItems = self.mergedTrashItems(local: self.trashItems, remote: deduped)
                         // 落盘写走同步队列（不卡主线程）；内存态已同步更新，UI 不等落盘。
                         BearyEntrySync.shared.runDiskWrite(accountId: accountId) {
                             // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
-                            let ok = BearyTrashSyncStore.saveAll(accountId: accountId, items: deduped)
+                            let ok = BearyTrashSyncStore.saveAll(accountId: accountId, items: mergedItems)
                             if !ok { BearyLog.debug(tag: "BearyEntrySync", "trash saveAll failed account=%d", accountId) }
                         }
                         // 增量更新：无变化时各行原地不动（见 updateListRowsIncrementally）。
-                        // 服务器已确认本轮列表：旧空缓存未确认态清掉——空即真空。
+                        // 本轮刷新已完成：旧空缓存未确认态清掉。
                         self.trashStaleEmpty = false
-                        self.trashItems = deduped
+                        self.trashItems = mergedItems
                         // C-P1-6：静默刷新成功提交即内容已对齐，摘掉快照标注
                         //（提交守卫丢弃旧快照的分支不走到这里，标注保留）。
                         self.trashShowingLocalSnapshot = false
@@ -362,6 +374,30 @@ extension BearyTrashViewController {
                 }
             }
         }
+    }
+
+    /// 本地桶与服务端列表并集合并：同 id 以服务端版为底、本地纯本地
+    /// 标记（暗格／上锁／只留本机／本地独有）与完整快照带回；本地
+    /// 独有条目整条保留。刷新只增不减，本地条目不被服务端缺席刷没。
+    func mergedTrashItems(local: [TrashItem], remote: [TrashItem]) -> [TrashItem] {
+        var localById: [String: TrashItem] = [:]
+        for item in local { localById[item.id] = item }
+        var merged = remote.map { item -> TrashItem in
+            guard let localItem = localById[item.id] else { return item }
+            var copy = item
+            if localItem.isVaulted { copy.isVaulted = true }
+            if localItem.isFaceLocked { copy.isFaceLocked = true }
+            if localItem.isDeviceOnly { copy.isDeviceOnly = true }
+            if localItem.isLocalOrigin { copy.isLocalOrigin = true }
+            if copy.entrySnapshot == nil { copy.entrySnapshot = localItem.entrySnapshot }
+            return copy
+        }
+        let remoteIds = Set(remote.map { $0.id })
+        for item in local where !remoteIds.contains(item.id) {
+            merged.append(item)
+        }
+        merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        return merged
     }
 
     /// 翻页脚部显隐（广场同款三点）：仅翻页请求在途时亮 loading；
