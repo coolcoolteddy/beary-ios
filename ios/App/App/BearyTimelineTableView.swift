@@ -194,65 +194,27 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         // 置顶区无组头（只有一篇也不加标题说明）。
         if isPinnedSection(section, in: sections) { return nil }
         let isDayPanel = isDayPanelSection(section, in: sections)
-        let label = UILabel()
-        // R15-L1：当日面板失败时组头出日期旁重试钮（见下方约束分支）。
+        // 真实组头与吸顶条共用 BearyTimelineDayHeaderView 同一组件、同一套
+        // 指标（2026-12-17 吸顶重做，单源防漂）：日期组上 18／下 2、当日
+        // 面板上 BearySpace.sm／下 4，左缩进 16，粗体 13 灰整行同款
+        // （2026-12-06 Li 定当日面板头与分区头同一套字），不透明底防透字。
+        let title: String
         var dayPanelFailed = false
-        // 2026-12-06 Li 定：当日面板头与时间线分区头同一套字——粗体 13 灰，
-        // 整行同款（日期＋“· 周日 · 0 篇”后缀不再分两段大小；L13 两段富文本
-        // 口径作废）。只统一字形字号，行文信息与上下边距（16／-4）不动。
         if isDayPanel, let dayKey = selectedDayKey {
             let parts = dayPanelTitleParts(key: dayKey)
             dayPanelFailed = parts.failed
-            // R8：日组标题（正文类）走 scaledFont + adjusts。
-            label.text = parts.head + parts.suffix
+            title = parts.head + parts.suffix
         } else {
-            label.text = sections[section].title
+            title = sections[section].title
         }
-        label.font = BearyDynamicType.daySectionHeaderFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.gray
-        label.numberOfLines = 0
-        let holder = UIView()
-        holder.addSubview(label)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        // 日期头与正文左线对齐，统一 16。
-        let leading: CGFloat = 16
-        var bottomView: UIView = label
-        // B-G8: day header uses web .cal-day-t (top 16, bottom 4); timeline section
-        // headers keep .date-h (top 18, bottom 2 since 2026-12-13 Li 定蓝点上方
-        // 空隙收小：组头下边距 8→2，与首篇卡顶收紧共收 25pt). They previously shared 18/8,
-        // so the day header was 2/4pt too tall.
-        var bottomConstant: CGFloat = isDayPanel ? -4 : -2
+        let header = BearyTimelineDayHeaderView(kind: isDayPanel ? .dayPanel : .date)
         // R15-L1：当日失败时日期保留、日期旁出文字重试钮（重拉当日，
         // 不清行）；第 15 项“失败文案本身即重试入口（再点日期）”已废止。
+        header.configure(title: title, showsRetry: isDayPanel && dayPanelFailed)
         if isDayPanel && dayPanelFailed {
-            label.setContentCompressionResistancePriority(.init(749), for: .horizontal)
-            let retryButton = BearyButton.retryInline()
-            retryButton.translatesAutoresizingMaskIntoConstraints = false
-            retryButton.addTarget(self, action: #selector(retryDayPanel), for: .touchUpInside)
-            retryButton.bearyAddPressFeedback()
-            retryButton.accessibilityLabel = NSLocalizedString("timeline.day_panel.retry_accessibility_label", comment: "")
-            holder.addSubview(retryButton)
-            NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: BearySpace.sm),
-                label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
-                retryButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
-                retryButton.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-                retryButton.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
-                bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: isDayPanel ? BearySpace.sm : 18),
-                label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
-                label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
-                bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
-            ])
+            header.onRetry = { [weak self] in self?.retryDayPanel() }
         }
-        // 表已改 grouped，头不吸顶，仍需不透明底防透字。
-        holder.backgroundColor = BearyColors.bg
-        return holder
+        return header
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {

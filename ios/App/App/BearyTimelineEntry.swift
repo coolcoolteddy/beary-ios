@@ -39,6 +39,8 @@ extension BearyTimelineViewController {
         // 缝线位移按新顶距重算，不留陈旧 delta。
         SceneDelegate.chrome?.updateSyncSeamScroll(
             delta: tableView.contentOffset.y + tableView.contentInset.top)
+        // 开发者横幅开关改变顶距口径时，吸顶顶边同步对齐（无变化不动作）。
+        refreshStickyHeaderTop()
     }
 
     /// keepSelectedDay=true 时保留当前选中日：跳过“重置为今天 + 拉今天当日”，
