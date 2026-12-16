@@ -1284,8 +1284,11 @@ final class BearyAnnotationBodyTextView: UITextView {
         isScrollEnabled = false
         backgroundColor = .clear
         textContainerInset = .zero
-        textContainer?.lineFragmentPadding = 0
-        textContainer?.lineBreakMode = .byWordWrapping
+        // 形参 textContainer 遮蔽同名属性：裸写 textContainer?. 是对形参
+        // （无参构造时为 nil）操作，清零从未生效，正文默认 5pt
+        // lineFragmentPadding 让正文整体右移、与标题错列。须写 self.。
+        self.textContainer.lineFragmentPadding = 0
+        self.textContainer.lineBreakMode = .byWordWrapping
         dataDetectorTypes = []
         tintColor = BearyColors.deepOrangeText
         setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
