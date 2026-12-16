@@ -358,7 +358,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 本地标签点进来能看到本地篇，而不是失败态；
                     // 失败本身不亮失败态（静默刷新失败留快照口径一致）。
                     if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
-                        let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId) ?? []
+                        let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId, requireCompletionMarker: false) ?? []
                         self.entries = self.pinnedFirstOrder(local.filter { !$0.isArchived && ($0.tags ?? []).contains(self.tag) })
                         self.hasMore = false
                         if wasShowingSkeleton {

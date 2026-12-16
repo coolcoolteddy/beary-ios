@@ -628,7 +628,8 @@ enum BearyDiaryBookStore {
         if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
             return all
         }
-        return BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
+        // 只读投影：标记缺失也读可读日（与搜索同口径），不恒空。
+        return BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) ?? []
     }
 
     /// JSON 导出用本地篇与完整性（本地化批4支13）：完整存档
@@ -643,7 +644,7 @@ enum BearyDiaryBookStore {
         if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
             return (all, true)
         }
-        if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
+        if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
             return (readable, false)
         }
         if BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true) {

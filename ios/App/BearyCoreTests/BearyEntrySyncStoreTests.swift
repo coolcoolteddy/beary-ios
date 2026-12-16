@@ -69,6 +69,21 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.loadCompletion(accountId: testAccountId)?.entryCount, 1)
     }
 
+    func testArchiveRevisionStrictlyIncreasesAcrossFullCommit() {
+        // 搜索索引凭修订号相等跳过重建：换盘后标记随活盘走、读不到按 0，
+        // 修订号绝不能重置回小值与索引存量撞等（2026-12-16 搜索恒空）。
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)]))
+        let before = BearyEntrySyncStore.archiveRevision(accountId: testAccountId)
+        XCTAssertGreaterThan(before, 0)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
+            "2025-01-02": [BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000)],
+        ]))
+        let afterCommit = BearyEntrySyncStore.archiveRevision(accountId: testAccountId)
+        XCTAssertGreaterThan(afterCommit, before)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-02", entries: [BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000)]))
+        XCTAssertGreaterThan(BearyEntrySyncStore.archiveRevision(accountId: testAccountId), afterCommit)
+    }
+
     func testCommitFullSyncPartialFailurePublishesNothing() {
         // 旧日文件（不在新集合里）先落盘。
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2024-12-31", entries: [BearySyncTestHelpers.makeEntry(id: "old", createdAtMs: 1735657200000)]))

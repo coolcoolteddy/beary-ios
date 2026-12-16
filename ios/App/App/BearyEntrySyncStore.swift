@@ -804,10 +804,14 @@ enum BearyEntrySyncStore {
 
     /// 活盘日内容变化后记一次修订号（只增不减；写失败记诊断日志——修订号滞后
     /// 时搜索侧指纹门仍会挡下，不会误认未变）。
+    /// 修订号取 max(旧值+1, 当前毫秒)：换盘/恢复 .bak 时标记文件随活盘
+    /// 走、读不到按 0 计，旧口径 +1 会把修订号重置回小值，可能与搜索
+    /// 索引里存的旧修订号撞等，索引凭“相等”跳过重建、查 stale 表恒空
+    /// （2026-12-16 搜索恒空）。毫秒底保证重置后也严格大于任何旧值。
     private static func bumpRevision(accountId: Int) {
         revisionLock.lock()
         defer { revisionLock.unlock() }
-        let next = archiveRevision(accountId: accountId) + 1
+        let next = max(archiveRevision(accountId: accountId) + 1, Int(Date().timeIntervalSince1970 * 1000))
         guard let url = revisionMarkerURL(accountId: accountId),
               let data = encodePlain(ArchiveRevision(revision: next)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -56,7 +56,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
         lastAccountId = accountId
         workQueue.async { [weak self] in
-            let loaded = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+            // 只读投影：标记缺失也读可读日（与搜索同口径），
+            // 不让标记一丢回顾整页恒空；读盘失败判定仍走 hasUnreadable。
+            let loaded = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false)
             // 读回 nil 且盘上有文件却读不出来是读盘失败，不与真空（从未同步）混同
             // （暗格页同口径，含标记缺失）；部分可读时先列可读篇，不拿失败态盖掉。
             let failed = loaded == nil
