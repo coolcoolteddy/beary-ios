@@ -358,26 +358,78 @@ enum BearyDiaryLock {
             return copy
         }
     }
+    // MARK: - 泡泡遮罩规格（2026-12-17 Li 定：泡泡很密档、长度按内容分档）
+
+    /// 上锁未揭示判定（卡片各入口共用，免各写一份）。
+    static func isLockedUnrevealed(entry: Entry) -> Bool {
+        entry.isFaceLocked && !isRevealed(entry: entry)
+    }
+
+    /// 稳定种子：同篇恒同泡泡排布（FNV，不用每进程随机的 hashValue）。
+    static func bubbleSeed(entryId: String?, salt: UInt64) -> UInt64 {
+        var hash: UInt64 = 1469598103934665603 ^ salt
+        for byte in (entryId ?? "").utf8 {
+            hash = (hash ^ UInt64(byte)) &* 1099511628211
+        }
+        return hash | 1
+    }
+
+    /// 行长分档：字数只映射到档位比例，不贴真实排版防猜确切字数；
+    /// ±一成种子抖动，同一篇固定。
+    static func bubbleFraction(charCount: Int, seed: UInt64) -> CGFloat {
+        guard charCount > 0 else { return 0 }
+        let base: CGFloat = charCount <= 5 ? 0.3
+            : charCount <= 10 ? 0.5
+            : charCount <= 15 ? 0.7 : 0.95
+        var state = seed | 1
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        let jitter = CGFloat((state >> 33) & 0xFFFF) / CGFloat(0xFFFF) * 0.2 - 0.1
+        return min(1, max(0.18, base + jitter))
+    }
+
+    /// 正文泡泡行：每行约 20 字为满行基准，行数封顶 6（卡片折叠口径），
+    /// 末行按余数字数分档收短。
+    static func bubbleBodyFractions(content: String?, seed: UInt64) -> [CGFloat] {
+        let count = (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).count
+        guard count > 0 else { return [] }
+        let rows = min(6, max(1, Int(ceil(Double(count) / 20.0))))
+        return (0..<rows).map { row in
+            let remaining = count - row * 20
+            let rowChars = row == rows - 1 ? min(20, max(1, remaining)) : 20
+            return bubbleFraction(charCount: rowChars, seed: seed &+ UInt64(row &* 7919))
+        }
+    }
+
+    /// 标题泡泡行：有标题一行，长度按标题字数分档。
+    static func bubbleTitleFractions(title: String?, seed: UInt64) -> [CGFloat] {
+        let count = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).count
+        guard count > 0 else { return [] }
+        return [bubbleFraction(charCount: count, seed: seed)]
+    }
+
+    /// 地址／天气／标签小片：单独短档，上限约三成宽，绝不一整排。
+    static func bubbleMetaFraction(charCount: Int, seed: UInt64) -> CGFloat {
+        guard charCount > 0 else { return 0 }
+        return min(0.3, bubbleFraction(charCount: charCount, seed: seed))
+    }
+
+    /// 上锁占位空白行：只撑高度、不带任何原文（空格行）。
+    static func blankLines(_ rows: Int) -> String {
+        Array(repeating: " ", count: max(1, rows)).joined(separator: "\n")
+    }
+
 }
 
-// MARK: - 圆点隐私遮罩（2026-12-16 Li 定，预览 v3）
+// MARK: - 泡泡遮罩（2026-12-17 Li 定：泡泡很密档，不要波浪）
 
-/// 上锁卡片的圆点遮罩：分区域贴合（文字块／图片区／位置标签小片
-/// 各一层，区域间留白清晰，时间／菜单／操作行不糊），每层 =
-/// systemThinMaterial 真模糊底（只剩色块轮廓）＋一层半透明纱
-/// 再降对比＋大小不一的小圆点代替内容（文字段小墨点按假行成簇、
-/// 词间留空，图片区大一号半透明彩点散布，位置标签点更小更灰）。
-/// 圆点不贴真实字位／词长／行长（假排版、伪随机簇长与段尾，
-/// 防按结构猜内容），边缘微不规则、无描边无高光，不像矢量图；
-/// 不可读靠模糊＋纱保底，不靠圆点密度硬遮。
-/// 圆点离屏一次性画成 3 张静态图分 3 组错相位微呼吸（透明度＋
-/// ±1pt 微漂＋极微缩放，周期 4.3／5.7／7.1 秒，2026-12-16 Li
-/// 要求加点微动效、三方定版），只动 transform／opacity；
-/// 只在可见卡跑，离屏／退后台／低电量／减动效冻结为静态圆点。
-/// 区域数 ≤4（通常 2–3），backdrop blur 次数随区域数走。
-/// 圆角裁切的四角必须落在字形外的空白区：cell 传区域 rect 时四边外扩到
-/// 内容周围的留白里，圆角切掉的只是空白，不露未模糊的笔画尖。
-/// 减透明度时纱换实体色垫满，保证不可读；减动效圆点静止、不播消散、直接露出。
+/// 上锁卡片的泡泡遮罩：去掉深灰长条底与模糊盖法，泡泡直接落在
+/// 页面底色上；上锁态根本不渲染原文原图（cell 侧标题正文不赋文本、
+/// 图片不加载、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
+/// 泡泡很密档（满行约 38 点），大小错落、透明度分层、词间留空、
+/// 基线微抖；行长按内容字数分档（见 bubbleFraction），地址单独
+/// 短档只给短截；图片区大一号半透明彩点散布不描轮廓。
+/// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
+/// 离屏／退后台／低电量／减动效冻结为静态泡泡。
 final class BearyDiaryLockBlurView: UIView {
 
     /// 区域种类：决定圆点排法（文字成簇／图片散布／小片更小更灰）。
@@ -390,17 +442,23 @@ final class BearyDiaryLockBlurView: UIView {
     struct Region: Equatable {
         let rect: CGRect
         let kind: RegionKind
+        /// 每行行长比例（0–1，长度分档结果）；空时按区域高估行数满行。
+        var fractions: [CGFloat] = []
+        /// 首行是否标题行（泡泡大一号）。
+        var titleFirstRow: Bool = false
+        /// 同篇稳定种子，泡泡排布恒定不闪变。
+        var seed: UInt64 = 1
     }
 
-    /// 单个遮罩区域：外层承接消散 mask，内层 clipView 做圆角裁切，
-    /// 两者分层避免 mask 与 masksToBounds 互相干扰（Muse 核对指出须分开）。
+    /// 单个遮罩区域：无底条无模糊，只有泡泡静态图层落页面底色；
+    /// 外层承接消散 mask。
     private final class RegionView: UIView {
-        let clipView = UIView()
-        let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
-        let veilView = UIView()
-        /// 圆点分 3 组静态图层，错相位微呼吸（见类注释）。
+        /// 泡泡分 3 组静态图层，错相位微呼吸（见类注释）。
         let dotLayers: [CALayer] = (0..<3).map { _ in CALayer() }
         var kind: RegionKind = .text
+        var fractions: [CGFloat] = []
+        var titleFirstRow = false
+        var seed: UInt64 = 1
         private var renderedKey: String?
         private var dark: Bool?
         private var drifting = false
@@ -409,22 +467,11 @@ final class BearyDiaryLockBlurView: UIView {
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
-            clipView.frame = bounds
-            clipView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            clipView.layer.cornerRadius = 18 // beary-lint: allow 上锁遮罩专用半径，改 12/20 档属可见改动待预览定版
-            clipView.layer.cornerCurve = .continuous
-            clipView.clipsToBounds = true
-            addSubview(clipView)
-            for sub in [blurView, veilView] {
-                sub.frame = clipView.bounds
-                sub.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                sub.isUserInteractionEnabled = false
-                clipView.addSubview(sub)
-            }
+            backgroundColor = .clear
             for layer in dotLayers {
-                layer.frame = clipView.bounds
+                layer.frame = bounds
                 layer.contentsGravity = .resize
-                clipView.layer.addSublayer(layer)
+                self.layer.addSublayer(layer)
             }
         }
 
@@ -479,26 +526,11 @@ final class BearyDiaryLockBlurView: UIView {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            clipView.frame = bounds
-            blurView.frame = clipView.bounds
-            veilView.frame = clipView.bounds
-            for layer in dotLayers { layer.frame = clipView.bounds }
+            for layer in dotLayers { layer.frame = bounds }
             renderDotsIfNeeded()
         }
 
         func applyAppearance(dark: Bool) {
-            if UIAccessibility.isReduceTransparencyEnabled {
-                // 减透明度：实体垫满，圆点仍在上层保留质感。
-                veilView.backgroundColor = dark
-                    ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1)
-                    : UIColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
-            } else {
-                // 半透明纱：把薄材质再压一档对比，短标题／数字更难猜；
-                // 不压满，避免深色糊成实色方块（2026-12-13 真机教训）。
-                veilView.backgroundColor = dark
-                    ? UIColor.black.withAlphaComponent(0.32)
-                    : UIColor.white.withAlphaComponent(0.36)
-            }
             if self.dark != dark {
                 self.dark = dark
                 renderedKey = nil
@@ -511,12 +543,13 @@ final class BearyDiaryLockBlurView: UIView {
         private func renderDotsIfNeeded() {
             let size = bounds.size
             guard size.width > 1, size.height > 1 else { return }
-            let key = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark ?? false)-\(Int(frame.minY.rounded()))"
+            let fracKey = fractions.map { String(Int(($0 * 100).rounded())) }.joined(separator: ",")
+            let key = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark ?? false)-\(seed)-\(fracKey)-\(titleFirstRow)"
             guard key != renderedKey else { return }
             renderedKey = key
             let images = BearyDiaryLockBlurView.dotImages(
                 kind: kind, size: size, dark: dark ?? false,
-                seed: UInt64(bitPattern: Int64(key.hashValue)))
+                seed: seed, fractions: fractions, titleFirstRow: titleFirstRow)
             for (index, layer) in dotLayers.enumerated() {
                 layer.contents = images[index].cgImage
                 layer.contentsScale = images[index].scale
@@ -598,11 +631,12 @@ final class BearyDiaryLockBlurView: UIView {
 
     /// 画 3 组圆点图（微动错相位用）：每颗随机分到一组。
     /// 文字：假行成簇（首行标题点大一号，其后正文行，末行随机
-    /// 段尾）；小片：更小更灰；图片：抖动网格大彩点半透明散布，
-    /// 底下模糊底透出原图色块，彩点只添质感不描轮廓。
+    /// 段尾）；小片：更小更灰；图片：抖动网格大彩点半透明散布，不加载原图、不描轮廓。
     static func dotImages(kind: RegionKind, size: CGSize,
-                          dark: Bool, seed: UInt64) -> [UIImage] {
-        let cacheKey = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark)-\(seed)"
+                          dark: Bool, seed: UInt64,
+                          fractions: [CGFloat] = [], titleFirstRow: Bool = false) -> [UIImage] {
+        let fracKey = fractions.map { String(Int(($0 * 100).rounded())) }.joined(separator: ",")
+        let cacheKey = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark)-\(seed)-\(fracKey)-\(titleFirstRow)"
         if let cached = dotImageCache[cacheKey] { return cached }
         var rng = DotRandom(state: seed | 1)
         // 先算全部圆点（中心／直径／颜色），再分组落图。
@@ -611,36 +645,38 @@ final class BearyDiaryLockBlurView: UIView {
                        : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
         switch kind {
         case .text, .meta:
+            // 很密档：满行约 38 点，行长按 fractions 分档，短行等比减点；
+            // 大小错落、透明度分层、词间留空、基线微抖。
             let meta = kind == .meta
-            let pitch: CGFloat = meta ? 11 : 13
-            var y: CGFloat = meta ? 8 : 11
-            var row = 0
-            while y < size.height - 4 {
-                let titleRow = !meta && row == 0 && size.height > 44
-                let isLast = y + pitch >= size.height - 4
-                // 末行随机段尾（假的，不跟真实行长）。
-                let rowEnd = isLast && row > 0
-                    ? size.width * rng.range(0.35, 0.85) : size.width - 8
-                var x: CGFloat = rng.range(6, 12)
-                while x < rowEnd {
-                    let cluster = Int(rng.range(3, 7.99))
-                    for _ in 0..<cluster {
-                        guard x < rowEnd else { break }
-                        let diameter = titleRow ? rng.range(5.6, 7.6)
-                            : meta ? rng.range(3, 4.4) : rng.range(3.8, 6)
-                        let alpha = meta ? rng.range(0.2, 0.34)
-                            : dark ? rng.range(0.3, 0.5) : rng.range(0.38, 0.6)
-                        dots.append((CGPoint(x: x, y: y + rng.range(-1, 1)),
-                                     diameter, ink.withAlphaComponent(alpha)))
-                        x += diameter + rng.range(2.4, 4.2)
+            let rows: [CGFloat] = fractions.isEmpty
+                ? Array(repeating: 0.95, count: max(1, Int(size.height / (meta ? 14 : 24))))
+                : fractions
+            let pitch = size.height / CGFloat(max(1, rows.count))
+            for (row, fraction) in rows.enumerated() {
+                let titleRow = titleFirstRow && row == 0
+                let y = pitch * (CGFloat(row) + 0.5)
+                let rowWidth = max(12, size.width * min(1, max(0.08, fraction)))
+                let count = max(3, Int((38 * fraction).rounded()))
+                var x: CGFloat = rng.range(2, 6)
+                for index in 0..<count {
+                    // 词间留空：每 4–7 点留一小段空，整体仍落在行长内。
+                    if index > 0, index % Int(rng.range(4, 7.99)) == 0 {
+                        x += rng.range(5, 9)
                     }
-                    x += rng.range(9, 15) // 词间留空（假词长）
+                    let diameter = titleRow ? rng.range(5.2, 7.2)
+                        : meta ? rng.range(2.8, 4.2) : rng.range(3.6, 5.8)
+                    let alpha = meta ? rng.range(0.24, 0.4)
+                        : dark ? rng.range(0.32, 0.58) : rng.range(0.36, 0.62)
+                    let step = rowWidth / CGFloat(count)
+                    let cx = min(rowWidth, x + step * 0.5 + rng.range(-1.6, 1.6))
+                    dots.append((CGPoint(x: cx, y: y + rng.range(-1.4, 1.4)),
+                                 diameter, ink.withAlphaComponent(alpha)))
+                    x += step
+                    if x > rowWidth { break }
                 }
-                y += pitch
-                row += 1
             }
         case .image:
-            // 降饱和暖色板，半透明盖在模糊底上，底色透出来定调。
+            // 降饱和暖色板，半透明散布在页面底色上。
             let palette: [UIColor] = [
                 UIColor(red: 0.78, green: 0.52, blue: 0.42, alpha: 1),
                 UIColor(red: 0.55, green: 0.62, blue: 0.52, alpha: 1),
@@ -661,9 +697,9 @@ final class BearyDiaryLockBlurView: UIView {
                                          y: gy + rng.range(-6, 6)),
                                  diameter,
                                  color.withAlphaComponent(rng.range(0.42, 0.66))))
-                    gx += 21
+                    gx += 18
                 }
-                gy += 21
+                gy += 18
             }
         }
         let format = UIGraphicsImageRendererFormat()
@@ -712,6 +748,9 @@ final class BearyDiaryLockBlurView: UIView {
         for (index, region) in regionViews.enumerated() {
             if index < cleaned.count {
                 region.kind = cleaned[index].kind
+                region.fractions = cleaned[index].fractions
+                region.titleFirstRow = cleaned[index].titleFirstRow
+                region.seed = cleaned[index].seed
                 region.frame = cleaned[index].rect
                 region.isHidden = false
                 region.setNeedsLayout()

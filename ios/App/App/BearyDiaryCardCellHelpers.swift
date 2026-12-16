@@ -7,6 +7,13 @@ extension BearyDiaryCardCell {
     /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
     /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
     func refreshGIFOverlays() {
+        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            bodyGIFOverlay.clear()
+            titleGIFOverlay.clear()
+            bodyMoodOverlay.clear()
+            titleMoodOverlay.clear()
+            return
+        }
         let keys = currentEntry?.images ?? []
         bodyGIFOverlay.attach(
             to: contentLabel,
@@ -64,6 +71,21 @@ extension BearyDiaryCardCell {
     /// isHidden，stack 不留空行、不预留高度；卡片高度随内容。
     func updateEntryTitle(_ rawTitle: String?) {
         let trimmed = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // 上锁未揭示：标题不赋原文，只留空白行撑高，泡泡替代。
+        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            if trimmed.isEmpty {
+                entryTitleLabel.attributedText = nil
+                entryTitleLabel.isHidden = true
+            } else {
+                let titleParagraph = NSMutableParagraphStyle()
+                titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
+                entryTitleLabel.attributedText = NSAttributedString(
+                    string: BearyDiaryLock.blankLines(1),
+                    attributes: [.font: BearyDynamicType.cardTitleFont(), .paragraphStyle: titleParagraph])
+                entryTitleLabel.isHidden = false
+            }
+            return
+        }
         if trimmed.isEmpty {
             entryTitleLabel.attributedText = nil
             entryTitleLabel.isHidden = true
@@ -201,6 +223,24 @@ extension BearyDiaryCardCell {
     /// 非公开篇作者本人看精确名；他人只到区级、无区级不显示。
     /// display 返回 nil 时整组隐藏（无位置、他人视角无区级、公开篇无区级），不留空行。
     func refreshLocationRow(entry: Entry) {
+        // 上锁未揭示：地址天气不赋文本，留空白行撑高，泡泡短截替代。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            let hasMeta = !(entry.locationName ?? "").isEmpty
+                || !(entry.locationDistrict ?? "").isEmpty
+                || !(entry.tags ?? []).isEmpty
+                || !(entry.weather ?? "").isEmpty
+            locationLabel.text = hasMeta ? " " : nil
+            locationIconView.isHidden = true
+            weatherWrapLabel.isHidden = true
+            weatherNameLabel.text = nil
+            weatherNameLabel.isHidden = true
+            weatherTempLabel.text = nil
+            weatherTempLabel.isHidden = true
+            weatherImageView.image = nil
+            weatherImageView.isHidden = true
+            locationStack.isHidden = !hasMeta
+            return
+        }
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: locationLabel, updateVisibility: { self.updateBottomRowVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         // 复用守卫以 cellEntryId 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
@@ -216,6 +256,16 @@ extension BearyDiaryCardCell {
     /// chip 视觉 28 高、圆角 14、surface2 底；走 BearyHit44Button 把命中
     /// 扩到 44（上下各 8 由 BearyTimelineTagsScrollView 透传），视觉不变。
     func refreshTagsRow(entry: Entry) {
+        // 上锁未揭示：标签不赋文本，整行藏起（泡泡在地址小片一并暗示）。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            for view in tagsStack.arrangedSubviews {
+                tagsStack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            tagsScrollView.isHidden = true
+            tagsScrollViewHeightConstraint.isActive = false
+            return
+        }
         for view in tagsStack.arrangedSubviews {
             tagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -272,6 +322,10 @@ extension BearyDiaryCardCell {
     /// 减动效静态帧均由播放器内部口径处理，解析中/失败时回退 wx 静态图）。
     /// 已有同 key 覆盖层时只重播，不重建，避免落点重复调用时从头闪一下。
     func playWeatherLottie() {
+        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            stopWeatherLottie()
+            return
+        }
         BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: weatherImageView, overlay: &weatherEmoteView)
     }
 
