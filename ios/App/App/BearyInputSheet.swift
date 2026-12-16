@@ -132,7 +132,6 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         if onClear != nil {
             let clearCard = BearySheetCardView()
             clearCard.backgroundColor = BearyColors.sheetCard
-            clearCard.layer.cornerRadius = BearyCorners.groupedCard
             let clearRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.clear", comment: ""), textColor: BearyColors.destructiveText, isSelected: false, isEnabled: true)
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
             clearRow.bearyAddPressFeedback()

@@ -232,7 +232,6 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
             let card = BearySheetCardView()
             card.backgroundColor = BearyColors.sheetCard
-            card.layer.cornerRadius = BearyCorners.groupedCard
             card.addRow(row)
             row.bearyInstallSwitchTap(on: card)
             toggleCard = card
