@@ -531,7 +531,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         logoutOthersButton.bearyAddPressFeedback()
         logoutOthersButton.addSubview(logoutOthersSpinner)
         NSLayoutConstraint.activate([
-            logoutOthersButton.heightAnchor.constraint(equalToConstant: 36),
+            logoutOthersButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             logoutOthersSpinner.widthAnchor.constraint(equalToConstant: 20),
             logoutOthersSpinner.heightAnchor.constraint(equalToConstant: 20),
             logoutOthersSpinner.trailingAnchor.constraint(equalTo: logoutOthersButton.trailingAnchor, constant: -12),

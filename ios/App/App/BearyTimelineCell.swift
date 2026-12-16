@@ -502,7 +502,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 时间行→正文 0：28pt 高的时间行已把 13pt 时间字垂直居中，时间字下方
         // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
         // 时间行→正文空白三段之一。
-        cardStack.setCustomSpacing(6, after: pinRow)
+        cardStack.setCustomSpacing(10, after: pinRow) // 规范 §3 置顶行→下一行 10
         cardStack.setCustomSpacing(0, after: metaStack)
         // 标题→正文 12（2026-12-10 Li 定：标题与正文的空须大于正文行间空；
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
