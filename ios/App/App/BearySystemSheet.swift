@@ -12,8 +12,10 @@ import UIKit
 // 键盘：输入型 sheet（输入框／标签／地点）的停靠键盘顶升由各页内
 // BearySheetKeyboardAvoidance 做（只跟停靠键盘，浮动/分屏不动，旧口径）；
 // 登录页自带 inset 处理，不动。
-// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复）：弹窗高超过容器
-// 一半才把背景缩到 0.92 带圆角，半屏及更矮只压暗；减动效不缩。
+// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复、2026-12-16 Li
+// 收窄）：弹窗叠在页面上（presenting 页本身是 modal，如详情页）
+// 且高超过容器一半才把背景缩到 0.92 带圆角；已经是最底层页面
+// （时间线主页等根页面）不缩，半屏及更矮只压暗；减动效不缩。
 // 系统 sheet 无此能力，由 FloatingShadowHandler 逐帧驱动背景 transform。
 // 面板底色实色 surface3、不透底（2026-11-30 Li 定，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
@@ -421,8 +423,10 @@ enum BearySystemSheet {
         private var isKeyboardRaised = false
         private var keyboardTokens: [NSObjectProtocol] = []
         private var observations: [NSKeyValueObservation] = []
-        /// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复）：高弹窗
-        /// （卡高 > 容器高一半）背景缩到 0.92 带圆角，矮弹窗只压暗。
+        /// 背景缩小（2026-11-18 Li 定、2026-12-14 恢复、2026-12-16
+        /// Li 收窄）：高弹窗（卡高 > 容器高一半）且背后还有页面
+        /// （presenting 页本身是 modal）才缩到 0.92 带圆角；最底层
+        /// 页面（根页面，如时间线主页）不缩，矮弹窗只压暗。
         /// 背景视图取 presenting VC 沿 parent 爬到顶的 view（整屏
         /// chrome／modal 页本身，连顶底栏一起缩）；原 transform／
         /// 圆角／裁剪捕获后在 remove 时完整恢复。缩放露出的边缘
@@ -434,6 +438,12 @@ enum BearySystemSheet {
         private var baseClipsToBounds = false
         private var baseMasksToBounds = false
         private var currentBackgroundScale: CGFloat = 1
+        /// 背后是否还有页面（2026-12-16 Li 定）：presenting 页沿
+        /// parent 爬到顶后自身还有 presentingViewController，说明
+        /// 它是叠在别的页面上的 modal（详情／编辑器／设置等），
+        /// 弹窗叠它时背景缩小；爬到顶无 presenting 即根／最底层
+        /// 页面（时间线主页、回顾、抽屉等 chrome 子页），不缩。
+        private var hasPageBehind = false
         private var lastScaleTimestamp: CFTimeInterval = 0
         private var wasTallSheet = false
         /// 当前持有背景缩放的 handler（连弹防竞写）：新弹窗捕获同一
@@ -679,6 +689,7 @@ enum BearySystemSheet {
             guard let backgroundView = background?.view,
                   backgroundView !== sheet.view,
                   backgroundView.superview != nil else { return }
+            hasPageBehind = background?.presentingViewController != nil
             self.backgroundView = backgroundView
             if let active = Self.activeBackgroundHandler,
                active !== self, active.backgroundView === backgroundView {
@@ -718,9 +729,12 @@ enum BearySystemSheet {
             let isTallSheet = wasTallSheet
             let targetScale: CGFloat
             if !isTallSheet
+                || !hasPageBehind
                 || backgroundView.traitCollection.userInterfaceIdiom == .pad
                 || UIAccessibility.isReduceMotionEnabled {
-                // 矮弹窗只压暗（2026-11-18 Li 定）；iPad sheet 本就
+                // 最底层页面不缩（2026-12-16 Li 定：时间线主页上弹
+                // 弹窗背景保持原尺寸，只压暗）；矮弹窗只压暗
+                // （2026-11-18 Li 定）；iPad sheet 本就
                 // 是居中浮卡，背景不缩（按 idiom 判，不按宽度，
                 // 分屏／横屏不误判）；减动效只压暗。
                 targetScale = 1
