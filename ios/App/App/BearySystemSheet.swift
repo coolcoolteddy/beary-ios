@@ -77,7 +77,7 @@ enum BearySystemSheet {
         }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
-        sheet.view.backgroundColor = BearyColors.surface3
+        sheet.view.backgroundColor = BearyColors.sheetBackground
         sheet.loadViewIfNeeded()
         let presenterWidth = presenter.view.bounds.width
         let sheetWidth: CGFloat = presenterWidth >= 821 ? min(BearyDesktop.columnWidth, presenterWidth - 32) : presenterWidth

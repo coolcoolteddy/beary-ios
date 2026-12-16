@@ -770,7 +770,7 @@ enum BearySheetChrome {
     /// KVO 重算 mask。重复调用只更新、不叠加。系统 sheet 的
     /// preferredCornerRadius 与卡片阴影由 BearySystemSheet 设。
     static func applyFloatingCorners(to view: UIView) {
-        view.backgroundColor = BearyColors.surface3
+        view.backgroundColor = BearyColors.sheetBackground
         // 旧顶角写法（cornerRadius＋maskedCorners）会与 mask 叠裁，先清掉。
         view.layer.cornerRadius = 0
         view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
