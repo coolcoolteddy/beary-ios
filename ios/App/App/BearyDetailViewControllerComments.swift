@@ -880,6 +880,9 @@ extension BearyDetailViewController {
         let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
+        // 反馈当场给，不等压图/落盘/发送动效（2026-12-16 Li 报太慢）。
+        BearyHaptics.publishSuccess()
+        BearySoundPlayer.play(.publishSuccess)
         guard let image = pendingImage else {
             postComment(entryId: entryId, text: text, imageHash: nil,
                         localImage: nil, anchor: pendingAnnotationAnchor)
@@ -1137,8 +1140,8 @@ extension BearyDetailViewController {
     }
 
     /// 发送动效（2026-12-16 Li 点头预览）：文字+小图收成一张卡，从胶囊
-    /// 位置升到评论区末尾新行处落定，约 0.7 秒轻回弹，页面同步上滚
-    /// 让位，键盘不动；落定段卡片底/影淡出、新行淡入融入普通评论行。
+    /// 位置升到评论区末尾新行处落定，约 0.45 秒轻回弹，页面同步上滚
+    /// 让位，键盘不动；卡片底/影同步淡出，新行已在原地。
     private func animateCommentSendFlight(text: String, image: UIImage?,
                                           startFrame: CGRect, row: UIView) {
         view.layoutIfNeeded()
@@ -1169,21 +1172,22 @@ extension BearyDetailViewController {
         card.addSubview(label)
         view.addSubview(card)
         view.bringSubviewToFront(card)
-        // 新行先藏，落定段与卡片交叉淡入（renderComments 的整行淡入作废）。
+        // 新行当场上屏最终态，飞卡只是叠加动效、不挡上屏
+        // （2026-12-16 Li 报上屏慢：旧写法藏行到 0.42 秒才淡入）。
         row.layer.removeAllAnimations()
-        row.alpha = 0
+        row.alpha = 1
         let rowFrame = row.convert(row.bounds, to: view)
         let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
         let delta = bottomOffset - scrollView.contentOffset.y
         let targetFrame = rowFrame.offsetBy(dx: 0, dy: -delta)
             .insetBy(dx: -BearySpace.md, dy: -BearySpace.sm)
-        UIView.animate(withDuration: 0.7, delay: 0, usingSpringWithDamping: 0.82, // beary-lint: allow（发送动效预览定版约 0.7 秒）
+        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, // beary-lint: allow（发送动效收短不挡上屏）
                        initialSpringVelocity: 0.4,
                        options: [.curveEaseOut, .allowUserInteraction], animations: {
             card.frame = targetFrame
             self.scrollView.contentOffset.y = bottomOffset
         })
-        UIView.animate(withDuration: 0.28, delay: 0.42, options: [.curveEaseOut, .allowUserInteraction], animations: { // beary-lint: allow（发送动效落定交叉淡入，预览定版时序）
+        UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: { // beary-lint: allow（飞卡随行同步淡出）
             card.alpha = 0
             row.alpha = 1
         }, completion: { _ in
