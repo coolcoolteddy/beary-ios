@@ -438,7 +438,9 @@ extension BearyChromeViewController {
     /// 2026-12-16 定，不再跳同步设置页）；冲突副本入口仍只在
     /// 同步页（设置里进）。
     func refreshSyncSeam() {
-        guard let seam = syncSeamView else { return }
+        // 下拉进行中缝线归手势（「下拉同步／松手同步」），状态机
+        // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
+        guard !syncSeamPullActive, let seam = syncSeamView else { return }
         let sync = BearyEntrySync.shared
         // 身份未确认、游客（本地桶）绝对不显示（Gemini 铁律：
         // 不借缝线催注册/开同步）；纯本地路在 usingLocal 分支藏。
@@ -582,6 +584,10 @@ extension BearyChromeViewController {
         // 无障碍分态（Gemini 规格）：同步中静态文本常更新、待同步/
         // 失败按钮、失败带重试提示；不可见时 hide 侧整组隐藏。
         switch kind {
+        case .pull:
+            seam.accessibilityLabel = text
+            seam.accessibilityTraits = .staticText
+            seam.accessibilityHint = nil
         case .syncing, .synced:
             seam.accessibilityLabel = NSLocalizedString("settings.sync_seam.syncing_diary", comment: "")
             seam.accessibilityTraits = [.staticText, .updatesFrequently]
@@ -710,16 +716,26 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 下拉进度驱动缝线（Li 2026-12-16）：progress 0…1 为拉动比例，
-    /// 橙墨按比例从两边往中间画；nil＝未过阈值松手回弹，恢复状态机。
-    /// 用户主动下拉要给反馈：置 syncSeamShownSyncing，完成时显
-    /// 「已同步」淡出，不套快同步静默。同步中再下拉不重复触发
-    /// 由时间线侧守卫，这里只画进度。
+    /// 下拉进度驱动缝线（Li 2026-12-16 三方定版）：progress 为
+    /// 手指行程/140pt，0…1 橙墨两边往中间填、字「下拉同步」，
+    /// 填满字变「松手同步」；填满松手后才变「正在同步」并真同步
+    /// （beginPullSyncSeam），下拉中不冒充同步中。填满过程渐强
+    /// 震动 60% selection／80% light／100% medium，一轮每档至多
+    /// 一次（快拉跳档只震最高档，不叠震），遵守振动开关。
+    /// 过拉（progress>1）再拉 40pt 缝线整体放大到 1.06 跟手，
+    /// 过拉满 20pt 响一声 fabPop（一轮一次，遵守音效开关），
+    /// 松手弹簧弹回（缝线侧 displayLink，与滚动位移合成）。
+    /// nil＝未过阈值松手回弹，恢复状态机。用户主动下拉要给
+    /// 反馈：置 syncSeamShownSyncing，完成时显「已同步」淡出，
+    /// 不套快同步静默。同步中再下拉不重复触发由时间线侧守卫。
     func updatePullSyncSeam(progress: CGFloat?) {
         guard let seam = syncSeamView else { return }
         guard let progress else {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
+            syncSeamPullHapticStage = 0
+            syncSeamPullSoundPlayed = false
+            seam.springBackPullScale()
             if BearyEntrySync.shared.displaySyncState == .syncing {
                 syncSeamShownSyncing = true
                 refreshSyncSeam()
@@ -733,7 +749,25 @@ extension BearyChromeViewController {
         syncSeamPullActive = true
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
-        showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
+        let stage = progress >= 1 ? 3 : progress >= 0.8 ? 2 : progress >= 0.6 ? 1 : 0
+        if stage > syncSeamPullHapticStage {
+            syncSeamPullHapticStage = stage
+            switch stage {
+            case 1: BearyHaptics.selection()
+            case 2: BearyHaptics.press()
+            default: BearyHaptics.medium()
+            }
+        }
+        let overpull = max(0, progress - 1) * 140
+        if overpull >= 20, !syncSeamPullSoundPlayed {
+            syncSeamPullSoundPlayed = true
+            BearySoundPlayer.play(.fabPop)
+        }
+        seam.setPullScale(1 + 0.06 * min(1, overpull / 40))
+        let text = progress >= 1
+            ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
+            : NSLocalizedString("settings.sync_seam.pull", comment: "")
+        showSyncSeam(seam, kind: .pull, text: text)
         seam.setPullInkProgress(progress)
     }
 
@@ -741,6 +775,9 @@ extension BearyChromeViewController {
     func beginPullSyncSeam() {
         guard let seam = syncSeamView else { return }
         syncSeamPullActive = false
+        syncSeamPullHapticStage = 0
+        syncSeamPullSoundPlayed = false
+        seam.springBackPullScale()
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
         showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
@@ -752,6 +789,9 @@ extension BearyChromeViewController {
     func finishPullSyncSeam() {
         guard let seam = syncSeamView else { return }
         syncSeamPullActive = false
+        syncSeamPullHapticStage = 0
+        syncSeamPullSoundPlayed = false
+        seam.springBackPullScale()
         let state = BearyEntrySync.shared.displaySyncState
         if state == .syncing {
             syncSeamShownSyncing = true
@@ -1466,7 +1506,7 @@ extension BearyChromeViewController {
 /// 等比、Y 起伏保绝对值），圆头；底线 2.0、橙墨 2.2 盖底不露边。
 /// 色值全暖纸调（见下方常量，深浅两套），不用系统冷灰/纯红。
 final class BearySyncSeamView: UIControl {
-    enum Kind { case syncing, synced, pending, failed }
+    enum Kind { case pull, syncing, synced, pending, failed }
 
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
@@ -1492,10 +1532,64 @@ final class BearySyncSeamView: UIControl {
     var contentScrollDelta: CGFloat = 0 {
         didSet { applyCombinedTransform(animated: false) }
     }
+    /// 下拉过拉放大倍率（Li 2026-12-16）：1…1.06 跟手，松手
+    /// displayLink 弹簧弹回 1；与抽屉位移、滚动位移、按压轻缩
+    /// 合成同一 transform，弹回期间滚动位移照常跟内容走。
+    private var pullScale: CGFloat = 1
+    private var pullScaleLink: CADisplayLink?
+    private var pullScaleVelocity: CGFloat = 0
+    private var pullScaleLastTime: CFTimeInterval = 0
+
+    /// 过拉跟手放大：取消在途弹回，直接落倍率。减动效不放大。
+    func setPullScale(_ scale: CGFloat) {
+        pullScaleLink?.invalidate()
+        pullScaleLink = nil
+        pullScaleVelocity = 0
+        pullScale = UIAccessibility.isReduceMotionEnabled ? 1 : scale
+        applyCombinedTransform(animated: false)
+    }
+
+    /// 松手弹回：欠阻尼弹簧约 0.3 秒回 1（轻微过冲），逐帧改
+    /// pullScale 再合成 transform，不与滚动位移打架。减动效直落。
+    func springBackPullScale() {
+        pullScaleLink?.invalidate()
+        pullScaleLink = nil
+        pullScaleVelocity = 0
+        guard pullScale != 1, !UIAccessibility.isReduceMotionEnabled else {
+            pullScale = 1
+            applyCombinedTransform(animated: false)
+            return
+        }
+        pullScaleLastTime = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(stepPullScaleSpring))
+        link.add(to: .main, forMode: .common)
+        pullScaleLink = link
+    }
+
+    @objc private func stepPullScaleSpring() {
+        let now = CACurrentMediaTime()
+        let dt = min(1.0 / 30.0, max(0, now - pullScaleLastTime))
+        pullScaleLastTime = now
+        // 刚度/阻尼取约 0.3 秒收敛、过冲约一成（放大 0.06 时
+        // 过冲不足 0.01，读作弹一下不晃）。
+        let stiffness: CGFloat = 320
+        let damping: CGFloat = 22
+        let accel = -stiffness * (pullScale - 1) - damping * pullScaleVelocity
+        pullScaleVelocity += accel * CGFloat(dt)
+        pullScale += pullScaleVelocity * CGFloat(dt)
+        if abs(pullScale - 1) < 0.0005, abs(pullScaleVelocity) < 0.005 {
+            pullScale = 1
+            pullScaleVelocity = 0
+            pullScaleLink?.invalidate()
+            pullScaleLink = nil
+        }
+        applyCombinedTransform(animated: false)
+    }
 
     private func applyCombinedTransform(animated: Bool) {
-        let scale = isHighlighted && !UIAccessibility.isReduceMotionEnabled
+        let press = isHighlighted && !UIAccessibility.isReduceMotionEnabled
             ? CGAffineTransform(scaleX: 0.99, y: 0.94) : .identity
+        let scale = press.concatenating(CGAffineTransform(scaleX: pullScale, y: pullScale))
         let target = CGAffineTransform(translationX: drawerOffsetX, y: -contentScrollDelta).concatenating(scale)
         if animated {
             UIView.animate(withDuration: 0.12, delay: 0, // beary-lint: allow
@@ -1584,6 +1678,10 @@ final class BearySyncSeamView: UIControl {
             attributes: [.foregroundColor: textColor, .kern: 0.22]))
         label.attributedText = attributed
         switch kind {
+        case .pull:
+            // 下拉中：停 boil，橙墨进度由 setPullInkProgress 跟手，
+            // 这里不清零也不自动画。
+            stopBoil()
         case .syncing:
             if !wasSyncing { startInkAnimation() }
         case .synced:
@@ -1643,10 +1741,13 @@ final class BearySyncSeamView: UIControl {
         for line in [leftBase, rightBase, leftInk, rightInk] {
             line.add(boil, forKey: "boil")
         }
+        // 字跟线同相位一起抖（Li 2026-12-16）：同一 boil 动画
+        // 挂 label 层，不另加一套抖动。
+        label.layer.add(boil, forKey: "boil")
     }
 
     /// 橙墨向心绘制：左右同时从最外侧往中间画 1.6s，CSS ease
-    /// 曲线 (0.25,0.1,0.25,1)，停终点；boil 离散微颤只动线层。
+    /// 曲线 (0.25,0.1,0.25,1)，停终点；boil 离散微颤线字同动。
     /// 减动效：不 boil，橙墨进度推进保留（规格）。
     private func startInkAnimation() {
         inkStartTime = CACurrentMediaTime()
@@ -1669,12 +1770,16 @@ final class BearySyncSeamView: UIControl {
         for line in [leftBase, rightBase, leftInk, rightInk] {
             line.add(boil, forKey: "boil")
         }
+        // 字跟线同相位一起抖（Li 2026-12-16）：同一 boil 动画
+        // 挂 label 层，不另加一套抖动。
+        label.layer.add(boil, forKey: "boil")
     }
 
     private func stopBoil() {
         for line in [leftBase, rightBase, leftInk, rightInk] {
             line.removeAnimation(forKey: "boil")
         }
+        label.layer.removeAnimation(forKey: "boil")
     }
 
     func stopSyncingAnimation() {

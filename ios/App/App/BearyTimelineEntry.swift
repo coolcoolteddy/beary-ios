@@ -968,8 +968,9 @@ extension BearyTimelineViewController {
 
     /// 下拉进度驱动同步缝线（Li 2026-12-16）：不画刷新图标/转圈，
     /// 拉动比例（手指行程/140pt 阈值）直接驱动顶栏缝线橙墨从两边
-    /// 往中间画；未过阈值松手由 scrollViewDidEndDragging 回弹恢复
-    /// 状态机。同步中/首屏加载中不画进度（不重复触发）。
+    /// 往中间画；比例不封顶，超过 1 的部分是过拉（缝线放大＋音效，
+    /// 宿主侧换算）。未过阈值松手由 scrollViewDidEndDragging 回弹
+    /// 恢复状态机。同步中/首屏加载中不画进度（不重复触发）。
     func updateCustomPullIndicator() {
         if isCustomPullRefreshing || timelineState == .loading {
             pullEngageTranslation = nil
@@ -985,7 +986,7 @@ extension BearyTimelineViewController {
         }
         guard pullEngageTranslation != nil else { return }
         let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
-        let progress = min(1, fingerRaw / 140)
+        let progress = fingerRaw / 140
         SceneDelegate.chrome?.updatePullSyncSeam(progress: progress)
     }
 
