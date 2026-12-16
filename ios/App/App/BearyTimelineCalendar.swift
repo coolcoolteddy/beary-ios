@@ -611,10 +611,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
         // 圣诞积雪（2026-12-16 Li 定 v7/v8）：日期整块——年月标题与
-        // 本月篇数顶各一层薄积雪，节日期间显、过期藏，不挡触摸、
-        // 不压字（底边只压进标题顶 4pt）。判定与刷新在积雪层内。
-        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 12, overlap: 4)
-        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 10, overlap: 3)
+        // 本月篇数顶各一层厚雪堆，节日期间显、过期藏，不挡触摸、
+        // 底边垂进标题顶 6pt 顺弧包边（同 v7/v8 预览）。判定与刷新在积雪层内。
+        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 20, overlap: 6)
+        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 16, overlap: 4)
 
         // 横滑切周/切月走跟手拖拽识别器（calendarPan，见 handleCalendarPan）：
         // 轻扫识别器是离散触发、手指离开后才换页；跟手要 1:1 全程驱动，
