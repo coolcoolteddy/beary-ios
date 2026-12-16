@@ -127,8 +127,9 @@ extension BearyDiaryCardCell {
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
-        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
+        let locked = currentEntry.map { BearyDiaryLock.isLockedUnrevealed(entry: $0) } ?? false
+        let useGrid = !locked && BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = !locked && BearyImageLayout.current == .carousel && keys.count > 1
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
@@ -195,6 +196,17 @@ extension BearyDiaryCardCell {
             // 不加载原图（画质下降换流量），点开大图才加载原图；
             // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
+            // 上锁未揭示：原图不加载，槽位留空撑高，泡泡彩点替代。
+            if locked {
+                slot.bearySetImage(url: nil)
+                slot.image = nil
+                imageSlotRetryButtons[imageIndex].isHidden = true
+                imageSlotRetryButtons[imageIndex].retryURL = nil
+                imageSlotWidthConstraints[imageIndex].constant = slotWidth
+                slot.isHidden = false
+                setLiveOverlay(index: imageIndex, staticKey: nil, liveKey: nil)
+                continue
+            }
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                 slot.image = localImage
                 imageSlotRetryButtons[imageIndex].isHidden = true
@@ -247,6 +259,11 @@ extension BearyDiaryCardCell {
     /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
     /// 回落 16:9（见 BearyVideoPlayerView）。
     func renderVideo(entry: Entry) {
+        // 上锁未揭示：视频封面与本体都不加载，整区藏起（图片泡泡区暗示媒体）。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            videoPlayerView.clear()
+            return
+        }
         BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
         guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
             videoPlayerView.clear()

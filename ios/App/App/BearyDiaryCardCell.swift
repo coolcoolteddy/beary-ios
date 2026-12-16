@@ -867,7 +867,8 @@ class BearyDiaryCardCell: UITableViewCell {
         // 自带 trait 重刷，此处不再调 renderEmotes——两套并存已摘掉一套）。
         // 主题切换时正文内联心情附件需换深浅变体，故两模式
         // 都重建正文（仅换附件变体，折叠态与行数不动）。
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle, let e = currentEntry {
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle, let e = currentEntry,
+           !BearyDiaryLock.isLockedUnrevealed(entry: e) {
             contentLabel.attributedText = attributedBody(e.content ?? "", fontSize: currentBodyFontSize)
         }
         // 审计第 27 项：内容字号档变化时立即重建可见卡片富文本——
@@ -884,6 +885,13 @@ class BearyDiaryCardCell: UITableViewCell {
             updateEntryTitle(e.title)
             if cardMode == .feed {
                 updateContentAndFold()
+            } else if BearyDiaryLock.isLockedUnrevealed(entry: e) {
+                let rows = BearyDiaryLock.bubbleBodyFractions(content: e.content, seed: 1).count
+                contentLabel.attributedText = NSAttributedString(
+                    string: (e.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "" : BearyDiaryLock.blankLines(max(1, rows)),
+                    attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
+                contentLabel.numberOfLines = 0
             } else {
                 contentLabel.attributedText = attributedBody(e.content ?? "", fontSize: currentBodyFontSize)
                 if foldApplies {
