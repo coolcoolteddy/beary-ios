@@ -645,15 +645,19 @@ class BearyTimelineViewController: UIViewController {
     /// 第一个分区（当日面板），时间线分区紧随其后（与网页 #calDay + #tlBody 并存一致）。
     /// 顶栏透度批：容器最后一次发来的栏态（viewDidLayoutSubviews 安全区变化时按此重算）。
     var headerTopInsetVisible = false
-    /// 追加项二：悬浮日期头（标准 sticky section header）。表保持 grouped
-    /// 不动（第 10 项红线：不得改回 plain 悬浮吸顶），悬浮视图是 VC view 上
-    /// 的独立覆盖层，只跟随滚动偏移显隐与顶替，不参与表布局、不拦截触摸。
-    /// 顶替裁剪容器：钉在安全区顶沿、clipsToBounds，吸顶条在容器内用
-    /// transform 上移顶替，滑出安全区的部分被容器裁掉——旧日期是渐渐被裁没，
-    /// 永不滑进状态栏区；换日时旧条已被全裁，位移归零无可见跳变。
+    /// 日期吸顶（2026-12-17 重做，方案 B：置顶不吸顶）。表保持 grouped
+    /// 不动（第 10 项红线：不得改回 plain 悬浮吸顶），吸顶条是 VC view 上
+    /// 的独立覆盖层，只跟随滚动偏移顶替，不参与表布局、不拦截触摸。
+    /// 顶替裁剪容器顶边跟顶栏显隐／失败条让位走，clipsToBounds 裁掉
+    /// 顶替上滑出界的部分，旧日期渐渐被裁没、永不滑进状态栏区。
     let stickyHeaderContainer = UIView()
-    let stickyHeaderView = UIView()
-    let stickyHeaderLabel = UILabel()
+    /// 吸顶条与真实组头共用同一组件（BearyTimelineDayHeaderView），指标单源。
+    let stickyHeaderView = BearyTimelineDayHeaderView(kind: .date)
+    var stickyHeaderTopConstraint: NSLayoutConstraint?
+    /// 顶栏当前显隐（容器 setHeaderVisible 通知；初值与容器 headerVisible 同为显）。
+    var stickyTopBarVisible = true
+    /// 刷新失败条目标显隐（setRefreshFailedBannerVisible 同步；淡出中途也按目标态让位）。
+    var stickyBannerVisible = false
     // 吸顶头状态栏区底色：只盖 view 顶到安全区顶沿这一段（吸顶头自身已盖安全区下方）。
     // 常驻不随吸顶头显隐：换日期头那一下吸顶头会先藏后显，若底色同显同隐，
     // 藏的那几帧里正在滑进状态栏区的日记内容就会从状态栏区透出来（本次根因）。

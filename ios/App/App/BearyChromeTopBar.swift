@@ -1180,6 +1180,9 @@ extension BearyChromeViewController {
     func setHeaderVisible(_ visible: Bool, animated: Bool) {
         headerVisible = visible
         topGlass.isUserInteractionEnabled = visible
+        // 日期吸顶顶边跟顶栏显隐走（2026-12-17 重做）：显时贴顶栏底边、
+        // 收起时贴安全区顶，与顶栏同速让位，不重叠。
+        timelineVC?.topBarVisibilityChanged(visible: visible, animated: animated)
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
                 self.applyChromeContentTransforms()
