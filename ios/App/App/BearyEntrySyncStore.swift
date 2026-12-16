@@ -3416,6 +3416,13 @@ enum BearyTrashSyncStore {
             merged.append(item)
         }
         merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        // purge 墓碑拦回桶（与 mergeTrashPage 同口径）：整桶覆盖多来自
+        // 服务端残留列表，已彻底删除（含一键清空）的篇不许被刷新
+        // 写回 trash.json，本地清空标记压过服务端列表。
+        let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        if purgedIds.isEmpty == false {
+            merged.removeAll { purgedIds.contains($0.id) }
+        }
         return publishTrashFileAtomically(accountId: accountId, items: merged)
     }
 

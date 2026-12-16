@@ -23,6 +23,8 @@ extension BearyTrashViewController {
             },
             onAction: { [weak self] key, ids, done in
                 guard let self = self else { done(false); return }
+                // 一键清空期间批量操作互斥，防快照后恢复被误删。
+                guard self.trashEmptying == false else { done(false); return }
                 let items = self.trashItems.filter { ids.contains($0.id) }
                 if key == "restore" {
                     self.batchRestore(items: items, done: done)
@@ -178,11 +180,17 @@ extension BearyTrashViewController {
             return
         }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let attachmentAccountId = BearyDraftStore.currentAccountId
         let propagate = !item.isDeviceOnly && !item.isLocalOrigin
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writePurge(accountId: account, entryId: item.id)
             DispatchQueue.main.async {
                 if ok {
+                    // 媒体随篇清理（单篇彻底删除同口径，此前批量路漏了）。
+                    BearyImageLoader.shared.evictEntryImages(
+                        keys: (item.imageKeys ?? []) + (item.entrySnapshot?.images ?? []))
+                    BearyDiaryAttachmentStore.deleteEntryAttachments(
+                        entryId: item.id, accountId: attachmentAccountId)
                     BearyTombstonePropagation.notePurged(entryId: item.id, accountId: account, propagate: propagate)
                 }
                 completion(ok)
