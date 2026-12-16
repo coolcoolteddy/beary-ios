@@ -1,7 +1,7 @@
 import UIKit
 
-// ===== 批量多选（2026-12-13 Li 定 A 拖选涂抹）=====
-// 统一选择模式：长按卡片进入（该卡选中），点选 + 左侧勾选轨拖选涂抹，
+// ===== 批量多选（长按进入、点按勾选）=====
+// 统一选择模式：长按卡片进入（该卡选中），点按勾选/取消，滑动只滚动，
 // 顶部黑胶囊计数 + 全选动态图标，底部悬浮胶囊操作条。选中卡右移露
 // 选中图标、未选卡不动（Li 2026-12-13 纠正），不改各页 cell 布局。
 // 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
@@ -62,9 +62,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 多选态长按不播实况、点选不被抬手压制窗吞掉。
     private(set) static var isAnyActive = false
     private var entryGesture: UILongPressGestureRecognizer?
-    private var panGesture: UIPanGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
-    private var paintTargetSelected: Bool?
     /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
     private let rowShift: CGFloat = 42
     /// 操作条／计数胶囊固定高，L1 影形圆角取各自半高。
@@ -148,6 +146,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         lastAllSelected = nil
         buildOverlay(in: host.view)
         installGestures(in: host.view)
+        // 进多选先清可见行横向残留（复用/左滑/入场动画留下的 tx），
+        // 再从原位动画右移选中卡；残留不先清，未选卡会停在屏外左侧。
+        for (_, _, rowView) in config.visibleRows() {
+            guard let rowView = rowView, rowView.transform.tx != 0 else { continue }
+            var target = rowView.transform
+            target.tx = 0
+            rowView.transform = target
+        }
+        shiftedViews.removeAllObjects()
         applyRowShift(animated: true)
         // 逐帧同步（2026-12-14 真机：原 0.12s Timer 在 .default 模式，
         // 滚动 tracking 中停摆，勾选圈冻结压错行、复用 cell 带旧右移
@@ -175,9 +182,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         orderedSelection.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
-        if let panGesture = panGesture { host?.view.removeGestureRecognizer(panGesture) }
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
-        panGesture = nil
         tapGesture = nil
         removeRowShift(animated: true)
         // 淡出中栏不可点（旧写法 allowUserInteraction＋钮未禁用，
@@ -403,26 +408,24 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    // MARK: - 手势（点选 + 拖选涂抹）
+    // MARK: - 手势（长按进入 + 点按勾选，滑动只滚动）
 
     private func installGestures(in container: UIView) {
+        // 只装点按：旧拖选涂抹 pan 与列表滚动同手势，左侧起手滑动
+        // 会逐行改选择，轻微移动时 pan 与 tap 又各切换一次互相抵消，
+        // 取消后再点同一处时灵时不灵（2026-12-16 Li 真机）。滑动
+        // 一律归滚动，选择只由点按切换。
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
-        tap.cancelsTouchesInView = false
         container.addGestureRecognizer(tap)
         tapGesture = tap
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.delegate = self
-        pan.maximumNumberOfTouches = 1
-        container.addGestureRecognizer(pan)
-        panGesture = pan
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // 长按入口不与滚动/实况长按共存；拖选只在左侧勾选轨起手时接管。
-        if gestureRecognizer === entryGesture || other === entryGesture { return false }
-        return gestureRecognizer !== panGesture
+        // 入口长按、点选都不与滚动/实况长按/卡内控件手势共存：
+        // 滚动一动点按即失败，不会在滑动中误选或误取消。
+        return false
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -435,12 +438,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
         }
         guard isActive else { return false }
-        if gestureRecognizer === panGesture {
-            // 勾选轨：左侧 40pt 内起手才涂抹（勾选圈 8..32；64 太宽
-            // 覆盖正文左列，从左侧起手滑动会被涂抹接管而不是滚动）。
-            return point.x < 40 && !topBar.frame.contains(point)
-                && !actionBar.frame.contains(point) && rowId(at: point) != nil
-        }
         if gestureRecognizer === tapGesture {
             // 顶栏与操作条区域的点按交给按钮。
             return !topBar.frame.contains(point) && !actionBar.frame.contains(point)
@@ -453,39 +450,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         let point = gesture.location(in: host.view)
         guard let entryId = rowId(at: point) else { return }
         toggle(entryId)
-    }
-
-    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-        guard isActive, let host = host else { return }
-        let point = gesture.location(in: host.view)
-        switch gesture.state {
-        case .began:
-            if let entryId = rowId(at: point) {
-                paintTargetSelected = !selected.contains(entryId)
-                applyPaint(entryId)
-            }
-        case .changed:
-            if let entryId = rowId(at: point) { applyPaint(entryId) }
-        default:
-            paintTargetSelected = nil
-        }
-    }
-
-    private func applyPaint(_ entryId: String) {
-        guard let target = paintTargetSelected else { return }
-        if target, !selected.contains(entryId) {
-            selected.insert(entryId)
-            orderedSelection.append(entryId)
-            BearyHaptics.selection()
-            updateChrome()
-            layoutChecks(animatedShift: true)
-        } else if !target, selected.contains(entryId) {
-            selected.remove(entryId)
-            orderedSelection.removeAll { $0 == entryId }
-            BearyHaptics.selection()
-            updateChrome()
-            layoutChecks(animatedShift: true)
-        }
     }
 
     private func toggle(_ entryId: String) {
@@ -503,11 +467,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     private func rowId(at point: CGPoint) -> String? {
         for (entryId, frame, _) in config.visibleRows() {
-            // 选中卡右移后命中区含左侧露出的勾选区；未选卡不动、命中即卡身。
-            let hit = isActive && selected.contains(entryId)
-                ? CGRect(x: frame.minX - rowShift, y: frame.minY,
-                         width: frame.width + rowShift, height: frame.height)
-                : frame
+            // 多选态命中区：左界统一扩到勾选区（原位左侧 rowShift），
+            // 右界取当前 frame 右缘。选中卡 frame 已含右移 rowShift，
+            // 左扩须叠加这段右移，右缘才不被截回原位——否则选中卡
+            // 右侧 rowShift 一条点不到，取消后同一处又能点。
+            // 未选 [minX-rowShift, maxX]、选中 [minX-2*rowShift, maxX]，
+            // 左界同为原位左侧 rowShift，取消后原地再点仍命中。
+            let hit: CGRect
+            if isActive {
+                let leftExpand = selected.contains(entryId) ? rowShift * 2 : rowShift
+                hit = CGRect(x: frame.minX - leftExpand, y: frame.minY,
+                             width: frame.width + leftExpand, height: frame.height)
+            } else {
+                hit = frame
+            }
             if hit.contains(point) { return entryId }
         }
         return nil
@@ -520,10 +493,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         for (entryId, _, rowView) in config.visibleRows() {
             guard let rowView = rowView else { continue }
             let targetTx = selected.contains(entryId) ? rowShift : 0
-            guard rowView.transform.tx != targetTx else { continue }
-            if !animated, rowView.transform.tx != 0,
-               rowView.transform.tx != rowShift { continue }
             if targetTx == rowShift { shiftedViews.add(rowView) }
+            guard rowView.transform.tx != targetTx else { continue }
+            // tx 不是 0/rowShift 的是复用、左滑或入场动画残留，逐帧
+            // 直接纠正到目标位；旧写法跳过这类行，残留左移永远不
+            // 复位、未选卡内容停在屏幕左侧外（2026-12-16 Li 真机）。
+            // 动画中 model tx 已是目标值，不会被这里打断。
             var target = rowView.transform
             target.tx = targetTx
             if animated && !UIAccessibility.isReduceMotionEnabled {
@@ -539,7 +514,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func removeRowShift(animated: Bool) {
-        for rowView in shiftedViews.allObjects {
+        // 退出复位不只靠 shiftedViews：滚出屏/复用过的行可能不在
+        // 表里，可见行一并归零，选中与未选都回原位。
+        var views = shiftedViews.allObjects
+        for (_, _, rowView) in config.visibleRows() {
+            if let rowView = rowView, !views.contains(rowView) { views.append(rowView) }
+        }
+        for rowView in views where rowView.transform.tx != 0 {
             var target = rowView.transform
             target.tx = 0
             if animated && !UIAccessibility.isReduceMotionEnabled {
