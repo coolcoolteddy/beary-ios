@@ -498,6 +498,10 @@ final class BearyChromeViewController: UIViewController {
     /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
+    /// 圣诞积雪层（底栏胶囊＋悬浮＋顶，2026-12-16 Li 定）：宿主在
+    /// chrome view，显隐/位移随 setBarsVisible 与栏同口径同步；
+    /// 节日期间判定在积雪层内（isHidden），alpha 只管栏显隐。
+    var christmasSnowCaps: [BearyChristmasSnowCapView] = []
     /// 底栏两段图标名（描边版／填色版一一对应，顺序：时间线、回顾；
     /// Li 2026-12-13 定去掉记忆页，记忆页代码保留、入口移除）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（选中段静态换图、

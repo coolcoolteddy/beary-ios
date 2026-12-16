@@ -321,6 +321,7 @@ extension BearyTimelineViewController {
         // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
             festivalFallOverlay?.dismiss()
+            christmasSnowOverlay?.dismiss()
         }
         updateCustomPullIndicator()
         // 同步缝线在内容区最顶端，随日记同速滚动（Li 2026-12-16 定）。
