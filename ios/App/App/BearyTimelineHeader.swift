@@ -323,6 +323,9 @@ extension BearyTimelineViewController {
             festivalFallOverlay?.dismiss()
         }
         updateCustomPullIndicator()
+        // 同步缝线在内容区最顶端，随日记同速滚动（Li 2026-12-16 定）。
+        SceneDelegate.chrome?.updateSyncSeamScroll(
+            delta: scrollView.contentOffset.y + scrollView.contentInset.top)
         updateStickyHeader()
         // 滚动收栏（Li 2026-12-13 定）：上滑藏顶栏、底栏与悬浮 +，
         // 下滑/近顶恢复；多选激活时栏给操作条让位，滚动不恢复。

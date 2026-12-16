@@ -17,8 +17,10 @@ extension BearyTimelineViewController {
         // 自定义下拉刷新进行中不改写（消息页同款守卫）：刷新中内边距是基线 +84，
         // 容器重发顶距会打断指示器。
         guard !isCustomPullRefreshing else { return }
-        let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
-        refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        // 同步缝线占内容区最顶端固定 36（Li 2026-12-16 定）：
+        // 顶距恒预留，缝线显隐只变 alpha、日期行不被压也不跳位。
+        let top = view.safeAreaInsets.top + (visible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
+        refreshFailedBannerTopConstraint?.constant = (visible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
@@ -33,6 +35,10 @@ extension BearyTimelineViewController {
                 tableView.contentOffset = CGPoint(x: 0, y: -top)
             }
         }
+        // 顶距变化（旋转／安全区／横幅）不必然触发滚动回调，
+        // 缝线位移按新顶距重算，不留陈旧 delta。
+        SceneDelegate.chrome?.updateSyncSeamScroll(
+            delta: tableView.contentOffset.y + tableView.contentInset.top)
     }
 
     /// keepSelectedDay=true 时保留当前选中日：跳过“重置为今天 + 拉今天当日”，
