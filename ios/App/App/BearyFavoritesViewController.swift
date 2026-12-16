@@ -171,7 +171,9 @@ final class BearyFavoritesViewController: UIViewController {
             contentWrap.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
             contentWrap.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
             contentWrap.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-            contentStack.topAnchor.constraint(equalTo: contentWrap.topAnchor, constant: 0),
+            // 顶留 8 与共用顶栏同口径（60 栏高、44 圆居中）：返回玻璃圆按下扩张约 8pt，
+            // 贴 scrollView 顶边会被其 clipsToBounds 裁平（2026-12-16 Li 真机回收站实证）。
+            contentStack.topAnchor.constraint(equalTo: contentWrap.topAnchor, constant: 8), // beary-lint: allow（顶栏 60/44 居中余量）
             contentStack.bottomAnchor.constraint(equalTo: contentWrap.bottomAnchor, constant: -16),
             contentStack.centerXAnchor.constraint(equalTo: contentWrap.centerXAnchor),
             favoritesColWidth,
