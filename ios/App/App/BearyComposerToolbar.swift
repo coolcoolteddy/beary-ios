@@ -394,6 +394,17 @@ extension BearyComposerViewController {
         // 为压缩优先级组合问题：标签 750 时空间不足被压到不可见）。
         tagMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagMetaButton.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // chip 几何硬保证（2026-12-16 Li 真机：天气/标签看不见却能盲点）：
+        // 两钮此前无显式宽高、全靠 intrinsic 在横栈撑，纵向优先级也没设，
+        // frame 塌到近零时 BearyHit44 扩热区仍能点、masksToBounds 把字裁没，
+        // alpha/颜色硬保证救不回。钉最小宽高＋纵向 required，尺寸由约束定，
+        // intrinsic 只负责在下限之上撑宽（长标签/气温）。
+        for chip in [weatherChipButton, tagMetaButton] {
+            chip.setContentHuggingPriority(.required, for: .vertical)
+            chip.setContentCompressionResistancePriority(.required, for: .vertical)
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 字高＋上下内边距）
+            chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true // beary-lint: allow（四字入口＋左右内边距下限）
+        }
         metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
         metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metaRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -421,12 +432,11 @@ extension BearyComposerViewController {
         // 天气显隐只在状态变化时走动画：已可见重复 setHidden(false) 会把
         // alpha 重置为 0 再淡入（审计 setHidden 根），刷新频繁时整行闪、
         // 标签 chip 跟着 crossfade 看不清；已可见只落终值 alpha=1。
+        // 天气入口直接落终值，不走 setHidden 淡入状态机（入口常驻，
+        // 淡入残留只会把入口藏掉；2026-12-16 Li 真机能点看不见）。
         let showWeatherChip = {
-            if self.weatherChipButton.isHidden {
-                BearyMotion.setHidden(false, on: self.weatherChipButton)
-            } else {
-                self.weatherChipButton.alpha = 1
-            }
+            self.weatherChipButton.isHidden = false
+            self.weatherChipButton.alpha = 1
         }
         // 渐显判定（2026-12-15 Li：地址直接蹦出来）：先记旧文案，
         // 改完后变了的项淡入；同值不重播。旧实现末尾 crossfade 时
@@ -564,10 +574,10 @@ extension BearyComposerViewController {
         // 已在动画中时只续到 1。
         var fadeTargets: [UIView] = []
         if locationMetaLabel.text != oldLocationText { fadeTargets.append(locationMetaLabel) }
-        if !oldWeatherHidden, !weatherChipButton.isHidden,
-           weatherChipButton.title(for: .normal) != oldWeatherTitle { fadeTargets.append(weatherChipButton) }
-        // 标签入口不参与淡入（2026-12-16 Li 真机：能点到看不到，
+        // 天气/标签入口都不参与淡入（2026-12-16 Li 真机：能点到看不到，
         // 淡入 alpha 残留把入口藏掉）；换字直接落终值。
+        _ = oldWeatherHidden
+        _ = oldWeatherTitle
         _ = oldTagTitle
         for target in fadeTargets where target.alpha >= 1 {
             target.alpha = 0
@@ -614,7 +624,16 @@ extension BearyComposerViewController {
         tagMetaButton.transform = .identity
         tagMetaButton.setTitleColor(BearyColors.ink, for: .normal)
         tagMetaButton.backgroundColor = BearyColors.surface2
+        weatherChipButton.isHidden = false
         weatherChipButton.alpha = 1
+        weatherChipButton.transform = .identity
+        weatherChipButton.backgroundColor = BearyColors.surface2
+        // 清掉可能卡住的呈现层动画（模型值已是终值，呈现层残留仍会藏入口）。
+        for chip in [weatherChipButton, tagMetaButton] {
+            chip.layer.removeAllAnimations()
+            chip.titleLabel?.alpha = 1
+            chip.imageView?.alpha = 1
+        }
     }
 
     /// 天气取数开始：亮弱占位 chip，约 3 秒未回收起（慢网不长期占位、
