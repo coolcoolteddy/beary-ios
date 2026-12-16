@@ -461,8 +461,8 @@ extension BearyComposerViewController {
             weatherChipButton.tintColor = BearyColors.ink
             weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0) // beary-lint: allow
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), name, selectedTemperature!) : String(format: NSLocalizedString("composer.weather_accessibility", comment: ""), name)
-            weatherChipButton.accessibilityTraits = .staticText
-            weatherChipButton.isUserInteractionEnabled = false
+            weatherChipButton.accessibilityTraits = .button
+            weatherChipButton.isUserInteractionEnabled = true
         } else if let displayTemp = weatherDisplayOnlyTemperature {
             // 代码认不出、气温有效：只显气温，不给重试（重试回来同一代码）。
             showWeatherChip()
@@ -471,8 +471,8 @@ extension BearyComposerViewController {
             weatherChipButton.titleEdgeInsets = .zero
             weatherChipButton.tintColor = BearyColors.ink
             weatherChipButton.accessibilityLabel = String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), "", displayTemp)
-            weatherChipButton.accessibilityTraits = .staticText
-            weatherChipButton.isUserInteractionEnabled = false
+            weatherChipButton.accessibilityTraits = .button
+            weatherChipButton.isUserInteractionEnabled = true
         } else if weatherRetryAvailable {
             showWeatherChip()
             weatherChipButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
@@ -490,16 +490,16 @@ extension BearyComposerViewController {
             weatherChipButton.titleEdgeInsets = .zero
             weatherChipButton.tintColor = BearyColors.gray
             weatherChipButton.accessibilityLabel = nil
-            weatherChipButton.accessibilityTraits = .staticText
-            weatherChipButton.isUserInteractionEnabled = false
+            weatherChipButton.accessibilityTraits = .button
+            weatherChipButton.isUserInteractionEnabled = true
         } else {
-            // 无天气数据也常显可点入口（2026-12-16 Li 真机：自动填失败
-            // 整 chip 消失，看不到也点不到）；点按重新自动取。
+            // 无天气常显「添加天气」入口，点按弹选择器手动选
+            // （自动识别开关在设置里，关了也靠这里手动选）。
             showWeatherChip()
             weatherChipButton.setTitle(NSLocalizedString("timeline.composer.add_weather", comment: ""), for: .normal)
-            weatherChipButton.setImage(BearyIconImages.image(named: "icon_wx_cloudy", pointSize: 15), for: .normal)
+            weatherChipButton.setImage(nil, for: .normal)
+            weatherChipButton.titleEdgeInsets = .zero
             weatherChipButton.tintColor = BearyColors.gray
-            weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
             weatherChipButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_weather", comment: "")
             weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
@@ -653,18 +653,22 @@ extension BearyComposerViewController {
         presentLocationPickerSheet()
     }
 
-    /// 天气取数失败后 chip 变重试态：点按按已选地点坐标重取（见 weatherRetryCoordinates）。
+    /// 点天气 chip 弹选择器手动选（识别错可改；自动识别开关在设置里）。
     @objc func didTapWeatherChip() {
-        if weatherRetryAvailable, let coords = weatherRetryCoordinates {
-            weatherRetryAvailable = false
-            refreshMetaRow()
-            refreshWeatherForLocation(latitude: coords.latitude, longitude: coords.longitude)
-            return
+        let sheet = BearyWeatherPickerSheetViewController(selectedKey: selectedWeather.map { BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
+            guard let self = self else { return }
+            // 手动选覆盖自动值；代次 +1 作废在途自动回包，气温随旧天气一并清。
+            self.weatherFetchGeneration += 1
+            self.endWeatherPlaceholder()
+            self.weatherRetryAvailable = false
+            self.weatherRetryCoordinates = nil
+            self.weatherDisplayOnlyTemperature = nil
+            self.selectedWeather = key
+            self.selectedTemperature = nil
+            self.refreshMetaRow(animated: true)
+            self.scheduleDraftSave()
         }
-        // 无数据入口点按：重新自动取（手动选择器待预览定版后接）；
-        // 取数中不重复发（代次守卫另兜底）。
-        guard !weatherPlaceholderVisible else { return }
-        autoFillWeatherIfNeeded()
+        BearySystemSheet.present(sheet, from: self)
     }
 
     /// 弹出选地点底 sheet（2026-11-18 定位重做）：选定即落定（行显示、草稿
@@ -699,7 +703,7 @@ extension BearyComposerViewController {
     /// 位置，位置在途时天气让路、等位置落定后按坐标取天气，不另起一路 GPS。
     func autoFillWeatherIfNeeded() {
         autoFillLocationIfNeeded()
-        guard selectedWeather == nil else { return }
+        guard BearyAutoFetch.isWeatherEnabled, selectedWeather == nil else { return }
         // 选地点取数在途：不抢代次，等它落数（见 refreshWeatherForLocation）。
         guard !pickedLocationWeatherFetchInFlight else { return }
         // 新篇自动填位置在途：位置落定后按坐标取天气，不在此另起 GPS。
@@ -782,6 +786,7 @@ extension BearyComposerViewController {
     /// 选定新地点后天气跟地点走：按新坐标重取（在途自动填回包过期作废）；
     /// 失败静默（不 toast、不编假数据、不清现有天气），有坐标可重试时亮重试 chip。
     func refreshWeatherForLocation(latitude: Double, longitude: Double) {
+        guard BearyAutoFetch.isWeatherEnabled else { return }
         weatherFetchGeneration += 1
         let generation = weatherFetchGeneration
         pickedLocationWeatherFetchInFlight = true
@@ -1534,5 +1539,122 @@ extension BearyComposerViewController {
         if textView.markedTextRange != nil { textView.unmarkText() }
         hideTagHashBar()
         recomputeHashTokenTags(commit: true)
+    }
+}
+
+// MARK: - 天气选择器（2026-12-16 Li 定：点天气弹弹窗手动选，自动识别在设置里）
+
+/// 3×3 官方 icon_wx_* 网格＋底部「清除天气」；选中墨边＋对勾，点选即落定收起。
+final class BearyWeatherPickerSheetViewController: UIViewController, BearySystemSheetSizing {
+    private let selectedKey: String?
+    private let onPick: (String?) -> Void
+    private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night"]
+
+    init(selectedKey: String?, onPick: @escaping (String?) -> Void) {
+        self.selectedKey = selectedKey
+        self.onPick = onPick
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        BearySheetChrome.applyTopCorners(to: view)
+        let title = UILabel()
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.text = NSLocalizedString("composer.weather_picker_title", comment: "")
+        BearySheetChrome.configureTitle(title)
+        view.addSubview(title)
+
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = BearySpace.sm
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(grid)
+        for row in 0..<3 {
+            let rowStack = UIStackView()
+            rowStack.axis = .horizontal
+            rowStack.spacing = BearySpace.sm
+            rowStack.distribution = .fillEqually
+            for col in 0..<3 {
+                rowStack.addArrangedSubview(makeCell(key: order[row * 3 + col]))
+            }
+            grid.addArrangedSubview(rowStack)
+        }
+
+        let clear = UIButton(type: .system)
+        clear.translatesAutoresizingMaskIntoConstraints = false
+        clear.setTitle(NSLocalizedString("composer.weather_clear", comment: ""), for: .normal)
+        clear.setTitleColor(BearyColors.destructiveText, for: .normal)
+        clear.titleLabel?.font = BearyDynamicType.secondaryFont()
+        clear.contentHorizontalAlignment = .leading
+        clear.backgroundColor = BearyColors.surface2
+        clear.layer.cornerRadius = BearyCorners.single
+        clear.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        clear.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+        clear.bearyAddPressFeedback()
+        view.addSubview(clear)
+
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.lg),
+            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            grid.topAnchor.constraint(equalTo: title.bottomAnchor, constant: BearySpace.lg),
+            grid.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            grid.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            clear.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.lg),
+            clear.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            clear.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            clear.heightAnchor.constraint(equalToConstant: 52),
+            clear.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+        ])
+    }
+
+    private func makeCell(key: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.backgroundColor = BearyColors.surface2
+        button.layer.cornerRadius = BearyCorners.single
+        button.tintColor = BearyColors.ink
+        button.setImage(BearyIconImages.image(named: "icon_wx_\(key)", pointSize: 28), for: .normal)
+        button.setTitle(BearyText.weatherNames[key], for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
+        button.accessibilityLabel = BearyText.weatherNames[key]
+        if key == selectedKey {
+            button.layer.borderWidth = 1.5
+            button.layer.borderColor = BearyColors.ink.cgColor
+            button.accessibilityTraits = [.button, .selected]
+            let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 16))
+            check.tintColor = BearyColors.ink
+            check.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(check)
+            NSLayoutConstraint.activate([
+                check.topAnchor.constraint(equalTo: button.topAnchor, constant: BearySpace.sm),
+                check.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearySpace.sm),
+            ])
+        }
+        button.tag = order.firstIndex(of: key) ?? 0
+        button.addTarget(self, action: #selector(cellTapped(_:)), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        button.heightAnchor.constraint(equalToConstant: 84).isActive = true
+        // 图标在上、名称在下。
+        button.titleEdgeInsets = UIEdgeInsets(top: 44, left: -28, bottom: 0, right: 0) // beary-lint: allow
+        button.imageEdgeInsets = UIEdgeInsets(top: -20, left: 0, bottom: 0, right: 0) // beary-lint: allow
+        return button
+    }
+
+    @objc private func cellTapped(_ sender: UIButton) {
+        onPick(order[sender.tag])
+        dismiss(animated: true)
+    }
+
+    @objc private func clearTapped() {
+        onPick(nil)
+        dismiss(animated: true)
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat) {
+        let width = view.bounds.width > 0 ? view.bounds.width : 390
+        preferredContentSize = CGSize(width: width, height: 480 + extraBottomInset)
     }
 }

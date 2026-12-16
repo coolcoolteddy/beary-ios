@@ -394,9 +394,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         // 语音转录同意：首次点转录弹独立同意框后在此可撤销；
         // 关掉后下次点转录重新弹框，不再直接发送录音。
+        let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
         let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: SessionManager.shared.currentUser?.id), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
         let (widgetExcerptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.widget_excerpt_title", comment: ""), detail: NSLocalizedString("settings.privacy.widget_excerpt_detail", comment: ""), isOn: BearyWidgetExcerpts.isEnabled, target: self, action: #selector(widgetExcerptSwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, transcriptRow, widgetExcerptRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, autoWeatherRow, transcriptRow, widgetExcerptRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -409,6 +410,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
             return
         }
         BearyAppLockSettings.setMaskEnabled(sender.isOn)
+    }
+
+    @objc private func autoWeatherSwitchChanged(_ sender: UISwitch) {
+        BearyAutoFetch.setWeatherEnabled(sender.isOn)
     }
 
     @objc private func autoLocationSwitchChanged(_ sender: UISwitch) {

@@ -94,6 +94,7 @@ enum BearyLivePhotoAutoplay {
 /// 地点选择器“当前位置”行隐藏，搜地名仍可用）。
 enum BearyAutoFetch {
     private static let locationKey = "beary_auto_fetch_location_enabled"
+    private static let weatherKey = "beary_auto_fetch_weather_enabled"
 
     /// 未写过档时默认开（现行行为）；写过档按档走。
     static var isLocationEnabled: Bool {
@@ -103,6 +104,17 @@ enum BearyAutoFetch {
     static func setLocationEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: locationKey)
         BearySettingsSync.shared.noteLocalChange(key: locationKey)
+    }
+
+    /// 自动获取天气（隐私页，默认开）：关了编辑器不自动填天气，
+    /// 只手动选（点天气 chip 弹选择器）。
+    static var isWeatherEnabled: Bool {
+        UserDefaults.standard.object(forKey: weatherKey) as? Bool ?? true
+    }
+
+    static func setWeatherEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: weatherKey)
+        BearySettingsSync.shared.noteLocalChange(key: weatherKey)
     }
 }
 
