@@ -5,7 +5,12 @@
 
 enum BearyAssets {
     /// 横版官方 logo（BearyAppLock／Feed／ID 卡／登录／SceneDelegate 共 7 处）。
-    static let logoHorizontal = "LogoHorizontal"
+    /// 圣诞节日期间（12 月 24／25 日，开发者节日期间开关可强制）自动换
+    /// 戴帽版，过后自动摘；帽版同画布同内容框，调用点尺寸不用改。
+    /// 年报小熊裁切直用 "LogoHorizontal" 原图（裁切坐标按原图），不走这里。
+    static var logoHorizontal: String {
+        BearyChristmasHat.isChristmasPeriod ? "LogoHorizontalChristmas" : "LogoHorizontal"
+    }
     /// 皇冠图（BearyCrownView／原图上传 sheet 共 2 处）。
     static let crown = "crown"
     /// 皇冠深色 Lottie 文件名（BearyCrownView 深色动画；与图片资源同名、

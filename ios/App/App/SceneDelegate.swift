@@ -158,6 +158,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyAppLog.event("app foreground")
+        // 圣诞帽：节日期间图标自动戴帽、过后自动摘（只在需切换时调）。
+        BearyChristmasHat.applyIconIfNeeded()
         // 主屏幕小组件：回前台重算快照（登录／切号／买 Plus／写完日记回来都经此刷新）。
         BearyWidgetSnapshotWriter.refresh()
         // 门槛 4：首启不再问通知权限；写完第一篇日记后由 onPublished 接线问。

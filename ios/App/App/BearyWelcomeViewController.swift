@@ -224,7 +224,7 @@ final class BearyWelcomeViewController: UIViewController {
     /// 随入场尾声淡入，见 BearyEnvelopeStackView）。
     private func buildHeader() {
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
-        logoImageView.image = UIImage(named: "LogoHorizontal")
+        logoImageView.image = UIImage(named: BearyAssets.logoHorizontal)
         logoImageView.contentMode = .scaleAspectFit
         logoImageView.accessibilityLabel = "beary"
         view.addSubview(logoImageView)

@@ -113,6 +113,9 @@ extension BearySettingsViewController {
             ("AppIconDoodle", "app_icon_preview_doodle", "settings.app_icon.doodle", true),
             ("AppIconKids", "app_icon_preview_kids", "settings.app_icon.kids", true),
             ("AppIconSticker", "app_icon_preview_sticker", "settings.app_icon.sticker", true),
+            // 圣诞款免费（2026-12-16 Li 定）：节日期间默认图标自动戴帽，
+            // 这里也能手动选；手动选的过后不自动摘。
+            ("AppIconChristmas", "app_icon_preview_christmas", "settings.app_icon.christmas", false),
         ]
     }
 
@@ -197,6 +200,7 @@ extension BearySettingsViewController {
         guard option.alternateName != UIApplication.shared.alternateIconName else { return }
         UIApplication.shared.setAlternateIconName(option.alternateName) { [weak self, weak sender] error in
             guard error == nil, let self, let sender else { return }
+            BearyChristmasHat.noteManualIconSelection()
             self.refreshAppIconSelection(from: sender)
         }
     }
