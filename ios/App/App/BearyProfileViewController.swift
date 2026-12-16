@@ -923,7 +923,7 @@ class BearyProfileViewController: UIViewController {
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
         playModulesEntranceIfNeeded()
-        if !modulesEmptyStateView.isHidden {
+        if !modulesEmptyStateView.isTargetHidden {
             modulesEmptyStateView.replayMoodAnimationIfNeeded()
         }
         chromeScrollTracker.reset()

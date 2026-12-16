@@ -303,7 +303,6 @@ extension UIView {
     }
 }
 
-
 /// 模块卡按压手势：触摸起点在 UIControl 内时不接收，避免与按钮反馈叠缩。
 private final class BearyCardPressGestureRecognizer: UILongPressGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {

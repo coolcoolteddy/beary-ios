@@ -198,11 +198,11 @@ enum BearyMotion {
     static let screen: TimeInterval = 0.38
     /// 按压松开回弹走 fast 档 0.14s（按下仍 0.1s）；原松开 0.18s 收进高频档。
     static let pressRelease: TimeInterval = fast
-    /// 回顾模块卡按压（2026-12-16 三方合版）：按下 0.1s、松开 0.18s，
-    /// 缩放 0.98，比按钮 0.95 更轻；只用于模块卡，不改全站按压口径。
+    /// 回顾模块卡按压（2026-12-16 三方合版，Li 同日晚逐项加回）：按下
+    /// 0.1s、松开 0.18s，缩放 0.98，比按钮 0.95 更轻；只用于模块卡。
     static let cardPressDown: TimeInterval = 0.1
     static let cardPressRelease: TimeInterval = 0.18
-    /// 回顾模块入场错峰步进 40ms、墨点连线描画 0.35s（同上合版）。
+    /// 回顾模块入场错峰步进 40ms、墨点连线描画 0.35s（同上）。
     static let moduleStagger: TimeInterval = 0.04
     static let inkLineDraw: TimeInterval = 0.35
     static let springDamping: CGFloat = 0.7

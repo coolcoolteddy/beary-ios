@@ -35,9 +35,20 @@ final class BearyHeatmapView: UIView {
     static let weeks = 27
     static let minWeeks = 12
     static let daysPerWeek = 7
-    /// 显示月数上限与恒定画布高（12 行 × 17 行距 + 16 日期轴，旧版同高）。
+    /// 显示月数上限；画布高按月数自适应（Li 2026-12-16：下部不空），
+    /// 12 月仍为旧高 220。
     private static let maxMonths = 12
-    private static let canvasHeight: CGFloat = 220
+
+    /// 自适应画布高（三方合版）：1 月月份名行 24＋4 行×36；2–5 月每行
+    /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
+    /// 涟漪态同单月高。
+    private static func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
+        switch monthCount {
+        case ...1: return singleLabelHeight + 4 * 36
+        case 2...5: return CGFloat(monthCount) * 40
+        default: return 40 + CGFloat(monthCount) * 15
+        }
+    }
     private static let axisHeight: CGFloat = 16
     /// 单月档月份名行高。
     private static let singleLabelHeight: CGFloat = 24
@@ -83,6 +94,8 @@ final class BearyHeatmapView: UIView {
     private var lineProgress: CGFloat = 1
     private var lineDisplayLink: CADisplayLink?
     private var lineAnimationStart: CFTimeInterval = 0
+    /// 画布高约束：按月数自适应（见 adaptiveCanvasHeight），下部不留空。
+    private var canvasHeightConstraint: NSLayoutConstraint?
     private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
 
     override init(frame: CGRect) {
@@ -162,8 +175,10 @@ final class BearyHeatmapView: UIView {
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             canvas.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            canvas.heightAnchor.constraint(equalToConstant: Self.canvasHeight),
         ])
+        canvasHeightConstraint = canvas.heightAnchor.constraint(
+            equalToConstant: Self.adaptiveCanvasHeight(monthCount: 0))
+        canvasHeightConstraint?.isActive = true
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -285,6 +300,7 @@ final class BearyHeatmapView: UIView {
                 rangeTotal(), longestStreak())
         }
         updateCanvasAccessibilityLabel()
+        canvasHeightConstraint?.constant = Self.adaptiveCanvasHeight(monthCount: monthsList.count)
         lineDisplayLink?.invalidate()
         lineDisplayLink = nil
         lineProgress = 1
@@ -414,7 +430,7 @@ final class BearyHeatmapView: UIView {
         let labelWidth = monthLabelWidth
         let available = width - labelWidth - 8
         let pitchX = available / CGFloat(columnsPerRow - 1)
-        let blockHeight = (height - Self.axisHeight) / CGFloat(count)
+        let blockHeight = (height - (count >= 6 ? Self.axisHeight : 0)) / CGFloat(count)
         let rowPitch = blockHeight / CGFloat(rowsPerMonth)
         let scaleCap: CGFloat = count <= 5 ? 1.8 : 1.7
         return Geometry(originX: labelWidth + 4, pitchX: max(pitchX, 1),
