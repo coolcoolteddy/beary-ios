@@ -218,10 +218,16 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let stateTitleLabel = UILabel()
     let stateSubLabel = UILabel()
     let retryButton = BearyButton.retryPage()
-    /// 空态（审查 G16 同款统一）：无结果时不用 54 圆＋放大镜，改 44pt 裸熊脸
-    /// icon_mood（墨色）＋「去写一篇」CTA；其余三态（初始／加载／失败）不动，
-    /// 仍走 stateCircle。
-    let stateBearIconView = UIImageView()
+    /// 无结果空态（Li 2026-12-16 定版 v8）：72 浅暖圆底＋中心放大镜，
+    /// 圆外铅笔/标签/日历三个灰淡小物件呼吸漂浮；文案与 CTA 不变。
+    /// 其余三态（初始／加载／失败）不动，仍走 stateCircle。
+    let stateEmptyIconWrap = UIView()
+    let stateEmptyCircleView = UIView()
+    var stateEmptyDecorViews: [UIImageView] = []
+    var stateEmptyDecorBaseTransforms: [CGAffineTransform] = []
+    /// 空态呼吸是否已在跑：showState 重复调用不打回起点，离页停后
+    /// viewDidAppear 凭此重启（见 start/stopEmptyDecorAnimation）。
+    var stateEmptyDecorAnimating = false
     let emptyActionButton = BearyButton(style: .secondaryOutline(.regular))
     var emptyActionHandler: (() -> Void)?
     /// 8-6：搜索错误重试态改走统一 BearyStateView（标题“搜索失败”+ 副文案 +
@@ -256,6 +262,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        // 空态呼吸：进后台系统可能移除 layer 动画且不走 viewWillDisappear，
+        // 回前台凭通知重启（见 handleEmptyDecorForeground），否则旗还在、动画已死。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     /// 扫荡组 A：键盘弹起时滚动区底部留白——此前本页从不监听键盘，
@@ -329,6 +338,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         // 内联 GIF：详情返回时按视口重开（盖住时已全部停播）。
         refreshVisibleEntryGIFs()
+        // 无结果空态呼吸：离页已停，非中断返回不重发搜索、showState
+        // 不会再调，空态还亮着就须在此重启；中断重查已切走空态时
+        // wrap 已藏，不误启。已在跑时 start 幂等，不打回起点。
+        if !stateEmptyIconWrap.isHidden {
+            startEmptyDecorAnimation()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -355,6 +370,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         stopSearchSpinnersForLeave()
         // 内联 GIF：详情盖住本页时全部停播，回来由 viewDidAppear 重开。
         stopAllEntryGIFs()
+        stopEmptyDecorAnimation()
     }
 
     deinit {
@@ -362,6 +378,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
