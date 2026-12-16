@@ -391,12 +391,23 @@ extension BearyChromeViewController {
         seam.accessibilityElementsHidden = true
         seam.translatesAutoresizingMaskIntoConstraints = false
         seam.addTarget(self, action: #selector(didTapSyncSeam), for: .touchUpInside)
-        // 层级在顶栏之下：随内容上滑时从顶栏底边下钻过去，
-        // 不压顶栏 logo 行。
-        view.insertSubview(seam, belowSubview: topGlass)
+        // 层级在顶栏之下＋裁剪容器（Li 2026-12-16 真机：顶栏透明，
+        // 只靠层级缝线会上滑露到顶栏上方）：容器顶贴顶栏底边、
+        // clipsToBounds，缝线随内容上滑在顶栏底边被裁，与日历区
+        // 同层级；容器高留下拉行程，触摸只透传缝线本身。
+        let clip = BearySyncSeamClipView()
+        clip.clipsToBounds = true
+        clip.backgroundColor = .clear
+        clip.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(clip, belowSubview: topGlass)
+        clip.addSubview(seam)
         syncSeamView = seam
         NSLayoutConstraint.activate([
-            seam.topAnchor.constraint(equalTo: topGlass.bottomAnchor),
+            clip.topAnchor.constraint(equalTo: topGlass.bottomAnchor),
+            clip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            clip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            clip.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight + 160),
+            seam.topAnchor.constraint(equalTo: clip.topAnchor),
             seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             seam.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight),
@@ -1043,8 +1054,9 @@ extension BearyChromeViewController {
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
     /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏分段器 < FAB < 提亮层。
     func bringChromeToFront() {
+        // 缝线在裁剪容器内：提容器且恒在顶栏之下、页面之上。
+        if let clip = syncSeamView?.superview { view.bringSubviewToFront(clip) }
         if let top = topGlass { view.bringSubviewToFront(top) }
-        if let seam = syncSeamView { view.bringSubviewToFront(seam) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
@@ -1505,6 +1517,14 @@ extension BearyChromeViewController {
 /// 断开。左右线不对称三次贝塞尔（原型 SVG 120×6 换算，X 按宽
 /// 等比、Y 起伏保绝对值），圆头；底线 2.0、橙墨 2.2 盖底不露边。
 /// 色值全暖纸调（见下方常量，深浅两套），不用系统冷灰/纯红。
+/// 缝线裁剪容器：只裁不挡——触摸只命中缝线子视图，其余透传给内容。
+private final class BearySyncSeamClipView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
 final class BearySyncSeamView: UIControl {
     enum Kind { case pull, syncing, synced, pending, failed }
 

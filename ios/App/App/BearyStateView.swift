@@ -71,6 +71,8 @@ enum BearyStateMood {
     case favorites
     case trash
     case review
+    case timeline
+    case map
 }
 
 final class BearyStateView: UIView {
@@ -86,8 +88,6 @@ final class BearyStateView: UIView {
     private var sparkleViews: [UIImageView] = []
     private var paperViews: [UIView] = []
     private var paperBaseTransforms: [CGAffineTransform] = []
-    private let reviewArcLayer = CAShapeLayer()
-    private var reviewDotViews: [UIView] = []
     private var iconWrapHeightConstraint: NSLayoutConstraint?
     private var iconWrapWidthConstraint: NSLayoutConstraint?
     private var mood: BearyStateMood = .none
@@ -105,6 +105,8 @@ final class BearyStateView: UIView {
     /// 目标显隐态（调用方最后一次要求的状态，与 super.isHidden 的实际值分开记，
     /// 淡出在途时两者会暂时不一致，靠它判断重显是不是“已经在目标态”）。
     private var targetHidden = false
+    /// 目标显隐态（淡出在途时 isHidden 仍为 false，布局判断读本值）。
+    var isTargetHidden: Bool { targetHidden }
     /// 淡出动画是否在途（在途时 super.isHidden 仍为 false，不能只凭它判断显隐）。
     private var fadeOutInFlight = false
     /// polish-p3-31：错误态播报去重（同一文案重复 configure 不重复播报）。
@@ -282,7 +284,6 @@ final class BearyStateView: UIView {
     private static let iconCircleDiameter: CGFloat = 56
     private static let haloDiameter: CGFloat = 72
     private static let iconPointSize: CGFloat = 28
-    private static let reviewWrapDiameter: CGFloat = 96
     private static let subtitleMaxWidth: CGFloat = 280
     private static let actionButtonMinHeight: CGFloat = 48
 
@@ -513,27 +514,6 @@ final class BearyStateView: UIView {
             paperViews.append(paper)
             paperBaseTransforms.append(paper.transform)
         }
-        // 回顾整页空态：图标圆下方一串墨点连线，末端橙点（今天）。
-        reviewArcLayer.fillColor = UIColor.clear.cgColor
-        reviewArcLayer.lineCap = .round
-        reviewArcLayer.lineWidth = 1
-        reviewArcLayer.isHidden = true
-        iconWrap.layer.addSublayer(reviewArcLayer)
-        let reviewAngles: [CGFloat] = [150, 126, 102, 78, 54, 30]
-        let reviewSizes: [CGFloat] = [3, 4, 5, 4, 5, 7]
-        for (index, angle) in reviewAngles.enumerated() {
-            let radians = angle * .pi / 180
-            let center = CGPoint(x: 48 + cos(radians) * 42, y: 48 + sin(radians) * 42)
-            let size = reviewSizes[index]
-            let dot = UIView(frame: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
-            dot.layer.cornerRadius = size / 2
-            dot.isUserInteractionEnabled = false
-            dot.isAccessibilityElement = false
-            dot.isHidden = true
-            iconWrap.addSubview(dot)
-            reviewDotViews.append(dot)
-        }
-        updateReviewDecorationColors()
         NotificationCenter.default.addObserver(
             self, selector: #selector(reduceMotionChanged),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
@@ -542,27 +522,6 @@ final class BearyStateView: UIView {
     @objc private func reduceMotionChanged() {
         stopMoodAnimation()
         startMoodAnimationIfNeeded()
-    }
-
-    private func updateReviewDecorationColors() {
-        let path = CGMutablePath()
-        for step in 0...24 {
-            let angle = (150 - CGFloat(step) * 5) * .pi / 180
-            let point = CGPoint(x: 48 + cos(angle) * 42, y: 48 + sin(angle) * 42)
-            if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
-        }
-        reviewArcLayer.path = path
-        reviewArcLayer.strokeColor = BearyColors.alpha(BearyColors.ink, 0.38).resolvedColor(with: traitCollection).cgColor
-        for (index, dot) in reviewDotViews.enumerated() {
-            if index == reviewDotViews.count - 1 {
-                dot.backgroundColor = BearyColors.orange
-                dot.layer.borderColor = BearyColors.alpha(BearyColors.orange, 0.45).resolvedColor(with: traitCollection).cgColor
-                dot.layer.borderWidth = 2
-            } else {
-                dot.backgroundColor = BearyColors.alpha(BearyColors.ink, 0.55)
-                dot.layer.borderWidth = 0
-            }
-        }
     }
 
     /// 空态在挂窗前已显时，页面出现后补播一次氛围动画。
@@ -608,18 +567,26 @@ final class BearyStateView: UIView {
                     ? UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.12)
                     : UIColor(red: 120.0 / 255.0, green: 150.0 / 255.0, blue: 175.0 / 255.0, alpha: 0.16)
             }
-        case .review:
+        case .review, .timeline:
             iconCircle.backgroundColor = BearyColors.surface1Warm
             haloView.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.10)
-            updateReviewDecorationColors()
+        case .map:
+            iconCircle.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 32.0 / 255.0, green: 44.0 / 255.0, blue: 38.0 / 255.0, alpha: 1)
+                    : UIColor(red: 228.0 / 255.0, green: 240.0 / 255.0, blue: 232.0 / 255.0, alpha: 1)
+            }
+            haloView.backgroundColor = UIColor { t in
+                t.userInterfaceStyle == .dark
+                    ? UIColor(red: 110.0 / 255.0, green: 175.0 / 255.0, blue: 135.0 / 255.0, alpha: 0.12)
+                    : UIColor(red: 110.0 / 255.0, green: 175.0 / 255.0, blue: 135.0 / 255.0, alpha: 0.16)
+            }
         }
-        let wrapDiameter = mood == .review ? Self.reviewWrapDiameter : (mood == .none ? Self.iconCircleDiameter : Self.haloDiameter)
+        let wrapDiameter = mood == .none ? Self.iconCircleDiameter : Self.haloDiameter
         iconWrapHeightConstraint?.constant = wrapDiameter
         iconWrapWidthConstraint?.constant = wrapDiameter
         sparkleViews.forEach { $0.isHidden = mood != .favorites }
         paperViews.forEach { $0.isHidden = mood != .trash }
-        reviewArcLayer.isHidden = mood != .review
-        reviewDotViews.forEach { $0.isHidden = mood != .review }
         startMoodAnimationIfNeeded()
     }
 
@@ -632,8 +599,6 @@ final class BearyStateView: UIView {
         iconView.transform = .identity
         sparkleViews.forEach { $0.alpha = 0.85; $0.transform = .identity }
         for (index, paper) in paperViews.enumerated() { paper.transform = paperBaseTransforms[index] }
-        reviewArcLayer.strokeEnd = 1
-        reviewDotViews.forEach { $0.alpha = 1 }
         guard BearyMotion.animated(true) else { return }
         switch mood {
         case .none:
@@ -659,22 +624,8 @@ final class BearyStateView: UIView {
                     star.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
                 })
             }
-        case .review:
-            // 墨点连线只描一次、末端橙点最后亮，之后静止。
-            let draw = CABasicAnimation(keyPath: "strokeEnd")
-            draw.fromValue = 0
-            draw.toValue = 1
-            draw.duration = BearyMotion.inkLineDraw
-            draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            reviewArcLayer.add(draw, forKey: "reviewInkDraw")
-            for (index, dot) in reviewDotViews.enumerated() {
-                dot.alpha = 0
-                UIView.animate(withDuration: BearyMotion.fast,
-                               delay: BearyMotion.inkLineDraw * Double(index) / Double(max(reviewDotViews.count - 1, 1)),
-                               options: [.curveEaseOut, .allowUserInteraction], animations: {
-                    dot.alpha = 1
-                })
-            }
+        case .review, .timeline, .map:
+            break
         case .trash:
             for (index, paper) in paperViews.enumerated() {
                 let base = paperBaseTransforms[index]
@@ -695,9 +646,6 @@ final class BearyStateView: UIView {
         iconView.layer.removeAllAnimations()
         sparkleViews.forEach { $0.layer.removeAllAnimations() }
         paperViews.forEach { $0.layer.removeAllAnimations() }
-        reviewArcLayer.removeAllAnimations()
-        reviewArcLayer.strokeEnd = 1
-        reviewDotViews.forEach { $0.layer.removeAllAnimations(); $0.alpha = 1 }
     }
 
     private static let vaultBreathDuration: TimeInterval = 3.2
@@ -712,7 +660,6 @@ final class BearyStateView: UIView {
             // CGColor 只在赋值时解析一次：深浅切换时重赋动作钮边框，
             // 空态按钮边框不再停留在旧主题色（钮自身 trait 处理之外再兜底一层）。
             self.actionButton.refreshChrome()
-            if mood == .review { updateReviewDecorationColors() }
         }
     }
 }

@@ -177,14 +177,14 @@ extension BearyTimelineViewController {
     }
 
     /// 展示审计 G1-12／G1-13／G1-14：副标题可选（nil 即隐藏，见 BearyStateView.configure）。
-    func emptyView(title: String, subtitle: String?, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty) -> UIView {
+    func emptyView(title: String, subtitle: String?, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty, mood: BearyStateMood = .none) -> UIView {
         // 空／失败／登录态统一走 BearyStateView（54 圆图标＋15 粗标题＋12.5 副文案＋常规描边动作钮）；
         // 背景视图居中承载（此前 bespoke 栈顶距 40，统一后居中；动作闭包直通 onAction，不再经 emptyActionHandler 中转）。
         let container = UIView()
         container.backgroundColor = BearyColors.bg
         let stateView = BearyStateView()
         stateView.translatesAutoresizingMaskIntoConstraints = false
-        stateView.configure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, onAction: action)
+        stateView.configure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, mood: mood, onAction: action)
         container.addSubview(stateView)
         NSLayoutConstraint.activate([
             stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
@@ -228,9 +228,7 @@ extension BearyTimelineViewController {
             } else if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
                 // 本地免登：从未登录过时首屏 401 只是无会话——不显“加载失败”，
                 // 走正常空态（写一篇），与 .loaded 空态同款。
-                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: NSLocalizedString("timeline.empty.action", comment: ""), action: { [weak self] in
-                    self?.onCompose?()
-                }, iconName: "icon_diary")
+                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline)
                 newBackgroundKind = "empty"
             } else {
                 // W10：加载失败空态副标题为「检查网络连接后重试」（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
@@ -257,9 +255,7 @@ extension BearyTimelineViewController {
             // Q5：时间线空态加“写一篇”按钮（走 onCompose 回调，容器接线打开编辑器；
             // 回收站空态不在本文件，不动）。
             // 展示审计 G1-14：删副标题，标题「把日子留在这里」＋「写一篇」按钮已够。
-            tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: NSLocalizedString("timeline.empty.action", comment: ""), action: { [weak self] in
-                self?.onCompose?()
-            }, iconName: "icon_diary")
+            tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline)
             newBackgroundKind = "empty"
         } else {
             // 加载三件套·骨架淡出：首屏骨架出过屏时，背景视图 0.26s 淡出再摘；

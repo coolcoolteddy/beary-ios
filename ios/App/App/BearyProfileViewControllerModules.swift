@@ -202,7 +202,8 @@ extension BearyProfileViewController {
         modulesStack.addArrangedSubview(yearCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
 
-        // 三方合版活化：相邻卡暖灰微差（奇数位暖档）＋整卡轻按压。
+        // 活化（Li 2026-12-16 晚逐项加回）：相邻卡暖灰微差（奇数位暖档）
+        // ＋整卡轻按压。
         heatmapView.setWarmSurface(true)
         thisDayCard.setWarmSurface(true)
         yearCard.setWarmSurface(true)

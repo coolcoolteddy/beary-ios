@@ -76,7 +76,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     lazy var mapEmptyBackgroundView: UIView = {
         let container = UIView()
         container.backgroundColor = .clear
-        let stateView = BearyEmptyStateView()
+        let stateView = BearyStateView()
         stateView.translatesAutoresizingMaskIntoConstraints = false
         mapEmptyStateView = stateView
         container.addSubview(stateView)
@@ -88,7 +88,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         ])
         return container
     }()
-    weak var mapEmptyStateView: BearyEmptyStateView?
+    weak var mapEmptyStateView: BearyStateView?
 
     var allEntries: [Entry] = []
     var groups: [BearyLocationMapGroup] = []

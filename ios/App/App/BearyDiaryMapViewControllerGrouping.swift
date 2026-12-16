@@ -23,7 +23,7 @@ extension BearyDiaryMapViewController {
         statusLabel.text = ""
         let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
         let emptyView = mapEmptyBackgroundView
-        mapEmptyStateView?.configure(title: title, actionTitle: NSLocalizedString("map.empty.action", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+        mapEmptyStateView?.configure(kind: .empty, title: title, subtitle: nil, iconName: "icon_location", actionTitle: nil, mood: .map, onAction: nil)
         tableView.backgroundView = emptyView
     }
 
