@@ -228,29 +228,14 @@ final class BearyPlusPageViewController: UIViewController {
     private func buildTopRow() {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        // 顶行照截图一比一（2026-12-13 Li 定）：左 X 灰圆、右恢复购买，
-        // 覆盖 2026-12-11 叉右上口径。热区 44、视觉圆 36，圆左沿对齐页边距。
-        let close = UIButton(type: .custom)
-        close.backgroundColor = BearyColors.surface1
+        // 顶行：左 X、右恢复购买。X 走官方液态玻璃圆工厂
+        // （Li 2026-12-16 定，覆盖截图灰圆）：系统 regular 玻璃、
+        // interactive 按压形变，工厂兜模板图 tint，叉正常显示。
+        let close = BearyGlassButton.navCircle(type: .custom)
         close.translatesAutoresizingMaskIntoConstraints = false
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
-        close.tintColor = BearyColors.ink
         close.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
         close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
-        let closeCircle = UIView()
-        closeCircle.translatesAutoresizingMaskIntoConstraints = false
-        closeCircle.backgroundColor = BearyColors.surface1
-        closeCircle.layer.cornerRadius = 18 // beary-lint: allow 截图灰圆半径
-        closeCircle.isUserInteractionEnabled = false
-        close.insertSubview(closeCircle, at: 0)
-        NSLayoutConstraint.activate([
-            closeCircle.centerXAnchor.constraint(equalTo: close.centerXAnchor),
-            closeCircle.centerYAnchor.constraint(equalTo: close.centerYAnchor),
-            closeCircle.widthAnchor.constraint(equalToConstant: 36),
-            closeCircle.heightAnchor.constraint(equalToConstant: 36),
-        ])
-        close.backgroundColor = .clear
-        close.bearyAddPressFeedback()
         let restore = UIButton(type: .custom)
         restore.translatesAutoresizingMaskIntoConstraints = false
         restore.setTitle(NSLocalizedString("plus.restore", comment: ""), for: .normal)
