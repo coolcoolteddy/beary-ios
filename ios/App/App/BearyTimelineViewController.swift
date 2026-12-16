@@ -623,51 +623,20 @@ class BearyTimelineViewController: UIViewController {
         // E-P1-9：离屏 300px 预加载（见 tableView(_:prefetchRowsAt:)），
         // 与 BearyFeedViewController :678 同口径。
         tv.prefetchDataSource = self
-        // 自定义下拉头（消息页同款，见 pullView）：表内子视图，平时藏在内容上方，
-        // 不再用 UIRefreshControl——标准刷新头会把 32pt 图标钉在刷新头正中心，
-        // 时间线表框贴页顶 + 收起顶距只有安全区本身时，小拉动图标中心落在
-        // 安全区顶 -30pt 附近，正好被灵动岛遮挡。
-        tv.addSubview(pullView)
         return tv
     }()
 
-    /// 下拉刷新指示：官方刷新图标（32pt，全 App 统一 icon_refresh）。
-    let refreshIconView = BearyRefreshIconView()
+    /// 下拉同步进行中（Li 2026-12-16）：手势保留、进度驱动顶栏
+    /// 同步缝线橙墨，不再画下拉图标/转圈、不占刷新头高度。
+    var pullSyncRefreshing = false
+    var pullEngageTranslation: CGFloat?
 
-    /// 已有内容刷新失败条（RefreshFailedBanner，四页共用）：已有内容时首拉失败不 toast、
+    /// 已有内容刷新失败条（RefreshFailedBanner）：已有内容时首拉失败不 toast、
     /// 不清列表，内容顶下方出“未能刷新 · 重试”常驻条；成功或下次刷新时收起。
-    /// 显隐只切换表顶约束，不碰 contentOffset、不清列表。
     let refreshFailedBanner = RefreshFailedBanner(retryAccessibilityHint: NSLocalizedString("timeline.refresh_retry_hint", comment: ""))
     var refreshFailedBannerTopConstraint: NSLayoutConstraint?
     var tableViewTopToViewTopConstraint: NSLayoutConstraint?
     var tableViewTopToBannerConstraint: NSLayoutConstraint?
-    /// 自定义下拉刷新接线共享件：四页 begin／endCustomPullRefresh 的同形骨架（见 CustomPullRefreshController）。
-    lazy var pullRefreshController = CustomPullRefreshController(endBehavior: .holdThroughRetract)
-    var pullEngageTranslation: CGFloat?
-
-    /// 自定义下拉指示器（消息页 pullView 同款口径）：固定高 116、藏在表内容上方
-    /// （content y=-116..0），指示高按手指行程 ×0.48 阻尼（上限 116），
-    /// 图标底边 -14、不拦截触摸；刷新中改固定 84 高。
-    /// 时间线与消息页的区别只在基线：本页表框贴页顶、contentInset.top 基线是
-    /// 安全区顶（收起态），不是消息页的 0，所以指示器屏内底边 = 安全区顶 + 指示高，
-    /// 满指示 80pt 时图标中心落在安全区顶 +50pt 左右，灵动岛下方。
-    /// 另一区别在裁剪：消息页表框顶 = 安全区顶，早期图标被表框裁掉；本页
-    /// 表框贴页顶裁不掉，故 updateCustomPullIndicator 里用 alpha 门模拟裁剪
-    /// （指示高 ≤30 时图标 alpha 强制 0）。
-    lazy var pullView: UIView = {
-        let pull = UIView()
-        pull.backgroundColor = BearyColors.bg
-        pull.isUserInteractionEnabled = false
-        pull.frame = CGRect(x: 0, y: -116, width: 0, height: 116)
-        pull.addSubview(refreshIconView)
-        NSLayoutConstraint.activate([
-            refreshIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            refreshIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -BearySpace.cardInset),
-            refreshIconView.widthAnchor.constraint(equalToConstant: 32),
-            refreshIconView.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return pull
-    }()
 
     /// 表头容器：标题行 + 统计小字 + 连续写作行 + 日历卡 + 筛选行。
     /// 用 tableHeaderView 承载（随列表一起滚走，不常驻占位）；高度每次渲染后重算。
@@ -798,12 +767,7 @@ class BearyTimelineViewController: UIViewController {
             fetchCalendarMonthsForCurrentView()
         }
         // 顶栏透度批：安全区变化时按已存栏态重算（容器 viewDidLayoutSubviews 也会重发，双重 no-op）。
-        // 自定义下拉刷新进行中 applyHeaderTopInset 有守卫不改写内边距，但 pullView
-        // 宽度仍需跟随旋转/分屏宽度（消息页同款宽度同步）。
         applyHeaderTopInset(visible: headerTopInsetVisible)
-        if pullView.frame.width != tableView.bounds.width {
-            pullView.frame.size.width = tableView.bounds.width
-        }
         // 宽为 0 时丢弃的表头高度重算在此消费：宽一就绪即重算。
         if headerHeightNeedsRefresh, tableView.bounds.width > 0 {
             refreshHeaderHeight()

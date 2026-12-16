@@ -141,7 +141,6 @@ extension BearyTimelineViewController {
                 // 112：在途标记归新请求所有，丢弃分支不动标记（新请求完成时清）；
                 // 暂存的 completion 同样归新请求完成时补调，此处不补调。
                 guard seq == strongSelf.timelineFirstPageSeq else {
-                    strongSelf.refreshIconView.stopSpinning()
                     strongSelf.endCustomPullRefresh()
                     return
                 }
@@ -286,7 +285,6 @@ extension BearyTimelineViewController {
             // 自定义下拉回包到即收回（第 2 项后无 0.5 秒最低展示，消息页同款已同步去掉）。
             self.endCustomPullRefresh()
         } else {
-            refreshIconView.stopSpinning()
         }
         completion?()
         // 112：在途跳过时暂存的 completion 在此补调（匹配完成才调；
@@ -314,7 +312,6 @@ extension BearyTimelineViewController {
                 guard let strongSelf = self else { return }
                 // 旧回包直接丢弃（全量同款）：只结束刷新指示，不动模型。
                 guard seq == strongSelf.timelineFirstPageSeq else {
-                    strongSelf.refreshIconView.stopSpinning()
                     strongSelf.endCustomPullRefresh()
                     return
                 }
@@ -587,7 +584,6 @@ extension BearyTimelineViewController {
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 guard seq == strongSelf.timelineFirstPageSeq else {
-                    strongSelf.refreshIconView.stopSpinning()
                     strongSelf.endCustomPullRefresh()
                     return
                 }

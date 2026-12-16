@@ -679,6 +679,72 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 下拉进度驱动缝线（Li 2026-12-16）：progress 0…1 为拉动比例，
+    /// 橙墨按比例从两边往中间画；nil＝未过阈值松手回弹，恢复状态机。
+    /// 用户主动下拉要给反馈：置 syncSeamShownSyncing，完成时显
+    /// 「已同步」淡出，不套快同步静默。同步中再下拉不重复触发
+    /// 由时间线侧守卫，这里只画进度。
+    func updatePullSyncSeam(progress: CGFloat?) {
+        guard let seam = syncSeamView else { return }
+        guard let progress else {
+            guard syncSeamPullActive else { return }
+            syncSeamPullActive = false
+            if BearyEntrySync.shared.displaySyncState == .syncing {
+                syncSeamShownSyncing = true
+                refreshSyncSeam()
+                seam.resumeInkAnimation()
+            } else {
+                syncSeamShownSyncing = false
+                refreshSyncSeam()
+            }
+            return
+        }
+        syncSeamPullActive = true
+        syncSeamShownSyncing = true
+        cancelSyncSeamDelay()
+        showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
+        seam.setPullInkProgress(progress)
+    }
+
+    /// 下拉过阈值松手：进入同步中态，橙墨从当前进度续画。
+    func beginPullSyncSeam() {
+        guard let seam = syncSeamView else { return }
+        syncSeamPullActive = false
+        syncSeamShownSyncing = true
+        cancelSyncSeamDelay()
+        showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
+        seam.resumeInkAnimation()
+    }
+
+    /// 下拉触发的刷新收尾：同步还在跑交状态机；失败/待同步如实
+    /// 恢复；已结束/纯本地画满显「已同步」停留淡出，主动下拉必有反馈。
+    func finishPullSyncSeam() {
+        guard let seam = syncSeamView else { return }
+        syncSeamPullActive = false
+        let state = BearyEntrySync.shared.displaySyncState
+        if state == .syncing {
+            syncSeamShownSyncing = true
+            refreshSyncSeam()
+            return
+        }
+        if state == .failed
+            || (state == .usingLocal && BearyEntrySync.shared.currentRoadKind != .local) {
+            syncSeamShownSyncing = false
+            refreshSyncSeam()
+            return
+        }
+        syncSeamShownSyncing = false
+        showSyncSeam(seam, kind: .synced, text: BearySyncState.synced.displayText)
+        cancelSyncSeamLinger()
+        let linger = DispatchWorkItem { [weak self] in
+            guard let self, let seam = self.syncSeamView else { return }
+            self.syncSeamLingerWork = nil
+            self.hideSyncSeam(seam)
+        }
+        syncSeamLingerWork = linger
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
+    }
+
     /// 同步中点线 Toast（Gemini 规格）：底距 96、#1C1C1E 92% 胶囊、
     /// 13pt 白字、内边距 9/16、圆角 20、不接触摸；+8 升入 .25、
     /// 停 1.8 秒降出，重复点重置计时。减动效只淡入淡出不升降。
@@ -1497,6 +1563,43 @@ final class BearySyncSeamView: UIControl {
         CATransaction.commit()
         leftInk.removeAnimation(forKey: "inkDraw")
         rightInk.removeAnimation(forKey: "inkDraw")
+    }
+
+    /// 下拉进度：橙墨 strokeEnd 直接跟手（0…1），停 boil 与自动绘制。
+    func setPullInkProgress(_ progress: CGFloat) {
+        stopBoil()
+        leftInk.removeAnimation(forKey: "inkDraw")
+        rightInk.removeAnimation(forKey: "inkDraw")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        leftInk.strokeEnd = min(1, max(0, progress))
+        rightInk.strokeEnd = min(1, max(0, progress))
+        CATransaction.commit()
+    }
+
+    /// 松手触发后橙墨从当前进度续画到满（0.6s easeOut）＋boil。
+    func resumeInkAnimation() {
+        inkStartTime = CACurrentMediaTime()
+        let current = leftInk.presentation()?.strokeEnd ?? leftInk.strokeEnd
+        setInkStrokeEnd(1)
+        guard !UIAccessibility.isReduceMotionEnabled, current < 1 else { return }
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = current
+        draw.toValue = 1
+        draw.duration = 0.6 // beary-lint: allow
+        draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        leftInk.add(draw, forKey: "inkDraw")
+        rightInk.add(draw, forKey: "inkDraw")
+        let boil = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        boil.values = [0.0, 0.6, -0.4]
+        boil.keyTimes = [0.0, 0.5, 1.0]
+        boil.calculationMode = .discrete
+        boil.duration = 0.34 // beary-lint: allow
+        boil.repeatCount = .infinity
+        boil.isRemovedOnCompletion = false
+        for line in [leftBase, rightBase, leftInk, rightInk] {
+            line.add(boil, forKey: "boil")
+        }
     }
 
     /// 橙墨向心绘制：左右同时从最外侧往中间画 1.6s，CSS ease
