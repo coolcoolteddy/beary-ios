@@ -960,114 +960,54 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 自定义下拉指示器跟随（消息页 updateCustomPullIndicator 同款）：
-    /// 手指行程（pan 手势自顶部锚点起算）× 0.48 阻尼、上限 116；转满一圈在指示高 67.2（= 触发行程 140pt × 0.48），满格点即触发点；图标 alpha 在 30–67.2 间淡入至满。
-    /// 指示器是表内子视图：屏内底边 = 安全区顶 + 指示高（基线内边距已计入 contentRaw），
-    /// 顶边随表回弹裁剪；刷新中不跟随。
+    /// 下拉进度驱动同步缝线（Li 2026-12-16）：不画刷新图标/转圈，
+    /// 拉动比例（手指行程/140pt 阈值）直接驱动顶栏缝线橙墨从两边
+    /// 往中间画；未过阈值松手由 scrollViewDidEndDragging 回弹恢复
+    /// 状态机。同步中/首屏加载中不画进度（不重复触发）。
     func updateCustomPullIndicator() {
-        if isCustomPullRefreshing {
-            return
-        }
-        // 双图标互斥（一向）：首屏/程序加载态（timelineState == .loading）由
-        // 背景加载 spinner 独占指示，下拉跟随在此态一律不画——此前跟随无此
-        // 守卫（触发侧 scrollViewDidEndDragging 有 .loading 守卫，跟随侧没有），
-        // 空表加载中下拉会同时出现背景 spinner（20pt，顶 +40）与下拉图标
-        // （32pt），即“有时候两个刷新图标”。这是状态级禁用（跟随直接返回，
-        // 不计算指示高、不画图标），不是把图标移出可视区假装藏掉。
-        if timelineState == .loading {
+        if isCustomPullRefreshing || timelineState == .loading {
             pullEngageTranslation = nil
-            pullView.frame = CGRect(x: 0, y: -116, width: tableView.bounds.width, height: 116)
-            refreshIconView.setPullProgress(0)
-            refreshIconView.alpha = 0
             return
         }
         if !tableView.isDragging {
             pullEngageTranslation = nil
-            pullView.frame = CGRect(x: 0, y: -116, width: tableView.bounds.width, height: 116)
-            refreshIconView.setPullProgress(0)
             return
         }
-        let contentRaw = max(0, -(tableView.contentOffset.y + tableView.contentInset.top))
         let panTranslation = tableView.panGestureRecognizer.translation(in: tableView).y
-        // 锚点一次拖动只锁一次：中途不再凭 offset/inset 阈值清掉——
-        // 顶栏显隐改 contentInset.top（60pt）或重载顶 offset，
-        // 都会把阈值顶到手指下面，旧口径一清锚点 fingerRaw 即归零、
-        // 指示高塌掉，图标还没触发就缩回去。锚点只在拖动结束清
-        // （scrollViewDidEndDragging 与上方 !isDragging 分支）。
         if tableView.contentOffset.y <= -tableView.contentInset.top && pullEngageTranslation == nil {
             pullEngageTranslation = panTranslation
         }
+        guard pullEngageTranslation != nil else { return }
         let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
-        let indicatorHeight = min(fingerRaw * 0.48, 116)
-        pullView.frame = CGRect(x: 0, y: indicatorHeight - 116 - contentRaw, width: tableView.bounds.width, height: 116)
-        if indicatorHeight <= 0 {
-            refreshIconView.setPullProgress(0)
-        } else {
-            let progress = min(1, indicatorHeight / 67.2)
-            refreshIconView.setPullProgress(progress)
-            // 时间线与消息页的关键差别：消息页表框顶 = 安全区顶，表框裁剪会把
-            // 指示高 <30 时的图标（中心在安全区顶之上）裁掉；本页表框贴页顶，
-            // 表框裁剪裁不掉它，早期图标会 faint 地出现在灵动岛带内。故用 alpha
-            // 门模拟同一裁剪：图标中心在指示高 30 时才越过安全区顶，30 以下
-            // alpha 强制 0，30–67.2 间按 (指示-30)/37.2 淡入至满 alpha；转满一圈在
-            // 指示高 67.2（= 触发行程 140pt × 0.48），满格点即触发点。
-            if indicatorHeight <= 30 {
-                refreshIconView.alpha = 0
-            } else {
-                refreshIconView.alpha = min(1, (indicatorHeight - 30) / 37.2)
-            }
-        }
+        let progress = min(1, fingerRaw / 140)
+        SceneDelegate.chrome?.updatePullSyncSeam(progress: progress)
     }
 
-    /// 自定义下拉刷新进入（消息页 beginCustomPullRefresh 同款，基线适配时间线）：
-    /// 指示固定 84 高 + 转圈，回包到即收回（第 2 项后无 0.5 秒最低展示，见 loadTimelineFirstPage 完成分支），
-    /// 刷新中内边距 = 基线（安全区顶 + 可见时 60）+ 84，屏内指示底边 = 基线 +84，
-    /// 图标中心 = 基线 +54，灵动岛下方；减动效时直接落位，不播 0.38s 动画。
+    /// 下拉过阈值松手触发一次同步：缝线进同步中态（主动下拉必给
+    /// 反馈，快完成也画满显「已同步」淡出）；同步中再下拉不重复
+    /// 触发。数据侧照旧重载时间线＋立即同步。
     func beginCustomPullRefresh() {
-        if isCustomPullRefreshing || timelineState == .loading {
+        if isCustomPullRefreshing || timelineState == .loading
+            || BearyEntrySync.shared.displaySyncState == .syncing {
+            SceneDelegate.chrome?.updatePullSyncSeam(progress: nil)
             return
         }
-        pullRefreshController.begin(
-            scrollView: tableView,
-            pullView: pullView,
-            icon: refreshIconView,
-            baseline: .init(top: view.safeAreaInsets.top + (headerTopInsetVisible ? 60 : 0),
-                            bottom: 90 + view.safeAreaInsets.bottom),
-            killInertia: true,
-            animation: .screen
-        ) {
-            // 112 刷新节流（仅手势下拉）：上次首屏网络成功 5 秒内且已有行时，
-            // 不再发网络请求，指示头随 0.38s 收回动画收回（第 2 项后首屏完成
-            // 分支也不再等 500ms）；程序侧刷新（重拍 tab/详情回写/
-            // 登录翻转）不受此限。begin 顶部的
-            // timelineState == .loading 守卫仍在：静默对齐在途时下拉直接忽略。
-            if TapThrottle.isThrottled(since: lastTimelineFirstPageSuccessAt, interval: 5), !timelineEntries.isEmpty {
-                endCustomPullRefresh()
-                return
-            }
-            // 原 pullToRefresh 体（触觉改由 scrollViewDidEndDragging 给一次，见下）：
-            // G16：刷新时先保存选中日（reloadTimeline keepDay 分支内保留），
-            // 跳过当日拉取，只拉一次最终选中日；不再先拉今天再拉回原选中日。
-            // 第 2 项 A 调用点 2/2（下拉刷新）：keepSelectedDay 下守卫接在刷新
-            // 完成后——当日/月份回包到达时消费本标志；2026-11-04 不跳日口径：
-            // 选中日已空也不跳转，只清挂起、走正常空态。
-            pendingEntryJumpCheck = true
-            reloadTimeline(keepSelectedDay: true)
-            // fixall-sync 5-27 集成接线：被守卫挡下的同步在下拉刷新时重跑（内部去重已覆盖已同步/在途）。
-            BearyEntrySync.shared.kickForCurrentUser()
-            refreshHeaderHeight()
+        pullSyncRefreshing = true
+        SceneDelegate.chrome?.beginPullSyncSeam()
+        if TapThrottle.isThrottled(since: lastTimelineFirstPageSuccessAt, interval: 5), !timelineEntries.isEmpty {
+            endCustomPullRefresh()
+            return
         }
+        pendingEntryJumpCheck = true
+        reloadTimeline(keepSelectedDay: true)
+        BearyEntrySync.shared.syncNow()
+        refreshHeaderHeight()
     }
 
     func endCustomPullRefresh() {
-        pullRefreshController.end(
-            scrollView: tableView,
-            pullView: pullView,
-            icon: refreshIconView,
-            baseline: .init(top: view.safeAreaInsets.top + (headerTopInsetVisible ? 60 : 0),
-                            bottom: 90 + view.safeAreaInsets.bottom),
-            animation: .screen
-        )
+        guard pullSyncRefreshing else { return }
+        pullSyncRefreshing = false
+        SceneDelegate.chrome?.finishPullSyncSeam()
     }
 
     /// 发布后补拉待办变迁（第三批体验检查第 1 项）：只处理选中日——先清

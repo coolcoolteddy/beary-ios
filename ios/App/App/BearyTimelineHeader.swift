@@ -355,6 +355,9 @@ extension BearyTimelineViewController {
         if fingerRaw >= 140 && timelineState != .loading && !isCustomPullRefreshing {
             BearyHaptics.press()
             beginCustomPullRefresh()
+        } else {
+            // 未过阈值松手回弹：缝线进度清掉，恢复状态机显隐。
+            SceneDelegate.chrome?.updatePullSyncSeam(progress: nil)
         }
         // 秒开批·图片预热：不减速即已停稳，直接预热下一屏。
         if !decelerate {

@@ -6,7 +6,7 @@ extension BearyTimelineViewController {
 
     // MARK: - 视图
     /// 自定义下拉刷新进行中标志（消息页 isCustomPullRefreshing 同款）。
-    var isCustomPullRefreshing: Bool { pullRefreshController.isRefreshing }
+    var isCustomPullRefreshing: Bool { pullSyncRefreshing }
 
     /// 是否置顶区：按哨兵 dayKey 认；调用方传对应快照（新／旧）。
     func isPinnedSection(_ section: Int, in sections: [DaySection]) -> Bool {
