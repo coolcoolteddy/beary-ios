@@ -20,7 +20,7 @@ private enum BearyChromeDrawerMetrics {
     /// 0.05 提亮（旧 0.11 太白洗淡，底 #0B0B0D 约抬到 #171719、
     /// 卡片约 #232326，与负一屏仍差一档）；浅色黑层 0.10 压暗，
     /// 首页退后、负一屏浮前。alpha 随进度乘，深浅互斥。
-    static let homeLightenAlphaDark: CGFloat = 0.05
+    static let homeLightenAlphaDark: CGFloat = 0.01
     static let homeDimAlphaLight: CGFloat = 0.10
     /// 交界曲边描线宽（pt）：浅色抽屉与首页同为白底，圆角切口露出的
     /// 仍是同色，只靠裁切看不见曲线（Li 2026-12-13 真机「圆角还是
@@ -82,7 +82,7 @@ extension BearyChromeViewController {
         // 免得深色提亮把线洗淡），关着 alpha 0 不显形。
         if let stroke = drawerEdgeStrokeView {
             stroke.transform = CGAffineTransform(translationX: dx, y: 0)
-            stroke.alpha = drawerSlideProgress
+            stroke.alpha = drawerSlideProgress * 0.7
             view.bringSubviewToFront(stroke)
         }
         // 横幅（开发者／离线）是全宽首页层，旧版不跟移、不裁角：抽屉开着
