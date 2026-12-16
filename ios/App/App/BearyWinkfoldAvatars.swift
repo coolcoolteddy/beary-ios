@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 
 // Winkfold 默认头像（@winkfold/avatars 2.3.0，MIT，见 Assets.xcassets/Winkfold/LICENSE.txt）：
@@ -34,6 +35,22 @@ enum BearyWinkfoldAvatars {
 
     static func defaultImage(accountId: Int) -> UIImage? {
         UIImage(named: defaultAssetName(accountId: accountId))
+    }
+
+    /// 已保存的默认头像识别：选择页按 pngData 保存原字节，本地/服务端
+    /// 回读时与资产图同口径编码比哈希，命中即默认头像（不套外框）。
+    private static let assetDataHashes: Set<Data> = {
+        var hashes = Set<Data>()
+        for name in allAssetNames {
+            if let data = UIImage(named: name)?.pngData() {
+                hashes.insert(Data(SHA256.hash(data: data)))
+            }
+        }
+        return hashes
+    }()
+
+    static func isDefaultAvatarData(_ data: Data) -> Bool {
+        assetDataHashes.contains(Data(SHA256.hash(data: data)))
     }
 }
 
