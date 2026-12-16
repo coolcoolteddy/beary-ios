@@ -409,8 +409,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     var sharedHeroTargetProvider: (() -> [BearySharedHeroTarget])?
     /// 边缘拖动中已起飞的飞行（松手过阈值时交接给退场动画接管）。
     private var activeFlight: BearySharedHeroFlight?
-    /// 边缘拖动中已装上的顶栏玻璃圆 morph（松手完成交接退场动画）。
-    private var activeTopBarMorph: BearyTopBarMorph?
     /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
     /// 无封面/全部格/减动效时为 nil，走纯视差）。
     var pendingCoverFlight: BearyBookCoverFlight?
@@ -444,9 +442,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         // 不重建飞图、不跳变；非手势退场由动画器现查源卡与目标再决定飞不飞。
         let flight = activeFlight
         activeFlight = nil
-        let morph = activeTopBarMorph
-        activeTopBarMorph = nil
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, handedTopBarMorph: morph)
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -568,7 +564,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
             // .changed 直接按手指位移改视图 transform，松手过阈值再走正常 dismiss。
             prepareUnderlyingView(for: presented)
-            beginTopBarMorphIfEligible(presented: presented)
             // 共享转场：底层画面与锚点恢复就绪后再现查源卡／详情首图，
             // 条件全满足才起飞（完成模式／被拒不飞，降级纯视差）。
             beginSharedFlightIfEligible(presented: presented, width: width)
@@ -592,7 +587,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // 共享转场：飞图与页滑／压暗同一 progress 现算（钉在详情页上，
             // 本地 frame 向源位置插值，视觉随页面 transform 一起右移）。
             activeFlight?.apply(progress: progress)
-            activeTopBarMorph?.apply(progress: 1 - progress)
         case .cancelled, .failed:
             // U24：.failed 与 .cancelled 同处理——视图滑回原位＋撤底层画面，不留悬空态。
             // 共享飞行中取消：页／图／后页／压暗同一弹簧块原路飞回。
@@ -602,7 +596,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 resetCompletionFollow(view: view)
                 resetParallaxUnderlying(width: width)
             }
-            resetTopBarMorph()
             // R14 P2-13：复位后撤提前插入的底层画面（复位曲线本身不动，
             // 本支不碰 resetCompletionFollow——那是 #1000 的范围）。
             removePreparedUnderlyingViewAfterReset()
@@ -652,16 +645,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                     presented.dismiss(animated: BearyMotion.animated(true))
                 }
             } else if activeFlight != nil {
-                resetTopBarMorph()
-                // 未过阈值：共享飞行原路飞回，页／图／后页／压暗同一弹簧块。
+                    // 未过阈值：共享飞行原路飞回，页／图／后页／压暗同一弹簧块。
                 resetSharedFlight(view: view, width: width, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: view.transform.tx))
                 removePreparedUnderlyingViewAfterReset()
             } else {
                 // 未过阈值滑回：松手速度归一化后传弹簧初速度，快甩带 momentum、
                 // 慢拖近 0（与底 sheet／灯箱复位同口径）。
                 resetCompletionFollow(view: view, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: view.transform.tx))
-                resetTopBarMorph()
-                // 视差：后页跟前页同一弹簧归位（-shift＋遮罩 0.045）。
+                    // 视差：后页跟前页同一弹簧归位（-shift＋遮罩 0.045）。
                 resetParallaxUnderlying(width: width)
                 // R14 P2-13：未过阈值滑回后撤提前插入的底层画面。
                 removePreparedUnderlyingViewAfterReset()
@@ -671,30 +662,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             dismissRejected = false
         default:
             break
-        }
-    }
-
-    /// 边缘拖动开拖装顶栏 morph：克隆钉 superview 原地，页面在下面滑；
-    /// 进度反读（拖出越多越回来源态）。上一轮复位未跑完又开拖时认领同一
-    /// morph，不叠第二份克隆。减动效不装。
-    private func beginTopBarMorphIfEligible(presented: UIViewController) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
-        if activeTopBarMorph != nil { return }
-        guard let superview = presented.view.superview else { return }
-        let targetItems = bearyTopBarMorphItems(of: presented)
-        guard !targetItems.isEmpty else { return }
-        let sourceItems = bearyTopBarMorphItems(of: presented.presentingViewController)
-        guard let morph = BearyTopBarMorph.make(fromItems: sourceItems, toItems: targetItems, overlay: superview) else { return }
-        morph.apply(progress: 1)
-        activeTopBarMorph = morph
-    }
-
-    /// 拖动取消／未过阈值：顶栏 morph 回目标态后摘克隆换回真按钮。
-    private func resetTopBarMorph() {
-        guard let morph = activeTopBarMorph else { return }
-        activeTopBarMorph = nil
-        morph.animate(toProgress: 1, duration: BearyParallax.dismissDuration) {
-            morph.cleanup(landedOnTarget: true)
         }
     }
 
@@ -780,286 +747,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 }
 
 
-// ===== 顶栏玻璃圆共享原地 morph（2026-12-15 Li 定，照参考视频抽帧）=====
-// 参考视频逐帧量（30fps，3x 像素）：玻璃圆直径 132px=44pt，中心全程不动；
-// 进页形变帧 51→66 共 0.50s，scale 1→峰值 1.21（第 0.13–0.17s）→
-// 下冲 0.985（第 0.33–0.47s）→1.0；旧图标在峰值前淡出（帧 52–56），
-// 新图标峰值后淡入（帧 57–59）；返回松手帧 178→191 共 0.43s，同曲线。
-// 拖动中无 scale，图标交叉淡化随手势进度；无对应按钮时淡出缩小消失、
-// 进页淡入放大出现（视频无此例，按 Li 定版，时长同形变档）。
-// 玻璃本体用官方 UIButton.Configuration.glass()（BearyGlassButton.navCircle，
-// iOS 26+ 系统玻璃，与 UINavigationBar bar button item 同源）；官方导航栏
-// morph 只在 UINavigationController push/pop 共享导航栏时自带，Beary 详情
-// 是 modal 视差转场、来源页无系统导航栏，官方组件无法自带原地形变，故
-// 形变编排在此，玻璃不手做。热区：克隆不接触摸，真按钮 alpha 藏起但
-// 目标页按钮立即可交互（转场容器期间系统本就拦触摸），落位同帧换回。
-
-/// 顶栏玻璃圆一项：key 配对（topBack/topMore），button 为真按钮。
-struct BearyTopBarMorphItem {
-    let key: String
-    weak var button: UIButton?
-}
-
-/// 页面声明自己的顶栏玻璃圆；两端同 key 即原地换图标，只一端有即
-/// 淡入放大出现／淡出缩小消失。
-protocol BearyTopBarMorphProviding: AnyObject {
-    var topBarMorphItems: [BearyTopBarMorphItem] { get }
-}
-
-private enum BearyTopBarMorphMode {
-    case morph
-    case appear
-    case disappear
-}
-
-private final class BearyTopBarMorphElement {
-    let mode: BearyTopBarMorphMode
-    let clone: UIView
-    let iconFrom: UIImageView?
-    let iconTo: UIImageView?
-    weak var sourceButton: UIButton?
-    weak var targetButton: UIButton?
-    let sourceAlpha: CGFloat
-    let targetAlpha: CGFloat
-
-    init(mode: BearyTopBarMorphMode, clone: UIView, iconFrom: UIImageView?, iconTo: UIImageView?,
-         sourceButton: UIButton?, targetButton: UIButton?) {
-        self.mode = mode
-        self.clone = clone
-        self.iconFrom = iconFrom
-        self.iconTo = iconTo
-        self.sourceButton = sourceButton
-        self.targetButton = targetButton
-        self.sourceAlpha = sourceButton?.alpha ?? 1
-        self.targetAlpha = targetButton?.alpha ?? 1
-    }
-}
-
-/// 一场顶栏 morph：克隆钉在转场容器／拖动 superview，原地不动；
-/// progress 0=来源态、1=目标态（进页），返回反向读同一进度。
-final class BearyTopBarMorph {
-    private let elements: [BearyTopBarMorphElement]
-    private(set) var progress: CGFloat = 0
-    /// 形变总时长（抽帧 0.43–0.50s，取 0.45s）。
-    static let duration: TimeInterval = 0.45
-    /// scale 峰值（抽帧 160/132≈1.21）与下冲（130/132≈0.985）。
-    static let peakScale: CGFloat = 1.21
-    static let undershootScale: CGFloat = 0.985
-    /// 无对应按钮消失／出现的小档（Li 定淡出缩小／淡入放大）。
-    static let absentScale: CGFloat = 0.8
-
-    private init(elements: [BearyTopBarMorphElement]) {
-        self.elements = elements
-    }
-
-    /// 组装：fromItems/toItems 按 key 配对；frame 取目标钮（无则来源钮）
-    /// 在 overlay 坐标系的位置，中心全程不动。任一钮不可见即该项不参加。
-    static func make(fromItems: [BearyTopBarMorphItem], toItems: [BearyTopBarMorphItem],
-                     overlay: UIView) -> BearyTopBarMorph? {
-        guard !UIAccessibility.isReduceMotionEnabled else { return nil }
-        var elements: [BearyTopBarMorphElement] = []
-        let toByKey = Dictionary(uniqueKeysWithValues: toItems.map { ($0.key, $0) })
-        var matchedToKeys = Set<String>()
-        func usable(_ button: UIButton?) -> UIButton? {
-            guard let button = button, !button.isHidden, button.alpha > 0,
-                  button.bounds.width > 0, button.bounds.height > 0 else { return nil }
-            return button
-        }
-        func build(mode: BearyTopBarMorphMode, source: UIButton?, target: UIButton?) {
-            guard let anchor = target ?? source else { return }
-            let frame = anchor.convert(anchor.bounds, to: overlay)
-            guard frame.width > 0, frame.height > 0 else { return }
-            let clone = BearyGlassButton.navCircle(type: .custom)
-            clone.frame = frame
-            clone.isUserInteractionEnabled = false
-            clone.accessibilityElementsHidden = true
-            func iconView(for button: UIButton?) -> UIImageView? {
-                guard let button = button, let image = button.image(for: .normal) else { return nil }
-                let icon = UIImageView(image: image)
-                icon.tintColor = button.tintColor
-                icon.contentMode = .center
-                icon.frame = clone.bounds
-                icon.isUserInteractionEnabled = false
-                clone.addSubview(icon)
-                return icon
-            }
-            let from = iconView(for: source)
-            let to = iconView(for: target)
-            overlay.addSubview(clone)
-            elements.append(BearyTopBarMorphElement(mode: mode, clone: clone, iconFrom: from,
-                                                    iconTo: to, sourceButton: source, targetButton: target))
-        }
-        for item in fromItems {
-            guard let source = usable(item.button) else { continue }
-            if let targetItem = toByKey[item.key], let target = usable(targetItem.button) {
-                matchedToKeys.insert(item.key)
-                build(mode: .morph, source: source, target: target)
-            } else {
-                build(mode: .disappear, source: source, target: nil)
-            }
-        }
-        for item in toItems where !matchedToKeys.contains(item.key) {
-            guard let target = usable(item.button) else { continue }
-            build(mode: .appear, source: nil, target: target)
-        }
-        guard !elements.isEmpty else { return nil }
-        let morph = BearyTopBarMorph(elements: elements)
-        morph.hideRealButtons()
-        morph.apply(progress: 0)
-        return morph
-    }
-
-    private func hideRealButtons() {
-        for element in elements {
-            element.sourceButton?.alpha = 0
-            element.sourceButton?.isUserInteractionEnabled = false
-            element.targetButton?.alpha = 0
-            // 热区逻辑立刻切新页：目标钮保持可交互（alpha 藏起不影响 hit test）。
-            element.targetButton?.isUserInteractionEnabled = true
-        }
-    }
-
-    /// 按进度定格（拖动跟手）：图标旧出新入以中点为界（抽帧旧图标峰值前
-    /// 淡完、新图标峰值后淡入）；无对应钮 alpha/scale 随进度；拖动无弹跳。
-    func apply(progress: CGFloat) {
-        self.progress = min(max(progress, 0), 1)
-        let p = self.progress
-        for element in elements {
-            switch element.mode {
-            case .morph:
-                element.clone.alpha = 1
-                element.clone.transform = .identity
-                element.iconFrom?.alpha = max(0, 1 - p * 2)
-                element.iconTo?.alpha = max(0, p * 2 - 1)
-            case .appear:
-                element.clone.alpha = p
-                let scale = Self.absentScale + (1 - Self.absentScale) * p
-                element.clone.transform = CGAffineTransform(scaleX: scale, y: scale)
-                element.iconTo?.alpha = 1
-            case .disappear:
-                element.clone.alpha = 1 - p
-                let scale = 1 - (1 - Self.absentScale) * p
-                element.clone.transform = CGAffineTransform(scaleX: scale, y: scale)
-                element.iconFrom?.alpha = 1
-            }
-        }
-    }
-
-    /// 非拖动形变（进页／点按返回／拖动松手完成）：scale 关键帧照抽帧
-    /// 1→1.21→0.985→1，图标中点交叉；appear 从小档放大同曲线，
-    /// disappear 淡出缩小不弹。direction 1=进页、-1=返回（进度反读）。
-    func animate(toProgress target: CGFloat, duration: TimeInterval, completion: @escaping () -> Void) {
-        let from = progress
-        guard duration > 0, from != target else {
-            apply(progress: target)
-            completion()
-            return
-        }
-        // 先定格到起点再挂关键帧，避免 apply 的 transform 与动画打架。
-        apply(progress: from)
-        for element in elements {
-            let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-            let scaleValues: [CGFloat]
-            switch element.mode {
-            case .morph:
-                scaleValues = [1, Self.peakScale, Self.undershootScale, 1]
-            case .appear:
-                scaleValues = target > from
-                    ? [Self.absentScale, Self.peakScale, Self.undershootScale, 1]
-                    : [1, Self.undershootScale, Self.absentScale]
-            case .disappear:
-                scaleValues = target > from ? [1, Self.absentScale] : [Self.absentScale, 1]
-            }
-            scale.values = scaleValues
-            scale.keyTimes = scaleValues.count == 4 ? [0, 0.3, 0.75, 1] : (scaleValues.count == 3 ? [0, 0.6, 1] : [0, 1])
-            scale.duration = duration
-            scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            element.clone.layer.add(scale, forKey: "topBarMorphScale")
-        }
-        UIView.animateKeyframes(withDuration: duration, delay: 0, options: [], animations: {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.5) {
-                self.applyIconPhase(progress: (from + target) / 2)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.5, relativeDuration: 0.5) {
-                self.applyIconPhase(progress: target)
-            }
-        }, completion: { _ in
-            self.apply(progress: target)
-            for element in self.elements {
-                element.clone.layer.removeAnimation(forKey: "topBarMorphScale")
-                element.clone.transform = .identity
-            }
-            completion()
-        })
-    }
-
-    /// 只动 alpha（图标交叉＋无对应钮淡入淡出），scale 交关键帧。
-    private func applyIconPhase(progress: CGFloat) {
-        let p = min(max(progress, 0), 1)
-        for element in elements {
-            switch element.mode {
-            case .morph:
-                element.iconFrom?.alpha = max(0, 1 - p * 2)
-                element.iconTo?.alpha = max(0, p * 2 - 1)
-            case .appear:
-                element.clone.alpha = p
-            case .disappear:
-                element.clone.alpha = 1 - p
-            }
-        }
-    }
-
-    /// 收尾：摘克隆、恢复真按钮 alpha 与交互。landedOnTarget=true 时目标
-    /// 钮显形、来源钮保持藏（随底页，退场时再恢复）；false 反之。
-    func cleanup(landedOnTarget: Bool) {
-        for element in elements {
-            element.clone.removeFromSuperview()
-            if landedOnTarget {
-                element.targetButton?.alpha = element.targetAlpha
-                element.targetButton?.isUserInteractionEnabled = true
-                // 来源钮恢复显形：它在 modal 底下不可见，退场组装时须 alpha>0。
-                element.sourceButton?.alpha = element.sourceAlpha
-                element.sourceButton?.isUserInteractionEnabled = true
-            } else {
-                element.sourceButton?.alpha = element.sourceAlpha
-                element.sourceButton?.isUserInteractionEnabled = true
-                element.targetButton?.alpha = element.targetAlpha
-                element.targetButton?.isUserInteractionEnabled = true
-            }
-        }
-    }
-
-    /// 克隆换挂到转场容器（拖动交接退场动画时），frame 换算不跳位。
-    func reparent(to overlay: UIView) {
-        for element in elements {
-            guard let superview = element.clone.superview, superview !== overlay else { continue }
-            element.clone.frame = overlay.convert(element.clone.frame, from: superview)
-            overlay.addSubview(element.clone)
-        }
-    }
-
-    /// 退场落位后恢复来源钮（进页时藏起的那份），目标钮随详情页走。
-    func restoreSourceButtons() {
-        for element in elements {
-            element.sourceButton?.alpha = element.sourceAlpha
-            element.sourceButton?.isUserInteractionEnabled = true
-        }
-    }
-}
-
-/// 从 VC（含 nav 包裹）取顶栏 morph 项。
-func bearyTopBarMorphItems(of viewController: UIViewController?) -> [BearyTopBarMorphItem] {
-    if let provider = viewController as? BearyTopBarMorphProviding {
-        return provider.topBarMorphItems
-    }
-    if let nav = viewController as? UINavigationController,
-       let provider = nav.topViewController as? BearyTopBarMorphProviding {
-        return provider.topBarMorphItems
-    }
-    return []
-}
-
-
 /// 全页视差过渡常量（Threads 实测，2026-11-30；2026-11-30 22:27 Li 定
 /// 所有页都这样改）：进页约 0.23s；后页整程约屏宽 11%（约 44pt）；
 /// 后页变暗约 4.5%（0.04–0.05）。
@@ -1132,10 +819,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     private let handedFlight: BearySharedHeroFlight?
     /// 封面飞入载荷（仅进场；nil 为纯视差，与现行一致）。
     private var coverFlight: BearyBookCoverFlight?
-    /// 拖动交接的顶栏 morph（退场接管，不重建克隆）。
-    private let handedTopBarMorph: BearyTopBarMorph?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, handedTopBarMorph: BearyTopBarMorph? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
         // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
@@ -1145,7 +830,6 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         self.heroTargetProvider = heroTargetProvider
         self.handedFlight = handedFlight
         self.coverFlight = coverFlight
-        self.handedTopBarMorph = handedTopBarMorph
         super.init()
     }
 
@@ -1243,21 +927,16 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         BearyMetaTransition.prepareIn(metaTargetItems)
         BearyMetaTransition.fadeOut(metaSourceItems)
         let animateDuration = flight != nil ? BearyMotion.screen : BearyParallax.presentDuration
-        // 顶栏玻璃圆原地 morph：克隆钉容器，页面在下面滑入；形变时长
-        // 照抽帧 0.45s，页面先到、圆后落位，完成回调等两者都完。
-        let topBarMorph = BearyTopBarMorph.make(fromItems: bearyTopBarMorphItems(of: transitionContext.viewController(forKey: .from)),
-                                                toItems: bearyTopBarMorphItems(of: toVC), overlay: container)
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
         dim.alpha = 0
         flight?.begin(in: toView, at: 1)
-        var pendingCompletions = topBarMorph == nil ? 1 : 2
+        var pendingCompletions = 1
         let finishPresent = {
             pendingCompletions -= 1
             guard pendingCompletions == 0 else { return }
             self.finishCoverFlight()
             flight?.cleanup()
-            topBarMorph?.cleanup(landedOnTarget: !transitionContext.transitionWasCancelled)
             toView.transform = .identity
             toView.frame = transitionContext.finalFrame(for: toVC)
             if transitionContext.transitionWasCancelled {
@@ -1270,7 +949,6 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             }
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
-        topBarMorph?.animate(toProgress: 1, duration: BearyTopBarMorph.duration, completion: finishPresent)
         // 图飞／页滑／底页微暗同一动画块同一进度，不单独弹簧。
         UIView.animate(withDuration: animateDuration, delay: 0, options: .curveEaseOut, animations: {
             toView.transform = .identity
@@ -1321,7 +999,6 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         // 减动效：只淡出，不动位置、不加遮罩（交接飞行一并清理，不留藏图）。
         if UIAccessibility.isReduceMotionEnabled {
             handedFlight?.cleanup()
-            handedTopBarMorph?.cleanup(landedOnTarget: false)
             UIView.animate(withDuration: duration, animations: {
                 fromView.alpha = 0
             }, completion: { _ in
@@ -1364,31 +1041,16 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         } else {
             animateDuration = BearyParallax.dismissDuration
         }
-        // 顶栏玻璃圆原地 morph：拖动交接的克隆换挂容器续演；非手势退场
-        // 现组装（此刻 toView 已归位，来源钮 frame 准），进度从目标态反读。
-        let topBarMorph: BearyTopBarMorph?
-        if let handed = handedTopBarMorph {
-            handed.reparent(to: container)
-            topBarMorph = handed
-        } else if let made = BearyTopBarMorph.make(fromItems: bearyTopBarMorphItems(of: toVC),
-                                                    toItems: bearyTopBarMorphItems(of: transitionContext.viewController(forKey: .from)),
-                                                    overlay: container) {
-            made.apply(progress: 1)
-            topBarMorph = made
-        } else {
-            topBarMorph = nil
-        }
         toView.transform = CGAffineTransform(translationX: startOffset, y: 0)
         let (dim, isNew) = parallaxDimView(in: toView)
         if isNew {
             dim.alpha = BearyParallax.dimAlpha
         }
-        var pendingCompletions = topBarMorph == nil ? 1 : 2
+        var pendingCompletions = 1
         let finishDismiss = {
             pendingCompletions -= 1
             guard pendingCompletions == 0 else { return }
             flight?.cleanup()
-            topBarMorph?.cleanup(landedOnTarget: transitionContext.transitionWasCancelled)
             if transitionContext.transitionWasCancelled {
                 // 转场取消：详情仍在台上，详情元数据恢复终值、卡片端恢复原状。
                 BearyMetaTransition.restore(metaTargetItems)
@@ -1403,11 +1065,6 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
                 BearyMetaTransition.playIn(metaSourceItems)
             }
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
-        }
-        // 返回形变同抽帧曲线（放大一下落位）；拖动交接按剩余进度折算时长。
-        if let topBarMorph = topBarMorph {
-            let morphDuration = BearyTopBarMorph.duration * TimeInterval(topBarMorph.progress)
-            topBarMorph.animate(toProgress: 0, duration: max(morphDuration, BearyParallax.dismissDuration), completion: finishDismiss)
         }
         // 退场弹簧（视差 0.17s／共享 screen 档剩余进度，damping 0.8）：
         // 手势松手后从手指停下的位置接管，图飞／页滑／压暗退掉同一块。

@@ -288,7 +288,7 @@ extension BearyDetailViewController {
         }
         // 日期行已删：顶栏小字在顶部 alpha 0，不作转场目标（卡片端
         // 时间由元数据转场淡出，详情落位后顶栏小字随滚动淡入）。
-        // 三点走顶栏玻璃圆原地 morph（BearyTopBarMorph），不作飞图目标。
+        // 三点不作飞图目标。
         if !titleLabel.isHidden, titleLabel.attributedText != nil {
             let clone = bearySharedLabelClone(of: titleLabel)
             add(key: "title", view: titleLabel, makeFlyView: { clone })
@@ -455,13 +455,3 @@ extension BearyDetailViewController {
     }
 }
 
-// MARK: - 顶栏玻璃圆 morph 项（2026-12-15 Li 定原地换图标）
-
-extension BearyDetailViewController: BearyTopBarMorphProviding {
-    var topBarMorphItems: [BearyTopBarMorphItem] {
-        // 返回与三点两只玻璃圆（44 热区）；来源页无对应圆时淡入放大出现、
-        // 返回淡出缩小消失，有对应圆时原地换图标＋放大落位。
-        [BearyTopBarMorphItem(key: "topBack", button: closeButton),
-         BearyTopBarMorphItem(key: "topMore", button: moreButton)]
-    }
-}
