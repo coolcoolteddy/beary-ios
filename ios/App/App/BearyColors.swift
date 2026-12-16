@@ -48,6 +48,10 @@ enum BearyColors {
     /// 仅约 2.20:1，见 #508 注释）；onBrand 在深浅两模式下恒为墨色，
     /// 橙底对比度约 9.55:1。只用于橙底前景，不替代通用 ink。
     static var onBrand: UIColor { .black }
+    /// 同步 Toast 胶囊：固定深底 #1C1C1E 92%＋白字，深浅同值（压在任意页面底上都可辨；
+    /// 与 imageScrim 分角色，不取同值）。只用于 Toast 类瞬时提示。
+    static var toastBackground: UIColor { UIColor(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0, alpha: 0.92) }
+    static var toastText: UIColor { .white }
     /// 语义红：网页 --red #e5484d，浅深同值（失败徽标／横幅底等非文字语义红
     /// 走这里，不用 systemRed；删除类与错误文字走 destructiveText）。
     static var red: UIColor { UIColor(red: 0.898, green: 0.282, blue: 0.302, alpha: 1) }

@@ -170,7 +170,8 @@ final class BearyWordprintView: UIView {
         headerRow.addArrangedSubview(yearLabel)
         if mode == .compact {
             rowsStack.spacing = BearySpace.sm
-            titleLabel.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold)) // beary-lint: allow
+            titleLabel.adjustsFontForContentSizeCategory = true
         }
         NSLayoutConstraint.activate([
             fingerprintImageView.widthAnchor.constraint(equalToConstant: 20),

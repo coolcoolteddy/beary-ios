@@ -454,7 +454,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 标签行高度约束（28pt 视觉高）：只在有标签时启用；无标签时停用，
     /// 让 bodyStack 把隐藏的整行压为 0（与卡片同款口径）。
     lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        detailTagsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
     }()
     lazy var detailTagsScrollView: BearyTimelineTagsScrollView = {
         let sv = BearyTimelineTagsScrollView()
@@ -468,7 +468,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             detailTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             detailTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             detailTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            detailTagsStack.heightAnchor.constraint(equalToConstant: 28),
+            detailTagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            sv.heightAnchor.constraint(equalTo: detailTagsStack.heightAnchor).withPriority(.defaultHigh),
         ])
         return sv
     }()

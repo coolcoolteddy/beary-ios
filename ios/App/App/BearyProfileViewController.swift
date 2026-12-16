@@ -458,7 +458,8 @@ class BearyProfileViewController: UIViewController {
         // 审计-个人页设置：橙色正文对比度约 2.20:1 低于 AA，改深橙文字 token；
         // 只改使用处颜色，不改橙色 token 值（橙底白字与图标 tint 不动）。
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.contentHorizontalAlignment = .leading
         buttonValue.addTarget(self, action: #selector(pastSelfEntryTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
@@ -515,7 +516,8 @@ class BearyProfileViewController: UIViewController {
     let pastSelfWaitingStatusLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
+        labelValue.adjustsFontForContentSizeCategory = true
         // 审计-个人页设置：橙色正文改深橙文字 token（同 pastSelfEntryButton，token 值不动）。
         labelValue.textColor = BearyColors.ink
         // r25-48：未同步后缀（“仅保存在本机，等待同步”）较长，允许多行换行。
@@ -575,7 +577,8 @@ class BearyProfileViewController: UIViewController {
     let pastSelfWaitingBodyLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = UIFont.systemFont(ofSize: 14)
+        labelValue.font = BearyDynamicType.buttonRegularFont()
+        labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.numberOfLines = 0
         return labelValue
@@ -701,7 +704,8 @@ class BearyProfileViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("profile.random_walk_another", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.setImage(BearyIconImages.image(named: "icon_shuffle", pointSize: 14), for: .normal)
         buttonValue.tintColor = BearyColors.ink
         buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
@@ -773,7 +777,8 @@ class BearyProfileViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("profile.year_review.view_button", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.setImage(BearyIconImages.image(named: "icon_chevron_right", pointSize: 14), for: .normal)
         buttonValue.tintColor = BearyColors.ink
         buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)

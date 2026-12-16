@@ -217,7 +217,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
     /// 让 cardStack 把隐藏的整行压为 0（与卡片同款口径）。
     private lazy var timelineTagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        timelineTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        timelineTagsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
     }()
     private lazy var timelineTagsScrollView: BearyTimelineTagsScrollView = {
         let sv = BearyTimelineTagsScrollView()
@@ -230,7 +230,8 @@ final class BearyTimelineCell: UITableViewCell {
             timelineTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             timelineTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             timelineTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            timelineTagsStack.heightAnchor.constraint(equalToConstant: 28),
+            timelineTagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            sv.heightAnchor.constraint(equalTo: timelineTagsStack.heightAnchor).withPriority(.defaultHigh),
         ])
         return sv
     }()
@@ -811,7 +812,7 @@ final class BearyTimelineCell: UITableViewCell {
                 action: #selector(timelineTagChipTapped(_:)),
                 makeButton: { BearyHit44Button(type: .system) }
             )
-            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: chipHeight).isActive = true
             chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
             timelineTagsStack.addArrangedSubview(chip)
         }

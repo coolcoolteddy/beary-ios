@@ -144,7 +144,7 @@ extension BearySearchViewController {
                     action: #selector(searchTagChipTapped(_:)),
                     makeButton: { BearyHit44Button(type: .system) }
                 )
-                chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+                chip.heightAnchor.constraint(greaterThanOrEqualToConstant: chipHeight).isActive = true
                 chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
                 tagsStack.addArrangedSubview(chip)
             }
@@ -157,9 +157,10 @@ extension BearySearchViewController {
                 tagsStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
                 tagsStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
                 tagsStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-                tagsStack.heightAnchor.constraint(equalToConstant: 44),
+                tagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                scrollView.heightAnchor.constraint(equalTo: tagsStack.heightAnchor).withPriority(.defaultHigh),
             ])
-            scrollView.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             tagsScrollView = scrollView
         }
 
