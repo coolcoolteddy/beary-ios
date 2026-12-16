@@ -1545,10 +1545,13 @@ extension BearyComposerViewController {
 // MARK: - 天气选择器（2026-12-16 Li 定：点天气弹弹窗手动选，自动识别在设置里）
 
 /// 3×3 官方 icon_wx_* 网格＋底部「清除天气」；选中墨边＋对勾，点选即落定收起。
+/// 图标整组轻动态（填色描边同变换）：幅度克制，减动效静态，离屏即停。
 final class BearyWeatherPickerSheetViewController: UIViewController, BearySystemSheetSizing {
     private let selectedKey: String?
     private let onPick: (String?) -> Void
     private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night"]
+    private var iconViews: [(key: String, view: UIImageView)] = []
+    private var lottieOverlays: [String: BearyEmoteView] = [:]
 
     init(selectedKey: String?, onPick: @escaping (String?) -> Void) {
         self.selectedKey = selectedKey
@@ -1560,6 +1563,12 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceMotionChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
         BearySheetChrome.applyTopCorners(to: view)
         let title = UILabel()
         title.translatesAutoresizingMaskIntoConstraints = false
@@ -1616,6 +1625,9 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         button.layer.cornerRadius = BearyCorners.single
         button.tintColor = BearyColors.ink
         button.setImage(BearyIconImages.image(named: "icon_wx_\(key)", pointSize: 28), for: .normal)
+        if let iconView = button.imageView {
+            iconViews.append((key: key, view: iconView))
+        }
         button.setTitle(BearyText.weatherNames[key], for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.titleLabel?.font = BearyDynamicType.secondaryFont()
@@ -1641,6 +1653,44 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         button.titleEdgeInsets = UIEdgeInsets(top: 44, left: -28, bottom: 0, right: 0) // beary-lint: allow
         button.imageEdgeInsets = UIEdgeInsets(top: -20, left: 0, bottom: 0, right: 0) // beary-lint: allow
         return button
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startIconAnimations()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopIconAnimations()
+    }
+
+    @objc private func reduceMotionChanged() {
+        if UIAccessibility.isReduceMotionEnabled {
+            stopIconAnimations()
+        } else if viewIfLoaded?.window != nil {
+            startIconAnimations()
+        }
+    }
+
+    private func stopIconAnimations() {
+        for key in Array(lottieOverlays.keys) {
+            var overlay = lottieOverlays[key]
+            BearyWeatherLottie.stop(overlay: &overlay)
+            lottieOverlays[key] = nil
+        }
+    }
+
+    /// 用现成 LottieWeather 动态版（明暗两份，卡片/详情同款播放组件），
+    /// 不再整图变换。减动效不播、静态 icon_wx_* 兜底。
+    private func startIconAnimations() {
+        stopIconAnimations()
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        for entry in iconViews {
+            var overlay: BearyEmoteView?
+            BearyWeatherLottie.play(weatherKey: entry.key, iconView: entry.view, overlay: &overlay)
+            lottieOverlays[entry.key] = overlay
+        }
     }
 
     @objc private func cellTapped(_ sender: UIButton) {
