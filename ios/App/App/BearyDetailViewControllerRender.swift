@@ -88,8 +88,15 @@ extension BearyDetailViewController {
         }()
         if let createdAt = entry.createdAt {
             let createdDate = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
-            let dateText = BearyLocalizedDate.slashDateString(from: createdDate, timeZone: entry.diaryTimeZone)
-            topCenterLabel.text = bookName.map { $0 + " · " + dateText } ?? dateText
+            detailDateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
+            detailDateLabel.isHidden = false
+            let dateText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
+            // 顶栏口径（2026-12-16 定）：有标题显标题名、无标题显
+            // 日记本名，后跟完整日期时间；标题太长单行截断（标签
+            // lineBreakMode 已是 truncatingTail）。
+            let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let topName = trimmedTitle.isEmpty ? bookName : trimmedTitle
+            topCenterLabel.text = topName.map { $0 + " · " + dateText } ?? dateText
             let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
@@ -99,8 +106,11 @@ extension BearyDetailViewController {
                 topCenterLabel.accessibilityLabel = createdText
             }
         } else {
-            topCenterLabel.text = bookName
-            topCenterLabel.accessibilityLabel = bookName
+            detailDateLabel.text = nil
+            detailDateLabel.isHidden = true
+            let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            topCenterLabel.text = trimmedTitle.isEmpty ? bookName : trimmedTitle
+            topCenterLabel.accessibilityLabel = topCenterLabel.text
         }
         updateTopCenterLabelAlpha()
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {

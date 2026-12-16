@@ -130,10 +130,13 @@ extension BearyDetailViewController {
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let useGrid = BearyImageLayout.current == .grid && keys.count > 1
         let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
-        // 撑满屏宽档（2026-12-15 Li 定）：轮播多图与单图边到边；
-        // 横列多图／九宫格保持列宽。完整显示（aspect fit＋暖底）
-        // 只在撑满档，横列仍 aspectFill 按比例定宽。
-        imageStripFullBleed = !useGrid && (useCarousel || keys.count == 1)
+        // 撑满屏宽只认轮播档（2026-12-16 Li 纠正：昨天定的只有轮播
+        // 撑满两边；九宫格／默认横列按各自显示方式走列宽，单图也
+        // 不例外——此前单图无条件撑满，九宫格／默认单图被误扩）。
+        // 单图完整显示（aspect fit＋暖底＋统一高）保留，只是不撑满：
+        // 九宫格／默认单图列宽＋圆角，轮播单图屏宽无圆角。
+        imageStripFullBleed = BearyImageLayout.current == .carousel && !keys.isEmpty
+        imageStripFitDisplay = imageStripFullBleed || keys.count == 1
         updateImageStripBleedConstraints()
         inlineGridView.isHidden = !useGrid
         if useGrid {
@@ -163,10 +166,10 @@ extension BearyDetailViewController {
         }
         imageStripShouldShow = true
         imagesScrollView.isHidden = false
-        // 容器高：撑满档统一高（页宽 3:4 夹 [216,340]，滑动不跳高），
-        // 横列档 216。页宽未落位时按屏宽估，layout 后 syncLayout 纠。
+        // 容器高：完整显示档统一高（条宽 3:4 夹 [216,340]，滑动不跳高），
+        // 横列多图 216。条宽未落位时按屏宽估，layout 后 syncLayout 纠。
         let estimatedPageWidth = imagesScrollView.bounds.width > 0 ? imagesScrollView.bounds.width : view.bounds.width
-        let containerHeight = imageStripFullBleed
+        let containerHeight = imageStripFitDisplay
             ? BearyImageStrip.carouselHeight(pageWidth: estimatedPageWidth)
             : BearyImageStrip.height
         imageHeightConstraint?.constant = containerHeight
@@ -182,14 +185,15 @@ extension BearyDetailViewController {
         } else {
             imagesScrollView.isPagingEnabled = false
         }
-        // 撑满档圆角归零（边到边不留圆角切口）、完整显示＋暖底；
-        // 横列档圆角 12、aspectFill、底色回 line。实况覆盖层同口径。
+        // 撑满档圆角归零（边到边不留圆角切口）；完整显示档 fit＋暖底
+        // （含九宫格／默认单图，圆角 12）；横列多图 aspectFill、底色
+        // 回 line。实况覆盖层同口径。
         for (slotIndex, slot) in imageSlots.enumerated() {
             slot.layer.cornerRadius = imageStripFullBleed ? 0 : BearyCorners.single
-            slot.contentMode = imageStripFullBleed ? .scaleAspectFit : .scaleAspectFill
-            slot.backgroundColor = imageStripFullBleed ? BearyColors.carouselBackdrop : BearyColors.line
+            slot.contentMode = imageStripFitDisplay ? .scaleAspectFit : .scaleAspectFill
+            slot.backgroundColor = imageStripFitDisplay ? BearyColors.carouselBackdrop : BearyColors.line
             if slotIndex < imageSlotLiveViews.count {
-                imageSlotLiveViews[slotIndex].setPhotoContentMode(imageStripFullBleed ? .aspectFit : .aspectFill)
+                imageSlotLiveViews[slotIndex].setPhotoContentMode(imageStripFitDisplay ? .aspectFit : .aspectFill)
             }
         }
         for (imageIndex, imageKey) in keys.enumerated() {
@@ -200,7 +204,7 @@ extension BearyDetailViewController {
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
             let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
-            let slotWidth = imageStripFullBleed ? (pageWidth > 0 ? pageWidth : estimatedPageWidth) : strip
+            let slotWidth = imageStripFitDisplay ? (pageWidth > 0 ? pageWidth : estimatedPageWidth) : strip
             // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
             // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
@@ -362,8 +366,8 @@ extension BearyDetailViewController {
     /// 只改宽约束 constant，高 216 与行高一字不动，不跳动；差值 ≤0.5pt
     /// 不动；槽位须仍属本 key，迟到回调直接丢弃。
     func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
-        // 撑满档不按图宽纠槽宽（槽恒为整页宽，完整显示靠 fit）。
-        guard !imageCarousel.isActive, !imageStripFullBleed else { return }
+        // 完整显示档不按图宽纠槽宽（槽恒为条宽，完整显示靠 fit）。
+        guard !imageCarousel.isActive, !imageStripFitDisplay else { return }
         guard imageIndex >= 0, imageIndex < imageKeys.count,
               imageKeys[imageIndex] == imageKey,
               imageIndex < imageSlotWidthConstraints.count else { return }

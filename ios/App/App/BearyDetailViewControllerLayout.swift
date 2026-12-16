@@ -77,9 +77,9 @@ extension BearyDetailViewController {
         NSLayoutConstraint.activate([
             topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            // 左右各让出玻璃圆 44＋边距 6＋间隔 8，长本名截尾不压钮。
-            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 58),
-            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -58),
+            // 左右各让出玻璃圆 44＋边距 16＋间隔 8，长本名截尾不压钮。
+            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 68),
+            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -68),
         ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -143,9 +143,10 @@ extension BearyDetailViewController {
         bodyStackTopFromHeaderConstraint = bodyTopFromHeader
         guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
         NSLayoutConstraint.activate([
-            // 帧宽补 44（此前只高 44、宽靠 24 图标固有宽）：leading 16→6，
-            // 图标居中后左缘仍停在安全区 +16，视觉不动、命中与读屏框同为 44。
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.tightGap),
+            // 玻璃圆左缘与正文列同边距 16（2026-12-16 Li 定：此前
+            // leading 6 圆贴边、与正文 16 不对齐；全站顶栏 BearyTopBar
+            // 默认亦 lg=16，详情此前是离群值）。
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
@@ -190,6 +191,9 @@ extension BearyDetailViewController {
         // 不可点（2026-12-11 Li 定：他人主页已删，点按只落占位页）。
         recipientRow.isUserInteractionEnabled = false
         headerStack.addArrangedSubview(recipientRow)
+        // 常显日期行在标题上方（2026-12-16 Li 定）。
+        headerStack.addArrangedSubview(detailDateLabel)
+        headerStack.setCustomSpacing(BearySpace.sm, after: detailDateLabel)
 
         // 头行（2026-12-15 Li 定）：@ 行在前（有 @ 才显）、标题在后；
         // 正文上方日期行已删，日期进顶栏中间小字（滚动淡入）；
@@ -240,9 +244,9 @@ extension BearyDetailViewController {
         moreButton.bearyAddPressFeedback()
         view.addSubview(moreButton)
         NSLayoutConstraint.activate([
-            // trailing -6 与左返回 leading 6 对称（2026-12-15 Li 定：
-            // 右三点玻璃圆热区 44 与左返回对称；旧 -8 中心偏外 2pt）。
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -6),
+            // trailing -16 与左返回 leading 16 对称、正文列同边距
+            // （2026-12-16 Li 定玻璃圆不对齐正文边距）。
+            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
@@ -266,11 +270,12 @@ extension BearyDetailViewController {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(voicePlayerView)
         bodyStack.addArrangedSubview(transcriptRowView)
-        // 轮播撑满屏宽（2026-12-15 Li 定 INS 式边到边）：占位进
-        // bodyStack 撑高／定间距，图片条本体挂 contentColumnView、
-        // 上下钉占位、左右两套约束按档切换——轮播多图／单图屏宽
-        // （宽屏 600 列不撑，见 updateImageStripBleedConstraints），
-        // 横列多图／九宫格列宽。正文／地址天气仍原边距不动。
+        // 轮播撑满屏宽（2026-12-15 Li 定 INS 式边到边；2026-12-16
+        // 纠正只轮播档撑满）：占位进 bodyStack 撑高／定间距，图片条
+        // 本体挂 contentColumnView、上下钉占位、左右两套约束按档
+        // 切换——轮播档屏宽（宽屏 600 列不撑，见
+        // updateImageStripBleedConstraints），九宫格／默认横列列宽
+        // （单图亦列宽）。正文／地址天气仍原边距不动。
         imageStripPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         imageStripPlaceholder.isUserInteractionEnabled = false
         imageStripPlaceholder.isAccessibilityElement = false
