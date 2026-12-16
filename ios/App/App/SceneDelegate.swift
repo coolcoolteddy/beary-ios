@@ -503,14 +503,14 @@ final class BearyChromeViewController: UIViewController {
     /// 填色版是线条本身颜色的黑色剪影 template 图（选中段静态换图、
     /// 颜色烘进图：浅色黑、深色白，见 refreshBottomSegmentIcons），
     /// 外轮廓与描边版一致（回顾的四格图标无单独填色版，填色复用同一图；
-    /// 时间线是折线加圆点、
-    /// 无封闭面可填，填色即加粗）。
+    /// 时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与填色版
+    /// IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
-        ("IconTimeline", "icon_calendar"),
+        ("icon_home", "icon_home"),
         ("icon_grid_four", "icon_grid_four"),
     ]
     let tabFilledIcons: [String] = [
-        "IconTimelineFilled", "icon_grid_four_filled",
+        "IconHomeFilled", "icon_grid_four_filled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
