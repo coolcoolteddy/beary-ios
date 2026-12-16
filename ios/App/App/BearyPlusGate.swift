@@ -72,6 +72,13 @@ enum BearyPlusGate {
     /// 两边都不是才非 Plus；到期由各自的到期时间收回（plusUntil 过期、
     /// 权益 isActive 转 false），并集不延长任何一边的有效期。
     static func isRealPlus(user: MeUser?) -> Bool {
+        // 未登录恒非 Plus（2026-12-16 Li 真机报登出后功能未禁用）：
+        // RevenueCat 登出回匿名身份后，同一 Apple ID 的商店权益仍在
+        // 匿名 CustomerInfo 上，并集口径会把游客误判 Plus。Plus 认
+        // 账号，游客只保留开发者覆盖，商店权益登录后才计。
+        guard user != nil else {
+            return BearyDeveloperMode.effectivePlus(false)
+        }
         let revenueCatPlus = BearyRevenueCat.shared.hasSyncedEntitlement
             && BearyRevenueCat.shared.isPlusActive
         let serverPlus = realPlusState(user: user) ?? false

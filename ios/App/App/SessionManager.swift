@@ -480,10 +480,16 @@ final class SessionManager {
         meSeq += 1
         api.bumpAuthEpoch()
         api.setAuthAccountId(nil)
+        let wasPlus = isPlus
         currentUser = nil
         authUnknown = false
         notifyUserChanged(nil)
         syncRevenueCatIdentity()
+        // 登出立即广播 Plus 失效：服务端授予的 Plus 不走 RevenueCat
+        // 清缓存广播，只靠 onUserChanged 时已打开的页面可能留旧门态。
+        if wasPlus != isPlus {
+            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
+        }
     }
 
     /// 注销成功后清本机该账号数据（流程断点审计 C8-5＋本地化
