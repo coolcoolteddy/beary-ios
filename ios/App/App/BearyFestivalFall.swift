@@ -874,7 +874,9 @@ enum BearyChristmasHat {
 }
 
 /// 圣诞积雪（2026-12-16 Li 定 v7 深／v8 浅）：节日期间日期整块、
-/// 底栏胶囊与右下「+」顶一层薄积雪，稀疏雪花飘 5 秒停。
+/// 底栏胶囊与右下「+」顶一层厚雪堆（2026-12-16 晚优化：
+/// 按 v7/v8 预览加厚多峰、上下描边、底部浅蓝阴影、两端垂边；
+/// 「+」用专用雪团 christmas_snow_fab 不拉伸），稀疏雪花飘 5 秒停。
 /// 判定与圣诞帽同源（BearyChristmasHat.isChristmasPeriod，含开发者
 /// 「节日期间」开关）；过期自动恢复。积雪是正式资产
 /// christmas_snow_cap（深浅两版、中间可拉伸），雪花用官方圣诞
@@ -883,16 +885,20 @@ enum BearyChristmasHat {
 /// 触摸、回前台／跨天重算、雪花与节日飘落互斥、单次冷启动只飘
 /// 一次（开发者强制时每次进页可再飘，方便测）。
 final class BearyChristmasSnowCapView: UIImageView {
-    override init(frame: CGRect) {
+    init(frame: CGRect, fab: Bool = false) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true
         contentMode = .scaleToFill
-        let capInset: CGFloat = 28
-        image = UIImage(named: "christmas_snow_cap")?
-            .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: capInset, bottom: 0, right: capInset),
-                            resizingMode: .stretch)
+        if fab {
+            image = UIImage(named: "christmas_snow_fab")
+        } else {
+            let capInset: CGFloat = 44
+            image = UIImage(named: "christmas_snow_cap")?
+                .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: capInset, bottom: 0, right: capInset),
+                                resizingMode: .stretch)
+        }
         refresh()
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh),
@@ -924,16 +930,28 @@ final class BearyChristmasSnowCapView: UIImageView {
     @discardableResult
     static func install(on target: UIView, in host: UIView,
                         height: CGFloat, overlap: CGFloat,
-                        horizontalInset: CGFloat = 0) -> BearyChristmasSnowCapView {
-        let cap = BearyChristmasSnowCapView(frame: .zero)
+                        horizontalInset: CGFloat = 0,
+                        fab: Bool = false,
+                        fixedWidth: CGFloat? = nil) -> BearyChristmasSnowCapView {
+        let cap = BearyChristmasSnowCapView(frame: .zero, fab: fab)
         cap.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(cap)
-        NSLayoutConstraint.activate([
-            cap.leadingAnchor.constraint(equalTo: target.leadingAnchor, constant: horizontalInset),
-            cap.trailingAnchor.constraint(equalTo: target.trailingAnchor, constant: -horizontalInset),
+        var constraints = [
             cap.bottomAnchor.constraint(equalTo: target.topAnchor, constant: overlap),
             cap.heightAnchor.constraint(equalToConstant: height),
-        ])
+        ]
+        if let fixedWidth {
+            constraints += [
+                cap.centerXAnchor.constraint(equalTo: target.centerXAnchor),
+                cap.widthAnchor.constraint(equalToConstant: fixedWidth),
+            ]
+        } else {
+            constraints += [
+                cap.leadingAnchor.constraint(equalTo: target.leadingAnchor, constant: horizontalInset),
+                cap.trailingAnchor.constraint(equalTo: target.trailingAnchor, constant: -horizontalInset),
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
         return cap
     }
 }

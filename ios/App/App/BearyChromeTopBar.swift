@@ -355,10 +355,10 @@ extension BearyChromeViewController {
             fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
         ])
         // 圣诞积雪（2026-12-16 Li 定 v7/v8）：底栏胶囊顶一层顺弧
-        // 薄积雪、悬浮＋顶一小团；初始 alpha 0 随 setBarsVisible
+        // 厚雪堆、悬浮＋顶专用雪团；初始 alpha 0 随 setBarsVisible
         // 翻转，不挡触摸，节日期间判定在积雪层内。
-        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 14, overlap: 6, horizontalInset: 6)
-        let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 16, overlap: 8, horizontalInset: 7)
+        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 23, overlap: 7, horizontalInset: 6)
+        let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 30, overlap: 12, fab: true, fixedWidth: 64)
         segSnow.alpha = 0
         fabSnow.alpha = 0
         christmasSnowCaps = [segSnow, fabSnow]
