@@ -803,6 +803,10 @@ class BearyTimelineViewController: UIViewController {
         }
         // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
         refreshWelcomeBackCard()
+        // 节日飘落回页触发（2026-12-16 Li 报开发者开关没飘：原先只挂
+        // 切页钩子 pageDidEnter，关设置/详情回时间线不走钩子就不飘；
+        // 正常节日当天已飘有记录挡重复，开发者指定每次回页都飘）。
+        maybeShowFestivalFall()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）；
         // 多选激活时栏须给操作条让位，不恢复。滚动收栏见
         // BearyTimelineHeader.scrollViewDidScroll（Li 2026-12-13 定）。

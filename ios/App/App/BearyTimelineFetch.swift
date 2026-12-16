@@ -18,6 +18,13 @@ extension BearyTimelineViewController {
             applyDevForcedTimeline()
         case "font":
             tableView.reloadData()
+        case "festivalFall":
+            // 开发者改指定节日：本页旧层当场收（关掉即停、换节日免得
+            // 回页被旧层挡住不飘新节日）；打开时开发者页已当场飘，
+            // 时间线等回页触发，不在设置页底下空飘。
+            festivalFallOverlay?.onFinished = nil
+            festivalFallOverlay?.dismiss()
+            festivalFallOverlay = nil
         default:
             break
         }
