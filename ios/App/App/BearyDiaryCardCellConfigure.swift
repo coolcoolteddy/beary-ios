@@ -54,7 +54,18 @@ extension BearyDiaryCardCell {
         }
 
         // F10：天气图标 15px（icon_wx_<weatherKey>，取不到图时隐藏、不留空）。
-        if let weatherKey = entry.weather, !weatherKey.isEmpty {
+        // 上锁未揭示天气不赋文本不加载图标（refreshLocationRow 再统一藏底行）。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            weatherImageView.image = nil
+            weatherImageView.isHidden = true
+            weatherWrapLabel.isHidden = true
+            weatherNameLabel.text = nil
+            weatherNameLabel.isHidden = true
+            weatherTempLabel.text = nil
+            weatherTempLabel.isHidden = true
+            recipientRow.isHidden = true
+            recipientLabel.text = nil
+        } else if let weatherKey = entry.weather, !weatherKey.isEmpty {
             if let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
                 weatherImageView.image = weatherImage
                 weatherImageView.isHidden = false
@@ -71,7 +82,8 @@ extension BearyDiaryCardCell {
         }
         // 中文天气名（BearyText.weatherNames）：有映射才显，无 key 或查不到
         // 映射时隐藏、不留空位。
-        if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
+        if !BearyDiaryLock.isLockedUnrevealed(entry: entry),
+           let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
             weatherNameLabel.text = weatherName
             weatherNameLabel.isHidden = false
         } else {
@@ -81,7 +93,8 @@ extension BearyDiaryCardCell {
         // 天气图标改动态 Lottie（落点行 playWeatherLottie 同款；无天气时其内守卫停播）。
         playWeatherLottie()
         // 气温跟天气图标走同一处：有值显“18°”，无值隐藏、不留空位。
-        if let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
+        if !BearyDiaryLock.isLockedUnrevealed(entry: entry),
+           let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
             weatherTempLabel.text = String(temp) + "°"
             weatherTempLabel.isHidden = false
         } else {
@@ -101,8 +114,13 @@ extension BearyDiaryCardCell {
         // F6：正文折叠。
         updateContentAndFold()
 
-        // F11：引用 lite 卡（见 configureQuoteFeed）。
-        configureQuoteFeed(for: entry)
+        // F11：引用 lite 卡（见 configureQuoteFeed）。上锁未揭示引用不渲染。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            quoteView.clear()
+            quoteView.isHidden = true
+        } else {
+            configureQuoteFeed(for: entry)
+        }
 
         // F5：图片条 216 高、按宽高比定宽、圆角 12、间距 8、横向滚动（94 包槽位复用）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
@@ -214,6 +232,16 @@ extension BearyDiaryCardCell {
         // 与首页同口径——超 6 行才折叠＋展开全文；宽度未落位时用列宽估算，
         // 与 updateContentAndFold 同款回落）。
         let bodyText = entry.content ?? ""
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            let rows = BearyDiaryLock.bubbleBodyFractions(content: bodyText, seed: 1).count
+            contentLabel.attributedText = NSAttributedString(
+                string: bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "" : BearyDiaryLock.blankLines(max(1, rows)),
+                attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
+            foldApplies = false
+            foldButton.isHidden = true
+            contentLabel.numberOfLines = 0
+        } else {
         contentLabel.attributedText = attributedBody(bodyText, fontSize: currentBodyFontSize)
         let foldWidth = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
         foldApplies = measuredFoldOverflow(contentWidth: foldWidth)
@@ -223,7 +251,13 @@ extension BearyDiaryCardCell {
         } else {
             contentLabel.numberOfLines = 0
         }
-        configureQuoteProfile(entry: entry)
+        }
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            quoteView.clear()
+            quoteView.isHidden = true
+        } else {
+            configureQuoteProfile(entry: entry)
+        }
         // 图片条 216 高、按宽高比定宽（原 stripW 口径；94 包槽位复用 + 合并后补重试）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
         // 批 E：位置行（个人页模式同款，图片条之后、回应行之前）。
@@ -325,30 +359,34 @@ extension BearyDiaryCardCell {
             guard !view.isHidden, view.bounds.height > 1 else { return nil }
             return view.convert(view.bounds, to: lockBlurView)
         }
-        // 文字块：标题（藏时正文）顶到正文底，横向撑满遮罩宽。
+        guard let entry = currentEntry else { return }
+        let seed = BearyDiaryLock.bubbleSeed(entryId: entry.id, salt: 23)
+        // 文字块：标题行＋正文行，行长按字数分档。
         let textTop = frameInFoam(entryTitleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
         if let textTop, let contentFrame = frameInFoam(contentLabel) {
             let y = max(0, textTop - 2)
+            let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
+            let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
             rects.append(.init(rect: CGRect(x: 0, y: y, width: lockBlurView.bounds.width,
-                                height: contentFrame.maxY + 6 - y), kind: .text))
+                                height: contentFrame.maxY + 6 - y),
+                               kind: .text, fractions: titleRows + bodyRows,
+                               titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区：视频／九宫格／图片条实际 frame（贴图片区，不撑满）。
-        if let imageFrame = frameInFoam(videoPlayerView) ?? frameInFoam(inlineGridView) ?? frameInFoam(imagesScrollView) {
-            rects.append(.init(rect: imageFrame, kind: .image))
+        // 图片区：九宫格／图片条实际 frame（贴图片区，不撑满），不加载原图。
+        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(imagesScrollView) {
+            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
         }
-        // 引用卡单独一片。
-        if let quoteFrame = frameInFoam(quoteView) {
-            rects.append(.init(rect: CGRect(x: 0, y: quoteFrame.minY - 4,
+        // 地址／天气／标签小片：短档一截，绝不一整排。
+        if let footFrame = frameInFoam(locationStack) {
+            let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
+                + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
+                + ((entry.weather ?? "").isEmpty ? 0 : 3)
+            rects.append(.init(rect: CGRect(x: 0, y: footFrame.minY - 2,
                                 width: lockBlurView.bounds.width,
-                                height: quoteFrame.height + 8), kind: .text))
-        }
-        // 位置＋标签小片：两行并集（回应行在标签下方，不糊）。
-        let footFrames = [frameInFoam(locationStack), frameInFoam(tagsScrollView)].compactMap { $0 }
-        if let first = footFrames.first {
-            let union = footFrames.dropFirst().reduce(first) { $0.union($1) }
-            rects.append(.init(rect: CGRect(x: 0, y: union.minY - 4,
-                                width: lockBlurView.bounds.width,
-                                height: union.height + 8), kind: .meta))
+                                height: footFrame.height + 4),
+                               kind: .meta,
+                               fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],
+                               seed: seed &+ 303))
         }
         lockBlurView.setRegions(rects)
     }

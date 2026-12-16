@@ -64,6 +64,18 @@ extension BearyDiaryCardCell {
 
     func updateContentAndFold() {
         let fullText = currentEntry?.content ?? ""
+        // 上锁未揭示：正文不赋原文，空白行撑高（行数按字数估、封顶 6），泡泡替代。
+        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            let rows = BearyDiaryLock.bubbleBodyFractions(content: fullText, seed: 1).count
+            contentLabel.attributedText = NSAttributedString(
+                string: fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "" : BearyDiaryLock.blankLines(max(1, rows)),
+                attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
+            foldOverflow = false
+            foldButton.isHidden = true
+            contentLabel.numberOfLines = 0
+            return
+        }
         contentLabel.attributedText = attributedBody(fullText, fontSize: currentBodyFontSize)
         let width = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
         let overflow = measuredFoldOverflow(contentWidth: width)

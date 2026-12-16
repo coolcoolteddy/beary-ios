@@ -615,6 +615,13 @@ final class BearyTimelineCell: UITableViewCell {
     /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
     /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
     private func refreshGIFOverlays() {
+        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            bodyGIFOverlay.clear()
+            titleGIFOverlay.clear()
+            bodyMoodOverlay.clear()
+            titleMoodOverlay.clear()
+            return
+        }
         let keys = currentEntry?.images ?? []
         bodyGIFOverlay.attach(
             to: contentLabel,
@@ -885,6 +892,8 @@ final class BearyTimelineCell: UITableViewCell {
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry
+        // 上锁未揭示：原文原图根本不渲染，泡泡纯替代（2026-12-17 Li 定）。
+        let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         pinRow.isHidden = !entry.isPinned
         // 图钉偏角：FNV 稳定哈希（hashValue 每进程随机不用），同篇恒同角。
         pinIconView.layer.removeAnimation(forKey: "pinTwist")
@@ -933,7 +942,12 @@ final class BearyTimelineCell: UITableViewCell {
         // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
         // 有气温显温度（卡片同款 "18°"），无气温回落天气名；无天气整组隐藏、不占宽。
         metaStack.addArrangedSubview(metaWeatherStack)
-        if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
+        if locked {
+            metaWeatherIconView.image = nil
+            weatherLabel.text = nil
+            weatherLabel.isHidden = true
+            metaWeatherStack.isHidden = true
+        } else if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
             weatherLabel.text = entry.temperatureC.map { "\($0)°" } ?? weatherName
             if let weatherImage = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weatherKey))", pointSize: 14) {
                 metaWeatherIconView.image = weatherImage
@@ -983,13 +997,22 @@ final class BearyTimelineCell: UITableViewCell {
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
         titleParagraph.lineBreakMode = .byTruncatingTail
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil
+            : locked ? NSAttributedString(string: BearyDiaryLock.blankLines(1), attributes: [.font: BearyDynamicType.cardTitleFont(), .paragraphStyle: titleParagraph])
+            : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
         cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-        contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        if locked {
+            let rows = max(1, BearyDiaryLock.bubbleBodyFractions(content: body, seed: 1).count)
+            contentLabel.attributedText = NSAttributedString(
+                string: body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : BearyDiaryLock.blankLines(rows),
+                attributes: [.font: BearyDynamicType.diaryBodyFont(), .paragraphStyle: paragraph])
+        } else {
+            contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        }
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
         // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded
@@ -1007,7 +1030,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
         // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
         // 占位卡不导航（quoteTapped 的 gone/locked 守卫），点按不进详情。
-        if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
+        if locked {
+            quoteCard.clear()
+            quoteCard.isHidden = true
+        } else if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
             quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
             quoteCard.isHidden = false
         } else if entry.quote == nil, entry.quoteId != nil {
@@ -1049,8 +1075,8 @@ final class BearyTimelineCell: UITableViewCell {
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let useGrid = BearyImageLayout.current == .grid && imageKeys.count > 1
-        let useCarousel = BearyImageLayout.current == .carousel && imageKeys.count > 1
+        let useGrid = !locked && BearyImageLayout.current == .grid && imageKeys.count > 1
+        let useCarousel = !locked && BearyImageLayout.current == .carousel && imageKeys.count > 1
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
@@ -1137,7 +1163,11 @@ final class BearyTimelineCell: UITableViewCell {
             // 卡片糊同款：时间线条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
             // 当前网络是弱网档时只加载缩略图；blurUp 也随之关掉（否则
             // blurUp 会接着拉原图），点开大图才拉原图。
-            if let url = BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly) {
+            if locked {
+                imageView.image = nil
+                thumbRetry.isHidden = true
+                thumbRetry.retryURL = nil
+            } else if let url = BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly) {
                 bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
             }
         }
@@ -1166,8 +1196,23 @@ final class BearyTimelineCell: UITableViewCell {
         // 无区级时整组隐藏，不留空行（文案与脱敏走 BearyLocationDisplay，
         // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
-        refreshTimelineLocationRow(entry: entry)
-        refreshTagsRow(entry: entry)
+        if locked {
+            // 地址／标签不赋文本：留一行空白撑高，泡泡短截盖其上。
+            let hasMeta = !(entry.locationName ?? "").isEmpty
+                || !(entry.locationDistrict ?? "").isEmpty
+                || !(entry.tags ?? []).isEmpty
+            timelineLocationLabel.text = hasMeta ? " " : nil
+            timelineLocationIconView.isHidden = true
+            timelineLocationLabel.isHidden = !hasMeta
+            timelineLocationStack.isHidden = !hasMeta
+            cardStackReference?.setCustomSpacing(hasMeta ? 14 : 0, after: timelineLocationStack)
+            timelineTagsScrollView.isHidden = true
+            timelineTagsScrollViewHeightConstraint.isActive = false
+            cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
+        } else {
+            refreshTimelineLocationRow(entry: entry)
+            refreshTagsRow(entry: entry)
+        }
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -1311,30 +1356,33 @@ final class BearyTimelineCell: UITableViewCell {
             guard !view.isHidden, view.bounds.height > 1 else { return nil }
             return view.convert(view.bounds, to: lockBlurView)
         }
-        // 文字块：标题（藏时正文）顶到正文底，横向撑满遮罩宽。
+        guard let entry = currentEntry else { return }
+        let seed = BearyDiaryLock.bubbleSeed(entryId: entry.id, salt: 11)
+        // 文字块：标题行＋正文行，行长按字数分档，横向撑满遮罩宽作行长基准。
         let textTop = frameInFoam(titleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
         if let textTop, let contentFrame = frameInFoam(contentLabel) {
+            let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
+            let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
             rects.append(.init(rect: CGRect(x: 0, y: max(0, textTop - 2),
                                 width: lockBlurView.bounds.width,
-                                height: contentFrame.maxY + 6 - max(0, textTop - 2)), kind: .text))
+                                height: contentFrame.maxY + 6 - max(0, textTop - 2)),
+                               kind: .text, fractions: titleRows + bodyRows,
+                               titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满）。
+        // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满），不加载原图。
         if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(thumbsScrollView) {
-            rects.append(.init(rect: imageFrame, kind: .image))
+            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
         }
-        // 引用卡单独一片。
-        if let quoteFrame = frameInFoam(quoteCard) {
-            rects.append(.init(rect: CGRect(x: 0, y: quoteFrame.minY - 4,
+        // 地址／标签小片：短档一截，绝不一整排。
+        if let footFrame = frameInFoam(timelineLocationStack) {
+            let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
+                + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
+            rects.append(.init(rect: CGRect(x: 0, y: footFrame.minY - 2,
                                 width: lockBlurView.bounds.width,
-                                height: quoteFrame.height + 8), kind: .text))
-        }
-        // 位置＋标签小片：两行并集。
-        let footFrames = [frameInFoam(timelineLocationStack), frameInFoam(timelineTagsScrollView)].compactMap { $0 }
-        if let first = footFrames.first {
-            let union = footFrames.dropFirst().reduce(first) { $0.union($1) }
-            rects.append(.init(rect: CGRect(x: 0, y: union.minY - 4,
-                                width: lockBlurView.bounds.width,
-                                height: union.height + 8), kind: .meta))
+                                height: footFrame.height + 4),
+                               kind: .meta,
+                               fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],
+                               seed: seed &+ 303))
         }
         lockBlurView.setRegions(rects)
     }
