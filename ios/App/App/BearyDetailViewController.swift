@@ -286,6 +286,18 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
+    /// 详情常显日期行（2026-12-16 Li 定：停在顶部也要看得到具体
+    /// 日期；顶栏滚动淡入的「本名 · 日期」保留，滚下去才出现不重复）。
+    let detailDateLabel: UILabel = {
+        let lb = UILabel()
+        lb.translatesAutoresizingMaskIntoConstraints = false
+        lb.font = BearyDynamicType.secondaryFont()
+        lb.adjustsFontForContentSizeCategory = true
+        lb.textColor = BearyColors.gray
+        lb.numberOfLines = 1
+        lb.isHidden = true
+        return lb
+    }()
     let titleLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -335,8 +347,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var imageStripColumnTrailing: NSLayoutConstraint?
     var imageStripBleedLeading: NSLayoutConstraint?
     var imageStripBleedTrailing: NSLayoutConstraint?
-    /// 当前是否撑满屏宽（轮播多图／单图为真，横列多图／九宫格为假）。
+    /// 当前是否撑满屏宽（只轮播档为真，含轮播单图；九宫格／默认
+    /// 横列恒假、走列宽，2026-12-16 Li 纠正单图误撑满）。
     var imageStripFullBleed = false
+    /// 当前是否完整显示（撑满档或单图：fit＋暖底＋统一高＋槽恒条宽）。
+    var imageStripFitDisplay = false
     /// 图片条本应显示（占位态整藏时靠它恢复，不重跑 renderImages）。
     var imageStripShouldShow = false
     var imageSlotHeightConstraints: [NSLayoutConstraint] = []
@@ -684,8 +699,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         super.viewDidLayoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
-        // 单图撑满档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
-        if imageStripFullBleed, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
+        // 单图完整显示档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
+        if imageStripFitDisplay, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
             let width = imagesScrollView.bounds.width
             if let firstWidth = imageSlotWidthConstraints.first, firstWidth.constant != width {
                 firstWidth.constant = width

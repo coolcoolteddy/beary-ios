@@ -197,6 +197,16 @@ enum BearyLocalizedDate {
         }
         return yearMonthDayString(from: date, timeZone: timeZone)
     }
+    /// 日记日期＋星期（详情页常显日期行，2026-12-16 Li 定）：中文同年
+    /// 「12月16日 星期三」、跨年带年；非中文走 locale 模板。
+    static func slashDateWeekdayString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        let year = calendar(for: timeZone).component(.year, from: date)
+        let currentYear = calendar(for: timeZone).component(.year, from: Date())
+        if year == currentYear {
+            return formatter(template: "MMMMdEEEE", zhFormat: "M月d日 EEEE", timeZone: timeZone).string(from: date)
+        }
+        return formatter(template: "yyyyMMMMdEEEE", zhFormat: "yyyy年M月d日 EEEE", timeZone: timeZone).string(from: date)
+    }
     /// 日记日期＋时刻（统一入口，名沿用 slash*）：中文同年「12月15日
     /// 18:23」、跨年带年；非中文走系统 locale 模板、时刻跟系统
     /// 12/24 小时制。详情顶栏无障碍文案／评论／批注时间同走本入口
