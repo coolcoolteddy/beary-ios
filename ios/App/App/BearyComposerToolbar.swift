@@ -493,11 +493,16 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else {
-            if !weatherChipButton.isHidden {
-                BearyMotion.setHidden(true, on: weatherChipButton)
-            }
-            weatherChipButton.setImage(nil, for: .normal)
-            weatherChipButton.isUserInteractionEnabled = false
+            // 无天气数据也常显可点入口（2026-12-16 Li 真机：自动填失败
+            // 整 chip 消失，看不到也点不到）；点按重新自动取。
+            showWeatherChip()
+            weatherChipButton.setTitle(NSLocalizedString("timeline.composer.add_weather", comment: ""), for: .normal)
+            weatherChipButton.setImage(BearyIconImages.image(named: "icon_wx_cloudy", pointSize: 15), for: .normal)
+            weatherChipButton.tintColor = BearyColors.gray
+            weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
+            weatherChipButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_weather", comment: "")
+            weatherChipButton.accessibilityTraits = .button
+            weatherChipButton.isUserInteractionEnabled = true
         }
         // 地址：有地点显地名，无地点显「添加位置」（整行永远可点不空白，
         // 2026-12-14 Li 定）；点按重开选地点面板手动选。
@@ -561,7 +566,9 @@ extension BearyComposerViewController {
         if locationMetaLabel.text != oldLocationText { fadeTargets.append(locationMetaLabel) }
         if !oldWeatherHidden, !weatherChipButton.isHidden,
            weatherChipButton.title(for: .normal) != oldWeatherTitle { fadeTargets.append(weatherChipButton) }
-        if tagMetaButton.title(for: .normal) != oldTagTitle { fadeTargets.append(tagMetaButton) }
+        // 标签入口不参与淡入（2026-12-16 Li 真机：能点到看不到，
+        // 淡入 alpha 残留把入口藏掉）；换字直接落终值。
+        _ = oldTagTitle
         for target in fadeTargets where target.alpha >= 1 {
             target.alpha = 0
         }
@@ -600,6 +607,14 @@ extension BearyComposerViewController {
         } else {
             for view in flipViews { view.transform = .identity }
         }
+        // 终值硬保证：标签/天气入口 alpha、transform、颜色、底色
+        // 每次刷新末尾落定，动效残留不许把入口藏掉。
+        tagMetaButton.isHidden = false
+        tagMetaButton.alpha = 1
+        tagMetaButton.transform = .identity
+        tagMetaButton.setTitleColor(BearyColors.ink, for: .normal)
+        tagMetaButton.backgroundColor = BearyColors.surface2
+        weatherChipButton.alpha = 1
     }
 
     /// 天气取数开始：亮弱占位 chip，约 3 秒未回收起（慢网不长期占位、
@@ -640,10 +655,16 @@ extension BearyComposerViewController {
 
     /// 天气取数失败后 chip 变重试态：点按按已选地点坐标重取（见 weatherRetryCoordinates）。
     @objc func didTapWeatherChip() {
-        guard weatherRetryAvailable, let coords = weatherRetryCoordinates else { return }
-        weatherRetryAvailable = false
-        refreshMetaRow()
-        refreshWeatherForLocation(latitude: coords.latitude, longitude: coords.longitude)
+        if weatherRetryAvailable, let coords = weatherRetryCoordinates {
+            weatherRetryAvailable = false
+            refreshMetaRow()
+            refreshWeatherForLocation(latitude: coords.latitude, longitude: coords.longitude)
+            return
+        }
+        // 无数据入口点按：重新自动取（手动选择器待预览定版后接）；
+        // 取数中不重复发（代次守卫另兜底）。
+        guard !weatherPlaceholderVisible else { return }
+        autoFillWeatherIfNeeded()
     }
 
     /// 弹出选地点底 sheet（2026-11-18 定位重做）：选定即落定（行显示、草稿
