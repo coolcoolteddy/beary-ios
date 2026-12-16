@@ -6,6 +6,8 @@ enum BearyChromeMetrics {
     static let bottomBarHeight: CGFloat = 58
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
+    /// 同步缝线固定留位高（内容区最顶端，显隐只变 alpha 不推列表）。
+    static let syncSeamHeight: CGFloat = 36
     static let topIconButtonSize: CGFloat = 40
 }
 
@@ -366,8 +368,12 @@ extension BearyChromeViewController {
     // MARK: - 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，
     // 2026-12-15 确认实施，替代顶栏云图标 #3526）
 
-    /// 建缝线：顶栏正下方 6pt、左右各留 20pt 与顶栏内容对齐，
+    /// 建缝线：内容区最顶端（Li 2026-12-16 定，覆盖此前钉顶栏下
+    /// 口径）——顶边贴顶栏底边，时间线顶距恒预留 syncSeamHeight，
+    /// 日期行落在缝线下方不被压；左右各留 16pt 与内容列对齐，
     /// 占固定留白区浮现／消失不推列表；热区高 36pt 以线为中心。
+    /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
+    /// 上滑跟着内容走、滑到顶栏下被顶栏盖住，不钉在原地。
     /// 首帧藏，状态广播／登录态确认后再按快照显隐，免冷启动闪现。
     func buildSyncSeam() {
         let seam = BearySyncSeamView()
@@ -377,19 +383,34 @@ extension BearyChromeViewController {
         seam.accessibilityElementsHidden = true
         seam.translatesAutoresizingMaskIntoConstraints = false
         seam.addTarget(self, action: #selector(didTapSyncSeam), for: .touchUpInside)
-        view.addSubview(seam)
+        // 层级在顶栏之下：随内容上滑时从顶栏底边下钻过去，
+        // 不压顶栏 logo 行。
+        view.insertSubview(seam, belowSubview: topGlass)
         syncSeamView = seam
         NSLayoutConstraint.activate([
-            seam.topAnchor.constraint(equalTo: topGlass.bottomAnchor, constant: -12),
+            seam.topAnchor.constraint(equalTo: topGlass.bottomAnchor),
             seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
-            seam.heightAnchor.constraint(equalToConstant: 36),
+            seam.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight),
         ])
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleSyncSeamStatePublished(_:)),
             name: .bearySyncStateDidPublish, object: nil
         )
         refreshSyncSeam()
+    }
+
+    /// 缝线随内容滚动（Li 2026-12-16 定）：delta 为列表离开
+    /// 顶部的距离（contentOffset.y + contentInset.top，顶部为 0、
+    /// 下拉为负），缝线同量上移／下移，与日记同速；滑出内容区
+    /// 顶端（delta ≥ 缝线高）后关触摸与读屏，不留屏外热区，
+    /// 滑回顶端自动恢复（只认展示目标态＋顶栏显隐）。
+    func updateSyncSeamScroll(delta: CGFloat) {
+        guard let seam = syncSeamView else { return }
+        seam.contentScrollDelta = delta
+        let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
+        seam.isUserInteractionEnabled = syncSeamWantsVisible && headerVisible && onContentTop
+        seam.accessibilityElementsHidden = !(syncSeamWantsVisible && headerVisible && onContentTop)
     }
 
     /// 同步态广播：只认当前展示账号（登录号或游客桶）那条，
@@ -567,8 +588,10 @@ extension BearyChromeViewController {
             seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
         }
         seam.isHidden = false
-        seam.isUserInteractionEnabled = headerVisible
-        seam.accessibilityElementsHidden = !headerVisible
+        // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
+        let onContentTop = seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
+        seam.isUserInteractionEnabled = headerVisible && onContentTop
+        seam.accessibilityElementsHidden = !(headerVisible && onContentTop)
         let target: CGFloat = headerVisible ? 1 : 0
         if wasVisible, seam.matches(kind: kind, text: text), seam.alpha == target {
             return
@@ -1449,11 +1472,17 @@ final class BearySyncSeamView: UIControl {
     var drawerOffsetX: CGFloat = 0 {
         didSet { applyCombinedTransform(animated: false) }
     }
+    /// 列表离开顶部的距离（宿主 updateSyncSeamScroll 驱动）：
+    /// 缝线在内容区最顶端，随日记同速上滑／下拉，与抽屉 X
+    /// 位移、按压轻缩合成同一 transform。
+    var contentScrollDelta: CGFloat = 0 {
+        didSet { applyCombinedTransform(animated: false) }
+    }
 
     private func applyCombinedTransform(animated: Bool) {
         let scale = isHighlighted && !UIAccessibility.isReduceMotionEnabled
             ? CGAffineTransform(scaleX: 0.99, y: 0.94) : .identity
-        let target = CGAffineTransform(translationX: drawerOffsetX, y: 0).concatenating(scale)
+        let target = CGAffineTransform(translationX: drawerOffsetX, y: -contentScrollDelta).concatenating(scale)
         if animated {
             UIView.animate(withDuration: 0.12, delay: 0, // beary-lint: allow
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
