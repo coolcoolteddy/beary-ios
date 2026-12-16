@@ -11,6 +11,14 @@ extension BearyDetailViewController: UITextViewDelegate {
         persistCommentDraft()
         updateCommentSendButton()
         updateCommentInputHeight()
+        // 文字长过 5 行封顶后框内滚动：光标行始终露在框内
+        // （裁剪已开，超出部分不画出胶囊，见 buildCommentReplyBar）。
+        if textView.contentSize.height > textView.bounds.height {
+            DispatchQueue.main.async { [weak textView] in
+                guard let textView = textView else { return }
+                textView.scrollRangeToVisible(textView.selectedRange)
+            }
+        }
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {

@@ -478,28 +478,29 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 的限制随之取消，GIF 钮仍不加）：编辑器图片钮同款 icon_image 24pt，收进
     /// 输入胶囊左侧、与发送钮同款贴输入框底部对齐；单张。
     let commentImageButton = BearyHit44Button(type: .custom)
-    /// 待发配图预览行（输入框上方）：72 高缩略图＋移除钮；无图时高 0、不占位。
+    /// 待发配图预览区（胶囊内左上）：56 缩略图＋压图角的移除钮；无图时高 0、不占位。
     let commentImagePreviewContainer = UIView()
     let commentImagePreviewImageView = UIImageView()
     let commentImageRemoveButton = BearyHit44Button(type: .custom)
     /// 待发送的配图原图（选完先存本地，点发送时压缩落盘再建评论）。
     var commentPendingImage: UIImage?
     var commentImagePreviewHeightConstraint: NSLayoutConstraint?
-    var commentImagePreviewSpacingConstraint: NSLayoutConstraint?
     /// 乐观行的本地配图（key 为评论 uuid；字节落盘后改走哈希伪
     /// URL 加载并清掉，未同步到本机的图走模糊占位）。
     var commentLocalImages: [String: UIImage] = [:]
     /// 底部悬浮回复条（2026-12-06 Li 定 Threads 式：输入框＋发送箭头贴底，
     /// 不加头像；2026-12-09 Li 定加发图钮，GIF 钮仍不加；键盘顶起时底约束跟键盘顶边走）。
     let commentReplyBar = UIView()
-    /// 输入框 trailing 两条约束（搜索框清空钮同款切换）：没字时钉条右缘−16
-    /// （满宽），有字时钉发送钮左缘−8（给发送钮让位）。
-    var commentInputToBarTrailing: NSLayoutConstraint?
-    var commentInputToSendLeading: NSLayoutConstraint?
+    /// 输入胶囊玻璃层：官方液态玻璃包住预览区＋输入行＋发送钮
+    /// （2026-12-16 Li 定图片与发送都进胶囊、胶囊改液态玻璃不自绘）；
+    /// 中性 tint 与底栏同款，深浅两色都可读；输入框本身透明。
+    let commentCapsuleBackgroundView = BearyGlass.effectView(tint: BearyGlass.neutralTint, capsule: true)
     /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
     var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
     var commentPlaceholderTopConstraint: NSLayoutConstraint?
+    /// 占位右距约束：发送钮出现时收窄让位（见 updateCommentSendButton）。
+    var commentPlaceholderTrailingConstraint: NSLayoutConstraint?
     /// 评论输入框单行高（2026-12-15 Li 定胶囊压扁：50→44）。
     static let commentInputSingleLineHeight: CGFloat = 44
     /// 输入框单行上下内边距：单行时框高 44、文字垂直居中（(44 − 行高) / 2）。
@@ -510,6 +511,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 评论输入框文字左内边距：发图钮收进胶囊后，文字从图标后开始
     /// （图标左 12＋图标 24＋间距 8）；占位与 textContainerInset 同值。
     var commentInputTextLeftInset: CGFloat { BearySpace.md + BearySpace.xxl + BearySpace.sm }
+    /// 评论输入框文字右内边距：恒留发送钮位（钮右距 12＋钮 24＋间距 8）。
+    /// 发送钮默认隐藏、打字/选图才出现（2026-12-16 Li 定），内边距不随
+    /// 显隐切换，文字不跳位、不重排。
+    var commentInputTextRightInset: CGFloat { BearySpace.md + BearySpace.xxl + BearySpace.sm }
     var commentReplyBarBottomConstraint: NSLayoutConstraint?
     var commentReplyBarNarrowLeading: NSLayoutConstraint?
     var commentReplyBarNarrowTrailing: NSLayoutConstraint?
