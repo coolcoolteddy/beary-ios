@@ -74,29 +74,15 @@ extension BearyDetailViewController {
     }
 
     func renderHeaderMeta() {
-        // 顶栏中间小字「日记本名 · 日期」（2026-12-15 Li 定）：正文
-        // 上方日期行已删；日期走统一 formatter（中文 12月15日，
-        // 跨年带年），无本名只显日期、无日期只显本名。完整日期＋
-        // 时刻（＋公开篇编辑于）只进无障碍文案，视觉不占行。
-        let bookName: String? = {
-            guard let entryId = entry.id, !entryId.isEmpty else { return nil }
-            let state = BearyDiaryBookStore.loadState(accountId: BearyDiaryLock.currentAccountId)
-            guard let bookId = state.assignments[entryId] else { return nil }
-            let name = state.books.first(where: { $0.id == bookId })?.name
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return (name?.isEmpty == false) ? name : nil
-        }()
+        // 顶栏中间小字只显日期时间（2026-12-16 Li 定）：日期走
+        // 统一 formatter（中文 12月15日，跨年带年）；无日期不显。
+        // 公开篇编辑于只进无障碍文案，视觉不占行。
         if let createdAt = entry.createdAt {
             let createdDate = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
             detailDateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
             detailDateLabel.isHidden = false
             let dateText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
-            // 顶栏口径（2026-12-16 定）：有标题显标题名、无标题显
-            // 日记本名，后跟完整日期时间；标题太长单行截断（标签
-            // lineBreakMode 已是 truncatingTail）。
-            let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let topName = trimmedTitle.isEmpty ? bookName : trimmedTitle
-            topCenterLabel.text = topName.map { $0 + " · " + dateText } ?? dateText
+            topCenterLabel.text = dateText
             let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
@@ -108,9 +94,8 @@ extension BearyDetailViewController {
         } else {
             detailDateLabel.text = nil
             detailDateLabel.isHidden = true
-            let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            topCenterLabel.text = trimmedTitle.isEmpty ? bookName : trimmedTitle
-            topCenterLabel.accessibilityLabel = topCenterLabel.text
+            topCenterLabel.text = nil
+            topCenterLabel.accessibilityLabel = nil
         }
         updateTopCenterLabelAlpha()
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
