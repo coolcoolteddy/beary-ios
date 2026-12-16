@@ -235,8 +235,6 @@ private enum AnnualReportMetrics {
     static let postcardLineWidth: CGFloat = 1.5
     static let grainAlpha: CGFloat = 0.04
     static let grainTile: CGFloat = 140
-    static let glowBearSize: CGFloat = 270
-    static let glowBearTop: CGFloat = 66
     static let glowFireSize: CGFloat = 130
     static let glowMoonSize: CGFloat = 180
     static let kickerWaveWidth: CGFloat = 84
@@ -287,7 +285,9 @@ private enum AnnualReportMetrics {
     static let countUpDuration: TimeInterval = 1.1
     static let lineDrawDuration: TimeInterval = 1.4
     static let lineDrawDelay: TimeInterval = 0.15
-    static let barGrowDuration: TimeInterval = 0.8
+    static let barRiseDuration: TimeInterval = 0.65
+    static let barRiseDamping: CGFloat = 1
+    static let barRiseVelocity: CGFloat = 0.4
     static let barStagger: TimeInterval = 0.04
     static let dotStagger: TimeInterval = 0.012
     /// 创意年份数字间距（封面大字 2、迷你版 1；lint 不认裸 spacing）。
@@ -2702,17 +2702,9 @@ private extension BearyAnnualReportViewController {
             bearWrap.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.coverBearWidth),
             bearWrap.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.coverBearWidth * 204 / 189),
         ])
-        let glow = RadialGlowView(color: AnnualReportPalette.orangeLight, innerAlpha: 0.30, fadeStop: 0.68)
-        glow.translatesAutoresizingMaskIntoConstraints = false
-        bearWrap.addSubview(glow)
-        NSLayoutConstraint.activate([
-            glow.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.glowBearSize),
-            glow.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.glowBearSize),
-            glow.centerXAnchor.constraint(equalTo: bearWrap.centerXAnchor),
-            glow.topAnchor.constraint(equalTo: bearWrap.topAnchor, constant: AnnualReportMetrics.glowBearTop - AnnualReportMetrics.glowBearSize / 2),
-        ])
         let bear = UIImageView(image: BearImage.image)
         bear.translatesAutoresizingMaskIntoConstraints = false
+        bear.backgroundColor = .clear
         bear.contentMode = .scaleAspectFit
         bearWrap.addSubview(bear)
         NSLayoutConstraint.activate([
@@ -3519,19 +3511,14 @@ private extension BearyAnnualReportViewController {
                     constraint.isActive = false
                 }
                 let target = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: ratio)
-                // 审查批2-32：减动效直设终值，不生长。
-                guard BearyMotion.animated(true) else {
-                    target.isActive = true
-                    track.layoutIfNeeded()
-                    continue
-                }
-                let zero = fill.widthAnchor.constraint(equalToConstant: 0)
-                zero.isActive = true
+                target.isActive = true
+                track.clipsToBounds = true
                 track.layoutIfNeeded()
-                UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: 0, options: [.curveEaseOut], animations: {
-                    zero.isActive = false
-                    target.isActive = true
-                    track.layoutIfNeeded()
+                // 减动效直设终值；否则整条从左侧滑入（位移，不改宽度生长）。
+                guard BearyMotion.animated(true) else { continue }
+                fill.transform = CGAffineTransform(translationX: -fill.bounds.width, y: 0)
+                UIView.animate(withDuration: AnnualReportMetrics.barRiseDuration, delay: 0, usingSpringWithDamping: AnnualReportMetrics.barRiseDamping, initialSpringVelocity: AnnualReportMetrics.barRiseVelocity, options: [.curveEaseOut], animations: {
+                    fill.transform = .identity
                 }, completion: nil)
             }
         })
@@ -3719,7 +3706,7 @@ private extension BearyAnnualReportViewController {
             barsStack.leadingAnchor.constraint(equalTo: chart.leadingAnchor),
             barsStack.trailingAnchor.constraint(equalTo: chart.trailingAnchor),
         ])
-        var barTargets: [(BarView, NSLayoutConstraint, CGFloat)] = []
+        var barTargets: [(BarView, CGFloat)] = []
         for hour in 0..<24 {
             let count = data.hourCounts[hour]
             let height = max(CGFloat(count) * AnnualReportMetrics.hourBarMaxHeight / CGFloat(max(peakCount, 1)), AnnualReportMetrics.hourBarMinHeight)
@@ -3749,12 +3736,25 @@ private extension BearyAnnualReportViewController {
             }
             let bar = BarView(color: color, topRadius: 4, bottomRadius: 2)
             bar.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.hourBarWidth)])
-            let barHeight = bar.heightAnchor.constraint(equalToConstant: 0)
-            barHeight.isActive = true
-            col.addArrangedSubview(bar)
+            // 整柱升入：裁剪容器定高，柱子整根从基线下抬上来，高度不变。
+            let clip = UIView()
+            clip.translatesAutoresizingMaskIntoConstraints = false
+            clip.clipsToBounds = true
+            clip.addSubview(bar)
+            NSLayoutConstraint.activate([
+                clip.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.hourBarWidth),
+                clip.heightAnchor.constraint(equalToConstant: height),
+                bar.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+                bar.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+                bar.heightAnchor.constraint(equalToConstant: height),
+            ])
+            if BearyMotion.animated(true) {
+                bar.transform = CGAffineTransform(translationX: 0, y: height)
+            }
+            col.addArrangedSubview(clip)
             barsStack.addArrangedSubview(col)
-            barTargets.append((bar, barHeight, height))
+            barTargets.append((bar, height))
         }
         // 审查批2-33：小时柱图读屏报结论句（峰值时段＋篇数）。
         chart.isAccessibilityElement = true
@@ -3789,16 +3789,10 @@ private extension BearyAnnualReportViewController {
         let countUp = CountUpAnimator(label: numberLabel, target: peakHour)
         return BuiltPage(view: page, emotes: [(goodnight, 0)], countUps: [countUp], animateIn: {
             countUp.start()
-            for (index, (_, barHeight, target)) in barTargets.enumerated() {
-                // 审查批2-32：减动效直设终值，不生长。
-                guard BearyMotion.animated(true) else {
-                    barHeight.constant = target
-                    chart.layoutIfNeeded()
-                    continue
-                }
-                UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: Double(index) * AnnualReportMetrics.hourBarStagger, options: [.curveEaseOut], animations: {
-                    barHeight.constant = target
-                    chart.layoutIfNeeded()
+            for (index, (bar, _)) in barTargets.enumerated() {
+                guard BearyMotion.animated(true) else { continue }
+                UIView.animate(withDuration: AnnualReportMetrics.barRiseDuration, delay: Double(index) * AnnualReportMetrics.hourBarStagger, usingSpringWithDamping: AnnualReportMetrics.barRiseDamping, initialSpringVelocity: AnnualReportMetrics.barRiseVelocity, options: [.curveEaseOut], animations: {
+                    bar.transform = .identity
                 }, completion: nil)
             }
         })
@@ -4540,6 +4534,7 @@ private extension BearyAnnualReportViewController {
         column.alignment = .center
         let bear = UIImageView(image: BearImage.image)
         bear.translatesAutoresizingMaskIntoConstraints = false
+        bear.backgroundColor = .clear
         bear.contentMode = .scaleAspectFit
         NSLayoutConstraint.activate([
             bear.widthAnchor.constraint(equalToConstant: 118),
@@ -4656,7 +4651,7 @@ private extension BearyAnnualReportViewController {
         let labelReserve: CGFloat = (showStar ? AnnualReportMetrics.barStarSize + 8 : 0)
             + (showCountLabels ? 21 : 0) + 27
         let effectiveMaxBarHeight = max(min(maxBarHeight, areaHeight - labelReserve), AnnualReportMetrics.barMinHeight)
-        var barTargets: [(NSLayoutConstraint, CGFloat)] = []
+        var barTargets: [BarView] = []
         for (index, count) in values.enumerated() {
             let month = index + 1
             let col = UIStackView()
@@ -4695,12 +4690,25 @@ private extension BearyAnnualReportViewController {
             }
             let bar = BarView(color: color, topRadius: 7, bottomRadius: 3)
             bar.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalToConstant: barWidth)])
-            let barHeight = bar.heightAnchor.constraint(equalToConstant: 0)
-            barHeight.isActive = true
-            col.addArrangedSubview(bar)
             let target = max(CGFloat(count) * effectiveMaxBarHeight / CGFloat(max(peak, 1)), AnnualReportMetrics.barMinHeight)
-            barTargets.append((barHeight, target))
+            // 整柱升入：裁剪容器定高，柱子整根从基线下抬上来，高度不变。
+            let clip = UIView()
+            clip.translatesAutoresizingMaskIntoConstraints = false
+            clip.clipsToBounds = true
+            clip.addSubview(bar)
+            NSLayoutConstraint.activate([
+                clip.widthAnchor.constraint(equalToConstant: barWidth),
+                clip.heightAnchor.constraint(equalToConstant: target),
+                bar.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+                bar.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+                bar.heightAnchor.constraint(equalToConstant: target),
+            ])
+            if BearyMotion.animated(true) {
+                bar.transform = CGAffineTransform(translationX: 0, y: target)
+            }
+            col.addArrangedSubview(clip)
+            barTargets.append(bar)
             let monthLabel = UILabel()
             monthLabel.translatesAutoresizingMaskIntoConstraints = false
             monthLabel.font = BearyDynamicType.annualReportMonthFont()
@@ -4712,16 +4720,10 @@ private extension BearyAnnualReportViewController {
             stack.addArrangedSubview(col)
         }
         let animate = {
-            for (index, (barHeight, target)) in barTargets.enumerated() {
-                // 审查批2-32：减动效直设终值，不生长。
-                guard BearyMotion.animated(true) else {
-                    barHeight.constant = target
-                    container.layoutIfNeeded()
-                    continue
-                }
-                UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: Double(index) * AnnualReportMetrics.barStagger, options: [.curveEaseOut], animations: {
-                    barHeight.constant = target
-                    container.layoutIfNeeded()
+            for (index, bar) in barTargets.enumerated() {
+                guard BearyMotion.animated(true) else { continue }
+                UIView.animate(withDuration: AnnualReportMetrics.barRiseDuration, delay: Double(index) * AnnualReportMetrics.barStagger, usingSpringWithDamping: AnnualReportMetrics.barRiseDamping, initialSpringVelocity: AnnualReportMetrics.barRiseVelocity, options: [.curveEaseOut], animations: {
+                    bar.transform = .identity
                 }, completion: nil)
             }
         }
