@@ -506,7 +506,7 @@ extension BearyChromeViewController {
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("diary.delete_confirm_title", comment: ""),
-            message: NSLocalizedString("diary.delete_confirm_message", comment: ""),
+            message: String(format: NSLocalizedString("diary.delete_confirm_message", comment: ""), BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive) { [weak self] in
             guard let self = self else { return }

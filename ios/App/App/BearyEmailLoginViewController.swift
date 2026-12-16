@@ -37,6 +37,15 @@ final class BearyEmailLoginViewController: UIViewController {
     private let mailCircleView = UIView()
     private let mailIconView = UIImageView()
     private let titleLabel = UILabel()
+    private let noticeLabel = UILabel()
+    private let agreeRow = UIStackView()
+    private let agreeCheckboxButton = BearyHit44Button()
+    private let agreeCheckboxBox = UIView()
+    private let agreeCheckboxCheck = UIImageView()
+    private let agreeLegalLabel = BearyLegalTextView()
+    private let agreeErrorLabel = UILabel()
+    private var hasAgreedToLegal = false
+    private var legalTextEdgeDismiss: BearyEdgeDismissController?
 
     private let emailContainer: BearyInputContainer
     private let emailField = UITextField()
@@ -228,6 +237,16 @@ final class BearyEmailLoginViewController: UIViewController {
         titleLabel.numberOfLines = 0
         contentStack.addArrangedSubview(titleLabel)
 
+        // 告知行（文案册 §八）：欢迎回来／新邮箱继续即注册／不登录也能写。
+        noticeLabel.translatesAutoresizingMaskIntoConstraints = false
+        noticeLabel.text = NSLocalizedString("login.email.notice", comment: "")
+        noticeLabel.font = BearyDynamicType.secondaryFont()
+        noticeLabel.textColor = BearyColors.gray
+        noticeLabel.textAlignment = .center
+        noticeLabel.numberOfLines = 0
+        noticeLabel.adjustsFontForContentSizeCategory = true
+        contentStack.addArrangedSubview(noticeLabel)
+
         // 邮箱框＋行内错误。
         contentStack.addArrangedSubview(emailContainer)
         emailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.loginHeight).isActive = true
@@ -306,6 +325,52 @@ final class BearyEmailLoginViewController: UIViewController {
             actionButton.heightAnchor.constraint(equalToConstant: 56),
             actionButtonBottom,
         ])
+
+        // 明示勾选（文案册 §八）：未勾选点主钮出红字提示，不发请求。
+        agreeRow.translatesAutoresizingMaskIntoConstraints = false
+        agreeRow.axis = .horizontal
+        agreeRow.alignment = .center
+        agreeRow.spacing = BearySpace.xs
+        agreeCheckboxButton.translatesAutoresizingMaskIntoConstraints = false
+        agreeCheckboxButton.addTarget(self, action: #selector(agreeCheckboxTapped), for: .touchUpInside)
+        agreeCheckboxButton.bearyAddPressFeedback()
+        agreeCheckboxButton.accessibilityLabel = NSLocalizedString("login.email.agree", comment: "")
+        agreeCheckboxButton.accessibilityTraits = [.button]
+        agreeCheckboxBox.translatesAutoresizingMaskIntoConstraints = false
+        agreeCheckboxBox.layer.cornerRadius = 6 // beary-lint: allow（22pt 勾选框微元素圆角）
+        agreeCheckboxBox.layer.borderWidth = 1.5
+        agreeCheckboxBox.layer.borderColor = BearyColors.gray.cgColor
+        agreeCheckboxBox.isUserInteractionEnabled = false
+        agreeCheckboxCheck.translatesAutoresizingMaskIntoConstraints = false
+        agreeCheckboxCheck.image = BearyIconImages.image(named: "icon_check", pointSize: 16)
+        agreeCheckboxCheck.tintColor = BearyColors.bg
+        agreeCheckboxCheck.contentMode = .scaleAspectFit
+        agreeCheckboxCheck.isHidden = true
+        agreeCheckboxBox.addSubview(agreeCheckboxCheck)
+        agreeCheckboxButton.addSubview(agreeCheckboxBox)
+        NSLayoutConstraint.activate([
+            agreeCheckboxButton.widthAnchor.constraint(equalToConstant: 44),
+            agreeCheckboxButton.heightAnchor.constraint(equalToConstant: 44),
+            agreeCheckboxBox.centerXAnchor.constraint(equalTo: agreeCheckboxButton.centerXAnchor),
+            agreeCheckboxBox.centerYAnchor.constraint(equalTo: agreeCheckboxButton.centerYAnchor),
+            agreeCheckboxBox.widthAnchor.constraint(equalToConstant: 22),
+            agreeCheckboxBox.heightAnchor.constraint(equalToConstant: 22),
+            agreeCheckboxCheck.centerXAnchor.constraint(equalTo: agreeCheckboxBox.centerXAnchor),
+            agreeCheckboxCheck.centerYAnchor.constraint(equalTo: agreeCheckboxBox.centerYAnchor),
+            agreeCheckboxCheck.widthAnchor.constraint(equalToConstant: 16),
+            agreeCheckboxCheck.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        agreeRow.addArrangedSubview(agreeCheckboxButton)
+        configureAgreeLegalLine()
+        agreeRow.addArrangedSubview(agreeLegalLabel)
+        contentStack.addArrangedSubview(agreeRow)
+        agreeErrorLabel.translatesAutoresizingMaskIntoConstraints = false
+        agreeErrorLabel.font = BearyDynamicType.captionFont()
+        agreeErrorLabel.textColor = BearyColors.destructiveText
+        agreeErrorLabel.numberOfLines = 0
+        agreeErrorLabel.adjustsFontForContentSizeCategory = true
+        agreeErrorLabel.isHidden = true
+        contentStack.addArrangedSubview(agreeErrorLabel)
 
         // 更换邮箱（第二步）与密码模式切换（底部小字）。
         changeEmailButton.translatesAutoresizingMaskIntoConstraints = false
@@ -483,7 +548,110 @@ final class BearyEmailLoginViewController: UIViewController {
         codeField.resignFirstResponder()
     }
 
+    @objc private func agreeCheckboxTapped() {
+        hasAgreedToLegal.toggle()
+        agreeCheckboxCheck.isHidden = !hasAgreedToLegal
+        agreeCheckboxBox.backgroundColor = hasAgreedToLegal ? BearyColors.orange : .clear
+        agreeCheckboxBox.layer.borderColor = (hasAgreedToLegal ? BearyColors.orange : BearyColors.gray).cgColor
+        agreeCheckboxButton.accessibilityTraits = hasAgreedToLegal ? [.button, .selected] : [.button]
+        if hasAgreedToLegal {
+            agreeErrorLabel.text = nil
+            agreeErrorLabel.isHidden = true
+        }
+    }
+
+    /// 勾选行文案「我已阅读并同意《隐私政策》和《用户协议》」，两个
+    /// 协议名是真链接（App 内原生法律页打开，欢迎页同款）。
+    private func configureAgreeLegalLine() {
+        agreeLegalLabel.translatesAutoresizingMaskIntoConstraints = false
+        agreeLegalLabel.isEditable = false
+        agreeLegalLabel.isScrollEnabled = false
+        agreeLegalLabel.isSelectable = false
+        agreeLegalLabel.backgroundColor = UIColor.clear
+        agreeLegalLabel.textContainerInset = UIEdgeInsets.zero
+        agreeLegalLabel.textContainer.lineFragmentPadding = 0
+        agreeLegalLabel.font = BearyDynamicType.welcomeLegalFont()
+        agreeLegalLabel.adjustsFontForContentSizeCategory = true
+        agreeLegalLabel.textColor = BearyColors.gray
+        agreeLegalLabel.linkTextAttributes = [.foregroundColor: BearyColors.gray]
+        let fullText = NSLocalizedString("login.email.agree", comment: "")
+        let attributed = NSMutableAttributedString(string: fullText, attributes: [
+            .font: BearyDynamicType.welcomeLegalFont(),
+            .foregroundColor: BearyColors.gray,
+        ])
+        let privacyWord = NSLocalizedString("login.welcome.legal_privacy_word", comment: "")
+        let privacyRange = (fullText as NSString).range(of: privacyWord)
+        if privacyRange.location != NSNotFound, let privacyURL = URL(string: "https://teddyhn.com/privacy") {
+            attributed.addAttribute(.link, value: privacyURL, range: privacyRange)
+        }
+        let termsWord = NSLocalizedString("login.welcome.legal_terms_word", comment: "")
+        let termsRange = (fullText as NSString).range(of: termsWord)
+        if termsRange.location != NSNotFound, let termsURL = URL(string: "https://teddyhn.com/terms") {
+            attributed.addAttribute(.link, value: termsURL, range: termsRange)
+        }
+        agreeLegalLabel.attributedText = attributed
+        agreeLegalLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(agreeLegalTextTapped(_:))))
+        agreeLegalLabel.isAccessibilityElement = true
+        agreeLegalLabel.accessibilityLabel = fullText
+        agreeLegalLabel.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("login.welcome.legal_open_privacy", comment: ""), target: self, selector: #selector(openPrivacyFromAccessibility)),
+            UIAccessibilityCustomAction(name: NSLocalizedString("login.welcome.legal_open_terms", comment: ""), target: self, selector: #selector(openTermsFromAccessibility)),
+        ]
+    }
+
+    @objc private func agreeLegalTextTapped(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: agreeLegalLabel)
+        let index = agreeLegalLabel.layoutManager.characterIndex(for: point, in: agreeLegalLabel.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        let textLength = (agreeLegalLabel.attributedText?.string as NSString?)?.length ?? 0
+        if index < textLength, let attributed = agreeLegalLabel.attributedText,
+           let url = attributed.attribute(.link, at: index, effectiveRange: nil) as? URL {
+            openLegalPage(url: url)
+        }
+    }
+
+    private func openLegalPage(url: URL) {
+        let title: String
+        let doc: BearyLegalServerText.Doc
+        switch url.path {
+        case "/privacy":
+            title = NSLocalizedString("login.welcome.legal_privacy_title", comment: "")
+            doc = .privacy
+        case "/terms":
+            title = NSLocalizedString("login.welcome.legal_terms_title", comment: "")
+            doc = .terms
+        default:
+            return
+        }
+        let vc = BearyLegalTextViewController(pageTitle: title, pageText: BearyLegalServerText.displayText(for: doc), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: doc))
+        vc.modalPresentationStyle = .fullScreen
+        let legalTextEdgeDismiss = BearyEdgeDismissController()
+        legalTextEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = legalTextEdgeDismiss
+        self.legalTextEdgeDismiss = legalTextEdgeDismiss
+        present(vc, animated: BearyMotion.animated(true))
+        BearyLegalServerText.refresh(doc: doc) { [weak vc] text in
+            guard let vc = vc, vc.isViewLoaded else { return }
+            if let text = text { vc.updateText(text) }
+            vc.updateVersionText(BearyLegalServerText.cachedUpdatedAt(for: doc))
+        }
+    }
+
+    @objc private func openPrivacyFromAccessibility() -> Bool {
+        if let url = URL(string: "https://teddyhn.com/privacy") { openLegalPage(url: url) }
+        return true
+    }
+
+    @objc private func openTermsFromAccessibility() -> Bool {
+        if let url = URL(string: "https://teddyhn.com/terms") { openLegalPage(url: url) }
+        return true
+    }
+
     @objc private func actionButtonTapped() {
+        guard hasAgreedToLegal else {
+            agreeErrorLabel.text = NSLocalizedString("login.email.agree_required", comment: "")
+            agreeErrorLabel.isHidden = false
+            return
+        }
         if isPasswordMode {
             passwordLoginTapped()
             return

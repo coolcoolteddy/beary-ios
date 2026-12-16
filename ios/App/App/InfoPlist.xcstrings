@@ -12,7 +12,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。"
+            "value": "Beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。"
           }
         }
       }
@@ -28,7 +28,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要使用相机，以便为日记拍摄图片。"
+            "value": "Beary 需要使用相机，以便为日记拍摄图片。"
           }
         }
       }
@@ -44,7 +44,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要保存图片到相册。"
+            "value": "Beary 需要保存图片到相册。"
           }
         }
       }
@@ -60,7 +60,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要访问相册，以便为日记添加图片。"
+            "value": "Beary 需要访问相册，以便为日记添加图片。"
           }
         }
       }
@@ -70,13 +70,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs your location to add a place and weather to your diary."
+            "value": "Beary needs your location to add a place and weather to your diary. Your precise location is sent through Beary's server to the weather service Open-Meteo to fetch weather, and place-name lookup sends coordinates to Apple. Diary places save their coordinates with the diary on this device and in the sync location you choose, so place names can be shown in your language. Places in entries marked \"only on this phone\" never leave this device and don't sync. Places in dark-vault entries sync with the diary but never appear in notifications or full-text search."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要你的位置来给日记加上地点和天气。"
+            "value": "Beary 需要使用位置，以便为日记添加地点和天气（精确位置会经 Beary 服务器中转发送给天气服务 Open-Meteo 查询天气，地名解析会把坐标发送给 Apple；日记地点会保存经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引）。"
           }
         }
       }
@@ -92,7 +92,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。"
+            "value": "Beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。"
           }
         }
       }
@@ -108,7 +108,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。"
+            "value": "Beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。"
           }
         }
       }

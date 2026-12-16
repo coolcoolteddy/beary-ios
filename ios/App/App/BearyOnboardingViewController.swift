@@ -103,7 +103,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private let actionsView = UIView()
     private let actionsStack = UIStackView()
     private let primaryButton = BearyButton(style: .heroInk)
-    private let secondaryButton = BearyHit44Button(type: .system)
 
     // 600 居中上限（宽 ≥821 才激活，≤820 停用；口径同 BearyDetailViewController）。
     private var topCap: NSLayoutConstraint?
@@ -236,8 +235,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         dotsStack.spacing = 7
         dotsStack.alignment = .center
         dotsStack.isAccessibilityElement = true
-        dotsStack.accessibilityLabel = String(format: NSLocalizedString("onboarding.a11y.page_of_total", comment: ""), 1, 3)
-        for _ in 0..<3 {
+        dotsStack.accessibilityLabel = String(format: NSLocalizedString("onboarding.a11y.page_of_total", comment: ""), 1, 2)
+        for _ in 0..<2 {
             let dot = BearyDotIndicator.makeDot(color: BearyColors.line)
             dotsStack.addArrangedSubview(dot)
             dotViews.append(dot)
@@ -314,14 +313,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
         primaryButton.bearyAddPressFeedback()
         actionsStack.addArrangedSubview(primaryButton)
-        secondaryButton.translatesAutoresizingMaskIntoConstraints = false
-        secondaryButton.setTitleColor(BearyColors.gray, for: .normal)
-        secondaryButton.setTitleColor(BearyColors.gray, for: .highlighted)
-        secondaryButton.titleLabel?.font = scaledFont(size: 13.5)
-        secondaryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        secondaryButton.addTarget(self, action: #selector(secondaryTapped), for: .touchUpInside)
-        secondaryButton.bearyAddPressFeedback()
-        actionsStack.addArrangedSubview(secondaryButton)
 
         // 互动翻页与按钮共用翻页状态机（UIPan 手势 1:1 跟手；点按仍走按钮，
         // 横滑接管后按钮触摸自动取消，不会误触）。竖滑留给 demoScroll：
@@ -396,14 +387,13 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             actionsStack.trailingAnchor.constraint(equalTo: actionsView.trailingAnchor),
             actionsStack.bottomAnchor.constraint(equalTo: actionsView.bottomAnchor),
             primaryButton.heightAnchor.constraint(equalToConstant: 52),
-            secondaryButton.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
-    // MARK: - 三页搭建（预览同款演示，不复制三套布局样式）
+    // MARK: - 两页搭建（预览同款演示，不复制三套布局样式）
 
     private func buildPages() {
-        pageViews = [buildPageOne(), buildPageTwo(), buildPageFour()]
+        pageViews = [buildPageOne(), buildPageFour()]
         for page in pageViews {
             page.translatesAutoresizingMaskIntoConstraints = false
             page.isHidden = true
@@ -565,35 +555,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         return page
     }
 
-    // MARK: - 第 2 页
-
-    /// 第 2 页：演示日记卡。
-    private func buildPageTwo() -> UIView {
-        let page = UIView()
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .fill
-        page.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: page.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: page.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: page.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: page.bottomAnchor),
-        ])
-
-        let (card, content) = makeDemoCard()
-        let dateRow = makeDateRow()
-        content.addArrangedSubview(dateRow)
-        let line1 = makePlaceholderLine(fraction: 1.0)
-        let line2 = makePlaceholderLine(fraction: 0.6)
-        content.addArrangedSubview(line1)
-        content.addArrangedSubview(line2)
-        content.setCustomSpacing(12, after: dateRow)
-        stack.addArrangedSubview(card)
-        return page
-    }
-
     // MARK: - 第 3 页
 
     /// 第 3 页：庆祝熊＋带闪烁光标的演示日记卡（点主钮盖橙色印章）。
@@ -698,13 +659,12 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // MARK: - 文案（逐字定稿，与 v3 相同：引导标题 26 bold 衬线（规范已定），字号字重不变）
 
     private func pageNumberText(_ page: Int) -> String {
-        return String(format: "%02d — 03", page + 1)
+        return String(format: NSLocalizedString("onboarding.page_number_format", comment: ""), page + 1, pageViews.count)
     }
 
     private func pageTitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.title.page1", comment: "")
-        case 1: return NSLocalizedString("onboarding.title.page2", comment: "")
         default: return NSLocalizedString("onboarding.title.page4", comment: "")
         }
     }
@@ -712,7 +672,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pageSubtitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.subtitle.page1", comment: "")
-        case 1: return NSLocalizedString("onboarding.subtitle.page2", comment: "")
         default: return NSLocalizedString("onboarding.subtitle.page4", comment: "")
         }
     }
@@ -720,13 +679,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pagePrimaryTitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("settings.import.manual_next", comment: "")
-        case 1: return NSLocalizedString("plus.cta.continue", comment: "")
-        default: return NSLocalizedString("onboarding.primary_button.write_first", comment: "")
+        default: return SessionManager.shared.isLoggedIn
+            ? NSLocalizedString("onboarding.primary_button.write_first", comment: "")
+            : NSLocalizedString("onboarding.primary_button.start_writing", comment: "")
         }
-    }
-
-    private func pageSecondaryTitle() -> String {
-        return SessionManager.shared.isLoggedIn ? NSLocalizedString("onboarding.browse_first", comment: "") : NSLocalizedString("onboarding.login_optional", comment: "")
     }
 
     // MARK: - 顶栏与标题区刷新
@@ -754,16 +710,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         subtitleLabel.attributedText = kernedText(pageSubtitle(currentPage), font: scaledFont(size: 14), color: BearyColors.gray, kern: 0, lineHeightMultiple: 1.65)
         subtitleLabel.isHidden = pageSubtitle(currentPage).isEmpty
         setPrimaryTitle(pagePrimaryTitle(currentPage))
-        if currentPage == 2 {
-            secondaryButton.setTitle(pageSecondaryTitle(), for: .normal)
-            secondaryButton.alpha = 1
-            secondaryButton.isEnabled = true
-            secondaryButton.accessibilityElementsHidden = false
-        } else {
-            secondaryButton.alpha = 0
-            secondaryButton.isEnabled = false
-            secondaryButton.accessibilityElementsHidden = true
-        }
         refreshPageThreeCursor()
     }
 
@@ -911,7 +857,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             if dragTargetPage == nil, translation.x != 0 {
                 let direction = translation.x < 0 ? 1 : -1
                 let target = currentPage + direction
-                if target < 0 || target >= 3 {
+                if target < 0 || target >= pageViews.count {
                     // 首尾页外拖：目标不存在，记为原地越界，拖动后回弹。
                     dragTargetPage = currentPage
                     return
@@ -924,14 +870,14 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
                     // 首尾越界方向锁住后反向越过起点：改向相邻页，继续跟手。
                     if translation.x != 0 {
                         let newTarget = translation.x < 0 ? currentPage + 1 : currentPage - 1
-                        if newTarget >= 0, newTarget <= 2 {
+                        if newTarget >= 0, newTarget < pageViews.count {
                             dragTargetPage = newTarget
                             stageTargetPage(pageViews[newTarget], direction: newTarget > currentPage ? 1 : -1)
                             dragTarget = newTarget
                         }
                     }
                 } else if (dragTarget > currentPage && translation.x > 0 && currentPage > 0)
-                    || (dragTarget < currentPage && translation.x < 0 && currentPage < 2) {
+                    || (dragTarget < currentPage && translation.x < 0 && currentPage < pageViews.count - 1) {
                     // 拖回起点外改向相邻目标页：手指继续移动时页面不停住，1:1 跟手不断。
                     let newTarget = dragTarget > currentPage ? currentPage - 1 : currentPage + 1
                     pageViews[dragTarget].isHidden = true
@@ -1060,7 +1006,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // MARK: - 第 3 页光标与印章
 
     private func refreshPageThreeCursor() {
-        guard currentPage == 2, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
+        guard currentPage == pageViews.count - 1, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
             stopCursorBlink()
             return
         }
@@ -1112,13 +1058,13 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         goTo(currentPage - 1, animated: true)
     }
 
-    /// 「跳过」直达第 3 页（预览口径），不写 seenKey、不退出。
+    /// 「跳过」直达最后一页，不写 seenKey、不退出。
     @objc private func skipTapped() {
-        goTo(2, animated: true)
+        goTo(pageViews.count - 1, animated: true)
     }
 
     @objc private func primaryTapped() {
-        if currentPage < 2 {
+        if currentPage < pageViews.count - 1 {
             goTo(currentPage + 1, animated: true)
             return
         }
@@ -1129,7 +1075,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             showStamp { [weak self] in
                 guard let self = self else { return }
                 self.pageFourPrimaryPending = false
-                guard self.currentPage == 2, !self.finished else { return }
+                guard self.currentPage == self.pageViews.count - 1, !self.finished else { return }
                 self.firePageFourPrimary()
             }
         } else {
@@ -1139,16 +1085,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     private func firePageFourPrimary() {
         if let action = onRequestCompose { action() } else { finish() }
-    }
-
-    @objc private func secondaryTapped() {
-        if currentPage == 2 {
-            if SessionManager.shared.isLoggedIn {
-                if let action = onRequestBrowse { action() } else { finish() }
-            } else {
-                if let action = onRequestLogin { action() } else { finish() }
-            }
-        }
     }
 
     // MARK: - 退出

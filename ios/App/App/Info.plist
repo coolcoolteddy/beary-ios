@@ -60,19 +60,19 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。</string>
+	<string>Beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>beary 需要使用相机，以便为日记拍摄图片。</string>
+	<string>Beary 需要使用相机，以便为日记拍摄图片。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。</string>
+	<string>Beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>beary 需要保存图片到相册。</string>
+	<string>Beary 需要保存图片到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>beary 需要访问相册，以便为日记添加图片。</string>
+	<string>Beary 需要访问相册，以便为日记添加图片。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>beary 需要使用位置，以便为日记添加地点和天气（精确位置只用于本次天气查询，会发送到服务器；日记地点会保存经纬度，用于按当前语言显示地名）。</string>
+	<string>Beary 需要使用位置，以便为日记添加地点和天气（精确位置会经 Beary 服务器中转发送给天气服务 Open-Meteo 查询天气，地名解析会把坐标发送给 Apple；日记地点会保存经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引）。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。</string>
+	<string>Beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_beary-sync._tcp</string>

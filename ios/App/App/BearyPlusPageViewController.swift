@@ -603,7 +603,9 @@ final class BearyPlusPageViewController: UIViewController {
         guard let pricePerDayLabel else { return }
         switch selectedPlan {
         case .lifetime:
-            pricePerDayLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
+            // 「一次买断」只在底部续费行说一遍；日均行留占位保卡高恒定。
+            pricePerDayLabel.text = " "
+            pricePerDayLabel.isAccessibilityElement = false
         case .monthly, .yearly:
             guard let value = effectivePrice(for: selectedPlan)?.value else {
                 // 价格未拉到：留一行占位保卡高恒定，不写日均金额。

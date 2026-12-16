@@ -93,8 +93,8 @@ extension BearySettingsViewController {
     /// 账号、会员与设置不在清除范围；同步云端那份也不在这次清除里。
     @objc func clearLocalDataButtonTapped() {
         guard !BearyClearLocalDataState.isRunning else { return }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.title", comment: ""), message: NSLocalizedString("settings.clear_local_data.message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("common.confirm", comment: ""), style: .destructive, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.continue", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.verifyThenConfirmClearLocalData()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
