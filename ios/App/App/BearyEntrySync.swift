@@ -165,6 +165,27 @@ final class BearyEntrySync {
     /// 只存状态与失败腿标题，不存内容；切号不清（按账号键隔离）。
     var publishedSyncStates: [Int: BearySyncState] = [:]
     var publishedFailedLegTitles: [Int: [String]] = [:]
+    /// 本轮失败的大白话原因（主线程快照，按账号隔离；空即没失败）。
+    /// 此前失败原因在 .failure 分支被直接丢弃，用户只看到「同步失败」，
+    /// 不知道哪条路、为什么——本字段把路＋腿＋原因一起带出来。
+    var publishedSyncFailureTexts: [Int: String] = [:]
+    var currentSyncFailureText: String?
+    /// 正在同步的腿标题（主线程快照）：同步页状态行据此写清在同步什么。
+    var publishedSyncingLegTitles: [Int: [String]] = [:]
+    /// 本轮开始时间（主线程快照）：同步页状态行显示已用秒数，
+    /// 卡住时一眼能看出卡了多久。
+    var publishedSyncStartedAt: [Int: Date] = [:]
+    /// 队列侧失败原因（publish 时算进快照；重跑 kick 与成功时清）。
+    var diaryFailureReasonText: String?
+    var trashFailureReasonText: String?
+    /// 队列侧本轮开始时间（publish 时推快照）。
+    var syncRoundStartedAtByAccount: [Int: Date] = [:]
+    /// 腿看门狗：单腿超过上限还没收尾即判失败落终态，不许无限
+    /// 「正在同步」。WebDAV/Dropbox 整轮串行请求、CloudKit 引擎
+    /// 等待都没有轮次级上限，一条半死不活的路能转几十分钟。
+    static let legTimeoutSeconds: TimeInterval = 300
+    var diaryWatchdogWorkItems: [Int: DispatchWorkItem] = [:]
+    var trashWatchdogWorkItems: [Int: DispatchWorkItem] = [:]
 
     /// 各账号最近一轮 kick 定下的路（只在同步串行队列上写，锁保护读）：
     /// 组合态与上次同步时间据此判断回收站腿是否参与（iCloud 路不跑
@@ -207,6 +228,25 @@ final class BearyEntrySync {
         guard let accountId = displayAccountId else { return [] }
         if accountId != SessionManager.localAccountId { return currentFailedLegTitles }
         return publishedFailedLegTitles[accountId] ?? []
+    }
+
+    /// 展示用失败原因全文（路＋腿＋大白话原因），口径同 displaySyncState。
+    var displaySyncFailureText: String? {
+        guard let accountId = displayAccountId else { return nil }
+        if accountId != SessionManager.localAccountId { return currentSyncFailureText }
+        return publishedSyncFailureTexts[accountId]
+    }
+
+    /// 展示用正在同步的腿标题，口径同 displaySyncState。
+    var displaySyncingLegTitles: [String] {
+        guard let accountId = displayAccountId else { return [] }
+        return publishedSyncingLegTitles[accountId] ?? []
+    }
+
+    /// 展示用本轮开始时间，口径同 displaySyncState。
+    var displaySyncStartedAt: Date? {
+        guard let accountId = displayAccountId else { return nil }
+        return publishedSyncStartedAt[accountId]
     }
 
     /// 当前展示账号最近一轮的路（设置页状态行读；身份未确认时 .local）。

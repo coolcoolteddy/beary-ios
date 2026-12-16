@@ -54,6 +54,44 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 从子页回来即刷新行尾状态，不留进页时的旧快照。
         refreshUnsyncedCount()
         render()
+        startElapsedTimerIfNeeded()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+    }
+
+    /// 同步中状态行的已用秒数每秒刷新（只改那一行文字，不整页重刷）。
+    private var elapsedTimer: Timer?
+    private weak var syncElapsedLabel: UILabel?
+
+    private func startElapsedTimerIfNeeded() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        guard BearyEntrySync.shared.displaySyncState == .syncing else { return }
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if BearyEntrySync.shared.displaySyncState != .syncing {
+                self.elapsedTimer?.invalidate()
+                self.elapsedTimer = nil
+                self.render()
+                return
+            }
+            self.syncElapsedLabel?.text = self.syncingDetailText()
+        }
+    }
+
+    private func syncingDetailText() -> String {
+        let legs = BearyEntrySync.shared.displaySyncingLegTitles
+            .joined(separator: " · ")
+        let elapsed = BearyEntrySync.shared.displaySyncStartedAt
+            .map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
+        return String(
+            format: NSLocalizedString("settings.sync.syncing_elapsed_format", comment: ""),
+            legs, elapsed
+        )
     }
 
     /// 未同步篇数（持久 outbox 脏表里的待推篇）：
@@ -82,6 +120,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     @objc private func syncStateChanged() {
         render()
+        if isViewLoaded, view.window != nil { startElapsedTimerIfNeeded() }
     }
 
     private func onOffDetail(isOn: Bool) -> String {
@@ -104,6 +143,38 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 顶部动态组：只有待同步／冲突副本时出现，平时整组消失、
         // 下面上移。待同步点开立即传；冲突副本只在同步页处理。
         var dynamicRows: [UIView] = []
+        // 当前状态行：同步中写清走哪条路、在同步什么、已用多久；
+        // 失败写清哪条路、为什么，点开重试。平时整行不出现。
+        let syncState = BearyEntrySync.shared.displaySyncState
+        if syncState == .syncing || syncState == .failed {
+            let road = BearyEntrySync.roadDisplayName(BearyEntrySync.shared.currentRoadKind)
+            let title = syncState == .syncing
+                ? String(format: NSLocalizedString("settings.sync.syncing_via_format", comment: ""), road)
+                : String(format: NSLocalizedString("settings.sync.failed_via_format", comment: ""), road)
+            let detail = syncState == .syncing
+                ? syncingDetailText()
+                : (BearyEntrySync.shared.displaySyncFailureText
+                    ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: ""))
+            let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+            titleLabel.text = title
+            let detailLabel = makeLabel(
+                font: BearyDynamicType.captionFont(),
+                color: syncState == .failed ? BearyColors.deepOrangeText : BearyColors.gray,
+                lines: 0
+            )
+            detailLabel.text = detail
+            if syncState == .syncing { syncElapsedLabel = detailLabel }
+            let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+            textStack.axis = .vertical
+            textStack.spacing = BearySpace.xs
+            textStack.alignment = .fill
+            dynamicRows.append(BearySettingsUI.makeTappableRow(
+                content: BearySettingsUI.makeNavContent(titleView: textStack),
+                accessibilityLabel: title,
+                accessibilityValue: detail,
+                target: self, action: #selector(syncNowTapped), pressStyle: .buttonAlpha
+            ))
+        }
         if unsyncedCount > 0,
            BearySyncPreferences.unsyncedBadge || BearyDevPreviewState.unsyncedPreview {
             let title = String(
