@@ -69,9 +69,8 @@ enum BearyBatchOperations {
         !entry.isDeviceOnly && !entry.isLocalOrigin
     }
 
-    private static func needsServer(_ entry: Entry) -> Bool {
-        SessionManager.shared.currentUser != nil && !entry.isDeviceOnly && !entry.isLocalOrigin
-    }
+    // 本地先行（批2 D）：同步路由永不选 Beary 服务器路，
+    // 批量写只落本地桶靠同步路对账，不直写服务器。
 
     /// 六件套（上下文变体由调用方替换收藏/暗格两项）。
     /// 顺序 2026-12-14 Li 定：移动、标签、收藏、置顶、暗格、删除（危险最后）。
@@ -157,7 +156,23 @@ enum BearyBatchOperations {
     private static func localUpsert(_ entry: Entry, completion: @escaping (Bool) -> Void) {
         let account = accountId
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-            let ok = BearyEntrySyncStore.upsertEntry(accountId: account, entry: entry)
+            // 字段级写：盘上已有此篇时以盘上最新版为底，只叠批量
+            // 操作改的置顶/暗格/标签三组字段并 bump updatedAt，
+            // 列表里的旧副本不整篇覆盖本地新正文。盘上无此篇才
+            // 整篇落盘（列表篇即完整篇）。
+            var toSave = entry
+            if let entryId = entry.id, !entryId.isEmpty,
+               let existing = BearyEntrySyncStore.loadEntries(accountId: account, byIds: [entryId])?
+                .first(where: { $0.id == entryId }) {
+                toSave = existing
+                toSave.pinned = entry.pinned
+                toSave.pinnedAt = entry.pinnedAt
+                toSave.archived = entry.archived
+                toSave.archivedAt = entry.archivedAt
+                toSave.tags = entry.tags
+            }
+            toSave.updatedAt = max(Date.nowMs, (toSave.updatedAt ?? 0) + 1)
+            let ok = BearyEntrySyncStore.upsertEntry(accountId: account, entry: toSave)
             DispatchQueue.main.async { completion(ok) }
         }
     }
@@ -339,14 +354,18 @@ enum BearyBatchOperations {
             guard !newTags.isEmpty else { done(false); return }
             // 免费标签上限 10：新建标签触上限拦截弹 Plus，保留选择。
             if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-                BearyAPI.shared.fetchMyTags { result in
-                    DispatchQueue.main.async {
-                        var existing: Set<String> = []
-                        if case .success(let tags) = result {
-                            existing = Set(tags.map { $0.tag.lowercased() })
-                        } else {
-                            existing = Set(entries.flatMap { $0.tags ?? [] }.map { $0.lowercased() })
+                // 本地聚合计数（批2 C/D）：本地桶全部篇标签并集，
+                // 不拉服务器；暗格/上锁篇只数个数不露名（同标签
+                // 选择器口径）。
+                let account = accountId
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var existing = Set<String>()
+                    for entry in BearyDiaryBookStore.localEntries(accountId: account) {
+                        for tag in entry.tags ?? [] where !tag.isEmpty {
+                            existing.insert(tag.lowercased())
                         }
+                    }
+                    DispatchQueue.main.async {
                         let creating = newTags.filter { !existing.contains($0.lowercased()) }
                         if existing.count + creating.count > 10 {
                             BearyPlusGate.presentPlusPage(from: host)
@@ -398,29 +417,14 @@ enum BearyBatchOperations {
         }
     }
 
-    /// 标签等字段落盘：本地 upsert + 服务端 updateEntry（只留本机/游客不发）。
+    /// 标签等字段落盘：只落本地桶（批2 D），本地成功即成功，
+    /// 不直写服务器、失败不回滚本地改动；同步路后台对账。
     private static func saveEntryFields(_ updated: Entry, original: Entry,
                                         completion: @escaping (Bool) -> Void) {
         guard let entryId = updated.id, !entryId.isEmpty else { completion(false); return }
+        _ = entryId
         localUpsert(updated) { localOk in
-            guard localOk else { completion(false); return }
-            guard needsServer(updated) else { completion(true); return }
-            BearyAPI.shared.updateEntry(
-                id: entryId, content: updated.content ?? "", images: updated.images ?? [],
-                weather: updated.weather, quoteId: updated.quoteId, title: updated.title,
-                mentionedUserId: updated.mentionedUserId,
-                locationName: updated.locationName, locationDistrict: updated.locationDistrict,
-                locationLatitude: updated.locationLatitude, locationLongitude: updated.locationLongitude,
-                temperature: updated.temperatureC, liveVideos: updated.liveVideos,
-                tags: updated.tags ?? []) { result in
-                DispatchQueue.main.async {
-                    if case .success = result {
-                        completion(true)
-                    } else {
-                        localUpsert(original) { _ in completion(false) }
-                    }
-                }
-            }
+            completion(localOk)
         }
     }
 
@@ -451,21 +455,9 @@ enum BearyBatchOperations {
             var updated = entry
             updated.archived = archived ? 1 : 0
             updated.archivedAt = archived ? Date.nowMs : nil
+            _ = entryId
             localUpsert(updated) { localOk in
-                guard localOk else { completion(false); return }
-                guard needsServer(entry) else { completion(true); return }
-                let call: (@escaping (Result<BearyAPI.ArchiveResponse, APIError>) -> Void) -> Void =
-                    archived ? { BearyAPI.shared.archiveEntry(id: entryId, completion: $0) }
-                             : { BearyAPI.shared.unarchiveEntry(id: entryId, completion: $0) }
-                call { result in
-                    DispatchQueue.main.async {
-                        if case .success = result {
-                            completion(true)
-                        } else {
-                            localUpsert(entry) { _ in completion(false) }
-                        }
-                    }
-                }
+                completion(localOk)
             }
         }
         let rollback: Step = { entry, completion in
@@ -565,35 +557,17 @@ enum BearyBatchOperations {
             updated.pinned = 1
             updated.pinnedAt = Date.nowMs
             localUpsert(updated) { localOk in
-                guard localOk else { completion(false); return }
-                guard needsServer(entry) else {
+                if localOk {
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: true)
-                    completion(true)
-                    return
                 }
-                BearyAPI.shared.pinEntry(id: entryId) { result in
-                    DispatchQueue.main.async {
-                        if case .success = result {
-                            BearyDiaryPin.notePinResult(entryId: entryId, pinned: true)
-                            completion(true)
-                        } else {
-                            localUpsert(entry) { _ in completion(false) }
-                        }
-                    }
-                }
+                completion(localOk)
             }
         }
         let rollback: Step = { entry, completion in
             guard let entryId = entry.id else { completion(true); return }
             localUpsert(entry) { _ in
                 BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
-                if needsServer(entry) {
-                    BearyAPI.shared.unpinEntry(id: entryId) { _ in
-                        DispatchQueue.main.async { completion(true) }
-                    }
-                } else {
-                    completion(true)
-                }
+                completion(true)
             }
         }
         runSequential(entries: targets, step: step, rollback: rollback) { ok in

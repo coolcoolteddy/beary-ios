@@ -331,6 +331,28 @@ final class BearyTagEntriesViewController: UIViewController {
         // 刷新时才出 3 行骨架卡，快照已画出／静默刷新不盖真实内容。
         // 纯本地直接显示（Li 2026-12-16）：首屏不出骨架行，
         // 数据回来直接画；showingSkeleton 恒 false。
+        // 本地先行（批2 C）：后台本地桶聚合先画，服务器后台并集
+        // 合并（成功分支已有本地独有并集）；断网保留本地行。
+        let paintTag = tag
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let local = BearyDiaryBookStore.visibleLocalEntries(
+                accountId: SessionManager.localAccountId)
+                .filter { ($0.tags ?? []).contains(paintTag) }
+            DispatchQueue.main.async {
+                guard let self = self, self.tag == paintTag, !local.isEmpty else { return }
+                let remoteIds = Set(self.entries.compactMap { $0.id })
+                let fresh = local.filter { entry in
+                    guard let entryId = entry.id else { return true }
+                    return !remoteIds.contains(entryId)
+                }
+                guard !fresh.isEmpty else { return }
+                self.entries = self.pinnedFirstOrder(self.entries + fresh)
+                self.loadFailed = false
+                self.tableView.reloadData()
+                self.refreshStateLabel()
+                self.updateLoadMoreFooter()
+            }
+        }
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／reload／指示器
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
@@ -383,8 +405,9 @@ final class BearyTagEntriesViewController: UIViewController {
                         self.updateLoadMoreFooter()
                         return
                     }
-                    // 静默刷新失败留快照、不亮失败态；首拉失败才亮失败态。
-                    if !silent {
+                    // 静默刷新失败留快照、不亮失败态；本地/快照已有行
+                    // 时首拉失败也不亮失败态（批2 C）。
+                    if !silent && self.entries.isEmpty {
                         self.loadFailed = true
                     }
                     // 骨架曾出过时须整表重载，否则 3 行骨架会一直留在失败态后。
@@ -599,6 +622,13 @@ final class BearyTagEntriesViewController: UIViewController {
 
     /// 引用卡点按：只给引用 id，先拉单篇再进详情；拉失败 toast，不进空详情。
     private func openQuotedEntry(quoteId: String) {
+        // 本地先行：本地桶有此篇（非暗格）直接进详情，不拉服务器。
+        if let local = BearyEntrySyncStore.loadEntries(
+            accountId: SessionManager.localAccountId, byIds: [quoteId])?
+            .first(where: { $0.id == quoteId && !$0.isArchived }) {
+            onOpenEntry?(local)
+            return
+        }
         BearyAPI.shared.fetchEntry(id: quoteId) { [weak self] result in
             guard let self = self else { return }
             switch result {

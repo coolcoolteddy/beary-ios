@@ -347,7 +347,62 @@ extension BearyDiaryCardCell {
         // 旧回包在写缓存前即丢弃，不得写入当前（新号）桶。
         let requestBucket = BearyDiaryCardCell.currentQuoteBucket()
         let requestGeneration = BearyDiaryCardCell.quoteFetchGeneration
-        BearyAPI.shared.fetchEntry(id: quoteIdValue) { [weak self] result in
+        // 本地先行（批2 C）：先后台查本地桶，命中（非暗格/上锁）
+        // 直接呈现不拉服务器；未命中才服务器后台补，失败占位重试。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let localAny = BearyEntrySyncStore.loadEntries(
+                accountId: SessionManager.localAccountId, byIds: [quoteIdValue])?
+                .first(where: { $0.id == quoteIdValue })
+            let local = localAny.flatMap { (!$0.isArchived && !$0.isFaceLocked) ? $0 : nil }
+            DispatchQueue.main.async {
+                guard requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
+                      requestGeneration == BearyDiaryCardCell.quoteFetchGeneration else { return }
+                if localAny != nil && local == nil {
+                    // 本地有此篇但已暗格/上锁：不走服务器补拉绕过滤镜，
+                    // 直接占位。
+                    BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
+                    guard let strongSelf = self, strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    strongSelf.quoteAwaitingId = nil
+                    strongSelf.quoteTapId = quoteIdValue
+                    strongSelf.quoteTapGoneOrLocked = true
+                    strongSelf.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                    strongSelf.quoteView.isHidden = false
+                    strongSelf.updateDiaryStackSpacing()
+                    strongSelf.onNeedsRowReload?()
+                    return
+                }
+                if let local = local {
+                    BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
+                    BearyDiaryCardCell.quoteFailedIds.remove(quoteIdValue)
+                    guard BearyDiaryCardCell.storeQuote(local, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else { return }
+                    guard let strongSelf = self else { return }
+                    strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
+                    guard strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    strongSelf.presentQuoteCard(
+                        authorName: strongSelf.displayAuthorName(local.authorName),
+                        authorAvatar: local.authorAvatar,
+                        content: local.content ?? "",
+                        images: local.images ?? [],
+                        dims: local.imgDims,
+                        createdAt: local.createdAt,
+                        isPublic: local.isPublic == true,
+                        gone: nil,
+                        locked: nil,
+                        quoteId: quoteIdValue,
+                        hostId: hostEntryIdValue,
+                        quoteAuthorId: local.authorId,
+                        quoteIsMine: local.isMine,
+                        hostIsPublic: entry.isPublic == true,
+                        quotePublishedAt: local.publishedAt,
+                        authorHandle: local.authorHandle,
+                        quoteVisibility: local.visibility,
+                        quoteTimeZone: local.diaryTimeZone
+                    )
+                    strongSelf.updateDiaryStackSpacing()
+                    strongSelf.onNeedsRowReload?()
+                    return
+                }
+                BearyAPI.shared.fetchEntry(id: quoteIdValue) { [weak self] result in
             DispatchQueue.main.async {
                 // 过期回包：不写缓存、不落卡、不记失败；也不清在途位——
                 // 该位可能已属新代次同 id 请求，清掉会让新请求被误判为未在途而重复发。
@@ -401,6 +456,8 @@ extension BearyDiaryCardCell {
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
                     strongSelf.onNeedsRowReload?()
+                }
+            }
                 }
             }
         }
