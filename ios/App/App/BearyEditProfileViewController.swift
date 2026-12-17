@@ -276,6 +276,28 @@ class BearyEditProfileViewController: UIViewController {
         return buttonValue
     }()
 
+    /// 黄脸动态层（Li 2026-12-18）：盖在 avatarImageView 上播，
+    /// 静态图留兜底；选照片/存量其他包时藏。
+    let animatedAvatarView: BearyWinkfoldAnimatedAvatarView = {
+        let view = BearyWinkfoldAnimatedAvatarView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.isHidden = true
+        return view
+    }()
+
+    func setAnimatedAvatar(slug: String?) {
+        if animatedAvatarView.superview == nil {
+            avatarImageView.addSubview(animatedAvatarView)
+            NSLayoutConstraint.activate([
+                animatedAvatarView.topAnchor.constraint(equalTo: avatarImageView.topAnchor),
+                animatedAvatarView.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
+                animatedAvatarView.trailingAnchor.constraint(equalTo: avatarImageView.trailingAnchor),
+                animatedAvatarView.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor),
+            ])
+        }
+        animatedAvatarView.configure(slug: slug)
+    }
+
     /// 头像外框口径（Li 2026-12-16）：默认头像（Winkfold 原样形状）不套
     /// 外框、完整外形显示；自定义头像保留圆形外框裁切。
     func applyAvatarFrame(isDefaultAvatar: Bool) {
@@ -427,6 +449,7 @@ class BearyEditProfileViewController: UIViewController {
            let localAvatarImage = UIImage(data: localAvatarData) {
             applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(localAvatarData))
             avatarImageView.image = localAvatarImage
+            setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: localAvatarData))
         } else if let avatarPath = initialAvatarUrl, !avatarPath.isEmpty {
             if avatarPath.hasPrefix("data:"),
                let commaIndex = avatarPath.firstIndex(of: ","),
@@ -436,13 +459,16 @@ class BearyEditProfileViewController: UIViewController {
                 // BearyImageURLs.avatarURL 遇 data: 会返回 nil，故这里直接解码显示。
                 applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(avatarData))
                 avatarImageView.image = avatarImage
+                setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: avatarData))
             } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
                 applyAvatarFrame(isDefaultAvatar: false)
+                setAnimatedAvatar(slug: nil)
                 avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil)
             }
         } else {
             applyAvatarFrame(isDefaultAvatar: true)
             avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
+            setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
         }
         updateDynamicLayerColors()
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名——首屏直接带初值，

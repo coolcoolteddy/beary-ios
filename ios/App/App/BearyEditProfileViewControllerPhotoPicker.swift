@@ -101,6 +101,7 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
                     strongSelf.pendingAvatarData = jpegData
                     strongSelf.avatarChanged = true
                     strongSelf.applyAvatarFrame(isDefaultAvatar: false)
+                    strongSelf.setAnimatedAvatar(slug: nil)
                     strongSelf.avatarImageView.image = cropped
                 }
             }

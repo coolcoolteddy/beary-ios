@@ -89,6 +89,11 @@ extension BearySettingsViewController {
         let title = user.displayName ?? user.email ?? "ID \(user.id ?? 0)"
         avatarInitialLabel.text = String(title.prefix(1))
         avatarContainer.addSubview(avatarImageView)
+        // 黄脸动态层（Li 2026-12-18）：本人已选黄脸时盖静态图播。
+        let animatedAvatarView = BearyWinkfoldAnimatedAvatarView()
+        animatedAvatarView.translatesAutoresizingMaskIntoConstraints = false
+        animatedAvatarView.isHidden = true
+        avatarContainer.addSubview(animatedAvatarView)
         avatarContainer.addSubview(avatarInitialLabel)
         NSLayoutConstraint.activate([
             avatarContainer.widthAnchor.constraint(equalToConstant: 36),
@@ -97,10 +102,18 @@ extension BearySettingsViewController {
             avatarImageView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
             avatarImageView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
             avatarImageView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
+            animatedAvatarView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
+            animatedAvatarView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
+            animatedAvatarView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
+            animatedAvatarView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
             avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
             avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
         ])
-        if let url = BearyAvatarLocal.ownAvatarURL(serverPath: user.avatar, accountId: user.id) {
+        if let slug = BearyAvatarLocal.ownDoodlesSlug(accountId: user.id) {
+            avatarInitialLabel.isHidden = true
+            avatarImageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
+            animatedAvatarView.configure(slug: slug)
+        } else if let url = BearyAvatarLocal.ownAvatarURL(serverPath: user.avatar, accountId: user.id) {
             // 有头像 URL 时先藏首字母（图到了只显图）；bearySetImage 无成功
             // 回调，加载失败时靠 onFailure 把字母放回来继续兜底。
             avatarInitialLabel.isHidden = true

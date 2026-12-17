@@ -23,6 +23,7 @@ extension BearyDiaryCardCell {
         quoteView.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
         avatarContainer.addSubview(avatarInitialLabel)
         avatarContainer.addSubview(avatarImageView)
+        avatarContainer.addSubview(animatedAvatarView)
         avatarContainer.addSubview(avatarRetryButton)
         contentView.addSubview(avatarContainer)
         contentView.addSubview(headerStack)
@@ -196,6 +197,10 @@ extension BearyDiaryCardCell {
             avatarImageView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
             avatarImageView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
             avatarImageView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
+            animatedAvatarView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
+            animatedAvatarView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
+            animatedAvatarView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
+            animatedAvatarView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
             avatarRetryButton.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
             avatarRetryButton.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
             avatarRetryButton.widthAnchor.constraint(equalToConstant: 44),

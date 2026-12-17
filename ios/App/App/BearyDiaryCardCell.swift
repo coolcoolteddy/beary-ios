@@ -259,6 +259,14 @@ class BearyDiaryCardCell: UITableViewCell {
         return v
     }()
 
+    /// 黄脸动态层（Li 2026-12-18）：本人已选黄脸时盖静态图播。
+    let animatedAvatarView: BearyWinkfoldAnimatedAvatarView = {
+        let v = BearyWinkfoldAnimatedAvatarView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.isHidden = true
+        return v
+    }()
+
     /// 头像失败重试钮（清单第 13 项）：放 avatarContainer 内（avatarImageView 的兄弟层，
     /// 不拦截作者点按手势；隐藏时不占交互），失败时亮、点按重载头像。
     lazy var avatarRetryButton: BearyFeedRetryButton = {
@@ -1037,6 +1045,7 @@ class BearyDiaryCardCell: UITableViewCell {
         // 游客态复位：回应行默认显（G1-07 提示条已删，游客点按操作即弹登录门）。
         emoteFlowView.isHidden = false
         avatarImageView.bearySetImage(url: nil, placeholder: nil)
+        animatedAvatarView.configure(slug: nil)
         avatarInitialLabel.text = nil
         avatarRetryButton.isHidden = true
         avatarRetryButton.retryURL = nil
