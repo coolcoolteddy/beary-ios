@@ -455,6 +455,9 @@ enum BearyBatchOperations {
             var updated = entry
             updated.archived = archived ? 1 : 0
             updated.archivedAt = archived ? Date.nowMs : nil
+            // bump updatedAt（单调）：同步推只认 updatedAt 变大，
+            // 不 bump 批量暗格标记推不出去（单篇面板同口径）。
+            updated.updatedAt = max(Date.nowMs, (entry.updatedAt ?? 0) + 1)
             _ = entryId
             localUpsert(updated) { localOk in
                 completion(localOk)
@@ -463,6 +466,10 @@ enum BearyBatchOperations {
         let rollback: Step = { entry, completion in
             var reverted = entry
             reverted.archived = archived ? 0 : 1
+            reverted.archivedAt = entry.archivedAt
+            // 回滚/撤销本身也是新改动：bump 让同步路推回原态，
+            // 不恢复旧 updatedAt（否则对端已收到的暗格态撤不回）。
+            reverted.updatedAt = max(Date.nowMs + 1, (entry.updatedAt ?? 0) + 2)
             localUpsert(reverted) { _ in completion(true) }
         }
         runSequential(entries: entries, step: step, rollback: rollback) { ok in

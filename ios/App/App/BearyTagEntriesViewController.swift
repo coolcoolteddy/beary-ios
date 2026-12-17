@@ -45,6 +45,7 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 本轮首拉服务器已成功：本地先画回调迟到时只叠加合并，
     /// 不拿本地完整集整表替换刚并集好的服务器行。
     private var firstPageNetworkSucceeded = false
+    private var tagLoadStartedAtMs: Int = 0
     private var hasMore = true
     private var loadFailed = false
     private var loadMoreFailed = false
@@ -326,6 +327,7 @@ final class BearyTagEntriesViewController: UIViewController {
         guard !loading else { return }
         loading = true
         firstPageNetworkSucceeded = false
+        tagLoadStartedAtMs = Date.nowMs
         loadFailed = false
         loadMoreFailed = false
         updateLoadMoreFooter()
@@ -346,14 +348,37 @@ final class BearyTagEntriesViewController: UIViewController {
             let local = localResult.entries.filter { ($0.tags ?? []).contains(paintTag) }
             DispatchQueue.main.async {
                 guard let self = self, self.tag == paintTag,
-                      self.tagCacheBucket == paintBucket else { return }
+                      self.tagCacheBucket == paintBucket else {
+                    // 切号换桶后旧回调作废：释放 loading 并按新桶重拉，
+                    // 免首拉被 guard 挡住后 loading 永久卡住。
+                    if let self = self {
+                        self.loading = false
+                        self.loadTagSnapshotOrRefresh()
+                    }
+                    return
+                }
+                // 本地完整：首屏以本地为准，不打服务器（本地化第四批）；
+                // 不完整才后台并集补旧篇。
+                if !localResult.complete {
+                    self.fetchTagFirstPageFromServer(silent: silent, paintTag: paintTag)
+                } else {
+                    self.loading = false
+                    self.hasMore = false
+                }
                 let merged: [Entry]
                 if localResult.complete, !self.firstPageNetworkSucceeded {
                     // 本地完整为准整表纠正：本地编辑、进暗格、去
                     // 标签的旧行断网即纠正（含本地已无此标签篇时
                     // 清空旧行）；服务器成功后迟到的本地回调不走
-                    // 这里，免盖掉刚并集的服务器行。
-                    merged = self.pinnedFirstOrder(local)
+                    // 这里，免盖掉刚并集的服务器行。快照算完后刚插进
+                    // 表的新篇（本地快照里还没有）保留。
+                    let localIds = Set(local.compactMap { $0.id })
+                    let justAdded = self.entries.filter { entry in
+                        guard let entryId = entry.id else { return false }
+                        return !localIds.contains(entryId)
+                            && (entry.updatedAt ?? 0) >= self.tagLoadStartedAtMs
+                    }
+                    merged = self.pinnedFirstOrder(local + justAdded)
                 } else {
                     // 本地不完整（或服务器已成功）只叠加：同 id
                     // 本地 updatedAt 更新者胜（本地编辑纠正旧行），
@@ -390,7 +415,11 @@ final class BearyTagEntriesViewController: UIViewController {
                         "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0)):\($0.updatedAt ?? 0):\($0.pinned ?? 0):\(($0.tags ?? []).joined(separator: ","))"
                     }
                 }
-                guard signature(merged) != signature(self.entries) else { return }
+                guard signature(merged) != signature(self.entries) else {
+                    self.refreshStateLabel()
+                    self.updateLoadMoreFooter()
+                    return
+                }
                 let anchor = self.captureScrollAnchor()
                 self.entries = merged
                 self.loadFailed = false
@@ -399,6 +428,9 @@ final class BearyTagEntriesViewController: UIViewController {
                 self.updateLoadMoreFooter()
             }
         }
+    }
+
+    private func fetchTagFirstPageFromServer(silent: Bool, paintTag: String) {
         // 功能本地化续查 14：游客／本地路不打服务器，本地先行已画
         // 本地桶整表为准（本地完整口径由 #3722 覆盖，此处补其余非云路）；
         // 本地整表已全量画出，不留服务端分页。
@@ -416,6 +448,7 @@ final class BearyTagEntriesViewController: UIViewController {
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.tag == paintTag else { self.loading = false; return }
                 self.loading = false
                 let wasShowingSkeleton = self.showingSkeleton
                 self.showingSkeleton = false

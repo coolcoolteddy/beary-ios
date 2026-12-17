@@ -111,12 +111,9 @@ extension BearyEntrySync {
     /// the peer already holds, not a full sync). Other ids resolve the road
     /// normally; a LAN fetch failure falls through to the pending-refetch
     /// queue exactly like a cloud failure.
-    /// 注意：下面 BearyAPI.shared 的回补是刻意保留的，不在本地路守卫之列——
-    /// 它是发布后单篇补拉（upsertPublished）：云端路发布的篇靠它把 store
-    /// 副本落盘；拦掉它，云端路发布的篇永不到本地 store（时间线仍能从服务
-    /// 端直读，但离线 store 副本就丢了）。本地路守卫只管两条同步腿的页拉
-    /// 取（见 fetchDiaryPageEntries／fetchTrashPageEntries），不管这条
-    /// 发布补拉路。
+    /// 本地路（无 transport）不回退 Beary 服务器（本地化第四批）：
+    /// 发布已本地落盘，单篇回补直接读本地桶；本地也没有就本地失败
+    /// （补拉待办按 attempts 触顶摘除），不向服务器发请求。
     func fetchEntryOnRoad(id: String, accountId: Int, completion: @escaping (Result<Entry, APIError>) -> Void) {
         if BearyLANIdMap.isLanId(id),
            let lan = testTransportOverride ?? BearySyncRouter.lanTransport(for: accountId),
@@ -134,7 +131,24 @@ extension BearyEntrySync {
                 })
             }
         } else {
-            BearyAPI.shared.fetchEntry(id: id, completion: completion)
+            // 本地路：后台读本地桶按 id 取篇（发布已落盘，命中即成功；
+            // 未命中本地失败，不回退服务器）。
+            DispatchQueue.global(qos: .userInitiated).async {
+                let bucketHit = BearyEntrySyncStore.loadReadableEntries(
+                    accountId: accountId, byIds: [id])?.first
+                let localHit = BearyEntrySyncStore.loadReadableEntries(
+                    accountId: SessionManager.localAccountId, byIds: [id])?.first
+                // 两桶同 id 取 updatedAt 较大者，不按桶优先级短路拿旧版。
+                let found = [bucketHit, localHit].compactMap { $0 }
+                    .max { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }
+                if let found {
+                    completion(.success(found))
+                } else {
+                    completion(.failure(.network(NSError(
+                        domain: "BearyEntrySync", code: 0,
+                        userInfo: [NSLocalizedDescriptionKey: "entry not in local store on local road"]))))
+                }
+            }
         }
     }
 

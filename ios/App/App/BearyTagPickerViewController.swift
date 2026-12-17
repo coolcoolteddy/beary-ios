@@ -276,9 +276,12 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
     private func loadMyTags() {
         // 本地先行（批2 C）：本地可见篇（滤暗格/上锁，标签名不
-        // 泄露）聚合标签+计数先出，服务器后台合并补齐；断网保留
-        // 本地列不亮失败。
+        // 泄露）聚合标签+计数先出；本地存档完整时不打服务器
+        // （本地化第四批），不完整才后台合并补齐旧篇标签；
+        // 断网保留本地列不亮失败。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
             var counts: [String: (tag: String, count: Int)] = [:]
             for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: SessionManager.localAccountId) {
                 for tag in entry.tags ?? [] where !tag.isEmpty {
@@ -290,15 +293,21 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                 .sorted { $0.count != $1.count ? $0.count > $1.count : $0.tag < $1.tag }
                 .map { BearyTag(tag: $0.tag, count: $0.count) }
             DispatchQueue.main.async {
-                guard let self = self, !local.isEmpty else { return }
+                guard let self = self else { return }
                 for item in local where !self.serverTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() })
                     && !self.localTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() }) {
                     self.localTags.append(item)
                 }
                 self.rebuildMyTags()
                 self.refreshTagList()
+                // 本地完整：标签以本地聚合为准，不发服务器请求。
+                guard !localComplete else { return }
+                self.fetchServerTags()
             }
         }
+    }
+
+    private func fetchServerTags() {
         BearyAPI.shared.fetchMyTags { [weak self] result in
             guard let self = self else { return }
             // 回包跑在 NSURLSession delegate 队列（后台线程）：直接碰 UI

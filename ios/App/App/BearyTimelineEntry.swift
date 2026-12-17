@@ -671,11 +671,21 @@ extension BearyTimelineViewController {
         }
         loadTimelineCachedOrRefresh()
         guard !entryId.isEmpty else { return }
-        BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
-            // 回调线程不固定，先回主线程再碰模型与表（upsertPublished 同款）。
+        // 本地化第四批：发布已本地落盘，单篇插顶读本地桶，
+        // 不再向 Beary 服务器单篇拉取（本地路/四路同口径）。
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let bucketHit = BearyEntrySyncStore.loadReadableEntries(
+                accountId: accountId, byIds: [entryId])?.first
+            let localHit = BearyEntrySyncStore.loadReadableEntries(
+                accountId: SessionManager.localAccountId, byIds: [entryId])?.first
+            // 两桶同 id 取 updatedAt 较大者，不按桶优先级短路拿旧版。
+            let entry = [bucketHit, localHit].compactMap { $0 }
+                .max { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard case .success(let entry) = result else { return }
+                guard let self = self, let entry,
+                      SessionManager.shared.currentUser?.id == accountId
+                        || SessionManager.shared.currentUser == nil else { return }
                 self.prependPublishedEntry(entry)
             }
         }
