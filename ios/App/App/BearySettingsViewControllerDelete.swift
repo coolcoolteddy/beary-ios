@@ -94,7 +94,7 @@ extension BearySettingsViewController {
     @objc func clearLocalDataButtonTapped() {
         guard !BearyClearLocalDataState.isRunning else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("common.continue", comment: ""), style: .destructive, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.clear_local_data.continue_action", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.verifyThenConfirmClearLocalData()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
@@ -109,7 +109,7 @@ extension BearySettingsViewController {
                 self.showToast(message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
                 return
             }
-            BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""), actions: [
+            BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_again_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""), actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive, handler: { [weak self] in
                     self?.performClearLocalData()
                 }),
