@@ -623,15 +623,16 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         outer.spacing = 0
         outer.setCustomSpacing(BearySpace.xs, after: titleRow)
         outer.setCustomSpacing(BearySpace.xs, after: weekdayRow)
-        outer.setCustomSpacing(8, after: gridViewport)
         addSubview(outer)
-        // 时间线再收紧（2026-12-12 Li 定）：日历卡上下内边距 12→8，
-        // 标题→星期、星期→日期 8→4，左右 16 不动。
+        // 日历上下空白收紧 v3（2026-12-17 Li 点头）：同步线到年月
+        // 视觉空 38→26（表头栈顶 12→4＋卡内顶 8→4），日期行到
+        // 日记日期 42→26（网格后距 8→0＋卡内底 8→0），共省 28；
+        // 日历内部星期/日期行与热区不动，左右 16 不动。
         NSLayoutConstraint.activate([
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.sm),
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
-            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
         // 圣诞积雪（2026-12-16 Li 定 v7/v8）：日期整块——年月标题与
