@@ -813,11 +813,11 @@ final class BearyFestivalFallTapDelegate: NSObject, UIGestureRecognizerDelegate 
 
 /// 圣诞帽（2026-12-16 Li 定 v3）：圣诞节日期间 App 内 logo 与 App
 /// 图标自动戴帽，过后自动摘。判定走节日表（12 月 1–25 日）；
-/// 开发者「节日期间」开关打开且当前节日期间为圣诞时同样戴，方便
-/// 随时测。图标切换走系统 alternate icon，系统确认弹窗删不掉，
-/// 故只在真正需要切换时调一次：默认图标才自动戴（用户自选的
-/// 自定义图标不覆盖），自动戴上的过后才自动摘（手动选的圣诞款
-/// 留着），手动改过图标的当季不再自动切换、不跟用户打架。
+/// 开发者「节日期间」开关打开时同样戴，方便随时测。图标切换走
+/// 系统 alternate icon，系统确认弹窗删不掉，故只在真正需要切换
+/// 时调：只要当前是默认图标，节日期间就戴帽（2026-12-18 Li 定），
+/// 不被历史记账挡住，戴失败下次回前台重试；用户自选的自定义
+/// 图标不覆盖、不打架，之后切回默认季节内照样戴上。
 enum BearyChristmasHat {
     static let alternateIconName = "AppIconChristmas"
     private static let autoAppliedKey = "beary_christmas_icon_auto"
@@ -838,23 +838,27 @@ enum BearyChristmasHat {
     }
 
     /// 回前台时对齐图标：该戴戴、该摘摘，已是目标态直接返回，
-    /// 不反复弹系统弹窗。
+    /// 不反复弹系统弹窗。默认图标季节内无条件戴帽（2026-12-18
+    /// Li 定）：不看 handledSeason 历史记账，成功才记账，失败
+    /// 下次回前台重试；自定义图标不覆盖、也不写已处理记账，
+    /// 切回默认后季节内仍能戴上。
     static func applyIconIfNeeded() {
         let app = UIApplication.shared
         guard app.supportsAlternateIcons else { return }
         let defaults = UserDefaults.standard
         if isChristmasPeriod {
-            let season = Calendar.current.component(.year, from: Date())
-            if isRealChristmas, defaults.integer(forKey: handledSeasonKey) == season { return }
-            guard app.alternateIconName == nil else {
-                // 用户自选了别的图标：当季不再自动戴。
-                if isRealChristmas { defaults.set(season, forKey: handledSeasonKey) }
-                return
-            }
-            if isRealChristmas { defaults.set(season, forKey: handledSeasonKey) }
-            defaults.set(true, forKey: autoAppliedKey)
+            // 已戴帽或用户自选自定义图标：不动。
+            guard app.alternateIconName == nil else { return }
             app.setAlternateIconName(alternateIconName) { error in
-                if error != nil { defaults.set(false, forKey: autoAppliedKey) }
+                if error == nil {
+                    defaults.set(true, forKey: autoAppliedKey)
+                    if isRealChristmas {
+                        defaults.set(Calendar.current.component(.year, from: Date()),
+                                     forKey: handledSeasonKey)
+                    }
+                } else {
+                    defaults.set(false, forKey: autoAppliedKey)
+                }
             }
         } else {
             // 节后一律摘帽（2026-12-17 Li 定）：存量手动选了圣诞款的
@@ -865,14 +869,11 @@ enum BearyChristmasHat {
         }
     }
 
-    /// 设置页手动选图标成功后记账：手动选的不算自动戴，当季也
-    /// 不再自动切换（节后摘帽不看这个记账，见 applyIconIfNeeded）。
+    /// 设置页手动选图标成功后记账：手动选的不算自动戴。只清
+    /// autoApplied，不写当季已处理——之后切回默认图标，季节内
+    /// 仍要戴帽（2026-12-18 Li 定，节后摘帽也不看这个记账）。
     static func noteManualIconSelection() {
-        let defaults = UserDefaults.standard
-        defaults.set(false, forKey: autoAppliedKey)
-        if isRealChristmas {
-            defaults.set(Calendar.current.component(.year, from: Date()), forKey: handledSeasonKey)
-        }
+        UserDefaults.standard.set(false, forKey: autoAppliedKey)
     }
 }
 
