@@ -148,7 +148,7 @@ extension BearySearchViewController {
         stateTitleLabel.textColor = BearyColors.ink
         stateTitleLabel.textAlignment = .center
         stateTitleLabel.numberOfLines = 0
-        stateTitleLabel.lineBreakMode = .byCharWrapping
+        stateTitleLabel.lineBreakMode = .byWordWrapping
         // 无结果空态 v8：96 容器内 72 浅暖圆底、中心放大镜，圆外
         // 铅笔/标签/日历三个官方手绘小物件灰淡散布（无星星/纸片/橙点）。
         stateEmptyIconWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -200,7 +200,7 @@ extension BearySearchViewController {
         stateSubLabel.textColor = BearyColors.gray
         stateSubLabel.textAlignment = .center
         stateSubLabel.numberOfLines = 2
-        stateSubLabel.lineBreakMode = .byCharWrapping
+        stateSubLabel.lineBreakMode = .byWordWrapping
         stateStack.addArrangedSubview(stateSubLabel)
 
         // 失败重试：重试两档·整页档（BearyButton.retryPage，紧凑描边 pill 36 高），
