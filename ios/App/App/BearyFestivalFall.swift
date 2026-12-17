@@ -125,7 +125,9 @@ enum BearyFestival: String, CaseIterable {
         case (6, 1): return .children
         case (10, 31): return .halloween
         case (11, 1), (11, 2): return .dayofthedead
-        case (12, 24), (12, 25): return .christmas
+        // 圣诞装扮整月（2026-12-17 Li 定）：12 月 1–25 日都算圣诞期间，
+        // 图标戴帽／顶栏帽／积雪／节日表情栏／飘落同源走这张表。
+        case (12, 1...25): return .christmas
         default: break
         }
         let easter = easterSunday(year: year)
@@ -211,7 +213,7 @@ enum BearyFestivalFallSettings {
         UserDefaults.standard.set(enabled, forKey: enabledKey)
     }
 
-    /// 当天这个节日飘过没有（一天一次；圣诞 24/25 各算一天）。
+    /// 当天这个节日飘过没有（一天一次；圣诞期间 12 月 1–25 日各算一天）。
     static func hasShown(festival: BearyFestival, on date: Date) -> Bool {
         UserDefaults.standard.string(forKey: lastShownKey) == shownStamp(festival: festival, on: date)
     }
@@ -810,7 +812,7 @@ final class BearyFestivalFallTapDelegate: NSObject, UIGestureRecognizerDelegate 
 }
 
 /// 圣诞帽（2026-12-16 Li 定 v3）：圣诞节日期间 App 内 logo 与 App
-/// 图标自动戴帽，过后自动摘。判定走节日表（12 月 24／25 日）；
+/// 图标自动戴帽，过后自动摘。判定走节日表（12 月 1–25 日）；
 /// 开发者「节日期间」开关打开且当前节日期间为圣诞时同样戴，方便
 /// 随时测。图标切换走系统 alternate icon，系统确认弹窗删不掉，
 /// 故只在真正需要切换时调一次：默认图标才自动戴（用户自选的
@@ -829,7 +831,7 @@ enum BearyChristmasHat {
             || BearyFestival.festival(on: Date()) == .christmas
     }
 
-    /// 真实圣诞当天（不含开发者强制）：当季只自动切换一次的记账
+    /// 真实圣诞期间（不含开发者强制）：当季只自动切换一次的记账
     /// 只认真实日期，开发者测试不占用当季名额。
     private static var isRealChristmas: Bool {
         BearyFestival.festival(on: Date()) == .christmas
