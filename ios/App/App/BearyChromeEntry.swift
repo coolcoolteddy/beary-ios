@@ -412,10 +412,7 @@ extension BearyChromeViewController {
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
     func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false) {
         if isComposerPresented() { return }
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.publish) {
-            if !silentDisabled { showToast(message: NSLocalizedString("common.feature_maintenance", comment: "")) }
-            return
-        }
+        // 写日记入口不被远程开关锁（2026-12-17 纯本地定版）。
         // 闪退诊断打点（容器侧，只记日志不改行为）：本文件此前无日志，循仓内
         // BearyLog.debug(tag:message:) 惯例（BearyEmotePlayer 等同款），每调用一次记一行。
         BearyLog.debug(tag: "Diag", message: "presentComposer-enter")
@@ -547,8 +544,10 @@ extension BearyChromeViewController {
         if SessionManager.shared.isLoggedIn {
             presentComposer()
         } else if SessionManager.shared.authUnknown {
-            // G26：网络失败不按未登录处理，onNetworkUnstable 已 toast，此处不再弹登录页。
-            // 会话确认失败（authUnknown）时只 toast、不弹登录页的现有行为不动。
+            // 纯本地定版：身份未确认也先写本地，不等 /me、不弹登录页。
+            if !isComposerPresented() && presentedViewController == nil {
+                presentComposer()
+            }
         } else if !isComposerPresented() && presentedViewController == nil {
             // /me 已确认未登录：本地免登，直接开编辑器。
             presentComposer()

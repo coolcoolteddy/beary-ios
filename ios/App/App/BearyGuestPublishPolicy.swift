@@ -47,8 +47,10 @@ enum BearyGuestPublishPolicy {
         if isLoggedIn || deviceOnly || isGuestLocalEdit {
             return .proceed
         }
+        // 纯本地定版：身份未确认（authUnknown）也先本地落盘，
+        // 单桶不认账号，身份确认后同步对账，不挡写。
         if authUnknown {
-            return .blockAuthUnknown
+            return .proceed
         }
         if isEditMode {
             return .blockRequireLogin

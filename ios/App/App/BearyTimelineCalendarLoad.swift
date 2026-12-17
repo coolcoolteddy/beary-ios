@@ -75,9 +75,8 @@ extension BearyTimelineViewController {
         calendarFetching.insert(key)
         // 游客日历读本地计数（审计 B3）：从未登录过的游客不发网络请求
         // （401 只会进 calendarFailed 挂「日历加载失败」），改从本地 −1 桶
-        // 现算当月日计数（与 fetchDayEntries 游客分支同口径）；会话过期
-        // （hasPriorSession）仍走网络，保留失败/登录态语义。
-        if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
+        // 现算当月日计数（与 fetchDayEntries 游客分支同口径）；会话过期也读本地。
+        if SessionManager.shared.currentUser == nil || SessionManager.shared.cloudSessionExpired {
             fetchGuestCalendarMonth(key: key)
             return
         }
@@ -118,7 +117,7 @@ extension BearyTimelineViewController {
     /// 即重算。
     func fetchGuestCalendarMonth(key: String) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let accountId = SessionManager.localAccountId
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
                 ?? []
@@ -142,8 +141,8 @@ extension BearyTimelineViewController {
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.calendarFetching.remove(key)
-                guard SessionManager.shared.currentUser == nil,
-                      !SessionManager.shared.hasPriorSession else { return }
+                guard SessionManager.shared.currentUser?.id == accountId
+                        || (SessionManager.shared.currentUser == nil && accountId == SessionManager.localAccountId) else { return }
                 strongSelf.calendarCache[key] = response
                 strongSelf.calendarFailed.remove(key)
                 strongSelf.calendarMonthArrived(key: key)

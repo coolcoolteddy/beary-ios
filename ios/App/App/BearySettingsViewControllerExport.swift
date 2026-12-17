@@ -39,18 +39,18 @@ extension BearySettingsViewController {
         // 无当前会话 token 时不启动导出、直接走登录门（旧流程此时会
         // 先 toast“正在导出…”再失败+弹登录，本处直接弹登录、不留
         // “导出失败”的误导 toast）。
+        if SessionManager.shared.cloudSessionExpired {
+            exportGuestLocal()
+            return
+        }
         guard let token = SessionManager.shared.currentSessionToken(), !token.isEmpty else {
             // 游客纯本地导出（本地化批4支13）：身份已确认未登录、且
             // 从未登录过（保管库无会话）才读 -1 游客桶；身份未确认
             // （冷启动 /me 未回）或登录过已退出，一律走登录门，不把
             // 游客桶冒充本人数据、也不漏读旧账号桶。
-            if SessionManager.shared.identityResolved,
-               SessionManager.shared.currentUser == nil,
-               !SessionManager.shared.hasPriorSession {
-                exportGuestLocal()
-            } else {
-                onRequireLogin?()
-            }
+            // 无 token 也导本地（纯本地定版）：未登录/会话过期都
+            // 不弹登录门。登录态本地主文件由批2 全量改造。
+            exportGuestLocal()
             return
         }
         let startEpoch = BearyAPI.shared.authEpoch
@@ -86,18 +86,19 @@ extension BearySettingsViewController {
     /// 与登录版同口径——本地存档部分态走部分导出确认、文件标
     /// complete=false；真空才提示没有可导出的日记。
     func exportGuestLocal() {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
         exportRowButton.isEnabled = false
         showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
         setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let local = BearyDiaryBookStore.localExportEntries(accountId: SessionManager.localAccountId)
+            let local = BearyDiaryBookStore.localExportEntries(accountId: accountId)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 读盘期间登录／切号推了 epoch：游客导出作废，不出文件。
                 guard BearyAPI.shared.authEpoch == startEpoch,
-                      SessionManager.shared.currentUser == nil else {
+                      (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId else {
                     self.cancelExportForAccountChange()
                     return
                 }
@@ -108,8 +109,9 @@ extension BearySettingsViewController {
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
                     return
                 }
-                let guest = MeUser(id: SessionManager.localAccountId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
-                let pin: BearyExportPin = (userId: SessionManager.localAccountId, token: "", epoch: startEpoch)
+                let guest = SessionManager.shared.currentUser
+                    ?? MeUser(id: SessionManager.localAccountId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
+                let pin: BearyExportPin = (userId: accountId, token: "", epoch: startEpoch)
                 if local.complete {
                     self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries)
                 } else {

@@ -370,8 +370,8 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 游客本地日记：从未登录过的游客标签页直接读本地 −1 桶——
                     // 本地标签点进来能看到本地篇，而不是失败态；
                     // 失败本身不亮失败态（静默刷新失败留快照口径一致）。
-                    if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
-                        let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId, requireCompletionMarker: false) ?? []
+                    if SessionManager.shared.currentUser == nil || SessionManager.shared.cloudSessionExpired {
+                        let local = BearyEntrySyncStore.loadReadableEntries(accountId: SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId, requireCompletionMarker: false) ?? []
                         self.entries = self.pinnedFirstOrder(local.filter { !$0.isArchived && ($0.tags ?? []).contains(self.tag) })
                         self.hasMore = false
                         if wasShowingSkeleton {
@@ -480,8 +480,8 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 按成功落表；切不到才走原脚部重试态，hasMore 不动、联网后仍可
     /// 重试服务端续拉并按 id 去重合并。
     private func loadMoreFromLocalArchive(cursor last: Entry) {
-        let accountId = SessionManager.shared.currentUser?.id
-            ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+        let accountId: Int? = SessionManager.shared.currentUser?.id
+            ?? BearyEntrySyncStore.localBucketAccountId
         guard let accountId = accountId,
               let cursorCreatedAt = last.createdAt,
               let cursorId = last.id, !cursorId.isEmpty else {
@@ -506,8 +506,8 @@ final class BearyTagEntriesViewController: UIViewController {
                 guard self.tagCacheBucket == bucket else { return }
                 self.loading = false
                 // 列表已换（尾条不是发起游标）：本地页作废，不动模型与表。
-                let currentAccountId = SessionManager.shared.currentUser?.id
-                    ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+                let currentAccountId: Int? = SessionManager.shared.currentUser?.id
+                    ?? BearyEntrySyncStore.localBucketAccountId
                 guard currentAccountId == accountId,
                       self.entries.contains(where: { $0.id == cursorId }) else { return }
                 guard let page = page, !page.entries.isEmpty else {
