@@ -1304,6 +1304,16 @@ extension BearyComposerViewController {
                 }
                 self.isPublishing = false
                 self.updatePublishState()
+                // 本地快照生成（本地化批3 C）：编辑落盘成功后把
+                // 改前版落本地快照真源；正文/标题没变不生成，
+                // 同版去重在 recordLocalSnapshot 内。Plus 门在
+                // 快照入口/星标处，本地已生成不因权益过期被扣。
+                if let old = self.editingEntry,
+                   (old.content ?? "") != trimmed || (old.title ?? "") != (updated.title ?? "") {
+                    BearySnapshotCache.recordLocalSnapshot(
+                        accountId: bucketAccountId, entryId: entryId,
+                        title: old.title, content: old.content ?? "")
+                }
                 self.deleteEditLocalFiles()
                 self.commitVoiceEdit(entryId: entryId)
                 self.commitEditAttachments()
