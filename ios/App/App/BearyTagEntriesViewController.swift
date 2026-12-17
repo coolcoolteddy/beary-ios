@@ -399,6 +399,18 @@ final class BearyTagEntriesViewController: UIViewController {
                 self.updateLoadMoreFooter()
             }
         }
+        // 功能本地化续查 14：游客／本地路不打服务器，本地先行已画
+        // 本地桶整表为准（本地完整口径由 #3722 覆盖，此处补其余非云路）；
+        // 本地整表已全量画出，不留服务端分页。
+        if SessionManager.shared.currentUser == nil
+            || BearyEntrySync.shared.roadKind(
+                for: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == .local {
+            loading = false
+            hasMore = false
+            refreshStateLabel()
+            updateLoadMoreFooter()
+            return
+        }
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／reload／指示器
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
@@ -479,6 +491,14 @@ final class BearyTagEntriesViewController: UIViewController {
         loading = true
         loadMoreFailed = false
         updateLoadMoreFooter()
+        // 功能本地化续查 14：游客／本地路翻页读本地存档切页，不打服务器；
+        // 本地切不到即到底（localOnly），不亮重试脚部。
+        if SessionManager.shared.currentUser == nil
+            || BearyEntrySync.shared.roadKind(
+                for: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == .local {
+            loadMoreFromLocalArchive(cursor: last, localOnly: true)
+            return
+        }
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize, before: last.createdAt, beforeId: last.id) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／插行／reload
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
@@ -549,7 +569,7 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 不进标签页（同首拉口径），上锁篇留行走卡片遮罩。本地切到篇即
     /// 按成功落表；切不到才走原脚部重试态，hasMore 不动、联网后仍可
     /// 重试服务端续拉并按 id 去重合并。
-    private func loadMoreFromLocalArchive(cursor last: Entry) {
+    private func loadMoreFromLocalArchive(cursor last: Entry, localOnly: Bool = false) {
         let accountId: Int? = SessionManager.shared.currentUser?.id
             ?? BearyEntrySyncStore.localBucketAccountId
         guard let accountId = accountId,
@@ -581,6 +601,13 @@ final class BearyTagEntriesViewController: UIViewController {
                 guard currentAccountId == accountId,
                       self.entries.contains(where: { $0.id == cursorId }) else { return }
                 guard let page = page, !page.entries.isEmpty else {
+                    if localOnly {
+                        // 非云路本地切不到即到底，不亮重试脚部。
+                        self.hasMore = false
+                        self.loadMoreFailed = false
+                        self.updateLoadMoreFooter()
+                        return
+                    }
                     // 翻页失败亮脚部重试态：已有内容可看，不弹 toast；
                     // 点脚部“加载失败，重试”再拉一次，下一轮滑到底也会再试。
                     self.loadMoreFailed = true
