@@ -2304,18 +2304,37 @@ private extension BearyAnnualReportViewController {
         return page
     }
 
-    /// 内容列（左右 24，顶 = safeArea.top + top；高度由内部竖排决定）。
+    /// 内容画布横向约束：窄屏左右留 side，宽屏上限 cap 居中
+    /// （年报/Fancy 沉浸页内容列上限 600，与全站内容列同口径；
+    /// 背景纸色/纸纹/底带本体仍全宽）。宽度等式 750 让位上限。
+    func constrainCanvas(_ canvas: UIView, on page: UIView, side: CGFloat, cap: CGFloat) {
+        let widthEquality = canvas.widthAnchor.constraint(
+            equalTo: page.widthAnchor, constant: -side * 2)
+        widthEquality.priority = UILayoutPriority(750)
+        NSLayoutConstraint.activate([
+            canvas.centerXAnchor.constraint(equalTo: page.centerXAnchor),
+            canvas.leadingAnchor.constraint(
+                greaterThanOrEqualTo: page.leadingAnchor, constant: side),
+            canvas.trailingAnchor.constraint(
+                lessThanOrEqualTo: page.trailingAnchor, constant: -side),
+            canvas.widthAnchor.constraint(lessThanOrEqualToConstant: cap),
+            widthEquality,
+        ])
+    }
+
+    /// 内容列（左右 24、宽屏上限 600 居中，顶 = safeArea.top + top；
+    /// 高度由内部竖排决定）。
     func contentColumn(on page: UIView, top: CGFloat) -> UIStackView {
         let column = UIStackView()
         column.translatesAutoresizingMaskIntoConstraints = false
         column.axis = .vertical
         column.alignment = .fill
         page.addSubview(column)
-        NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: top),
-            column.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: AnnualReportMetrics.pageSide),
-            column.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -AnnualReportMetrics.pageSide),
-        ])
+        column.topAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.topAnchor, constant: top).isActive = true
+        constrainCanvas(column, on: page,
+                        side: AnnualReportMetrics.pageSide,
+                        cap: BearyDesktop.columnWidth)
         return column
     }
 
@@ -2643,9 +2662,13 @@ private extension BearyAnnualReportViewController {
         NSLayoutConstraint.activate([
             border.topAnchor.constraint(equalTo: page.topAnchor, constant: AnnualReportMetrics.postcardInset),
             border.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -AnnualReportMetrics.postcardInset),
-            border.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: AnnualReportMetrics.postcardInset),
-            border.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -AnnualReportMetrics.postcardInset),
         ])
+        // 明信片描边随内容列收：上限比内容列宽两边各 pageSide-postcardInset。
+        constrainCanvas(border, on: page,
+                        side: AnnualReportMetrics.postcardInset,
+                        cap: BearyDesktop.columnWidth
+                            + (AnnualReportMetrics.pageSide
+                                - AnnualReportMetrics.postcardInset) * 2)
         // 封面 ×（顶 16、右 20，44pt 命中；顶栏只在第 2 页起显示，封面自带 ×）。
         let closeButton = BearyGlassButton.navCircle(type: .system)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -2691,11 +2714,12 @@ private extension BearyAnnualReportViewController {
         inner.alignment = .center
         inner.spacing = 0
         page.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: AnnualReportMetrics.coverTop),
-            inner.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: AnnualReportMetrics.pageSide),
-            inner.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -AnnualReportMetrics.pageSide),
-        ])
+        inner.topAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.topAnchor,
+            constant: AnnualReportMetrics.coverTop).isActive = true
+        constrainCanvas(inner, on: page,
+                        side: AnnualReportMetrics.pageSide,
+                        cap: BearyDesktop.columnWidth)
         let bearWrap = UIView()
         bearWrap.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -2785,11 +2809,13 @@ private extension BearyAnnualReportViewController {
         quoteMark.text = "“"
         quoteMark.transform = CGAffineTransform(rotationAngle: -6 * CGFloat.pi / 180)
         page.addSubview(quoteMark)
+        let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop + AnnualReportMetrics.quoteTextTop)
         NSLayoutConstraint.activate([
             quoteMark.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: AnnualReportMetrics.quoteTop),
-            quoteMark.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: AnnualReportMetrics.quoteLeft),
+            quoteMark.leadingAnchor.constraint(
+                equalTo: column.leadingAnchor,
+                constant: AnnualReportMetrics.quoteLeft - AnnualReportMetrics.pageSide),
         ])
-        let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop + AnnualReportMetrics.quoteTextTop)
         let quote = UILabel()
         quote.translatesAutoresizingMaskIntoConstraints = false
         quote.numberOfLines = 0
@@ -2963,9 +2989,10 @@ private extension BearyAnnualReportViewController {
         NSLayoutConstraint.activate([
             bandStack.topAnchor.constraint(equalTo: band.topAnchor, constant: AnnualReportMetrics.bandTopPadding),
             bandStack.bottomAnchor.constraint(equalTo: band.bottomAnchor, constant: -AnnualReportMetrics.bandBottomPadding),
-            bandStack.leadingAnchor.constraint(equalTo: band.leadingAnchor, constant: AnnualReportMetrics.pageSide),
-            bandStack.trailingAnchor.constraint(equalTo: band.trailingAnchor, constant: -AnnualReportMetrics.pageSide),
         ])
+        constrainCanvas(bandStack, on: band,
+                        side: AnnualReportMetrics.pageSide,
+                        cap: BearyDesktop.columnWidth)
         let bandNum = UILabel()
         bandNum.translatesAutoresizingMaskIntoConstraints = false
         let bandNumText = NSMutableAttributedString(string: "\(data.total) ", attributes: [
@@ -4527,9 +4554,13 @@ private extension BearyAnnualReportViewController {
         NSLayoutConstraint.activate([
             border.topAnchor.constraint(equalTo: page.topAnchor, constant: AnnualReportMetrics.postcardInset),
             border.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -AnnualReportMetrics.postcardInset),
-            border.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: AnnualReportMetrics.postcardInset),
-            border.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -AnnualReportMetrics.postcardInset),
         ])
+        // 明信片描边随内容列收：上限比内容列宽两边各 pageSide-postcardInset。
+        constrainCanvas(border, on: page,
+                        side: AnnualReportMetrics.postcardInset,
+                        cap: BearyDesktop.columnWidth
+                            + (AnnualReportMetrics.pageSide
+                                - AnnualReportMetrics.postcardInset) * 2)
         let column = contentColumn(on: page, top: AnnualReportMetrics.finalTop)
         column.alignment = .center
         let bear = UIImageView(image: BearImage.image)
