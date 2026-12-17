@@ -140,6 +140,15 @@ extension BearyChromeViewController {
         return b
     }
 
+    /// 回前台／跨天刷新顶栏 logo 戴帽态（开发者开关切换、跨到
+    /// 12 月 24 日都不用重进 App）：图与按钮高一起换。
+    @objc func refreshTopLogoChristmas() {
+        guard let logo = topLogoButton else { return }
+        logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
+        let height: CGFloat = BearyChristmasHat.isChristmasPeriod ? 34.7 : 28
+        logo.constraints.first { $0.firstAttribute == .height }?.constant = height
+    }
+
     func buildChrome() {
         // ---- 顶栏：整宽实色，logo 行 60pt 贴安全区下方（首页切换行已随广场页删除，
         // 顶栏总高 = 安全区顶 + 60）。
@@ -187,9 +196,15 @@ extension BearyChromeViewController {
         logo.accessibilityLabel = NSLocalizedString("topbar.home_accessibility", comment: "")
         logo.translatesAutoresizingMaskIntoConstraints = false
         topLogoButton = logo
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshTopLogoChristmas), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshTopLogoChristmas), name: UIApplication.significantTimeChangeNotification, object: nil)
+        // 圣诞戴帽版画布更高（620×272，熊字与普通版同比例、帽子
+        // 往上溢出留白）：按钮高按画布比例给足，aspectFit 才不会
+        // 把熊字整体缩小（2026-12-17 Li 定）。60 高顶栏栈居中，
+        // 34.7 仍在栏内。
         NSLayoutConstraint.activate([
             logo.widthAnchor.constraint(equalToConstant: 79),
-            logo.heightAnchor.constraint(equalToConstant: 28),
+            logo.heightAnchor.constraint(equalToConstant: BearyChristmasHat.isChristmasPeriod ? 34.7 : 28),
         ])
         // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
         // 右滑双入口。图标走新画的纯三横线 icon_menu（2026-12-08 Li 定，2pt）。

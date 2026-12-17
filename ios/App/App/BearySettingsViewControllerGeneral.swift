@@ -113,10 +113,26 @@ extension BearySettingsViewController {
             ("AppIconDoodle", "app_icon_preview_doodle", "settings.app_icon.doodle", true),
             ("AppIconKids", "app_icon_preview_kids", "settings.app_icon.kids", true),
             ("AppIconSticker", "app_icon_preview_sticker", "settings.app_icon.sticker", true),
-            // 圣诞款免费（2026-12-16 Li 定）：节日期间默认图标自动戴帽，
-            // 这里也能手动选；手动选的过后不自动摘。
-            ("AppIconChristmas", "app_icon_preview_christmas", "settings.app_icon.christmas", false),
+            // 圣诞不是手动款（2026-12-17 Li 定）：节日期间默认图标
+            // 自动戴帽、节后自动摘，列表里不挂圣诞项；自动戴帽时
+            // 默认格保持选中、预览换戴帽版（见 isCurrentAppIcon）。
         ]
+    }
+
+    /// 当前图标是否算这一格选中：自动戴帽期间 alternate 名是圣诞款，
+    /// 仍算默认格选中，不出现无选中格。
+    private func isCurrentAppIcon(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool), current: String?) -> Bool {
+        option.alternateName == current
+            || (option.alternateName == nil && current == BearyChristmasHat.alternateIconName)
+    }
+
+    /// 默认格预览图随实际图标走：正戴帽显戴帽版，否则默认版
+    /// （圣诞期手动摘帽后立刻换回，不等重进设置页）。
+    private func appIconPreviewName(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool), current: String?) -> String {
+        if option.alternateName == nil, current == BearyChristmasHat.alternateIconName {
+            return "app_icon_preview_christmas"
+        }
+        return option.previewName
     }
 
     /// 自定义图标行：标题＋横向滚动一排（图标 60、名称在下，选中橙描边）。
@@ -132,7 +148,7 @@ extension BearySettingsViewController {
         stack.alignment = .top
         let current = UIApplication.shared.alternateIconName
         for (index, option) in appIconOptions.enumerated() {
-            stack.addArrangedSubview(makeAppIconItem(option, index: index, isCurrent: option.alternateName == current))
+            stack.addArrangedSubview(makeAppIconItem(option, index: index, isCurrent: isCurrentAppIcon(option, current: current)))
         }
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -155,7 +171,7 @@ extension BearySettingsViewController {
 
     private func makeAppIconItem(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool), index: Int, isCurrent: Bool) -> UIButton {
         let name = NSLocalizedString(option.titleKey, comment: "")
-        let imageView = UIImageView(image: UIImage(named: option.previewName))
+        let imageView = UIImageView(image: UIImage(named: appIconPreviewName(option, current: UIApplication.shared.alternateIconName)))
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
@@ -213,9 +229,13 @@ extension BearySettingsViewController {
         guard let stack = tapped.superview as? UIStackView else { return }
         let current = UIApplication.shared.alternateIconName
         for case let button as UIButton in stack.arrangedSubviews {
-            let isCurrent = appIconOptions[button.tag].alternateName == current
+            let option = appIconOptions[button.tag]
+            let isCurrent = isCurrentAppIcon(option, current: current)
             if let imageView = (button.subviews.first as? UIStackView)?.arrangedSubviews.first as? UIImageView {
-                BearyMotion.crossfade(imageView) { imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor }
+                BearyMotion.crossfade(imageView) {
+                    imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+                    imageView.image = UIImage(named: self.appIconPreviewName(option, current: current))
+                }
             }
             if isCurrent {
                 button.accessibilityTraits.insert(.selected)

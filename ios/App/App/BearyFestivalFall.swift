@@ -855,15 +855,16 @@ enum BearyChristmasHat {
                 if error != nil { defaults.set(false, forKey: autoAppliedKey) }
             }
         } else {
-            guard app.alternateIconName == alternateIconName,
-                  defaults.bool(forKey: autoAppliedKey) else { return }
+            // 节后一律摘帽（2026-12-17 Li 定）：存量手动选了圣诞款的
+            // 也切回默认，圣诞不再是手动常驻状态。
+            guard app.alternateIconName == alternateIconName else { return }
             defaults.set(false, forKey: autoAppliedKey)
             app.setAlternateIconName(nil) { _ in }
         }
     }
 
-    /// 设置页手动选图标成功后记账：手动选的不算自动戴（过后不
-    /// 自动摘），当季也不再自动切换。
+    /// 设置页手动选图标成功后记账：手动选的不算自动戴，当季也
+    /// 不再自动切换（节后摘帽不看这个记账，见 applyIconIfNeeded）。
     static func noteManualIconSelection() {
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: autoAppliedKey)
