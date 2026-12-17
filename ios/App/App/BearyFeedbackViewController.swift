@@ -490,12 +490,14 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.secondaryFont()], for: .normal)
         typeSegmented.setTitleTextAttributes([.font: BearyDynamicType.smallSemiboldFont(), .foregroundColor: BearyColors.bg], for: .selected)
         // 输入区走共享容器：surface2 底（与 descCard 的 surface1 分层）、
-        // 聚焦阴影，与通用输入框同口径；多行框高仍由下方 160 约束定。
+        // 聚焦阴影，与通用输入框同口径；多行框最小高 160、随内容长高
+        // （textView 关内滚，固有高驱动容器，整页滚动承接）。
         let textContainer = BearyInputContainer(
             content: textView,
             insets: UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md))
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.delegate = self
+        textView.isScrollEnabled = false
         textView.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = BearyColors.ink
@@ -523,7 +525,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         NSLayoutConstraint.activate([
             // UI 审查二轮第 35 项：分段器最小 36，大字号随字长高（字号档变化已有 attributes 重设）。
             typeSegmented.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            textContainer.heightAnchor.constraint(equalToConstant: 160),
+            textContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
             descInner.topAnchor.constraint(equalTo: descCard.topAnchor, constant: 12),
             descInner.leadingAnchor.constraint(equalTo: descCard.leadingAnchor, constant: 12),
             descInner.trailingAnchor.constraint(equalTo: descCard.trailingAnchor, constant: -12),
@@ -1525,6 +1527,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     func textViewDidChange(_ textView: UITextView) {
         placeholderLabel.isHidden = !textView.text.isEmpty
+        // 关内滚后固有高随内容变，显式失效确保容器同帧长高／回缩。
+        textView.invalidateIntrinsicContentSize()
         updateSubmitEnabled()
     }
 

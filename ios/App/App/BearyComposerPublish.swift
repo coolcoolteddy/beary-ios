@@ -826,8 +826,8 @@ extension BearyComposerViewController {
     /// 视频免费档超限提示（2026-12-11 Li 定）：点名超了哪一项。
     /// [压成 720p 传] 只在仅大小超、且本地文件还在时出现（时长超了压
     /// 720p 解决不了，不给这个按钮）；[开通 Plus 传原视频] 直接开 Plus
-    /// 页（超限提示本身就是入口，1.0 藏 Plus 期也直接开）；[取消] 留在
-    /// 编辑器。文案 key 见 composer.video.over_free_limit*。
+    /// 页（超限提示本身就是入口，1.0 藏 Plus 期也直接开）；无「取消」钮，
+    /// 点弹窗外即留在编辑器。文案 key 见 composer.video.over_free_limit*。
     func presentVideoFreeLimitPrompt(overage: VideoFreeLimitOverage) {
         let messageKey: String
         if overage.overDuration && overage.overSize {
@@ -837,17 +837,16 @@ extension BearyComposerViewController {
         } else {
             messageKey = "composer.video.over_free_limit"
         }
-        let alert = UIAlertController(title: nil, message: NSLocalizedString(messageKey, comment: ""), preferredStyle: .alert)
+        var actions: [BearyConfirmSheet.Action] = []
         if overage.overSize && !overage.overDuration && overage.canCompress {
-            alert.addAction(UIAlertAction(title: NSLocalizedString("composer.video.over_free_limit_compress", comment: ""), style: .default) { [weak self] _ in
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.over_free_limit_compress", comment: ""), style: .default) { [weak self] in
                 self?.compressCurrentVideoForLimit()
             })
         }
-        alert.addAction(UIAlertAction(title: NSLocalizedString("composer.video.over_free_limit_plus", comment: ""), style: .default) { [weak self] _ in
+        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.over_free_limit_plus", comment: ""), style: .default) { [weak self] in
             self?.presentPlusPageForVideoLimit()
         })
-        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
-        present(alert, animated: BearyMotion.animated(true))
+        BearyCenterDialog.show(from: self, title: "", message: NSLocalizedString(messageKey, comment: ""), actions: actions)
     }
 
     /// 超限提示里的 [压成 720p 传]：把当前视频压成 720p，替换视频项后
@@ -878,7 +877,7 @@ extension BearyComposerViewController {
     /// 超限提示里的开 Plus 入口：直接开 Plus 页，不走 hidePlusForLaunch 门
     /// （2026-12-11 Li 定：超限提示本身就是开 Plus 的入口，1.0 藏 Plus 期
     /// 也直接开；与 #3231 待推的同名方法一致，合入时以先合入的一份为准）。
-    /// alert 的 action 回调时 alert 还没完全消失，先异步一跳再开，否则
+    /// 弹窗回调在退场后跑，仍先异步一跳再开，否则
     /// presentedViewController 非空会被守卫挡住。
     func presentPlusPageForVideoLimit() {
         DispatchQueue.main.async { [weak self] in

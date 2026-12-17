@@ -1967,23 +1967,21 @@ extension BearyDetailViewController {
             "detail.comments.placeholder", comment: "")
     }
 
+    /// 批注删除确认与评论删除同口径：站内底 sheet、红色删除钮，
+    /// 说明带批注原文摘要；无底部「取消」，抓手下滑／遮罩点按即取消。
     func confirmDeleteAnnotation(uuid: String) {
         guard let record = comments.first(where: { $0.uuid == uuid }) else { return }
-        let sheet = UIAlertController(
-            title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(
+        let summary = record.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        BearyConfirmSheet.show(
+            from: self,
             title: NSLocalizedString("detail.annotation.delete", comment: ""),
-            style: .destructive
-        ) { [weak self] _ in
-            self?.deleteLocalComment(record)
-        })
-        sheet.addAction(UIAlertAction(
-            title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = bodyLabel
-            popover.sourceRect = bodyLabel.bounds
-        }
-        present(sheet, animated: BearyMotion.animated(true))
+            message: summary.isEmpty ? nil : String(summary.prefix(60)),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("detail.annotation.delete", comment: ""), style: .destructive) { [weak self] in
+                    self?.deleteLocalComment(record)
+                },
+            ]
+        )
     }
 
     /// 本地批注／评论删除共用：写墓碑立即生效、撤销窗口内恢复、

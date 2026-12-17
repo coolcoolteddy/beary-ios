@@ -323,8 +323,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     // MARK: - 新建／删除
 
-    /// 新建 key：弹系统输入框（默认名字“豆包”，留空也按默认建），
-    /// 建好后当页展示只出现一次的完整 key。
+    /// 新建 key：站内底 sheet 输入名字（默认“豆包”，留空也按默认建）
+    /// ＋选读写／只读，建好后当页展示只出现一次的完整 key。
     @objc private func createTapped() {
         guard !isCreatingKey else { return }
         // MCP 建 key 是 Plus 权益：免费撞门直跳 Plus 页；存量 key
@@ -333,22 +333,10 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             BearyPlusGate.presentPlusPage(from: self)
             return
         }
-        let alert = UIAlertController(title: NSLocalizedString("settings.security.mcp_create", comment: ""), message: nil, preferredStyle: .alert)
-        alert.addTextField { textField in
-            textField.text = NSLocalizedString("settings.security.mcp_default_name", comment: "")
-            textField.clearButtonMode = .whileEditing
+        let sheet = BearyMCPCreateKeySheetViewController { [weak self] name, scope in
+            self?.createKey(name: name, scope: scope)
         }
-        alert.addAction(UIAlertAction(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel))
-        // scope 选择：只读只能查、读写可改删（服务端按 scope 过滤工具）。
-        for (titleKey, scope) in [("settings.security.mcp_create_write", "write"),
-                                  ("settings.security.mcp_create_read", "read")] {
-            alert.addAction(UIAlertAction(title: NSLocalizedString(titleKey, comment: ""), style: .default) { [weak self, weak alert] _ in
-                guard let self = self else { return }
-                let name = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.createKey(name: name, scope: scope)
-            })
-        }
-        present(alert, animated: BearyMotion.animated(true))
+        BearySystemSheet.present(sheet, from: self)
     }
 
     private func createKey(name: String?, scope: String) {
@@ -414,5 +402,167 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 }
             },
         ])
+    }
+}
+
+// ===== 新建 key 底 sheet（UI 审查第二轮 17：系统 alert 带输入框迁移）=====
+// 一张底 sheet 内完成：名称输入（预填默认名“豆包”，留空也按默认建）
+// ＋读写／只读两行选择，点行即按该 scope 建。无底部「取消」，
+// 抓手下滑／遮罩点按即取消。结构仿 BearyInputSheet（滚动表单区＋
+// 底部固定卡、键盘顶升、进场聚焦）。
+
+private final class BearyMCPCreateKeySheetViewController: UIViewController, BearySystemSheetSizing {
+
+    private let onCreate: (String?, String) -> Void
+    private var resolved = false
+    private var cardBottomConstraint: NSLayoutConstraint?
+    private var keyboardAvoidance: BearySheetKeyboardAvoidance?
+    private var fieldContainer: BearyInputContainer?
+
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
+    private let titleLabel = UILabel()
+    private let nameField = UITextField()
+    private let scopeCard = BearyGroupedSheetCardView()
+
+    init(onCreate: @escaping (String?, String) -> Void) {
+        self.onCreate = onCreate
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        BearySheetChrome.applyTopCorners(to: view)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.delaysContentTouches = false
+        view.addSubview(scrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = NSLocalizedString("settings.security.mcp_create", comment: "")
+        BearySheetChrome.configureTitle(titleLabel)
+        titleLabel.numberOfLines = 0
+        scrollContentView.addSubview(titleLabel)
+
+        BearyFormField.configure(
+            nameField,
+            placeholder: NSLocalizedString("settings.security.mcp_default_name", comment: ""),
+            keyboardType: .default,
+            autocapitalizationType: .none,
+            returnKeyType: .done,
+            delegate: self)
+        nameField.text = NSLocalizedString("settings.security.mcp_default_name", comment: "")
+        nameField.clearButtonMode = .whileEditing
+        nameField.accessibilityLabel = NSLocalizedString("settings.security.mcp_create", comment: "")
+        let container = BearyInputContainer(content: nameField)
+        container.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.standardHeight).isActive = true
+        fieldContainer = container
+        scrollContentView.addSubview(container)
+
+        // scope 选择：只读只能查、读写可改删（服务端按 scope 过滤工具）。
+        for (index, titleKey) in ["settings.security.mcp_create_write",
+                                  "settings.security.mcp_create_read"].enumerated() {
+            let row = BearySheetCardView.makeActionRow(
+                title: NSLocalizedString(titleKey, comment: ""),
+                textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+            row.tag = index
+            row.addTarget(self, action: #selector(scopeTapped(_:)), for: .touchUpInside)
+            row.bearyAddPressFeedback()
+            scopeCard.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+        }
+        view.addSubview(scopeCard)
+
+        let cardBottom = scopeCard.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+            constant: -BearySystemSheet.contentBottomPadding)
+        cardBottomConstraint = cardBottom
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: scopeCard.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
+        let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
+        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        scrollHeight.isActive = true
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
+            titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
+            container.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.lg),
+            container.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            container.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
+            container.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
+            scopeCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            scopeCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            cardBottom,
+        ])
+
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+            guard let self = self else { return }
+            let lift: CGFloat
+            if let keyboardTop = keyboardTop {
+                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - keyboardTop)
+            } else {
+                lift = 0
+            }
+            self.cardBottomConstraint?.constant = -BearySystemSheet.contentBottomPadding - lift
+            guard keyboardTop != nil, let fieldContainer = self.fieldContainer else { return }
+            self.view.layoutIfNeeded()
+            var fieldRect = fieldContainer.convert(fieldContainer.bounds, to: self.scrollContentView)
+            fieldRect.origin.x += self.scrollContentView.frame.minX
+            fieldRect.origin.y += self.scrollContentView.frame.minY
+            self.scrollView.scrollRectToVisible(fieldRect.insetBy(dx: 0, dy: -BearySpace.md), animated: false)
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        view.backgroundColor = BearyColors.groupedSheetBackground
+        nameField.becomeFirstResponder()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !nameField.isFirstResponder {
+            nameField.becomeFirstResponder()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [scrollContentView, scopeCard],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            fallbackWidth: bearyFallbackWidth(for: view),
+            extraBottomInset: extraBottomInset
+        )
+    }
+
+    @objc private func scopeTapped(_ sender: UIButton) {
+        guard !resolved else { return }
+        resolved = true
+        let scope = sender.tag == 0 ? "write" : "read"
+        let name = nameField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let handler = onCreate
+        dismiss(animated: BearyMotion.animated(true)) {
+            handler(name, scope)
+        }
+    }
+}
+
+extension BearyMCPCreateKeySheetViewController: UITextFieldDelegate {
+    /// 键盘 Return 只收键盘，建 key 仍须点读写／只读行选 scope。
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return false
     }
 }
