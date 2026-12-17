@@ -571,7 +571,7 @@ extension BearyDraftBoxViewController {
         } else {
             // 多笔是纯文本：上一笔的覆盖图若还在，先摘掉，别残留在条上。
             undoGIFOverlay.clear()
-            undoLabel.text = String(format: NSLocalizedString("draftbox.deleted_count", comment: ""), pendingUndos.count)
+            undoLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("draftbox.deleted_count", comment: "") as NSString, pendingUndos.count) as String
         }
         if undoWrap.isHidden {
             showUndoAnimated()

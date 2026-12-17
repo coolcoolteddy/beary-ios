@@ -193,7 +193,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     }
 
     private func fillContent() {
-        countLabel.text = String(format: NSLocalizedString("settings.import.preview_count", comment: ""), entries.count)
+        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_count", comment: "") as NSString, entries.count) as String
         guard let first = entries.first, let last = entries.last else {
             // 0 篇：显空态、藏预告/样例空卡，确认钮禁用（点了也导不了）。
             BearyMotion.setHidden(true, on: rangeLabel)

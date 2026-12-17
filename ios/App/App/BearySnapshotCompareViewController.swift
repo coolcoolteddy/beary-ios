@@ -406,7 +406,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
                     var attrs = base
                     attrs[.foregroundColor] = BearyColors.gray
                     attrs[.font] = BearyDynamicType.captionFont()
-                    let text = String(format: NSLocalizedString("snapshot.diff.collapsed", comment: ""), segment.collapsedCount)
+                    let text = NSString.localizedStringWithFormat(NSLocalizedString("snapshot.diff.collapsed", comment: "") as NSString, segment.collapsedCount) as String
                     attributed.append(NSAttributedString(string: text + "\n", attributes: attrs))
                 }
             }

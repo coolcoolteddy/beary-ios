@@ -1357,7 +1357,7 @@ final class BearyPublishCenter {
     private func refreshPillTitle() {
         guard let pill = currentPill else { return }
         let count = running.count
-        pill.setTitle(count > 1 ? String(format: NSLocalizedString("publish.publishing_count", comment: ""), count) : NSLocalizedString("publish.publishing", comment: ""))
+        pill.setTitle(count > 1 ? NSString.localizedStringWithFormat(NSLocalizedString("publish.publishing_count", comment: "") as NSString, count) as String : NSLocalizedString("publish.publishing", comment: ""))
     }
 
     /// 胶囊点按：列出各篇状态（在途＋最近失败），失败项各带重试入口。

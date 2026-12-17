@@ -128,13 +128,13 @@ extension BearyProfileViewController {
     /// 词行不在内：词行须等新语料重算，快照不带词表）。
     func applyStatsLabels(_ stats: BearyProfilePersonalLogic.WritingStats) {
         statsCard.isHidden = false
-        statsTotalValueLabel.text = String(format: NSLocalizedString("profile.stats.total_value", comment: ""), stats.total)
+        statsTotalValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.total_value", comment: "") as NSString, stats.total) as String
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         let charsText = formatter.string(from: NSNumber(value: stats.totalChars)) ?? "\(stats.totalChars)"
         statsCharsValueLabel.text = charsText
-        statsMonthValueLabel.text = String(format: NSLocalizedString("profile.stats.total_value", comment: ""), stats.thisMonthCount)
-        statsStreakValueLabel.text = String(format: NSLocalizedString("profile.stats.longest_streak_value", comment: ""), stats.currentStreakDays)
+        statsMonthValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.total_value", comment: "") as NSString, stats.thisMonthCount) as String
+        statsStreakValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.longest_streak_value", comment: "") as NSString, stats.currentStreakDays) as String
         let rhythmNumber: String
         if stats.rhythmDaysPerWeek.truncatingRemainder(dividingBy: 1) == 0 {
             rhythmNumber = "\(Int(stats.rhythmDaysPerWeek))"

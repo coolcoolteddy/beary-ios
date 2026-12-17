@@ -481,7 +481,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
         button.tag = books.firstIndex(where: { $0.id == book.id }) ?? 0
-        button.accessibilityLabel = book.name + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        button.accessibilityLabel = book.name + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         button.accessibilityHint = NSLocalizedString("collections.book_actions_hint", comment: "")
         button.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: NSLocalizedString("books.rename", comment: "")) { [weak self] _ in
@@ -532,7 +532,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
                                       color: BearyColors.ink)
         let wavy = makeWavyUnderline(seedText: book.name, isSelected: isCurrent)
         let countLabel = makeCellLabel(
-            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(coverView)
         button.addSubview(nameLabel)
@@ -567,7 +567,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
         let title = NSLocalizedString("books.all", comment: "")
-        button.accessibilityLabel = title + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        button.accessibilityLabel = title + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let isCurrent = currentBookId == nil
         if isCurrent { button.accessibilityTraits.insert(.selected) }
@@ -585,7 +585,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
                                       color: BearyColors.ink)
         let wavy = makeWavyUnderline(seedText: title, isSelected: isCurrent)
         let countLabel = makeCellLabel(
-            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(cover)
         button.addSubview(nameLabel)
@@ -850,7 +850,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.bearyAddPressFeedback()
         let title = tag ?? NSLocalizedString("books.all", comment: "")
         let isSelected = selectedTagFilter == tag
-        button.accessibilityLabel = title + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        button.accessibilityLabel = title + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         if isSelected { button.accessibilityTraits.insert(.selected) }
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_tag", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
@@ -859,7 +859,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         icon.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         let countLabel = makeCellLabel(
-            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         countLabel.textAlignment = .right
         let wavy = makeWavyUnderline(seedText: title, isSelected: isSelected)

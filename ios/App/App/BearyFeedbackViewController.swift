@@ -780,7 +780,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         var parts: [String] = []
         if !attachments.isEmpty {
-            parts.append(String(format: NSLocalizedString("feedback.media_count", comment: ""), attachments.count))
+            parts.append(NSString.localizedStringWithFormat(NSLocalizedString("feedback.media_count", comment: "") as NSString, attachments.count) as String)
         }
         if zipReady {
             parts.append(NSLocalizedString("feedback.log_bundle_one", comment: ""))
@@ -833,7 +833,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         attachmentReading = true
         attachmentReadingTotal = total
         attachmentReadingDone = 0
-        let text = String(format: NSLocalizedString("feedback.reading_attachments", comment: ""), total)
+        let text = NSString.localizedStringWithFormat(NSLocalizedString("feedback.reading_attachments", comment: "") as NSString, total) as String
         attachProgressLabel.text = text
         attachProgressLabel.accessibilityLabel = text
         attachProgressRow.alpha = 1
@@ -1375,8 +1375,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                         var parts: [String] = []
                         if failures > 0 {
                             parts.append(oversized > 0
-                                ? String(format: NSLocalizedString("feedback.attachments_failed_with_oversized", comment: ""), failures, oversized)
-                                : String(format: NSLocalizedString("feedback.attachments_failed", comment: ""), failures))
+                                ? NSString.localizedStringWithFormat(NSLocalizedString("feedback.attachments_failed_with_oversized", comment: "") as NSString, failures, oversized) as String
+                                : NSString.localizedStringWithFormat(NSLocalizedString("feedback.attachments_failed", comment: "") as NSString, failures) as String)
                         }
                         if budgetRejected > 0 {
                             parts.append(String(format: NSLocalizedString("feedback.attachments_over_budget", comment: ""), budgetRejected))

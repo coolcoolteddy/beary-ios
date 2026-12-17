@@ -788,7 +788,7 @@ final class BearyPlusPageViewController: UIViewController {
         label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
-        label.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
+        label.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.tintColor = BearyColors.gray

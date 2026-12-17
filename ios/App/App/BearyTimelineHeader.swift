@@ -695,7 +695,7 @@ extension BearyTimelineViewController {
         let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
         if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
             let monthTotal = data.monthTotal ?? 0
-            parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
+            parts.append(NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total", comment: "") as NSString, monthTotal) as String)
         }
         let text = parts.joined(separator: " · ")
         guard text != lastStatsLineSignature else { return }

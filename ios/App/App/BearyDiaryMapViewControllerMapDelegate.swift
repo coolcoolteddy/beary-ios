@@ -33,7 +33,7 @@ extension BearyDiaryMapViewController {
                 sum + (group(for: member)?.count ?? 1)
             }
             marker.glyphText = "\(total)"
-            marker.accessibilityLabel = String(format: NSLocalizedString("books.count", comment: ""), total)
+            marker.accessibilityLabel = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, total) as String
             return marker
         }
         guard annotation is MKPointAnnotation else { return nil }

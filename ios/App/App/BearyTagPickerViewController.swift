@@ -471,7 +471,7 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
         if let count = item.count {
-            cell.detailTextLabel?.text = String(format: NSLocalizedString("tag_picker.count", comment: ""), count)
+            cell.detailTextLabel?.text = NSString.localizedStringWithFormat(NSLocalizedString("tag_picker.count", comment: "") as NSString, count) as String
             cell.detailTextLabel?.font = BearyDynamicType.secondaryFont()
             cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
             cell.detailTextLabel?.textColor = BearyColors.gray
@@ -491,7 +491,7 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         // 选中态除对勾外补 .selected trait（polish-p4-22），读屏不只靠文案。
         cell.accessibilityTraits = isSelected ? [.button, .selected] : .button
         let baseLabel = item.count.map {
-            String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), "#" + item.tag, String(format: NSLocalizedString("books.count", comment: ""), $0))
+            String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), "#" + item.tag, NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, $0) as String)
         } ?? "#" + item.tag
         cell.accessibilityLabel = String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), baseLabel, NSLocalizedString(isSelected ? "tag_picker.selected" : "tag_picker.unselected", comment: ""))
         return cell

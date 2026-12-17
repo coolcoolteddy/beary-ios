@@ -352,10 +352,10 @@ extension BearyTrashViewController {
             BearyConfirmSheet.show(
                 from: self,
                 title: NSLocalizedString("trash.empty_all_title", comment: ""),
-                message: String(format: NSLocalizedString("trash.empty_all_message_format", comment: ""), items.count),
+                message: NSString.localizedStringWithFormat(NSLocalizedString("trash.empty_all_message_format", comment: "") as NSString, items.count) as String,
                 actions: [
                     BearyConfirmSheet.Action(
-                        title: String(format: NSLocalizedString("trash.empty_all_action_format", comment: ""), items.count),
+                        title: NSString.localizedStringWithFormat(NSLocalizedString("trash.empty_all_action_format", comment: "") as NSString, items.count) as String,
                         style: .destructive,
                         handler: { [weak self] in
                             self?.executeEmptyAll(items: items, accountId: accountId,

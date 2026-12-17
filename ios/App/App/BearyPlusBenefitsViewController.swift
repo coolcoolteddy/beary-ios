@@ -34,7 +34,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     }
 
     private lazy var topBarView: BearyTopBar = {
-        let bar = BearyTopBar(title: String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count), titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
+        let bar = BearyTopBar(title: NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String, titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
         bar.titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         return bar
     }()
@@ -100,7 +100,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
 
     /// 按当前配置重建标题计数与清单（polish-p3-18）；无可见权益显空态不留白。
     private func rebuildContent() {
-        topBarView.titleLabel.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
+        topBarView.titleLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String
         // 末尾 spacer 在 viewDidLoad 后追加，重建时保留它、只换它之前的行。
         let spacer = contentStack.arrangedSubviews.last
         for arranged in contentStack.arrangedSubviews where arranged !== spacer {
@@ -172,7 +172,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
         countLabel.font = BearyDynamicType.secondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = BearyColors.gray
-        countLabel.text = String(format: NSLocalizedString("plus.benefits.group_count", comment: ""), group.items.count)
+        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.group_count", comment: "") as NSString, group.items.count) as String
         header.addSubview(nameLabel)
         header.addSubview(countLabel)
         NSLayoutConstraint.activate([

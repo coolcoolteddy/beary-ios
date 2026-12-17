@@ -41,9 +41,9 @@ extension BearyAccountSessionsResponse {
     /// 此时不标“（活跃）”（回落值含过期行，标活跃会误导）。
     var deviceCountText: String {
         if let active = activeCount {
-            return String(format: NSLocalizedString("settings.devices.count_active", comment: ""), active)
+            return NSString.localizedStringWithFormat(NSLocalizedString("settings.devices.count_active", comment: "") as NSString, active) as String
         }
-        return String(format: NSLocalizedString("settings.devices.count", comment: ""), (sessions ?? []).count)
+        return NSString.localizedStringWithFormat(NSLocalizedString("settings.devices.count", comment: "") as NSString, (sessions ?? []).count) as String
     }
 }
 

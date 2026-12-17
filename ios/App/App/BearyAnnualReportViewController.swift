@@ -2780,7 +2780,7 @@ private extension BearyAnnualReportViewController {
         subPrefix.font = BearyDynamicType.annualPaperSecondaryFont()
         subPrefix.adjustsFontForContentSizeCategory = true
         subPrefix.textColor = AnnualReportPalette.gray
-        subPrefix.text = String(format: NSLocalizedString("annual_report.cover_sub_prefix", comment: ""), data.total)
+        subPrefix.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.cover_sub_prefix", comment: "") as NSString, data.total) as String
         sub.addArrangedSubview(subPrefix)
         sub.addArrangedSubview(MiniYearView(year: data.year, font: BearyDynamicType.annualPaperSecondaryFont(), textColor: AnnualReportPalette.gray))
         inner.addArrangedSubview(sub)
@@ -3014,7 +3014,7 @@ private extension BearyAnnualReportViewController {
         bandSub.font = BearyDynamicType.annualPaperSecondaryFont()
         bandSub.adjustsFontForContentSizeCategory = true
         bandSub.textColor = AnnualReportPalette.bandSub
-        bandSub.text = String(format: NSLocalizedString("annual_report.band_sub", comment: ""), data.total, data.averageDaysPerEntry)
+        bandSub.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.band_sub", comment: "") as NSString, data.total, data.averageDaysPerEntry) as String
         bandStack.addArrangedSubview(bandSub)
         return BuiltPage(view: page, emotes: emotes, countUps: [], animateIn: { grid.animateIn() })
     }
@@ -3080,7 +3080,7 @@ private extension BearyAnnualReportViewController {
         cardStack.addArrangedSubview(ticks)
         let bookMath = noteLabel(String(format: NSLocalizedString("annual_report.book_math", comment: ""), CountUpAnimator.grouped(data.totalChars), data.pages))
         cardStack.addArrangedSubview(bookMath)
-        let note1 = noteLabel(String(format: NSLocalizedString("annual_report.words_note1", comment: ""), data.averageCharsPerEntry, data.shortestChars))
+        let note1 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.words_note1", comment: "") as NSString, data.averageCharsPerEntry, data.shortestChars) as String)
         column.addArrangedSubview(note1)
         column.setCustomSpacing(14, after: card)
         if let longest = data.longestEntry {
@@ -3414,7 +3414,7 @@ private extension BearyAnnualReportViewController {
         kickerLabel.font = BearyDynamicType.annualReportKickerFont()
         kickerLabel.adjustsFontForContentSizeCategory = true
         kickerLabel.textColor = AnnualReportPalette.ink
-        kickerLabel.text = String(format: NSLocalizedString("year_review.fancy.cities_title", comment: ""), data.cities.count)
+        kickerLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("year_review.fancy.cities_title", comment: "") as NSString, data.cities.count) as String
         kickerRow.addArrangedSubview(kickerLabel)
         kickerContainer.addSubview(kickerRow)
         let kickerWave = SquiggleView()
@@ -3450,7 +3450,7 @@ private extension BearyAnnualReportViewController {
         cityUnit.font = BearyDynamicType.annualReportCityUnitFont()
         cityUnit.adjustsFontForContentSizeCategory = true
         cityUnit.textColor = AnnualReportPalette.gray
-        cityUnit.text = String(format: NSLocalizedString("annual_report.cities_top_unit", comment: ""), top.count)
+        cityUnit.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.cities_top_unit", comment: "") as NSString, top.count) as String
         cityRow.addArrangedSubview(cityUnit)
         cityContainer.addSubview(cityRow)
         let cityWave = SquiggleView()
@@ -3583,7 +3583,7 @@ private extension BearyAnnualReportViewController {
         countLabel.adjustsFontSizeToFitWidth = true
         countLabel.minimumScaleFactor = 0.7
         countLabel.textColor = AnnualReportPalette.gray
-        countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), docCount)
+        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.word_doc_count", comment: "") as NSString, docCount) as String
         NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordCountColWidth)])
         row.addArrangedSubview(countLabel)
         let dots = UIStackView()
@@ -3646,7 +3646,7 @@ private extension BearyAnnualReportViewController {
         countLabel.adjustsFontSizeToFitWidth = true
         countLabel.minimumScaleFactor = 0.7
         countLabel.textColor = AnnualReportPalette.gray
-        countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), tag.count)
+        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.word_doc_count", comment: "") as NSString, tag.count) as String
         NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagCountColWidth)])
         row.addArrangedSubview(countLabel)
         let occ = UILabel()
@@ -3932,10 +3932,10 @@ private extension BearyAnnualReportViewController {
         ellipsis.attributedText = ellipsisText
         cardStack.addArrangedSubview(ellipsis)
         cardStack.setCustomSpacing(12, after: previous)
-        let note1 = noteLabel(String(format: NSLocalizedString("annual_report.longest_note1", comment: ""), data.shortestChars))
+        let note1 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.longest_note1", comment: "") as NSString, data.shortestChars) as String)
         column.addArrangedSubview(note1)
         column.setCustomSpacing(14, after: card)
-        let note2 = noteLabel(String(format: NSLocalizedString("annual_report.longest_note2", comment: ""), data.averageCharsPerEntry))
+        let note2 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.longest_note2", comment: "") as NSString, data.averageCharsPerEntry) as String)
         column.addArrangedSubview(note2)
         column.setCustomSpacing(6, after: note1)
         let proud = cornerEmote(on: page, key: "proud", right: 28, bottom: 44)
@@ -4177,7 +4177,7 @@ private extension BearyAnnualReportViewController {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         column.addArrangedSubview(sectionTitle(NSLocalizedString("annual_report.monthly_title", comment: "")))
-        let sub2 = noteLabel(String(format: NSLocalizedString("annual_report.monthly_sub", comment: ""), data.total))
+        let sub2 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.monthly_sub", comment: "") as NSString, data.total) as String)
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(10, after: column.arrangedSubviews[0])
         let (barsView, animateBars) = barChartView(values: data.monthCounts, areaHeight: AnnualReportMetrics.miniBarAreaHeight, maxBarHeight: AnnualReportMetrics.miniBarMaxHeight, barWidth: AnnualReportMetrics.miniBarWidth, showCountLabels: true, showStar: false)
@@ -4304,7 +4304,7 @@ private extension BearyAnnualReportViewController {
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         let bestName = weekdayName(best, short: false)
         column.addArrangedSubview(kickerView(String(format: NSLocalizedString("annual_report.weekday_kicker", comment: ""), bestName)))
-        let sub2 = noteLabel(String(format: NSLocalizedString("annual_report.weekday_sub", comment: ""), data.total))
+        let sub2 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_sub", comment: "") as NSString, data.total) as String)
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(14, after: column.arrangedSubviews[0])
         let labels = (0..<7).map { weekdayName($0, short: true) }
@@ -4320,25 +4320,25 @@ private extension BearyAnnualReportViewController {
         if bestCount > worstCount, worstCount > 0, bestCount > worstCount * 2 {
             parts = [
                 (String(format: NSLocalizedString("annual_report.weekday_note_prefix", comment: ""), bestName), false),
-                (String(format: NSLocalizedString("annual_report.weekday_note_count", comment: ""), bestCount), true),
+                (NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_note_count", comment: "") as NSString, bestCount) as String, true),
                 (String(format: NSLocalizedString("annual_report.weekday_note_suffix_double", comment: ""), worstName), false),
             ]
         } else if bestCount > worstCount, worstCount > 0, bestCount == worstCount * 2 {
             parts = [
                 (String(format: NSLocalizedString("annual_report.weekday_note_prefix", comment: ""), bestName), false),
-                (String(format: NSLocalizedString("annual_report.weekday_note_count", comment: ""), bestCount), true),
+                (NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_note_count", comment: "") as NSString, bestCount) as String, true),
                 (String(format: NSLocalizedString("annual_report.weekday_note_suffix_twice", comment: ""), worstName), false),
             ]
         } else if bestCount > worstCount {
             parts = [
                 (String(format: NSLocalizedString("annual_report.weekday_note_prefix", comment: ""), bestName), false),
-                (String(format: NSLocalizedString("annual_report.weekday_note_count", comment: ""), bestCount), true),
+                (NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_note_count", comment: "") as NSString, bestCount) as String, true),
                 (String(format: NSLocalizedString("annual_report.weekday_note_suffix_more", comment: ""), worstName, bestCount - worstCount), false),
             ]
         } else {
             parts = [
                 (String(format: NSLocalizedString("annual_report.weekday_note_prefix", comment: ""), bestName), false),
-                (String(format: NSLocalizedString("annual_report.weekday_note_count", comment: ""), bestCount), true),
+                (NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_note_count", comment: "") as NSString, bestCount) as String, true),
             ]
         }
         column.addArrangedSubview(noteLabel(parts: parts))
@@ -4432,7 +4432,7 @@ private extension BearyAnnualReportViewController {
             fact.axis = .vertical
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [("！", true, 44)]))
-            fact.addArrangedSubview(factLine(String(format: NSLocalizedString("annual_report.trivia_exclaim", comment: ""), data.exclamationCount)))
+            fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_exclaim", comment: "") as NSString, data.exclamationCount) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
         }
@@ -4444,7 +4444,7 @@ private extension BearyAnnualReportViewController {
             fact.axis = .vertical
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [(monthDayString(for: most.date, timeZone: BearyBeijingDay.calendar.timeZone), true, 34)]))
-            fact.addArrangedSubview(factLine(String(format: NSLocalizedString("annual_report.trivia_most_day", comment: ""), most.count)))
+            fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_most_day", comment: "") as NSString, most.count) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
         }
@@ -4561,7 +4561,7 @@ private extension BearyAnnualReportViewController {
                 (String(gap), true, 34),
                 (" " + NSLocalizedString("year_review.fancy.unit_days", comment: ""), false, 18),
             ]))
-            fact.addArrangedSubview(factLine(String(format: NSLocalizedString("annual_report.trivia_gap", comment: ""), gap)))
+            fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_gap", comment: "") as NSString, gap) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
         }

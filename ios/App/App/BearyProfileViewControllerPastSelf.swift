@@ -235,7 +235,7 @@ extension BearyProfileViewController {
         guard text.count <= PastSelfLogic.maxBodyLength else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(pastSelfComposeSubmitButton)
-            BearyToast.show(in: view, message: String(format: NSLocalizedString("pastself.max_length", comment: ""), PastSelfLogic.maxBodyLength))
+            BearyToast.show(in: view, message: NSString.localizedStringWithFormat(NSLocalizedString("pastself.max_length", comment: "") as NSString, PastSelfLogic.maxBodyLength) as String)
             return
         }
         guard let message = store.add(originEntryId: mainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
@@ -778,7 +778,7 @@ extension BearyProfileViewController {
         guard text.count <= PastSelfLogic.maxBodyLength else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(sender)
-            BearyToast.show(in: view, message: String(format: NSLocalizedString("pastself.max_length", comment: ""), PastSelfLogic.maxBodyLength))
+            BearyToast.show(in: view, message: NSString.localizedStringWithFormat(NSLocalizedString("pastself.max_length", comment: "") as NSString, PastSelfLogic.maxBodyLength) as String)
             return
         }
         guard let message = store.add(originEntryId: chainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {

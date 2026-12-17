@@ -72,7 +72,7 @@ extension BearyDiaryMapViewController {
             return
         }
         tableView.backgroundView = nil
-        var status = String(format: NSLocalizedString("map.status_format", comment: ""), allEntries.filter { DiaryLocation(entry: $0).hasLocation }.count, groups.count)
+        var status = NSString.localizedStringWithFormat(NSLocalizedString("map.status_format", comment: "") as NSString, allEntries.filter { DiaryLocation(entry: $0).hasLocation }.count, groups.count) as String
         if fetchCapped {
             // 触顶明示（审计新一轮 03）：“篇数较多，仅展示最近拉取的
             // 500 篇”——续拉后总数会变，故用实际已加载数，不写死 500。

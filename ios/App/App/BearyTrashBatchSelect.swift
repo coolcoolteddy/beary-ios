@@ -57,8 +57,8 @@ extension BearyTrashViewController {
                     // 回收站批量恢复后小组件快照同步（恢复篇重新计入统计／回访池）。
                     BearyWidgetSnapshotWriter.refresh()
                     BearyToast.show(in: self.view,
-                                    message: String(format: NSLocalizedString("batch.restored_format", comment: ""),
-                                                    items.count),
+                                    message: NSString.localizedStringWithFormat(NSLocalizedString("batch.restored_format", comment: "") as NSString,
+                                                    items.count) as String,
                                     actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
                         guard let self = self else { return }
                         self.runTrashSequential(items: items, step: { item, completion in
@@ -77,8 +77,8 @@ extension BearyTrashViewController {
     private func batchPurge(items: [TrashItem], done: @escaping (Bool) -> Void) {
         verifyVaultIfNeeded(items: items) { [weak self] granted in
             guard let self = self, granted else { done(false); return }
-            let message = String(format: NSLocalizedString("batch.purge_confirm_format", comment: ""),
-                                 items.count)
+            let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.purge_confirm_format", comment: "") as NSString,
+                                 items.count) as String
             BearyConfirmSheet.show(from: self,
                                    title: NSLocalizedString("batch.purge_title", comment: ""),
                                    message: message, actions: [
@@ -93,8 +93,8 @@ extension BearyTrashViewController {
                         if ok {
                             self.loadFirstPage()
                             BearyToast.show(in: self.view,
-                                            message: String(format: NSLocalizedString("batch.purged_format", comment: ""),
-                                                            items.count))
+                                            message: NSString.localizedStringWithFormat(NSLocalizedString("batch.purged_format", comment: "") as NSString,
+                                                            items.count) as String)
                             done(true)
                         } else {
                             BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)

@@ -213,7 +213,7 @@ enum BearyBatchOperations {
     }
 
     private static func countMessage(_ key: String, _ count: Int) -> String {
-        String(format: NSLocalizedString(key, comment: ""), count)
+        NSString.localizedStringWithFormat(NSLocalizedString(key, comment: "") as NSString, count) as String
     }
 
     // MARK: - 删除进回收站
@@ -234,8 +234,8 @@ enum BearyBatchOperations {
     private static func confirmDeleteVerified(entries: [Entry], host: UIViewController,
                                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         let days = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
-        let message = String(format: NSLocalizedString("batch.delete_confirm_format", comment: ""),
-                             entries.count, days)
+        let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.delete_confirm_format", comment: "") as NSString,
+                             entries.count, days) as String
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.delete_title", comment: ""),
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""),
@@ -432,8 +432,8 @@ enum BearyBatchOperations {
 
     private static func confirmVault(entries: [Entry], host: UIViewController,
                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
-        let message = String(format: NSLocalizedString("batch.vault_confirm_format", comment: ""),
-                             entries.count)
+        let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.vault_confirm_format", comment: "") as NSString,
+                             entries.count) as String
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.vault_title", comment: ""),
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("batch.vault", comment: ""),
@@ -572,7 +572,7 @@ enum BearyBatchOperations {
         }
         runSequential(entries: targets, step: step, rollback: rollback) { ok in
             let message = limited
-                ? String(format: NSLocalizedString("batch.pinned_limited_format", comment: ""), targets.count, BearyDiaryPin.maxPinnedCount)
+                ? NSString.localizedStringWithFormat(NSLocalizedString("batch.pinned_limited_format", comment: "") as NSString, targets.count, BearyDiaryPin.maxPinnedCount) as String
                 : countMessage("batch.pinned_format", targets.count)
             finish(ok: ok, host: host, reload: reload, done: done, exit: exit, successMessage: message,
                    undo: { completion in

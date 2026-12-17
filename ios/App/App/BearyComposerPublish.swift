@@ -588,14 +588,14 @@ extension BearyComposerViewController {
                 let unsavedImageCount = self.unsavedImageCount()
                 if unsavedImageCount > 0 {
                     if self.hasFailedImage() {
-                        self.showToastAfterClose(message: String(format: NSLocalizedString("composer.close.images_upload_failed", comment: ""), unsavedImageCount))
+                        self.showToastAfterClose(message: NSString.localizedStringWithFormat(NSLocalizedString("composer.close.images_upload_failed", comment: "") as NSString, unsavedImageCount) as String)
                     } else if self.imageItems.contains(where: { $0.uploading && $0.localFile == nil })
                         && !self.imageItems.contains(where: { $0.uploading && $0.localFile != nil }) {
                         // B1：只有连本地文件都没有的占位项（仍在读图/编码）才存不进
                         // 草稿，文案不说“已存进草稿”，仍走旧文案。
                         self.showToastAfterClose(message: NSLocalizedString("composer.close.images_not_uploaded_not_in_draft", comment: ""))
                     } else {
-                        self.showToastAfterClose(message: String(format: NSLocalizedString("composer.close.images_not_uploaded_in_draft", comment: ""), unsavedImageCount))
+                        self.showToastAfterClose(message: NSString.localizedStringWithFormat(NSLocalizedString("composer.close.images_not_uploaded_in_draft", comment: "") as NSString, unsavedImageCount) as String)
                     }
                 }
             } else if self.imageItems.contains(where: { $0.key == nil && $0.localFile == nil }) {

@@ -70,7 +70,7 @@ enum BearyAccountText {
     static func grantValueText(days: Int?) -> String {
         if days == -1 { return NSLocalizedString("plus.grant.lifetime", comment: "") }
         if days == 0 { return NSLocalizedString("plus.grant.cancelled", comment: "") }
-        if let value = days { return String(format: NSLocalizedString("plus.grant.days", comment: ""), value) }
+        if let value = days { return NSString.localizedStringWithFormat(NSLocalizedString("plus.grant.days", comment: "") as NSString, value) as String }
         return "–"
     }
 }

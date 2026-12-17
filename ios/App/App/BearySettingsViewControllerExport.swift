@@ -179,7 +179,7 @@ extension BearySettingsViewController {
     /// 部分导出确认（触顶／本地存档部分态共用）：点继续才拼文件，
     /// 取消不出文件。文案与原触顶确认一致。
     func presentPartialExportConfirm(totalCount: Int, onContinue: @escaping () -> Void) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: String(format: NSLocalizedString("settings.export.partial_message", comment: ""), totalCount), actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: NSString.localizedStringWithFormat(NSLocalizedString("settings.export.partial_message", comment: "") as NSString, totalCount) as String, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { onContinue() }),
         ])
     }
@@ -282,13 +282,13 @@ extension BearySettingsViewController {
                     // 分享面板收起后再报完整度，缺图/视频不静默。
                     var parts: [String] = []
                     if report.missingImages > 0 {
-                        parts.append(String(format: NSLocalizedString("settings.markdown_export.missing_images", comment: ""), report.missingImages))
+                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_images", comment: "") as NSString, report.missingImages) as String)
                     }
                     if report.videosNotIncluded > 0 {
-                        parts.append(String(format: NSLocalizedString("settings.markdown_export.videos_not_included", comment: ""), report.videosNotIncluded))
+                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.videos_not_included", comment: "") as NSString, report.videosNotIncluded) as String)
                     }
                     if report.missingAttachments > 0 {
-                        parts.append(String(format: NSLocalizedString("settings.markdown_export.missing_attachments", comment: ""), report.missingAttachments))
+                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_attachments", comment: "") as NSString, report.missingAttachments) as String)
                     }
                     if !parts.isEmpty {
                         self?.showToast(message: parts.joined(separator: ", "))

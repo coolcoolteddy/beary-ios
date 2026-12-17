@@ -787,7 +787,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// %ld 格式串专用：计数必须以 Int 传入，传 String 会把指针当整数
     /// 显示成巨大负数（城市数 bug）。
     private func sectionTitle(formatKey: String, int arg: Int) -> UIView {
-        sectionTitleView(text: String(format: NSLocalizedString(formatKey, comment: ""), arg))
+        sectionTitleView(text: NSString.localizedStringWithFormat(NSLocalizedString(formatKey, comment: "") as NSString, arg) as String)
     }
 
     private func sectionTitleView(text: String) -> UIView {

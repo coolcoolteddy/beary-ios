@@ -365,7 +365,7 @@ extension BearySettingsViewController {
                 parts.append(String(format: NSLocalizedString("settings.import.failed_count", comment: ""), outcome.failed))
             }
             if outcome.photosSkipped > 0 {
-                parts.append(String(format: NSLocalizedString("settings.import.no_photos", comment: ""), outcome.photosSkipped))
+                parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, outcome.photosSkipped) as String)
             }
             self.showToast(message: parts.joined(separator: "，"))
         })

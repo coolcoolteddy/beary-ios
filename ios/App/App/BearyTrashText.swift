@@ -85,9 +85,9 @@ enum TrashText {
         if let storedSnapshot = trashValue.daysLeft, let computed = computedDaysLeft {
             // Plus 的服务端快照可能仍按 30 天算，不拿它压 90 天现算值。
             let stored = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) ? computed : storedSnapshot
-            daysPart = String(format: NSLocalizedString("trash.days_left", comment: ""), min(stored, computed))
+            daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, min(stored, computed)) as String
         } else if let daysLeft = computedDaysLeft ?? trashValue.daysLeft {
-            daysPart = String(format: NSLocalizedString("trash.days_left", comment: ""), daysLeft)
+            daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, daysLeft) as String
         } else {
             daysPart = NSLocalizedString("trash.days_left_unknown", comment: "")
         }

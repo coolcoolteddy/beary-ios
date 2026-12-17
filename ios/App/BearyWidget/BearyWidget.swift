@@ -326,7 +326,7 @@ struct BearyWidgetEntryView: View {
         let yearsAgo = snapshotYear - history.year
         let when = yearsAgo <= 1
             ? NSLocalizedString("widget.history.last_year", comment: "")
-            : String(format: NSLocalizedString("widget.history.years_ago.format", comment: ""), yearsAgo)
+            : NSString.localizedStringWithFormat(NSLocalizedString("widget.history.years_ago.format", comment: "") as NSString, yearsAgo) as String
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(when)

@@ -129,7 +129,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     details.append(NSLocalizedString("settings.security.mcp_never_used", comment: ""))
                 }
                 details.append(NSLocalizedString(item.scope == "read" ? "settings.security.mcp_scope_read" : "settings.security.mcp_scope_write", comment: ""))
-                details.append(String(format: NSLocalizedString("settings.security.mcp_calls", comment: ""), item.callCount ?? 0))
+                details.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.security.mcp_calls", comment: "") as NSString, item.callCount ?? 0) as String)
                 if item.revokedAt != nil {
                     details.append(NSLocalizedString("settings.security.mcp_revoked", comment: ""))
                 }

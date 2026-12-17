@@ -585,7 +585,7 @@ final class BearyLocalNotifications: NSObject {
             for (fireDayKey, count) in countsByFireDay {
                 guard let fireDate = Self.dateOf(dayKey: fireDayKey, hour: Self.morningHour, calendar: localCalendar),
                       fireDate > now else { continue }
-                desired.append(DesiredRequest(identifier: Self.trashExpiryIdentifierPrefix + fireDayKey, fireDate: fireDate, body: String(format: NSLocalizedString("local_notifications.trash_expiry.body", comment: ""), count), kind: .trashExpiry, userInfo: ["kind": Kind.trashExpiry.rawValue, "accountId": accountId]))
+                desired.append(DesiredRequest(identifier: Self.trashExpiryIdentifierPrefix + fireDayKey, fireDate: fireDate, body: NSString.localizedStringWithFormat(NSLocalizedString("local_notifications.trash_expiry.body", comment: "") as NSString, count) as String, kind: .trashExpiry, userInfo: ["kind": Kind.trashExpiry.rawValue, "accountId": accountId]))
             }
         }
 
