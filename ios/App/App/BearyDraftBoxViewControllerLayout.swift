@@ -36,13 +36,16 @@ extension BearyDraftBoxViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(titleLabel)
         NSLayoutConstraint.activate([
             titleLabel.centerXAnchor.constraint(equalTo: headerWrap.centerXAnchor),
-            // 第 13 项：删 × 后头高不再由关闭钮链驱动，改钉死 44（原钮 32 + 上 6 + 下 6），
-            // 热区不再被约 34 高头截断；标题仍顶锚 6、位置不动，标题底改 ≤。
-            headerWrap.heightAnchor.constraint(equalToConstant: 44),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: headerWrap.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerWrap.trailingAnchor, constant: -BearySpace.lg),
+            // UI 审查二轮第 11 项：把手 14 + 标题区最小 46 = 头部 60（规范顶栏高）；
+            // 标题大字号/换行时标题区随字长高（标题底 ≤ 约束撑开），默认 60。
+            headerWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
             titleLabel.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: BearySpace.tightGap),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: headerWrap.bottomAnchor, constant: -4),
         ])

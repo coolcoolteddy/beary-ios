@@ -50,7 +50,8 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private var didChangeEntries = false
 
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: Self.title(for: filter), onBack: { [weak self] in
+        // UI 审查二轮第 33 项：本名可长，改自适应顶栏（最小 60、标题换行长高）。
+        BearyTopBar(title: Self.title(for: filter), adaptiveHeight: true, onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()

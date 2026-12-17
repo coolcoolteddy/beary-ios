@@ -273,6 +273,16 @@ final class BearyProfilePhotosViewController: UIViewController {
     var lastMonthJumpKeys = ""
 
     var photosStatusHeightConstraint: NSLayoutConstraint?
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 第 26/27 项：字号档变了重算月份跳转条外层高、刷新月份节头高。
+        if isViewLoaded, previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateMonthJumpStrip()
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
@@ -302,7 +312,8 @@ final class BearyProfilePhotosViewController: UIViewController {
             monthJumpStackView.bottomAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap),
             monthJumpStackView.leadingAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.leadingAnchor, constant: 16),
             monthJumpStackView.trailingAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.trailingAnchor, constant: -16),
-            monthJumpStackView.heightAnchor.constraint(equalToConstant: 28),
+            // UI 审查二轮第 26 项：chip 行最小 28 随字长，外层高在 updateMonthJumpStrip 同步算。
+            monthJumpStackView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
         ])
         // 08：网格不再左右钉满页面——宽约束由 updatePhotosGridWidth 按实宽
         // 定（≥821 取 600 居中，≤820 取全宽），见 viewDidLayoutSubviews。

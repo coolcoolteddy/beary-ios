@@ -379,11 +379,15 @@ final class BearyPlusPageViewController: UIViewController {
         bubbleLabel.textColor = BearyColors.ink
         bubbleLabel.font = BearyDynamicType.plusTicketSecondarySemiboldFont()
         bubbleLabel.adjustsFontForContentSizeCategory = true
+        bubbleLabel.numberOfLines = 0
         bubble.addSubview(bubbleLabel)
         NSLayoutConstraint.activate([
             bubbleLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.sm),
             bubbleLabel.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.sm),
             bubbleLabel.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
+            // UI 审查二轮第 30 项：气泡最小 22 随字长（上下各留 3）。
+            bubbleLabel.topAnchor.constraint(greaterThanOrEqualTo: bubble.topAnchor, constant: 3),
+            bubbleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bubble.bottomAnchor, constant: -3),
         ])
         let bubbleTail = UIView()
         bubbleTail.translatesAutoresizingMaskIntoConstraints = false
@@ -415,8 +419,9 @@ final class BearyPlusPageViewController: UIViewController {
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
             bubble.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 115),
+            bubble.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -BearySpace.lg),
             bubble.centerYAnchor.constraint(equalTo: card.topAnchor),
-            bubble.heightAnchor.constraint(equalToConstant: 22),
+            bubble.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
             bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -34),
             bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -20),
             bear.widthAnchor.constraint(equalToConstant: 55),
@@ -495,6 +500,7 @@ final class BearyPlusPageViewController: UIViewController {
         autoRenewLabel.adjustsFontForContentSizeCategory = true
         autoRenewLabel.textColor = BearyColors.gray
         autoRenewLabel.textAlignment = .center
+        autoRenewLabel.numberOfLines = 0
         autoRenewLabel.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
         let cancelLabel = UILabel()
         cancelLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -502,9 +508,13 @@ final class BearyPlusPageViewController: UIViewController {
         cancelLabel.adjustsFontForContentSizeCategory = true
         cancelLabel.textColor = BearyColors.gray
         cancelLabel.textAlignment = .center
+        cancelLabel.numberOfLines = 0
         cancelLabel.text = NSLocalizedString("plus.paywall.cancel_anytime", comment: "")
         renewColumn.addArrangedSubview(autoRenewLabel)
         renewColumn.addArrangedSubview(cancelLabel)
+        // 第 36 项：续订列优先保文案宽，左列先让（价格行自带截断兜底）。
+        renewColumn.setContentHuggingPriority(.required, for: .horizontal)
+        leftStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         content.addSubview(leftStack)
         content.addSubview(divider)
         content.addSubview(renewColumn)
@@ -523,7 +533,10 @@ final class BearyPlusPageViewController: UIViewController {
             renewColumn.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: BearySpace.md),
             renewColumn.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             renewColumn.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            renewColumn.widthAnchor.constraint(equalToConstant: 80),
+            // UI 审查二轮第 36 项：列宽最小 80 随文案长、封顶内容宽 40% 后换行，
+            // 不再 80 写死截断；默认文案固有宽小于 80，版式不变。
+            renewColumn.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            renewColumn.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, multiplier: 0.4),
         ])
         priceCrownImageView = crownImageView
         self.priceMainLabel = mainPriceLabel

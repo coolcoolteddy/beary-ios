@@ -222,27 +222,34 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.isOpaque = false
         numberLabel.translatesAutoresizingMaskIntoConstraints = false
         numberLabel.textAlignment = .center
-        // 日期数字绑 Dynamic Type（15 scaled）；30pt 圆 / 44pt 格几何不动，
-        // 大字号下数字在圆内放大，格高不变。
+        // 日期数字绑 Dynamic Type（15 scaled）；UI 审查二轮第 25 项选圆随字长：
+        // 圆最小 30、格最小 44，大字号圆与格一起长（网格栈高随内容），
+        // 默认字号仍 30 圆 / 44 格；圆宽封顶格宽，极端档缩字兜底不溢出邻格。
         numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
         numberLabel.adjustsFontForContentSizeCategory = true
+        numberLabel.adjustsFontSizeToFitWidth = true
+        numberLabel.minimumScaleFactor = 0.7
         markView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(numberLabel)
         addSubview(markView)
         NSLayoutConstraint.activate([
             numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1), // beary-lint: allow
             numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            numberLabel.widthAnchor.constraint(equalToConstant: 30),
-            numberLabel.heightAnchor.constraint(equalToConstant: 30),
+            numberLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            numberLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            numberLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            // 圆保持正圆：宽高相等随字长（字宽/行高取大者定边长）。
+            numberLabel.widthAnchor.constraint(equalTo: numberLabel.heightAnchor),
             markView.topAnchor.constraint(equalTo: numberLabel.bottomAnchor),
             markView.centerXAnchor.constraint(equalTo: centerXAnchor),
             markView.heightAnchor.constraint(equalToConstant: 13),
+            markView.bottomAnchor.constraint(equalTo: bottomAnchor),
             // P1-9：标记行宽上限 = 本格宽（fillEqually 均分后的格宽，随屏宽走，
             // 不写死 pt 值，避免窄屏 320 下 37pt 格被 42pt+ 双状态标记撑出、
             // 宽屏下又无谓裁剪）；超宽部分由 markView 居中裁剪消化。
             markView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
             // 审计-时间线：320pt 下格宽约 41.1pt（(320-32)/7），小于 44pt 热区标准，为已知局限；只加注释，不改数值。
-            heightAnchor.constraint(equalToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
@@ -257,6 +264,12 @@ final class BearyCalendarDayButton: UIButton {
         return UIColor { trait in
             BearyColors.gray.resolvedColor(with: trait).withAlphaComponent(0.55)
         }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 第 25 项：圆角随圆边长走（默认 30 边 → 15，与原固定值一致）。
+        numberLabel.layer.cornerRadius = min(numberLabel.bounds.width, numberLabel.bounds.height) / 2
     }
 
     func configure(day: BearyCalendarDay) {
