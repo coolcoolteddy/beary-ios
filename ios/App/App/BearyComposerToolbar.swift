@@ -1315,12 +1315,8 @@ extension BearyComposerViewController {
                 self.mergeKnownTagNames(names)
             }
         }
-        BearyAPI.shared.fetchMyTags { [weak self] result in
-            guard case .success(let tags) = result else { return }
-            DispatchQueue.main.async {
-                self?.mergeKnownTagNames(tags.map { $0.tag })
-            }
-        }
+        // 本地先行（批2 C）：已知标签只认本地可见篇聚合，不再拉
+        // 服务器历史补齐（暗格/上锁标签名不经服务器回流）。
     }
 
     /// 合并已知标签：已有序不动，新名按传入序追加（小写去重）。

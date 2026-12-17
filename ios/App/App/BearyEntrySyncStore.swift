@@ -1943,6 +1943,9 @@ enum BearyEntrySyncStore {
             for index in entries.indices where entries[index].id == entryId {
                 entries[index].pinned = pinned
                 entries[index].pinnedAt = pinnedAt
+                // 置顶是本地写：bump updatedAt 让同步路与时间线后台
+                // 合并认本地版为新，不被服务器旧版盖回。
+                entries[index].updatedAt = max(Date.nowMs, (entries[index].updatedAt ?? 0) + 1)
             }
             return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
         }

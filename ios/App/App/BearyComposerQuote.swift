@@ -606,6 +606,22 @@ extension BearyComposerViewController {
         refreshQuotePanelStateLayout()
         quotePanelSeq += 1
         let seq = quotePanelSeq
+        // 本地先行（批2 C）：本地可见篇（滤暗格/上锁/自身）先渲染，
+        // 服务器后台并集合并；断网/401 有本地行不进失败态。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var local = BearyDiaryBookStore.visibleLocalEntries(accountId: SessionManager.localAccountId)
+            if let selfId = self?.editingEntry?.id, !selfId.isEmpty {
+                local = local.filter { $0.id != selfId }
+            }
+            local = Array(local.prefix(50))
+            DispatchQueue.main.async {
+                guard let self = self, seq == self.quotePanelSeq,
+                      self.quotePanelOpen, !local.isEmpty else { return }
+                self.quotePanelCachedEntries = local
+                self.quotePanelFailed = false
+                self.renderQuotePanelRows(entries: local)
+            }
+        }
         // 静态性能修复：引用面板回包补账号代次校验（通知页／#759 同款口径，
         // 只读 BearyAPI.shared.authEpoch／authAccountId，不动 SessionManager 私有成员）。
         // 中央 API 路径只门控 401 通知与重试、不丢弃成功回包，切号后到达的旧回包
@@ -645,6 +661,25 @@ extension BearyComposerViewController {
                     entries = entries.filter { !$0.isArchived }
                     // 上锁篇不进引用面板（2026-12-11 日记上锁）：引用会把内容嵌进新日记。
                     entries = entries.filter { !$0.isFaceLocked }
+                    // 并集：本地先画篇不被服务器列表覆盖消失，
+                    // 同 id 以本地版为准（本地改动更新）。
+                    if let local = self.quotePanelCachedEntries, !local.isEmpty {
+                        let localById = Dictionary(local.compactMap { entry in
+                            entry.id.map { ($0, entry) }
+                        }, uniquingKeysWith: { first, _ in first })
+                        entries = entries.map { entry in
+                            guard let localEntry = entry.id.flatMap({ localById[$0] }),
+                                  (localEntry.updatedAt ?? 0) >= (entry.updatedAt ?? 0)
+                            else { return entry }
+                            return localEntry
+                        }
+                        let serverIds = Set(entries.compactMap { $0.id })
+                        entries += local.filter { entry in
+                            guard let entryId = entry.id else { return true }
+                            return !serverIds.contains(entryId)
+                        }
+                        entries.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+                    }
                     self.quotePanelCachedEntries = entries
                     self.quotePanelFailed = false
                     // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。
@@ -652,6 +687,15 @@ extension BearyComposerViewController {
                         self.renderQuotePanelRows(entries: entries)
                     }
                 case .failure(let error):
+                    // 本地行已在屏：服务器失败不进失败态、不弹登录门。
+                    if let local = self.quotePanelCachedEntries, !local.isEmpty {
+                        self.quotePanelFailed = false
+                        if self.quotePanelOpen {
+                            self.renderQuotePanelRows(entries: local)
+                        }
+                        self.refreshQuotePanelStateLayout()
+                        return
+                    }
                     self.quotePanelFailed = true
                     // 引用面板 401 分流：此前失败分支不分错误，面板内既无登录
                     // 回退、重试也只会再撞 401。401（含 /me 专用的 authFailure）

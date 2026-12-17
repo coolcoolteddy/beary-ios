@@ -275,6 +275,30 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     }
 
     private func loadMyTags() {
+        // 本地先行（批2 C）：本地可见篇（滤暗格/上锁，标签名不
+        // 泄露）聚合标签+计数先出，服务器后台合并补齐；断网保留
+        // 本地列不亮失败。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var counts: [String: (tag: String, count: Int)] = [:]
+            for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: SessionManager.localAccountId) {
+                for tag in entry.tags ?? [] where !tag.isEmpty {
+                    let key = tag.lowercased()
+                    counts[key] = (counts[key]?.tag ?? tag, (counts[key]?.count ?? 0) + 1)
+                }
+            }
+            let local = counts.values
+                .sorted { $0.count != $1.count ? $0.count > $1.count : $0.tag < $1.tag }
+                .map { BearyTag(tag: $0.tag, count: $0.count) }
+            DispatchQueue.main.async {
+                guard let self = self, !local.isEmpty else { return }
+                for item in local where !self.serverTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() })
+                    && !self.localTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() }) {
+                    self.localTags.append(item)
+                }
+                self.rebuildMyTags()
+                self.refreshTagList()
+            }
+        }
         BearyAPI.shared.fetchMyTags { [weak self] result in
             guard let self = self else { return }
             // 回包跑在 NSURLSession delegate 队列（后台线程）：直接碰 UI
@@ -298,9 +322,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                     }
                     self.rebuildMyTags()
                 case .failure:
-                    // 失败保留本地行（回包前新建的标签还在首位），并亮失败重试行，
-                    // 与「从没用过标签」空态分开，不静默装空。
-                    self.loadFailed = true
+                    // 失败保留本地行；本地聚合已有行时不亮失败重试行
+                    // （批2 C），全空才亮、与「从没用过标签」空态分开。
+                    self.loadFailed = self.myTags.isEmpty && self.localTags.isEmpty
                 }
                 self.refreshTagList()
             }
