@@ -195,6 +195,60 @@ enum BearySnapshotCache {
         }
     }
 
+    /// 30 天保留（本地化批3 C）：非星标快照超 30 天本地清理，
+    /// 星标长期保留；无时间戳的不清（不误杀存量）。
+    static func pruned(_ snapshots: [BearyEntrySnapshot], nowMs: Int) -> [BearyEntrySnapshot] {
+        let cutoff = nowMs - 30 * 24 * 3600 * 1000
+        return snapshots.filter { $0.isStarred || ($0.createdAt ?? nowMs) >= cutoff }
+    }
+
+    /// 本地生成快照（本地化批3 C）：编辑保存成功后把旧版落本地
+    /// 真源（与服务端旧口径同义：快照是改前文字版）。正文与标题
+    /// 与最新一份相同不重复生成（高频保存不膨胀）；本地 id 用
+    /// 负毫秒与服务端正 id 区分。读-改-写在 ioQueue 串行，
+    /// 原子写；待同步账原样保留。
+    static func recordLocalSnapshot(accountId: Int, entryId: String, title: String?, content: String) {
+        let capturedGeneration = generation(for: accountId)
+        ioQueue.async {
+            guard capturedGeneration == generation(for: accountId),
+                  let url = fileURL(accountId: accountId, entryId: entryId) else { return }
+            var record = Record(savedAt: Date().timeIntervalSince1970, snapshots: [],
+                                pendingStarred: nil, pendingClear: nil)
+            if let data = try? Data(contentsOf: url) {
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                if let existing = try? decoder.decode(Record.self, from: data) {
+                    record = existing
+                }
+            }
+            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let sorted = record.snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            if let latest = sorted.first,
+               (latest.content ?? "") == content, (latest.title ?? "") == (title ?? "") {
+                return
+            }
+            var localId = -nowMs
+            let existingIds = Set(record.snapshots.compactMap { $0.id })
+            while existingIds.contains(localId) { localId -= 1 }
+            var snapshot = BearyEntrySnapshot()
+            snapshot.id = localId
+            snapshot.entryId = entryId
+            snapshot.content = content
+            snapshot.title = title
+            snapshot.createdAt = nowMs
+            snapshot.starred = 0
+            record.snapshots = pruned([snapshot] + sorted, nowMs: nowMs)
+            record.savedAt = Date().timeIntervalSince1970
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(record) else { return }
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+            enforceLimit(accountId: accountId)
+        }
+    }
+
     /// 清某账号桶全部快照缓存（注销路径调；退出登录不清，与详情缓存同口径）。
     static func purge(accountId: Int) {
         bumpGeneration(for: accountId)

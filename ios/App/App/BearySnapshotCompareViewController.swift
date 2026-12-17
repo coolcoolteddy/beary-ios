@@ -546,10 +546,17 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             return
         }
         let targetStarred = !previousStarred
-        starRequestInFlight = true
         snapshot.starred = targetStarred ? 1 : 0
         refreshStarButton()
         onStarChanged?(snapshotId, targetStarred)
+        // 本地生成快照（负 id）或非云路线：星标只落本地真源，
+        // 正 id 记待同步账待云路对账，不直连服务器（批3 C）。
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        if snapshotId < 0 || !BearySyncRouter.allowsBearyServerSync(accountId: accountId) {
+            if snapshotId > 0 { onStarPending?(snapshotId, targetStarred) }
+            return
+        }
+        starRequestInFlight = true
         requestStarToggle(snapshotId: snapshotId, previousStarred: previousStarred, retriesLeft: 1)
     }
 
