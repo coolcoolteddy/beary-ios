@@ -441,7 +441,10 @@ extension BearyChromeViewController {
     /// 滑回顶端自动恢复（只认展示目标态＋顶栏显隐）。
     func updateSyncSeamScroll(delta: CGFloat) {
         guard let seam = syncSeamView else { return }
-        seam.contentScrollDelta = delta
+        // 不恒占位移补偿：滚离顶部展开/收起时顶距变 36 而偏移
+        // 不动，delta 跳 36，补偿抵消缝线不跳；回到顶部清补偿。
+        if !syncSeamPullActive, delta <= 1 { syncSeamDeltaAdjust = 0 } // beary-lint: allow
+        seam.contentScrollDelta = delta + syncSeamDeltaAdjust
         let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
         seam.isUserInteractionEnabled = syncSeamWantsVisible && headerVisible && onContentTop
         seam.accessibilityElementsHidden = !(syncSeamWantsVisible && headerVisible && onContentTop)
@@ -558,6 +561,26 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 缝线占位推挤（Li 2026-12-17 不恒占）：显隐目标态变化时
+    /// 时间线顶距 0↔36 平滑推开/收回内容；在顶部内容随推，
+    /// 滚离顶部偏移不动只记位移补偿，阅读位置不跳。
+    private func animateSyncSeamOccupancy(expanding: Bool) {
+        guard let timelineVC, timelineVC.isViewLoaded else { return }
+        if !timelineVC.isAtTop {
+            syncSeamDeltaAdjust += expanding ? -BearyChromeMetrics.syncSeamHeight : BearyChromeMetrics.syncSeamHeight
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            timelineVC.applyHeaderTopInset(visible: true)
+            return
+        }
+        UIView.animate(withDuration: 0.3, delay: 0, // beary-lint: allow
+                       usingSpringWithDamping: 0.95, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            timelineVC.applyHeaderTopInset(visible: true)
+            timelineVC.view.layoutIfNeeded()
+        }
+    }
+
     private func cancelSyncSeamDelay() {
         syncSeamDelayWork?.cancel()
         syncSeamDelayWork = nil
@@ -604,6 +627,7 @@ extension BearyChromeViewController {
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
         syncSeamWantsVisible = true
+        if !wasVisible { animateSyncSeamOccupancy(expanding: true) }
         if kind == .syncing, seam.currentKind != .syncing || !wasVisible {
             syncSeamSyncingVisibleSince = Date()
         }
@@ -673,7 +697,9 @@ extension BearyChromeViewController {
             // 可见缝线淡出后进 3 秒冷却（流程规格防闪烁）。
             syncSeamCooldownUntil = Date().addingTimeInterval(3)
         }
+        let wasOccupying = syncSeamWantsVisible
         syncSeamWantsVisible = false
+        if wasOccupying { animateSyncSeamOccupancy(expanding: false) }
         // 按压中途被藏：先回落高亮，免得轻缩残留到下次显示。
         if seam.isHighlighted { seam.isHighlighted = false }
         seam.isUserInteractionEnabled = false

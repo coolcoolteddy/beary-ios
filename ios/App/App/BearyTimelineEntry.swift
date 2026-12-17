@@ -17,10 +17,12 @@ extension BearyTimelineViewController {
         // 自定义下拉刷新进行中不改写（消息页同款守卫）：刷新中内边距是基线 +84，
         // 容器重发顶距会打断指示器。
         guard !isCustomPullRefreshing else { return }
-        // 同步缝线占内容区最顶端固定 36（Li 2026-12-16 定）：
-        // 顶距恒预留，缝线显隐只变 alpha、日期行不被压也不跳位。
-        let top = view.safeAreaInsets.top + (visible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
-        refreshFailedBannerTopConstraint?.constant = (visible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
+        // 同步缝线不恒占（Li 2026-12-17 点头，覆盖 12-16 恒预留）：
+        // 展示时顶距多 36 推开内容，平时 0 不留空；滚离顶部时
+        // 偏移不动、阅读位置锚定，缝线位移补偿在 chrome 侧。
+        let seamHeight = SceneDelegate.chrome?.syncSeamOccupiedHeight ?? 0
+        let top = view.safeAreaInsets.top + (visible ? 60 + seamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
+        refreshFailedBannerTopConstraint?.constant = (visible ? 60 + seamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
