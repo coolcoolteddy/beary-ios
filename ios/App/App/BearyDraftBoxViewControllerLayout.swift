@@ -31,28 +31,61 @@ extension BearyDraftBoxViewController {
         // 审计第 10 项：把手行不进滚动栈，改由下方固定头部容器收纳。
 
         headerWrap.translatesAutoresizingMaskIntoConstraints = false
+        // v3 更轻版（2026-12-17）：标题左对齐＋灰色份数，右上「＋新建」小胶囊；
+        // 删「共 N 份 · 仅保存在本设备」副行与整宽新建钮，头部下加分隔线。
         titleLabel.text = NSLocalizedString("timeline.drawer.drafts", comment: "")
         titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        titleLabel.numberOfLines = 0
+        titleLabel.textAlignment = .left
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(titleLabel)
+        countLabel.font = BearyDynamicType.secondaryFont()
+        countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textColor = BearyColors.gray
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerWrap.addSubview(countLabel)
+        newButton.setTitle(NSLocalizedString("draftbox.new_short", comment: ""), for: .normal)
+        newButton.setTitleColor(BearyColors.ink, for: .normal)
+        newButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        newButton.tintColor = BearyColors.ink
+        if let plusImage = BearyIconImages.image(named: "icon_plus", pointSize: 13) {
+            newButton.setImage(plusImage, for: .normal)
+        }
+        newButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
+        newButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md) // beary-lint: allow
+        newButton.layer.cornerRadius = 999
+        newButton.layer.masksToBounds = true
+        // 视觉高 36（compact 档），热区由 BearyHit44Button 扩到 44。
+        newButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        newButton.addTarget(self, action: #selector(newDraftTapped), for: .touchUpInside)
+        newButton.translatesAutoresizingMaskIntoConstraints = false
+        headerWrap.addSubview(newButton)
+        let headerDivider = UIView()
+        headerDivider.backgroundColor = BearyColors.line
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
+        headerWrap.addSubview(headerDivider)
         NSLayoutConstraint.activate([
-            titleLabel.centerXAnchor.constraint(equalTo: headerWrap.centerXAnchor),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: headerWrap.leadingAnchor, constant: BearySpace.lg),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerWrap.trailingAnchor, constant: -BearySpace.lg),
-            // UI 审查二轮第 11 项：把手 14 + 标题区最小 46 = 头部 60（规范顶栏高）；
-            // 标题大字号/换行时标题区随字长高（标题底 ≤ 约束撑开），默认 60。
             headerWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
-            titleLabel.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: BearySpace.tightGap),
+            titleLabel.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
+            titleLabel.centerYAnchor.constraint(equalTo: headerWrap.centerYAnchor),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: headerWrap.topAnchor, constant: BearySpace.tightGap),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: headerWrap.bottomAnchor, constant: -4),
+            countLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.sm),
+            countLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -BearySpace.sm),
+            newButton.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
+            newButton.centerYAnchor.constraint(equalTo: headerWrap.centerYAnchor),
+            headerDivider.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
+            headerDivider.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
+            headerDivider.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor),
+            headerDivider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
         ])
         // 审计第 10 项（草稿箱部分）：头部固定在面板顶部——把手行与
         // 标题行移出滚动栈，钉在 view 顶部的固定容器内；
-        // 滚动区改为从容器下方起，余下内容（副标题起）按原顺序仍在
-        // 滚动栈内。标题文案与头高均不动。
+        // 滚动区改为从容器下方起，余下内容按原顺序仍在滚动栈内。
         fixedHeaderView.backgroundColor = .clear
         fixedHeaderView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(fixedHeaderView)
@@ -70,44 +103,6 @@ extension BearyDraftBoxViewController {
             headerWrap.trailingAnchor.constraint(equalTo: fixedHeaderView.trailingAnchor),
             headerWrap.bottomAnchor.constraint(equalTo: fixedHeaderView.bottomAnchor),
         ])
-
-        subLabel.font = BearyDynamicType.captionFont()
-        subLabel.adjustsFontForContentSizeCategory = true
-        subLabel.textColor = BearyColors.gray
-        subLabel.textAlignment = .center
-        subLabel.numberOfLines = 0
-        subWrap.translatesAutoresizingMaskIntoConstraints = false
-        subLabel.translatesAutoresizingMaskIntoConstraints = false
-        subWrap.addSubview(subLabel)
-        NSLayoutConstraint.activate([
-            subLabel.topAnchor.constraint(equalTo: subWrap.topAnchor),
-            subLabel.bottomAnchor.constraint(equalTo: subWrap.bottomAnchor, constant: -12),
-            subLabel.leadingAnchor.constraint(equalTo: subWrap.leadingAnchor),
-            subLabel.trailingAnchor.constraint(equalTo: subWrap.trailingAnchor),
-        ])
-        contentStack.addArrangedSubview(subWrap)
-
-        newButton.setTitle(NSLocalizedString("draftbox.new_diary", comment: ""), for: .normal)
-        newButton.setTitleColor(BearyColors.gray, for: .normal)
-        newButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        newButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        newButton.tintColor = BearyColors.gray
-        if let editImage = BearyIconImages.image(named: "icon_edit", pointSize: 13) {
-            newButton.setImage(editImage, for: .normal)
-        }
-        newButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
-        newButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0) // beary-lint: allow
-        // unslop 17：虚线描边改实线（secondaryOutline：1pt line 边框＋
-        // surface2 底、圆角 12；虚线只留给拖放区／占位区）。文案、图标、
-        // 字号与位置不变，只改描边口径。
-        // 弹窗审计 E1-10：新建钮原视觉高约 37（13pt 字 + 上下各 10 内边距），
-        // 未达 44。最小 44 高约束补足热区；
-        // 外包 wrap 上缘 = 钮上缘、下缘留 12pt 底边距，44 帧完整落在 wrap 内，
-        // 不被父容器截断；文案与位置不变，只实线框高一档。
-        newButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        newButton.addTarget(self, action: #selector(newDraftTapped), for: .touchUpInside)
-        let newWrap = wrapWithBottomPadding(newButton, bottom: 12, horizontal: 16)
-        contentStack.addArrangedSubview(newWrap)
 
         // 删除撤销条：删卡后出现，6 秒内点“撤销”恢复该篇，超时自动消失。
         undoWrap.isHidden = true
@@ -152,14 +147,14 @@ extension BearyDraftBoxViewController {
         contentStack.addArrangedSubview(undoWrap)
 
         listStack.axis = .vertical
-        listStack.spacing = 10 // beary-lint: allow
+        listStack.spacing = 0
         listStack.alignment = .fill
         listStack.translatesAutoresizingMaskIntoConstraints = false
         listWrap.translatesAutoresizingMaskIntoConstraints = false
         listWrap.addSubview(listStack)
         NSLayoutConstraint.activate([
-            listStack.topAnchor.constraint(equalTo: listWrap.topAnchor, constant: 2),
-            listStack.bottomAnchor.constraint(equalTo: listWrap.bottomAnchor, constant: -4),
+            listStack.topAnchor.constraint(equalTo: listWrap.topAnchor),
+            listStack.bottomAnchor.constraint(equalTo: listWrap.bottomAnchor),
             listStack.leadingAnchor.constraint(equalTo: listWrap.leadingAnchor, constant: 16),
             listStack.trailingAnchor.constraint(equalTo: listWrap.trailingAnchor, constant: -16),
         ])
@@ -167,20 +162,6 @@ extension BearyDraftBoxViewController {
 
         bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(bottomSpacer)
-    }
-
-    private func wrapWithBottomPadding(_ inner: UIView, bottom: CGFloat, horizontal: CGFloat = 0) -> UIView {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: wrap.topAnchor),
-            inner.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -bottom),
-            inner.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: horizontal),
-            inner.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -horizontal),
-        ])
-        return wrap
     }
 
     func buildConstraints() {
@@ -224,7 +205,10 @@ extension BearyDraftBoxViewController {
         ).height
         let fittingHeight = headerHeight + contentHeight
         guard fittingHeight > 100 else { return }
-        let height = min(fittingHeight, draftBoxMaxHeight) + extraBottomInset
+        // v3：底部留白 16 已含在内容 spacer 里，安全区不再另加
+        // （extraBottomInset 只作协议兼容，不叠加，防双算底部空隙）。
+        _ = extraBottomInset
+        let height = min(fittingHeight, draftBoxMaxHeight)
         let preferred = CGSize(width: width, height: ceil(height))
         if preferredContentSize != preferred {
             preferredContentSize = preferred
@@ -233,8 +217,8 @@ extension BearyDraftBoxViewController {
     }
 
     func updateBottomSpacer() {
-        // 网页 sheet 底部内边距：14 + safe-area；滚动内容底边留出同样空间。
-        let height = 14 + view.safeAreaInsets.bottom
+        // v3：底部只留 16，安全区不另垫（detent 也不再加，见上）。
+        let height: CGFloat = 16
         if let spacerConstraint = bottomSpacerHeight {
             if abs(spacerConstraint.constant - height) > 0.5 {
                 spacerConstraint.constant = height
