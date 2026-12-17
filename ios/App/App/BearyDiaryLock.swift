@@ -583,6 +583,12 @@ final class BearyDiaryLockBlurView: UIView {
     }
 
     @objc private func driftGuardChanged() {
+        // 低电量通知的回调线程不保证主线程，refreshDrift 碰 UIKit，
+        // 非主线程转投主线程（同积雪层 UserDefaults 闪退口径）。
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.driftGuardChanged() }
+            return
+        }
         refreshDrift()
     }
 

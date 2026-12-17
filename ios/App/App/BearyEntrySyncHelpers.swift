@@ -409,10 +409,14 @@ extension BearyEntrySync {
                             // 该文件不在测试 target 清单里，直接引用会让 test 构建红，故走广播解耦。
                             if let createdAt = entry.createdAt,
                                let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: TimeZone.current.identifier) {
-                                NotificationCenter.default.post(
-                                    name: .bearyPublishedEntryDidLand,
-                                    object: nil,
-                                    userInfo: ["accountId": accountId, "dayKey": dayKey])
+                                // 广播接收方碰 UIKit（时间线欢迎卡／本地通知），
+                                // 本闭包跑在同步串行队列上，须转主线程再发。
+                                DispatchQueue.main.async {
+                                    NotificationCenter.default.post(
+                                        name: .bearyPublishedEntryDidLand,
+                                        object: nil,
+                                        userInfo: ["accountId": accountId, "dayKey": dayKey])
+                                }
                             }
                         } else {
                             BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-")
