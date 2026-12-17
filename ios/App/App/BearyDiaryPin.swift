@@ -110,7 +110,11 @@ enum BearyDiaryPin {
     /// 本地独有／只留本机篇才调服务端——发布已不走服务端，本地新篇
     /// 服务端无此篇，调 pin 必 404 回滚，置顶永远落不了地。
     static func needsServer(_ entry: Entry) -> Bool {
-        SessionManager.shared.currentUser != nil && !entry.isDeviceOnly && !entry.isLocalOrigin
+        // 本地先行（批2 D）：同步路由永不选 Beary 服务器路
+        // （BearySyncRouter 只选 iCloud/WebDAV/Dropbox/LAN/仅本机），
+        // 置顶只落本地桶、靠同步路对账，不直写服务器、不进
+        // 离线 outbox、失败不回滚。路由将来启用服务器路时在此恢复。
+        false
     }
 
     /// 置顶落盘的账号桶：游客本地篇 -1，其余当前账号（未登录回落 -1）。

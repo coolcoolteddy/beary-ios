@@ -485,42 +485,29 @@ final class BearyArchivedViewController: UIViewController {
         }
         var removed = archivedEntries.remove(at: removedIndex)
         removeRow(entryId: entryId)
-        // 游客本地篇（authorId == -1 且未登录）服务端无此 id，调接口必
-        // 失败、永远移不出；与隐私页 setArchived 同口径只改本地 -1 桶。
-        if removed.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn {
-            removed.archived = 0
-            removed.archivedAt = nil
-            let accountId = SessionManager.localAccountId
-            let entryToSave = removed
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
-            }
-            unarchiveBusyIds.remove(entryId)
-            onUnarchived?(removed)
-            return
-        }
-        BearyAPI.shared.unarchiveEntry(id: entryId) { [weak self] result in
+        // 本地先行（批2 D）：移出暗格统一落本地桶（本页数据源即
+        // 本地桶），不调服务器；落盘成功才算移出并 kick 同步路，
+        // 落盘失败才插回原位 + toast，不谎报。
+        removed.archived = 0
+        removed.archivedAt = nil
+        removed.updatedAt = max(Date.nowMs, (removed.updatedAt ?? 0) + 1)
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let entryToSave = removed
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+            let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.unarchiveBusyIds.remove(entryId)
-                switch result {
-                case .success:
+                if ok {
+                    BearyEntrySync.shared.kickForCurrentUser(force: true)
                     strongSelf.onUnarchived?(removed)
-                case .failure(let err):
+                } else {
                     strongSelf.archivedEntries.insert(removed, at: min(removedIndex, strongSelf.archivedEntries.count))
                     strongSelf.renderList()
-                    strongSelf.showToast(message: Self.unarchiveErrorMessage(for: err))
+                    strongSelf.showToast(message: NSLocalizedString("diary.unarchive.failed", comment: ""))
                 }
             }
         }
-    }
-
-    /// 取消归档失败 toast 文案（时间线归档同款：未登录走登录提示，其余通用失败）。
-    private static func unarchiveErrorMessage(for error: APIError) -> String {
-        if case .unauthorized = error {
-            return BearyRepeatedCopy.loginRequired
-        }
-        return NSLocalizedString("diary.unarchive.failed", comment: "")
     }
 
     private func removeRow(entryId: String) {

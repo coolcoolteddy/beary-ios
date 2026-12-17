@@ -302,44 +302,14 @@ extension BearyComposerViewController {
             updatePublishState()
             return
         }
-        if isGuestLocalEdit || isPendingLocalEdit || editingEntry?.isDeviceOnly == true {
-            // 本机查不到也不补拉服务端：保留原 quoteId，保存
-            // 时不误清（见 commitEditSave 引用保留口径）。
-            editQuoteFetchFailed = false
-            pendingCheckpointQuoteId = nil
-            refreshQuoteSection()
-            updatePublishState()
-            return
-        }
-        editQuoteFetchInFlight = true
+        // 本地先行（批2 C）：本机查不到也不补拉服务端、不禁保存——
+        // 保留原 quoteId 占位，保存时不误清（见 commitEditSave
+        // 引用保留口径）；引用篇之后同步进本地桶即可正常显示。
+        _ = isGuestLocalEdit
+        editQuoteFetchFailed = false
+        pendingCheckpointQuoteId = nil
         refreshQuoteSection()
         updatePublishState()
-        BearyAPI.shared.fetchEntry(id: quoteId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.editQuoteFetchInFlight = false
-                switch result {
-                case .success(let entry):
-                    guard let entryId = entry.id, let content = entry.content else {
-                        self.editQuoteFetchFailed = true
-                        self.pendingCheckpointQuoteId = quoteId
-                        self.refreshQuoteSection()
-                        self.updatePublishState()
-                        return
-                    }
-                    self.editQuoteFetchFailed = false
-                    self.pendingCheckpointQuoteId = nil
-                    self.lockedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
-                    self.refreshQuoteSection()
-                    self.updatePublishState()
-                case .failure:
-                    self.editQuoteFetchFailed = true
-                    self.pendingCheckpointQuoteId = quoteId
-                    self.refreshQuoteSection()
-                    self.updatePublishState()
-                }
-            }
-        }
     }
 
     /// 按检查点重建图片条：原图与未上传本地图都建项；本地缩略图后台解码后
