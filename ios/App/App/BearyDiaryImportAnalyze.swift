@@ -37,6 +37,16 @@ enum BearyDiaryImportAnalyze {
         case invalidResponse
     }
 
+    /// 云端分析同意记录（按账号）：明示同意过才允许发请求；
+    /// 调用方每次导入仍须先明示、用户点确认才调本客户端。
+    static func hasConsent(accountId: Int) -> Bool {
+        UserDefaults.standard.bool(forKey: "beary_import_ai_consent_\(accountId)")
+    }
+
+    static func recordConsent(accountId: Int) {
+        UserDefaults.standard.set(true, forKey: "beary_import_ai_consent_\(accountId)")
+    }
+
     static let maxSamples = 3
     static let maxSampleLength = 200
     /// 低于此置信度不采信 AI 建议，改走纯手动对字段。
@@ -140,6 +150,14 @@ enum BearyDiaryImportAnalyze {
         samples: [String],
         completion: @escaping (Result<[String: Any], Failure>) -> Void
     ) {
+        // 功能本地化续查 17：未登录／云端会话过期／未明示同意绝不发
+        // 请求（调用方门控之外的兜底），按未授权回落手动对字段。
+        guard let accountId = SessionManager.shared.currentUser?.id,
+              !SessionManager.shared.cloudSessionExpired,
+              hasConsent(accountId: accountId) else {
+            completion(.failure(.unauthorized))
+            return
+        }
         let clippedSamples = samples
             .prefix(maxSamples)
             .map { String($0.prefix(maxSampleLength)) }

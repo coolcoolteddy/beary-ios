@@ -223,6 +223,45 @@ final class BearySharedEntryLoader {
             if let id = entry.id, !id.isEmpty { seenIds.insert(id) }
         }
         let page = (before: resumeBefore, beforeId: resumeBeforeId, number: resumePage)
+        // 功能本地化续查 16：游客／本地路／本地完整续拉不打服务器，
+        // 以本地存档与已收页并集为准整批回（完整结果、无续拉游标）；
+        // 本地不完整的存量账号仍走网络续拉补旧篇，云路行为不变。
+        if case .timeline = scope {
+            let archiveId = viewerId
+                ?? (SessionManager.shared.hasPriorSession ? nil : BearyEntrySyncStore.localBucketAccountId)
+            let localRoad = viewerId.map {
+                BearyEntrySync.shared.roadKind(for: $0) == .local
+            } ?? true
+            if let archiveId = archiveId {
+                archiveQueue.async { [weak self] in
+                    let complete = BearyEntrySyncStore.loadAllEntries(accountId: archiveId)
+                    guard localRoad || complete != nil else {
+                        DispatchQueue.main.async {
+                            self?.fetchNetworkPage(key: key, scope: scope, page: page, collected: existing, seenIds: seenIds) { [weak self] load in
+                                guard let self = self else { return }
+                                if let load = load, !load.isPartial {
+                                    self.memoryCache[key] = MemoryEntry(load: load, epoch: epoch, viewerId: viewerId, fetchedAt: Date())
+                                }
+                                self.deliver(waiter: waiter, load: load)
+                            }
+                        }
+                        return
+                    }
+                    let readable = complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: archiveId)
+                        ?? BearyEntrySyncStore.loadReadableEntries(accountId: archiveId, requireCompletionMarker: false)
+                        ?? []
+                    let merged = BearyEntrySyncStore.mergingArchiveEntries(into: readable, guest: existing)
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        let load = SharedEntryLoad(
+                            entries: merged, isCapped: false, isPartial: false,
+                            resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive)
+                        self.deliver(waiter: waiter, load: load)
+                    }
+                }
+                return
+            }
+        }
         fetchNetworkPage(key: key, scope: scope, page: page, collected: existing, seenIds: seenIds) { [weak self] load in
             guard let self = self else { return }
             if let load = load, !load.isPartial {

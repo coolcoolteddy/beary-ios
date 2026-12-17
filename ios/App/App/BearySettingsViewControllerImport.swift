@@ -116,17 +116,12 @@ extension BearySettingsViewController {
                     self.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
                     return
                 }
-                // AI 识别门（纯本地定版）：未登录不发请求，直接手动；
-                // 已登录首次分析前独立明示脱敏非 100%，确认才发，
-                // 取消走手动映射。
+                // AI 识别门（纯本地定版＋续查 17）：默认手动对字段；
+                // 未登录不发请求。云端分析为可选：每次导入都独立明示
+                // 脱敏非 100%，用户点确认才发，取消走手动映射，
+                // 不因曾经同意过而默认自动发送。
                 if accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
                     self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
-                } else if UserDefaults.standard.bool(forKey: "beary_import_ai_consent_\(accountId)") {
-                    if structure.textLines != nil {
-                        self.analyzeThenSegment(structure: structure, accountId: accountId)
-                    } else {
-                        self.analyzeThenMap(structure: structure, accountId: accountId)
-                    }
                 } else {
                     BearyConfirmSheet.show(
                         from: self,
@@ -135,7 +130,7 @@ extension BearySettingsViewController {
                         actions: [
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_confirm", comment: ""), style: .default, handler: { [weak self] in
                                 guard let self = self else { return }
-                                UserDefaults.standard.set(true, forKey: "beary_import_ai_consent_\(accountId)")
+                                BearyDiaryImportAnalyze.recordConsent(accountId: accountId)
                                 if structure.textLines != nil {
                                     self.analyzeThenSegment(structure: structure, accountId: accountId)
                                 } else {

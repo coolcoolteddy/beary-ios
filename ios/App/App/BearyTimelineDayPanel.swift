@@ -397,8 +397,11 @@ extension BearyTimelineViewController {
         }
         // MCP 收编退役（本地化批4支20）：当日面板读本地日文件，
         // 不发服务器当日列表请求（游客本地分支同款）。
+        // 功能本地化续查 15：本地路与 MCP 收编退役同口径，当日面板
+        // 读本地日文件，不发服务器当日列表请求。
         if let uid = SessionManager.shared.currentUser?.id,
-           BearyMCPInboxSync.isServerListRetired(userId: uid) {
+           BearyMCPInboxSync.isServerListRetired(userId: uid)
+            || BearyEntrySync.shared.roadKind(for: uid) == .local {
             let local = (BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key) ?? [])
                 .filter { !$0.isArchived }
             dayEntries = local
@@ -447,6 +450,30 @@ extension BearyTimelineViewController {
         // 即使日期、账号、筛子档全对上，也因序号过期而丢弃，不动面板与缓存。
         dayLoadSeq += 1
         let requestDaySeq = dayLoadSeq
+        // 功能本地化续查 15：本地完整（照 #3722 loadAllEntries 非 nil）
+        // 当日面板以本地日文件为准，不打服务器；读盘走后台，回来先
+        // 核序号／账号／日键，过期不碰面板与状态。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async {
+                guard let self = self, requestDaySeq == self.dayLoadSeq,
+                      self.dayKeyForLoad == key,
+                      SessionManager.shared.currentUser?.id == requestUid else { return }
+                if localComplete {
+                    self.dayEntries = localDay
+                    self.dayEntriesKey = key
+                    self.dayEntriesCache[key] = localDay
+                    self.dayState = .loaded
+                    if clear, self.daySwitchArrivalKey == key {
+                        self.daySwitchArrivalKey = nil
+                        self.armDaySwitchStagger()
+                    }
+                    self.tableView.reloadData()
+                    self.updateChrome()
+                    self.refreshHeaderHeight()
+                    return
+                }
         BearyAPI.shared.fetchTimelineDay(date: key) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -577,6 +604,8 @@ extension BearyTimelineViewController {
                 strongSelf.consumePendingLocate()
             }
         }
+            }
+        }
     }
 
     /// 相邻日预取：选中日 ±1 天（独立通道，不抢正向单槽）。
@@ -604,6 +633,23 @@ extension BearyTimelineViewController {
     }
 
     func prefetchAdjacentDays(for key: String) {
+        // 功能本地化续查 15：游客／本地路／本地完整不预拉服务器相邻日，
+        // 切日时当日面板读本地日文件（fetchDayEntries 同口径门控）。
+        guard let uid = SessionManager.shared.currentUser?.id,
+              BearyEntrySync.shared.roadKind(for: uid) != .local,
+              !BearyMCPInboxSync.isServerListRetired(userId: uid) else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async {
+                guard let self = self, !localComplete,
+                      SessionManager.shared.currentUser?.id == uid else { return }
+                self.prefetchAdjacentDaysFromServer(for: key)
+            }
+        }
+    }
+
+    private func prefetchAdjacentDaysFromServer(for key: String) {
         guard tableView.window != nil else { return }
         guard dayState != .loading else { return }
         // 账号代际：与正向加载同款，请求时捕获 uid，回包写缓存前比对。
