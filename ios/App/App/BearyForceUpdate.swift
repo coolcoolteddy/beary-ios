@@ -64,7 +64,7 @@ enum BearyDisabledFeature: String {
 final class BearyForceUpdateCenter {
     static let shared = BearyForceUpdateCenter()
 
-    static let defaultUpdateURL = "https://github.com/coolcoolteddy/beary-ios/releases"
+    static let defaultUpdateURL = "https://apps.apple.com/app/id6838536458"
 
     private let minBuildKey = "beary_appconfig_min_build"
     private let latestBuildKey = "beary_appconfig_latest_build"
@@ -72,6 +72,8 @@ final class BearyForceUpdateCenter {
     private let updateURLKey = "beary_appconfig_update_url"
     private let forceMessageKey = "beary_appconfig_force_message"
     private let softShownBuildKey = "beary_soft_update_shown_build"
+    private let fetchedAtKey = "beary_appconfig_fetched_at"
+    private let forceDismissedMinBuildKey = "beary_force_update_dismissed_min_build"
 
     private init() {}
 
@@ -88,6 +90,23 @@ final class BearyForceUpdateCenter {
         defaults.set(config.disabledFeatures ?? [], forKey: disabledFeaturesKey)
         defaults.set(config.updateUrl ?? "", forKey: updateURLKey)
         defaults.set(config.forceMessage ?? "", forKey: forceMessageKey)
+        defaults.set(Date().timeIntervalSince1970, forKey: fetchedAtKey)
+    }
+
+    /// 远程配置只做提示（2026-12-17 纯本地定版）：缓存超 7 天即失效
+    /// 放行，离线/服务器永久不可用不得锁本地读写。无拉取时间的旧
+    /// 缓存同样按过期计。
+    var isConfigFresh: Bool {
+        let fetchedAt = UserDefaults.standard.double(forKey: fetchedAtKey)
+        guard fetchedAt > 0 else { return false }
+        let age = Date().timeIntervalSince1970 - fetchedAt
+        return age >= 0 && age < 7 * 24 * 3600
+    }
+
+    /// 用户点「先继续使用本地日记」后，本 min_build 不再弹强更；
+    /// 服务端抬高 min_build 后会再提示一次（仍可继续本地使用）。
+    func noteForceDismissed() {
+        UserDefaults.standard.set(storedMinBuild, forKey: forceDismissedMinBuildKey)
     }
 
     var storedMinBuild: Int { UserDefaults.standard.integer(forKey: minBuildKey) }
@@ -130,16 +149,20 @@ final class BearyForceUpdateCenter {
 
     var isForceRequired: Bool {
         let min = storedMinBuild
-        return min > 0 && Self.currentBuild() < min
+        return isConfigFresh && min > 0 && Self.currentBuild() < min
+            && UserDefaults.standard.integer(forKey: forceDismissedMinBuildKey) != min
     }
 
     var isSoftUpdateAvailable: Bool {
         let latest = storedLatestBuild
-        return latest > 0 && Self.currentBuild() < latest
+        return isConfigFresh && latest > 0 && Self.currentBuild() < latest
     }
 
     func isFeatureDisabled(_ feature: BearyDisabledFeature) -> Bool {
-        storedDisabledFeatures.contains(feature.rawValue)
+        // 写日记入口绝不被云配置锁（纯本地定版）；其余远程开关
+        // 7 天失效放行。
+        if feature == .publish { return false }
+        return isConfigFresh && storedDisabledFeatures.contains(feature.rawValue)
     }
 
     /// 强制 > 柔性 > 无。返回 true 表示已弹出更新 UI，调用方不再弹公告。
@@ -177,13 +200,12 @@ enum BearyForceUpdateSheet {
 
     // MARK: - 强制更新：不可关闭的底 sheet
 
-    /// 不可关闭的底 sheet：force_message 说明文案＋[去更新]按钮（打开 update_url）。
-    /// 走系统 sheet（BearySystemSheet.present，dismissable: false）：禁止下滑关闭、
-    /// 禁止点外关闭、隐藏抓手、没有跳过、没有关闭按钮；present 后除非更新否则一直在。
+    /// 强更提示底 sheet（2026-12-17 纯本地定版）：可关闭，带
+    /// [先继续使用本地日记] 出口，远程配置不得锁死本地读写。
     @discardableResult
     static func showForce(from presenter: UIViewController, message: String, updateURL: String, notes: BearyAnnouncement?) -> Bool {
         let vc = BearyForceUpdateViewController(message: message, updateURL: updateURL, notes: notes)
-        return BearySystemSheet.present(vc, from: presenter, dismissable: false)
+        return BearySystemSheet.present(vc, from: presenter)
     }
 
     // MARK: - 柔性提醒：可关底 sheet
@@ -216,6 +238,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     private let notesBodyLabel = UILabel()
     private let buttonStack = UIStackView()
     private let updateButton = BearyButton(style: .primaryPill(.ink))
+    private let continueButton = UIButton(type: .system)
 
     init(message: String, updateURL: String, notes: BearyAnnouncement?) {
         self.message = message
@@ -267,7 +290,16 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         updateButton.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
         updateButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(updateButton)
-        updateButton.heightAnchor.constraint(equalToConstant: updateButton.style.height).isActive = true
+        updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: updateButton.style.height).isActive = true
+        continueButton.translatesAutoresizingMaskIntoConstraints = false
+        continueButton.setTitle(NSLocalizedString("force_update.continue_local", comment: ""), for: .normal)
+        continueButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        continueButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        continueButton.setTitleColor(BearyColors.gray, for: .normal)
+        continueButton.addTarget(self, action: #selector(continueTapped), for: .touchUpInside)
+        continueButton.bearyAddPressFeedback()
+        buttonStack.addArrangedSubview(continueButton)
+        continueButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         view.addSubview(buttonStack)
 
         NSLayoutConstraint.activate([
@@ -342,6 +374,19 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
 
     @objc private func updateTapped() {
         BearyForceUpdateCenter.openUpdateURL(updateURL)
+    }
+
+    @objc private func continueTapped() {
+        BearyForceUpdateCenter.shared.noteForceDismissed()
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 下滑关闭同样记已提示，本 min_build 不再反复弹。
+        if isBeingDismissed {
+            BearyForceUpdateCenter.shared.noteForceDismissed()
+        }
     }
 }
 

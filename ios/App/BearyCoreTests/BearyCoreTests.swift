@@ -1506,10 +1506,15 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
             .proceed)
     }
 
-    func testEditorGateAuthUnknownBlocksGuestPublish() {
+    func testEditorGateAuthUnknownProceedsLocally() {
+        // 纯本地定版：身份未确认也先本地落盘，不挡写（批1）。
+        // 编辑模式同口径：可能是已登录用户离线改自己的篇，不挡。
         XCTAssertEqual(
             BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: true, isEditMode: false, deviceOnly: false, isGuestLocalEdit: false),
-            .blockAuthUnknown)
+            .proceed)
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: true, isEditMode: true, deviceOnly: false, isGuestLocalEdit: false),
+            .proceed)
     }
 
     func testEditorGateGuestEditOfAccountEntryRequiresLogin() {

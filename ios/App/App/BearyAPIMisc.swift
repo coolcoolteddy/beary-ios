@@ -80,6 +80,10 @@ extension BearyAPI {
     /// 上报失败不得阻塞流程、不得弹 toast：调用方忽略失败；suppressUnauthorized 避免
     /// 游客态 401 触发全局 onUnauthorized（游客事件服务端记 user_id NULL）。
     func sendEvent(eventType: String, targetId: String? = nil, durationMs: Int? = nil, completion: ((Result<Void, APIError>) -> Void)? = nil) {
+        // 埋点停发（纯本地定版）：行为事件一律不再外发。
+        _ = eventType; _ = targetId; _ = durationMs
+        completion?(.success(()))
+        return
         var body: [String: Any] = ["event_type": eventType]
         if let targetId = targetId { body["target_id"] = targetId }
         if let durationMs = durationMs { body["duration_ms"] = durationMs }

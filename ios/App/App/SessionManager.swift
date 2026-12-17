@@ -87,6 +87,10 @@ final class SessionManager {
     /// 5-29：5xx 与解析失败与网络失败同口径（同置未知、同调
     /// onNetworkUnstable），仍不按游客处理、不弹登录页。
     private(set) var authUnknown: Bool = false
+    /// 云端会话已过期（401/封禁）：只标云端失效待重登，本地用户态
+    /// 与本地数据保留，不切游客桶、不自动弹登录（纯本地定版）。
+    /// refreshMe 成功确认用户或显式退出时清零。
+    private(set) var cloudSessionExpired: Bool = false
     /// 账号隔离：最近一次 /me 是否已回包确认过身份。成功（含 success(nil)
     /// 的游客确认）与 authFailure（封禁/踢下线/过期，清态即确认未登录）
     /// 均算确认；网络/5xx/解析失败/业务码/取消不算，身份仍未知。
@@ -164,24 +168,19 @@ final class SessionManager {
             self.runOnMain {
                 guard triggerEpoch == self.api.authEpoch,
                       triggerAccountId == self.api.authAccountId else { return }
-                // 401 只清登录态/会话（2026-11-10 新口径）：本地日记快照与
-                // 图片缓存不再物理删——服务端仍有数据，重登后可重同步；
-                // 弱网/离线时本地副本继续可看。物理清理只保留在显式退出
-                // （signOutLocally）与定向登出清理（purgeLocalState）路径。
-                self.sessionGeneration += 1
-                // r25-3：401 清态与显式退出（signOutLocally）同口径推进
-                // meSeq 与 authEpoch——此前只加 sessionGeneration，在途旧
-                // /me 成功回包会凭旧 seq 重新写回旧用户并重存旧 token；
-                // 补上后 401 即完整的鉴权代次变更。此修也让 #957 注释
-                // “401 也会推进 epoch”的假设成立。
+                // 纯本地定版（2026-12-17）：401 只标云端会话过期，
+                // 不清 currentUser、不切游客桶、不自动弹登录；本地
+                // 日记/草稿/导出照常。从未登录过的游客 401 只是无
+                // 会话，不标、不提示。推进 meSeq/epoch 防旧回包写回。
+                guard self.currentUser != nil || self.hasPriorSession else { return }
+                let firstExpiry = !self.cloudSessionExpired
+                self.cloudSessionExpired = true
                 self.meSeq += 1
                 self.api.bumpAuthEpoch()
-                self.api.setAuthAccountId(nil)
-                self.currentUser = nil
                 self.authUnknown = false
-                self.notifyUserChanged(nil)
-                self.notifyUnauthorized()
-                self.syncRevenueCatIdentity()
+                if firstExpiry {
+                    self.notifyUnauthorized()
+                }
             }
         }
     }
@@ -295,7 +294,9 @@ final class SessionManager {
     func refreshPlusStatus(completion: @escaping (_ effectivePlus: Bool?, _ user: MeUser?) -> Void) {
         // RevenueCat 权益与 /me 并行刷新：翻转广播统一由
         // applyRefreshMeResult（/me 落定）与 RevenueCat 缓存应用处发，
-        // 本处不再重复广播。
+        // 本处不再重复广播。纯游客冷启动延后 configure，进 Plus/
+        // 登录相关页走到这里时补配（幂等）。
+        BearyRevenueCat.configure()
         BearyRevenueCat.shared.refreshEntitlement()
         refreshMe { [weak self] result in
             guard let self else { completion(nil, nil); return }
@@ -327,6 +328,17 @@ final class SessionManager {
     /// 分流、meSeq/userId/epoch 守卫一字不动）。
     private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?, completion: ((Result<MeUser?, APIError>) -> Void)?) {
         switch result {
+        case .success(let user) where user == nil && previousUserId != nil:
+            // /me 401 被映射为 success(nil)：此前有用户时这是会话
+            // 过期，不是游客确认——保留本地用户态，只标云端过期。
+            self.authUnknown = false
+            self.identityResolved = true
+            let firstExpiry = !self.cloudSessionExpired
+            self.cloudSessionExpired = true
+            if firstExpiry {
+                self.notifyUnauthorized()
+            }
+            completion?(.success(self.currentUser))
         case .success(let user):
             // Plus 翻转广播的旧值（本地化批1止血）：普通 refreshMe 此前
             // 不广播翻转，回收站到期通知等订阅方只能等 refreshPlusStatus
@@ -335,6 +347,7 @@ final class SessionManager {
             let revenueCatWasActive = BearyRevenueCat.shared.hasSyncedEntitlement
                 && BearyRevenueCat.shared.isPlusActive
             self.authUnknown = false
+            if user != nil { self.cloudSessionExpired = false }
             self.identityResolved = true
             // 用户 id 变化即权威登录态变迁：先应用新态，再推代际，
             // 使此前在途请求的 401 回调（BearyAPI 侧 epoch 校验）失效。
@@ -383,19 +396,18 @@ final class SessionManager {
                     self.authUnknown = false
                     self.identityResolved = true
                 case .authFailure:
-                    // 审计 P1-7：封禁/踢下线/过期——与 success(nil) 同口径清用户态
-                    // （id 变化即代际推进，防在途旧请求 401 回调误踢新号），
-                    // 原因与文案经 completion 透传给容器分流提示（见 SceneDelegate 冷启动处）。
+                    // 封禁/踢下线只剥夺云端能力，本地数据与用户态
+                    // 保留（纯本地定版）；原因经 completion 透传。
                     self.authUnknown = false
                     self.identityResolved = true
                     if previousUserId != nil {
-                        self.sessionGeneration += 1
                         self.api.bumpAuthEpoch()
+                        let firstExpiry = !self.cloudSessionExpired
+                        self.cloudSessionExpired = true
+                        if firstExpiry {
+                            self.notifyUnauthorized()
+                        }
                     }
-                    self.api.setAuthAccountId(nil)
-                    self.currentUser = nil
-                    self.notifyUserChanged(nil)
-                    self.syncRevenueCatIdentity()
                 case .cancelled:
                     break
                 case .http(let status, _):
@@ -483,6 +495,7 @@ final class SessionManager {
         let wasPlus = isPlus
         currentUser = nil
         authUnknown = false
+        cloudSessionExpired = false
         notifyUserChanged(nil)
         syncRevenueCatIdentity()
         // 登出立即广播 Plus 失效：服务端授予的 Plus 不走 RevenueCat

@@ -116,10 +116,40 @@ extension BearySettingsViewController {
                     self.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
                     return
                 }
-                if structure.textLines != nil {
-                    self.analyzeThenSegment(structure: structure, accountId: accountId)
+                // AI 识别门（纯本地定版）：未登录不发请求，直接手动；
+                // 已登录首次分析前独立明示脱敏非 100%，确认才发，
+                // 取消走手动映射。
+                if accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
+                    self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                } else if UserDefaults.standard.bool(forKey: "beary_import_ai_consent_\(accountId)") {
+                    if structure.textLines != nil {
+                        self.analyzeThenSegment(structure: structure, accountId: accountId)
+                    } else {
+                        self.analyzeThenMap(structure: structure, accountId: accountId)
+                    }
                 } else {
-                    self.analyzeThenMap(structure: structure, accountId: accountId)
+                    BearyConfirmSheet.show(
+                        from: self,
+                        title: NSLocalizedString("settings.import.ai_consent_title", comment: ""),
+                        message: NSLocalizedString("settings.import.ai_consent_message", comment: ""),
+                        actions: [
+                            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_confirm", comment: ""), style: .default, handler: { [weak self] in
+                                guard let self = self else { return }
+                                UserDefaults.standard.set(true, forKey: "beary_import_ai_consent_\(accountId)")
+                                if structure.textLines != nil {
+                                    self.analyzeThenSegment(structure: structure, accountId: accountId)
+                                } else {
+                                    self.analyzeThenMap(structure: structure, accountId: accountId)
+                                }
+                            }),
+                            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_manual", comment: ""), style: .cancel, handler: { [weak self] in
+                                self?.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                            }),
+                        ],
+                        onDismissWithoutAction: { [weak self] in
+                            self?.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                        }
+                    )
                 }
             }
         }
