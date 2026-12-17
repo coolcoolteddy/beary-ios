@@ -25,6 +25,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 媒体迁移片6：历史服务端图后台迁本地（登录态 kick 时扫，
         // 每轮上限＋本进程不重试，见 BearyHistoricalMediaMigration）。
         BearyEntrySync.onKickForLoggedInUser = { accountId in
+            // 只留本机待补字节：回前台／下次同步 kick 时自动重试
+            // （联网恢复另有 NWPathMonitor 触发，见 BearyDeviceOnlyMediaBackfill）。
+            BearyDeviceOnlyMediaBackfill.retryPending(accountId: accountId, force: true)
             BearyHistoricalMediaMigration.run(accountId: accountId)
             // 头像本地化切片 1：旧服务端头像下回本地（失败下次重试）。
             BearyAvatarMigration.run(accountId: accountId)

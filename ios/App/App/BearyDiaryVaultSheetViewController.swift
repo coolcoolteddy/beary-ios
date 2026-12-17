@@ -1,4 +1,5 @@
 import ImageIO
+import Network
 import UIKit
 
 // ===== 暗格页（2026-12-09 暗格；2026-12-13 Li 定入口挪位＋精简）=====
@@ -82,6 +83,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         if entry.isDeviceOnly, let entryId = entry.id {
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: false)
+            BearyDeviceOnlyMediaBackfill.retryPending(accountId: accountId, force: true)
         }
     }
 
@@ -384,6 +386,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                     let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
                     if let entryId = entryId {
                         BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
+                        BearyDeviceOnlyMediaBackfill.cancel(entryId: entryId, accountId: accountId)
                     }
                     self.persistLocally {
                         // 只留本机期间日记本指派被拦着没推、水位可能已越过
@@ -410,60 +413,71 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         )
     }
 
-    /// 打开只留本机：转换中选项行禁用；无服务端媒体时直接设标记。
+    /// 打开只留本机（Li 2026-12-17 定先标记重试）：先标 deviceOnly
+    /// ＋待补字节状态并落盘，再逐项下载补字节——下载中途被杀／离线
+    /// 失败，标记与待补状态都在，联网／回前台／下次同步自动重试
+    /// （见 BearyDeviceOnlyMediaBackfill），不再弹本地字节缺失的死
+    /// 胡同提示。已补项引用改哈希落盘，重试只补剩下的服务器 key。
     private func convertToDeviceOnly(completion: (() -> Void)? = nil) {
         guard !deviceOnlyBusy else { return }
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
         deviceOnlyBusy = true
         refreshActionRows()
-        let imageHasServerKey = (entry.images ?? []).contains { !BearyCloudKitSync.isContentHash($0) }
-        let liveHasServerKey = (entry.liveVideos ?? [:]).values.contains { !BearyCloudKitSync.isContentHash($0) }
-        let videoHasServerKey = (entry.videoKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
-            || (entry.videoPosterKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
-        if !imageHasServerKey && !liveHasServerKey && !videoHasServerKey {
+        if !BearyDeviceOnlyConverter.hasPendingServerMedia(entry) {
             finishDeviceOnlyOn(convertedEntry: entry, completion: completion)
             return
         }
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        entry.deviceOnly = true
+        entry.updatedAt = Date.nowMs
+        BearyDeviceOnlyMediaBackfill.mark(entryId: entryId, accountId: accountId)
+        persistLocally()
+        onChanged?(entry)
+        refreshWarningVisibility()
         let snapshot = entry
         BearyDeviceOnlyConverter.convert(entry: snapshot) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                switch result {
-                case .success(let outcome):
-                    self.finishDeviceOnlyOn(convertedEntry: outcome.entry, completion: completion)
-                    // 游客未登录没有服务端副本可删，deleteImages 必 401，只弹误导 toast，跳过。
-                    if !outcome.keysToDelete.isEmpty && SessionManager.shared.isLoggedIn {
-                        BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: snapshot.id) { [weak self] deleteResult in
-                            DispatchQueue.main.async {
-                                guard let self = self else { return }
-                                var skipped = false
-                                if case .success(let resp) = deleteResult, let s = resp.skipped, !s.isEmpty {
-                                    skipped = true
-                                } else if case .failure = deleteResult {
-                                    skipped = true
-                                }
-                                if skipped {
-                                    self.showToast(message: NSLocalizedString("vault.device_only.delete_skipped", comment: ""))
-                                }
-                            }
-                        }
-                    }
-                case .failure:
-                    // 本地重指做不到：标记仍设（不再同步语义成立），媒体
-                    // 服务端副本留着（删了看不了图），toast 说明；日记
-                    // 本体的远端副本照常删（各同步路＋服务端）。
-                    self.entry.deviceOnly = true
-                    self.entry.updatedAt = Date.nowMs
+                guard case .success(let outcome) = result else { return }
+                BearyDeviceOnlyConverter.applyReplacements(outcome.replacements, to: &self.entry)
+                self.entry.deviceOnly = true
+                self.entry.updatedAt = Date.nowMs
+                if !BearyDeviceOnlyConverter.hasPendingServerMedia(self.entry) {
+                    BearyDeviceOnlyMediaBackfill.clear(entryId: entryId, accountId: accountId)
+                    self.finishDeviceOnlyOn(convertedEntry: self.entry, completion: completion)
+                } else {
+                    // 部分没补上：已补项哈希引用照常落盘，标记不回滚，
+                    // 待补状态记失败次数＋退避，轻提示联网后自动补完。
+                    BearyDeviceOnlyMediaBackfill.recordFailure(entryId: entryId, accountId: accountId)
                     self.persistLocally { [weak self] in
-                        guard let self = self, let entryId = self.entry.id else { return }
-                        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                        guard let self = self else { return }
                         self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
                     }
                     self.onChanged?(self.entry)
                     self.refreshWarningVisibility()
                     self.deviceOnlyBusy = false
                     self.refreshActionRows()
-                    self.showToast(message: NSLocalizedString("vault.device_only.local_bytes_missing", comment: ""))
+                    self.showToast(message: NSLocalizedString("vault.device_only.media_pending", comment: ""))
                     completion?()
+                }
+                // 已补项的服务端媒体副本可删；待补项的 key 不在
+                // keysToDelete 里，副本留着供重试下载。游客无服务端
+                // 副本可删，deleteImages 必 401，只弹误导 toast，跳过。
+                if !outcome.keysToDelete.isEmpty && SessionManager.shared.isLoggedIn {
+                    BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: entryId) { [weak self] deleteResult in
+                        DispatchQueue.main.async {
+                            guard let self = self else { return }
+                            var skipped = false
+                            if case .success(let resp) = deleteResult, let skippedKeys = resp.skipped, !skippedKeys.isEmpty {
+                                skipped = true
+                            } else if case .failure = deleteResult {
+                                skipped = true
+                            }
+                            if skipped {
+                                self.showToast(message: NSLocalizedString("vault.device_only.delete_skipped", comment: ""))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -584,6 +598,72 @@ struct BearyDeviceOnlyConverter {
     struct Outcome {
         var entry: Entry
         var keysToDelete: [String]
+        /// 还没补上字节的服务器 key（引用原样保留在 entry 里待重试）。
+        var pendingKeys: [String] = []
+        /// 服务器 key → 本地哈希（重试落盘时只把仍指向旧 key 的
+        /// 引用换掉，不覆盖下载期间的新编辑）。
+        var replacements: [String: String] = [:]
+    }
+
+    /// 这篇还有没有待补字节的服务器媒体引用（内联表情不算，
+    /// 口径与 convert 一致）。
+    static func hasPendingServerMedia(_ entry: Entry) -> Bool {
+        let content = entry.content ?? ""
+        let title = entry.title ?? ""
+        // 服务器 key、或哈希引用但本地字节缺失，都算待补
+        // （convert 对两类都会下载补字节）。
+        func lacksLocalBytes(_ key: String) -> Bool {
+            !key.isEmpty
+                && !(BearyCloudKitSync.isContentHash(key)
+                     && BearyCloudKitSync.localMediaFileURL(forKey: key) != nil)
+        }
+        if (entry.images ?? []).contains(where: {
+            lacksLocalBytes($0)
+                && !BearyGIF.isInlineImageKey($0, content: content, title: title)
+        }) { return true }
+        if (entry.liveVideos ?? [:]).values.contains(where: lacksLocalBytes) { return true }
+        if let key = entry.videoKey, lacksLocalBytes(key) { return true }
+        if let key = entry.videoPosterKey, lacksLocalBytes(key) { return true }
+        return false
+    }
+
+    /// 把 replacements 应用到一篇的媒体引用上：只换当前仍等于旧
+    /// key 的引用（下载期间被编辑换掉的引用不动），返回实际换掉
+    /// 的旧 key（调用方据此删服务端副本）。
+    @discardableResult
+    static func applyReplacements(_ replacements: [String: String], to entry: inout Entry) -> [String] {
+        var applied: [String] = []
+        if let images = entry.images {
+            entry.images = images.map { key in
+                guard let hash = replacements[key] else { return key }
+                if !applied.contains(key) { applied.append(key) }
+                return hash
+            }
+        }
+        if let dims = entry.imgDims {
+            var newDims: [String: [Int]] = [:]
+            for (key, value) in dims { newDims[replacements[key] ?? key] = value }
+            entry.imgDims = newDims
+        }
+        if let live = entry.liveVideos {
+            var newLive: [String: String] = [:]
+            for (imageKey, liveKey) in live {
+                if replacements[liveKey] != nil, !applied.contains(liveKey) { applied.append(liveKey) }
+                newLive[replacements[imageKey] ?? imageKey] = replacements[liveKey] ?? liveKey
+            }
+            entry.liveVideos = newLive.isEmpty ? nil : newLive
+        }
+        if let videoKey = entry.videoKey, let hash = replacements[videoKey] {
+            entry.videoKey = hash
+            entry.videoUrl = nil
+            if !applied.contains(videoKey) { applied.append(videoKey) }
+        }
+        if let posterKey = entry.videoPosterKey, let hash = replacements[posterKey] {
+            entry.videoPosterKey = hash
+            entry.videoPosterUrl = nil
+            if !applied.contains(posterKey) { applied.append(posterKey) }
+        }
+        return applied
     }
 
     enum Failure: Error {
@@ -591,11 +671,15 @@ struct BearyDeviceOnlyConverter {
     }
 
     /// 转换：图片/实况/视频逐项取本地字节（缓存命中直接用，否则下载），
-    /// 进内容缓存后改引用。任一项取不到字节即整体失败（不删任何东西）。
+    /// 进内容缓存后改引用。逐项独立成败：补上的改哈希引用，补不上的
+    /// 原样保留服务器 key 进 pendingKeys 待重试——已补项不因一项失败
+    /// 被回滚，重试也不重复下载已补项。
     static func convert(entry: Entry, markDeviceOnly: Bool = true, completion: @escaping (Result<Outcome, Failure>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             var converted = entry
             var keysToDelete: [String] = []
+            var pendingKeys: [String] = []
+            var replacements: [String: String] = [:]
             var oldToNewImageKey: [String: String] = [:]
             var newImages: [String] = []
             for key in entry.images ?? [] {
@@ -605,12 +689,17 @@ struct BearyDeviceOnlyConverter {
                     continue
                 }
                 guard let hash = Self.localImageHash(for: key) else {
-                    completion(.failure(.localBytesUnavailable))
-                    return
+                    oldToNewImageKey[key] = key
+                    newImages.append(key)
+                    pendingKeys.append(key)
+                    continue
                 }
                 oldToNewImageKey[key] = hash
                 newImages.append(hash)
-                if hash != key { keysToDelete.append(key) }
+                if hash != key {
+                    keysToDelete.append(key)
+                    replacements[key] = hash
+                }
             }
             converted.images = newImages
             if let dims = entry.imgDims {
@@ -622,31 +711,45 @@ struct BearyDeviceOnlyConverter {
             for (imageKey, liveKey) in entry.liveVideos ?? [:] {
                 guard let newImageKey = oldToNewImageKey[imageKey] else { continue }
                 guard let liveHash = Self.localLiveHash(for: liveKey) else {
-                    completion(.failure(.localBytesUnavailable))
-                    return
+                    newLive[newImageKey] = liveKey
+                    pendingKeys.append(liveKey)
+                    continue
                 }
                 newLive[newImageKey] = liveHash
-                if liveHash != liveKey { keysToDelete.append(liveKey) }
+                if liveHash != liveKey {
+                    keysToDelete.append(liveKey)
+                    replacements[liveKey] = liveHash
+                }
             }
             converted.liveVideos = newLive.isEmpty ? nil : newLive
             if let videoKey = entry.videoKey, !videoKey.isEmpty {
-                guard let videoHash = Self.localVideoHash(entry: entry) else {
-                    completion(.failure(.localBytesUnavailable))
-                    return
+                if let videoHash = Self.localVideoHash(entry: entry) {
+                    converted.videoKey = videoHash
+                    converted.videoUrl = nil
+                    if videoHash != videoKey {
+                        keysToDelete.append(videoKey)
+                        replacements[videoKey] = videoHash
+                    }
+                } else {
+                    pendingKeys.append(videoKey)
                 }
-                converted.videoKey = videoHash
-                converted.videoUrl = nil
-                if videoHash != videoKey { keysToDelete.append(videoKey) }
-                // 封面取不到不整体失败（视频本体已本地化，封面缺了只影响首帧图）。
-                if let posterKey = entry.videoPosterKey, !posterKey.isEmpty,
-                   let posterHash = Self.localImageHash(for: posterKey) {
-                    converted.videoPosterKey = posterHash
-                    converted.videoPosterUrl = nil
-                    if posterHash != posterKey { keysToDelete.append(posterKey) }
+                // 封面与视频本体独立成败，取不到进待补、联网后重试。
+                if let posterKey = entry.videoPosterKey, !posterKey.isEmpty {
+                    if let posterHash = Self.localImageHash(for: posterKey) {
+                        converted.videoPosterKey = posterHash
+                        converted.videoPosterUrl = nil
+                        if posterHash != posterKey {
+                            keysToDelete.append(posterKey)
+                            replacements[posterKey] = posterHash
+                        }
+                    } else {
+                        pendingKeys.append(posterKey)
+                    }
                 }
             }
             converted.deviceOnly = markDeviceOnly ? true : entry.deviceOnly
-            completion(.success(Outcome(entry: converted, keysToDelete: keysToDelete)))
+            completion(.success(Outcome(entry: converted, keysToDelete: keysToDelete,
+                                        pendingKeys: pendingKeys, replacements: replacements)))
         }
     }
 
@@ -739,6 +842,222 @@ struct BearyDeviceOnlyConverter {
     }
 }
 
+
+/// 只留本机待补字节的自动重试（Li 2026-12-17 定先标记重试）：
+/// 转只留本机时媒体还在服务器 key、离线下载失败的篇，先标
+/// deviceOnly＋待补状态（UserDefaults 按账号持久化，杀进程可续），
+/// 联网（NWPathMonitor）／回前台／下次同步 kick／打开暗格页时
+/// 自动重试补字节，补完清待补状态。重试逐项进行：已补项引用已
+/// 是哈希、convert 直接跳过，不重复下载；失败次数退避（1 分钟起
+/// 翻倍、封顶 6 小时），触发式重试另有 60 秒最小间隔，防打爆。
+/// 待补期间篇恒为 deviceOnly，同步路一律不外发（各路既有过滤）；
+/// 落盘前重读最新篇、只换仍指向旧 key 的引用且仍是只留本机才写，
+/// 关闭只留本机即 cancel，不覆盖新编辑、不把恢复同步的篇改回去。
+enum BearyDeviceOnlyMediaBackfill {
+    private static let queue = DispatchQueue(label: "com.beary.deviceonly-media-backfill", qos: .utility)
+    private static let lock = NSLock()
+    private static var inFlight: Set<String> = []
+    private static var monitor: NWPathMonitor?
+    private static var lastPathRetryAt: TimeInterval = 0
+    /// 触发式重试的最小间隔（秒）：联网抖动／频繁 kick 不连环打。
+    private static let minRetryInterval: TimeInterval = 60
+    /// 退避封顶（秒）。
+    private static let maxBackoff: TimeInterval = 6 * 60 * 60
+
+    private static func pendingKey(accountId: Int) -> String {
+        "beary.deviceOnly.pendingMedia.\(accountId)"
+    }
+
+    /// entryId → [失败次数, 下次到期毫秒, 上次尝试毫秒]。
+    private static func loadPending(accountId: Int) -> [String: [Double]] {
+        UserDefaults.standard.dictionary(forKey: pendingKey(accountId: accountId)) as? [String: [Double]] ?? [:]
+    }
+
+    private static func savePending(accountId: Int, _ pending: [String: [Double]]) {
+        if pending.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingKey(accountId: accountId))
+        } else {
+            UserDefaults.standard.set(pending, forKey: pendingKey(accountId: accountId))
+        }
+    }
+
+    /// 转换开始先记待补（已有记录保留失败次数，不清退避）。
+    static func mark(entryId: String, accountId: Int) {
+        lock.lock()
+        var pending = loadPending(accountId: accountId)
+        if pending[entryId] == nil {
+            pending[entryId] = [0, 0, 0]
+            savePending(accountId: accountId, pending)
+        }
+        lock.unlock()
+        startMonitorIfNeeded()
+    }
+
+    /// 补完／关闭只留本机：清待补状态。
+    static func clear(entryId: String, accountId: Int) {
+        lock.lock()
+        var pending = loadPending(accountId: accountId)
+        pending.removeValue(forKey: entryId)
+        savePending(accountId: accountId, pending)
+        lock.unlock()
+    }
+
+    static func cancel(entryId: String, accountId: Int) {
+        clear(entryId: entryId, accountId: accountId)
+    }
+
+    /// 记一次失败：次数＋1、退避到期时间落盘，并排一个到期重试
+    /// （进程活着时不用等下一次触发；被杀则靠持久化的到期时间＋
+    /// 下次启动的 kick 续上）。
+    static func recordFailure(entryId: String, accountId: Int) {
+        lock.lock()
+        var pending = loadPending(accountId: accountId)
+        let attempts = (pending[entryId]?.first ?? 0) + 1
+        let delay = min(maxBackoff, minRetryInterval * pow(2, min(attempts - 1, 9)))
+        let nowMs = Double(Date.nowMs)
+        pending[entryId] = [attempts, nowMs + delay * 1000, nowMs]
+        savePending(accountId: accountId, pending)
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+            retryPending(accountId: accountId)
+        }
+    }
+
+    /// 部分补上且落盘成功：失败次数清零、上次尝试记现在，
+    /// 剩下的等下一次触发（最小间隔照常防连环打）。
+    static func noteProgress(entryId: String, accountId: Int) {
+        lock.lock()
+        var pending = loadPending(accountId: accountId)
+        if pending[entryId] != nil {
+            let nowMs = Double(Date.nowMs)
+            pending[entryId] = [0, nowMs + minRetryInterval * 1000, nowMs]
+            savePending(accountId: accountId, pending)
+        }
+        lock.unlock()
+    }
+
+    /// 重试全部待补篇。force（联网恢复／回前台／同步 kick／打开
+    /// 暗格页）不等退避到期，但距上次尝试不足最小间隔的不打；
+    /// 非 force（退避定时器）只重试已到期的。
+    static func retryPending(accountId: Int, force: Bool = false) {
+        lock.lock()
+        let pending = loadPending(accountId: accountId)
+        lock.unlock()
+        guard !pending.isEmpty else { return }
+        startMonitorIfNeeded()
+        let nowMs = Double(Date.nowMs)
+        let due = pending.filter { _, state in
+            let nextMs = state.count > 1 ? state[1] : 0
+            let lastMs = state.count > 2 ? state[2] : 0
+            return force ? nowMs - lastMs >= minRetryInterval * 1000 : nowMs >= nextMs
+        }.map { $0.key }
+        guard !due.isEmpty else { return }
+        queue.async {
+            for entryId in due {
+                attempt(entryId: entryId, accountId: accountId)
+            }
+        }
+    }
+
+    /// 联网恢复即重试当前账号的待补篇（30 秒节流防网络抖动连环打）。
+    private static func startMonitorIfNeeded() {
+        lock.lock()
+        guard monitor == nil else {
+            lock.unlock()
+            return
+        }
+        let pathMonitor = NWPathMonitor()
+        monitor = pathMonitor
+        lock.unlock()
+        pathMonitor.pathUpdateHandler = { path in
+            guard path.status == .satisfied else { return }
+            lock.lock()
+            let now = Date().timeIntervalSince1970
+            let throttled = now - lastPathRetryAt < 30
+            if !throttled { lastPathRetryAt = now }
+            lock.unlock()
+            guard !throttled else { return }
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            retryPending(accountId: accountId, force: true)
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.beary.deviceonly-path-monitor", qos: .utility))
+    }
+
+    /// 单篇重试（串行队列上跑）：重读最新篇确认仍只留本机且仍有
+    /// 待补引用，再逐项下载；落盘在日记写盘串行队列里重读重验，
+    /// 只换仍指向旧 key 的引用。补完清状态并删已补项服务端副本，
+    /// 没补完记失败退避。
+    private static func attempt(entryId: String, accountId: Int) {
+        let flightKey = "\(accountId)|\(entryId)"
+        lock.lock()
+        guard !inFlight.contains(flightKey) else {
+            lock.unlock()
+            return
+        }
+        inFlight.insert(flightKey)
+        lock.unlock()
+        defer {
+            lock.lock()
+            inFlight.remove(flightKey)
+            lock.unlock()
+        }
+        guard let stored = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+            .first(where: { $0.id == entryId }), stored.isDeviceOnly else {
+            // 篇已删或已关闭只留本机：待补状态作废，不再下载。
+            clear(entryId: entryId, accountId: accountId)
+            return
+        }
+        guard BearyDeviceOnlyConverter.hasPendingServerMedia(stored) else {
+            clear(entryId: entryId, accountId: accountId)
+            return
+        }
+        var outcome: BearyDeviceOnlyConverter.Outcome?
+        let convertSem = DispatchSemaphore(value: 0)
+        BearyDeviceOnlyConverter.convert(entry: stored) { result in
+            if case .success(let value) = result { outcome = value }
+            convertSem.signal()
+        }
+        convertSem.wait()
+        guard let outcome else {
+            recordFailure(entryId: entryId, accountId: accountId)
+            return
+        }
+        var appliedKeys: [String] = []
+        var stillPending = true
+        var wrote = false
+        let writeSem = DispatchSemaphore(value: 0)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            defer { writeSem.signal() }
+            guard var fresh = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+                .first(where: { $0.id == entryId }), fresh.isDeviceOnly else {
+                stillPending = false
+                return
+            }
+            appliedKeys = BearyDeviceOnlyConverter.applyReplacements(outcome.replacements, to: &fresh)
+            stillPending = BearyDeviceOnlyConverter.hasPendingServerMedia(fresh)
+            if !appliedKeys.isEmpty {
+                fresh.updatedAt = Date.nowMs
+                wrote = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: fresh)
+            }
+        }
+        _ = writeSem.wait(timeout: .now() + 60)
+        if !stillPending {
+            clear(entryId: entryId, accountId: accountId)
+        } else if appliedKeys.isEmpty || !wrote {
+            // 一项没补上或落盘失败：记失败退避。部分补上且落盘
+            // 成功的不算失败，下一次触发继续补剩下的。
+            recordFailure(entryId: entryId, accountId: accountId)
+        } else {
+            noteProgress(entryId: entryId, accountId: accountId)
+        }
+        // 已实际换掉引用的旧 key 删服务端副本（字节已在本机）；
+        // 只删当前登录账号自己的，游客／切账号不误删。
+        if !appliedKeys.isEmpty, SessionManager.shared.isLoggedIn,
+           SessionManager.shared.currentUser?.id == accountId {
+            BearyAPI.shared.deleteImages(keys: appliedKeys, entryId: entryId) { _ in }
+        }
+    }
+}
 
 /// 媒体迁移片6：历史服务端副本迁移。本地条目里仍引用服务端
 /// key 的图／实况／视频，后台逐篇取回字节进本地内容缓存、改哈希
@@ -880,7 +1199,7 @@ enum BearyHistoricalMediaMigration {
                 sem.signal()
             }
             sem.wait()
-            guard let outcome else { continue }
+            guard let outcome, !outcome.replacements.isEmpty else { continue }
             var converted = outcome.entry
             converted.updatedAt = Date.nowMs
             // 本地独有保护：转换版只在本机与 iCloud／局域网／WebDAV
