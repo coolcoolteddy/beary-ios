@@ -68,9 +68,9 @@ extension BearyDetailViewController {
         // 顶栏：只剩左上文字“关闭”（15pt 墨字），右侧不放任何图标。
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
-        // （行为仍是 closeTapped 关页）。顶栏高 44（全站 modal 顶栏同款，见个人页
-        // 顶栏）：52 是文字“关闭”时代的遗留，图标钮中心比底层页面低 4pt，滑动返回
-        // 时两个返回箭头不在一条线（01:26 截图实证）。
+        // （行为仍是 closeTapped 关页）。顶栏高 60（2026-12-17 Li 定与全站
+        // BearyTopBar 统一，此前 44 是唯一例外）：玻璃圆 44 栏内居中、上下
+        // 各留 8，内容区锚安全区顶 + 60。
         closeButton.setTitle(nil, for: .normal)
         closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         closeButton.tintColor = BearyColors.ink
@@ -153,10 +153,11 @@ extension BearyDetailViewController {
             // leading 6 圆贴边、与正文 16 不对齐；全站顶栏 BearyTopBar
             // 默认亦 lg=16，详情此前是离群值）。
             closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            // 顶栏 60：圆 44 居中，顶距 (60 − 44) / 2 = 8。
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
-            scrollView.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearyTopBar.defaultHeight),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),

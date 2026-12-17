@@ -161,21 +161,23 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）。
     /// 一条 required ≥ 约束定下限。
     var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
-    // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
+    // 返回钮：icon_back 图标钮、顶栏高 60（2026-12-17 Li 定与全站统一，
+    // 玻璃圆 44 在栏内上下各留 8）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyGlassButton.navCircle(type: .custom)
     /// 页标题位常驻日期时间（2026-12-17 Li 定：日期时间挪到页标题，
     /// 进页就显、不等滚动；正文顶部不再重复日期行）。含星期；
-    /// 编辑于只进本标签无障碍文案。长日期／大字号在左右玻璃圆之间
-    /// 自动缩字号不截断（下限 0.7），不压返回／••• 钮。
+    /// 编辑于只进本标签无障碍文案。字号走页标题档 20 bold（2026-12-17
+    /// Li 定，与其他页标题同档）；长日期／大字号在左右玻璃圆之间
+    /// 自动缩字号不截断（下限 0.5），不压返回／••• 钮。
     /// 无日期或占位／失败态隐藏且不进无障碍树，不挡触摸。
     let topCenterLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.sheetTitleFont()
+        lb.font = BearyDynamicType.pageTitleFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.adjustsFontSizeToFitWidth = true
-        lb.minimumScaleFactor = 0.7
+        lb.minimumScaleFactor = 0.5
         lb.baselineAdjustment = .alignCenters
         lb.textColor = BearyColors.ink
         lb.textAlignment = .center
