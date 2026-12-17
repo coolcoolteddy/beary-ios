@@ -63,6 +63,8 @@
 	<string>Beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Beary 需要使用相机，以便为日记拍摄图片。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Beary 需要使用语音识别，以便在手机上把语音日记转成文字。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import Speech
 
 // ===== 语音转录 App 端 =====
 // 界面定版（Li 批准）：录音条下固定一行约 44pt 入口，编辑器与详情同款，
@@ -51,6 +52,8 @@ struct BearyTranscriptRecord: Codable {
     var failureCode: String? = nil
     /// 源音频指纹（大小+时长）：录音被替换后旧转录作废，不张冠李戴。
     var sourceFingerprint: String? = nil
+    /// 转录来源：ondevice（默认，手机本地识别）/ cloud（用户主动精修）。
+    var source: String? = nil
     var updatedAt: Double = Date().timeIntervalSince1970
 }
 
@@ -176,6 +179,7 @@ enum BearyTranscriptService {
         /// 同 key 已有转录在途（编辑器与详情同篇）：不是失败，
         /// 调用方保持转录中态并等它落盘，不许闪回失败。
         case busy
+        case onDeviceUnavailable
         case other
     }
 
@@ -191,10 +195,13 @@ enum BearyTranscriptService {
 
     /// 跑完整转录（或续跑未完成段）。record 变更经 onRecordChanged
     /// 逐次落盘回调（调用方负责存 sidecar + 刷 UI，主线程回调）。
+    enum Mode { case onDevice, cloud }
+
     static func transcribe(key: String,
                            audioURL: URL,
                            durationSeconds: Double,
                            accountId: Int?,
+                           mode: Mode = .onDevice,
                            initialRecord: BearyTranscriptRecord,
                            onRecordChanged: @escaping (BearyTranscriptRecord) -> Void,
                            completion: @escaping (Result<BearyTranscriptRecord, Failure>) -> Void) {
@@ -222,8 +229,10 @@ enum BearyTranscriptService {
 
             // 切分计划：已有落盘计划沿用（重试不重新切、段界不变，
             // 已成功段文本才对得上）；没有才新切。
+            record.source = mode == .onDevice ? "ondevice" : "cloud"
             if record.segmentDurations.isEmpty {
-                record.segmentDurations = segmentPlan(audioURL: audioURL, durationSeconds: durationSeconds)
+                record.segmentDurations = segmentPlan(audioURL: audioURL, durationSeconds: durationSeconds,
+                                                      targetSeconds: mode == .onDevice ? 50 : 60)
                 record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
             }
             if record.segmentTexts.count != record.segmentDurations.count {
@@ -241,7 +250,11 @@ enum BearyTranscriptService {
                 if record.segmentTexts[index] != nil { continue }
                 let exportURL: URL
                 do {
-                    exportURL = try await exportSegment(audioURL: audioURL, start: start, duration: segmentDuration)
+                    // 接缝修复：非首段向前多带 1.5 秒重叠，拼接时按文本重叠去重，
+                    // 切点落在词中间也不丢字。计费时长仍按本段时长。
+                    let overlap = index == 0 ? 0.0 : min(1.5, start)
+                    exportURL = try await exportSegment(audioURL: audioURL, start: start - overlap,
+                                                        duration: segmentDuration + overlap)
                 } catch {
                     // 定版只传 16k 单声道 WAV：导出失败即失败态重试，
                     // 不拿原格式直传（服务端按字节算秒，格式须一致）。
@@ -251,12 +264,17 @@ enum BearyTranscriptService {
                     finish(.failure(.exportFailed))
                     return
                 }
-                let result = await uploadSegment(fileURL: exportURL,
+                let result: Result<String, Failure>
+                if mode == .onDevice {
+                    result = await recognizeOnDevice(fileURL: exportURL)
+                } else {
+                    result = await uploadSegment(fileURL: exportURL,
                                                  durationSeconds: segmentDuration,
                                                  jobId: record.idempotencyKey,
                                                  chunkIndex: index,
                                                  chunkCount: record.segmentDurations.count,
                                                  accountId: accountId)
+                }
                 try? FileManager.default.removeItem(at: exportURL)
                 switch result {
                 case .success(let text):
@@ -277,8 +295,7 @@ enum BearyTranscriptService {
                 }
             }
 
-            record.transcriptText = record.segmentTexts.compactMap { $0 }
-                .joined()
+            record.transcriptText = joinSegments(record.segmentTexts.compactMap { $0 })
             record.state = .done
             record.failureCode = nil
             publish()
@@ -290,11 +307,11 @@ enum BearyTranscriptService {
 
     /// 60 秒/片（定版）：切点在整 60 秒 ±5 秒内找最安静的 0.5 秒窗
     /// （读不到电平时按整 60 秒切）；末片不足 60 秒照常一片。
-    static func segmentPlan(audioURL: URL, durationSeconds: Double) -> [Double] {
-        guard durationSeconds > 60 else { return [durationSeconds] }
+    static func segmentPlan(audioURL: URL, durationSeconds: Double, targetSeconds: Double = 60) -> [Double] {
+        guard durationSeconds > targetSeconds else { return [durationSeconds] }
         let rms = rmsWindows(audioURL: audioURL, windowSeconds: 0.5)
         var cuts: [Double] = [0]
-        var target = 60.0
+        var target = targetSeconds
         while target < durationSeconds - 5 {
             var cut = target
             if let rms = rms {
@@ -310,7 +327,7 @@ enum BearyTranscriptService {
                 }
             }
             cuts.append(cut)
-            target = cut + 60
+            target = cut + targetSeconds
         }
         cuts.append(durationSeconds)
         var durations: [Double] = []
@@ -318,6 +335,69 @@ enum BearyTranscriptService {
             durations.append(cuts[index] - cuts[index - 1])
         }
         return durations.filter { $0 > 0 }
+    }
+
+    /// 接缝拼接：去首尾空白、剥情感标签、相邻段文本重叠去重、
+    /// 接缝重复标点只留一个。
+    static func joinSegments(_ segments: [String]) -> String {
+        var result = ""
+        for raw in segments {
+            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            for tag in ["<|HAPPY|>", "<|SAD|>", "<|ANGRY|>", "<|NEUTRAL|>", "<|FEARFUL|>", "<|DISGUSTED|>", "<|SURPRISED|>", "<|EMO_UNKNOWN|>"] {
+                text = text.replacingOccurrences(of: tag, with: "")
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if result.isEmpty { result = text; continue }
+            // 重叠去重：result 尾与 text 头最长公共段（≥2 字）只留一份。
+            var overlap = 0
+            let maxOverlap = min(30, min(result.count, text.count))
+            if maxOverlap >= 2 {
+                for length in stride(from: maxOverlap, through: 2, by: -1) {
+                    if result.suffix(length) == text.prefix(length) { overlap = length; break }
+                }
+            }
+            var tail = String(text.dropFirst(overlap))
+            // 接缝标点去重：两边同为句读时去掉后段首个。
+            let punctuation: Set<Character> = ["。", "，", "、", "；", "：", "？", "！", ".", ",", "?", "!"]
+            if let last = result.last, let first = tail.first,
+               punctuation.contains(last), punctuation.contains(first) {
+                tail = String(tail.dropFirst())
+            }
+            result += tail
+        }
+        return result
+    }
+
+    /// 端侧识别一段（SFSpeechRecognizer 强制 on-device，不联网、不计配额）。
+    private static func recognizeOnDevice(fileURL: URL) async -> Result<String, Failure> {
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        guard status == .authorized else { return .failure(.onDeviceUnavailable) }
+        let language = Locale.current.language.languageCode?.identifier ?? "zh"
+        let locale = Locale(identifier: language == "zh" ? "zh_CN" : "en_US")
+        guard let recognizer = SFSpeechRecognizer(locale: locale),
+              recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+            return .failure(.onDeviceUnavailable)
+        }
+        let request = SFSpeechURLRecognitionRequest(url: fileURL)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        return await withCheckedContinuation { continuation in
+            var resumed = false
+            recognizer.recognitionTask(with: request) { result, error in
+                guard !resumed else { return }
+                if let result = result, result.isFinal {
+                    resumed = true
+                    continuation.resume(returning: .success(result.bestTranscription.formattedString))
+                } else if error != nil {
+                    resumed = true
+                    // 无语音段按空文本成功，不整段判失败。
+                    continuation.resume(returning: .success(""))
+                }
+            }
+        }
     }
 
     /// 逐 0.5 秒窗 RMS 电平（只读不改文件；失败返回 nil）。
@@ -560,6 +640,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private let expandStack = UIStackView()
     private let textView = UITextView()
     private let insertButton = BearyHit44Button(type: .system)
+    private let refineButton = BearyHit44Button(type: .system)
 
     private weak var presenter: UIViewController?
     private var key: String?
@@ -624,6 +705,13 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         insertButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
         insertButton.addTarget(self, action: #selector(didTapInsert), for: .touchUpInside)
         insertButton.bearyAddPressFeedback()
+        refineButton.translatesAutoresizingMaskIntoConstraints = false
+        refineButton.setTitleColor(BearyColors.gray, for: .normal)
+        refineButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        refineButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        refineButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+        refineButton.addTarget(self, action: #selector(didTapRefine), for: .touchUpInside)
+        refineButton.bearyAddPressFeedback()
 
         expandStack.translatesAutoresizingMaskIntoConstraints = false
         expandStack.axis = .vertical
@@ -631,7 +719,10 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         expandStack.alignment = .fill
         expandStack.isHidden = true
         expandStack.addArrangedSubview(textView)
-        expandStack.addArrangedSubview(insertButton)
+        let actionRow = UIStackView(arrangedSubviews: [insertButton, UIView(), refineButton])
+        actionRow.axis = .horizontal
+        actionRow.alignment = .center
+        expandStack.addArrangedSubview(actionRow)
 
         let stack = UIStackView(arrangedSubviews: [rowButton, expandStack])
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -657,6 +748,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             chevronView.heightAnchor.constraint(equalToConstant: 16),
             textView.heightAnchor.constraint(equalToConstant: 132),
             insertButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            refineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
@@ -700,9 +792,10 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         record = loaded
         isHidden = false
         refresh()
-        if record.state == .transcribing, SessionManager.shared.isLoggedIn,
+        if record.state == .transcribing,
+           record.source != "cloud" || SessionManager.shared.isLoggedIn,
            !BearyTranscriptService.isInFlight(key: key) {
-            startTranscription()
+            startTranscription(mode: record.source == "cloud" ? .cloud : .onDevice)
         }
     }
 
@@ -745,27 +838,17 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         let text: String
         var chevronHidden = true
         var rowEnabled = true
-        if !SessionManager.shared.isLoggedIn || record.failureCode == "unauthorized" {
-            // 会话过期（服务端 401）与未登录同文案：本地 isLoggedIn
-            // 可能仍为 true，不说清就会点一次失败一次、像没反应。
-            text = NSLocalizedString("transcript.need_login", comment: "")
-        } else if record.state == .done {
+        if record.state == .done {
             text = NSLocalizedString("transcript.done_view", comment: "")
             chevronHidden = false
         } else if record.state == .transcribing {
             text = NSLocalizedString("transcript.transcribing", comment: "")
             rowEnabled = false
-        } else if isTooLong || record.failureCode == "too_long" {
-            text = String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit)
-            rowEnabled = false
-        } else if isQuotaInsufficient {
-            text = String(format: NSLocalizedString(isPlus ? "transcript.quota_plus" : "transcript.quota_free", comment: ""),
-                          BearyTranscriptQuota.monthlyMinutes(isPlus: isPlus))
-            rowEnabled = record.state == .failed
         } else if record.state == .failed {
             text = NSLocalizedString("transcript.failed_retry", comment: "")
         } else {
-            text = String(format: NSLocalizedString("transcript.convert_format", comment: ""), billedMinutes)
+            // 默认端侧转录：不联网、不计配额，游客也能用。
+            text = NSLocalizedString("transcript.convert_ondevice", comment: "")
         }
         rowLabel.text = text
         rowButton.accessibilityLabel = text
@@ -783,6 +866,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         insertButton.setTitle(NSLocalizedString(record.inserted ? "transcript.inserted" : "transcript.insert", comment: ""), for: .normal)
         insertButton.isEnabled = !record.inserted
         insertButton.accessibilityLabel = insertButton.title(for: .normal)
+        refineButton.setTitle(NSLocalizedString("transcript.cloud_refine", comment: ""), for: .normal)
+        refineButton.isHidden = record.source == "cloud"
+        refineButton.accessibilityLabel = refineButton.title(for: .normal)
     }
 
     private func persist() {
@@ -794,10 +880,6 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     // MARK: - 动作
 
     @objc private func didTapRow() {
-        guard SessionManager.shared.isLoggedIn, record.failureCode != "unauthorized" else {
-            onRequireLogin?()
-            return
-        }
         switch record.state {
         case .done:
             expanded.toggle()
@@ -805,16 +887,34 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         case .transcribing:
             showToast(NSLocalizedString("transcript.transcribing", comment: ""))
         case .none, .failed:
-            guard !isTooLong, record.failureCode != "too_long" else {
-                showToast(String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit))
-                return
-            }
-            if BearyTranscriptConsent.hasConsented(accountId: accountId) {
-                startTranscription()
-            } else {
-                presentConsent()
-            }
+            startTranscription(mode: .onDevice)
         }
+    }
+
+    /// 云端精修：用户主动点才走云端（登录+同意+配额同旧口径），
+    /// 结果替换端侧文本。
+    @objc private func didTapRefine() {
+        guard SessionManager.shared.isLoggedIn else {
+            onRequireLogin?()
+            return
+        }
+        guard !isTooLong else {
+            showToast(String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit))
+            return
+        }
+        if BearyTranscriptConsent.hasConsented(accountId: accountId) {
+            startCloudRefine()
+        } else {
+            presentConsent()
+        }
+    }
+
+    private func startCloudRefine() {
+        record.segmentTexts = []
+        record.segmentDurations = []
+        record.idempotencyKey = UUID().uuidString
+        record.failureCode = nil
+        startTranscription(mode: .cloud)
     }
 
     /// 首次同意框：独立一框说清录音离开设备发送转录、我们不留存；
@@ -852,12 +952,12 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                 BearyConfirmSheet.Action(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] in
                     guard let self = self else { return }
                     BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
-                    self.startTranscription()
+                    self.startCloudRefine()
                 },
             ])
     }
 
-    private func startTranscription() {
+    private func startTranscription(mode: BearyTranscriptService.Mode = .onDevice) {
         guard let key = key, let audioURL = audioURL else {
             // 录音项已撤但行还挂着：说清，不许点按静默无反应。
             record.state = .failed
@@ -876,6 +976,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             audioURL: audioURL,
             durationSeconds: durationSeconds,
             accountId: accountId,
+            mode: mode,
             initialRecord: record,
             onRecordChanged: { [weak self] updated in
                 guard let self = self, self.key == key else { return }
@@ -902,6 +1003,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                     case .unauthorized:
                         self.showToast(NSLocalizedString("transcript.need_login", comment: ""))
                         self.onRequireLogin?()
+                    case .onDeviceUnavailable:
+                        self.showToast(NSLocalizedString("transcript.ondevice_unavailable_toast", comment: ""))
                     case .expired, .other:
                         self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
                     case .quotaExceeded, .tooLong:
@@ -930,7 +1033,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                 if !restarted, !BearyTranscriptService.isInFlight(key: key) {
                     // 在途那路已结束却没落终态（被杀/异常）：本行续跑
                     // 一次（同意此前已过、幂等键不变），不直接判失败。
-                    self.startTranscription()
+                    self.startTranscription(mode: self.record.source == "cloud" ? .cloud : .onDevice)
                     return
                 }
                 self.record.state = .failed
