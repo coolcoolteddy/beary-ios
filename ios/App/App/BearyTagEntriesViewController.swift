@@ -73,7 +73,8 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 本页只进 SceneDelegate 的标签 modal nav，系统导航栏隐藏；
     /// 与个人页 modal 顶栏同款：60pt＋返回钮＋居中标题。
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: "#" + tag, onBack: { [weak self] in
+        // UI 审查二轮第 33 项：标签名可长，改自适应顶栏（最小 60、标题换行长高）。
+        BearyTopBar(title: "#" + tag, adaptiveHeight: true, onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()

@@ -97,7 +97,10 @@ extension BearyProfilePhotosViewController {
             return
         }
         monthJumpScrollView.isHidden = false
-        monthJumpHeightConstraint?.constant = 40
+        // 第 26 项：外层高 = chip 高 + 上下 tightGap，chip 高随字号算、最小 28
+        // （默认 28 + 12 = 40，与原固定值一致）。
+        let chipHeight = max(28, BearyDynamicType.buttonSmallFont().lineHeight.rounded(.up) + 8)
+        monthJumpHeightConstraint?.constant = chipHeight + BearySpace.tightGap * 2
         guard keys != lastMonthJumpKeys else { return }
         lastMonthJumpKeys = keys
         monthJumpStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -110,8 +113,8 @@ extension BearyProfilePhotosViewController {
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.backgroundColor = BearyColors.surface2
             chip.layer.cornerRadius = 14 // beary-lint: allow
-            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.pillHorizontalInset, bottom: 0, right: BearySpace.pillHorizontalInset)
-            chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            chip.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.pillHorizontalInset, bottom: BearySpace.xs, right: BearySpace.pillHorizontalInset)
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             chip.tag = index
             chip.accessibilityLabel = String(format: NSLocalizedString("profile.photos.jump_to_accessibility", comment: ""), section.title)
             chip.addTarget(self, action: #selector(monthJumpChipTapped(_:)), for: .touchUpInside)

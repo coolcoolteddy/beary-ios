@@ -234,6 +234,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
         cancelButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         cancelButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        cancelButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        cancelButton.titleLabel?.numberOfLines = 0
         cancelButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         cancelButton.accessibilityLabel = NSLocalizedString("common.done", comment: "")
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
@@ -242,6 +244,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         topBar.addSubview(cancelButton)
 
         countPill.font = BearyDynamicType.captionSemiboldFont()
+        countPill.adjustsFontForContentSizeCategory = true
+        countPill.numberOfLines = 0
         countPill.textColor = BearyColors.bg
         countPill.textAlignment = .center
         countPill.translatesAutoresizingMaskIntoConstraints = false
@@ -302,15 +306,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             topBar.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 52),
+            // UI 审查二轮第 34 项：批量顶栏 52 改最小 60（全站顶栏统一），随字长高。
+            topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
             countPillHost.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
             countPillHost.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            countPillHost.heightAnchor.constraint(equalToConstant: countPillHeight),
+            countPillHost.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
+            countPillHost.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
+            countPillHost.heightAnchor.constraint(greaterThanOrEqualToConstant: countPillHeight),
             countPillHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
             cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            cancelButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
+            cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
             cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            cancelButton.heightAnchor.constraint(equalToConstant: 44),
+            cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             selectAllButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -BearySpace.sm),
             selectAllButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             selectAllButton.widthAnchor.constraint(equalToConstant: 44),

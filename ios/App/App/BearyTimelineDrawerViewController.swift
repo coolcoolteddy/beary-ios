@@ -285,12 +285,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
             headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             headerView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
-            headerView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerHeight),
+            // UI 审查二轮第 20 项：最小 60，大标题大字号时随字长高不裁。
+            headerView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.headerHeight),
         ])
         titleLabel.font = BearyDynamicType.largeTitleFont()
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = drawerTitle
         titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         // 读屏：标题是抽屉的落点（打开时焦点移到这里，见 open）；
         // 抽屉无可见关闭钮，关闭走自定义动作（标题与每行都有）与
@@ -303,6 +305,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
             titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -BearySpace.lg),
             titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: headerView.topAnchor, constant: BearySpace.sm),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: headerView.bottomAnchor, constant: -BearySpace.sm),
         ])
     }
 

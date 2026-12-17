@@ -41,17 +41,23 @@ final class BearyHeatmapView: UIView {
 
     /// 自适应画布高（三方合版）：1 月月份名行 24＋4 行×36；2–5 月每行
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
-    /// 涟漪态同单月高。
-    private static func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
+    /// 涟漪态同单月高。UI 审查二轮第 28 项：轴高/单月名行高按字号动态算，
+    /// 画布高把超出默认值的部分补上，点阵行距不被大字号挤压；默认不变。
+    private func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
         switch monthCount {
         case ...1: return singleLabelHeight + 4 * 36
         case 2...5: return CGFloat(monthCount) * 40
-        default: return 40 + CGFloat(monthCount) * 15
+        default: return 40 + CGFloat(monthCount) * 15 + max(0, axisHeight - 16)
         }
     }
-    private static let axisHeight: CGFloat = 16
-    /// 单月档月份名行高。
-    private static let singleLabelHeight: CGFloat = 24
+    /// 底部日期轴高：最小 16，caption 行高 + 2 更大时随字长。
+    private var axisHeight: CGFloat {
+        max(16, BearyDynamicType.captionFont().lineHeight.rounded(.up) + 2)
+    }
+    /// 单月档月份名行高：最小 24，caption 行高 + 8 更大时随字长。
+    private var singleLabelHeight: CGFloat {
+        max(24, BearyDynamicType.captionFont().lineHeight.rounded(.up) + 8)
+    }
 
     private struct MonthRef: Equatable {
         var year: Int
@@ -162,6 +168,8 @@ final class BearyHeatmapView: UIView {
         canvas.accessibilityCustomRotors = [makeMonthRotor()]
         canvas.onActivate = { [weak self] in self?.openRotorMonthFirstWritingDay() }
 
+        titleLabel.numberOfLines = 0
+        summaryLabel.numberOfLines = 0
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         summaryLabel.setContentHuggingPriority(.required, for: .horizontal)
         summaryLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -172,18 +180,24 @@ final class BearyHeatmapView: UIView {
             summaryLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             canvas.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             canvas.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
         canvasHeightConstraint = canvas.heightAnchor.constraint(
-            equalToConstant: Self.adaptiveCanvasHeight(monthCount: 0))
+            equalToConstant: adaptiveCanvasHeight(monthCount: 0))
         canvasHeightConstraint?.isActive = true
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            canvas.setNeedsDisplay()
+        }
+        // 第 28 项：字号档变了重算画布高（轴/月份名随字长）并重绘。
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
             canvas.setNeedsDisplay()
         }
     }
@@ -300,7 +314,7 @@ final class BearyHeatmapView: UIView {
                 rangeTotal(), longestStreak())
         }
         updateCanvasAccessibilityLabel()
-        canvasHeightConstraint?.constant = Self.adaptiveCanvasHeight(monthCount: monthsList.count)
+        canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
         lineDisplayLink?.invalidate()
         lineDisplayLink = nil
         lineProgress = 1
@@ -403,9 +417,13 @@ final class BearyHeatmapView: UIView {
     }
 
     /// 左侧月份名宽（跨年标年份时放宽）；单月档月份名在顶部、不占左侧。
+    /// 第 28 项：按月份名实测宽取大（默认下限 32/46 不变），大字号不与点阵重叠。
     private var monthLabelWidth: CGFloat {
         if monthsList.count <= 1 { return 0 }
-        return monthsList.contains { $0.year != todayYear } ? 46 : 32
+        let base: CGFloat = monthsList.contains { $0.year != todayYear } ? 46 : 32
+        let font = BearyDynamicType.captionFont()
+        let measured = monthsList.map { (monthString($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return max(base, measured.rounded(.up) + 4)
     }
 
     private struct Geometry {
@@ -421,16 +439,16 @@ final class BearyHeatmapView: UIView {
         let count = max(monthsList.count, 1)
         if count == 1 {
             let pitchX = width / CGFloat(columnsPerRow)
-            let rowPitch = (height - Self.singleLabelHeight) / CGFloat(rowsPerMonth)
+            let rowPitch = (height - singleLabelHeight) / CGFloat(rowsPerMonth)
             return Geometry(originX: pitchX / 2, pitchX: pitchX,
-                            blockHeight: height - Self.singleLabelHeight,
-                            rowPitch: rowPitch, topInset: Self.singleLabelHeight,
+                            blockHeight: height - singleLabelHeight,
+                            rowPitch: rowPitch, topInset: singleLabelHeight,
                             scale: min(min(pitchX, rowPitch) / 17, 2.6))
         }
         let labelWidth = monthLabelWidth
         let available = width - labelWidth - 8
         let pitchX = available / CGFloat(columnsPerRow - 1)
-        let blockHeight = (height - (count >= 6 ? Self.axisHeight : 0)) / CGFloat(count)
+        let blockHeight = (height - (count >= 6 ? axisHeight : 0)) / CGFloat(count)
         let rowPitch = blockHeight / CGFloat(rowsPerMonth)
         let scaleCap: CGFloat = count <= 5 ? 1.8 : 1.7
         return Geometry(originX: labelWidth + 4, pitchX: max(pitchX, 1),
@@ -616,7 +634,7 @@ final class BearyHeatmapView: UIView {
         // 底部日期轴：6 月起 31 列档标 1／10／20／31；单月档只标 1／31。
         let axisFont = BearyDynamicType.captionFont()
         if monthsList.count >= 6 {
-            let axisY = rect.height - Self.axisHeight + 2
+            let axisY = rect.height - axisHeight + 2
             for day in [1, 10, 20, 31] {
                 let text = "\(day)" as NSString
                 let size = text.size(withAttributes: [.font: axisFont])
