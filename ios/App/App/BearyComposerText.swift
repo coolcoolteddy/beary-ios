@@ -374,9 +374,8 @@ extension BearyComposerViewController {
         // 2026-12-11（Li 定去限制）：只加图、不打字也能发布——有图即算有内容，
         // 不再只认文字；无图无字仍禁用（见 hasPublishableImage）。
         // 超长时保持可用的口径不动。
-        // 补拉在途/失败时禁发：此时 lockedQuote 与图片条尚未回填，PUT 会把原引用
-        // 与原图误清掉（lockedQuote 为空即清 quote_id 的口径，见 didTapRemoveQuote
-        // 注释）；重试成功后 setupEditContent 末尾重调此处即恢复。
+        // 补审 2：引用体缺失占位／后台补拉在途不禁发——
+        // quoteId 已保留，未主动清时保存原样保留原引用。
         // B2：关闭进行中时发布钮亦禁用——关闭保存与发布提交不得并发
         //（发布会另起一条 saveDraftNow + 请求链，与关闭保存抢同一篇草稿）。
         // 切到另一账号时冻结（editOriginFrozen，第三轮审计第 5 项），切回原账号即解冻。
@@ -384,7 +383,7 @@ extension BearyComposerViewController {
         // 任一改动即恢复可点；新建态不受此门限制。
         let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
         let editDirty = !isEditMode || isEditDirtyVsOriginal()
-        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editQuoteFetchFailed && !editQuoteFetchInFlight && !editOriginFrozen && (!trimmedContent().isEmpty || hasPublishableImage()) && editDirty
+        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && (!trimmedContent().isEmpty || hasPublishableImage()) && editDirty
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()

@@ -12,13 +12,11 @@ extension BearyComposerViewController {
     // MARK: - 编辑模式回填（只读原值，不碰草稿）
 
 
-    /// C12：编辑回填带加载态与失败路径。quote 体缺失（quote 为空但有 quoteId、
-    /// 或 quote 有 id 无正文）时补拉单篇（详情同款 fetchEntry）：拉取中标题为
-    /// “加载日记…”，成功后以新 entry 重填；失败则编辑器留在页上、引用区露
-    /// “引用的日记加载失败 + 重试”行、保存钮禁用，点重试重新补拉（见
-    /// fetchEditEntryForMissingQuote / didTapRetryEditQuoteFetch），不再关编辑器、
-    /// 不再发无入口的“请重试”toast。补拉只做一次自动请求（重试由用户点按触发，
-    /// 不计入该一次），已删引用（gone 只有 id、无正文）补拉后仍无正文时不再反复请求。
+    /// C12／功能本地化补审 2：quote 体缺失（quote 为空但有 quoteId、
+    /// 或 quote 有 id 无正文）时本机先行——先查本机桶重建引用体，
+    /// 查不到保留 quoteId 占位（暂时看不到行），不禁保存、不强制
+    /// fetchEntry；只有 Beary 云路线才后台补拉单篇填体，失败仍留
+    /// 占位，保存时保留原 quoteId（见 commitEditSave）。
     func setupEditContent() {
         guard let entry = editingEntry else { return }
         // 面板现为通顶底 sheet，回填直接写编辑器（顶栏无标题，2026-12-14 删）。
@@ -75,20 +73,27 @@ extension BearyComposerViewController {
         } else {
             quoteBodyMissing = entry.quoteId != nil
         }
-        // 游客／只留本机／待同步篇不补拉：服务端无此 id（或
-        // 本篇不上云），补拉必失败并禁保存；引用体先查本机
-        // 桶，查不到就缺失，保存时保留原 quoteId（见
-        // commitEditSave 的引用保留口径）。
-        if quoteBodyMissing, isGuestLocalEdit || isPendingLocalEdit || entry.isDeviceOnly,
-           let quoteId = entry.quoteId ?? entry.quote?.id,
-           let localQuote = localQuoteEntry(quoteId: quoteId),
-           let content = localQuote.content {
-            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: localQuote.createdAt, authorName: localQuote.authorName, authorAvatar: localQuote.authorAvatar, authorId: localQuote.authorId, isMine: localQuote.isMine, authorHandle: localQuote.authorHandle, images: localQuote.images ?? [], isPublic: localQuote.isPublic == true, publishAt: localQuote.publishAt, imgDims: localQuote.imgDims, isDeleted: false, visibility: localQuote.visibility)
-        }
-        if quoteBodyMissing && !editQuoteFetchAttempted && !isGuestLocalEdit && !isPendingLocalEdit && !entry.isDeviceOnly, let entryId = entry.id, !entryId.isEmpty {
-            editQuoteFetchAttempted = true
-            fetchEditEntryForMissingQuote(entryId: entryId)
-            return
+        // 本机先行（补审 2）：引用体缺失一律先查本机桶（游客／
+        // 只留本机／待同步／登录态同口径），命中即本地重建；
+        // 查不到保留 quoteId 占位（暂时看不到行＋移除入口），
+        // 不禁保存——占位 id 与原 quoteId 相同，未主动清时
+        // commitEditSave 原样保留。只有 Beary 云路线才后台
+        // 补拉填体（allowsBearyServerSync，非云路线服务器
+        // 无此 id 或不该直连，补拉只会误锁保存）。
+        if quoteBodyMissing, let quoteId = entry.quoteId ?? entry.quote?.id {
+            if let localQuote = localQuoteEntry(quoteId: quoteId),
+               let content = localQuote.content {
+                lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: localQuote.createdAt, authorName: localQuote.authorName, authorAvatar: localQuote.authorAvatar, authorId: localQuote.authorId, isMine: localQuote.isMine, authorHandle: localQuote.authorHandle, images: localQuote.images ?? [], isPublic: localQuote.isPublic == true, publishAt: localQuote.publishAt, imgDims: localQuote.imgDims, isDeleted: false, visibility: localQuote.visibility)
+            } else {
+                lockedQuote = SelectedQuote(entryId: quoteId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
+                if !editQuoteFetchAttempted, !entry.isDeviceOnly,
+                   let entryId = entry.id, !entryId.isEmpty,
+                   let accountId = composerOriginAccountId ?? SessionManager.shared.currentUser?.id,
+                   BearySyncRouter.allowsBearyServerSync(accountId: accountId) {
+                    editQuoteFetchAttempted = true
+                    fetchEditEntryForMissingQuote(entryId: entryId)
+                }
+            }
         }
         if let quote = entry.quote, let quoteId = quote.id, let content = quote.content {
             // 内容为空的引用 = 已删（服务端 gone 只剩 id，网页版同款：已删引用不回填，保存时即丢弃）。
@@ -157,42 +162,48 @@ extension BearyComposerViewController {
         maybeOfferEditCheckpointRestore()
     }
 
-    /// 本机桶查被引篇（媒体迁移片4）：待同步／只留本机／
-    /// 游客篇的引用体不走服务端补拉，先查本机日文件；查不
-    /// 到回 nil，保存时保留原 quoteId 不误清。
+    /// 本机桶查被引篇（媒体迁移片4／补审 2）：引用体先查
+    /// 本机日文件，不走服务端；原账号桶与本地桶都查（单桶
+    /// 口径下被引篇可能落在任一桶），同 id 取 updatedAt
+    /// 较大者；坏日跳过不整查失败（loadReadableEntries）。
+    /// 查不到回 nil，调用方保留 quoteId 占位、保存不误清。
     func localQuoteEntry(quoteId: String) -> Entry? {
-        let accountId = isGuestLocalEdit ? SessionManager.localAccountId : (composerOriginAccountId ?? BearyDraftStore.currentAccountId)
-        guard let accountId = accountId else { return nil }
-        return BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [quoteId])?.first
+        var accountIds: [Int] = []
+        if let origin = isGuestLocalEdit ? SessionManager.localAccountId : (composerOriginAccountId ?? BearyDraftStore.currentAccountId) {
+            accountIds.append(origin)
+        }
+        if !accountIds.contains(SessionManager.localAccountId) {
+            accountIds.append(SessionManager.localAccountId)
+        }
+        let hits = accountIds.compactMap {
+            BearyEntrySyncStore.loadReadableEntries(accountId: $0, byIds: [quoteId])?.first
+        }
+        return hits.max { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }
     }
 
-    /// 编辑回填补拉单篇（详情同款 fetchEntry），首次自动补拉与失败行“重试”共用：
-    /// 拉取中标题为“加载日记…”、失败行暂隐、保存钮禁用；成功后以新 entry 重填
-    /// （setupEditContent 二次调用，editQuoteFetchAttempted 仍为 true，故正文/标题/心情/
-    /// 天气/气温/位置/@ 的守卫口径不变，不覆盖用户在加载期间的手改）；失败则标题还原为“编辑日记”、
-    /// 置 editQuoteFetchFailed 并露失败行、保存钮继续禁用，编辑器不关闭——toast
-    /// 直接指到页内重试入口，不再是无入口的“请重试”。重试不重置
-    /// editQuoteFetchAttempted：已删引用补拉后仍无正文时走正常回填，不再自动重拉。
+    /// 编辑回填后台补拉单篇（仅 Beary 云路线，见 setupEditContent
+    /// 的 allowsBearyServerSync 门）：补审 2 起不锁保存——占位
+    /// quoteId 已在 lockedQuote，保存照常保留原引用；成功后以
+    /// 新 entry 重填引用体（setupEditContent 二次调用，
+    /// editQuoteFetchAttempted 仍为 true，正文/标题/心情/天气/
+    /// 气温/位置/@ 守卫不变，不覆盖用户手改）；失败静默留占位，
+    /// 不置失败态、不 toast。回包时用户已清／换引用则整单丢弃，
+    /// 不复活已清引用。
     func fetchEditEntryForMissingQuote(entryId: String) {
+        let placeholderQuoteId = lockedQuote?.entryId
         editQuoteFetchInFlight = true
-        refreshQuoteSection()
-        refreshToolStrip()
-        updatePublishState()
         BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.editQuoteFetchInFlight = false
-                switch result {
-                case .success(let fetched):
+                guard !self.editQuoteClearedByUser,
+                      self.lockedQuote?.entryId == placeholderQuoteId,
+                      self.lockedQuote?.isUnavailable == true else { return }
+                if case .success(let fetched) = result {
                     self.editQuoteFetchFailed = false
                     self.editingEntry = fetched
                     self.editBaselineUpdatedAt = fetched.updatedAt
                     self.setupEditContent()
-                case .failure:
-                    self.editQuoteFetchFailed = true
-                    self.refreshQuoteSection()
-                    self.updatePublishState()
-                    self.showToast(message: NSLocalizedString("composer.quote.load_failed_retry", comment: ""))
                 }
             }
         }
@@ -224,11 +235,11 @@ extension BearyComposerViewController {
         fetchEditEntryForMissingQuote(entryId: entryId)
     }
 
-    /// 回填后原引用的有效 id（setup 时 content 为空的引用视为已删、不算原引用，
-    /// 否则改动判定会把“没改过”误判为改过）。
+    /// 回填后原引用的 id（补审 2：引用体缺失时占位 id 即原
+    /// id，改动判定按 id 比——没动过不误判脏，用户清掉／换
+    /// 篇才算改动；quote 体为空不再把原 id 抹成 nil）。
     func originalQuoteId() -> String? {
-        guard let quote = editingEntry?.quote, let quoteId = quote.id, quote.content != nil else { return nil }
-        return quoteId
+        editingEntry?.quoteId ?? editingEntry?.quote?.id
     }
 
     /// 编辑期内的本地文件（本轮新选的图）：取消/保存成功后删本地文件，不留孤文件；
@@ -957,16 +968,38 @@ extension BearyComposerViewController {
         return SelectedQuote(entryId: quoteEntryId, content: draft.quoteContent ?? "", createdAt: draft.quoteCreatedAt, authorName: draft.quoteAuthorName, authorAvatar: draft.quoteAuthorAvatar, authorId: nil, isMine: nil, authorHandle: nil, images: draft.quoteImages, isPublic: draft.quoteIsPublic, publishAt: nil, imgDims: nil, isDeleted: draft.quoteDeleted, visibility: draft.quoteVisibility, isPendingVerification: draft.quoteDeleted == false)
     }
 
-    /// 恢复后校验引用是否还在：快照只能证明“选过”，不能证明“还在”。
-    /// 只读单篇接口；仅 notFound 才翻为已删态并落盘标记（下次恢复直接显已删，
-    /// 不再请求），403（isPermissionDenied）与 404 同等处理为终态——收起引用
-    /// 卡并清除旧快照（不是删除，不挂已删行）；其他失败（离线/未登录/服务端
-    /// 错）一律保留快照，不误判已删（占位行继续显示，下次恢复重新校验）。
+    /// 恢复后校验引用是否还在（补审 2 本机先行）：先查本机
+    /// 桶，命中按本地版验权刷新；本机查不到时只有 Beary 云
+    /// 路线才走服务器验权（allowsBearyServerSync）——非云
+    /// 路线被引篇本就不在服务器上，404/403 会误清引用，故
+    /// 只保留 quoteId 占位（清旧快照正文/缩略图，ID 与移除
+    /// 入口保留，发布仍带 quoteId），不判已删、不清引用。
+    /// 云路线口径不变：仅 notFound 翻已删态并落盘，403 收起
+    /// 引用卡并清除旧快照，其他失败保留快照不误判。
     /// 回包时若引用已被用户换掉或清除，不碰当前引用。
-    /// B6：回包占位/明确无权限时收起旧预览（清正文/缩略图，ID 与移除入口保留）。
     func verifyRestoredQuote() {
         guard let quote = selectedQuote, quote.isDeleted == false else { return }
         let quoteEntryId = quote.entryId
+        if let localQuote = localQuoteEntry(quoteId: quoteEntryId),
+           localQuote.content != nil {
+            let viewerId = SessionManager.shared.currentUser?.id
+            let viewerIsAuthor = localQuote.isMine == true
+                || (localQuote.authorId != nil && viewerId != nil && localQuote.authorId == viewerId)
+            if localQuote.placeholder == true || (!viewerIsAuthor && localQuote.isPublic != true) {
+                applyRestoredQuoteUnavailable(currentQuote: quote, fetched: localQuote)
+            } else {
+                applyRestoredQuoteVerified(currentQuote: quote, fetched: localQuote)
+            }
+            return
+        }
+        guard let accountId = SessionManager.shared.currentUser?.id,
+              BearySyncRouter.allowsBearyServerSync(accountId: accountId) else {
+            selectedQuote = SelectedQuote(entryId: quote.entryId, content: "", createdAt: quote.createdAt, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
+            refreshQuoteSection()
+            refreshToolStrip()
+            saveDraftNow()
+            return
+        }
         BearyAPI.shared.fetchEntry(id: quoteEntryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
