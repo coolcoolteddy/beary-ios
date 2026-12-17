@@ -140,6 +140,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.pendingDeletes = []
             self.lastSendErrors = [:]
             self.outboxRestoredForEngine = false
+            self.didPullOnce = false
+            self.pullTask = nil
+            self.pullGeneration += 1
             return engine
         }
         if let engine {
@@ -645,6 +648,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 本引擎是否已按 outbox 恢复过待发集（引擎新建后只恢复
     /// 一次；stop 后复位，下个引擎重新恢复）。stateLock 保护。
     private var outboxRestoredForEngine = false
+    /// 本进程引擎是否已成功拉过一次（镜像完整）：分页后续页据此
+    /// 只切镜像、不再整轮先推后拉。stop 清镜像时同步复位。
+    private var didPullOnce = false
+    /// 在途拉取（四条腿同轮并发 pullLatest 时合流成一次
+    /// fetchChanges，免得同一引擎被并发拉取拖住整轮）。
+    private var pullTask: Task<Void, Error>?
+    private var pullGeneration = 0
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
 
     /// uploadMedia / uploadMediaFile 记下的图宽高（key -> [w, h]）：
@@ -806,9 +816,38 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// .fetchedRecordZoneChanges 事件重建；返回时镜像即完整。
     /// 拉完把新到的 asset 文件拷进内容缓存（已存在即跳过）。
     private func pullLatest() async throws {
+        // 原子登记：并发调用只建一个任务，其余合流等同一结果；
+        // 任务完成前自清登记，后续顺序调用照常发新拉取，
+        // 不会合流到已完成任务拿到旧镜像。
+        let task: Task<Void, Error> = stateLock.withLock {
+            if let inFlight = pullTask { return inFlight }
+            pullGeneration += 1
+            let generation = pullGeneration
+            let created = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.pullLatestOnce()
+                } catch {
+                    self.stateLock.withLock {
+                        if self.pullGeneration == generation { self.pullTask = nil }
+                    }
+                    throw error
+                }
+                self.stateLock.withLock {
+                    if self.pullGeneration == generation { self.pullTask = nil }
+                }
+            }
+            pullTask = created
+            return created
+        }
+        try await task.value
+    }
+
+    private func pullLatestOnce() async throws {
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { return }
         try await engine.fetchChanges()
+        stateLock.withLock { didPullOnce = true }
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
             // 这里跳过坏记录只影响资产预缓存，不进收尾；坏记录的
@@ -1012,7 +1051,14 @@ extension BearyCloudKitSync {
         // 与 LAN 忽略 since/vis/forceRefresh 同口径。
         Task {
             do {
-                try await pushThenPull()
+                // 分页后续页只切已拉完整的镜像：此前每页都整轮
+                // 先推后拉（两次 fetchChanges＋一次 sendChanges），
+                // 篇数一多一轮同步要跑几十次引擎往返，缝线长
+                // 时间停在「正在同步」。续跑游标首拉时镜像未建
+                // （didPullOnce 为假）仍走整轮，不回空页截断。
+                if before == nil || !stateLock.withLock({ didPullOnce }) {
+                    try await pushThenPull()
+                }
                 let all = try mirrorEntries()
                 let clamped = max(1, min(BearySyncTransportDefaults.pageLimit, limit))
                 let page: [Entry]
@@ -1061,7 +1107,24 @@ extension BearyCloudKitSync {
         // 全集为准写盘，不完整会清本机回收站）。
         Task {
             do {
-                let items = try await pushThenPullTrash()
+                let items: [TrashItem]
+                if before == nil || !stateLock.withLock({ didPullOnce }) {
+                    items = try await pushThenPullTrash()
+                } else {
+                    // 后续页同日记腿：只切镜像，不再整轮先推后拉。
+                    let purgeIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+                    let records = stateLock.withLock { Array(trashMirror.values) }
+                    var mirrored: [TrashItem] = []
+                    for record in records {
+                        guard let item = BearyCloudKitRecord.trashItem(from: record) else {
+                            throw APIError.network(NSError(
+                                domain: "BearyCloudKitSync", code: 2,
+                                userInfo: [NSLocalizedDescriptionKey: "trash record undecodable"]))
+                        }
+                        if !purgeIds.contains(item.id) { mirrored.append(item) }
+                    }
+                    items = mirrored
+                }
                 let sorted = items.sorted {
                     ($0.deletedAt ?? 0, $0.id) > ($1.deletedAt ?? 0, $1.id)
                 }
