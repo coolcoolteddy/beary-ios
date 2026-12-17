@@ -321,6 +321,15 @@ enum BearyCloudKitRecord {
         return record
     }
 
+    /// 已有记录就地更新（引擎推阶段用）：带 server change token；
+    /// 字段全量重写，调用方只在本地更新时调。
+    static func update(_ record: CKRecord, with setting: BearySettingsSyncEntry) {
+        guard record.recordType == RecordType.setting else { return }
+        record["key"] = setting.key as CKRecordValue
+        record["value"] = setting.value as CKRecordValue
+        record["updatedAtMs"] = setting.updatedAtMs as CKRecordValue
+    }
+
     /// CKRecord -> 设置项。
     static func setting(from record: CKRecord) -> BearySettingsSyncEntry? {
         guard record.recordType == RecordType.setting,

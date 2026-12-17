@@ -458,6 +458,51 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(byId["bad-1"]?.content, "local bad copy")
     }
 
+    /// 设置镜像坏记录同款：前 3 轮抛错，第 4 轮隔离保留本机值；
+    /// 白名单外键跳过不隔离（新版先写的键不卡整腿）。
+    func testValidatedSettingsCorruptRecordFailsThenQuarantines() {
+        let accountId = 987654334
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
+        defer { BearySyncDecodeQuarantine.purge(accountId: accountId) }
+        let local = BearySettingsSyncEntry(key: "beary_sound_enabled", value: "false", updatedAtMs: 1000)
+        let badRecord = CKRecord(
+            recordType: BearyCloudKitRecord.RecordType.setting,
+            recordID: CKRecord.ID(recordName: "setting-beary_sound_enabled", zoneID: BearyCloudKitRecord.zoneID()))
+        let unknownRecord = BearyCloudKitRecord.record(
+            for: BearySettingsSyncEntry(key: "beary_future_key", value: "x", updatedAtMs: 2000))
+        for round in 1...3 {
+            XCTAssertThrowsError(try BearyCloudKitSync.validatedSettings(
+                records: [badRecord, unknownRecord],
+                localByKey: ["beary_sound_enabled": local], accountId: accountId),
+                "round \(round) should fail whole round")
+        }
+        let settings = try! BearyCloudKitSync.validatedSettings(
+            records: [badRecord, unknownRecord],
+            localByKey: ["beary_sound_enabled": local], accountId: accountId)
+        XCTAssertEqual(settings, [local])
+    }
+
+    /// 设置推判定：未打戳默认值不推、白名单外不推、本地新才推、
+    /// 相等不推（远端胜收敛）。
+    func testShouldPushSetting() {
+        let key = "beary_sound_enabled"
+        XCTAssertFalse(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 0), remote: nil))
+        XCTAssertFalse(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: "beary_biometric_lock_enabled", value: "true", updatedAtMs: 1000), remote: nil))
+        XCTAssertTrue(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 1000), remote: nil))
+        XCTAssertTrue(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 2000),
+            remote: BearySettingsSyncEntry(key: key, value: "false", updatedAtMs: 1000)))
+        XCTAssertFalse(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 1000),
+            remote: BearySettingsSyncEntry(key: key, value: "false", updatedAtMs: 1000)))
+        XCTAssertFalse(BearyCloudKitSync.shouldPushSetting(
+            local: BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 1000),
+            remote: BearySettingsSyncEntry(key: key, value: "false", updatedAtMs: 2000)))
+    }
+
     /// 收藏镜像坏记录同款：前 3 轮抛错，第 4 轮隔离保留本机记录。
     func testValidatedBookmarksCorruptRecordFailsThenQuarantines() {
         let accountId = 987654333

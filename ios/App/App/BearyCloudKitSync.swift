@@ -134,6 +134,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.engineZoneReady = false
             self.mirror = [:]
             self.bookmarkMirror = [:]
+            self.settingMirror = [:]
             self.trashMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
@@ -639,6 +640,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
     private var bookmarkMirror: [String: CKRecord] = [:]
+    /// 设置镜像：setting key -> 最新 zone 设置记录（分片第一片），
+    /// 与 mirror 同生命周期。
+    private var settingMirror: [String: CKRecord] = [:]
     /// 回收站镜像：entry id -> 最新 zone 回收站记录（批3 D）。
     private var trashMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
@@ -681,6 +685,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("bookmark-") else { return nil }
         return String(name.dropFirst("bookmark-".count))
+    }
+
+    private func settingKey(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("setting-") else { return nil }
+        return String(name.dropFirst("setting-".count))
     }
 
     private func trashId(from recordID: CKRecord.ID) -> String? {
@@ -1003,6 +1013,60 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return bookmarks
     }
 
+    /// 设置镜像逐条校验：同收藏腿口径。白名单外的键（新版 App
+    /// 先写的键、或本机安全键被误写上云）直接跳过不应用、不隔离
+    /// ——它不是坏记录，隔离只会把整腿卡死；key 字段与 recordName
+    /// 对不上／字段缺失才是坏记录，前 3 轮整腿失败、第 4 轮隔离
+    /// 保留本机值，不静默丢弃（丢弃会让对端新值永远到不了本机，
+    /// 且本机旧值可能反推覆盖）。
+    static func validatedSettings(records: [CKRecord],
+                                  localByKey: [String: BearySettingsSyncEntry],
+                                  accountId: Int) throws -> [BearySettingsSyncEntry] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedKey(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("setting-") ? String(name.dropFirst("setting-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "settings",
+                                        liveIds: Set(sortedRecords.map { expectedKey(of: $0) }))
+        var settings: [BearySettingsSyncEntry] = []
+        for record in sortedRecords {
+            let key = expectedKey(of: record)
+            guard BearySettingsSyncKeys.isSyncable(key) else { continue }
+            guard let setting = BearyCloudKitRecord.setting(from: record),
+                  setting.key == key else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "settings",
+                    id: key, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "settings", id: key)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "setting item %@ undecodable, quarantined; local copy preserved", key)
+                if let local = localByKey[key] {
+                    settings.append(local)
+                }
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "settings", id: key)
+            settings.append(setting)
+        }
+        return settings
+    }
+
+    /// 设置推判定（纯函数，供单测）：本地打过戳（updatedAtMs > 0）
+    /// 且比镜像新才推；镜像没有且本地打过戳才推。未打戳的本地
+    /// 默认值永不推——首同步不拿默认值盖别的设备特意改过的值，
+    /// 与 BearySettingsSyncMerge 的首同步口径一致。时间戳相等
+    /// 不推（值不同时远端胜、调用方应用远端，全设备收敛）。
+    static func shouldPushSetting(local: BearySettingsSyncEntry,
+                                  remote: BearySettingsSyncEntry?) -> Bool {
+        guard BearySettingsSyncKeys.isSyncable(local.key), local.updatedAtMs > 0 else { return false }
+        guard let remote = remote else { return true }
+        return local.updatedAtMs > remote.updatedAtMs
+    }
+
     private func mirrorRecord(for entryId: String) -> CKRecord? {
         stateLock.withLock { mirror[entryId] }
     }
@@ -1303,6 +1367,53 @@ extension BearyCloudKitSync {
             return existing
         }
         return BearyCloudKitRecord.record(forBookmark: bookmark)
+    }
+}
+
+// MARK: - BearySyncTransport: 设置（分片第一片，只 iCloud 路）
+
+extension BearyCloudKitSync {
+
+    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
+        Task {
+            do {
+                try await pushThenPullSettings(local)
+                let records = stateLock.withLock { Array(settingMirror.values) }
+                var localByKey: [String: BearySettingsSyncEntry] = [:]
+                for entry in local { localByKey[entry.key] = entry }
+                let remote = try Self.validatedSettings(records: records,
+                                                        localByKey: localByKey,
+                                                        accountId: accountId)
+                completion(.success(remote))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 设置版先推后拉：拉镜像 -> 本地白名单键逐条按 shouldPushSetting
+    /// 判定入队（镜像有就地改、带 server change token）-> 发 ->
+    /// 再拉一次拿最新态。白名单外键双向都不进腿：推侧在此过滤，
+    /// 拉侧 validatedSettings 过滤。
+    private func pushThenPullSettings(_ local: [BearySettingsSyncEntry]) async throws {
+        try await ensureEngine()
+        try await pullLatest()
+        for entry in local where BearySettingsSyncKeys.isSyncable(entry.key) {
+            let existing = stateLock.withLock { settingMirror[entry.key] }
+            let remote = existing.flatMap { BearyCloudKitRecord.setting(from: $0) }
+            // 镜像记录在却解不出：不推覆盖坏记录（对端数据会被冲
+            // 掉）；validatedSettings 会整腿失败／隔离，本轮先停。
+            if existing != nil && remote == nil { continue }
+            guard Self.shouldPushSetting(local: entry, remote: remote) else { continue }
+            if let existing = existing {
+                BearyCloudKitRecord.update(existing, with: entry)
+                enqueueSave(existing)
+            } else {
+                enqueueSave(BearyCloudKitRecord.record(for: entry))
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
     }
 }
 
@@ -1906,6 +2017,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = modification.record
                     } else if let bookmarkId = bookmarkId(from: modification.record.recordID) {
                         bookmarkMirror[bookmarkId] = modification.record
+                    } else if let settingKey = settingKey(from: modification.record.recordID) {
+                        settingMirror[settingKey] = modification.record
                     } else if let trashId = trashId(from: modification.record.recordID) {
                         trashMirror[trashId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
@@ -1917,6 +2030,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: deletion.recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if let settingKey = settingKey(from: deletion.recordID) {
+                        settingMirror.removeValue(forKey: settingKey)
                     } else if let trashId = trashId(from: deletion.recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
@@ -1938,6 +2053,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = record
                     } else if let bookmarkId = bookmarkId(from: record.recordID) {
                         bookmarkMirror[bookmarkId] = record
+                    } else if let settingKey = settingKey(from: record.recordID) {
+                        settingMirror[settingKey] = record
                     } else if let trashId = trashId(from: record.recordID) {
                         trashMirror[trashId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
@@ -1951,6 +2068,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if let settingKey = settingKey(from: recordID) {
+                        settingMirror.removeValue(forKey: settingKey)
                     } else if let trashId = trashId(from: recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(recordID) {

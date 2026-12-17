@@ -11,7 +11,14 @@ import Foundation
 // 当前桶的工作副本；切号先把工作副本存回旧桶、再载入新桶（无桶重置
 // 默认值，不把上一账号的值与时间戳带给新账号推上服务端）。同步以当前
 // 桶为准，在途回包与应用前复核账号 id + 桶归属，旧号回包直接丢弃。
-// 游客态（-1 桶）不跑同步，但改动照常记进游客桶、不串到登录账号。
+// 游客态（-1 桶）改动照常记进游客桶、不串到登录账号；分片第一片
+// 起游客也能经 iCloud 路同步设置（同步不需 beary 登录，设置随
+// Apple ID 走），服务器路仍只对登录账号跑（休眠路）。
+// 分片第一片（2026-12-17）：设置经四路 transport 的第一路 iCloud
+// 真同步——选路与日记同一轮口径（resolveRoad 一次定路）：路是
+// iCloud 才跑 transport 腿；WebDAV／Dropbox／局域网／仅本机本片
+// 不跑设置腿（挂账后续分片），绝不绕路直连服务器、也不绕开选定
+// 路线偷走 iCloud。草稿／日记本／归属／封面同理挂账，见 PR 正文。
 // 主题与回收站到期提醒已入分桶／快照／应用／记账，服务端白名单
 // 已部署补两键，正常上传／应用，见 SyncMerge。
 // 本地时间戳记在 UserDefaults 的 beary_settings_sync_meta 里（key → 毫秒，
@@ -54,7 +61,15 @@ final class BearySettingsSync {
     /// 远端应用期间 setter 不重复记本地改动（只在主线程读写：setter 与应用都在主线程）。
     private var suppressLocalChangeNotes = false
 
-    private init() {}
+    private init() {
+        // iCloud 变可用时补踢设置腿：探针未就绪的 kick 选不到
+        // iCloud 路，靠这次补踢把首轮拉取跑起来。shared 首次被
+        // 回前台／登录 kick 触及时注册；探针若更早变可用，那次
+        // kick 选路时已能选到 iCloud，不漏。
+        BearySyncRouter.onICloudBecameAvailable = {
+            BearySettingsSync.shared.kickForCurrentUser()
+        }
+    }
 
     // MARK: - 触发
 
@@ -137,9 +152,17 @@ final class BearySettingsSync {
         UserDefaults.standard.set(bucket?.meta ?? [:], forKey: Self.metaDefaultsKey)
     }
 
-    /// 回前台触发：按当前账号跑一轮（无账号时静默跳过）。
+    /// 当前有效账号：已登录取账号 id；已确认游客取本地桶 -1
+    /// （同步不需登录）；身份未确认回 nil，不拿游客桶冒充。
+    private static func currentAccountId() -> Int? {
+        if let userId = SessionManager.shared.currentUser?.id { return userId }
+        guard SessionManager.shared.identityResolved else { return nil }
+        return SessionManager.localAccountId
+    }
+
+    /// 回前台触发：按当前账号跑一轮（游客同跑，身份未确认静默跳过）。
     func kickForCurrentUser() {
-        guard let userId = SessionManager.shared.currentUser?.id else { return }
+        guard let userId = Self.currentAccountId() else { return }
         kick(userId: userId)
     }
 
@@ -161,12 +184,15 @@ final class BearySettingsSync {
     // MARK: - 同步
 
     private func kick(userId: Int) {
-        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器同步
-        // 设置。影响：选 iCloud／WebDAV／Dropbox／LAN／仅本机时，
-        // 设置不再经 Beary 服务器随账号走（本地设置照常生效，
-        // 随路线同步待接 transport）；这是 Li 定版口径，优先于
-        // 旧「设置随账号同步」。
-        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
+        // 选路与日记同一口径（resolveRoad 一次定路、整轮走到底）：
+        // 路是 iCloud 跑 transport 设置腿（分片第一片，游客可用）；
+        // Beary 服务器路休眠永不选，allowsBearyServerSync 恒假，
+        // 旧服务器腿保留作休眠兜底；WebDAV／Dropbox／局域网／
+        // 仅本机本片不跑设置腿（挂账后续分片，本地设置照常
+        // 生效），绝不绕路直连服务器。
+        let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+        let transport = road.kind == .iCloud ? road.transport : nil
+        guard transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -174,11 +200,11 @@ final class BearySettingsSync {
                 return
             }
             self.inFlight = true
-            self.runSync(userId: userId)
+            self.runSync(userId: userId, transport: transport)
         }
     }
 
-    private func runSync(userId: Int) {
+    private func runSync(userId: Int, transport: BearySyncTransport?) {
         // 桶归属与本轮账号对不上（切号竞态）：工作副本是别人的，
         // 不拿它快照上传；切桶后的 kick 会按新号再跑一轮。
         guard bucketOwner == nil || bucketOwner == userId else {
@@ -186,6 +212,10 @@ final class BearySettingsSync {
             return
         }
         let local = Self.localSnapshot()
+        if let transport = transport {
+            runTransportSync(userId: userId, local: local, transport: transport)
+            return
+        }
         BearyAPI.shared.fetchSettings { [weak self] result in
             guard let self = self else { return }
             switch result {
@@ -198,6 +228,29 @@ final class BearySettingsSync {
                     return BearySettingsSyncEntry(key: key, value: value, updatedAtMs: updatedAt)
                 }
                 self.applyPlan(local: local, remote: remote, userId: userId)
+            }
+        }
+    }
+
+    /// transport 腿一轮（分片第一片 iCloud）：本地快照交 transport
+    /// 先推后拉，回来的是对端全集，本机按 per-key LWW 合并应用。
+    /// 推判定在 transport 内（shouldPushSetting：未打戳默认值不推、
+    /// 相等不推）；这里只应用远端新值，不重复推。失败静默记日志，
+    /// 下次 kick 重试，不挡本地设置。
+    private func runTransportSync(userId: Int, local: [BearySettingsSyncEntry], transport: BearySyncTransport) {
+        transport.syncSettings(local) { [weak self] result in
+            guard let self = self else { return }
+            self.queue.async { [weak self] in
+                guard let self = self else { return }
+                switch result {
+                case .failure(let error):
+                    BearyLog.debug(tag: "BearySettingsSync", "transport settings sync failed error=%@", error.localizedDescription)
+                case .success(let remote):
+                    let freshLocal = Self.localSnapshot()
+                    let plan = BearySettingsSyncMerge.plan(local: freshLocal, remote: remote)
+                    self.applyRemote(plan.toApply, userId: userId)
+                }
+                self.finishSync()
             }
         }
     }
@@ -245,10 +298,15 @@ final class BearySettingsSync {
             self.inFlight = false
             guard self.pendingKick else { return }
             self.pendingKick = false
-            guard let currentId = SessionManager.shared.currentUser?.id else { return }
-            // 待跑的 kick 按最新账号跑；若账号已变，旧号那轮不再补跑。
+            guard let currentId = Self.currentAccountId() else { return }
+            // 待跑的 kick 按最新账号与最新路线跑；若账号已变，旧号
+            // 那轮不再补跑。路线在此重选（与 kick 同口径），本片
+            // 非 iCloud 路不补跑。
+            let road = BearyEntrySync.shared.resolveRoad(accountId: currentId)
+            let transport = road.kind == .iCloud ? road.transport : nil
+            guard transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
             self.inFlight = true
-            self.runSync(userId: currentId)
+            self.runSync(userId: currentId, transport: transport)
         }
     }
 
@@ -260,7 +318,7 @@ final class BearySettingsSync {
         guard !entries.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard SessionManager.shared.currentUser?.id == userId,
+            guard Self.currentAccountId() == userId,
                   self.bucketOwner == nil || self.bucketOwner == userId else { return }
             self.suppressLocalChangeNotes = true
             defer { self.suppressLocalChangeNotes = false }
