@@ -132,6 +132,7 @@ extension BearyEditProfileViewController {
             self.avatarChanged = true
             self.applyAvatarFrame(isDefaultAvatar: true)
             self.avatarImageView.image = image
+            self.setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: data))
         }
         let nav = UINavigationController(rootViewController: picker)
         nav.modalPresentationStyle = .pageSheet

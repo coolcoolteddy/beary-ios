@@ -169,11 +169,20 @@ extension BearyDiaryCardCell {
         } else {
             timeLabel.text = nil
         }
-        if let avatarURLValue = BearyAvatarLocal.entryAvatarURL(entry: entry) {
+        // 本人已选黄脸：动态层盖静态图播（Li 2026-12-18）。
+        if BearyAvatarLocal.isOwnEntry(entry), let slug = BearyAvatarLocal.ownDoodlesSlug() {
+            avatarInitialLabel.isHidden = true
+            avatarRetryButton.isHidden = true
+            avatarRetryButton.retryURL = nil
+            avatarImageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
+            animatedAvatarView.configure(slug: slug)
+        } else if let avatarURLValue = BearyAvatarLocal.entryAvatarURL(entry: entry) {
+            animatedAvatarView.configure(slug: nil)
             avatarInitialLabel.isHidden = true
             // 合并后补齐：头像失败也有 Feed 口径重试钮（原个人主页只走普通加载，无重试）。
             bearyFeedLoadImage(into: avatarImageView, url: avatarURLValue, retryButton: avatarRetryButton, downsampleToWidth: 40 * UIScreen.main.scale)
         } else {
+            animatedAvatarView.configure(slug: nil)
             avatarImageView.bearySetImage(url: nil)
             avatarRetryButton.isHidden = true
             avatarRetryButton.retryURL = nil

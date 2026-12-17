@@ -33,14 +33,27 @@ enum BearyAvatarLocal {
         return BearyImageURLs.avatarURL(serverPath)
     }
 
+    /// 本人已选黄脸 slug（动态显示层识别）：本地头像字节命中
+    /// Doodles 才回 slug；照片/存量其他包/无头像回 nil。
+    static func ownDoodlesSlug(accountId: Int? = nil) -> String? {
+        guard let data = BearyProfileAssetsStore.avatarData(accountId: accountId ?? Self.accountId) else {
+            return nil
+        }
+        return BearyWinkfoldAvatars.doodlesSlug(forData: data)
+    }
+
+    /// 这篇是不是本人的（与 entryAvatarURL 同口径）。
+    static func isOwnEntry(_ entry: Entry) -> Bool {
+        let currentId = SessionManager.shared.currentUser?.id
+        return entry.isMine == true
+            || (currentId != nil && entry.authorId == currentId)
+            || (currentId == nil && (entry.authorId == nil || entry.authorId == -1))
+    }
+
     /// 日记卡作者头像：本人的篇读本地头像，他人的篇（存量数据）走
     /// 篇上带的 authorAvatar 服务端路径。
     static func entryAvatarURL(entry: Entry) -> URL? {
-        let currentId = SessionManager.shared.currentUser?.id
-        let isOwn = entry.isMine == true
-            || (currentId != nil && entry.authorId == currentId)
-            || (currentId == nil && (entry.authorId == nil || entry.authorId == -1))
-        if isOwn {
+        if isOwnEntry(entry) {
             return ownAvatarURL(serverPath: entry.authorAvatar)
         }
         return BearyImageURLs.avatarURL(entry.authorAvatar)
