@@ -41,6 +41,7 @@ extension BearyTrashViewController {
         trashLoadingMore = false
         trashSilentRefreshing = false
         trashBucketLoading = false
+        trashBucketPresent = false
         trashSilentRefreshStartSequence = nil
         trashRemovedDuringSilentRefresh.removeAll()
         trashSilentRefreshDeferred = false

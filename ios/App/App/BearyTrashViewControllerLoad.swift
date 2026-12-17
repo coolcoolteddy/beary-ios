@@ -126,8 +126,6 @@ extension BearyTrashViewController {
                 let localItems = BearyTrashSyncStore.purgeExpiredLocalItems(
                     accountId: uid, retentionDays: retentionDays,
                     deviceOnlyOnly: !isGuestBucket, nowMs: Date.nowMs)
-                // C-P1-6：保存时间随桶同在后台读（文件属性，不占主线程）。
-                let bucketSavedAt = BearyTrashSyncStore.lastSavedAt(accountId: uid)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.trashBucketLoading = false
@@ -142,6 +140,7 @@ extension BearyTrashViewController {
                     let currentBucketUid: Int? = SessionManager.shared.currentUser?.id
                         ?? SessionManager.localAccountId
                     guard currentBucketUid == uid else { return }
+                    self.trashBucketPresent = localItems != nil
                     guard let localItems = localItems else {
                         if isGuestBucket {
                             // 游客桶不存在即回收站为空——不发网络首拉
@@ -163,16 +162,13 @@ extension BearyTrashViewController {
                     self.trashLoginEmpty = false
                     self.trashHasMore = false
                     self.trashItems = self.filteringPurgedTrashItems(BearyCursorPageLoad.dedupedById(localItems, id: { $0.id }), accountId: uid)
-                    // C-P1-6：本次列表来自本地桶，立快照标注；随后静默刷新
-                    // 成功提交时再摘掉（失败则保留，飞行模式下常驻）。
-                    // 游客本地桶即权威、无静默刷新，不立快照标注。
-                    self.trashShowingLocalSnapshot = !isGuestBucket
-                    self.trashSnapshotSavedAt = isGuestBucket ? nil : bucketSavedAt
+                    // 本地桶为准（功能本地化补审 5）：桶存在即权威，
+                    // 不再静默翻服务器分页对齐，离线与在线同口径；
+                    // 也不立快照标注（不是待对齐的旧快照）。
+                    self.trashShowingLocalSnapshot = false
+                    self.trashSnapshotSavedAt = nil
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
-                    if !isGuestBucket {
-                        self.silentRefreshTrash()
-                    }
                 }
             }
             return
@@ -252,6 +248,11 @@ extension BearyTrashViewController {
     /// 静默刷新对齐：整桶重拉（deleted_at DESC 游标翻页到空）后整批覆盖本地，
     /// 行变化走增量更新（无变化时各行原地不动，不碰表）；失败静默（401 仍走登录态），不弹 toast、不动菊花。
     func silentRefreshTrash() {
+        // 同门控：本地桶存在即为准，不发服务器请求；仅桶缺失才补齐。
+        if trashBucketPresent {
+            trashSilentRefreshDeferred = false
+            return
+        }
         if trashSilentRefreshing || trashLoading || trashLoadingMore {
             return
         }
@@ -361,6 +362,8 @@ extension BearyTrashViewController {
                         self.trashShowingLocalSnapshot = false
                         self.trashSnapshotSavedAt = nil
                         self.trashHasMore = false
+                        // 补齐落盘后桶已存在，后续静默／翻页走本地门控。
+                        self.trashBucketPresent = true
                         self.updateListRowsIncrementally()
                         self.renderStateViews()
                     } else {
@@ -424,6 +427,11 @@ extension BearyTrashViewController {
     }
 
     func loadMoreIfNeeded() {
+        // 同门控：本地桶存在即全量在手，不翻服务器页。
+        if trashBucketPresent {
+            trashHasMore = false
+            return
+        }
         if trashLoading || trashLoadingMore || trashHasMore == false {
             return
         }

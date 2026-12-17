@@ -245,9 +245,10 @@ extension BearyTrashViewController {
 
     // MARK: - 一键清空
 
-    /// 一键清空入口：先收集全量（本地桶 ∪ 当前列表 ∪ 服务端全部分页），
-    /// 篇数确认无误才弹确认框——只清已加载页会漏掉未翻到的篇，
-    /// 确认文案的 N 也会对不上。收集失败不弹框、不清任何一篇。
+    /// 一键清空入口（功能本地化补审 5）：本地桶为准直接确认执行，
+    /// 不先翻服务器分页（离线也能清）。仅本地桶缺失（存量未建桶）
+    /// 且已登录时才翻服务器分页补齐未知篇；补齐失败不阻塞已知篇
+    /// （当前列表照常进确认），未知残留日后补齐时再清。
     @objc func emptyAllTapped() {
         guard trashEmptying == false, trashItems.isEmpty == false,
               trashBusyIdentifiers.isEmpty else { return }
@@ -256,62 +257,64 @@ extension BearyTrashViewController {
         let requestAccountId = SessionManager.shared.currentUser?.id
         let requestAuthEpoch = BearyAPI.shared.authEpoch
         let accountId = requestAccountId ?? SessionManager.localAccountId
-        let finishGather: ([TrashItem]?) -> Void = { [weak self] serverItems in
+        let finishGather: ([TrashItem], [TrashItem]) -> Void = { [weak self] serverItems, localItems in
             guard let self = self else { return }
-            guard let serverItems = serverItems,
-                  self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+            guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
                 self.trashEmptying = false
                 self.renderStateViews()
-                if serverItems == nil {
-                    self.showToast(message: NSLocalizedString("trash.refresh_failed_retry", comment: ""))
-                }
                 return
             }
-            // 本地桶在同步串行队列上读，与恢复／彻底删除写同队列，
-            // 读到的是已落地的整桶；本地版覆盖服务端版，保住暗格／
-            // 上锁／只留本机标记与完整快照。
-            BearyEntrySync.shared.runDiskWrite(accountId: accountId) { [weak self] in
-                let localItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
-                        self.trashEmptying = false
-                        self.renderStateViews()
-                        return
+            var byId: [String: TrashItem] = [:]
+            for item in serverItems { byId[item.id] = item }
+            for item in self.trashItems { byId[item.id] = item }
+            // 本地版覆盖服务端版，保住暗格／上锁／只留本机标记与完整快照。
+            for item in localItems { byId[item.id] = item }
+            // 已彻底删除的墓碑篇不进确认计数（服务端残留副本
+            // 不算回收站里还有的篇，刷新过滤同口径）。
+            let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+            let gathered = byId.values
+                .filter { !purgedIds.contains($0.id) }
+                .sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+            guard gathered.isEmpty == false else {
+                self.trashEmptying = false
+                self.trashItems = []
+                self.updateListRowsIncrementally()
+                self.renderStateViews()
+                return
+            }
+            self.confirmEmptyAll(items: gathered, accountId: accountId,
+                                 requestAccountId: requestAccountId,
+                                 requestAuthEpoch: requestAuthEpoch)
+        }
+        // 本地桶在同步串行队列上读，与恢复／彻底删除写同队列，
+        // 读到的是已落地的整桶；桶在不在决定要不要补服务器分页。
+        BearyEntrySync.shared.runDiskWrite(accountId: accountId) { [weak self] in
+            let localItems = BearyTrashSyncStore.loadAll(accountId: accountId)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+                    self.trashEmptying = false
+                    self.renderStateViews()
+                    return
+                }
+                self.trashBucketPresent = localItems != nil
+                if requestAccountId == nil || localItems != nil {
+                    // 游客／本地桶存在：本地桶 ∪ 当前列表即全量，直接确认。
+                    finishGather([], localItems ?? [])
+                } else {
+                    // 桶缺失才补齐；任一页失败回 nil，按空补齐处理，
+                    // 已知篇（当前列表）不被失败阻塞。
+                    self.fetchEmptyAllServerPage(before: nil, beforeId: nil, accumulated: []) { serverItems in
+                        finishGather(serverItems ?? [], [])
                     }
-                    var byId: [String: TrashItem] = [:]
-                    for item in serverItems { byId[item.id] = item }
-                    for item in self.trashItems { byId[item.id] = item }
-                    for item in localItems { byId[item.id] = item }
-                    // 已彻底删除的墓碑篇不进确认计数（服务端残留副本
-                    // 不算回收站里还有的篇，刷新过滤同口径）。
-                    let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
-                    let gathered = byId.values
-                        .filter { !purgedIds.contains($0.id) }
-                        .sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
-                    guard gathered.isEmpty == false else {
-                        self.trashEmptying = false
-                        self.trashItems = []
-                        self.updateListRowsIncrementally()
-                        self.renderStateViews()
-                        return
-                    }
-                    self.confirmEmptyAll(items: gathered, accountId: accountId,
-                                         requestAccountId: requestAccountId,
-                                         requestAuthEpoch: requestAuthEpoch)
                 }
             }
-        }
-        if requestAccountId == nil {
-            // 游客／会话过期不发服务端请求：本地桶 ∪ 当前列表即全量。
-            finishGather([])
-        } else {
-            fetchEmptyAllServerPage(before: nil, beforeId: nil, accumulated: [], completion: finishGather)
         }
     }
 
-    /// 服务端回收站全量分页（游标口径同静默刷新）；任一页失败或
-    /// 游标缺失回 nil，调用方中止清空，不拿半截集合冒充全量。
+    /// 服务端回收站全量分页（仅桶缺失补齐，游标口径同静默刷新）；
+    /// 任一页失败或游标缺失回 nil，调用方按空补齐、只清已知篇，
+    /// 不拿半截集合冒充全量、也不阻塞已知篇。
     func fetchEmptyAllServerPage(before: String?, beforeId: String?, accumulated: [TrashItem],
                                  completion: @escaping ([TrashItem]?) -> Void) {
         BearyAPI.shared.fetchTrash(before: before, beforeId: beforeId) { [weak self] result in

@@ -107,23 +107,12 @@ extension BearyTimelineViewController {
         // 不变则按行 diff 插删改，否则回落整表 reloadData（首屏旧表为空时同样 reloadData）。
         let oldSections = currentSections()
         let hadOldRows = timelineEntries.isEmpty == false
-        // MCP 收编退役（本地化批4支20）：存量已扫入本地的账号停读
-        // 服务器列表，首屏／增量刷新一律读本地存档。
-        if let uid = SessionManager.shared.currentUser?.id,
-           BearyMCPInboxSync.isServerListRetired(userId: uid) {
-            loadTimelineLocalFirstPage(
-                seq: seq, userId: uid, oldSections: oldSections,
-                hadOldRows: hadOldRows, completion: completion)
-            return
-        }
         // 本地先行（批2 A，二三轮 C 扩到已有快照/旧行）：空表冷
         // 启动先后台读本地桶画首屏；已有行时首屏同样本地并集合并
         // （复用 mergeLocalOnlyIntoTimeline 的 overlay：id 去重、
         // 本地 updatedAt 更新者胜、本地已暗格摘行、本地独有并入），
-        // 快照后离线新写断网首屏也看得到。服务器照常后台刷新，
-        // 成功整表替换后同一 overlay 再并一次（幂等）；失败保留
-        // 合并结果不进失败态。合并走分区 diff 局部插删，不整表
-        // 覆盖、不拽滚动。
+        // 快照后离线新写断网首屏也看得到。合并走分区 diff 局部
+        // 插删，不整表覆盖、不拽滚动。
         if !BearyDevPreviewState.fakeEntriesEnabled {
             if timelineEntries.isEmpty {
                 paintLocalFirstPageIfEmpty(seq: seq)
@@ -131,8 +120,58 @@ extension BearyTimelineViewController {
                 mergeLocalOnlyIntoTimeline(seq: seq)
             }
         }
-        // 113：常规刷新（force 除外、已有行）先走 since 增量——新篇前插、
-        // 旧篇不动、不跳顶；空表、force、游标取不到时走全量。
+        // 功能本地化补审 6：本地完整／游客／本地路（无 transport）／
+        // MCP 收编退役走已有本地读，不发 Beary API（首拉与 since
+        // 增量都不发）；仅本地不完整的存量账号才走服务器并集补旧篇。
+        // 完整判照 #3722：loadAllEntries(localAccountId) 非 nil。
+        if BearyDevPreviewState.fakeEntriesEnabled {
+            fetchTimelineFirstPageFromServer(
+                seq: seq, oldSections: oldSections, hadOldRows: hadOldRows,
+                force: force, completion: completion)
+            return
+        }
+        guard let uid = SessionManager.shared.currentUser?.id else {
+            loadTimelineLocalFirstPage(
+                seq: seq, userId: SessionManager.localAccountId,
+                oldSections: oldSections, hadOldRows: hadOldRows,
+                completion: completion)
+            return
+        }
+        if BearyMCPInboxSync.isServerListRetired(userId: uid)
+            || BearyEntrySync.shared.roadKind(for: uid) == .local {
+            loadTimelineLocalFirstPage(
+                seq: seq, userId: uid, oldSections: oldSections,
+                hadOldRows: hadOldRows, completion: completion)
+            return
+        }
+        dayDiskReadQueue.async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard seq == self.timelineFirstPageSeq,
+                      SessionManager.shared.currentUser?.id == uid else {
+                    self.endCustomPullRefresh()
+                    return
+                }
+                if localComplete {
+                    self.loadTimelineLocalFirstPage(
+                        seq: seq, userId: uid, oldSections: oldSections,
+                        hadOldRows: hadOldRows, completion: completion)
+                } else {
+                    self.fetchTimelineFirstPageFromServer(
+                        seq: seq, oldSections: oldSections,
+                        hadOldRows: hadOldRows, force: force,
+                        completion: completion)
+                }
+            }
+        }
+    }
+
+    /// 服务器首拉（仅本地不完整存量）：常规刷新先走 since 增量，
+    /// 空表／force／游标取不到走全量；成功整表替换后本地 overlay
+    /// 再并一次（幂等），失败保留本地合并结果不进失败态。
+    private func fetchTimelineFirstPageFromServer(seq: Int, oldSections: [DaySection], hadOldRows: Bool, force: Bool, completion: (() -> Void)?) {
         if force == false,
            let head = timelineEntries.first,
            let cursor = head.createdAt,
@@ -661,6 +700,17 @@ extension BearyTimelineViewController {
     private func loadTimelineLocalFirstPage(seq: Int, userId: Int, oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)?) {
         dayDiskReadQueue.async { [weak self] in
             let local = self?.retiredLocalEntries(userId: userId) ?? []
+            // 计数本地派生（补审 6）：总／私密／公开按本地非暗格篇
+            // 现算，回收站数按本地桶现算（桶缺失不谎报、保留旧值），
+            // 不再靠服务器回包带计数。
+            let pubCount = local.filter { $0.isPublic == true }.count
+            let localCounts = TlCounts(
+                total: local.count, priv: local.count - pubCount,
+                pub: pubCount, nextPub: nil)
+            let purgedIds = BearyTombstoneStore.ids(.purge, accountId: userId)
+            let localTrashCount = BearyTrashSyncStore.loadAll(
+                accountId: SessionManager.localAccountId)?
+                .filter { !purgedIds.contains($0.id) }.count
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 guard seq == strongSelf.timelineFirstPageSeq else {
@@ -679,6 +729,19 @@ extension BearyTimelineViewController {
                 strongSelf.timelineState = .loaded
                 strongSelf.timelinePageFailed = false
                 strongSelf.lastTimelineFirstPageSuccessAt = Date()
+                strongSelf.countsValue = localCounts
+                if let localTrashCount = localTrashCount {
+                    strongSelf.trashCountValue = localTrashCount
+                    strongSelf.trashCountKnown = true
+                }
+                if SessionManager.shared.currentUser?.id == userId {
+                    BearyTimelineCache.save(
+                        bucket: BearyLocalBucket.bucket(userId: userId),
+                        entries: strongSelf.timelineEntries,
+                        hasMore: strongSelf.timelineHasMore,
+                        trashCount: strongSelf.trashCountValue,
+                        counts: strongSelf.countsValue)
+                }
                 if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
                     strongSelf.deferredDayKeyForFirstPage = nil
                     strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
@@ -710,7 +773,9 @@ extension BearyTimelineViewController {
                 strongSelf.timelineLoadingMore = false
                 guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
                       nextPageSeq == strongSelf.timelineFirstPageSeq,
-                      SessionManager.shared.currentUser?.id == userId else { return }
+                      (SessionManager.shared.currentUser?.id == userId
+                        || (SessionManager.shared.currentUser == nil
+                            && userId == SessionManager.localAccountId)) else { return }
                 strongSelf.timelineEntries.append(contentsOf: older.prefix(strongSelf.pageLimit))
                 strongSelf.timelineHasMore = older.count > strongSelf.pageLimit
                 strongSelf.timelinePageFailed = false
@@ -736,16 +801,47 @@ extension BearyTimelineViewController {
         timelineLoadingMore = true
         timelinePageFailed = false
         updateChrome()
-        // MCP 收编退役：分页读本地存档，不发服务器列表请求。
-        if let uid = SessionManager.shared.currentUser?.id,
-           BearyMCPInboxSync.isServerListRetired(userId: uid) {
+        // 功能本地化补审 6：翻页同首拉门控——本地完整／游客／
+        // 本地路／MCP 退役读本地存档分页，不发 Beary API；
+        // 仅本地不完整存量才走服务器翻页并集。
+        let nextPageSeq = timelineFirstPageSeq
+        guard let uid = SessionManager.shared.currentUser?.id else {
+            loadTimelineLocalNextPage(userId: SessionManager.localAccountId)
+            return
+        }
+        if BearyMCPInboxSync.isServerListRetired(userId: uid)
+            || BearyEntrySync.shared.roadKind(for: uid) == .local {
             loadTimelineLocalNextPage(userId: uid)
             return
         }
+        dayDiskReadQueue.async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard nextPageSeq == self.timelineFirstPageSeq,
+                      SessionManager.shared.currentUser?.id == uid,
+                      self.timelineEntries.last?.id == lastEntryIdValue else {
+                    self.timelineLoadingMore = false
+                    return
+                }
+                if localComplete {
+                    self.loadTimelineLocalNextPage(userId: uid)
+                } else {
+                    self.fetchTimelineNextPageFromServer(
+                        lastCreated: lastCreated,
+                        lastEntryIdValue: lastEntryIdValue,
+                        nextPageSeq: nextPageSeq)
+                }
+            }
+        }
+    }
+
+    /// 服务器翻页（仅本地不完整存量）：在线页与已显示按 id 去重
+    /// 并集，失败回落本地存档切页（原口径不动）。
+    private func fetchTimelineNextPageFromServer(lastCreated: Int, lastEntryIdValue: String, nextPageSeq: Int) {
         // M2：分页新增行走 insertRows + 错峰滑入（willDisplay 起播），不再整表 reloadData。
         let oldSections = currentSections()
-        // 80 包 A3：分页代际（首屏 timelineFirstPageSeq 同口径）——首屏重拉即作废在途分页。
-        let nextPageSeq = timelineFirstPageSeq
         BearyAPI.shared.fetchEntries(scope: .timeline, limit: pageLimit, before: lastCreated, beforeId: lastEntryIdValue) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
