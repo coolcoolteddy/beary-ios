@@ -239,14 +239,15 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
+        // 组间距定版 BearySpace.lg（16，2026-12-17 Li 定用定版，
+        // 不收紧）。此前实测间隙约 24 是被拉伸放大：#3618 滚动区
+        // 贴内容高后，detent 多出的高度无处去、被 .equalSpacing
+        // 均分进组间隙。只修根因去拉伸：distribution 回 .fill
+        // 固定间距，底锚降优先级（见下），多余高度落到按钮组下方、
+        // 不再进组间隙，间隙回定版 16；136/138 末行被拉高同源，
+        // 多余高度不进栈即解。
         buttonStack.spacing = BearySpace.lg
-        // 136 同款旧 bug：默认 .fill 会把多余高度全塞给最后一个按钮（破坏性按钮
-        // 常垫底，136 上实测被拉到约 74pt，应为 44pt）；改 .equalSpacing 自称修掉，
-        // 但 138 截图实证：只有一个 arranged subview（分组卡）时 .equalSpacing
-        // 照样拉伸卡片、卡内 .fill 再把多余全塞给末行，删除行仍约 74pt。
-        // 2026-12-14 起勾选卡移入滚动区、按钮栈只剩操作组，多余高度进
-        // 滚动区（见下底锚），栈不再被拉伸；.equalSpacing 保留无害。
-        buttonStack.distribution = .equalSpacing
+        buttonStack.distribution = .fill
         if let toggleCard {
             toggleCard.translatesAutoresizingMaskIntoConstraints = false
             scrollContentView.addSubview(toggleCard)
@@ -293,6 +294,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.alpha = only.isEnabled ? 1.0 : 0.4
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
+            // 单钮不吃栈的多余高度（去拉伸，见上）：hugging 960 高于
+            // 底锚等式 900，detent 偏高先断底锚、钮高不动；不用
+            // required——与下方 >= style.height 同级冲突且 intrinsic
+            // 约 36 小于 44，required 会任意断一条。大字号 intrinsic
+            // 超 44 时 hugging 照常把钮撑到字高，不裁字。
+            button.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
             buttonStack.addArrangedSubview(button)
             // UI 审查二轮 A1：固定高改最小高＋竖向内边距，大字号随字长高不裁字；
             // 默认字号 intrinsic（16pt 行高约 20＋上下 sm）小于 style.height，视觉不变。
@@ -300,12 +307,14 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
-            // buttonStack.spacing（BearySpace.lg＝16）；卡圆角 16、卡底
-            // surface3，分隔线左缩 49 与文字对齐（16 边距＋
+            // buttonStack.spacing（BearySpace.lg＝16 定版）；卡圆角 16、
+            // 卡底 surface3，分隔线左缩 49 与文字对齐（16 边距＋
             // 21 图标＋12 间距）。tag 仍是摊平后的下标，回调路子不变。
             var flatIndex = 0
             for group in sheetGroups {
                 let card = BearyGroupedSheetCardView()
+                // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
+                card.setContentHuggingPriority(.required, for: .vertical)
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
                     let row = BearySheetCardView.makeActionRow(title: action.title, subtitle: action.subtitle, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
@@ -365,17 +374,24 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 滚动区高贴内容高（2026-12-16 Li 真机：说明与选项卡中间
         // 空一大块）：detent 若比内容高一截，多出的高度原先全堆进
-        // 滚动区成空隙；贴住后多余高度只能进按钮组均分，不再空。
-        // 封顶压短时 999 先断、滚动区塌短纵滚，长内容口径不变。
+        // 滚动区成空隙。贴住后多余高度改落按钮组下方（底锚等式
+        // 900 先断，见下），组间隙固定定版 16 不再被均分拉大
+        // （2026-12-17 实测间隙约 24 即此源）。封顶压短时本条
+        // 950 断、滚动区塌短纵滚，按钮组仍贴底不溢出（底锚
+        // 不等式 required 兜底），长内容口径不变。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
-        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        scrollHeight.priority = UILayoutPriority(rawValue: 950)
         scrollHeight.isActive = true
+        // 按钮组贴底：等式 900（detent 偏高时先断，多余高度落到
+        // 按钮组下方，不进组间隙）；不等式 required 保证封顶压短
+        // 时按钮组永不溢出底边，短缺改由滚动区塌短吸收。
+        let stackBottom = buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
+        stackBottom.priority = UILayoutPriority(rawValue: 900)
+        stackBottom.isActive = true
         NSLayoutConstraint.activate([
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            // 按钮组贴底固定（滚动区在上）：底锚等式，栈高由内容定，
-            // 多余高度只进滚动区，不再塞进按钮栈/分组卡末行。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 
