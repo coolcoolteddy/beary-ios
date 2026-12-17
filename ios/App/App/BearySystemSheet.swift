@@ -524,11 +524,25 @@ enum BearySystemSheet {
             }
             var presentationOffset = CGPoint.zero
             if host.superview === containerView,
-               let presentationFrame = host.layer.presentation()?.frame {
+               let presentation = host.layer.presentation() {
+                // 偏移只取 position 差（同为 superlayer 坐标、原点
+                // 相消）：frame 差混了两套坐标系——host.frame 是
+                // container 视图坐标，presentation frame 是 superlayer
+                // 坐标，系统宿主 bounds origin 非零时两者原点差一个
+                // 宿主顶偏移，静止态也算出约 -609 的假偏移，把透明
+                // 阴影背板顶到屏顶、内侧透影成一整块暗带（2026-12-17
+                // Li 真机截图量测：暗块宽约卡宽、高约卡高，暗度与
+                // applyRaised 暖灰 0.12 逐值对上，压暗层本身均匀）。
                 presentationOffset = CGPoint(
-                    x: presentationFrame.minX - host.frame.minX,
-                    y: presentationFrame.minY - host.frame.minY
+                    x: presentation.position.x - host.layer.position.x,
+                    y: presentation.position.y - host.layer.position.y
                 )
+                // 偏移钳制兜底：呈现/拖动/退场的合法偏移只有向下
+                // （进场从屏下上来、下滑跟手）与小幅上冲回弹；算出
+                // 大幅负偏移必是坐标系对不上，钳住免透明背板内侧
+                // 透影再成暗块（同上真机量测）。
+                presentationOffset.x = min(max(presentationOffset.x, -32), 32)
+                presentationOffset.y = max(presentationOffset.y, -32)
             }
             let shadowFrame = cardFrame.offsetBy(
                 dx: presentationOffset.x, dy: presentationOffset.y
