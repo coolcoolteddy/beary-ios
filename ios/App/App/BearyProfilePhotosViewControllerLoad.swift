@@ -7,6 +7,37 @@ extension BearyProfilePhotosViewController {
     /// r24-#2：按新身份从首拉取照片（Profile 页首拉同款：
     /// fetchEntries(scope: .author, limit: 50)，不带 before 游标）。
     func reloadPhotosFirstPage(authorId: Int, generation: Int) {
+        // 本地先出（本地化批3 B）：本人照片先本地聚合（本地条目
+        // 图片，含 key-only 旧图引用），不被服务器挡；非 Beary
+        // 云路线纯走本地、0 请求（照片是日记数据，非云路线禁
+        // 直连服务器拉），失败态不出现。云路线才后台回填合并。
+        if ownProfileValue {
+            let local = BearyDiaryBookStore.localEntries(accountId: authorId)
+                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            if !local.isEmpty {
+                diaryEntriesValue = local
+                photosValue = BearyProfileViewController.profilePhotoItems(
+                    from: local, isOwnProfile: true, isMutualFriend: mutualFriendValue)
+                photosEmptyLoadFailed = false
+                photosPageLoadFailed = false
+                photosFromCache = false
+                photosFreshConfirmed = true
+                photosRefreshFailed = false
+                BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
+                updateTitleAndEmpty()
+                updatePhotosStatusLabel()
+            }
+            if !BearySyncRouter.allowsBearyServerSync(accountId: authorId) {
+                photosHasMore = false
+                photosFetching = false
+                isReloadingPhotos = false
+                if local.isEmpty {
+                    photosEmptyLoadFailed = false
+                    updateTitleAndEmpty()
+                }
+                return
+            }
+        }
         photosHasMore = true
         photosFetching = true
         BearyAPI.shared.fetchEntries(scope: .author(authorId), limit: 50) { [weak self] result in
@@ -16,7 +47,20 @@ extension BearyProfilePhotosViewController {
                 strongSelf.isReloadingPhotos = false
                 switch result {
                 case .success(let listValue):
-                    let fresh = listValue.entries ?? []
+                    var fresh = listValue.entries ?? []
+                    // 本人回填合并：本地版胜（本地独有字段/未同步
+                    // 编辑只在本地），服务端只补本地没有的篇。
+                    if strongSelf.ownProfileValue {
+                        let localById = Dictionary(
+                            strongSelf.diaryEntriesValue.compactMap { e in e.id.map { ($0, e) } },
+                            uniquingKeysWith: { first, _ in first })
+                        fresh = fresh.map { e in e.id.flatMap { localById[$0] } ?? e }
+                        let freshIds = Set(fresh.compactMap { $0.id })
+                        fresh += strongSelf.diaryEntriesValue.filter {
+                            $0.id.map { !freshIds.contains($0) } ?? false
+                        }
+                        fresh.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+                    }
                     strongSelf.photosHasMore = fresh.count >= 50
                     strongSelf.diaryEntriesValue = fresh
                     strongSelf.photosValue = BearyProfileViewController.profilePhotoItems(from: fresh, isOwnProfile: strongSelf.ownProfileValue, isMutualFriend: strongSelf.mutualFriendValue)
@@ -33,6 +77,12 @@ extension BearyProfilePhotosViewController {
                     strongSelf.updatePhotosStatusLabel()
                     strongSelf.fetchMoreWhileEmptyIfNeeded()
                 case .failure:
+                    // 本人本地已有照片：服务器失败不弹错、不进失败
+                    // 态，本地照片照常看（本地化批3 B）。
+                    if strongSelf.ownProfileValue, !strongSelf.photosValue.isEmpty {
+                        strongSelf.updateTitleAndEmpty()
+                        return
+                    }
                     BearyToast.show(in: strongSelf.view, message: NSLocalizedString("photowall.load_failed", comment: ""))
                     // 合入时改：首拉失败时照片为空，尾部重试节插进隐藏的网格里
                     // 看不见，改走 03 同款空态重试按钮（photosEmptyLoadFailed）；
