@@ -167,8 +167,9 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 23.0/255.0, green: 23.0/255.0, blue: 27.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 242.0/255.0, blue: 247.0/255.0, alpha: 1)
     } }
-    /// 回顾模块相邻卡暖灰档（2026-12-16 三方合版）：与 surface1 明度差约
-    /// 1.5%、只带一点暖，无描边无投影；奇数位卡走本档、偶数位 surface1。
+    /// 暖灰档（2026-12-16 三方合版）：与 surface1 明度差约 1.5%、只带
+    /// 一点暖，无描边无投影。登记范围：统一空态圆底、搜索无结果圆底、
+    /// 评论图标圆底；回顾页全卡统一 surface1（2026-12-17 定版），不再用。
     static var surface1Warm: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(red: 35.0/255.0, green: 32.0/255.0, blue: 29.0/255.0, alpha: 1) : UIColor(red: 235.0/255.0, green: 228.0/255.0, blue: 218.0/255.0, alpha: 1)

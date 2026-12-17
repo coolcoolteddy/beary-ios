@@ -62,14 +62,15 @@ extension BearyProfileViewController {
 
     /// 那年今天渲染体：today/calendar 由调用方定——新语料与快照都走查看设备时区。
     func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar) {
-        // 语料为 0 时整卡隐藏；语料非空但往年今天没写时显示解释性空态（预览定版），
-        // 不编造、不拿别的日子顶替。
+        // 语料为 0 时整卡隐藏；往年今天没写整卡隐藏（2026-12-17 定版），
+        // 今天写了才以同外壳留独立留话行，不编造、不拿别的日子顶替。
         guard !visible.isEmpty else {
             BearyMotion.setHidden(true, on: thisDayCard)
             thisDayMainEntry = nil
+            pastSelfAnchorEntryId = nil
+            pastSelfAnchorIsTodayEntry = false
             return
         }
-        BearyMotion.setHidden(false, on: thisDayCard)
         // 开发者模式时间旅行（仅内存）：标题月日与历史查询都跟假日；
         // 写路径（留话 createdAtMs）保持真实，不读这里。
         let fakeToday = BearyDevPreviewState.fakeTodayDate()
@@ -79,6 +80,8 @@ extension BearyProfileViewController {
         let todayParts = calendar.dateComponents([.month, .day], from: effectiveToday)
         guard let month = todayParts.month, let day = todayParts.day else {
             BearyMotion.setHidden(true, on: thisDayCard)
+            pastSelfAnchorEntryId = nil
+            pastSelfAnchorIsTodayEntry = false
             return
         }
         // 年份解释：同月同日往年全量按年分组（旧口径只取最近一年、
@@ -118,40 +121,32 @@ extension BearyProfileViewController {
         BearyMotion.setHidden(true, on: thisDayExpandButton)
         guard let history = history, let main = history.entries.first else {
             thisDayMainEntry = nil
-            // 部分语料下的「没有」断言不可信：往年同日篇可能还在未拉到的
-            // 页里——半截不画，藏卡（容器级重试行仍明示未完整），不写
-            // 「往年今天还没有日记。」；语料到齐才断言没有。
-            if !modulesCorpusComplete {
+            // 往年今天无日记整卡隐藏（Li 2026-12-17 定版：空态卡与「查看
+            // 各年」随卡藏，不再占位）。留话剥离为独立行：同外壳只留留话区，
+            // 锚今天写的最新一篇（明年今天它即那年今日主显，原流程零改动）；
+            // 今天也没写则整行不渲染——留话须有原篇（chainId=原篇 id，
+            // 服务端校验原篇存在），无锚不硬造流程。语料未到齐不断言
+            // 「往年没有」，卡与行都不渲染，防先显行后变卡跳位；开发者
+            // 假日/假篇同样不锚（留话写真实存储，不能挂假日上）。
+            pastSelfAnchorEntryId = nil
+            pastSelfAnchorIsTodayEntry = false
+            if modulesCorpusComplete, fakeToday == nil, isOwnProfile,
+               let store = pastSelfStore(),
+               let anchor = pastSelfTodayAnchor(visible: visible, today: effectiveToday, calendar: calendar, store: store) {
+                pastSelfAnchorEntryId = anchor.id
+                pastSelfAnchorIsTodayEntry = true
+                setThisDayShell(rowMode: true)
+                BearyMotion.setHidden(false, on: thisDayCard)
+            } else {
                 BearyMotion.setHidden(true, on: thisDayCard)
-                return
-            }
-            thisDayMetaLabel.isHidden = true
-            thisDayTitleLabel.isHidden = true
-            thisDayBodyLabel.isHidden = false
-            thisDayThumbView.isHidden = true
-            thisDayThumbView.bearySetImage(url: nil)
-            // 空态无主显篇：内容栈不是按钮，只报空态文案。
-            thisDayContentStack.accessibilityTraits = .staticText
-            thisDayBodyLabel.textAlignment = .center
-            thisDayBodyLabel.textColor = BearyColors.gray
-            thisDayBodyLabel.text = NSLocalizedString("profile.this_day.empty", comment: "")
-            thisDayContentStack.accessibilityLabel = thisDayBodyLabel.text
-            // 空态无主显篇：标签行藏起，不留旧篇标签。
-            refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: nil)
-            // 语料到齐：展开态列出已检查过的往年，各标「这一年没有」。
-            if !yearsToShow.isEmpty {
-                thisDayExpandCollapsedTitle = NSLocalizedString("profile.this_day.view_years", comment: "")
-                BearyMotion.setHidden(false, on: thisDayExpandButton)
-                thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
-                thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
-                for year in yearsToShow {
-                    thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: year, hasEntries: false))
-                }
-                BearyMotion.setHidden(!thisDayExpanded, on: thisDayExpandStack)
             }
             return
         }
         thisDayMainEntry = main
+        pastSelfAnchorEntryId = main.id
+        pastSelfAnchorIsTodayEntry = false
+        setThisDayShell(rowMode: false)
+        BearyMotion.setHidden(false, on: thisDayCard)
         thisDayMetaLabel.isHidden = false
         thisDayTitleLabel.isHidden = false
         thisDayBodyLabel.isHidden = false
@@ -240,6 +235,35 @@ extension BearyProfileViewController {
             }
             BearyMotion.setHidden(!thisDayExpanded, on: thisDayExpandStack)
         }
+    }
+
+    /// 那年今日外壳两形态：卡形态（标题/内容/展开/留话区全在，展开与标签
+    /// 的显隐由本函数后续渲染再定）；独立留话行形态（往年无篇、锚今天篇）
+    /// 只留留话区，其余全藏——同外壳同 section，不搬家，焦点/草稿不断。
+    func setThisDayShell(rowMode: Bool) {
+        for arrangedView in thisDayCard.contentStack.arrangedSubviews {
+            arrangedView.isHidden = rowMode && arrangedView !== pastSelfThisDaySection
+        }
+        if pastSelfEntryRowHeightConstraint == nil {
+            pastSelfEntryRowHeightConstraint = pastSelfEntryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
+        }
+        pastSelfEntryRowHeightConstraint?.isActive = rowMode
+    }
+
+    /// 独立留话行锚点：今天写的篇（各篇自身时区年月日=今天，与那年今日
+    /// 同口径）；优先已有留话链的篇（防晚间新篇易主、等待态消失），
+    /// 无链取最新一篇。无 id/dev- 假篇不锚。
+    func pastSelfTodayAnchor(visible: [Entry], today: Date, calendar: Calendar, store: PastSelfStore) -> Entry? {
+        let todayParts = calendar.dateComponents([.year, .month, .day], from: today)
+        let candidates = visible.filter { entry in
+            guard let entryId = entry.id, !entryId.isEmpty, !entryId.hasPrefix("dev-"),
+                  let createdAt = entry.createdAt else { return false }
+            let parts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: Date(millisecondsSince1970: createdAt))
+            return parts.year == todayParts.year && parts.month == todayParts.month && parts.day == todayParts.day
+        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        guard !candidates.isEmpty else { return nil }
+        let chainIds = Set(store.loadAll().filter { $0.revokedAtMs == nil }.map(\.chainId))
+        return candidates.first { chainIds.contains($0.id ?? "") } ?? candidates.first
     }
 
     /// 那年今日展开态的年份行（caption 灰字，与卡片 meta 同款）：

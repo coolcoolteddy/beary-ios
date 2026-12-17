@@ -7,7 +7,7 @@ extension BearyProfileViewController {
     // MARK: 批 D —— 与过去的自己对话（不新开页，不走 AI）
     //
     // 两处 UI，同一存储（PastSelfStore，按 viewer 用户 id 隔离）：
-    // - 那年今日卡内：入口 / 输入 / 已留话 / 撤回 / 送达提示（仅本人、仅主显篇在时）。
+    // - 那年今日卡内（或往年无篇时独立留话行，锚今天篇）：入口 / 输入 / 已留话 / 撤回 / 送达提示（仅本人、仅锚点篇在时）。
     // - 模块栈顶送达卡：明年同一天并排推送（左原篇、右留话）+ 「再回一句」成年份链。
     // 送达只由留话驱动：无留话不推；送达日未打开不丢（deliverOn <= 今天即送达态，
     // 直到「再回一句」才进入下一年的等待态）。原篇删除 / 私密翻转不删存储行，
@@ -122,13 +122,19 @@ extension BearyProfileViewController {
         pastSelfSyncPendingLabel.isHidden = true
         pastSelfSyncRetryButton.isHidden = true
         pastSelfDueNoteLabel.isHidden = true
-        // 无主显篇 = 往年今天没写：不留入口、不硬推（一年没写不推的客户端一侧）。
-        // 开发者模式假篇（dev- 前缀）同样不留入口：留话会写真实存储，不能挂假篇上。
-        guard let main = thisDayMainEntry, let mainId = main.id, !mainId.isEmpty,
+        // 锚点（渲染时冻结，见 pastSelfAnchorEntryId）：往年主显篇，或往年
+        // 无篇时今天写的篇（独立留话行）。无锚不留入口、不硬推；开发者
+        // 模式假篇（dev- 前缀）同样不留入口：留话会写真实存储，不能挂假篇上。
+        guard let mainId = pastSelfAnchorEntryId, !mainId.isEmpty,
               !mainId.hasPrefix("dev-"), let store = pastSelfStore() else {
             BearyMotion.setHidden(true, on: pastSelfThisDaySection)
             return
         }
+        // 入口文案/chevron 随语境：卡内原句；独立行「给明年的今天留句话」。
+        pastSelfEntryButton.setTitle(NSLocalizedString(
+            pastSelfAnchorIsTodayEntry ? "pastself.leave_for_next_year_today" : "pastself.leave_message_button",
+            comment: ""), for: .normal)
+        pastSelfEntryChevronView.isHidden = !pastSelfAnchorIsTodayEntry
         BearyMotion.setHidden(false, on: pastSelfThisDaySection)
         let all = store.loadAll()
         let today = pastSelfToday()
@@ -140,7 +146,10 @@ extension BearyProfileViewController {
                 if pastSelfComposeView.text != pastSelfThisDayDraft {
                     pastSelfComposeView.text = pastSelfThisDayDraft
                 }
-                pastSelfComposeHintLabel.text = String(format: NSLocalizedString("pastself.compose_hint", comment: ""), pastSelfDisplayDate(pastSelfThisDayDeliverOn))
+                // 独立行上方无日记卡可指，提示换通用语；卡内原样。
+                pastSelfComposeHintLabel.text = String(format: NSLocalizedString(
+                    pastSelfAnchorIsTodayEntry ? "pastself.compose_hint_next_year_today" : "pastself.compose_hint",
+                    comment: ""), pastSelfDisplayDate(pastSelfThisDayDeliverOn))
             } else {
                 BearyMotion.setHidden(false, on: pastSelfEntryRow)
             }
@@ -176,7 +185,7 @@ extension BearyProfileViewController {
     }
 
     @objc func pastSelfEntryTapped() {
-        guard thisDayMainEntry?.id != nil, pastSelfStore() != nil else { return }
+        guard pastSelfAnchorEntryId != nil, pastSelfStore() != nil else { return }
         guard let deliverOn = PastSelfLogic.nextYearDateString(fromMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.date_failed_try_another_day", comment: ""))
             return
@@ -210,7 +219,7 @@ extension BearyProfileViewController {
     }
 
     @objc func pastSelfComposeSubmitTapped() {
-        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        guard let mainId = pastSelfAnchorEntryId, let store = pastSelfStore() else { return }
         // 开发者模式假篇（dev- 前缀）：纵深防御，留话不写真实存储。
         guard !mainId.hasPrefix("dev-") else {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.preview_cannot_leave", comment: ""))
@@ -266,7 +275,7 @@ extension BearyProfileViewController {
     }
 
     @objc func pastSelfRevokeTapped() {
-        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        guard let mainId = pastSelfAnchorEntryId, let store = pastSelfStore() else { return }
         let today = pastSelfToday()
         guard let waiting = PastSelfLogic.waitingMessage(store.loadAll(), chainId: mainId, today: today) else {
             renderPastSelf(visible: pastSelfVisibleEntries())
@@ -301,7 +310,7 @@ extension BearyProfileViewController {
     /// 点按即把行切回「仅保存在本设备，等待同步」（在途守卫防重复提交；
     /// 再失败时回包会把重试钮带回来，成功则行变已同步态）。
     @objc func pastSelfSyncRetryTapped() {
-        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        guard let mainId = pastSelfAnchorEntryId, let store = pastSelfStore() else { return }
         let today = pastSelfToday()
         guard let waiting = PastSelfLogic.waitingMessage(store.loadAll(), chainId: mainId, today: today),
               waiting.localOnly else { return }
