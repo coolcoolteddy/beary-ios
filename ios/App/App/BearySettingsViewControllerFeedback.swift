@@ -18,19 +18,26 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 帮助与反馈（2026-12-15 五组版）：反馈置顶；使用指南与常见
-    /// 问题合一行（点开选择框直达）；致谢／诊断日志／开发者模式
-    /// 收进组底折叠，不再与常用行同级平铺。
+    /// 帮助与反馈（2026-12-15 五组版；2026-12-17 使用指南 v3）：
+    /// 反馈置顶；使用指南独立成页（六节直达）；2 页新手引导降为
+    /// 独立「新手引导重播」行；常见问题独立一行。致谢／诊断日志／
+    /// 开发者模式收进组底折叠，不再与常用行同级平铺。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
-        let guideFAQContent = makeRow(title: NSLocalizedString("settings.guide_faq.title", comment: ""), iconName: "icon_compass", showChevron: true)
-        let guideFAQButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide_faq.title", comment: ""), target: self, action: #selector(guideFAQRowTapped))
+        let guideContent = makeRow(title: NSLocalizedString("settings.guide.title", comment: ""), iconName: "icon_compass", showChevron: true)
+        let guideButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.title", comment: ""), target: self, action: #selector(openGuidePage))
+        let replayContent = makeRow(title: NSLocalizedString("settings.guide.replay_title", comment: ""), iconName: "icon_play", showChevron: true)
+        let replayButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.replay_title", comment: ""), target: self, action: #selector(tutorialButtonTapped))
+        let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: ""), iconName: "icon_help", showChevron: true)
+        let faqButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.faq.title", comment: ""), target: self, action: #selector(openFAQPage))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
-            makeSettingsTappableRow(content: guideFAQContent, button: guideFAQButton),
+            makeSettingsTappableRow(content: guideContent, button: guideButton),
+            makeSettingsTappableRow(content: replayContent, button: replayButton),
+            makeSettingsTappableRow(content: faqContent, button: faqButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 组底折叠：致谢／诊断记录开关／诊断日志查看／开发者模式。
@@ -70,15 +77,33 @@ extension BearySettingsViewController {
         }
     }
 
-    @objc func guideFAQRowTapped() {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.guide_faq.title", comment: ""), message: nil, actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.guide.title", comment: ""), style: .default, handler: { [weak self] in
-                self?.tutorialButtonTapped()
-            }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.faq.title", comment: ""), style: .default, handler: { [weak self] in
-                self?.openFAQPage()
-            }),
-        ])
+    /// 使用指南页（子页壳全屏 modal；经 presentSettingsPage 走 EdgeDismiss）。
+    /// 点节直达：同步／导入导出／MCP 走设置页内既有行动作；写一笔／
+    /// 暗格／回顾先关设置页再交容器（onGuideDestination 接线）。
+    /// MCP 行游客本就隐藏，指南里点到时游客改走登录门，不开无账号页。
+    @objc func openGuidePage() {
+        let vc = BearyGuideViewController(onDestination: { [weak self] destination in
+            guard let self = self else { return }
+            switch destination {
+            case .sync:
+                self.openSyncSettingsPage()
+            case .importExport:
+                self.openImportExportPage()
+            case .agent:
+                if SessionManager.shared.isLoggedIn {
+                    self.openMCPSettingsPage()
+                } else {
+                    self.onRequireLogin?()
+                }
+            case .write, .vault, .review:
+                self.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                    self?.onGuideDestination?(destination)
+                }
+            }
+        })
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     @objc func openFeedbackPage() {
