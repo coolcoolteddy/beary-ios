@@ -38,16 +38,24 @@ extension BearyDraftBoxViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .left
-        titleLabel.numberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingTail
+        // 大字号／长文案：标题最多两行换行不截断，压缩优先级最高；
+        // 先压灰色份数，再动标题与新建胶囊。
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(titleLabel)
         countLabel.font = BearyDynamicType.secondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = BearyColors.gray
+        countLabel.numberOfLines = 1
+        countLabel.lineBreakMode = .byTruncatingTail
+        countLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(countLabel)
         newButton.setTitle(NSLocalizedString("draftbox.new_short", comment: ""), for: .normal)
+        newButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        newButton.setContentHuggingPriority(.required, for: .horizontal)
         newButton.setTitleColor(BearyColors.ink, for: .normal)
         newButton.titleLabel?.adjustsFontForContentSizeCategory = true
         newButton.tintColor = BearyColors.ink
