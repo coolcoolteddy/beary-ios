@@ -46,6 +46,13 @@ extension BearySettingsViewController {
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !isLoggedIn) }
         if let accountDisclosureCard { setSettingsWrapHidden(accountDisclosureCard, !isLoggedIn) }
         setSettingsWrapHidden(accountActionWrap, !isLoggedIn)
+        if let handle = user?.handle, !handle.isEmpty {
+            uidFooterLabel.text = String(format: NSLocalizedString("settings.uid_format", comment: ""), handle)
+            uidFooterLabel.isHidden = false
+        } else {
+            uidFooterLabel.text = nil
+            uidFooterLabel.isHidden = true
+        }
         if let user = user, user.id != nil {
             let content = UIStackView(arrangedSubviews: [makeAccountCardRow(user: user), makeRowSpacer(), makeRowChevron()])
             content.translatesAutoresizingMaskIntoConstraints = false
@@ -103,12 +110,7 @@ extension BearySettingsViewController {
         }
         let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         nameLabel.text = title
-        var detailText: String
-        if let handle = user.handle, !handle.isEmpty {
-            detailText = "@" + handle + " · " + BearyAccountVault.maskedEmail(user.email)
-        } else {
-            detailText = BearyAccountVault.maskedEmail(user.email)
-        }
+        let detailText = BearyAccountVault.maskedEmail(user.email) // UID 挪页底，账号行只显邮箱
         let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         detailLabel.text = detailText
         let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
@@ -245,6 +247,14 @@ extension BearySettingsViewController {
         let versionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         let versionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         label.text = String(format: NSLocalizedString("settings.version_format", comment: ""), versionShort, versionBuild)
+        uidFooterLabel.translatesAutoresizingMaskIntoConstraints = false
+        uidFooterLabel.font = BearyDynamicType.secondaryFont()
+        uidFooterLabel.adjustsFontForContentSizeCategory = true
+        uidFooterLabel.numberOfLines = 0
+        uidFooterLabel.textColor = BearyColors.gray
+        uidFooterLabel.textAlignment = .center
+        uidFooterLabel.isHidden = true
+        versionFooterWrap.addSubview(uidFooterLabel)
         versionFooterWrap.addSubview(label)
         // 开发者模式入口（2026-11-08 新增）：版本号连点 5 次进入，平时完全看不见；
         // 手势挂在版本行 label 上（不挂整条 wrap，避免点隐私／协议链接也计入连点）。
@@ -275,7 +285,10 @@ extension BearySettingsViewController {
         linksRow.alignment = .center
         versionFooterWrap.addSubview(linksRow)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: 8),
+            uidFooterLabel.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: 8),
+            uidFooterLabel.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor),
+            uidFooterLabel.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor),
+            label.topAnchor.constraint(equalTo: uidFooterLabel.bottomAnchor, constant: 8),
             label.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor),
             label.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor),
             linksRow.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 8),

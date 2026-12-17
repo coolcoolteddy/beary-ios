@@ -147,8 +147,7 @@ extension BearyEditProfileViewController {
         formStack.addArrangedSubview(makeFormRowWrap(signatureRow))
         formStack.addArrangedSubview(signatureHintWrapValue)
         formStack.addArrangedSubview(makeFormSeparator())
-        formStack.addArrangedSubview(makeFormRowWrap(handleRow))
-        formStack.addArrangedSubview(makeFormSeparator())
+        // UID 挪设置页底部（2026-12-17 Li 定）：编辑资料不再显 UID 行。
         // 加入日期只读行（2026-12-14 Li 定）：表单底部，58 标签＋灰值，
         // 只到月；值未拉到前整行隐藏（stack 收起），不显占位。
         let joinedRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.joined_label", comment: "")), joinedValueLabel])

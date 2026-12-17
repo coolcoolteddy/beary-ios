@@ -111,9 +111,7 @@ enum BearyPendingProfileEdit {
         if record.nameChanged, displayName != record.baseDisplayName, displayName != record.displayName {
             return false
         }
-        if record.handleChanged, handle != record.baseHandle, handle != record.handle {
-            return false
-        }
+        // UID 不可更改：旧记录的改名意图作废，不参与基线比对。
         if record.signatureChanged, let signature = signature,
            signature != record.baseSignature, signature != record.signature {
             return false
@@ -170,27 +168,13 @@ enum BearyPendingProfileEdit {
     }
 
     private static func submit(_ record: Record, accountId: Int) {
-        if record.handleChanged, record.handleSubmitted != true {
-            BearyAPI.shared.request("/api/account/handle", method: "POST", jsonBody: ["handle": record.handle]) { (result: Result<BearyHandleUpdateResponse, APIError>) in
-                DispatchQueue.main.async {
-                    guard SessionManager.shared.currentUser?.id == accountId else {
-                        resuming = false
-                        return
-                    }
-                    switch result {
-                    case .success:
-                        var updated = record
-                        updated.handleSubmitted = true
-                        BearyInflightPersistIO.save(updated, name: fileName, accountId: accountId)
-                        submitProfile(updated, accountId: accountId)
-                    case .failure(let err):
-                        finishWithFailure(err, record: record, accountId: accountId, isHandleStep: true)
-                    }
-                }
-            }
-        } else {
-            submitProfile(record, accountId: accountId)
+        // UID 不可更改：旧离线记录的改名步直接跳过，只提交名字/签名。
+        var normalized = record
+        if normalized.handleChanged {
+            normalized.handle = normalized.baseHandle
+            normalized.handleChanged = false
         }
+        submitProfile(normalized, accountId: accountId)
     }
 
     private static func submitProfile(_ record: Record, accountId: Int) {
