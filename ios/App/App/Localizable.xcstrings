@@ -52,4 +52,5 @@
 "composer.voice.start_recording":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Start recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开始录音"}}}},
 "transcript.cloud_refine":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Refine in cloud"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"云端精修"}}}},
 "transcript.convert_ondevice":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Transcribe"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"转成文字"}}}},
-"transcript.ondevice_unavailable_toast":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"On-device transcription is unavailable"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这台设备暂时不能本地转录"}}}}},"version":"1.0"}
+"transcript.ondevice_unavailable_toast":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"On-device transcription is unavailable"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这台设备暂时不能本地转录"}}}},
+"vault.device_only.media_pending":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Kept on this iPhone only. The rest will finish downloading when you\u2019re back online."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已只留在这台手机，剩下的联网后会自动补完"}}}}},"version":"1.0"}
