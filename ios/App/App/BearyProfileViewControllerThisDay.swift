@@ -213,7 +213,7 @@ extension BearyProfileViewController {
                     // Hit44：行高 ≥32、栈间距 8，上下各扩 6 不及间距，不抢邻行热区；视觉不动。
                     let rowButton = BearyHit44Button(type: .system)
                     rowButton.translatesAutoresizingMaskIntoConstraints = false
-                    rowButton.setAttributedTitle(personalTitleAttributed(entry: entry, font: UIFont.systemFont(ofSize: 14)), for: .normal) // beary-lint: allow
+                    rowButton.setAttributedTitle(personalTitleAttributed(entry: entry, font: BearyDynamicType.buttonRegularFont()), for: .normal)
                     rowButton.setTitleColor(BearyColors.ink, for: .normal)
                     rowButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
                     rowButton.titleLabel?.adjustsFontForContentSizeCategory = true

@@ -54,6 +54,12 @@ private final class BearyDetailImageSlotView: UIImageView {
     }
 }
 
+/// 详情布局具名数值（2026-12-17 UI 视觉审查：41.5 是去线总高守恒定版
+/// 留白，不凑 44 网格，只具名不改值）。
+private enum BearyDetailLayoutMetrics {
+    static let bodyBottomInset: CGFloat = 41.5
+}
+
 extension BearyDetailViewController {
 
     // MARK: - 布局
@@ -166,8 +172,9 @@ extension BearyDetailViewController {
             bodyTopFromHeader,
             // 正文栈底到内容列底留白 41.5（原底线链 17＋0.5＋24 的总高守恒）：
             // 2026-12-11 Li 定去掉评论区下方那条底线，只删线、留白不变，滚动到底
-            // 的空白与原来一致。
-            bodyStack.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -41.5),
+            // 的空白与原来一致。2026-12-17 UI 视觉审查复核：不凑 44 网格，
+            // 改了等于动定版留白，数值保留只具名。
+            bodyStack.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -BearyDetailLayoutMetrics.bodyBottomInset),
         ])
 
         buildCardHeader()

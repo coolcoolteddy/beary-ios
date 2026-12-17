@@ -59,7 +59,7 @@ extension BearyComposerViewController {
         // 滚动区底锚初始即选择条档（新建/编辑同值，后续由 updateScrollBottomAnchoring 切换）。
         scrollBottomToStripConstraint?.isActive = true
         // 选择条：竖栈，现只剩写给区（心情条第 27 项、天气条补缺 P2-20 已先后脱离栈）；
-        // 全藏时栈高为 0，不占位。左右与工具栏同宽（跟随居中 608）。
+        // 全藏时栈高为 0，不占位。左右与工具栏同宽（跟随居中 568）。
         toolStripStack.axis = .vertical
         toolStripStack.spacing = 0
         toolStripStack.alignment = .fill
@@ -141,7 +141,7 @@ extension BearyComposerViewController {
         ])
     }
 
-    /// 92 包整页列宽：仅 iPad 且宽 ≥821 时顶栏/滚动区 640 居中、工具栏 608 居中（与旧居中卡几何一致），
+    /// 整页列宽：仅 iPad 且宽 ≥821 时顶栏/滚动区 600 居中、工具栏 568 居中（与全站 600 内容列同口径），
     /// 窄屏恢复贴边；只在跨阈值时切换一次，分屏/旋转由 viewDidLayoutSubviews 的宽门驱动。
     func updateColumnConstraints() {
         let centered = BearyDesktop.isWide(view.bounds.width)
