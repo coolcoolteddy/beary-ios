@@ -83,7 +83,9 @@ extension BearyChromeViewController {
         if let stroke = drawerEdgeStrokeView {
             stroke.transform = CGAffineTransform(translationX: dx, y: 0)
             stroke.alpha = drawerSlideProgress * 0.7
-            view.bringSubviewToFront(stroke)
+            if view.subviews.last !== stroke {
+                view.bringSubviewToFront(stroke)
+            }
         }
         // 横幅（开发者／离线）是全宽首页层，旧版不跟移、不裁角：抽屉开着
         // 时横幅仍贴屏左盖住负一屏顶部。同口径跟移＋统一轮廓遮罩。
@@ -130,24 +132,30 @@ extension BearyChromeViewController {
                              y: view.center.y - view.bounds.height / 2)
         let rect = CGRect(x: -origin.x, y: -origin.y, width: host.width, height: host.height)
         let radius = BearyChromeDrawerMetrics.edgeRadius
-        let path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: host.size),
-                                byRoundingCorners: [.topLeft, .bottomLeft],
-                                cornerRadii: CGSize(width: radius, height: radius)).cgPath
         // 已有自有遮罩的层（如渐进模糊垫的渐变遮罩）不覆盖：把轮廓遮罩
         // 挂到其 mask 的 mask 上，两层遮罩取交集。
+        let shape: CAShapeLayer
         if let existing = view.layer.mask, existing.name != BearyChromeDrawerMetrics.homeMaskName {
-            let shape = (existing.mask as? CAShapeLayer) ?? CAShapeLayer()
-            shape.name = BearyChromeDrawerMetrics.homeMaskName
-            shape.frame = rect
-            shape.path = path
+            shape = (existing.mask as? CAShapeLayer) ?? CAShapeLayer()
             if existing.mask !== shape { existing.mask = shape }
+        } else {
+            shape = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            if view.layer.mask !== shape { view.layer.mask = shape }
+        }
+        shape.name = BearyChromeDrawerMetrics.homeMaskName
+        // 缓存：轮廓只随宿主尺寸／半径／层原点变，跟手每帧值不变时
+        // 不重建 path、不重赋 frame/path（重赋新 CGPath 会标脏 6+ 层
+        // 全屏 mask、逐帧离屏重合成，是打开卡顿主因之一）。
+        let cacheKey = "\(host.width)x\(host.height)r\(radius)"
+        if shape.frame == rect,
+           shape.value(forKey: "bearyDrawerMaskKey") as? String == cacheKey {
             return
         }
-        let shape = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        shape.name = BearyChromeDrawerMetrics.homeMaskName
+        shape.setValue(cacheKey, forKey: "bearyDrawerMaskKey")
         shape.frame = rect
-        shape.path = path
-        if view.layer.mask !== shape { view.layer.mask = shape }
+        shape.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: host.size),
+                                  byRoundingCorners: [.topLeft, .bottomLeft],
+                                  cornerRadii: CGSize(width: radius, height: radius)).cgPath
     }
 
     /// 装抽屉 child VC 并挂左边缘手势（buildChrome 末尾调一次）。
