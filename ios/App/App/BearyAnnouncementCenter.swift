@@ -150,7 +150,18 @@ final class BearyAnnouncementCenter {
     /// forceRefresh=true 跳过 6 小时 TTL 真发请求（冷启动后台刷新用）；
     /// 在途去重、失败回旧缓存、15 分钟失败节流由调用方条件守着。
     private func fetchList(forceRefresh: Bool, completion: (([BearyAnnouncement]?) -> Void)?) {
-        if !forceRefresh, let list = cachedList, !cacheIsStale || !canRetryFetch {
+        // 无缓存时失败也节流：上次尝试后 15 分钟内不重发，回 nil
+        // （调用方走离线 config 判断），免得每次 viewDidAppear 都
+        // 打一遍注定失败的请求。forceRefresh（每进程一次的冷启动
+        // 后台刷新）不受此限，口径不变，调用方已守 canRetryFetch。
+        if !forceRefresh, !canRetryFetch {
+            if let completion = completion {
+                let effective = cachedList.map { droppingExpired($0) }
+                DispatchQueue.main.async { completion(effective) }
+            }
+            return
+        }
+        if !forceRefresh, let list = cachedList, !cacheIsStale {
             if let completion = completion {
                 let effective = droppingExpired(list)
                 DispatchQueue.main.async { completion(effective) }

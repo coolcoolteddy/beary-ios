@@ -14,8 +14,8 @@ extension BearyAPI {
     /// 导出专用 GET /api/account/sessions：与上法同口径，但走隔离请求、
     /// 凭据固定为导出账号的 token；401 只返回 .unauthorized，永不触发
     /// onUnauthorized（见 BearyAPI.requestWithToken 说明）。
-    func fetchAccountSessionsWithToken(_ token: String, completion: @escaping (Result<BearyAccountSessionsResponse, APIError>) -> Void) {
-        requestWithToken("/api/account/sessions", token: token, completion: completion)
+    func fetchAccountSessionsWithToken(_ token: String, timeout: TimeInterval? = nil, completion: @escaping (Result<BearyAccountSessionsResponse, APIError>) -> Void) {
+        requestWithToken("/api/account/sessions", token: token, timeout: timeout, completion: completion)
     }
 
     /// GET /api/account/plus-detail（Plus 分层 + 发放账本；未登录 401）。

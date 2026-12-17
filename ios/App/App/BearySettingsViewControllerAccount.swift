@@ -15,6 +15,8 @@ extension BearySettingsViewController {
         let currentAccountId = SessionManager.shared.currentUser?.id
         if let displayed = auxDataAccountId, displayed != currentAccountId {
             plusDetail = nil
+            plusDetailFetchedAt = nil
+            plusDetailFetchedAccountId = nil
             auxDataAccountId = nil
             plusEntryLabel.text = "–"
             plusEntryRowButton?.accessibilityValue = plusEntryLabel.text

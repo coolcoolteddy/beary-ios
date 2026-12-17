@@ -111,6 +111,24 @@ extension BearySettingsViewController {
             }
             return
         }
+        // 纯游客（身份已确认未登录、从未登录过）跳过 /me：结果
+        // 恒为游客，直接按游客态画，不空打一遍账号接口。已登录
+        // （上方缓存路径）、身份未确认、曾登录已退出仍照常拉
+        // /me 对齐，不改已登录刷新口径。
+        if SessionManager.shared.identityResolved,
+           !SessionManager.shared.hasPriorSession,
+           !SessionManager.shared.authUnknown {
+            isLoadingMe = false
+            loadingView.stopSpinning()
+            BearyMotion.setHidden(true, on: loadingView)
+            setSettingsWrapHidden(failureStateView, true)
+            setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+            setSettingsWrapHidden(accountActionWrap, true)
+            refreshAccountCard()
+            plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
+            plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
+            return
+        }
         loadingView.startSpinning()
         BearyMotion.setHidden(false, on: loadingView)
         setSettingsWrapHidden(failureStateView, true)
@@ -168,6 +186,24 @@ extension BearySettingsViewController {
     // C4：fillAccountRows 已随旧账户组删除（显示名称 / 用户名 / 邮箱 /
     // 注册时间四行不再渲染）。
 
+    /// Plus 详情 TTL：5 分钟内拉过、同账号、且详情与统一门
+    /// 一致时不重拉（设置页每次出现／从子页返回不再 force）。
+    /// 刚买完返回时统一门已 Plus 而详情尚无有效期，两边不
+    /// 一致，绕过 TTL 立刻 force 补到期日；详情为空、换号、
+    /// 超 TTL 同样 force。明确变更后的 force 调用点不受影响。
+    func loadPlusDetailIfStale() {
+        if let detail = plusDetail,
+           let fetchedAt = plusDetailFetchedAt,
+           plusDetailFetchedAccountId == SessionManager.shared.currentUser?.id,
+           Date().timeIntervalSince(fetchedAt) < 5 * 60 {
+            let detailPlus = detail.permanent == true || (detail.effectiveUntil ?? 0) > Date.nowMs
+            if detailPlus || !BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) {
+                return
+            }
+        }
+        loadPlusDetail(force: true)
+    }
+
     func loadPlusDetail(force: Bool = false) {
         // 第三轮审计 13：同一代次内只请求一次（loadAll 缓存路径里 /me 成功
         // 后的第二轮调用直接跳过，第二轮不依赖 /me 的任何字段）；force 供
@@ -200,6 +236,8 @@ extension BearySettingsViewController {
             switch result {
             case .success(let detail):
                 self.plusDetail = detail
+                self.plusDetailFetchedAt = Date()
+                self.plusDetailFetchedAccountId = requestAccountId
                 self.auxDataAccountId = requestAccountId
                 self.fillPlusDetail(detail: detail)
             case .failure(let error):

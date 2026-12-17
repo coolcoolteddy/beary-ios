@@ -209,8 +209,8 @@ extension BearyAPI {
     /// .authFailure、无 reason 的 401 回 nil），但走隔离请求、不读不写
     /// 共享 cookie、不触发 onUnauthorized。调用方（SessionManager）只
     /// 在回包 user.id 与目标一致时才统一提交切换，失败时原账号原样不动。
-    func fetchMeWithToken(_ token: String, completion: @escaping (Result<MeUser?, APIError>) -> Void) {
-        performIsolated("/api/account/me", method: "GET", token: token) { [weak self] data, status, error in
+    func fetchMeWithToken(_ token: String, timeout: TimeInterval? = nil, completion: @escaping (Result<MeUser?, APIError>) -> Void) {
+        performIsolated("/api/account/me", method: "GET", token: token, timeout: timeout) { [weak self] data, status, error in
             guard let self = self else { return }
             self.handleMeResponse(data: data, status: status, error: error, completion: completion)
         }
@@ -246,6 +246,7 @@ extension BearyAPI {
         limit: Int = 20,
         before: Int? = nil,
         beforeId: String? = nil,
+        timeout: TimeInterval? = nil,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
         var q: [String: String] = ["scope": scope.rawValue, "limit": "\(min(max(limit, 1), 50))"]
@@ -255,7 +256,7 @@ extension BearyAPI {
         // 无从锚定，只会重取同一页。
         if let bid = beforeId, !bid.isEmpty { q["before_id"] = bid }
         if let aid = scope.authorId { q["author_id"] = "\(aid)" }
-        requestWithToken("/beary/api/entries", query: q, token: token, completion: completion)
+        requestWithToken("/beary/api/entries", query: q, token: token, timeout: timeout, completion: completion)
     }
 
     /// 服务端错误映射共享入口（mapStatus 与 accountActionError 共用骨架）：

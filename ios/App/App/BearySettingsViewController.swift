@@ -73,6 +73,11 @@ final class BearySettingsViewController: UIViewController {
 
     var meUser: MeUser?
     var plusDetail: BearyPlusDetailResponse?
+    /// Plus 详情上次成功拉取时刻与归属账号：viewWillAppear 按
+    /// TTL 决定是否重拉，不再每次出现都 force（见
+    /// loadPlusDetailIfStale）。
+    var plusDetailFetchedAt: Date?
+    var plusDetailFetchedAccountId: Int?
     var accountSessions: [BearyAccountSession] = []
     /// A2：Plus / 登录设备各一份同会话在途结果（见 BearySharedLoad）——
     /// 设置主页 loadAll 的两次调用点（缓存路径先拉 + /me 成功后再拉）与
@@ -263,10 +268,12 @@ final class BearySettingsViewController: UIViewController {
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
         refreshSyncStatusRow()
-        // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再 force 拉 detail 补到期日。
+        // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
+        // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不
+        // 重发，刚买完（门已 Plus、详情还没到期日）照常 force。
         if SessionManager.shared.isLoggedIn {
             if let detail = plusDetail { fillPlusDetail(detail: detail) }
-            loadPlusDetail(force: true)
+            loadPlusDetailIfStale()
         }
     }
 

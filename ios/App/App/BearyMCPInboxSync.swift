@@ -47,6 +47,42 @@ final class BearyMCPInboxSync {
 
     private static func setServerListRetired(userId: Int) {
         UserDefaults.standard.set(true, forKey: retiredDefaultsKey(userId: userId))
+        UserDefaults.standard.removeObject(forKey: sweepFailureDefaultsKey(userId: userId))
+    }
+
+    // MARK: - 无 key 扫入失败退避
+
+    /// 无未吊销 key 的未退役账号扫入失败后 6 小时内不再重试：
+    /// 这类账号没在用 MCP，扫入只是收编善后，登录／回前台每次
+    /// kick 都从头分页重扫纯属空打服务器。有 key 的账号不退避
+    /// （MCP 在用，下轮 kick 照常重试）；新建 key 后 kick 即
+    /// 绕过退避。收编口径不变：不置退役标记、扫完才退役。
+    private static let sweepFailureBackoff: TimeInterval = 6 * 60 * 60
+
+    private static func sweepFailureDefaultsKey(userId: Int) -> String {
+        "beary_mcp_sweep_failure_at_\(userId)"
+    }
+
+    private static func hasActiveKey(userId: Int) -> Bool {
+        (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
+            .contains { $0.revokedAt == nil }
+    }
+
+    /// 当前是否落在无 key 扫入退避内（有 key／已退役恒否）。
+    private static func sweepBackoffActive(userId: Int) -> Bool {
+        guard !hasActiveKey(userId: userId),
+              !isServerListRetired(userId: userId) else { return false }
+        let failedAt = UserDefaults.standard.double(forKey: sweepFailureDefaultsKey(userId: userId))
+        guard failedAt > 0 else { return false }
+        return Date().timeIntervalSince1970 - failedAt < sweepFailureBackoff
+    }
+
+    /// 扫入链任一步失败时记退避（仅无 key 未退役账号）。
+    private static func noteSweepFailure(userId: Int) {
+        guard !hasActiveKey(userId: userId),
+              !isServerListRetired(userId: userId) else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970,
+                                  forKey: sweepFailureDefaultsKey(userId: userId))
     }
 
     // MARK: - 触发
@@ -65,6 +101,9 @@ final class BearyMCPInboxSync {
             BearyMCPCommandSync.shared.stopPolling(userId: userId)
         }
         guard hasActiveKey || !Self.isServerListRetired(userId: userId) else { return }
+        // 无 key 未退役且刚扫入失败：退避期内不启扫入（指令轮询
+        // 上面已停）；有 key 不受退避限制。
+        guard !Self.sweepBackoffActive(userId: userId) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -100,6 +139,8 @@ final class BearyMCPInboxSync {
             guard self.pendingKick else { return }
             self.pendingKick = false
             guard let currentId = SessionManager.shared.currentUser?.id else { return }
+            // 本轮失败刚记了退避时，排队的 kick 不得绕过退避立刻重扫。
+            guard !Self.sweepBackoffActive(userId: currentId) else { return }
             self.inFlight = true
             self.drainInbox(userId: currentId, landedAny: false)
         }
@@ -120,6 +161,7 @@ final class BearyMCPInboxSync {
             case .failure(let error):
                 // 服务端未部署（404）／离线：静默，不置退役标记。
                 BearyLog.debug(tag: "BearyMCPInboxSync", "inbox list failed error=%@", error.localizedDescription)
+                Self.noteSweepFailure(userId: userId)
                 self.finish(userId: userId, landedAny: landedAny)
             case .success(let entries):
                 if entries.isEmpty {
@@ -128,7 +170,9 @@ final class BearyMCPInboxSync {
                 }
                 let landedIds = self.land(entries, userId: userId)
                 guard !landedIds.isEmpty else {
-                    // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试。
+                    // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试
+                    // （无 key 账号走失败退避）。
+                    Self.noteSweepFailure(userId: userId)
                     self.finish(userId: userId, landedAny: landedAny)
                     return
                 }
@@ -137,6 +181,7 @@ final class BearyMCPInboxSync {
                     switch ackResult {
                     case .failure(let error):
                         BearyLog.debug(tag: "BearyMCPInboxSync", "inbox ack failed error=%@", error.localizedDescription)
+                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: true)
                     case .success:
                         // 继续拉下一页，直到队列空。
@@ -218,6 +263,7 @@ final class BearyMCPInboxSync {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearyMCPInboxSync", "legacy sweep failed error=%@", error.localizedDescription)
+                Self.noteSweepFailure(userId: userId)
                 self.finish(userId: userId, landedAny: landedAny)
             case .success(let list):
                 let entries = list.entries ?? []
@@ -244,6 +290,7 @@ final class BearyMCPInboxSync {
                     if entries.isEmpty {
                         proceed()
                     } else {
+                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: landedAny)
                     }
                     return
@@ -253,6 +300,7 @@ final class BearyMCPInboxSync {
                     switch ackResult {
                     case .failure(let error):
                         BearyLog.debug(tag: "BearyMCPInboxSync", "legacy ack failed error=%@", error.localizedDescription)
+                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: true)
                     case .success:
                         proceed()
