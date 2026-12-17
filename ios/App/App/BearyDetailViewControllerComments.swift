@@ -58,6 +58,176 @@ private struct BearyCommentDisplayItem {
     var quote: String? = nil
 }
 
+
+/// 评论区块空态（2026-12-17 Li 选 A＋小物件漂浮，再轻一点、小物件去色）：
+/// 官方 icon_comment 落暖色圆底居中，下方一句文案；圆外三件官方小物件
+/// （铅笔／星芒／小星）全走中性灰半透明、尺寸收小、离圆稍远，轻轻漂浮。
+/// 比整页空态更轻，不抢正文；无副文无按钮，装饰不单独停靠，文案作
+/// 无障碍元素。漂浮位移 ≤4pt、往返周期 3.2–4.0 秒错相位；减动效、
+/// 离页、退后台、整组隐藏时冻结在静态位，有评论整组消失。
+final class BearyCommentsEmptyView: UIView {
+
+    private struct FloatingSpec {
+        let iconName: String
+        let size: CGFloat
+        let offsetX: CGFloat
+        let offsetY: CGFloat
+        let alpha: CGFloat
+        let duration: TimeInterval
+        let delay: TimeInterval
+        let driftX: CGFloat
+    }
+
+    private static let floatingSpecs: [FloatingSpec] = [
+        FloatingSpec(iconName: "icon_edit", size: 14, offsetX: -38, offsetY: -14,
+                     alpha: 0.30, duration: 1.6, delay: 0, driftX: 1.5),
+        FloatingSpec(iconName: "icon_sparkles", size: 13, offsetX: 38, offsetY: -16,
+                     alpha: 0.26, duration: 1.8, delay: 0.45, driftX: -1.5),
+        FloatingSpec(iconName: "icon_star_fill", size: 10, offsetX: 36, offsetY: 18,
+                     alpha: 0.32, duration: 2.0, delay: 0.9, driftX: 1),
+    ]
+
+    private var floatingViews: [UIImageView] = []
+    private var pageVisible = false
+
+    override var isHidden: Bool {
+        didSet { refreshFloatingAnimation() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        build()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(floatingEnvironmentChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(floatingEnvironmentChanged),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(floatingEnvironmentChanged),
+            name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func build() {
+        let circleDiameter: CGFloat = 44
+        let iconCircle = UIView()
+        iconCircle.translatesAutoresizingMaskIntoConstraints = false
+        iconCircle.backgroundColor = BearyColors.surface1Warm
+        iconCircle.layer.cornerRadius = circleDiameter / 2
+        iconCircle.layer.masksToBounds = true
+        iconCircle.isAccessibilityElement = false
+        let iconView = UIImageView(
+            image: BearyIconImages.image(named: "icon_comment", pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.orange
+        iconView.contentMode = .scaleAspectFit
+        iconView.isAccessibilityElement = false
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.text = NSLocalizedString("detail.comments.empty_hint", comment: "")
+        addSubview(iconCircle)
+        iconCircle.addSubview(iconView)
+        addSubview(label)
+        var constraints: [NSLayoutConstraint] = [
+            iconCircle.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.sm),
+            iconCircle.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconCircle.widthAnchor.constraint(equalToConstant: circleDiameter),
+            iconCircle.heightAnchor.constraint(equalToConstant: circleDiameter),
+            iconView.centerXAnchor.constraint(equalTo: iconCircle.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconCircle.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            label.topAnchor.constraint(equalTo: iconCircle.bottomAnchor, constant: BearySpace.md),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
+        ]
+        for spec in Self.floatingSpecs {
+            let floating = UIImageView(
+                image: BearyIconImages.image(named: spec.iconName, pointSize: spec.size))
+            floating.translatesAutoresizingMaskIntoConstraints = false
+            // 小物件去色（Li 定）：全走中性灰半透明，不用品牌橙／暖金。
+            floating.tintColor = BearyColors.gray
+            floating.alpha = spec.alpha
+            floating.contentMode = .scaleAspectFit
+            floating.isUserInteractionEnabled = false
+            floating.isAccessibilityElement = false
+            addSubview(floating)
+            floatingViews.append(floating)
+            constraints += [
+                floating.centerXAnchor.constraint(
+                    equalTo: iconCircle.centerXAnchor, constant: spec.offsetX),
+                floating.centerYAnchor.constraint(
+                    equalTo: iconCircle.centerYAnchor, constant: spec.offsetY),
+                floating.widthAnchor.constraint(equalToConstant: spec.size),
+                floating.heightAnchor.constraint(equalToConstant: spec.size),
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    /// 详情页出现／离开时由控制器告知：离页即冻结，回页再漂。
+    func setPageVisible(_ visible: Bool) {
+        pageVisible = visible
+        refreshFloatingAnimation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshFloatingAnimation()
+    }
+
+    @objc private func floatingEnvironmentChanged() {
+        refreshFloatingAnimation()
+    }
+
+    private var ancestorsHidden: Bool {
+        var ancestor = superview
+        while let view = ancestor {
+            if view.isHidden { return true }
+            ancestor = view.superview
+        }
+        return false
+    }
+
+    /// 显隐／挂窗／前后台／减动效任一变化后重估：条件不齐就停在静态位，
+    /// 不留半截动画；齐了才（重新）起漂，重复调用不叠动画。
+    func refreshFloatingAnimation() {
+        for (index, floating) in floatingViews.enumerated() {
+            floating.layer.removeAllAnimations()
+            floating.transform = .identity
+            floating.alpha = Self.floatingSpecs[index].alpha
+        }
+        guard pageVisible, window != nil, !isHidden, !ancestorsHidden,
+              UIApplication.shared.applicationState == .active,
+              BearyMotion.animated(true) else { return }
+        for (index, floating) in floatingViews.enumerated() {
+            let spec = Self.floatingSpecs[index]
+            UIView.animate(withDuration: spec.duration, delay: spec.delay,
+                           options: [.curveEaseInOut, .autoreverse, .repeat,
+                                     .allowUserInteraction],
+                           animations: {
+                floating.transform = CGAffineTransform(
+                    translationX: spec.driftX, y: -3)
+            })
+        }
+    }
+}
+
 extension BearyDetailViewController {
 
     // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑；切片 3 本地化）
@@ -76,10 +246,9 @@ extension BearyDetailViewController {
         commentsListStack.translatesAutoresizingMaskIntoConstraints = false
         commentsListStack.axis = .vertical
         commentsListStack.spacing = BearySpace.md
-        commentsEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentsEmptyLabel.font = BearyDynamicType.secondaryFont()
-        commentsEmptyLabel.textColor = BearyColors.gray
-        commentsEmptyLabel.text = NSLocalizedString("detail.comments.empty", comment: "")
+        // 评论区块空态在 BearyCommentsEmptyView 内自建（暖圆＋一句文案＋
+        // 中性灰小物件漂浮）；此处只挂进评论区栈，显隐在 renderComments。
+        commentsEmptyView.translatesAutoresizingMaskIntoConstraints = false
         BearyButton.configureRetryInline(commentsRetryButton,
                                          title: NSLocalizedString("profile.modules.load_failed_retry", comment: ""),
                                          font: BearyDynamicType.secondaryFont(),
@@ -89,7 +258,7 @@ extension BearyDetailViewController {
         commentsRetryButton.addTarget(self, action: #selector(commentsRetryTapped), for: .touchUpInside)
         commentsRetryButton.bearyAddPressFeedback()
         commentsSectionStack.addArrangedSubview(commentsTitleLabel)
-        commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
+        commentsSectionStack.addArrangedSubview(commentsEmptyView)
         commentsSectionStack.addArrangedSubview(commentsRetryButton)
         commentsSectionStack.addArrangedSubview(commentsListStack)
         // 评论区与日记间的分割线：回应行下方、评论标题上方，App 标准 line 色、
@@ -529,11 +698,12 @@ extension BearyDetailViewController {
             row.commentTimeLabel?.tag = index
         }
         BearyMotion.setHidden(items.isEmpty, on: commentsListStack)
-        // 全部是段下批注时文末无行：不显「还没有评论」空态误读，
+        // 全部是段下批注时文末无行：不显评论空态误读，
         // 标题与输入栏保留（评论区定版保留）。
         BearyMotion.setHidden(
             !items.isEmpty || commentsLoadFailed || !comments.isEmpty,
-            on: commentsEmptyLabel)
+            on: commentsEmptyView)
+        commentsEmptyView.refreshFloatingAnimation()
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
         refreshBodyAnnotations()
