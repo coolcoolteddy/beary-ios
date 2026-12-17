@@ -1224,8 +1224,9 @@ private final class MiniYearView: UIView {
     required init?(coder: NSCoder) { return nil }
 }
 
-/// 径向柔光（小熊背后／火苗／月亮光晕）：CAGradientLayer radial，
-/// 圆心 startPoint → endPoint 的距离即半径，内外渐隐用两段颜色表达。
+/// 径向柔光（火苗／月亮光晕）：CAGradientLayer radial，
+/// endPoint 的 x/y 分别定横纵半径，须同取 1 才是圆光；
+/// 取 (1, 0.5) 纵半径为 0，光晕会被拉成方形色块（封面小熊同款已删）。
 private final class RadialGlowView: UIView {
     private let glowLayer = CAGradientLayer()
     private let color: UIColor
@@ -1237,9 +1238,11 @@ private final class RadialGlowView: UIView {
         self.innerAlpha = innerAlpha
         self.fadeStop = fadeStop
         super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
         glowLayer.type = .radial
         glowLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
-        glowLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        glowLayer.endPoint = CGPoint(x: 1, y: 1)
         layer.addSublayer(glowLayer)
         isUserInteractionEnabled = false
     }
