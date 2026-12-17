@@ -121,11 +121,32 @@ extension BearyTrashViewController {
             // （真删归服务端，静默刷新随后对齐）。天数在主线程先取好
             // 再进后台队列，免得切号后按新账号门态清旧桶。
             let retentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
+            // Plus 过期降档保护（专家9 Plus P0）：已确认免费档时，
+            // 31–90 天存量若有降档证据（账号 plusUntil 已过期，或条目
+            // 进桶时 daysLeft 快照为 Plus 档 >30），本轮不清、进页先
+            // 明确提示，用户确认清理／续费／恢复后才处置；满 90 天
+            // 不再保护（Plus 档也已到期）。无降档证据的正常免费用户
+            // 30 天清理、Plus 90 天清理均不变。只保护本地清理真会
+            // 删的条目（游客整桶／登录只留本机与本地独有），服务端
+            // 条目本地不动、并集刷新保留，不进提示计数。
+            let hasExpiredPlus = BearyPlusGate.hasExpiredPlus(user: SessionManager.shared.currentUser)
             trashBucketLoading = true
             BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
+                let nowMs = Date.nowMs
+                let dayMs = 24 * 3600 * 1000
+                let protectedItems: [TrashItem] = retentionDays == BearyPlusGate.freeTrashRetentionDays
+                    ? (BearyTrashSyncStore.loadAll(accountId: uid) ?? []).filter { item in
+                        guard isGuestBucket || item.isDeviceOnly || item.isLocalOrigin,
+                              let deletedAt = item.deletedAt,
+                              nowMs >= deletedAt + BearyPlusGate.freeTrashRetentionDays * dayMs,
+                              nowMs < deletedAt + BearyPlusGate.plusTrashRetentionDays * dayMs else { return false }
+                        return hasExpiredPlus || (item.daysLeft ?? 0) > BearyPlusGate.freeTrashRetentionDays
+                    }
+                    : []
                 let localItems = BearyTrashSyncStore.purgeExpiredLocalItems(
                     accountId: uid, retentionDays: retentionDays,
-                    deviceOnlyOnly: !isGuestBucket, nowMs: Date.nowMs)
+                    deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
+                    protectedIds: Set(protectedItems.map { $0.id }))
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.trashBucketLoading = false
@@ -169,6 +190,14 @@ extension BearyTrashViewController {
                     self.trashSnapshotSavedAt = nil
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
+                    // 受保护存量已随列表显示（可先恢复），再弹降档提示；
+                    // 提示只报仍在列表里的受保护篇数（墓碑过滤后口径）。
+                    let visibleProtected = protectedItems.filter { item in
+                        self.trashItems.contains(where: { $0.id == item.id })
+                    }
+                    if visibleProtected.isEmpty == false {
+                        self.presentDowngradeTrashPrompt(items: visibleProtected, accountId: uid)
+                    }
                 }
             }
             return
@@ -540,6 +569,69 @@ extension BearyTrashViewController {
             }
             return true
         }
+    }
+
+    /// Plus 过期降档提示：写清篇数、30／90 天口径与永久删除后果。
+    /// 稍后再说／下滑关闭不删任何一篇，下次进页再提示；续费走 Plus
+    /// 页（恢复 Plus 后按 90 天保留）；确认清理含暗格／上锁篇时先
+    /// Face ID 一次（与一键清空同口径），执行复用 executeEmptyAll
+    /// 的墓碑＋媒体清理路，只清这批受保护存量。
+    func presentDowngradeTrashPrompt(items: [TrashItem], accountId: Int) {
+        guard trashDowngradePromptShown == false, trashEmptying == false else { return }
+        // 首屏读桶回包可能早于页面上窗：下一轮再试一次，不吞提示。
+        guard view.window != nil else {
+            DispatchQueue.main.async { [weak self] in
+                self?.presentDowngradeTrashPrompt(items: items, accountId: accountId)
+            }
+            return
+        }
+        trashDowngradePromptShown = true
+        let requestAccountId = SessionManager.shared.currentUser?.id
+        let requestAuthEpoch = BearyAPI.shared.authEpoch
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("trash.downgrade_prompt.title", comment: ""),
+            message: NSString.localizedStringWithFormat(
+                NSLocalizedString("trash.downgrade_prompt.message_format", comment: "") as NSString,
+                items.count) as String,
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("trash.downgrade_prompt.renew", comment: ""),
+                    style: .default) { [weak self] in
+                        guard let self = self else { return }
+                        BearyPlusGate.presentPlusPage(from: self)
+                    },
+                BearyConfirmSheet.Action(
+                    title: NSString.localizedStringWithFormat(
+                        NSLocalizedString("trash.downgrade_prompt.purge_action_format", comment: "") as NSString,
+                        items.count) as String,
+                    style: .destructive) { [weak self] in
+                        guard let self = self,
+                              self.isStaleTrashRequest(requestAccountId: requestAccountId,
+                                                       requestAuthEpoch: requestAuthEpoch) == false,
+                              self.trashEmptying == false else { return }
+                        let execute: () -> Void = { [weak self] in
+                            guard let self = self,
+                                  self.isStaleTrashRequest(requestAccountId: requestAccountId,
+                                                           requestAuthEpoch: requestAuthEpoch) == false else { return }
+                            self.trashEmptying = true
+                            self.renderStateViews()
+                            self.executeEmptyAll(items: items, accountId: accountId,
+                                                 requestAccountId: requestAccountId,
+                                                 requestAuthEpoch: requestAuthEpoch)
+                        }
+                        if items.contains(where: { $0.isVaulted || $0.isFaceLocked }) {
+                            BearyDiaryVaultGate.requestAccess { granted in
+                                if granted { execute() }
+                            }
+                        } else {
+                            execute()
+                        }
+                    },
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("trash.downgrade_prompt.later", comment: ""),
+                    style: .cancel),
+            ])
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
