@@ -414,9 +414,28 @@ extension BearyTimelineViewController {
             refreshHeaderHeight()
             return
         }
+        // 本地先行（批2 A）：登录态先读本地日文件画当日面板，
+        // 服务器后台刷新合并（成功 cacheDayEntries 并入本地独有）；
+        // 本地非空不清空，断网失败保留本地行不置失败态。
+        let localDay = (BearyEntrySyncStore.loadDay(
+            accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId,
+            dayKey: key) ?? []).filter { !$0.isArchived }
+        let paintedLocalDay = !localDay.isEmpty
+        if paintedLocalDay {
+            dayEntries = localDay
+            dayEntriesKey = key
+            dayEntriesCache[key] = localDay
+            if clear, daySwitchArrivalKey == key {
+                daySwitchArrivalKey = nil
+                armDaySwitchStagger()
+            }
+            tableView.reloadData()
+            updateChrome()
+            refreshHeaderHeight()
+        }
         dayKeyForLoad = key
         dayState = .loading
-        if clear {
+        if clear && !paintedLocalDay {
             dayEntries = []
             dayEntriesKey = nil
             tableView.reloadData()
@@ -494,10 +513,13 @@ extension BearyTimelineViewController {
                             }
                         }
                     }
-                case .failure(let error):
+                case .failure:
                     // 本地免登：从未登录过时当日拉取 401 只是无会话——不显“加载失败”，
-                    // 按空日正常渲染；会话过期时保留 .failed。
-                    if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
+                    // 按空日正常渲染。本地先画已有当日行时服务器失败
+                    // 保留本地行、不置失败态（批2 A）。
+                    if strongSelf.dayEntriesKey == key && !strongSelf.dayEntries.isEmpty {
+                        strongSelf.dayState = .loaded
+                    } else if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
                         strongSelf.dayEntries = []
                         strongSelf.dayState = .loaded
                     } else {
@@ -589,6 +611,13 @@ extension BearyTimelineViewController {
         for next in adjacentDayKeys(for: key) {
             guard dayEntriesCache[next] == nil, !dayPrefetchInFlight.contains(next) else { continue }
             if dayKeyForLoad == next && dayState == .loading { continue }
+            // 本地先行：相邻日本地日文件存在先填缓存，服务器预取
+            // 照常后台刷新合并（本地日文件可能未完整同步，
+            // 不能把填缓存当已同步完成）。
+            if let local = BearyEntrySyncStore.loadDay(
+                accountId: requestUid ?? SessionManager.localAccountId, dayKey: next) {
+                dayEntriesCache[next] = local.filter { !$0.isArchived }
+            }
             dayPrefetchInFlight.insert(next)
             // 缓存版本快照：发出时记下该日版本，回调写缓存前比对——期间
             // 主动加载已写过该日时版本已变，旧预取直接拒写，不覆盖新缓存。

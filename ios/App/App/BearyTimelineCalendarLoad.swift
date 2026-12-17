@@ -72,15 +72,21 @@ extension BearyTimelineViewController {
     func fetchCalendarMonth(key: String, force: Bool = false) {
         if !force && calendarCache[key] != nil { return }
         if calendarFetching.contains(key) { return }
-        calendarFetching.insert(key)
         // 游客日历读本地计数（审计 B3）：从未登录过的游客不发网络请求
         // （401 只会进 calendarFailed 挂「日历加载失败」），改从本地 −1 桶
-        // 现算当月日计数（与 fetchDayEntries 游客分支同口径）；会话过期
-        // （hasPriorSession）仍走网络，保留失败/登录态语义。
+        // 现算当月日计数（与 fetchDayEntries 游客分支同口径）。
         if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
+            calendarFetching.insert(key)
             fetchGuestCalendarMonth(key: key)
             return
         }
+        // 本地先行（批2 A）：登录态缓存缺失时先本地现算画圆点，
+        // 服务器后台刷新合并；本地回调不占 calendarFetching，
+        // 不挡服务器请求，失败时已有本地圆点不标失败。
+        if calendarCache[key] == nil {
+            fetchLocalCalendarMonth(key: key)
+        }
+        calendarFetching.insert(key)
         let requestUid = SessionManager.shared.currentUser?.id
         BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
             DispatchQueue.main.async {
@@ -91,15 +97,33 @@ extension BearyTimelineViewController {
                 guard SessionManager.shared.currentUser?.id == requestUid else { return }
                 switch result {
                 case .success(let data):
-                    strongSelf.calendarCache[key] = data
+                    // 服务器合并：以服务器计数替换，但保留本地独有日
+                    // （本地有、服务器无该日）的圆点——本地新篇未上
+                    // 服务器时不被后台刷新抹掉；不做 max 合并，
+                    // 服务器已确认的日计数照常收缩。
+                    if let local = strongSelf.calendarCache[key] {
+                        var mergedDays = data.days ?? [:]
+                        for (day, count) in local.days ?? [:] where mergedDays[day] == nil {
+                            mergedDays[day] = count
+                        }
+                        strongSelf.calendarCache[key] = BearyCalendarMonthResponse(
+                            month: data.month, days: mergedDays,
+                            monthTotal: max(data.monthTotal ?? 0, mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }),
+                            streak: data.streak)
+                    } else {
+                        strongSelf.calendarCache[key] = data
+                    }
                     strongSelf.calendarFailed.remove(key)
                     // r17-C1：成功即落盘（原样存服务端响应）；
                     // 刷新到达后该月不再是「上次的数据」。
                     if let uid = requestUid {
                         BearyCalendarSnapshotStore.save(accountId: uid, monthKey: key, response: data)
                     }
-                case .failure(let error):
-                    strongSelf.calendarFailed.insert(key)
+                case .failure:
+                    // 本地圆点已在屏时服务器失败不标失败态。
+                    if strongSelf.calendarCache[key] == nil {
+                        strongSelf.calendarFailed.insert(key)
+                    }
                     // 翻页失败清挂起：残留 pendingStepFollow 不得在之后某次
                     // 月份到达时把用户新点选的日子意外移走（网页失败恢复原选区
                     // 同口径；App 选区在跟随落定前本就未动，故只清挂起、不动选区）。
@@ -116,6 +140,42 @@ extension BearyTimelineViewController {
     /// 其余计 priv。回主线程前复验仍是游客态，期间登录/切号即丢弃。
     /// 不落盘快照——游客每次现算，写新日记后 invalidateStatsLine 清缓存
     /// 即重算。
+    /// 登录态本地先算：与游客同口径读单桶现算，只填缓存空缺，
+    /// 不动 calendarFetching/失败态（归服务器回包）；账号已变丢弃。
+    func fetchLocalCalendarMonth(key: String) {
+        let requestUid = SessionManager.shared.currentUser?.id
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = BearyEntrySyncStore.loadAllEntries(accountId: SessionManager.localAccountId)
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: SessionManager.localAccountId, requireCompletionMarker: false)
+                ?? []
+            var days: [String: BearyCalendarDayCount] = [:]
+            var monthTotal = 0
+            for entry in all where !entry.isArchived {
+                guard let created = entry.createdAt,
+                      let dayKey = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName),
+                      dayKey.hasPrefix(key + "-"),
+                      let day = Int(dayKey.suffix(2)) else { continue }
+                var count = days["\(day)"] ?? BearyCalendarDayCount(pub: 0, priv: 0)
+                if entry.visibility == "public" || entry.isPublic == true {
+                    count.pub = (count.pub ?? 0) + 1
+                } else {
+                    count.priv = (count.priv ?? 0) + 1
+                }
+                days["\(day)"] = count
+                monthTotal += 1
+            }
+            let response = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
+            DispatchQueue.main.async {
+                guard let strongSelf = self,
+                      SessionManager.shared.currentUser?.id == requestUid,
+                      strongSelf.calendarCache[key] == nil else { return }
+                strongSelf.calendarCache[key] = response
+                strongSelf.calendarFailed.remove(key)
+                strongSelf.calendarMonthArrived(key: key)
+            }
+        }
+    }
+
     func fetchGuestCalendarMonth(key: String) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let accountId = SessionManager.localAccountId

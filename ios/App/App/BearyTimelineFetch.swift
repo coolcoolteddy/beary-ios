@@ -116,6 +116,12 @@ extension BearyTimelineViewController {
                 hadOldRows: hadOldRows, completion: completion)
             return
         }
+        // 本地先行（批2 A）：空表冷启动先后台读本地桶画首屏，服务器
+        // 照常后台刷新合并；断网/401 时本地行留屏不进失败态。已有行
+        // 刷新不本地覆盖（免旧盘盖新行、滚动跳位）。
+        if timelineEntries.isEmpty, !BearyDevPreviewState.fakeEntriesEnabled {
+            paintLocalFirstPageIfEmpty(seq: seq)
+        }
         // 113：常规刷新（force 除外、已有行）先走 since 增量——新篇前插、
         // 旧篇不动、不跳顶；空表、force、游标取不到时走全量。
         if force == false,
@@ -209,11 +215,14 @@ extension BearyTimelineViewController {
                        !SessionManager.shared.hasPriorSession {
                         strongSelf.restoreGuestLocalTimelineIfNeeded()
                     }
-                    if SessionManager.shared.currentUser == nil,
-                       !SessionManager.shared.hasPriorSession,
-                       !strongSelf.timelineEntries.isEmpty {
+                    if !strongSelf.timelineEntries.isEmpty {
+                        // 本地先画/旧行在屏：服务器失败不置失败态、不清行，
+                        // 只亮刷新失败条；hasMore 按本地首屏宽估，翻页走
+                        // 现有本地存档切页兜底。
                         strongSelf.timelineState = .loaded
                         strongSelf.timelinePageFailed = false
+                        strongSelf.timelineHasMore = strongSelf.timelineEntries.count >= strongSelf.firstPageLimit
+                        strongSelf.setRefreshFailedBannerVisible(true)
                         strongSelf.refreshHeaderHeight()
                     } else {
                         strongSelf.timelineState = .failed
@@ -223,7 +232,7 @@ extension BearyTimelineViewController {
                             strongSelf.setRefreshFailedBannerVisible(true)
                         }
                     }
-                    if case .unauthorized = error {
+                    if case .unauthorized = error, strongSelf.timelineEntries.isEmpty {
                         strongSelf.timelineUnauthorized = true
                     }
                     if case .network = error {
@@ -524,10 +533,41 @@ extension BearyTimelineViewController {
     /// （hasMore 时不早于尾条）：更旧的本地篇等分页尾巴下移或
     /// 当日面板显示，免得尾条变成旧本地篇、分页游标跳过中间
     /// 服务端篇。无新增时不动模型与表。
+    /// 空表本地先画：seq 守卫 + 仍为空才落模型，服务器回包先到时
+    /// 晚到本地回调直接丢弃，不覆盖已合并列表；不结束在途标记/
+    /// completion/下拉（归服务器回包收尾），hasMore 暂关防本地游标
+    /// 触发服务器分页跳页，服务器成败分支再定 hasMore。
+    private func paintLocalFirstPageIfEmpty(seq: Int) {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        dayDiskReadQueue.async { [weak self] in
+            let local = self?.retiredLocalEntries(userId: accountId) ?? []
+            DispatchQueue.main.async {
+                guard let strongSelf = self,
+                      seq == strongSelf.timelineFirstPageSeq,
+                      strongSelf.timelineEntries.isEmpty,
+                      !local.isEmpty,
+                      BearyDevPreviewState.forcedTimeline == .none else { return }
+                strongSelf.timelineEntries = Array(local.prefix(strongSelf.firstPageLimit))
+                strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
+                strongSelf.timelineHasMore = false
+                strongSelf.timelineState = .loaded
+                strongSelf.timelinePageFailed = false
+                strongSelf.tableView.reloadData()
+                strongSelf.updateChrome()
+                strongSelf.refreshHeaderHeight()
+            }
+        }
+    }
+
     func mergeLocalOnlyIntoTimeline(seq: Int) {
         guard let uid = SessionManager.shared.currentUser?.id else { return }
         dayDiskReadQueue.async { [weak self] in
-            let localOnly = BearyEntrySyncStore.localOnlyEntries(accountId: uid)
+            // 本地先行：读全桶而非只读本地独有——写操作已不直写
+            // 服务器，服务器旧版同 id 篇的置顶/暗格/标签是旧态，
+            // 本地 updatedAt 更新者胜、本地已暗格者从时间线摘掉，
+            // 防后台合并把本地改动盖回去/暗格篇复活。
+            let localAll = BearyEntrySyncStore.loadReadableEntries(accountId: uid, requireCompletionMarker: false) ?? []
+            let localOnly = localAll.filter { $0.isLocalOnlyEntry }
             DispatchQueue.main.async {
                 guard let self = self,
                       seq == self.timelineFirstPageSeq,
@@ -537,8 +577,32 @@ extension BearyTimelineViewController {
                     guard let tailCreatedAt = tailCreatedAt else { return true }
                     return (entry.createdAt ?? 0) >= tailCreatedAt
                 }
+                var localById: [String: Entry] = [:]
+                for entry in localAll {
+                    if let entryId = entry.id, !entryId.isEmpty, localById[entryId] == nil {
+                        localById[entryId] = entry
+                    }
+                }
+                let overlaid = self.timelineEntries.compactMap { server -> Entry? in
+                    guard let entryId = server.id, let local = localById[entryId] else { return server }
+                    if local.isArchived, (local.updatedAt ?? 0) >= (server.updatedAt ?? 0) { return nil }
+                    guard (local.updatedAt ?? 0) > (server.updatedAt ?? 0) else { return server }
+                    // 内容指纹相同只是元标记改动（置顶/标签）：字段级
+                    // 叠回本地标记，服务器正文不被整条旧版覆盖；
+                    // 指纹不同是本地真编辑，本地整条胜。
+                    if BearyEntrySyncStore.contentFingerprint(local)
+                        == BearyEntrySyncStore.contentFingerprint(server) {
+                        var winner = server
+                        winner.pinned = local.pinned
+                        winner.pinnedAt = local.pinnedAt
+                        winner.tags = local.tags
+                        winner.updatedAt = local.updatedAt
+                        return winner
+                    }
+                    return local
+                }
                 let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
-                    into: self.timelineEntries, existing: candidates)
+                    into: overlaid, existing: candidates)
                 // MCP 止血：同 id 本地已编辑版替换服务端旧版时篇数
                 // 不变，须按 id＋内容指纹判变化，不能只比 count。
                 let mergedSignature = merged.map {

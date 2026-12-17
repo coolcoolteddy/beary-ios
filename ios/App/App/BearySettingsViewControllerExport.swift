@@ -44,10 +44,13 @@ extension BearySettingsViewController {
             // 从未登录过（保管库无会话）才读 -1 游客桶；身份未确认
             // （冷启动 /me 未回）或登录过已退出，一律走登录门，不把
             // 游客桶冒充本人数据、也不漏读旧账号桶。
-            if SessionManager.shared.identityResolved,
-               SessionManager.shared.currentUser == nil,
-               !SessionManager.shared.hasPriorSession {
-                exportGuestLocal()
+            if SessionManager.shared.identityResolved {
+                // 本地先行（批2 B）：单桶日记不认账号，会话过期/已退出
+                // 也能导本地主文件；账户资料/会话/服务器篇为可选附加，
+                // 未获取在文件里标 truncated，经部分导出确认后出文件。
+                // 身份未确认（冷启动 /me 未回）仍走登录门。
+                exportGuestLocal(missingScopes: SessionManager.shared.hasPriorSession
+                    ? ["profile", "sessions", "server_entries"] : [])
             } else {
                 onRequireLogin?()
             }
@@ -74,9 +77,13 @@ extension BearySettingsViewController {
                         return
                     }
                     self.exportWithUser(userValue, pin: (userId: userId, token: token, epoch: startEpoch))
-                case .failure(let error):
-                    self.finishExportFailed()
-                    if case .unauthorized = error { self.onRequireLogin?() }
+                case .failure:
+                    // 本地主文件（批2 B）：/me 失败（断网/会话过期）不整单
+                    // 失败，读本地桶组装；profile 只带已知 id 不带邮箱等
+                    // 旧缓存资料，附加未获取标 truncated 确认后出文件。
+                    let pin: BearyExportPin = (userId: SessionManager.shared.currentUser?.id, token: token, epoch: startEpoch)
+                    let user = MeUser(id: pin.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
+                    self.exportLocalFallback(user: user, pin: pin, missingScopes: ["profile", "sessions", "server_entries"])
                 }
             }
         }
@@ -85,7 +92,7 @@ extension BearySettingsViewController {
     /// 游客 JSON 导出：只读 -1 桶本地篇，不发任何网络请求。完整性
     /// 与登录版同口径——本地存档部分态走部分导出确认、文件标
     /// complete=false；真空才提示没有可导出的日记。
-    func exportGuestLocal() {
+    func exportGuestLocal(missingScopes: [String] = []) {
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
         exportRowButton.isEnabled = false
@@ -96,8 +103,7 @@ extension BearySettingsViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 读盘期间登录／切号推了 epoch：游客导出作废，不出文件。
-                guard BearyAPI.shared.authEpoch == startEpoch,
-                      SessionManager.shared.currentUser == nil else {
+                guard BearyAPI.shared.authEpoch == startEpoch else {
                     self.cancelExportForAccountChange()
                     return
                 }
@@ -110,15 +116,53 @@ extension BearySettingsViewController {
                 }
                 let guest = MeUser(id: SessionManager.localAccountId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
                 let pin: BearyExportPin = (userId: SessionManager.localAccountId, token: "", epoch: startEpoch)
-                if local.complete {
+                var scopes = missingScopes
+                if !local.complete { scopes.append("local_entries") }
+                if scopes.isEmpty {
                     self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries)
                 } else {
                     self.isExporting = false
                     self.exportRowButton.isEnabled = true
                     self.setExportProgress(nil)
                     self.presentPartialExportConfirm(totalCount: local.entries.count) { [weak self] in
-                        self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: ["local_entries"], truncatedReason: "local_archive_incomplete")
+                        self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: local.complete ? "server_attachments_unavailable" : "local_archive_incomplete")
                     }
+                }
+            }
+        }
+    }
+
+    /// 本地主文件兜底：服务器附加（资料/会话/分页）任一未获取时
+    /// 读本地桶组装，合并已拉到的服务器篇（本地版胜），标
+    /// truncated 并经部分导出确认；epoch 变化仍取消整单。
+    func exportLocalFallback(user: MeUser, pin: BearyExportPin, missingScopes: [String],
+                             sessionsResp: BearyAccountSessionsResponse? = nil,
+                             serverEntries: [Entry] = []) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let local = BearyDiaryBookStore.localExportEntries(
+                accountId: pin.userId ?? SessionManager.localAccountId)
+            let merged = BearyDiaryBookStore.mergedExportEntries(
+                serverEntries: serverEntries, localEntries: local.entries)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if self.exportPinChanged(pin) {
+                    self.cancelExportForAccountChange()
+                    return
+                }
+                if merged.isEmpty && local.complete {
+                    self.isExporting = false
+                    self.exportRowButton.isEnabled = true
+                    self.setExportProgress(nil)
+                    self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                    return
+                }
+                var scopes = missingScopes
+                if !local.complete { scopes.append("local_entries") }
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+                self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
+                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: "server_attachments_unavailable")
                 }
             }
         }
@@ -295,19 +339,14 @@ extension BearySettingsViewController {
                 self.cancelExportForAccountChange()
                 return
             }
-            // 失败 fail-closed：只 toast、不拼 JSON、不出文件、不出分享面板。
-            if sessionsFailed {
-                self.isExporting = false
-                self.exportRowButton.isEnabled = true
-                self.setExportProgress(nil)
-                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
-                return
-            }
-            if exportFailedReason != nil {
-                self.isExporting = false
-                self.exportRowButton.isEnabled = true
-                self.setExportProgress(nil)
-                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+            // 本地主文件（批2 B）：会话/分页失败不整单失败，本地桶
+            // 组装主文件，已拉服务器篇并集，附加未获取标 truncated。
+            if sessionsFailed || exportFailedReason != nil {
+                var scopes: [String] = []
+                if sessionsFailed { scopes.append("sessions") }
+                if exportFailedReason != nil { scopes.append("server_entries") }
+                self.exportLocalFallback(user: user, pin: pin, missingScopes: scopes,
+                                         sessionsResp: sessionsResp, serverEntries: mineEntries)
                 return
             }
             // 合并本地篇（本地化批4支13）：服务端分页只含已同步篇，
@@ -375,13 +414,8 @@ extension BearySettingsViewController {
                 } else {
                     sessionsFailed = true
                 }
-                // 审计 18 轮㉒：设备拉取失败即停链——之前失败只在链尾
-                // finish() 结算，失败后仍白拉日记；直接 finish()，
-                // 由它出失败 toast（切号检查在 finish() 内优先）。
-                if sessionsFailed {
-                    finish()
-                    return
-                }
+                // 会话是可选附加：失败只标记，继续拉服务器篇并集，
+                // finish 走本地主文件兜底（批2 B）。
                 self.setExportProgress(NSLocalizedString("settings.export.step2_mine", comment: ""))
                 self.fetchAllEntries(scope: .mine, pin: pin) { result in
                     DispatchQueue.main.async {
@@ -390,13 +424,6 @@ extension BearySettingsViewController {
                             return
                         }
                         applyScopeResult(result, &mineEntries, NSLocalizedString("search.my_diaries", comment: ""))
-                        // 审计 18 轮㉒：本 scope 分页失败即停链；失败在
-                        // finish() 结算出失败 toast。触顶（exportTruncated）
-                        // 不是失败，finish() 仍可部分导出。
-                        if exportFailedReason != nil {
-                            finish()
-                            return
-                        }
                         finish()
                     }
                 }
