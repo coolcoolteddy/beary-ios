@@ -1350,15 +1350,19 @@ final class BearyYearReviewFancyViewController: UIViewController {
             tagLabel.minimumScaleFactor = 0.8
             tagLabel.textColor = BearyColors.ink
             tagLabel.text = "#" + tag.name
-            tagLabel.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+            tagLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140).isActive = true
+            tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
             let countLabel = UILabel()
             countLabel.translatesAutoresizingMaskIntoConstraints = false
             countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
             countLabel.adjustsFontForContentSizeCategory = true
+            countLabel.adjustsFontSizeToFitWidth = true
+            countLabel.minimumScaleFactor = 0.7
             countLabel.textColor = BearyColors.gray
             countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(tag.count)")
-            countLabel.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
 
             // v12：淡色轨道＋橙色渐变填充（浅橙→主橙），按占比宽，最小 4pt 可见。
             let track = UIView()
@@ -1366,6 +1370,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             track.backgroundColor = FancyV12.track
             track.layer.cornerRadius = 4 // beary-lint: allow
             track.heightAnchor.constraint(equalToConstant: 8).isActive = true
+            track.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
             let fill = OrangeGradientView()
             fill.translatesAutoresizingMaskIntoConstraints = false
             fill.layer.cornerRadius = 4 // beary-lint: allow
