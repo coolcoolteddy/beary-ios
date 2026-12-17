@@ -504,3 +504,200 @@ final class BearyGroupedSheetCardView: UIView {
         rowCount += 1
     }
 }
+
+// ===== 站内居中弹窗（UI 审查第二轮 15／16：系统 alert 迁移）=====
+// 与 BearyConfirmSheet 共用 Action 口径，差别只在呈现：卡片居中、
+// 背景压暗，点卡片外／读屏逃逸即取消（不跑任何回调），无「取消」钮。
+// 点按钮先关弹窗、关完再跑回调（回调里再弹页不叠层）；危险操作
+// 仍走 destructive 红钮。标题／说明走滚动区，大字号下不裁按钮。
+
+enum BearyCenterDialog {
+
+    static func show(from presenter: UIViewController, title: String, message: String?, actions: [BearyConfirmSheet.Action]) {
+        let presenter = BearyPlusGate.topPresenter(from: presenter)
+        guard presenter.presentedViewController == nil else {
+            presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+                show(from: presenter, title: title, message: message, actions: actions)
+            }
+            return
+        }
+        let dialog = BearyCenterDialogViewController(title: title, message: message, actions: actions)
+        dialog.modalPresentationStyle = .overFullScreen
+        dialog.modalTransitionStyle = .crossDissolve
+        presenter.present(dialog, animated: BearyMotion.animated(true))
+    }
+}
+
+private final class BearyCenterDialogViewController: UIViewController {
+
+    private let dialogTitle: String
+    private let dialogMessage: String?
+    private let dialogActions: [BearyConfirmSheet.Action]
+    private var resolved = false
+
+    private let cardView = UIView()
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let buttonStack = UIStackView()
+
+    init(title: String, message: String?, actions: [BearyConfirmSheet.Action]) {
+        self.dialogTitle = title
+        self.dialogMessage = message
+        self.dialogActions = actions
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.sheetScrim
+        let tap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped(_:)))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.backgroundColor = BearyColors.sheetBackground
+        cardView.layer.cornerRadius = BearyCorners.groupedCard
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.delaysContentTouches = false
+        cardView.addSubview(scrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
+        let hasTitle = !dialogTitle.isEmpty
+        if hasTitle {
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
+            titleLabel.text = dialogTitle
+            BearySheetChrome.configureTitle(titleLabel)
+            titleLabel.numberOfLines = 0
+            scrollContentView.addSubview(titleLabel)
+        }
+        let hasMessage = dialogMessage?.isEmpty == false
+        if hasMessage {
+            messageLabel.translatesAutoresizingMaskIntoConstraints = false
+            messageLabel.text = dialogMessage
+            messageLabel.font = BearyDynamicType.secondaryFont()
+            messageLabel.adjustsFontForContentSizeCategory = true
+            messageLabel.textColor = BearyColors.gray
+            messageLabel.numberOfLines = 0
+            scrollContentView.addSubview(messageLabel)
+        }
+
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.axis = .vertical
+        buttonStack.spacing = BearySpace.md
+        for (index, action) in dialogActions.enumerated() {
+            let button: BearyButton
+            switch action.style {
+            case .default:
+                button = BearyButton.sheetPrimary()
+            case .destructive:
+                button = BearyButton(style: .destructiveOutline(.regular))
+            case .cancel:
+                button = BearyButton(style: .secondaryOutline(.regular))
+            }
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.setTitle(action.title, for: .normal)
+            button.tag = index
+            button.isEnabled = action.isEnabled
+            button.alpha = action.isEnabled ? 1.0 : 0.4
+            button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+            button.bearyAddPressFeedback()
+            buttonStack.addArrangedSubview(button)
+            // 与确认底 sheet 同口径：固定高改最小高＋竖向内边距，大字号随字长高不裁字。
+            button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
+        }
+        cardView.addSubview(buttonStack)
+
+        let widthCap = cardView.widthAnchor.constraint(equalToConstant: 340)
+        widthCap.priority = UILayoutPriority(rawValue: 999)
+        let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
+        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        NSLayoutConstraint.activate([
+            cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            cardView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            cardView.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.xxl),
+            cardView.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.xxl),
+            widthCap,
+            scrollView.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.xxl),
+            scrollView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.xxl),
+            scrollView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.xxl),
+            scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor, constant: -BearySpace.lg),
+            scrollHeight,
+            scrollContentView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            scrollContentView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            scrollContentView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            scrollContentView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            scrollContentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            buttonStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.xxl),
+            buttonStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.xxl),
+            buttonStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.xxl),
+        ])
+        var above: UIView?
+        if hasTitle {
+            NSLayoutConstraint.activate([
+                titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor),
+                titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor),
+                titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor),
+            ])
+            above = titleLabel
+        }
+        if hasMessage {
+            NSLayoutConstraint.activate([
+                messageLabel.topAnchor.constraint(equalTo: above?.bottomAnchor ?? scrollContentView.topAnchor, constant: above == nil ? 0 : BearySpace.sm),
+                messageLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor),
+                messageLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor),
+            ])
+            above = messageLabel
+        }
+        if let above = above {
+            above.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor).isActive = true
+        } else {
+            scrollContentView.heightAnchor.constraint(equalToConstant: 0).isActive = true
+        }
+    }
+
+    @objc private func backgroundTapped(_ sender: UITapGestureRecognizer) {
+        let point = sender.location(in: view)
+        guard !cardView.frame.contains(point) else { return }
+        dismissWithoutAction()
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        dismissWithoutAction()
+        return true
+    }
+
+    private func dismissWithoutAction() {
+        guard !resolved else { return }
+        resolved = true
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    @objc private func actionTapped(_ sender: UIButton) {
+        guard !resolved, dialogActions.indices.contains(sender.tag) else { return }
+        resolved = true
+        let action = dialogActions[sender.tag]
+        dismiss(animated: BearyMotion.animated(true)) {
+            action.handler?()
+        }
+    }
+}
+
+extension BearyCenterDialogViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // 卡片内触摸（按钮／滚动）不进背景点按，免得误关。
+        !cardView.frame.contains(touch.location(in: view))
+    }
+}

@@ -233,33 +233,34 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         presentFieldPicker(for: Role.allCases[container.tag], from: container)
     }
 
+    /// 字段选择走列表式底 sheet（当前选择带选中态），无底部「取消」，
+    /// 抓手下滑／遮罩点按即取消、不改原选择。
     private func presentFieldPicker(for role: Role, from sourceView: UIView) {
-        let sheet = UIAlertController(
-            title: NSLocalizedString(role.localizationKey, comment: ""),
-            message: nil,
-            preferredStyle: .actionSheet)
+        var actions: [BearyConfirmSheet.Action] = []
         // 已被别的行占用的字段不再列出，避免同一列对应两个角色。
         // 文本结构例外：一个行种类可同时承担两个角色（标题行既是日期
         // 又是标题），这类结构不隐藏已被占用的字段。
         let taken = Set(selections.compactMap { $0.key == role ? nil : $0.value })
         for field in structure.fields where field == selections[role] || structure.allowsSharedFields || !taken.contains(field) {
-            sheet.addAction(UIAlertAction(title: field, style: .default) { [weak self] _ in
+            actions.append(BearyConfirmSheet.Action(title: field, style: .default, handler: { [weak self] in
                 self?.selections[role] = field
                 self?.refreshRows()
-            })
+            }, isSelected: field == selections[role]))
         }
-        sheet.addAction(UIAlertAction(
+        actions.append(BearyConfirmSheet.Action(
             title: NSLocalizedString("settings.import.manual_none", comment: ""),
-            style: .default
-        ) { [weak self] _ in
-            self?.selections[role] = nil
-            self?.refreshRows()
-        })
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = sourceView
-            popover.sourceRect = sourceView.bounds
-        }
-        present(sheet, animated: BearyMotion.animated(true))
+            style: .default,
+            handler: { [weak self] in
+                self?.selections[role] = nil
+                self?.refreshRows()
+            },
+            isSelected: selections[role] == nil
+        ))
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString(role.localizationKey, comment: ""),
+            message: nil,
+            actions: actions)
     }
 
     /// AI 识别重试：同结构同脱敏样本重跑映射；成功且可用就预填

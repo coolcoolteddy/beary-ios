@@ -842,17 +842,19 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
             return
         }
-        let alert = UIAlertController(
+        // 站内居中弹窗：无「取消」钮，点弹窗外／读屏逃逸即取消，
+        // 不发起也不记同意；同意钮才记同意并发起转录。
+        BearyCenterDialog.show(
+            from: presenter,
             title: NSLocalizedString("transcript.consent_title", comment: ""),
             message: NSLocalizedString("transcript.consent_message", comment: ""),
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: NSLocalizedString("transcript.consent_cancel", comment: ""), style: .cancel))
-        alert.addAction(UIAlertAction(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
-            self.startTranscription()
-        })
-        presenter.present(alert, animated: BearyMotion.animated(true))
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] in
+                    guard let self = self else { return }
+                    BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
+                    self.startTranscription()
+                },
+            ])
     }
 
     private func startTranscription() {

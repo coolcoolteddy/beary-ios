@@ -717,7 +717,8 @@ extension BearyComposerViewController {
     }
 
     /// 语音钮：发布中不接新录音；录音中不再接第二段；已有录音时不再接
-    /// 第二段（toast 说明，不静默替换）。出 action sheet「录音／从文件导入」。
+    /// 第二段（toast 说明，不静默替换）。出列表式底 sheet「录音／从文件导入」，
+    /// 无底部「取消」，抓手下滑／遮罩点按即取消。
     @objc func didTapVoice() {
         if isPublishing {
             showToast(message: NSLocalizedString(isEditMode ? "composer.voice.save_in_progress" : "composer.voice.publish_in_progress", comment: ""))
@@ -731,18 +732,14 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
             return
         }
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.voice.record", comment: ""), style: .default) { [weak self] _ in
-            self?.startVoiceRecording()
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.voice.import", comment: ""), style: .default) { [weak self] _ in
-            self?.presentVoiceImportPicker()
-        })
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = voiceToolButton
-            popover.sourceRect = voiceToolButton.bounds
-        }
-        present(sheet, animated: BearyMotion.animated(true))
+        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.record", comment: ""), style: .default) { [weak self] in
+                self?.startVoiceRecording()
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.import", comment: ""), style: .default) { [weak self] in
+                self?.presentVoiceImportPicker()
+            },
+        ])
     }
 
     /// 开始录音：先清旧录音行（失败重试也走这里重开），再起录音器；
