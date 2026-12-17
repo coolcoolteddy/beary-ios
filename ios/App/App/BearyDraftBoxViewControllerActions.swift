@@ -226,11 +226,11 @@ extension BearyDraftBoxViewController {
                       let currentCard = strongSelf.cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button else { return }
                 strongSelf.cardTapped(currentCard)
             },
-            BearyConfirmSheet.Action(title: NSLocalizedString("draftbox.delete", comment: ""), style: .destructive, iconName: "icon_trash") { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("draftbox.delete", comment: ""), style: .destructive, handler: { [weak self] in
                 guard let strongSelf = self,
                       let target = strongSelf.drafts.first(where: { $0.draftId == draftValue.draftId }) else { return }
                 strongSelf.deleteDraft(target)
-            },
+            }, iconName: "icon_trash"),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
     }
