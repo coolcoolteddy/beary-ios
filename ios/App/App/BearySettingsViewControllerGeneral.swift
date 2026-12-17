@@ -216,8 +216,15 @@ extension BearySettingsViewController {
             openPlusPage()
             return
         }
-        guard option.alternateName != UIApplication.shared.alternateIconName else { return }
-        UIApplication.shared.setAlternateIconName(option.alternateName) { [weak self, weak sender] error in
+        // 已是这一格（含季节内默认格正戴帽）点按无动作，别先摘帽
+        // 再被回前台对齐戴回、连弹两次系统弹窗。
+        guard !isCurrentAppIcon(option, current: UIApplication.shared.alternateIconName) else { return }
+        // 季节内选默认图标即戴帽（2026-12-18 Li 定）：直接切圣诞款，
+        // 一次系统弹窗到位，不先切默认再自动戴帽连弹两次。
+        let targetName = (option.alternateName == nil && BearyChristmasHat.isChristmasPeriod)
+            ? BearyChristmasHat.alternateIconName
+            : option.alternateName
+        UIApplication.shared.setAlternateIconName(targetName) { [weak self, weak sender] error in
             guard error == nil, let self, let sender else { return }
             BearyChristmasHat.noteManualIconSelection()
             self.refreshAppIconSelection(from: sender)
