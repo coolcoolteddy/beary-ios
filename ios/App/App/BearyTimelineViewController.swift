@@ -226,6 +226,8 @@ class BearyTimelineViewController: UIViewController {
 
     var calendarCache: [String: BearyCalendarMonthResponse] = [:]
     var calendarFetching: Set<String> = []
+    /// 本地现算合并在途月份（快照/缓存命中触发，防同月叠读盘）。
+    var calendarLocalMerging: Set<String> = []
     var calendarFailed: Set<String> = []
     /// r17-C1：已尝试过落盘恢复的月份 key（无文件时不再重复读盘；
     /// 账号切换清掉；invalidateStatsLine 不清——删缓存后走网络重拉，
@@ -386,6 +388,7 @@ class BearyTimelineViewController: UIViewController {
         // 统计会先闪在新号页上，直至网络回包纠正）。落盘按 uid 分桶不动，
         // 切号后恢复走新号自己的落盘（见 fetchCalendarMonthsForCurrentView）。
         calendarCache.removeAll()
+        calendarLocalMerging.removeAll()
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()
         // 切号清当前本与标签筛选：旧号的本与标签不得筛新号日记。

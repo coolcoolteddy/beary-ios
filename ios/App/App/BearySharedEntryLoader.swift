@@ -46,7 +46,8 @@ final class BearySharedEntryLoader {
         var resumeBefore: Int?
         var resumeBeforeId: String?
         var resumePage: Int
-        /// 来源：存档 / 网络 / 内存短缓存（仅用于区分，不作行为分支）。
+        /// 来源：存档 / 网络 / 内存短缓存。地图页据此区分半截存档
+        /// 先画（终态仍在途）与网络中途失败的部分结果。
         var source: Source
         enum Source { case archive, network, memory }
     }

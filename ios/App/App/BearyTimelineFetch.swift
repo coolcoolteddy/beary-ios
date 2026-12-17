@@ -116,11 +116,20 @@ extension BearyTimelineViewController {
                 hadOldRows: hadOldRows, completion: completion)
             return
         }
-        // 本地先行（批2 A）：空表冷启动先后台读本地桶画首屏，服务器
-        // 照常后台刷新合并；断网/401 时本地行留屏不进失败态。已有行
-        // 刷新不本地覆盖（免旧盘盖新行、滚动跳位）。
-        if timelineEntries.isEmpty, !BearyDevPreviewState.fakeEntriesEnabled {
-            paintLocalFirstPageIfEmpty(seq: seq)
+        // 本地先行（批2 A，二三轮 C 扩到已有快照/旧行）：空表冷
+        // 启动先后台读本地桶画首屏；已有行时首屏同样本地并集合并
+        // （复用 mergeLocalOnlyIntoTimeline 的 overlay：id 去重、
+        // 本地 updatedAt 更新者胜、本地已暗格摘行、本地独有并入），
+        // 快照后离线新写断网首屏也看得到。服务器照常后台刷新，
+        // 成功整表替换后同一 overlay 再并一次（幂等）；失败保留
+        // 合并结果不进失败态。合并走分区 diff 局部插删，不整表
+        // 覆盖、不拽滚动。
+        if !BearyDevPreviewState.fakeEntriesEnabled {
+            if timelineEntries.isEmpty {
+                paintLocalFirstPageIfEmpty(seq: seq)
+            } else {
+                mergeLocalOnlyIntoTimeline(seq: seq)
+            }
         }
         // 113：常规刷新（force 除外、已有行）先走 since 增量——新篇前插、
         // 旧篇不动、不跳顶；空表、force、游标取不到时走全量。

@@ -165,6 +165,10 @@ extension BearyDiaryMapViewController {
                 fetchInterrupted = fetchResumeBefore != nil
                 fetchFailedWithData = true
                 setStatusTextFaded(NSLocalizedString("map.network_seems_slow_showing_loaded", comment: ""))
+                // 半截存档先画时可能亮着骨架（无组），终态失败保图
+                // 须重刷清骨架行，列表与视角位置不动。
+                tableView.reloadData()
+                refreshListSheetSizing()
             }
             return
         }
@@ -176,6 +180,32 @@ extension BearyDiaryMapViewController {
         fetchResumeBeforeId = load.resumeBeforeId
         fetchResumePage = load.resumePage
         if load.isPartial {
+            // 半截存档先画（本地化二三轮 A）：加载器 deliverKeepingFlight
+            // 后网络终态仍在途、同 generation 再回包——partial 先落
+            // allEntries 聚合出图（不置完整/截断标记），不走静默重试
+            // （重试会换 generation 挂同一在途，终态失败时 partial 又
+            // 没落表、整页落失败页）。已有旧数据时不覆盖（旧图不比
+            // 半截存档旧），等终态全量替换；终态失败时 allEntries
+            // 已有 partial 图，走下方保图分支不进失败页；partial 无
+            // 可展示篇（全暗格/上锁滤掉）则保持骨架等终态，无
+            // partial 可保留时终态失败照旧进失败页。迟到 partial
+            // 由 startFreshLoad 的 generation 守卫丢弃，不盖新数据。
+            if load.source == .archive {
+                if allEntries.isEmpty, !fetchCollected.isEmpty {
+                    fetchCapped = false
+                    failureStateView.isHidden = true
+                    allEntries = fetchCollected
+                    regroupAndGeocode()
+                }
+                if groups.isEmpty {
+                    // 无组先保持骨架等终态（不亮假空态），重刷表
+                    // 让骨架行落位；终态分支再清骨架。
+                    isLoadingEntries = true
+                    tableView.reloadData()
+                    refreshListSheetSizing()
+                }
+                return
+            }
             // 中途失败同样先静默重拉失败页一次（已收页保留、游标即失败页），
             // 再败才按既有口径成表／保旧表＋留重试入口。
             if trySilentRetry(isPartial: true) { return }
@@ -197,9 +227,12 @@ extension BearyDiaryMapViewController {
                 }
             } else {
                 // 已有数据时网络失败不清空地图：保留已加载聚合，状态行明示；
-                // 失败态亮脚部重试，列表与视角位置不动。
+                // 失败态亮脚部重试，列表与视角位置不动（重刷只清
+                // 半截存档先画时可能亮着的骨架行）。
                 fetchFailedWithData = true
                 setStatusTextFaded(NSLocalizedString("map.network_seems_slow_showing_loaded", comment: ""))
+                tableView.reloadData()
+                refreshListSheetSizing()
             }
             return
         }
