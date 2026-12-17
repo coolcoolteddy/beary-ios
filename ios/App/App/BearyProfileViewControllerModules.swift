@@ -138,10 +138,15 @@ extension BearyProfileViewController {
         pastSelfThisDaySection.addArrangedSubview(pastSelfWaitingSection)
         pastSelfThisDaySection.addArrangedSubview(pastSelfDueNoteLabel)
         thisDayCard.contentStack.addArrangedSubview(pastSelfThisDaySection)
+        // UI 审查二轮 A10：固定 44 改最小 44＋竖向内边距，大字号随字长高；
+        // 默认 intrinsic 小于 44，视觉不变。
+        pastSelfComposeSubmitButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+        pastSelfComposeCancelButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+        pastSelfRevokeButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
         NSLayoutConstraint.activate([
-            pastSelfComposeSubmitButton.heightAnchor.constraint(equalToConstant: 44),
-            pastSelfComposeCancelButton.heightAnchor.constraint(equalToConstant: 44),
-            pastSelfRevokeButton.heightAnchor.constraint(equalToConstant: 44),
+            pastSelfComposeSubmitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            pastSelfComposeCancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            pastSelfRevokeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         pastSelfComposeView.onTextChange = { [weak self] text in
             self?.pastSelfThisDayDraft = text

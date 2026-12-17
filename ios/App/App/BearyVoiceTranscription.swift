@@ -584,8 +584,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         rowLabel.font = BearyDynamicType.secondaryFont()
         rowLabel.adjustsFontForContentSizeCategory = true
         rowLabel.textColor = BearyColors.ink
-        rowLabel.numberOfLines = 1
-        rowLabel.lineBreakMode = .byTruncatingTail
+        // UI 审查二轮 A9：状态行允许换行长高，不再单行截尾。
+        rowLabel.numberOfLines = 0
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = BearyColors.ink
         spinner.hidesWhenStopped = true
@@ -620,6 +620,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         insertButton.setTitleColor(BearyColors.gray, for: .disabled)
         insertButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         insertButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        // UI 审查二轮 A9：竖向内边距让 intrinsic 随字号长（默认约 34＜44，视觉不变）。
+        insertButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
         insertButton.addTarget(self, action: #selector(didTapInsert), for: .touchUpInside)
         insertButton.bearyAddPressFeedback()
 
@@ -643,14 +645,18 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            rowButton.heightAnchor.constraint(equalToConstant: 44),
+            // UI 审查二轮 A9：固定 44 改最小 44，上下留白约束逼行高随
+            // 标签 intrinsic 长；默认行高约 18＋上下 sm 小于 44，视觉不变。
+            rowButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             rowStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor),
             rowStack.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor),
+            rowStack.topAnchor.constraint(greaterThanOrEqualTo: rowButton.topAnchor, constant: BearySpace.sm),
+            rowStack.bottomAnchor.constraint(lessThanOrEqualTo: rowButton.bottomAnchor, constant: -BearySpace.sm),
             rowStack.centerYAnchor.constraint(equalTo: rowButton.centerYAnchor),
             chevronView.widthAnchor.constraint(equalToConstant: 16),
             chevronView.heightAnchor.constraint(equalToConstant: 16),
             textView.heightAnchor.constraint(equalToConstant: 132),
-            insertButton.heightAnchor.constraint(equalToConstant: 44),
+            insertButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 

@@ -186,7 +186,10 @@ extension BearySettingsViewController {
             content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            button.widthAnchor.constraint(equalToConstant: 76),
+            // UI 审查二轮 A7：固定宽 76 改最小宽，名称 intrinsic 更宽时
+            // （大字号／英文长名＋Plus 后缀）入口随字变宽，横滚排布不挤爆；
+            // 默认中文名宽小于 76，视觉不变。
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
         ])
         return button
     }

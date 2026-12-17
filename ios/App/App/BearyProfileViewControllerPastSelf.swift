@@ -694,9 +694,13 @@ extension BearyProfileViewController {
             cancelButton.bearyAddPressFeedback()
             buttonsRow.addArrangedSubview(submitButton)
             buttonsRow.addArrangedSubview(cancelButton)
+            // UI 审查二轮 A10：固定 44 改最小 44＋竖向内边距，大字号随字长高；
+            // 默认 intrinsic（16pt 行高约 20＋上下 sm）小于 44，视觉不变。
+            submitButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+            cancelButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
             NSLayoutConstraint.activate([
-                submitButton.heightAnchor.constraint(equalToConstant: 44),
-                cancelButton.heightAnchor.constraint(equalToConstant: 44),
+                submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             ])
             section.addArrangedSubview(buttonsRow)
         } else {
@@ -706,8 +710,9 @@ extension BearyProfileViewController {
             replyButton.addTarget(self, action: #selector(pastSelfReplyTapped(_:)), for: .touchUpInside)
             replyButton.bearyAddPressFeedback()
             section.addArrangedSubview(replyButton)
+            replyButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
             NSLayoutConstraint.activate([
-                replyButton.heightAnchor.constraint(equalToConstant: 44),
+                replyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             ])
         }
         return section

@@ -305,6 +305,8 @@ final class BearyEmailLoginViewController: UIViewController {
         // 左右 26、底 44、高 56（登录钮定版）；键盘弹出时底部约束再上抬遮挡高度（见键盘处理）。
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.titleLabel?.font = BearyDynamicType.buttonFont()
+        // UI 审查二轮 A3：竖向内边距让 intrinsic 随字号长（默认约 44＜56，视觉不变）。
+        actionButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: 0, bottom: BearySpace.md, right: 0)
         actionButton.layer.cornerRadius = BearyCorners.single
         actionButton.clipsToBounds = true
         actionButton.bearyAddPressFeedback()
@@ -322,7 +324,7 @@ final class BearyEmailLoginViewController: UIViewController {
             actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 26),
             actionButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -26),
             actionWidthEquality,
-            actionButton.heightAnchor.constraint(equalToConstant: 56),
+            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
             actionButtonBottom,
         ])
 

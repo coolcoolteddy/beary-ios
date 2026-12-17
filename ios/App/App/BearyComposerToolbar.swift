@@ -1643,13 +1643,40 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         button.backgroundColor = BearyColors.surface2
         button.layer.cornerRadius = BearyCorners.single
         button.tintColor = BearyColors.ink
-        button.setImage(BearyIconImages.image(named: "icon_wx_\(key)", pointSize: 28), for: .normal)
-        if let iconView = button.imageView {
-            iconViews.append((key: key, view: iconView))
-        }
-        button.setTitle(BearyText.weatherNames[key], for: .normal)
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.secondaryFont()
+        // UI 审查二轮 A8：原 titleEdgeInsets 上 44/左 -28＋imageEdgeInsets
+        // 上 -20 的固定偏移排版，大字号下名称被顶出格外。改图标＋名称
+        // 竖栈按 intrinsic 排版，格高改最小 84 随字长高；栈顶距 18、
+        // 图标名称间距 9 即原 edgeInsets 折算位置（图标顶 18、名称顶约
+        // 55），默认字号视觉不变。
+        let iconView = UIImageView(image: BearyIconImages.image(named: "icon_wx_\(key)", pointSize: 28))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        iconViews.append((key: key, view: iconView))
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.text = BearyText.weatherNames[key]
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.font = BearyDynamicType.secondaryFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 0
+        let contentStack = UIStackView(arrangedSubviews: [iconView, nameLabel])
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.spacing = 9 // beary-lint: allow（原 edgeInsets 折算的图标名称间距）
+        contentStack.alignment = .center
+        contentStack.isUserInteractionEnabled = false
+        button.addSubview(contentStack)
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 28),
+            iconView.heightAnchor.constraint(equalToConstant: 28),
+            contentStack.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            contentStack.topAnchor.constraint(equalTo: button.topAnchor, constant: 18),
+            contentStack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: BearySpace.xs),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -BearySpace.xs),
+        ])
         button.accessibilityLabel = BearyText.weatherNames[key]
         if key == selectedKey {
             button.layer.borderWidth = 1.5
@@ -1667,10 +1694,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         button.tag = order.firstIndex(of: key) ?? 0
         button.addTarget(self, action: #selector(cellTapped(_:)), for: .touchUpInside)
         button.bearyAddPressFeedback()
-        button.heightAnchor.constraint(equalToConstant: 84).isActive = true
-        // 图标在上、名称在下。
-        button.titleEdgeInsets = UIEdgeInsets(top: 44, left: -28, bottom: 0, right: 0) // beary-lint: allow
-        button.imageEdgeInsets = UIEdgeInsets(top: -20, left: 0, bottom: 0, right: 0) // beary-lint: allow
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
         return button
     }
 
