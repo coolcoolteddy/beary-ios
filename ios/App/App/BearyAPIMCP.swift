@@ -65,12 +65,13 @@ enum BearyMCPKeyMetadataCache {
         guard let accountId = accountId, let url = fileURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
               let items = try? JSONDecoder().decode([MCPKeyItem].self, from: data) else { return nil }
-        return items
+        // 已作废的不再显示（2026-12-17 Li 定）：存量缓存里的作废行读时滤掉。
+        return items.filter { $0.revokedAt == nil }
     }
 
     static func save(items: [MCPKeyItem], accountId: Int?) {
         guard let accountId = accountId, let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(items) else { return }
+              let data = try? JSONEncoder().encode(items.filter { $0.revokedAt == nil }) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
@@ -95,8 +96,11 @@ extension BearyAPI {
                 completion(.failure(.network(e)))
                 return
             }
-            if let data = data, let resp = try? self.decoder.decode(MCPKeyListResponse.self, from: data) {
+            if let data = data, var resp = try? self.decoder.decode(MCPKeyListResponse.self, from: data) {
                 if resp.ok == true {
+                    // 已作废的不再列表显示（2026-12-17 Li 定）：服务端
+                    // 旧版仍回作废行时本机先滤，计数与缓存同口径。
+                    resp.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
                     // 元数据落盘（完整 key 不在列表回包里，永不落盘）。
                     BearyMCPKeyMetadataCache.save(items: resp.keys ?? [], accountId: self.authAccountId)
                     completion(.success(resp))
