@@ -19,7 +19,7 @@ final class BearyAcknowledgementsViewController: BearySettingsSubpageViewControl
         super.viewDidLoad()
         var rows: [UIView] = []
         for (index, entry) in BearyAcknowledgements.entries.enumerated() {
-            let detail = "\(entry.licenseName)\n\(entry.copyright)\n\(entry.url)"
+            let detail = "\(entry.licenseName)\n\(entry.copyright)"
             let content = bearySettingsNavContent(title: entry.name, detail: detail)
             let button = BearySettingsUI.makeCoverButton(accessibilityLabel: entry.name, target: self, action: #selector(entryRowTapped(_:)))
             button.tag = index
