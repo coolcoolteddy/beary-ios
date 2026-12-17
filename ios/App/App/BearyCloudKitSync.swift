@@ -134,6 +134,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.engineZoneReady = false
             self.mirror = [:]
             self.bookmarkMirror = [:]
+            self.trashMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -635,6 +636,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
     private var bookmarkMirror: [String: CKRecord] = [:]
+    /// 回收站镜像：entry id -> 最新 zone 回收站记录（批3 D）。
+    private var trashMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
@@ -668,6 +671,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("bookmark-") else { return nil }
         return String(name.dropFirst("bookmark-".count))
+    }
+
+    private func trashId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("trash-") else { return nil }
+        return String(name.dropFirst("trash-".count))
     }
 
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
@@ -1045,11 +1054,92 @@ extension BearyCloudKitSync {
     }
 
     func fetchTrash(before: String?, beforeId: String?, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
-        // P1 回收站不同步（P2）：绝不回空页——空页会被 finishTrashRun 当成
-        // “回收站已空”写盘、清空本机回收站。iCloud 路的 kick 会跳过回收
-        // 站腿，所以这里正常走不到；走到即失败，不撒谎。
-        completion(.failure(.network(NSError(domain: "BearyCloudKitSync", code: 1,
-                                             userInfo: [NSLocalizedDescriptionKey: "trash sync is not available on the iCloud road (P2)"]))))
+        // iCloud 回收站腿（本地化批3 D）：先推后拉同收藏腿——
+        // 本地回收站先推 TrashEntry 记录、彻底删除墓碑与已恢复
+        // 篇的旧回收站记录删掉，再拉镜像回全集分页。任一步失败
+        // 整轮失败，绝不回不完整集合（finishTrashRun 以拉取
+        // 全集为准写盘，不完整会清本机回收站）。
+        Task {
+            do {
+                let items = try await pushThenPullTrash()
+                let sorted = items.sorted {
+                    ($0.deletedAt ?? 0, $0.id) > ($1.deletedAt ?? 0, $1.id)
+                }
+                var page = sorted
+                if let before, let beforeMs = Int(before), let beforeId {
+                    page = sorted.filter {
+                        ($0.deletedAt ?? 0, $0.id) < (beforeMs, beforeId)
+                    }
+                }
+                completion(.success(TrashPage(items: Array(page.prefix(50)),
+                                              hasMore: page.count > 50)))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    private func pushThenPullTrash() async throws -> [TrashItem] {
+        try await ensureEngine()
+        try await pullLatest()
+        let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        let localIds = Set(localTrash.map { $0.id })
+        // 本地回收站推上云（只留本机/本地独有不推：前者永不进
+        // 同步腿，后者 finalize 本地保留、推了会与保留集重复）。
+        for item in localTrash where !item.isDeviceOnly && !item.isLocalOrigin {
+            if let existing = stateLock.withLock({ trashMirror[item.id] }) {
+                let remoteDeletedAt = (existing["deletedAt"] as? NSNumber)?.int64Value ?? 0
+                if Int64(item.deletedAt ?? 0) >= remoteDeletedAt {
+                    BearyCloudKitRecord.update(existing, withTrash: item)
+                    enqueueSave(existing)
+                }
+            } else if let record = BearyCloudKitRecord.record(forTrash: item) {
+                enqueueSave(record)
+            }
+        }
+        // 云上回收站记录本地已无：彻底删除墓碑或篇已恢复（本地
+        // 日记在位）才删云记录；两者皆非（他端刚删、本机还没
+        // 拉到）保留，拉回进本机回收站。
+        let purgeIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        let localEntryIds = Set((BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
+            .compactMap { $0.id })
+        let mirrorIds = stateLock.withLock { Array(trashMirror.keys) }
+        for entryId in mirrorIds where !localIds.contains(entryId) {
+            if purgeIds.contains(entryId) || localEntryIds.contains(entryId) {
+                enqueueDeleteTrash(entryId: entryId)
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
+        let records = stateLock.withLock { Array(trashMirror.values) }
+        var items: [TrashItem] = []
+        for record in records {
+            guard let item = BearyCloudKitRecord.trashItem(from: record) else {
+                // 坏记录整轮失败，不回不完整集合清本机回收站。
+                throw APIError.network(NSError(
+                    domain: "BearyCloudKitSync", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "trash record undecodable"]))
+            }
+            if !purgeIds.contains(item.id) { items.append(item) }
+        }
+        // 本地刚推的若镜像还没回（发送成功 delegate 已更新
+        // 镜像，正常在内），缺失时以本地版补齐，不回缺集。
+        let returnedIds = Set(items.map { $0.id })
+        for item in localTrash where !item.isDeviceOnly && !item.isLocalOrigin
+        && !returnedIds.contains(item.id) && !purgeIds.contains(item.id) {
+            items.append(item)
+        }
+        return items
+    }
+
+    private func enqueueDeleteTrash(entryId: String) {
+        let id = CKRecord.ID(recordName: BearyCloudKitRecord.trashRecordName(entryId: entryId),
+                             zoneID: BearyCloudKitRecord.zoneID())
+        stateLock.withLock {
+            pendingSaves.removeValue(forKey: id)
+            pendingDeletes.insert(id)
+            engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
+        }
     }
 
     /// 先推后拉（本方法的核心不变量）：
@@ -1468,8 +1558,19 @@ extension BearyCloudKitSync {
     }
 
     func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        // P1 没有 TrashEntry 记录：彻底删除即删对应的 DiaryEntry zone 记录。
-        deleteEntry(id: id, completion: completion)
+        // 彻底删除：DiaryEntry 与 TrashEntry 两条 zone 记录都删
+        // （批3 D）；回收站记录删除失败不挡日记记录删除，
+        // 下轮回收站腿凭 purge 墓碑重试删。
+        Task {
+            do {
+                try await ensureEngine()
+                enqueueDeleteTrash(entryId: id)
+                try? await sendPending()
+            } catch {
+                // 墓碑兜底重试，不在此报错。
+            }
+            deleteEntry(id: id, completion: completion)
+        }
     }
 
     /// 删 zone 记录：镜像里没有即 zone 里（几乎）没有，先拉一次确认，
@@ -1742,6 +1843,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = modification.record
                     } else if let bookmarkId = bookmarkId(from: modification.record.recordID) {
                         bookmarkMirror[bookmarkId] = modification.record
+                    } else if let trashId = trashId(from: modification.record.recordID) {
+                        trashMirror[trashId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
                         profileAssetsMirror = modification.record
                     }
@@ -1751,6 +1854,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: deletion.recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if let trashId = trashId(from: deletion.recordID) {
+                        trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
                         profileAssetsMirror = nil
                     }
@@ -1770,6 +1875,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = record
                     } else if let bookmarkId = bookmarkId(from: record.recordID) {
                         bookmarkMirror[bookmarkId] = record
+                    } else if let trashId = trashId(from: record.recordID) {
+                        trashMirror[trashId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
                         profileAssetsMirror = record
                     }
@@ -1781,6 +1888,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if let trashId = trashId(from: recordID) {
+                        trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(recordID) {
                         profileAssetsMirror = nil
                     }

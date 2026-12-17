@@ -292,7 +292,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - Sync-loop wiring (stub transport, real BearyEntrySync loop)
 
-    func testICloudKickSkipsTrashLegAndSyncsDiary() {
+    func testICloudKickRunsTrashLegAndSyncsDiary() {
         let serverEntries = [
             BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000),
             BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000),
@@ -312,16 +312,17 @@ final class BearyCloudKitSyncTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         BearyEntrySync.shared.kickIfNeeded(userId: accountId)
-        // Full real sync loop through the diary leg only; 15s flakes on a
+        // Full real sync loop through diary + trash legs; 15s flakes on a
         // loaded CI runner (same allowance as the LAN full-kick test).
         wait(for: [syncedExpectation], timeout: 60)
 
         let stored = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
         XCTAssertEqual(stored?.map { $0.id }, ["e2", "e1"])
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: accountId))
-        // Trash leg never ran on the iCloud road (P2): the stub's fetchTrash
-        // was never called, and the combined date is diary-only (not nil).
-        XCTAssertFalse(stub.fetchTrashCalled)
+        // Trash leg runs on the iCloud road (batch3 D): the stub's
+        // fetchTrash was called and returned an empty page, so the
+        // combined state still reaches .synced with a combined date.
+        XCTAssertTrue(stub.fetchTrashCalled)
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: accountId)?.count ?? 0, 0)
         XCTAssertNotNil(BearyEntrySync.shared.lastCombinedSyncDate())
         XCTAssertEqual(BearyEntrySync.shared.currentRoadKind, .iCloud)
@@ -425,7 +426,7 @@ private final class StubICloudTransport: BearySyncTransport {
 
     func fetchTrash(before: String?, beforeId: String?, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
         fetchTrashCalled = true
-        completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
+        completion(.success(TrashPage(items: [], hasMore: false)))
     }
 
     func publishEntry(

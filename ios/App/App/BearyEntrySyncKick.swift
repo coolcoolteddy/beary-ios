@@ -164,11 +164,8 @@ extension BearyEntrySync {
             if userId == BearyGuestLANIdentity.accountId && road.transport == nil { return }
             // 本地路不发任何服务端请求：两条腿都不跑；补拉待办照常排空
             // （本地数据已在盘上）、组合态照常更新（显“使用本地内容”）。
-            // iCloud 路不跑回收站腿（P2）：旧回收站失败态不带进本轮，
-            // 否则一次 LAN 回收站失败会让之后所有 iCloud 轮次都显失败。
-            if road.kind == .iCloud {
-                self.trashFailedAccountId = nil
-            }
+            // iCloud 回收站腿已补齐（本地化批3 D，TrashEntry 记录
+            // 先推后拉），与 LAN/WebDAV 同跑。
             // outbox 播种与退避门（本地化批2支5）：日记腿开跑前按
             // 现场重算集合播种持久脏表（localOrigin 非只留本机 =
             // 待推、回收站＋只留本机 = 待删对端副本）；非手动
@@ -241,9 +238,8 @@ extension BearyEntrySync {
                 self.fetchDiaryPage(run: diaryRun)
             }
             // 回收站腿：同批触发，失败不拖日记腿，下次 kick 独立重跑。
-            // 本地路不跑；iCloud 路不跑（回收站同步是 P2，iCloud 的
-            // fetchTrash 直接失败，跑了只会记失败态）。
-            if road.kind != .local && road.kind != .iCloud && self.trashSyncingAccountId != userId && self.trashSyncedAccountIdThisLaunch != userId {
+            // 本地路不跑；iCloud 路已补齐（批3 D）同跑。
+            if road.kind != .local && self.trashSyncingAccountId != userId && self.trashSyncedAccountIdThisLaunch != userId {
                 self.trashSyncingAccountId = userId
                 self.trashFailedAccountId = nil
                 self.trashFailureReasonText = nil
