@@ -175,6 +175,8 @@ final class BearySettingsViewController: UIViewController {
     var accountDisclosure: SettingsDisclosure?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
+    /// UID 页底行（2026-12-17 Li 定：UID 挪设置页底部，只读）。
+    let uidFooterLabel = UILabel()
 
 
     // Plus 分组

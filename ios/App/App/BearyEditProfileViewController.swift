@@ -406,7 +406,9 @@ class BearyEditProfileViewController: UIViewController {
         //（私信页口径：三通知全齐，帧转视图坐标后算实际遮挡，浮动键盘不按全高垫）。
         nameField.delegate = self
         signatureField.delegate = self
-        handleField.delegate = self
+        // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，只读展示。
+        handleField.isEnabled = false
+        handleField.textColor = BearyColors.gray
         nameField.returnKeyType = .next
         signatureField.returnKeyType = .next
         handleField.returnKeyType = .done
