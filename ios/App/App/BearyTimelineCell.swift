@@ -315,6 +315,16 @@ final class BearyTimelineCell: UITableViewCell {
     private let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
+    /// 轮播出血占位（2026-12-17 Li 定首页轮播两侧不留空隙，照详情
+    /// buildImages 同款）：占位进 cardStack 撑高／定间距，图片条本体挂
+    /// cardView、上下钉占位，左右两套约束按档切换——轮播档贴
+    /// cardView 两缘（窄屏即屏宽、宽屏即 600 列宽），其余档贴
+    /// cardStack 两缘（正文列宽不变）。
+    private let thumbsPlaceholder = UIView()
+    private var thumbsColumnLeading: NSLayoutConstraint?
+    private var thumbsColumnTrailing: NSLayoutConstraint?
+    private var thumbsBleedLeading: NSLayoutConstraint?
+    private var thumbsBleedTrailing: NSLayoutConstraint?
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private var thumbsStackHeightConstraint: NSLayoutConstraint?
     private var thumbHeightConstraints: [NSLayoutConstraint] = []
@@ -496,7 +506,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, thumbsScrollView, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -509,7 +519,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
         cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
-        cardStack.setCustomSpacing(12, after: thumbsScrollView)
+        cardStack.setCustomSpacing(12, after: thumbsPlaceholder)
         cardStack.setCustomSpacing(12, after: carouselDotsView)
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
         cardStack.setCustomSpacing(12, after: inlineGridView)
@@ -518,6 +528,12 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(12, after: footStack)
         cardStackReference = cardStack
         cardView.addSubview(cardStack)
+        // 图片条本体挂 cardView（占位在栈内撑高）；后加于 cardStack、
+        // 先于 lockBlurView，上锁泡沫仍盖得住图片区。
+        thumbsPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        thumbsPlaceholder.isUserInteractionEnabled = false
+        thumbsPlaceholder.isAccessibilityElement = false
+        cardView.addSubview(thumbsScrollView)
         // 日记上锁遮罩：后加即在 cardStack 之上（layoutSubviews 里再提到最前）。
         lockBlurView.translatesAutoresizingMaskIntoConstraints = false
         lockBlurView.isHidden = true
@@ -530,7 +546,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardTopConstraint?.isActive = true
         cardStackTopConstraint?.isActive = true
         NSLayoutConstraint.activate([
-            // 对称分割线式：卡片左 0＋栈内边距 16，正文左线 16、右 -16；
+            // 对称分割线式：卡片左右贴齐（轮播出血用）＋栈左 16／右 -32，正文几何不变；
             // 115 批：内容到底线顶留白由 20pt 改 12pt（与首页 12pt 对齐），只改栈底
             // 14 → 6：内容到底线顶留白 = 栈底 6 + 列底 8 − 线高 1 = 13pt（线改细后 +1）；
             // 分割线钉 cell 底缘、
@@ -538,14 +554,14 @@ final class BearyTimelineCell: UITableViewCell {
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             dividerView.heightAnchor.constraint(equalToConstant: 0.5),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
-            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
+            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -32),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
             // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
             // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方
@@ -561,8 +577,17 @@ final class BearyTimelineCell: UITableViewCell {
             timelineLocationIconView.heightAnchor.constraint(equalToConstant: 13),
         ])
         // 无图时把图片条高度约束压到 0（只靠 hidden 不够：显式高度约束仍会撑开 stack）。
-        thumbsHeightConstraint = thumbsScrollView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
+        thumbsHeightConstraint = thumbsPlaceholder.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
         thumbsHeightConstraint?.isActive = true
+        thumbsColumnLeading = thumbsScrollView.leadingAnchor.constraint(equalTo: cardStack.leadingAnchor)
+        thumbsColumnTrailing = thumbsScrollView.trailingAnchor.constraint(equalTo: cardStack.trailingAnchor)
+        thumbsBleedLeading = thumbsScrollView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor)
+        thumbsBleedTrailing = thumbsScrollView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor)
+        NSLayoutConstraint.activate([
+            thumbsScrollView.topAnchor.constraint(equalTo: thumbsPlaceholder.topAnchor),
+            thumbsScrollView.bottomAnchor.constraint(equalTo: thumbsPlaceholder.bottomAnchor),
+        ])
+        updateThumbsBleedConstraints(carousel: false)
         installImageStripPinch()
         // 揭示态退后台清账后在屏卡重新糊上（selector 观察者随 dealloc 自动摘）。
         NotificationCenter.default.addObserver(
@@ -572,6 +597,15 @@ final class BearyTimelineCell: UITableViewCell {
 
     required init?(coder: NSCoder) {
         return nil
+    }
+
+    /// 图片条左右约束切换：轮播档贴 cardView 两缘出血，其余档贴
+    /// cardStack 两缘。configure 定档时调一次。
+    private func updateThumbsBleedConstraints(carousel: Bool) {
+        thumbsColumnLeading?.isActive = !carousel
+        thumbsColumnTrailing?.isActive = !carousel
+        thumbsBleedLeading?.isActive = carousel
+        thumbsBleedTrailing?.isActive = carousel
     }
 
     /// 审计-时间线：320pt 下天气/心情行隐藏为已知取舍（有意降级，非 bug），不另做双行搬运。
@@ -1079,16 +1113,18 @@ final class BearyTimelineCell: UITableViewCell {
         let useCarousel = !locked && BearyImageLayout.current == .carousel && imageKeys.count > 1
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
+        thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
+        updateThumbsBleedConstraints(carousel: useCarousel)
         // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
-        // 所有页同高滑动不跳；横列／单图仍 216。时间线不撑屏宽
-        // （左侧时间轴保持现状），页宽即列宽。
+        // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
+        // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
         let carouselPageWidth = thumbsScrollView.bounds.width
         let stripHeight = (useGrid || imageKeys.isEmpty) ? 0
             : (useCarousel ? BearyImageStrip.carouselHeight(pageWidth: carouselPageWidth) : BearyImageStrip.height)
         thumbsHeightConstraint?.constant = stripHeight
         thumbsStackHeightConstraint?.constant = max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
-        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsScrollView)
+        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsPlaceholder)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
             let imageView = BearyTimelineThumbImageView()
@@ -1096,7 +1132,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 轮播完整显示不裁切（aspect fit＋暖底），横列仍 fill。
             imageView.contentMode = useCarousel ? .scaleAspectFit : .scaleAspectFill
             imageView.clipsToBounds = true
-            imageView.layer.cornerRadius = BearyCorners.single
+            imageView.layer.cornerRadius = useCarousel ? 0 : BearyCorners.single
             imageView.backgroundColor = useCarousel ? BearyColors.carouselBackdrop : BearyColors.surface2
             // N7：主图条点按接灯箱（UIImageView 默认不接收触摸，必须显式开启；
             // 手势会截获此次点按，行点按进详情不再触发）。tag 记下标，
