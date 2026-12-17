@@ -93,6 +93,30 @@ extension BearyTimelineViewController {
         // 失败时已有本地圆点不标失败。
         fetchLocalCalendarMonth(key: key)
         calendarFetching.insert(key)
+        // 本地存档完整时不打服务器（本地化第四批）：上方本地现算
+        // 已按完整性整月纠正；不完整才后台合并补旧月历。
+        let gateUid = SessionManager.shared.currentUser?.id
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async {
+                guard let self = self,
+                      SessionManager.shared.currentUser?.id == gateUid else {
+                    // 切号期间旧请求作废后为新账号重发该月，不留空白。
+                    self?.calendarFetching.remove(key)
+                    self?.fetchCalendarMonth(key: key, force: true)
+                    return
+                }
+                if localComplete {
+                    self.calendarFetching.remove(key)
+                    return
+                }
+                self.fetchCalendarMonthFromServer(key: key)
+            }
+        }
+    }
+
+    private func fetchCalendarMonthFromServer(key: String) {
         let requestUid = SessionManager.shared.currentUser?.id
         BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
             DispatchQueue.main.async {
