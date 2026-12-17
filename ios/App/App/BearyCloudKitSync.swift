@@ -1586,7 +1586,7 @@ extension BearyCloudKitSync {
                         DecodingError.Context(codingPath: [], debugDescription: "publishEntry clientReq is empty")))))
                     return
                 }
-                let createdAt = Self.createdAtMs(date: date, timeZoneName: timeZoneName, published: published)
+                let createdAt = Self.createdAtMs(date: date, timeZoneName: timeZoneName)
                 guard let entry = Self.entryFromPublishParams(
                     content: content, images: images, weather: weather, quoteId: quoteId,
                     mentionedUserId: mentionedUserId, title: title, clientReq: clientReq,
@@ -1870,8 +1870,8 @@ extension BearyCloudKitSync {
 extension BearyCloudKitSync {
 
     /// publishEntry 参数 -> Entry（id = clientReq，确定性、重发去重）。
-    /// createdAt：published 指定即用；否则 date（YYYY-MM-DD）取该日在
-    /// tzName 下的中午 12 点（避开 DST／日起点边界）；都没有即现在。
+    /// createdAt 由调用方算好传入（date 指定日取中午、否则现在；
+    /// published 是可见性旗标不是时间戳，见 createdAtMs）。
     private static func entryFromPublishParams(
         content: String, images: [String], weather: String?, quoteId: String?,
         mentionedUserId: Int?, title: String?, clientReq: String,
@@ -1913,8 +1913,11 @@ extension BearyCloudKitSync {
         return entry
     }
 
-    private static func createdAtMs(date: String?, timeZoneName: String?, published: Int?) -> Int {
-        if let published { return published }
+    /// 创建时间：date 指定日取当天中午，否则现在。
+    /// published 是可见性旗标（0 私密／1 公开），不是时间戳——
+    /// 旧版误拿它当毫秒时间，新篇 createdAt 落成 0／1 沉到
+    /// 1970 年，时间线里发完即消失（2026-12-17 纯图片篇实证）。
+    private static func createdAtMs(date: String?, timeZoneName: String?) -> Int {
         if let date, let noon = noonMs(of: date, timeZoneName: timeZoneName) { return noon }
         return Int(Date().timeIntervalSince1970 * 1000)
     }
