@@ -145,15 +145,9 @@ extension BearyDraftBoxViewController {
         }
     }
 
-    /// 第一轮审计 21：草稿份数变化时 0.18s opacity 交叉淡变
-    /// （BearyMotion.micro，许愿墙票数同款 transitionCrossDissolve）；
-    /// 数值未变、减动效开、或视图未进窗口时直设终值。
-    func setSubLabelCountText(_ text: String) {
-        guard subLabel.text != text, !UIAccessibility.isReduceMotionEnabled, subLabel.window != nil else {
-            subLabel.text = text
-            return
-        }
-        UIView.transition(with: subLabel, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: { self.subLabel.text = text })
+    /// v3：份数并入标题行灰字；0 份／失败态不显份数。
+    func updateDraftCountLabel() {
+        countLabel.text = (!draftsLoadFailed && !drafts.isEmpty) ? String(drafts.count) : nil
     }
 
     /// 草稿卡复用签名：卡面可见字段（标题/摘要/时间/图数与 key/写给/
@@ -200,8 +194,7 @@ extension BearyDraftBoxViewController {
             }
         }
         if draftsLoadFailed {
-            subLabel.text = nil
-            BearyMotion.setHidden(true, on: subWrap)
+            updateDraftCountLabel()
             let failedStateView = BearyStateView()
             failedStateView.translatesAutoresizingMaskIntoConstraints = false
             // 两种失败态文案分开：损坏态讲清清除结果（删坏 v3 文件、只留 .bak，
@@ -223,18 +216,14 @@ extension BearyDraftBoxViewController {
             return
         }
         if drafts.isEmpty {
-            subLabel.text = nil
-            BearyMotion.setHidden(true, on: subWrap)
+            updateDraftCountLabel()
             // 审查 G16：草稿箱空态同款统一（熊脸＋标题＋「去写一篇」，走「新建日记」同路）。
             let emptyStateView = BearyEmptyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
             emptyStateView.configure(title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: NSLocalizedString("draftbox.empty.subtitle", comment: ""), actionTitle: NSLocalizedString("draftbox.empty.action", comment: ""), onAction: { [weak self] in self?.newDraftTapped() })
             listStack.addArrangedSubview(emptyStateView)
         } else {
-            BearyMotion.setHidden(false, on: subWrap)
-            // Q10：App 草稿只存本机，副文案改“仅保存在本设备”
-            //（原网页口径“仅保存在当前浏览器”不适用于 App 本机存储）。
-            setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
+            updateDraftCountLabel()
             for draftValue in drafts {
                 if let reused = reusableCards[draftValue.draftId],
                    reused.signature == draftCardSignature(draftValue) {
@@ -268,263 +257,137 @@ extension BearyDraftBoxViewController {
     }
 
     func makeCard(for draftValue: BearyDraft) -> UIButton {
+        // v3 更轻版（2026-12-17）：去卡底改分隔线行，只留标题＋时间；
+        // 正常态不报「已保存」，异常态第二行红字，发布失败整行点按重试。
         let card = UIButton(type: .custom)
-        card.backgroundColor = BearyColors.surface1
-        card.layer.borderWidth = 0
-        card.layer.cornerRadius = BearyCorners.single
+        card.backgroundColor = .clear
         card.addTarget(self, action: #selector(cardTapped(_:)), for: .touchUpInside)
         card.bearyAddRowPressFeedback()
 
-        let inner = UIStackView()
-        inner.axis = .vertical
-        inner.spacing = 6 // beary-lint: allow
-        inner.alignment = .fill
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            inner.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
-            inner.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            inner.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-        ])
+        let titleText = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = bodyPreviewText(for: draftValue)
+        let headlineText = titleText.isEmpty ? summary : titleText
+        let headlineLabel = UILabel()
+        headlineLabel.font = BearyDynamicType.cardTitleFont()
+        headlineLabel.adjustsFontForContentSizeCategory = true
+        headlineLabel.textColor = BearyColors.ink
+        headlineLabel.numberOfLines = 1
+        headlineLabel.lineBreakMode = .byTruncatingTail
+        headlineLabel.textAlignment = .left
+        headlineLabel.attributedText = BearyText.inlineAttributedText(from: headlineText, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: draftValue.images.compactMap { $0.serverKey })
+        let headlineGIFOverlay = BearyInlineGIFOverlay()
+        headlineGIFOverlay.attach(to: headlineLabel, gifKeys: draftValue.images.compactMap { $0.serverKey })
+        cardGIFOverlays[ObjectIdentifier(card)] = [headlineGIFOverlay]
 
-        let topRow = UIStackView()
-        topRow.axis = .horizontal
-        topRow.spacing = BearySpace.sm // beary-lint: allow
-        topRow.alignment = .center
-        let timeLabel = UILabel()
-        timeLabel.text = draftTimeText(updatedAtSeconds: draftValue.updatedAt)
-        timeLabel.font = BearyDynamicType.captionFont()
-        timeLabel.adjustsFontForContentSizeCategory = true
-        // 113：卡片时间改全 App 时间文案同款灰（此前误用蓝）；同卡“草稿已保存”
-        // 状态行蓝色不动（见下方 saveStatus 分支）。
-        timeLabel.textColor = BearyColors.gray
-        topRow.addArrangedSubview(timeLabel)
-        let spacer = UIView()
-        topRow.addArrangedSubview(spacer)
-        if !draftValue.images.isEmpty {
-            let imageRow = UIStackView()
-            imageRow.axis = .horizontal
-            imageRow.spacing = BearySpace.xs // beary-lint: allow
-            imageRow.alignment = .center
-            if let photoImage = BearyIconImages.image(named: "icon_image", pointSize: 12) {
-                let photoView = UIImageView(image: photoImage)
-                photoView.tintColor = BearyColors.gray
-                photoView.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([
-                    photoView.widthAnchor.constraint(equalToConstant: 12),
-                    photoView.heightAnchor.constraint(equalToConstant: 12),
-                ])
-                imageRow.addArrangedSubview(photoView)
+        // 第二行：时间为主；正在写／写给／图数作灰字后缀同行（不另起行），
+        // 异常状态替换后缀并转红。正常已保存不写。
+        let status = saveStatus(for: draftValue)
+        var metaParts = [draftTimeText(updatedAtSeconds: draftValue.updatedAt)]
+        var metaIsFailure = false
+        if let failureMessage = draftValue.lastPublishFailure {
+            metaParts.append(failureMessage)
+            metaIsFailure = true
+        } else if status == .failed || status == .unreadable {
+            metaParts.append(saveStatusText(status))
+            metaIsFailure = true
+        } else {
+            if let current = currentDraftId, current == draftValue.draftId {
+                metaParts.append(NSLocalizedString("draftbox.writing", comment: ""))
             }
-            let countLabel = UILabel()
-            countLabel.text = String(draftValue.images.count)
-            countLabel.font = BearyDynamicType.numberFont()
-            countLabel.adjustsFontForContentSizeCategory = true
-            countLabel.textColor = BearyColors.gray
-            imageRow.addArrangedSubview(countLabel)
-            topRow.addArrangedSubview(imageRow)
+            if let recipientName = draftValue.recipientName, !recipientName.isEmpty {
+                metaParts.append("@" + recipientName)
+            }
+            if !draftValue.images.isEmpty {
+                metaParts.append(String(format: NSLocalizedString("draftbox.summary_images", comment: ""), draftValue.images.count))
+            }
+            if status == .partial {
+                metaParts.append(saveStatusText(status))
+            }
         }
-        // 卡片操作钮（网页 .df-trash 同款）：删除钮本地删卡；打开只走整卡点按。
-        // 展示审计 G5-10：删除钮由红色弱化为灰色——每卡顶行常驻红色钮是全卡
-        // 最抢眼的元素，喧宾夺主；左滑删除已存在，弱化后仍保留常驻钮（44 热区
-        // 与无障碍名不动），不只留左滑。
+        let metaLabel = UILabel()
+        metaLabel.text = metaParts.joined(separator: " · ")
+        metaLabel.font = BearyDynamicType.captionFont()
+        metaLabel.adjustsFontForContentSizeCategory = true
+        metaLabel.textColor = metaIsFailure ? BearyColors.destructiveText : BearyColors.gray
+        metaLabel.numberOfLines = 1
+        metaLabel.lineBreakMode = .byTruncatingTail
+
+        let textColumn = UIStackView(arrangedSubviews: [headlineLabel, metaLabel])
+        textColumn.axis = .vertical
+        textColumn.spacing = BearySpace.xs
+        textColumn.alignment = .fill
+        textColumn.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(textColumn)
+
+        // 删除钮：官方 icon_trash，44×44 热区，灰色弱化（口径不变）。
         let deleteButton = UIButton(type: .custom)
         if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 24) {
             deleteButton.setImage(trashImage, for: .normal)
         }
         deleteButton.imageView?.contentMode = .scaleAspectFit
         deleteButton.tintColor = BearyColors.gray
-        // 无障碍：照抄回收站口径，把草稿标题拼进按钮名（“删除草稿，标题”）；
-        // 无标题草稿用时间文案兜底，不读出空名；删除行为本身不动。
-        let draftName = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftName = titleText
         deleteButton.accessibilityLabel = draftName.isEmpty
             ? String(format: NSLocalizedString("draftbox.delete_accessibility_dated", comment: ""), draftTimeText(updatedAtSeconds: draftValue.updatedAt))
             : String(format: NSLocalizedString("draftbox.delete_accessibility_named", comment: ""), draftName)
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
-        // U19：删除钮触摸区域扩到 44×44（图标 8-12 改为 21pt 档，视觉随档变大）。
         NSLayoutConstraint.activate([
             deleteButton.widthAnchor.constraint(equalToConstant: 44),
             deleteButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         deleteButton.addTarget(self, action: #selector(deleteTapped(_:)), for: .touchUpInside)
         deleteButton.bearyAddPressFeedback()
-        topRow.addArrangedSubview(deleteButton)
+        card.addSubview(deleteButton)
         deleteEntries.append(button: deleteButton, value: draftValue)
-        inner.addArrangedSubview(topRow)
 
-        // 2026-11-14（132 真机）：标题独立成行（卡片标题字、粗体），不再挤进
-        // 正文摘要槽——此前标题靠 summaryText 兜底进摘要，正文被标题顶掉、
-        // 标题也看不出是标题，上方还空出一大段。无标题时整行 isHidden，
-        // UIStackView 不留高度（不要只设空文字留着槽位）。
-        let titleText = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let titleLabel = UILabel()
-        titleLabel.font = BearyDynamicType.cardTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.numberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textAlignment = .left
-        titleLabel.isHidden = titleText.isEmpty
-        if !titleText.isEmpty {
-            // 标题里的记号同样转回熊脸附件（与卡片标题同款）。
-            titleLabel.attributedText = BearyText.inlineAttributedText(from: titleText, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: draftValue.images.compactMap { $0.serverKey })
-        }
-        inner.addArrangedSubview(titleLabel)
-
-        let summaryLabel = UILabel()
-        summaryLabel.font = BearyDynamicType.diaryBodyFont()
-        summaryLabel.adjustsFontForContentSizeCategory = true
-        summaryLabel.textColor = BearyColors.ink
-        summaryLabel.numberOfLines = 2
-        summaryLabel.textAlignment = .left
-        let summary = bodyPreviewText(for: draftValue)
-        // 摘要是草稿正文原文，含 [mood:]/[gif:] 记号：走卡片同款渲染，
-        // 行高走正文统一口径、尾部截断口径与原来一致。
-        let summaryStyle = NSMutableParagraphStyle()
-        summaryStyle.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
-        summaryStyle.lineBreakMode = .byTruncatingTail
-        summaryLabel.attributedText = BearyText.inlineAttributedText(from: summary, font: summaryLabel.font, color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: draftValue.images.compactMap { $0.serverKey })
-        inner.addArrangedSubview(summaryLabel)
-        // 标题/摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
-        let cardImageKeys = draftValue.images.compactMap { $0.serverKey }
-        let titleGIFOverlay = BearyInlineGIFOverlay()
-        if !titleText.isEmpty {
-            titleGIFOverlay.attach(to: titleLabel, gifKeys: cardImageKeys)
-        }
-        let summaryGIFOverlay = BearyInlineGIFOverlay()
-        summaryGIFOverlay.attach(to: summaryLabel, gifKeys: cardImageKeys)
-        cardGIFOverlays[ObjectIdentifier(card)] = [titleGIFOverlay, summaryGIFOverlay]
-
-        // 审计第 2 项：meta 区改流式布局 + 状态独立成行。顺序与原来一致：
-        // 字数 → 写给 chip → 心情 chip → “忽略丢失图片”钮 → 正在写（流式区内自然换行），
-        // 保存状态放末尾下一行，不再与 chip 挤同一行；字号与 chip 上限宽均不动。
-        let metaFlow = BearyDraftMetaFlowView()
-        let wordLabel = UILabel()
-        // 草稿卡字数走可见口径：一个心情记号算 1 字（图占 1 格），与编辑器
-        // 圆环一致（圆环按 textView.text 计，附件字符本身就是 1 格）。
-        // #399 的 editorWordCount 是落盘串原串 count，含记号的草稿会把
-        // "[mood:happy]" 这类记号原串全算进去，与圆环对不上，故此处不用它；
-        // 去组词串一节已由落盘 committedContent 保证，不在此重复。
-        wordLabel.text = String(format: NSLocalizedString("draftbox.word_count", comment: ""), BearyText.inlineVisibleCount(of: draftValue.content))
-        wordLabel.font = BearyDynamicType.numberFont()
-        wordLabel.textColor = BearyColors.gray
-        wordLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 流式子项用手动 frame（见 BearyDraftMetaFlowView），不参与 Auto Layout。
-        wordLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaFlow.addSubview(wordLabel)
-        // DF-1 写给 chip（@ 图标 + 名，网页 buildDraftCard 的 d.to chip 口径）。
-        if let recipientName = draftValue.recipientName, !recipientName.isEmpty {
-            let chip = recipientChip(name: recipientName)
-            chip.translatesAutoresizingMaskIntoConstraints = false
-            metaFlow.addSubview(chip)
-        }
-        // DF-1 “忽略丢失图片”清除操作（展示审计 G5-12）：只针对已无物可续传
-        // 的失败图（本地文件与服务端 key 皆无，网页 imgs_lost 的等价情形）；
-        // 点一下清掉这些图项与提示，可续传的失败图仍走“图片已存本机，待上传”
-        // 状态行。原先做成 meta 流里的 chip，与状态 chip（字数／写给／心情／
-        // 正在写）同一视觉权重、操作与状态不分；现收到卡片操作区（状态行右端，
-        // 与发布失败重试钮同排），见下方 statusRow 段；meta 流里只留状态。
-        // DF-1 正在写标记：编辑器当前正在写的那篇（currentDraftId 由容器设置）。
-        if let current = currentDraftId, current == draftValue.draftId {
-            let writingLabel = UILabel()
-            writingLabel.text = NSLocalizedString("draftbox.writing", comment: "")
-            writingLabel.font = BearyDynamicType.captionFont()
-            writingLabel.adjustsFontForContentSizeCategory = true
-            writingLabel.textColor = BearyColors.gray
-            writingLabel.translatesAutoresizingMaskIntoConstraints = false
-            metaFlow.addSubview(writingLabel)
-        }
-        let status = saveStatus(for: draftValue)
-        let statusLabel = UILabel()
-        // L7：状态文案必保全，不被长 chip 挤走。
-        statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        statusLabel.font = BearyDynamicType.captionSemiboldFont()
-        statusLabel.adjustsFontForContentSizeCategory = true
-        statusLabel.text = saveStatusText(status)
-        switch status {
-        case .saved, .partial:
-            statusLabel.textColor = BearyColors.blue
-        case .unreadable, .failed:
-            statusLabel.textColor = BearyColors.destructiveText
-        }
-        // 保存状态独立成行、左对齐（末尾 spacer 撑满行宽，视觉位置与原来行内左置一致）。
-        let statusRow = UIStackView()
-        statusRow.axis = .horizontal
-        statusRow.spacing = BearySpace.sm // beary-lint: allow
-        statusRow.alignment = .center
-        statusRow.addArrangedSubview(statusLabel)
-        let metaSpacer = UIView()
-        statusRow.addArrangedSubview(metaSpacer)
-        // 展示审计 G5-12：“忽略丢失图片”清除操作收进卡片操作区（状态行右端，
-        // 与发布失败重试钮同排），不再混在 meta 流 chip 里；样式与重试钮同款
-        // （surface2 底 pill），操作与状态视觉区分。
+        // 丢失图片清除操作只在异常时出现，挂行尾删除钮左侧，不占正常行高。
+        var trailingAnchor = deleteButton.leadingAnchor
         if hasUnrecoverableImage(for: draftValue) {
-            // D-G13：网页 .df-chip.df-lost 为 faint 底 + 灰字 + 500 字重；
-            // 原 App 红底红字 semibold 改齐。
             let lostButton = makeDraftPillButton(title: NSLocalizedString("draftbox.ignore_lost_images", comment: ""), titleColor: BearyColors.gray, font: BearyDynamicType.captionMediumFont(), accessibilityLabel: NSLocalizedString("draftbox.remove_unrecoverable_images_accessibility", comment: ""), action: #selector(clearLostTapped(_:)))
-            statusRow.addArrangedSubview(lostButton)
+            card.addSubview(lostButton)
             lostEntries.append(button: lostButton, value: draftValue)
+            NSLayoutConstraint.activate([
+                lostButton.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -BearySpace.xs),
+                lostButton.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            ])
+            trailingAnchor = lostButton.leadingAnchor
         }
-        // 发布失败行：草稿箱是失败的持久落点——失败文案红字（单行截断，
-        // 全文见 pill 状态表／失败 toast）＋重试钮；原日记已公开时钮文
-        // “只重试新篇”，点按走发布中心一键重试，不重开编辑器。
-        // 带钮时状态文案须可截断（原 required 抗压会把钮挤出卡外），钮本身不截断。
-        if let failureMessage = draftValue.lastPublishFailure {
-            statusLabel.text = failureMessage
-            statusLabel.textColor = BearyColors.destructiveText
-            statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-            // 贴紧度 required（搜索 pill #1869 同款）：statusRow 是默认 .fill，
-            // spacer 与钮贴紧度并列 250 时剩余宽度会被两者均分，pill 被拉宽；
-            // 钮贴紧后剩余宽度全进 spacer，pill 只取内容宽。状态文案抗压仍
-            // 是 defaultHigh（可截断），与本行不冲突。
-            let retryButton = makeDraftPillButton(title: draftValue.sourcePublished ? NSLocalizedString("publish.retry_new_only", comment: "") : NSLocalizedString("common.retry", comment: ""), titleColor: BearyColors.ink, font: BearyDynamicType.captionSemiboldFont(), accessibilityLabel: draftValue.sourcePublished ? NSLocalizedString("draftbox.retry_new_only_accessibility", comment: "") : NSLocalizedString("draftbox.retry_publish_accessibility", comment: ""), action: #selector(retryPublishTapped(_:)), huggingRequired: true)
-            statusRow.addArrangedSubview(retryButton)
-            retryEntries.append(button: retryButton, value: draftValue)
+        // 发布失败整行重试：行本身登记为重试入口（cardTapped 分流）。
+        if draftValue.lastPublishFailure != nil {
+            retryEntries.append(button: card, value: draftValue)
         }
-        // 状态行与字数/心情行之间留 8pt（与内层 spacing 的 6pt 叠加后接近网页 meta 的 8pt 上边距）。
-        // metaColumn 上边距仍取原 metaRow 的 2pt，行距 6pt 与内层 spacing 一致。
-        let metaColumn = UIStackView()
-        metaColumn.axis = .vertical
-        metaColumn.spacing = 6 // beary-lint: allow
-        metaColumn.alignment = .fill
-        metaColumn.addArrangedSubview(metaFlow)
-        metaColumn.addArrangedSubview(statusRow)
-        let metaWrap = UIView()
-        metaWrap.translatesAutoresizingMaskIntoConstraints = false
-        metaWrap.addSubview(metaColumn)
-        metaColumn.translatesAutoresizingMaskIntoConstraints = false
+
+        let divider = UIView()
+        divider.backgroundColor = BearyColors.line
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(divider)
         NSLayoutConstraint.activate([
-            metaColumn.topAnchor.constraint(equalTo: metaWrap.topAnchor, constant: 2),
-            metaColumn.bottomAnchor.constraint(equalTo: metaWrap.bottomAnchor),
-            metaColumn.leadingAnchor.constraint(equalTo: metaWrap.leadingAnchor),
-            metaColumn.trailingAnchor.constraint(equalTo: metaWrap.trailingAnchor),
+            textColumn.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            textColumn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.xs),
+            textColumn.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
+            textColumn.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
+            deleteButton.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            deleteButton.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            divider.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            divider.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
         ])
-        inner.addArrangedSubview(metaWrap)
-        // C7 改跟手拖动（视觉批 4-4，复用回收站拖拽模式）：草稿箱为 stack
-        // 卡片、无 tableView 滑动 API，故左滑删除不用系统侧滑，改用每卡一个
-        // UIPanGestureRecognizer 做 1:1 跟手拖动——手指左移卡片即左移，松手
-        // 够 60pt 执行删除（复用删除钮路径：直接删卡 + 6 秒撤销条，与按钮
-        // 一致，无确认框）、不够弹簧弹回原位。删除钮本身保留；点按打开
-        // 不动。与上下滚动抢手势见 gestureRecognizerShouldBegin：横滑才
-        // 接管，竖滑与滚动进行中一律放行给滚动视图（另见滚动视图的 pan
-        // 须等本手势失败才启动，避免滚动半途被横滑抢走）。
+        // 左滑删除跟手（口径不变）：横滑接管、竖滑放行滚动。
         let drag = UIPanGestureRecognizer(target: self, action: #selector(draftCardDragged(_:)))
         drag.delegate = self
         card.addGestureRecognizer(drag)
         sheetScrollView.panGestureRecognizer.require(toFail: drag)
-        // 审计第三轮无障碍：整卡是唯一打开入口，卡名须区分各卡——含标题、
-        // 摘要、时间、保存状态；摘要过长时截断，读屏名不念全文。
+        // 读屏名保留全信息（标题／摘要／时间／状态），视觉减法不减无障碍。
         var nameParts = [NSLocalizedString("settings.data_status.drafts", comment: "")]
-        let nameTitle = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !nameTitle.isEmpty { nameParts.append(nameTitle) }
+        if !titleText.isEmpty { nameParts.append(titleText) }
         let nameSummary = summary.count > 80 ? String(summary.prefix(80)) + "…" : summary
         nameParts.append(nameSummary)
         nameParts.append(draftTimeText(updatedAtSeconds: draftValue.updatedAt))
-        // 发布失败的卡：读屏名念失败全文，不念通用保存状态。
         if let failureMessage = draftValue.lastPublishFailure {
             nameParts.append(failureMessage)
-        } else {
+            nameParts.append(draftValue.sourcePublished ? NSLocalizedString("draftbox.retry_new_only_accessibility", comment: "") : NSLocalizedString("draftbox.retry_publish_accessibility", comment: ""))
+        } else if status != .saved {
             nameParts.append(saveStatusText(status))
         }
         card.accessibilityLabel = nameParts.joined(separator: "，")
@@ -533,8 +396,7 @@ extension BearyDraftBoxViewController {
 
     /// 草稿卡 pill 钮工厂（批3 F组条84）：「忽略丢失图片」与发布失败
     /// 重试钮共用同一外壳（surface2 底、全圆角、2.5/9 内边距），只差
-    /// 标题/字色/字重与贴紧度；recipient chip 的外壳见 chipShell，
-    /// 内边距同为 2.5/9。
+    /// 标题/字色/字重与贴紧度。
     private func makeDraftPillButton(title: String, titleColor: UIColor, font: UIFont, accessibilityLabel: String, action: Selector, huggingRequired: Bool = false) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.setTitle(title, for: .normal)
@@ -554,76 +416,6 @@ extension BearyDraftBoxViewController {
         button.bearyAddPressFeedback()
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
-    }
-
-    private func chipShell() -> UIView {
-        let chip = UIView()
-        chip.backgroundColor = BearyColors.surface2
-        chip.layer.cornerRadius = 999
-        chip.layer.masksToBounds = true
-        return chip
-    }
-
-    /// I16：emote 可用性与播放器回退链同口径——Lottie JSON（当前深浅）或 PNG
-    /// 任一存在即有图；两者皆无时播放器只会留 14px 空白，故不放 emote 视图。
-    /// （JSON 存在但解析失败的极端情形不在此判定内，属资产损坏而非缺失。）
-    private func isEmoteAssetAvailable(key: String) -> Bool {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let jsonName = dark ? key + "_dark" : key
-        if Bundle.main.url(forResource: jsonName, withExtension: "json") != nil {
-            return true
-        }
-        return BearyEmoteImages.image(for: key, dark: dark) != nil
-    }
-
-    private func recipientChip(name: String) -> UIView {
-        let chip = chipShell()
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = BearySpace.xs // beary-lint: allow
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        // D-G12：网页 .df-chip .icon 为 12px，原 14 改 12。
-        if let atImage = BearyIconImages.image(named: "icon_at", pointSize: 12) {
-            let imageView = UIImageView(image: atImage)
-            imageView.tintColor = BearyColors.ink
-            imageView.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                imageView.widthAnchor.constraint(equalToConstant: 12),
-                imageView.heightAnchor.constraint(equalToConstant: 12),
-            ])
-            row.addArrangedSubview(imageView)
-        }
-        // 2-5：@ 名拆成独立 label 单行截断、最大宽 80pt（“@”前缀
-        // 另起一 label 保全不截断）；长名不再把 meta 行状态文案顶到换行边缘，
-        // 状态文案的 required 抗压缩不动。chip 整体 180 上限保留作兜底。
-        let prefixLabel = UILabel()
-        prefixLabel.text = "@"
-        prefixLabel.font = BearyDynamicType.captionSemiboldFont()
-        prefixLabel.adjustsFontForContentSizeCategory = true
-        prefixLabel.textColor = BearyColors.ink
-        prefixLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        row.addArrangedSubview(prefixLabel)
-        let label = UILabel()
-        label.text = name
-        label.font = BearyDynamicType.captionSemiboldFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.ink
-        label.numberOfLines = 1
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(lessThanOrEqualToConstant: 80).isActive = true
-        row.addArrangedSubview(label)
-        chip.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: chip.topAnchor, constant: 2.5),
-            row.bottomAnchor.constraint(equalTo: chip.bottomAnchor, constant: -2.5),
-            row.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 9),
-            row.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -9),
-            chip.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
-        ])
-        return chip
     }
 
     /// 5-19：无物可续传的唯一判定（失败且本地文件与服务端 key 皆无）——
@@ -702,6 +494,7 @@ extension BearyDraftBoxViewController {
         cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
         deleteEntries.removeAll(id: draftValue.draftId)
         lostEntries.removeAll(id: draftValue.draftId)
+        retryEntries.removeAll(id: draftValue.draftId)
         // makeCard 会把删除钮／丢失图钮登记进 deleteEntries／lostEntries（与 renderDrafts 同路），
         // 卡片登记追加在末尾，再挪回旧卡的位置，保持卡片数组与栈内顺序一致。
         let card = makeCard(for: draftValue)

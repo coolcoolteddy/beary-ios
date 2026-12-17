@@ -5,7 +5,7 @@ import UIKit
 // 形态：系统底部 sheet（UISheetPresentationController，见 BearySystemSheet；
 // 2026-11-25 Li 定：所有弹窗都改系统，自研容器退役）；点遮罩关闭与下滑关闭
 // 走系统（outside-tap＋抓手）；iPad 宽屏走系统 sheet 宽（600）；
-// 面板高度按内容算、320 封顶（第 13 项），高度变化时 refreshDetentsIfNeeded。
+// 面板高度按内容算、320 封顶（第 13 项）；v3 更轻版（2026-12-17）：标题左对齐＋灰份数、右上新建小胶囊、分隔线行只留标题＋时间，高度变化时 refreshDetentsIfNeeded。
 // 数据只读草稿 v3（BearyDraftFiles.swift）：v3 存储是多槽数组文件 beary_draft_v3.json，
 // 本弹层按 updatedAt 倒序列出全部草稿；旧 v2 单槽由存储层首次读取时迁入 v3，
 // 本文件不做迁移、不改存储结构本身。
@@ -111,9 +111,9 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     let fixedHeaderView = UIView()
     let headerWrap = UIView()
     let titleLabel = UILabel()
-    let subWrap = UIView()
-    let subLabel = UILabel()
-    let newButton = BearyButton(style: .secondaryOutline(.regular))
+    /// 标题旁灰色份数（2026-12-17 v3 更轻版：删副行，份数并入标题行）。
+    let countLabel = UILabel()
+    let newButton = BearyButton(style: .secondaryOutline(.compact))
     let undoWrap = UIView()
     let undoBar = UIView()
     let undoLabel = UILabel()
@@ -173,7 +173,6 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// E1-19 加载态：列表区只放细圆环（上下各 30pt，与空态文案上边距同口径），
     /// 圆环不拦截点按（BearyWebRingSpinnerView 自带 isUserInteractionEnabled=false）。
     private func showLoadingState() {
-        subWrap.isHidden = true
         loadingWrap.translatesAutoresizingMaskIntoConstraints = false
         loadingWrap.addSubview(loadingSpinner)
         NSLayoutConstraint.activate([

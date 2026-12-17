@@ -158,6 +158,12 @@ extension BearyDraftBoxViewController {
     @objc func cardTapped(_ sender: UIButton) {
         for entry in cardEntries {
             if entry.button === sender {
+                // v3：发布失败行整行重试（红字行已写明），不再另设重试钮；
+                // 重试判定 needsEditor 时仍会打开编辑器，不丢编辑入口。
+                if entry.draftValue.lastPublishFailure != nil {
+                    retryPublishTapped(sender)
+                    return
+                }
                 // E1-18：整卡打开先走统一退场，dismiss 后再调原 onOpen 回调；
                 // 与关闭／新建路共用 exitWithUndoGuard：6 秒窗内有可撤销笔时
                 // 先弹确认，取消保留箱内撤销，确认才退场。
@@ -346,7 +352,8 @@ extension BearyDraftBoxViewController {
             cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
             deleteEntries.removeAll(id: draftValue.draftId)
             lostEntries.removeAll(id: draftValue.draftId)
-            setSubLabelCountText(String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count))
+            retryEntries.removeAll(id: draftValue.draftId)
+            updateDraftCountLabel()
         }
         // 本笔在队列里且计时未起时出条并起 6 秒计时；其余笔的计时互不干扰。
         if let idx = pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }),
@@ -418,7 +425,7 @@ extension BearyDraftBoxViewController {
                 renderDrafts()
                 return
             }
-            subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
+            updateDraftCountLabel()
             return
         }
         guard !cardEntries.isEmpty else {
@@ -439,8 +446,7 @@ extension BearyDraftBoxViewController {
         let anchor = firstVisibleCardAnchor()
         cardEntries.insert((button: card, draftValue: draftValue), at: clamped)
         listStack.insertArrangedSubview(card, at: min(clamped, listStack.arrangedSubviews.count))
-        subWrap.isHidden = false
-        subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
+        updateDraftCountLabel()
         restoreVisibleCardAnchor(anchor, restoredCard: card)
     }
 
@@ -511,7 +517,7 @@ extension BearyDraftBoxViewController {
         cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
         deleteEntries.removeAll(id: draftValue.draftId)
         lostEntries.removeAll(id: draftValue.draftId)
-        subLabel.text = String(format: NSLocalizedString("draftbox.count_on_device", comment: ""), drafts.count)
+        updateDraftCountLabel()
     }
 
     /// 撤销条刷新：队列空→藏条；非空→显条并写份数（多笔时“N 份草稿已删除”），
