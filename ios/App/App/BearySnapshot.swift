@@ -125,7 +125,8 @@ enum BearySnapshotCache {
         var snapshots: [BearyEntrySnapshot]
         /// 离线星标待同步：键为服务端快照 id（字符串），值为目标星标。
         var pendingStarred: [String: Bool]?
-        /// 离线清空待同步：下次连上先重放 DELETE 再显服务端列表。
+        /// 离线清空待同步：下次连上先重放 DELETE；只藏服务端正 id，
+        /// 清空后新生成的负 id 本地快照保留显示、不随账抹掉。
         var pendingClear: Bool?
     }
 

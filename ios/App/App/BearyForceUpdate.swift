@@ -117,7 +117,7 @@ final class BearyForceUpdateCenter {
     var storedUpdateURL: String {
         let url = UserDefaults.standard.string(forKey: updateURLKey) ?? ""
         // B17：空串已有默认回落，非空但无效（无 scheme／无 host）
-        // 同样回落——强制 sheet 不可关闭，按钮点了没反应即锁死整 App。
+        // 同样回落——更新按钮点了没反应会把人困在提示里。
         return Self.validatedUpdateURL(url) == nil ? Self.defaultUpdateURL : url
     }
 
@@ -132,7 +132,7 @@ final class BearyForceUpdateCenter {
     }
 
     /// 打开更新链接：链接无效或系统打不开时回落默认 Release 页，
-    /// 不让不可关闭的强制 sheet 变成死胡同（B17）。
+    /// 不让强更提示的更新按钮变成死胡同（B17）。
     static func openUpdateURL(_ raw: String) {
         let fallback = URL(string: defaultUpdateURL)
         let target = validatedUpdateURL(raw) ?? fallback
@@ -198,7 +198,7 @@ final class BearyForceUpdateCenter {
 
 enum BearyForceUpdateSheet {
 
-    // MARK: - 强制更新：不可关闭的底 sheet
+    // MARK: - 强制更新：可关闭的底 sheet
 
     /// 强更提示底 sheet（2026-12-17 纯本地定版）：可关闭，带
     /// [先继续使用本地日记] 出口，远程配置不得锁死本地读写。
@@ -220,7 +220,7 @@ enum BearyForceUpdateSheet {
     }
 }
 
-// MARK: - 强制更新底 sheet（不可关闭）
+// MARK: - 强制更新底 sheet（可关闭，带继续本地使用出口）
 
 final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSizing {
 
@@ -303,7 +303,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         view.addSubview(buttonStack)
 
         NSLayoutConstraint.activate([
-            // 抓手已隐藏（不可关闭，不暗示能关）：标题直接顶 16，不留抓手区。
+            // 标题顶距 16（强更可下滑关闭，抓手由系统 sheet 显示）。
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),

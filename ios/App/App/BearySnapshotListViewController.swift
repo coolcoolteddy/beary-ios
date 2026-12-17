@@ -256,6 +256,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.pendingStarred = mergedPending
                     var cached = BearySnapshotCache.pruned(
                         record.snapshots, nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                    // 待清空只藏服务端正 id：清空后新生成的本地快照
+                    // （负 id）不在清空范围内，保留显示且不被落盘抹掉。
+                    if self.pendingClear {
+                        cached = cached.filter { ($0.id ?? 0) < 0 }
+                    }
                     for (snapshotId, starred) in self.localStarredOverrides {
                         if let row = cached.firstIndex(where: { $0.id == snapshotId }) {
                             cached[row].starred = starred ? 1 : 0
@@ -270,9 +275,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
                 }
                 if self.localOnlySeq == seq {
-                    // 本地真源收尾：待清空时列表藏空（本地已清，
-                    // 服务器副本待云路恢复时重放 DELETE）。
-                    if self.pendingClear { self.snapshots = [] }
+                    // 本地真源收尾：待清空只藏正 id（服务器副本待云路
+                    // 恢复时重放 DELETE），负 id 本地新快照保留。
+                    if self.pendingClear {
+                        self.snapshots = self.snapshots.filter { ($0.id ?? 0) < 0 }
+                    }
                     self.isLoading = false
                     self.loadingIndicator.stopAnimating()
                     self.loadFailed = false
@@ -289,10 +296,15 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         // 路线门（本地化批3 C）：非 Beary 云路线不直连服务器拉
         // 快照，本地真源直接出列表；本地没有即空态，不显失败。
         // 本地已生成快照不因断网/权益过期被扣（入口 Plus 门另算）。
-        guard BearySyncRouter.allowsBearyServerSync(accountId: capturedAccountId) else {
+        // 游客本地篇／只留本机篇服务端无此篇，同样只读本地真源。
+        guard capturedAccountId != SessionManager.localAccountId,
+              !entry.isDeviceOnly,
+              BearySyncRouter.allowsBearyServerSync(accountId: capturedAccountId) else {
             localOnlySeq = seq
             if cacheLoadedSeq >= seq {
-                if pendingClear { snapshots = [] }
+                if pendingClear {
+                    snapshots = snapshots.filter { ($0.id ?? 0) < 0 }
+                }
                 isLoading = false
                 loadingIndicator.stopAnimating()
                 loadFailed = false
@@ -351,7 +363,10 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 不是才调取反接口，离线失败留账、其余失败销账回服务端值。
     private func reconcile(serverSnapshots: [BearyEntrySnapshot], entryId: String, seq: Int) {
         if pendingClear {
-            snapshots = []
+            // 只藏服务端正 id；清空后新生成的负 id 本地快照保留，
+            // DELETE 成功／失败落盘都不得把它抹掉。
+            let localOnly = snapshots.filter { ($0.id ?? 0) < 0 }
+            snapshots = localOnly
             refreshEmptyState()
             updateTableHeight()
             tableView.reloadData()
@@ -367,7 +382,10 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                         self.saveCache(entryId: entryId)
                     case .failure:
                         self.pendingClear = false
-                        self.snapshots = serverSnapshots
+                        self.snapshots = BearySnapshotCache.pruned(
+                            serverSnapshots + localOnly,
+                            nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                            .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
                         self.refreshEmptyState()
                         self.updateTableHeight()
                         self.tableView.reloadData()
@@ -550,9 +568,13 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         heldServerResult = nil
         // 非云路线清空只清本地真源 + 记待清空账（云路恢复时
         // reconcile 重放 DELETE），不直连服务器（本地化批3 C）。
-        if let accountId, !BearySyncRouter.allowsBearyServerSync(accountId: accountId) {
+        // 游客本地篇／只留本机篇服务端无副本：纯本地清空不记
+        // 无谓墓碑，之后新生成的本地快照照常显示。
+        if let accountId,
+           accountId == SessionManager.localAccountId || entry.isDeviceOnly
+            || !BearySyncRouter.allowsBearyServerSync(accountId: accountId) {
             snapshots = []
-            pendingClear = true
+            pendingClear = accountId != SessionManager.localAccountId && !entry.isDeviceOnly
             pendingStarred = [:]
             saveCache(entryId: entryId)
             applyClearedSnapshots()

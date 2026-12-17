@@ -45,9 +45,9 @@ extension BearyDetailViewController {
                     self.onEdit?(self.entry)
                 },
                 // 暗格篇照常用快照（2026-12-10 Li 定，main 已落地）：门在打开
-                // 日记那一步，菜单行不按 isArchived 藏。游客本地篇除外：
-                // 快照是服务端版本，本地篇服务端无此 id，行藏掉不给假入口。
-                showSnapshot: !isGuestLocalEntry,
+                // 日记那一步，菜单行不按 isArchived 藏。游客本地篇照常
+                // 显示（与卡片菜单一致）：快照已是本地真源，列表只读本地。
+                showSnapshot: true,
                 onSnapshot: { [weak self] in
                     guard let self = self else { return }
                     self.presentSnapshotList()

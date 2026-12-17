@@ -57,10 +57,14 @@ final class BearyMCPInboxSync {
         // 在其他设备新建 key 时，进 MCP 设置页刷新缓存后会再 kick。
         let hasActiveKey = (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
             .contains { $0.revokedAt == nil }
+        // 无未吊销 key 不启指令轮询（存量扫入照常跑完退役）；
+        // 已退役且无 key 时顺手停掉可能残留的轮询，不空 claim。
+        if hasActiveKey {
+            BearyMCPCommandSync.shared.kick(userId: userId)
+        } else {
+            BearyMCPCommandSync.shared.stopPolling(userId: userId)
+        }
         guard hasActiveKey || !Self.isServerListRetired(userId: userId) else { return }
-        // MCP 指令队列与收件箱同触发（登录／回前台），指令侧
-        // 自带前台轮询，见 BearyMCPCommandSync。
-        BearyMCPCommandSync.shared.kick(userId: userId)
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -225,6 +229,8 @@ final class BearyMCPInboxSync {
                     guard let self = self else { return }
                     if isLastPage || nextBefore == nil || nextBeforeId == nil {
                         Self.setServerListRetired(userId: userId)
+                        // 扫入退役后无 key 不再轮询指令（有 key 照常）。
+                        BearyMCPCommandSync.shared.stopPollingIfNoActiveKey(userId: userId)
                         self.finish(userId: userId, landedAny: true)
                     } else {
                         self.sweepLegacyPage(
@@ -291,7 +297,17 @@ final class BearyMCPCommandSync {
 
     // MARK: - 触发与前台轮询
 
+    private static func hasActiveKey(userId: Int) -> Bool {
+        (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
+            .contains { $0.revokedAt == nil }
+    }
+
     func kick(userId: Int) {
+        // 无未吊销 key 不启轮询、不空 claim。
+        guard Self.hasActiveKey(userId: userId) else {
+            stopPolling(userId: userId)
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             self.pollingUserId = userId
@@ -306,11 +322,25 @@ final class BearyMCPCommandSync {
     }
 
     func noteLoggedOut() {
+        stopPolling(userId: nil)
+    }
+
+    /// 停前台轮询：吊销最后一把 key／扫入退役且无 key 时调；
+    /// userId 非空时只停该账号的轮询，不误停切号后的新轮询。
+    func stopPolling(userId: Int?) {
         queue.async { [weak self] in
-            self?.pendingKick = false
-            self?.pollingUserId = nil
-            self?.pollWorkItem?.cancel()
-            self?.pollWorkItem = nil
+            guard let self = self else { return }
+            if let userId = userId, self.pollingUserId != userId { return }
+            self.pendingKick = false
+            self.pollingUserId = nil
+            self.pollWorkItem?.cancel()
+            self.pollWorkItem = nil
+        }
+    }
+
+    func stopPollingIfNoActiveKey(userId: Int) {
+        if !Self.hasActiveKey(userId: userId) {
+            stopPolling(userId: userId)
         }
     }
 
@@ -324,6 +354,15 @@ final class BearyMCPCommandSync {
                 let isActive = UIApplication.shared.applicationState == .active
                 self.queue.async {
                     guard self.pollingUserId == userId else { return }
+                    // 轮询中最后一把 key 被吊销（本机或别端刷新缓存
+                    // 后）：停轮询，不再空 claim。
+                    guard Self.hasActiveKey(userId: userId) else {
+                        self.pollingUserId = nil
+                        self.pendingKick = false
+                        self.pollWorkItem?.cancel()
+                        self.pollWorkItem = nil
+                        return
+                    }
                     self.schedulePollLocked(after: 20)
                     guard isActive,
                           SessionManager.shared.currentUser?.id == userId,
@@ -343,7 +382,8 @@ final class BearyMCPCommandSync {
             self.inFlight = false
             guard self.pendingKick else { return }
             self.pendingKick = false
-            guard let currentId = SessionManager.shared.currentUser?.id else { return }
+            guard let currentId = SessionManager.shared.currentUser?.id,
+                  self.pollingUserId == currentId else { return }
             self.inFlight = true
             self.claimAndExecute(userId: currentId)
         }
@@ -352,6 +392,12 @@ final class BearyMCPCommandSync {
     // MARK: - claim 一批、逐条执行回传
 
     private func claimAndExecute(userId: Int) {
+        // 停轮询／吊销最后一把 key 后，在途批次收尾不再 claim 新批。
+        guard pollingUserId == userId, Self.hasActiveKey(userId: userId) else {
+            if pollingUserId == userId { stopPolling(userId: userId) }
+            finish(userId: userId)
+            return
+        }
         guard SessionManager.shared.currentUser?.id == userId else {
             finish(userId: userId)
             return
@@ -881,6 +927,14 @@ enum BearyMCPCommandExecutor {
                 return failure("write_failed", "local write failed")
             }
         }
+        // 改文生成快照（与编辑器同口径）：正文／标题真变了才把
+        // 改前版落本地快照真源，同版去重在 recordLocalSnapshot 内。
+        if (entry.content ?? "") != (updated.content ?? "")
+            || (entry.title ?? "") != (updated.title ?? "") {
+            BearySnapshotCache.recordLocalSnapshot(
+                accountId: accountId, entryId: id,
+                title: entry.title, content: entry.content ?? "")
+        }
         var favoriteOverride: Bool?
         if let favorite = bool(patch, ["favorite", "favourite", "bookmarked"]),
            BearyBookmarkStore.isBookmarked(entryId: id, accountId: accountId) != favorite {
@@ -1053,21 +1107,19 @@ enum BearyMCPCommandExecutor {
         ]
     }
 
-    /// 本地快照全集：冲突快照落盘 + 快照列表缓存（服务端快照的
-    /// 本机缓存），按 id／时刻／正文去重，倒序。
+    /// 本地快照列表（与快照列表 UI 同口径）：只读快照缓存真源，
+    /// 冲突快照在同步页单独看、不混进本列表；待清空只藏服务端
+    /// 正 id（清空后新生成的负 id 本地快照保留），30 天保留同 UI。
     private static func loadSnapshots(entryId: String, accountId: Int,
                                       completion: @escaping ([BearyEntrySnapshot]) -> Void) {
-        let conflict = BearySyncConflictSnapshotStore.loadConflictSnapshots(
-            accountId: accountId, entryId: entryId)
         BearySnapshotCache.load(accountId: accountId, entryId: entryId) { record in
-            var seen = Set<String>()
-            var merged: [BearyEntrySnapshot] = []
-            for snapshot in (record?.snapshots ?? []) + conflict {
-                let key = "\(snapshotId(snapshot))|\(snapshot.createdAt ?? 0)|\(snapshot.content ?? "")"
-                if seen.insert(key).inserted { merged.append(snapshot) }
+            var snapshots = BearySnapshotCache.pruned(
+                record?.snapshots ?? [], nowMs: Int(Date().timeIntervalSince1970 * 1000))
+            if record?.pendingClear == true {
+                snapshots = snapshots.filter { ($0.id ?? 0) < 0 }
             }
-            merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-            completion(merged)
+            snapshots.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            completion(snapshots)
         }
     }
 

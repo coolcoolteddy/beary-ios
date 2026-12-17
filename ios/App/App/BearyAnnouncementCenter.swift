@@ -207,6 +207,9 @@ final class BearyAnnouncementCenter {
     /// 拉取每进程只发一次，重复调用直接用缓存再试呈现）。
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
     func checkOnLaunch(from presenter: UIViewController) {
+        // 纯游客冷启动不拉公告／config（纯本地定版）；已登录／
+        // 曾登录照常，远程配置只做提示、不锁本地读写。
+        guard SessionManager.shared.isLoggedIn || SessionManager.shared.hasPriorSession else { return }
         if let list = cachedList {
             // 有缓存（含冷启动刚从盘上载入的）先按缓存呈现、不等网络：
             // 强制/柔性更新优先，弹了更新就不弹公告。
