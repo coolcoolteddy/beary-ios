@@ -221,6 +221,18 @@ enum BearyColors {
     static var timelineOffMonthText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 102.0/255.0, green: 102.0/255.0, blue: 102.0/255.0, alpha: 1) } }
     /// 网页 --hov：浅 rgba(17,17,20,.06) / 深 rgba(244,244,248,.08)（悬停/按压底色）。
     static var hov: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 244.0/255.0, green: 244.0/255.0, blue: 248.0/255.0, alpha: 0.08) : UIColor(red: 17.0/255.0, green: 17.0/255.0, blue: 20.0/255.0, alpha: 0.06) } }
+    /// 欢迎页信塔信封面三色（2026-12-17 视觉续查收 token，值不变，
+    /// 原手写在 BearyWelcomeViewController 信封位图）：正面两档交替
+    /// fillA／fillB 与顶部厚度面 topFill。位图按 dark 入参绘制，调用方
+    /// 须以对应 trait resolvedColor 解析，不得直接 setFill 动态色。
+    static var welcomeEnvelopeFillA: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : .white } }
+    static var welcomeEnvelopeFillB: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 32.0/255.0, green: 32.0/255.0, blue: 39.0/255.0, alpha: 1) : UIColor(red: 241.0/255.0, green: 241.0/255.0, blue: 244.0/255.0, alpha: 1) } }
+    static var welcomeEnvelopeTopFill: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 35.0/255.0, green: 35.0/255.0, blue: 42.0/255.0, alpha: 1) : UIColor(red: 252.0/255.0, green: 252.0/255.0, blue: 253.0/255.0, alpha: 1) } }
+    /// 我的页主题氛围两档底色（2026-12-17 视觉续查收 token，值不变，
+    /// 原手写在 BearyProfileThemeTint）：暖橙／静蓝，选色 UI 未开通、
+    /// 默认 ink 走 bg；只用于我的页页头氛围底，不作通用表面色。
+    static var profileThemeWarmBackground: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 42.0/255.0, green: 23.0/255.0, blue: 0, alpha: 1) : UIColor(red: 1, green: 0.945, blue: 0.878, alpha: 1) } }
+    static var profileThemeCalmBackground: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 10.0/255.0, green: 26.0/255.0, blue: 46.0/255.0, alpha: 1) : UIColor(red: 0.918, green: 0.953, blue: 1, alpha: 1) } }
     /// C6：按当前 trait 重解 base 色再降透明度的动态色。0.13 透明底
     /// （私密 pill 蓝底、草稿 chip 灰底、图片未保存红底等）一律走这里，
     /// 不得对动态色直接 withAlphaComponent——后者会在生成时固化当前
