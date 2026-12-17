@@ -1554,10 +1554,11 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
         XCTAssertEqual(BearyGuestPublishPolicy.entryAuthorId(accountId: 27), 27)
     }
 
-    func testGuestDoesNotDeleteOrFetchServerKeys() {
+    func testLocalPublishNeverDeletesServerKeys() {
+        // 本地化批3 E：本地发布不触服务器，任何桶/会话都不删旧 key。
         XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: true, hasSession: false))
         XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: true, hasSession: true))
-        XCTAssertTrue(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: false, hasSession: true))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: false, hasSession: true))
         XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: false, hasSession: false))
         XCTAssertFalse(BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: true))
         XCTAssertTrue(BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: false))
