@@ -244,7 +244,7 @@ extension UIView {
     /// 只动 alpha，不动 transform（行 transform 另有用途：草稿卡拖动、
     /// 个人页行跟移）；不延迟、不拦截原有 tap 手势与按钮触摸。
     func bearyAddRowPressFeedback() {
-        let press = UILongPressGestureRecognizer(target: self, action: #selector(bearyRowPressChanged(_:)))
+        let press = BearyPressGestureRecognizer(target: self, action: #selector(bearyRowPressChanged(_:)))
         press.minimumPressDuration = 0
         press.cancelsTouchesInView = false
         press.delaysTouchesBegan = false
@@ -274,6 +274,13 @@ extension UIView {
             } else {
                 alpha = 0.9
             }
+        case .changed:
+            // 与滚动 pan 并行后手指拖动不会自动 cancel 本手势：
+            // 移出按压容差即复位视觉，滚动全程不残留缩放。
+            if let press = gesture as? BearyPressGestureRecognizer, press.movedBeyondPressTolerance {
+                transform = .identity
+                alpha = 1
+            }
         case .ended, .cancelled, .failed:
             if BearyMotion.animated(true) {
                 UIView.animate(withDuration: BearyMotion.cardPressRelease, delay: 0,
@@ -295,6 +302,10 @@ extension UIView {
         switch gesture.state {
         case .began:
             BearyIconMotion.rowPressDown(on: self)
+        case .changed:
+            if let press = gesture as? BearyPressGestureRecognizer, press.movedBeyondPressTolerance {
+                BearyIconMotion.rowPressUp(on: self)
+            }
         case .ended, .cancelled, .failed:
             BearyIconMotion.rowPressUp(on: self)
         default:
@@ -303,8 +314,48 @@ extension UIView {
     }
 }
 
+/// 按压手势基类（2026-12-17 Li 报回顾页从模块区起滑滑不动）：
+/// minimumPressDuration=0 的假长按 touch-down 即 recognize，默认与
+/// 滚动 pan 互斥会挡住起滑。delegate 精确放行与 pan 并行识别
+/// （shouldRecognizeSimultaneouslyWith 是 delegate 方法，子类 override
+/// 无效，须真实设 delegate；delegate 弱引用指向自身不构成环）。
+/// 并行后拖动不自动 cancel，靠 movedBeyondPressTolerance 在
+/// handler 的 .changed 主动复位按压视觉。
+class BearyPressGestureRecognizer: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
+    private var pressStartLocation: CGPoint?
+
+    var movedBeyondPressTolerance: Bool {
+        guard let start = pressStartLocation, let hostView = view else { return false }
+        let current = location(in: hostView)
+        let dx = current.x - start.x
+        let dy = current.y - start.y
+        // 容差与系统 long-press allowableMovement 默认 10pt 同口径。
+        return dx * dx + dy * dy > 100
+    }
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        delegate = self
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer is UIPanGestureRecognizer
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        pressStartLocation = touches.first?.location(in: view)
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        pressStartLocation = nil
+        super.reset()
+    }
+}
+
 /// 模块卡按压手势：触摸起点在 UIControl 内时不接收，避免与按钮反馈叠缩。
-private final class BearyCardPressGestureRecognizer: UILongPressGestureRecognizer {
+private final class BearyCardPressGestureRecognizer: BearyPressGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = touches.first, let hit = view?.hitTest(touch.location(in: view), with: event) {
             var current: UIView? = hit

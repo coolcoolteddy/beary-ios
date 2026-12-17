@@ -41,6 +41,20 @@ import UIKit
 /// 同款先例，见该文件注释）。本子类一律返回 true：拖动即取消按钮跟踪
 /// 并滚动，点按不动仍正常触发 touchUpInside；照片按钮本就无长按行为，
 /// 点按与长按原有行为不变。只改本页表，不动首页/时间线表。
+/// 2026-12-17 Li 报回顾页从模块区域起滑滑不动：模块卡内大面积按钮
+/// （统计格／照片墙／年报钮）同理，且本子类此前丢失、moduleScrollView
+/// 用裸 UIScrollView，现恢复并只对 UIControl 放行取消（slider 类需拖拽
+/// 的控件本页没有；非控件走系统默认，不误伤）。
+final class BearyProfileModuleScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        var current: UIView? = view
+        while let candidate = current, candidate !== self {
+            if candidate is UIControl { return true }
+            current = candidate.superview
+        }
+        return super.touchesShouldCancel(in: view)
+    }
+}
 
 class BearyProfileViewController: UIViewController {
 
@@ -1063,7 +1077,7 @@ class BearyProfileViewController: UIViewController {
     /// 模块层：与日记层同框、插在日记层之下；内容是模块内容视图
     /// （模块组／照片区／地图行），由 layoutModuleLayer 装配。
     lazy var moduleScrollView: UIScrollView = {
-        let scroll = UIScrollView()
+        let scroll = BearyProfileModuleScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.backgroundColor = BearyColors.bg
         scroll.showsVerticalScrollIndicator = false
