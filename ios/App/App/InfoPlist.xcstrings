@@ -49,22 +49,6 @@
         }
       }
     },
-    "NSPhotoLibraryUsageDescription": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beary needs access to your photo library to add photos to your diary."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beary 需要访问相册，以便为日记添加图片。"
-          }
-        }
-      }
-    },
     "NSLocationWhenInUseUsageDescription": {
       "localizations": {
         "en": {

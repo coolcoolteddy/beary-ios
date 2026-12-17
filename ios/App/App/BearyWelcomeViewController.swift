@@ -661,7 +661,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 法律行（旧 BearyLoginViewController 原样搬来，文案顺序按本页定版）
 
-    /// 文案「继续即代表你同意《隐私政策》和《用户协议》」，两个协议名是
+    /// 文案「登录或注册前，请阅读《隐私政策》和《用户协议》」，两个协议名是
     /// 真链接（App 内原生法律页打开），其余文字点按无动作。
     private func configureLegalLine() {
         legalLabel.translatesAutoresizingMaskIntoConstraints = false
