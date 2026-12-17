@@ -112,7 +112,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         buttonValue.backgroundColor = UIColor(white: 1, alpha: 0.16)
         buttonValue.layer.cornerRadius = BearyCorners.single
         buttonValue.clipsToBounds = true
-        buttonValue.contentEdgeInsets = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
+        // UI 审查二轮 A5：竖向内边距让 intrinsic 随字号长（默认约 25＜36，视觉不变）。
+        buttonValue.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: 18, bottom: BearySpace.xs, right: 18) // beary-lint: allow（左右 18 为原值）
         buttonValue.addTarget(self, action: #selector(viewEntryButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -445,7 +446,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             NSLayoutConstraint.activate([
                 viewEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -46),
                 viewEntryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                viewEntryButton.heightAnchor.constraint(equalToConstant: 36),
+                viewEntryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             ])
         }
         updateCounter()
