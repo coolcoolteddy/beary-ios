@@ -106,7 +106,7 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
 
 /// 时间线日期组头（真实组头与吸顶条共用同一组件、同一套指标，单源防漂）：
 /// 日期组上 18／下 2、当日面板上 BearySpace.sm／下 4，左缩进 16 与正文
-/// 左线对齐，13 粗体灰（daySectionHeaderFont），多行不截断，不透明底。
+/// 左线对齐，15 粗体灰（daySectionHeaderFont），多行不截断，不透明底。
 /// 当日面板失败时日期旁出文字重试钮（onRetry 回调，重拉选中日不清行）。
 final class BearyTimelineDayHeaderView: UIView {
     enum Kind {

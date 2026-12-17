@@ -14,9 +14,7 @@ import UIKit
 final class BearySkeletonCardView: UIView {
 
     private static func skeletonBaseColor() -> UIColor {
-        UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.92, alpha: 1)
-        }
+        BearyColors.skeletonBlock
     }
 
     private var blocks: [UIView] = []
@@ -194,15 +192,11 @@ final class BearySkeletonShimmerView: UIView {
 
     /// 骨架块底色（与 BearySkeletonCardView 同款深浅色）。
     static func baseColor() -> UIColor {
-        UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.92, alpha: 1)
-        }
+        BearyColors.skeletonBlock
     }
 
     private static func shimmerBandColor() -> UIColor {
-        UIColor { t in
-            t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.15) : UIColor(white: 1, alpha: 0.65)
-        }
+        BearyColors.skeletonShimmerBand
     }
 
     /// 骨架条工厂：圆角取半高（规范 §1 半高类），宽固定或由调用方另钉。

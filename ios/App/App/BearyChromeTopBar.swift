@@ -996,7 +996,7 @@ extension BearyChromeViewController {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(closeButton)
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 60 : 0))
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? BearyTopBar.defaultHeight : 0))
         devBannerTopConstraint = top
         NSLayoutConstraint.activate([
             top,
@@ -1032,7 +1032,7 @@ extension BearyChromeViewController {
     /// 开发者模式横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶。
     func updateDevBannerPosition(animated: Bool = false) {
         guard let top = devBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + (headerVisible ? 60 : 0)
+        let offset = view.safeAreaInsets.top + (headerVisible ? BearyTopBar.defaultHeight : 0)
         guard top.constant != offset else { return }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -1637,19 +1637,12 @@ final class BearySyncSeamView: UIControl {
         }
     }
 
-    // Gemini 色值表（浅/深）：暖砂灰底线、橙墨、暖石字、砖红失败。
-    private static func dynamic(light: (CGFloat, CGFloat, CGFloat),
-                                dark: (CGFloat, CGFloat, CGFloat)) -> UIColor {
-        UIColor { trait in
-            let c = trait.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: 1)
-        }
-    }
-    private static let baseColor = dynamic(light: (216, 211, 205), dark: (58, 56, 54))     // #D8D3CD / #3A3836
-    private static let inkColor = dynamic(light: (242, 122, 58), dark: (224, 109, 47))      // #F27A3A / #E06D2F
-    private static let labelColor = dynamic(light: (140, 134, 128), dark: (142, 138, 133))  // #8C8680 / #8E8A85
-    private static let dotColor = dynamic(light: (242, 122, 58), dark: (242, 122, 58))      // #F27A3A 两态同
-    private static let failColor = dynamic(light: (217, 78, 52), dark: (229, 90, 64))       // #D94E34 / #E55A40
+    // 缝线五色走 BearyColors seam* token（2026-12-17 收 token，值不变）。
+    private static var baseColor: UIColor { BearyColors.seamBase }
+    private static var inkColor: UIColor { BearyColors.seamInk }
+    private static var labelColor: UIColor { BearyColors.seamLabel }
+    private static var dotColor: UIColor { BearyColors.seamDot }
+    private static var failColor: UIColor { BearyColors.seamFail }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

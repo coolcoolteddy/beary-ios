@@ -14,7 +14,7 @@ import UIKit
 // 登录页自带 inset 处理，不动。
 // 背景不缩小（2026-12-16 Li 定，作废此前叠页面才缩的口径）：
 // 弹窗弹出背景页保持原尺寸，只压暗（scrimView）。
-// 面板底色实色 surface3、不透底（2026-11-30 Li 定，
+// 面板底色实色 sheetBackground 统一底、不透底（2026-12-16 Li 定统一弹窗底，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
 // Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——卡片轮廓
@@ -76,7 +76,7 @@ enum BearySystemSheet {
             return false
         }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
-        // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
+        // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         sheet.view.backgroundColor = BearyColors.sheetBackground
         sheet.loadViewIfNeeded()
         let presenterWidth = presenter.view.bounds.width
@@ -150,7 +150,7 @@ enum BearySystemSheet {
             sheet.additionalSafeAreaInsets.bottom = floatingBottomSafeArea - windowSafeBottom
         }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
-        // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
+        // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
         // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
         // 悬浮裁剪同在此统一装（2026-12-13）：手写顶角／applyTopCorners
@@ -360,7 +360,7 @@ enum BearySystemSheet {
 
     /// 悬浮卡片阴影背板（2026-12-13）：root view 的 mask 会把自身阴影
     /// 一并裁掉，故在 container 里 sheet view 下方贴一张同轮廓的
-    /// surface3 背板只出阴影，KVO 跟随 sheet frame——出现／下滑拖动／
+    /// 弹窗底色背板只出阴影，KVO 跟随 sheet frame——出现／下滑拖动／
     /// 退场全程贴合。由焦点移交子 VC 的 viewWillAppear 调（present 与
     /// configure 两条路径都覆盖），viewDidDisappear 摘掉。
     fileprivate static func installFloatingShadow(for sheet: UIViewController, animated: Bool) {
@@ -414,7 +414,7 @@ enum BearySystemSheet {
         private let scrimView = UIView()
         /// 系统 sheet 自带底板（material 复合层）的同款悬浮 mask：
         /// root view 的 mask 只裁内容层，底板填满整个 sheet frame，
-        /// 左右下留边 8pt 处露出底板系统色、与面板 surface3 不一致
+        /// 左右下留边 8pt 处露出底板系统色、与面板底色不一致
         /// （2026-12-13 Li 真机：深色两侧一圈浅灰带）。给底板加同一
         /// 轮廓 mask，留边才真透明露出压暗背景；不用 clear（颜色在
         /// 内层 material，外层清色无效）、不用 hidden（抓手可能在
@@ -433,7 +433,7 @@ enum BearySystemSheet {
             self.containerView = containerView
             super.init()
             // 背板本身透明、只出 shadowPath 的阴影：实色底会把卡片
-            // 圆角外的方角填上 surface3，悬浮轮廓就没了。
+            // 圆角外的方角填上弹窗底色，悬浮轮廓就没了。
             shadowView.backgroundColor = .clear
             shadowView.isUserInteractionEnabled = false
             shadowView.isAccessibilityElement = false
@@ -879,7 +879,7 @@ final class BearySheetKeyboardAvoidance {
 /// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、圆角 groupedCard（16，弹窗分组卡档）。
 /// 放本文件里：底部 sheet 的共用基础设施已在此，不另开文件（新文件须在工程里逐 target 注册）。
 /// 卡片无描边（2026-12-06 Li 定：分层只用颜色微明度区分，不加描边框）：
-/// 浅色卡白对弹窗底 surface3 #F5F5F5 约 1.09:1、深色 surface2 对 #18181C 约 1.13:1，
+/// 浅色卡 surface1 #F2F2F7 对弹窗底纯白、深色卡 surface2 #1F1F24 对弹窗底 surface1 #17171B，
 /// 边界靠这点底色差＋圆角剪影＋16pt 边距认出。
 final class BearySheetCardView: UIView {
 
