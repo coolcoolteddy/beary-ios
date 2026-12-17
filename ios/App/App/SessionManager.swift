@@ -741,11 +741,29 @@ final class SessionManager {
         // （未知），门控侧 fail-safe 按 90 天不真删，等 /me 确认。
         var restoredPlus = account.plus
         var restoredPlusFree = account.plusFree
+        var restoredPlusUntil = account.plusUntil
         if let until = account.plusUntil, until < BearyPlusGate.permanentPlusUntilMs, Double(until) <= nowMs {
             restoredPlus = false
             restoredPlusFree = false
         }
-        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: restoredPlus, plusUntil: account.plusUntil, plusFree: restoredPlusFree, isAdmin: nil, serialId: nil)
+        // 离线宽限界（本地化批3 G）：快照确认时刻超 7 天、且无
+        // 未过期／永久 plusUntil 撑着时，三字段按未知回填——
+        // 不拿陈旧 plus=true 无限期冒充 Plus。未知态回收站仍
+        // 按 90 天 fail-safe 不真删，功能门宽限判定同样超期
+        // 不放行，等 /me 确认后按真实档位走。
+        let graceAlive = BearyPlusGate.snapshotWithinGrace(
+            plus: account.plus, plusUntil: account.plusUntil,
+            plusFree: account.plusFree, plusSavedAtMs: account.plusSavedAtMs,
+            nowMs: nowMs)
+        let untilAlive = account.plusUntil.map {
+            $0 >= BearyPlusGate.permanentPlusUntilMs || Double($0) > nowMs
+        } ?? false
+        if (account.plus == true || account.plusFree == true) && !graceAlive && !untilAlive {
+            restoredPlus = nil
+            restoredPlusFree = nil
+            restoredPlusUntil = nil
+        }
+        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: restoredPlus, plusUntil: restoredPlusUntil, plusFree: restoredPlusFree, isAdmin: nil, serialId: nil)
         self.currentUser = user
         self.authUnknown = false
         self.api.setAuthAccountId(user.id)

@@ -85,13 +85,62 @@ enum BearyPlusGate {
         return BearyDeveloperMode.effectivePlus(revenueCatPlus || serverPlus)
     }
 
+    /// 离线宽限期（本地化批3 G）：上次确认的 Plus 状态在 7 天内
+    /// 可作宽限——断网冷启动／/me 未回时老 Plus 不被降级拦本地
+    /// 功能（视频时长、第二本日记本、附件大小、标签数等）。
+    /// 7 天足够覆盖出差断网，又不让已取消订阅长期白用；到期
+    /// 判定仍以 plusUntil 为准，宽限只补「状态未确认」这一格。
+    static let offlineGraceDays = 7
+
+    /// 保管库快照是否在宽限内确认过 Plus：plusSavedAtMs 在宽限
+    /// 期内，且快照本身为 Plus（plus／plusFree 为 true，或
+    /// plusUntil 未过期／永久）。无保存时刻（旧记录）不宽限。
+    static func snapshotWithinGrace(plus: Bool?, plusUntil: Int?, plusFree: Bool?,
+                                    plusSavedAtMs: Double?, nowMs: Double) -> Bool {
+        // plusUntil 未过期／永久：到期时间本身就是确认，不看
+        // 快照年龄（年付／终身用户断网超 7 天不误杀）。
+        if let until = plusUntil {
+            return until >= permanentPlusUntilMs || Double(until) > nowMs
+        }
+        guard let savedAt = plusSavedAtMs,
+              nowMs - savedAt <= Double(offlineGraceDays) * 24 * 3600 * 1000,
+              savedAt <= nowMs else { return false }
+        return plus == true || plusFree == true
+    }
+
+    /// 当前会话是否落在宽限内：只给「会话未确认／断网」——
+    /// 已登录但三字段未知，或未取到用户且 authUnknown（/me 网络
+    /// 失败、身份未证实）。明确登出（保管库已清、无快照）与
+    /// 401 确认游客（authUnknown 为 false）不宽限；Plus 跟账号
+    /// 不跟 Apple ID、登出非 Plus 口径不变。
+    static func withinOfflineGrace(user: MeUser?) -> Bool {
+        if let user {
+            guard realPlusState(user: user) == nil else { return false }
+            guard let userId = user.id, let stored = BearyAccountVault.shared.load(userId: userId) else { return false }
+            return snapshotWithinGrace(plus: stored.plus, plusUntil: stored.plusUntil,
+                                       plusFree: stored.plusFree,
+                                       plusSavedAtMs: stored.plusSavedAtMs,
+                                       nowMs: Date().timeIntervalSince1970 * 1000)
+        }
+        guard SessionManager.shared.authUnknown,
+              let stored = BearyAccountVault.shared.loadSingle(),
+              !stored.unrecoverable else { return false }
+        return snapshotWithinGrace(plus: stored.plus, plusUntil: stored.plusUntil,
+                                   plusFree: stored.plusFree,
+                                   plusSavedAtMs: stored.plusSavedAtMs,
+                                   nowMs: Date().timeIntervalSince1970 * 1000)
+    }
+
     /// 功能门唯一入口：`openAllFeaturesForLaunch` 开着时恒回 true、
     /// 人人能用；现行 false，走真实 Plus 判断
-    /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期）。未取到
-    /// /me（`user` 为 nil）时按非 Plus 计。
+    /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期）。
+    /// 状态未确认（未取到 /me／三字段未知）时先走 7 天离线宽限，
+    /// 宽限外按非 Plus 计；明确登出／过期不宽限（见
+    /// withinOfflineGrace）。展示皇冠 isRealPlus 不走宽限。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
         if openAllFeaturesForLaunch { return true }
-        return isRealPlus(user: user)
+        if isRealPlus(user: user) { return true }
+        return withinOfflineGrace(user: user)
     }
 
     /// 免费档上限（2026-12-11 Li 定版 12 项）：标签 10 个、日记本默认本外
