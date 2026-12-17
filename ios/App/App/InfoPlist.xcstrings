@@ -54,13 +54,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs your location to add a place and weather to your diary. Your precise location is sent through Beary's server to the weather service Open-Meteo to fetch weather, and place-name lookup sends coordinates to Apple. Diary places save their coordinates with the diary on this device and in the sync location you choose, so place names can be shown in your language. Places in entries marked \"only on this phone\" never leave this device and don't sync. Places in dark-vault entries sync with the diary but never appear in notifications or full-text search."
+            "value": "Beary needs your location to automatically add a place and weather when you open a new entry (auto-fetch is on by default and can be turned off in Settings → Privacy). Coordinates are sent to Apple for place-name lookup; for weather, latitude and longitude are first rounded to 0.1° and then sent through Beary's server to the weather service Open-Meteo. Diary places save their name, address and coordinates with the diary on this device and in the sync location you choose, so place names can be shown in your language. Places in entries marked \"only on this phone\" never leave this device and don't sync. Places in dark-vault entries sync with the diary but never appear in notifications or full-text search."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要使用位置，以便为日记添加地点和天气（精确位置会经 Beary 服务器中转发送给天气服务 Open-Meteo 查询天气，地名解析会把坐标发送给 Apple；日记地点会保存经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引）。"
+            "value": "Beary 需要使用位置，以便在打开新日记时自动为日记添加地点和天气（自动获取默认开启，可在设置→隐私关闭）。坐标会发送给 Apple 解析地名；查询天气时经纬度先按 0.1°取整，再经 Beary 服务器中转发送给天气服务 Open-Meteo。日记地点会保存地名、地址与经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引。"
           }
         }
       }

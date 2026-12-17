@@ -394,10 +394,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         // 自动定位没系统权限时不显假开：开关态 = 偏好 && 已授权。
         let locationAuthorized = CLLocationManager().authorizationStatus == .authorizedWhenInUse
             || CLLocationManager().authorizationStatus == .authorizedAlways
-        let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
+        let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_location_detail", comment: ""), isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         // 语音转录同意：首次点转录弹独立同意框后在此可撤销；
         // 关掉后下次点转录重新弹框，不再直接发送录音。
-        let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
+        let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_weather_detail", comment: ""), isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
         let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: SessionManager.shared.currentUser?.id), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
         let (widgetExcerptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.widget_excerpt_title", comment: ""), detail: NSLocalizedString("settings.privacy.widget_excerpt_detail", comment: ""), isOn: BearyWidgetExcerpts.isEnabled, target: self, action: #selector(widgetExcerptSwitchChanged(_:)))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, autoWeatherRow, transcriptRow, widgetExcerptRow]))
