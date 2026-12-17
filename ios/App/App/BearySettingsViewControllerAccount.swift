@@ -230,23 +230,54 @@ extension BearySettingsViewController {
     }
 
 
-    /// 2026-10-29 第 10 项：页底版本脚注——版本唯一出处（通用组版本行已删），
-    /// Bundle 动态读，不写死；格式与旧行同值（对外版本 + 构建号）。
-    /// 2026-11-19 七组版：版本行下方并排居中两个小字文字链接“隐私政策”
-    /// “用户协议”，不再是卡片行。
+    /// 设置页底部致谢（2026-12-17 Li 定 v18，片尾字幕式）：版本行下接
+    /// 原版 logo（压暗水印感，不随圣诞换帽）、普通字体的 CRAFTED BY 与
+    /// 泡泡涂鸦字 HUMANS & AI（边边轻融合、静态淡橙光晕以泡泡字为中心，
+    /// 无动态），网址与第三方声明可点、无下划线；隐私／协议链接保留在
+    /// 致谢块下方。版本动态读。
     func buildVersionFooter() {
         versionFooterWrap.translatesAutoresizingMaskIntoConstraints = false
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        // P1-7：页底版本脚注辅助文案走动态字体 + 多行（默认 1 行会截断大字号）。
-        label.font = BearyDynamicType.secondaryFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 0
-        label.textColor = BearyColors.gray
-        label.textAlignment = .center
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = BearySpace.md
+        // 淡橙光晕：静态径向渐变，中心钉在泡泡字上（约束在下方激活）。
+        let glowView = UIView()
+        glowView.translatesAutoresizingMaskIntoConstraints = false
+        glowView.isUserInteractionEnabled = false
+        glowView.isAccessibilityElement = false
+        let glowLayer = CAGradientLayer()
+        glowLayer.type = .radial
+        glowLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glowLayer.endPoint = CGPoint(x: 1, y: 1)
+        glowLayer.colors = [
+            BearyColors.orange.withAlphaComponent(0.16).cgColor,
+            BearyColors.orange.withAlphaComponent(0).cgColor,
+        ]
+        glowLayer.locations = [0, 1]
+        glowLayer.frame = CGRect(x: 0, y: 0, width: 352, height: 200)
+        glowView.layer.addSublayer(glowLayer)
+        versionFooterWrap.addSubview(glowView)
+        versionFooterWrap.addSubview(stack)
+
+        func creditLabel(_ key: String) -> UILabel {
+            let label = UILabel()
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.font = BearyDynamicType.captionFont()
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.textColor = BearyColors.gray
+            label.textAlignment = .center
+            label.text = NSLocalizedString(key, comment: "")
+            return label
+        }
+
+        let versionLabel = creditLabel("settings.credits.version_format")
         let versionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let versionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
-        label.text = String(format: NSLocalizedString("settings.version_format", comment: ""), versionShort, versionBuild)
+        versionLabel.text = String(format: NSLocalizedString("settings.credits.version_format", comment: ""), versionShort)
+        // 开发者模式入口：版本号连点 5 次进入，仅 DEBUG／测试版保留。
+        // UID 行（#3763）在版本行与致谢块上方，只读；未登录时隐藏，栈内自动收起。
         uidFooterLabel.translatesAutoresizingMaskIntoConstraints = false
         uidFooterLabel.font = BearyDynamicType.secondaryFont()
         uidFooterLabel.adjustsFontForContentSizeCategory = true
@@ -254,28 +285,96 @@ extension BearySettingsViewController {
         uidFooterLabel.textColor = BearyColors.gray
         uidFooterLabel.textAlignment = .center
         uidFooterLabel.isHidden = true
-        versionFooterWrap.addSubview(uidFooterLabel)
-        versionFooterWrap.addSubview(label)
-        // 开发者模式入口（2026-11-08 新增）：版本号连点 5 次进入，平时完全看不见；
-        // 手势挂在版本行 label 上（不挂整条 wrap，避免点隐私／协议链接也计入连点）。
-        // 上架合规审计 H3：仅 DEBUG／测试版保留该入口，商店版恒不存在。
+        stack.addArrangedSubview(uidFooterLabel)
         if BearyDeveloperMode.isAvailable {
             let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
-            label.isUserInteractionEnabled = true
-            label.addGestureRecognizer(devTap)
+            versionLabel.isUserInteractionEnabled = true
+            versionLabel.addGestureRecognizer(devTap)
         }
+        stack.addArrangedSubview(versionLabel)
+
+        let logoView = UIImageView(image: UIImage(named: "LogoHorizontal"))
+        logoView.translatesAutoresizingMaskIntoConstraints = false
+        logoView.contentMode = .scaleAspectFit
+        logoView.alpha = 0.5
+        logoView.isAccessibilityElement = false
+        stack.addArrangedSubview(logoView)
+        stack.setCustomSpacing(BearySpace.md, after: versionLabel)
+        stack.setCustomSpacing(BearySpace.lg, after: logoView)
+
+        // CRAFTED BY 普通字体、无框无字距，与下方页脚文字同大小同颜色。
+        let craftedByLabel = UILabel()
+        craftedByLabel.translatesAutoresizingMaskIntoConstraints = false
+        craftedByLabel.font = BearyDynamicType.captionFont()
+        craftedByLabel.adjustsFontForContentSizeCategory = true
+        craftedByLabel.textColor = BearyColors.gray
+        craftedByLabel.textAlignment = .center
+        craftedByLabel.isAccessibilityElement = false
+        craftedByLabel.text = NSLocalizedString("settings.credits.crafted_by_label", comment: "")
+        stack.addArrangedSubview(craftedByLabel)
+        stack.setCustomSpacing(BearySpace.sm, after: craftedByLabel)
+
+        // 泡泡涂鸦字（边边轻融合版素材，原色）。
+        let bubbleView = UIImageView(image: UIImage(named: "CreditsHumansAI"))
+        bubbleView.translatesAutoresizingMaskIntoConstraints = false
+        bubbleView.contentMode = .scaleAspectFit
+        bubbleView.isAccessibilityElement = true
+        bubbleView.accessibilityLabel = NSLocalizedString("settings.credits.crafted_by", comment: "")
+        stack.addArrangedSubview(bubbleView)
+        stack.setCustomSpacing(BearySpace.md, after: bubbleView)
+
+        let websiteButton = UIButton(type: .system)
+        websiteButton.translatesAutoresizingMaskIntoConstraints = false
+        websiteButton.setAttributedTitle(NSAttributedString(
+            string: NSLocalizedString("settings.credits.website", comment: ""),
+            attributes: [
+                .font: BearyDynamicType.captionFont(),
+                .foregroundColor: BearyColors.gray,
+            ]), for: .normal)
+        websiteButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        websiteButton.accessibilityLabel = NSLocalizedString("settings.credits.website", comment: "")
+        websiteButton.addTarget(self, action: #selector(openCreditsWebsite), for: .touchUpInside)
+        stack.addArrangedSubview(websiteButton)
+        // 按钮最小高 44 自带上下留白，组内间距收零免得过宽松。
+        stack.setCustomSpacing(0, after: websiteButton)
+
+        let brandLabel = creditLabel("settings.credits.brand_line")
+        stack.addArrangedSubview(brandLabel)
+        stack.setCustomSpacing(BearySpace.md, after: brandLabel)
+
+        let thirdPartyButton = UIButton(type: .system)
+        thirdPartyButton.translatesAutoresizingMaskIntoConstraints = false
+        thirdPartyButton.setAttributedTitle(NSAttributedString(
+            string: NSLocalizedString("settings.credits.third_party", comment: ""),
+            attributes: [
+                .font: BearyDynamicType.captionFont(),
+                .foregroundColor: BearyColors.gray,
+            ]), for: .normal)
+        thirdPartyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        thirdPartyButton.addTarget(self, action: #selector(acknowledgementsRowTapped), for: .touchUpInside)
+        stack.addArrangedSubview(thirdPartyButton)
+        stack.setCustomSpacing(0, after: thirdPartyButton)
+        let withoutYouLabel = creditLabel("settings.credits.without_you")
+        stack.addArrangedSubview(withoutYouLabel)
+        stack.setCustomSpacing(BearySpace.md, after: withoutYouLabel)
+
+        let copyrightLabel = creditLabel("settings.credits.copyright_format")
+        let year = Calendar.current.component(.year, from: Date())
+        copyrightLabel.text = String(format: NSLocalizedString("settings.credits.copyright_format", comment: ""), year)
+        stack.addArrangedSubview(copyrightLabel)
+
         let privacyButton = UIButton(type: .system)
         privacyButton.translatesAutoresizingMaskIntoConstraints = false
         privacyButton.setTitle(NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), for: .normal)
         privacyButton.setTitleColor(BearyColors.gray, for: .normal)
-        privacyButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        privacyButton.titleLabel?.font = BearyDynamicType.captionFont()
         privacyButton.titleLabel?.adjustsFontForContentSizeCategory = true
         privacyButton.addTarget(self, action: #selector(openPrivacyText), for: .touchUpInside)
         let termsButton = UIButton(type: .system)
         termsButton.translatesAutoresizingMaskIntoConstraints = false
         termsButton.setTitle(NSLocalizedString("login.welcome.legal_terms_title", comment: ""), for: .normal)
         termsButton.setTitleColor(BearyColors.gray, for: .normal)
-        termsButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        termsButton.titleLabel?.font = BearyDynamicType.captionFont()
         termsButton.titleLabel?.adjustsFontForContentSizeCategory = true
         termsButton.addTarget(self, action: #selector(openTermsText), for: .touchUpInside)
         let linksRow = UIStackView(arrangedSubviews: [privacyButton, termsButton])
@@ -283,19 +382,31 @@ extension BearySettingsViewController {
         linksRow.axis = .horizontal
         linksRow.spacing = BearySpace.xxl
         linksRow.alignment = .center
-        versionFooterWrap.addSubview(linksRow)
+        stack.addArrangedSubview(linksRow)
+        stack.setCustomSpacing(BearySpace.lg, after: copyrightLabel)
+
         NSLayoutConstraint.activate([
-            uidFooterLabel.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: 8),
-            uidFooterLabel.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor),
-            uidFooterLabel.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor),
-            label.topAnchor.constraint(equalTo: uidFooterLabel.bottomAnchor, constant: 8),
-            label.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor),
-            label.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor),
-            linksRow.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 8),
-            linksRow.centerXAnchor.constraint(equalTo: versionFooterWrap.centerXAnchor),
-            // 设置页底补画面（2026-11-29）：脚注 wrap 底内边距 16→8，配合内容栈
-            // 底边距 12，滚到底时链接行底边在 854pt、贴在小横条上方 7pt。
-            linksRow.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: BearySpace.xxl),
+            stack.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: BearySpace.lg),
+            stack.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -BearySpace.lg),
+            stack.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -BearySpace.sm),
+            logoView.widthAnchor.constraint(equalToConstant: 140),
+            logoView.heightAnchor.constraint(equalToConstant: 50),
+            bubbleView.widthAnchor.constraint(equalToConstant: 208),
+            bubbleView.heightAnchor.constraint(equalToConstant: 39),
+            glowView.centerXAnchor.constraint(equalTo: bubbleView.centerXAnchor),
+            glowView.centerYAnchor.constraint(equalTo: bubbleView.centerYAnchor),
+            glowView.widthAnchor.constraint(equalToConstant: 352),
+            glowView.heightAnchor.constraint(equalToConstant: 200),
+            websiteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            thirdPartyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            privacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            termsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
+    }
+
+    @objc func openCreditsWebsite() {
+        guard let url = URL(string: "https://teddyhn.com/app") else { return }
+        UIApplication.shared.open(url)
     }
 }
