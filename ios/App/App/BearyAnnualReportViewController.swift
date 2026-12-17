@@ -113,6 +113,11 @@ private enum AnnualReportPalette {
     static let winterBlue = UIColor(red: 91 / 255, green: 127 / 255, blue: 166 / 255, alpha: 1)
     /// 深夜页底 #241B12（恒深，不跟随系统深浅）。
     static let night = UIColor(red: 36 / 255, green: 27 / 255, blue: 18 / 255, alpha: 1)
+    /// 深夜页加料卡底／描边（恒深，比页底亮一阶，纸白低透明描边）。
+    static let nightCard = UIColor(red: 54 / 255, green: 43 / 255, blue: 32 / 255, alpha: 1)
+    static let nightCardBorder = UIColor(red: 245 / 255, green: 234 / 255, blue: 214 / 255, alpha: 0.18)
+    /// 深夜页趣味句浅橙 #F2C8A0（恒深底上保证小字对比，预览 v3 实况）。
+    static let nightFun = UIColor(red: 242 / 255, green: 200 / 255, blue: 160 / 255, alpha: 1)
     /// 深夜页纸白 #F5EAD6（恒定，深夜页底固定深色，文字不跟随系统深浅）。
     static let nightPaper = UIColor(red: 245 / 255, green: 234 / 255, blue: 214 / 255, alpha: 1)
     /// 底带副文／深夜备注 #C9B8A3：浅底带墨底用此色；深模式底带翻成纸白底时改用灰。
@@ -321,6 +326,19 @@ private enum AnnualReportMetrics {
     static let bobLift: CGFloat = 7
     static let bobRotation: CGFloat = 4
     static let charsPerPage: Int = 400
+    /// 加料卡（月份前三／上下半年／工作日周末／连续段／夜里日记）：内边距 18、
+    /// 横条高 8 圆角 4、双色条高 12 两段间 2 分隔、行距 10、与备注间距 24。
+    static let fillCardPadding: CGFloat = 18
+    static let fillBarHeight: CGFloat = 8
+    static let fillBarRadius: CGFloat = 4
+    static let fillDualBarHeight: CGFloat = 12
+    static let fillDualGap: CGFloat = 2
+    static let fillRowGap: CGFloat = 10
+    static let fillTopGap: CGFloat = 24
+    static let fillMonthColWidth: CGFloat = 52
+    static let fillCountColWidth: CGFloat = 56
+    /// 趣味句小橙点直径（与节标题橙点同尺寸语言，略大一号贴句首）。
+    static let fillFunDotSize: CGFloat = 7
 }
 
 // MARK: - 数据
@@ -401,6 +419,8 @@ struct AnnualReportData {
     let longestEntry: LongestEntry?
     let pages: Int
     let monthCounts: [Int]
+    /// 每月写过的天数（各篇自身时区 (年,月,日) 去重，与 monthCounts 同源，防混算）。
+    let monthWrittenDays: [Int]
     let bestMonth: Int?
     let hourCounts: [Int]
     let peakHour: Int?
@@ -412,6 +432,8 @@ struct AnnualReportData {
     let lastEntry: EdgeEntry?
     /// v6：写作星期（周一起始 0–6，按各篇自身时区）、最常写的那天与最少的那天（平手取最早）。
     let weekdayCounts: [Int]
+    /// 每个星期几写过的天数（各篇自身时区去重，与 weekdayCounts 同源）。
+    let weekdayWrittenDays: [Int]
     let bestWeekday: Int?
     let worstWeekday: Int?
     /// v6 冷知识：正文里「！」的总次数。
@@ -544,15 +566,20 @@ struct AnnualReportData {
         }
         pages = totalChars > 0 ? max(1, Int((Double(totalChars) / Double(AnnualReportMetrics.charsPerPage)).rounded())) : 0
 
-        // 月份分布（篇数，按各篇自身时区）。
+        // 月份分布（篇数，按各篇自身时区）＋每月写作天数（同源去重）。
         var months = [Int](repeating: 0, count: 12)
+        var monthDaySets = [Set<Int>](repeating: [], count: 12)
         for entry in yearEntries {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
-            let month = entry.diaryCalendar.component(.month, from: date)
-            if (1...12).contains(month) { months[month - 1] += 1 }
+            let parts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
+            if let month = parts.month, (1...12).contains(month) {
+                months[month - 1] += 1
+                monthDaySets[month - 1].insert((parts.year ?? 0) * 10000 + month * 100 + (parts.day ?? 0))
+            }
         }
         monthCounts = months
+        monthWrittenDays = monthDaySets.map { $0.count }
         bestMonth = total > 0 ? months.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset + 1 }) : nil
 
         // 小时分布（24 小时，按各篇自身时区）与深夜篇数（0–5 点）。
@@ -618,17 +645,21 @@ struct AnnualReportData {
             lastEntry = nil
         }
 
-        // v6：写作星期（周一起始，按各篇自身时区；weekday 1=周日）。
+        // v6：写作星期（周一起始，按各篇自身时区；weekday 1=周日）＋每星期写作天数（同源去重）。
         var weekdays = [Int](repeating: 0, count: 7)
+        var weekdayDaySets = [Set<Int>](repeating: [], count: 7)
         for entry in yearEntries {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
-            let weekday = entry.diaryCalendar.component(.weekday, from: date)
-            if (1...7).contains(weekday) {
-                weekdays[(weekday + 5) % 7] += 1
+            let parts = entry.diaryCalendar.dateComponents([.year, .month, .day, .weekday], from: date)
+            if let weekday = parts.weekday, (1...7).contains(weekday) {
+                let index = (weekday + 5) % 7
+                weekdays[index] += 1
+                weekdayDaySets[index].insert((parts.year ?? 0) * 10000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))
             }
         }
         weekdayCounts = weekdays
+        weekdayWrittenDays = weekdayDaySets.map { $0.count }
         bestWeekday = total > 0 ? weekdays.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset }) : nil
         worstWeekday = total > 0 ? weekdays.enumerated().min(by: { $0.element < $1.element }).map({ $0.offset }) : nil
 
@@ -2912,6 +2943,12 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: months)
+        // 小数据：全年覆盖率＋平均每个写作日篇数（覆盖不足 1% 隐藏）。
+        if data.total > 0, !data.writtenDays.isEmpty,
+           let coverage = AnnualReportFillLogic.smallPercent(part: data.writtenDays.count, total: data.daysInYear) {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_days_coverage", comment: ""),
+                                coverage, oneDecimalString(Double(data.total) / Double(data.writtenDays.count))), to: column)
+        }
         let countUp = CountUpAnimator(label: numberLabel, target: data.writtenDays.count)
         return BuiltPage(view: page, emotes: [], countUps: [countUp], animateIn: {
             countUp.start()
@@ -3088,6 +3125,12 @@ private extension BearyAnnualReportViewController {
             column.addArrangedSubview(note2)
             column.setCustomSpacing(6, after: note1)
         }
+        // 小数据：平均每个写作日字数。
+        if !data.writtenDays.isEmpty, data.totalChars > 0 {
+            let perDay = Int((Double(data.totalChars) / Double(data.writtenDays.count)).rounded())
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_words_per_day", comment: ""),
+                                CountUpAnimator.grouped(perDay)), to: column)
+        }
         let thinking = cornerEmote(on: page, key: "thinking")
         let countUp = CountUpAnimator(label: numberLabel, target: data.totalChars)
         return BuiltPage(view: page, emotes: [(thinking, 0)], countUps: [countUp], animateIn: { countUp.start() })
@@ -3110,7 +3153,79 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: barsView)
-        return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
+        // 加料 v3：月份前三（篇数·占比·写作天数·每写作日篇数，同源口径；
+        // 只算写过的月，平手取较早月，不足两个月整块隐藏）＋小数据＋趣味句。
+        let ranked = data.monthCounts.enumerated().filter { $0.element > 0 }
+            .sorted { $0.element != $1.element ? $0.element > $1.element : $0.offset < $1.offset }
+        guard ranked.count >= 2, data.total > 0 else {
+            return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
+        }
+        let top = Array(ranked.prefix(3))
+        let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_top_months_title", comment: ""))
+        var animations: [() -> Void] = []
+        var labelParts: [String] = []
+        for (index, item) in top.enumerated() {
+            let writtenDays = data.monthWrittenDays[item.offset]
+            let percent = AnnualReportFillLogic.percent(part: item.element, total: data.total) ?? 0
+            let perDay = writtenDays > 0 ? Double(item.element) / Double(writtenDays) : 0
+            let detail = String(format: NSLocalizedString("annual_report.fill_top_month_detail", comment: ""),
+                                item.element, percent, writtenDays, oneDecimalString(perDay))
+            // 行：月名＋细数据一行（细数据右对齐、大字号换行），横条整宽在下，不挤条。
+            let rowStack = UIStackView()
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            rowStack.axis = .vertical
+            rowStack.spacing = BearySpace.xs
+            let header = UIStackView()
+            header.translatesAutoresizingMaskIntoConstraints = false
+            header.axis = .horizontal
+            header.alignment = .top
+            header.spacing = BearySpace.md
+            let monthLabel = UILabel()
+            monthLabel.translatesAutoresizingMaskIntoConstraints = false
+            monthLabel.font = BearyDynamicType.annualPaperSecondaryFont()
+            monthLabel.adjustsFontForContentSizeCategory = true
+            monthLabel.textColor = AnnualReportPalette.ink
+            monthLabel.numberOfLines = 0
+            monthLabel.text = monthShortName(item.offset + 1)
+            monthLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            NSLayoutConstraint.activate([monthLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.fillMonthColWidth)])
+            header.addArrangedSubview(monthLabel)
+            let detailLabel = fillLine(detail)
+            detailLabel.textAlignment = .right
+            header.addArrangedSubview(detailLabel)
+            rowStack.addArrangedSubview(header)
+            let (bar, animate) = fillBar(fraction: CGFloat(item.element) / CGFloat(max(bestCount, 1)), color: index == 0 ? AnnualReportPalette.orange : AnnualReportPalette.orangeLight, staggerIndex: index)
+            animations.append(animate)
+            rowStack.addArrangedSubview(bar)
+            let previous = stack.arrangedSubviews[stack.arrangedSubviews.count - 1]
+            stack.addArrangedSubview(rowStack)
+            stack.setCustomSpacing(index == 0 ? 14 : AnnualReportMetrics.fillRowGap, after: previous)
+            labelParts.append(monthShortName(item.offset + 1) + NSLocalizedString("annual_report.fill_label_separator", comment: "") + detail)
+        }
+        // 小数据：有记录的月份数（最佳月占比已在细行里，不重复）。
+        let recordedLine = fillLine(String(format: NSLocalizedString("annual_report.small_months_recorded", comment: ""), ranked.count))
+        let beforeRecorded = stack.arrangedSubviews[stack.arrangedSubviews.count - 1]
+        stack.addArrangedSubview(recordedLine)
+        stack.setCustomSpacing(BearySpace.md, after: beforeRecorded)
+        labelParts.append(recordedLine.attributedText?.string ?? "")
+        // 趣味句：最高月相对月均，区间外隐藏。
+        var funText: String?
+        if let fun = AnnualReportFillLogic.topMonthFun(bestMonthCount: bestCount, total: data.total) {
+            let key = fun == .nearlyTwoMonths ? "annual_report.fill_fun_top_month_nearly_two" : "annual_report.fill_fun_top_month_busier"
+            funText = String(format: NSLocalizedString(key, comment: ""), monthShortName(bestMonth))
+        }
+        addFillFun(funText, to: stack)
+        if let funText = funText { labelParts.append(funText) }
+        card.accessibilityLabel = labelParts.joined(separator: NSLocalizedString("annual_report.fill_label_separator", comment: ""))
+        column.addArrangedSubview(card)
+        NSLayoutConstraint.activate([card.widthAnchor.constraint(equalTo: column.widthAnchor)])
+        column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: note)
+        return BuiltPage(view: page, emotes: [], countUps: [], animateIn: { animateBars(); animations.forEach { $0() } })
+    }
+
+    /// 最长连续段（北京时间日，平手取最早段，与 longestStreak 同源）。
+    func longestRun() -> AnnualReportFillLogic.LongestRun? {
+        AnnualReportFillLogic.longestRun(dayCounts: data.dayCounts, calendar: BearyBeijingDay.calendar)
     }
 
     /// P7 最长连续（桃底、居中、火＋暖光）。
@@ -3166,6 +3281,67 @@ private extension BearyAnnualReportViewController {
             column.addArrangedSubview(note2)
             NSLayoutConstraint.activate([note2.widthAnchor.constraint(equalTo: column.widthAnchor)])
             column.setCustomSpacing(6, after: note1)
+        }
+        // 加料 v3：连续段起止卡（段内篇数·日均／段内最忙日／占写作日小数据／趣味句；
+        // 段长不足 2 天或与 longestStreak 对不上整块隐藏）。
+        if data.longestStreak >= 2, let run = longestRun(), run.length == data.longestStreak {
+            let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_streak_title", comment: ""), centered: true)
+            let dateLabel = UILabel()
+            dateLabel.translatesAutoresizingMaskIntoConstraints = false
+            dateLabel.font = BearyDynamicType.annualReportTicketDateFont()
+            dateLabel.adjustsFontForContentSizeCategory = true
+            dateLabel.textColor = AnnualReportPalette.ink
+            dateLabel.textAlignment = .center
+            dateLabel.numberOfLines = 0
+            let startText = monthDayString(for: run.start, timeZone: BearyBeijingDay.calendar.timeZone)
+            let endText = monthDayString(for: run.end, timeZone: BearyBeijingDay.calendar.timeZone)
+            dateLabel.text = String(format: NSLocalizedString("annual_report.fill_streak_range", comment: ""), startText, endText)
+            stack.addArrangedSubview(dateLabel)
+            stack.setCustomSpacing(8, after: stack.arrangedSubviews[0])
+            let entriesText = String(format: NSLocalizedString("annual_report.fill_streak_entries", comment: ""),
+                                     run.entries, oneDecimalString(Double(run.entries) / Double(run.length)))
+            let entriesLine = fillLine(entriesText, centered: true)
+            stack.addArrangedSubview(entriesLine)
+            stack.setCustomSpacing(6, after: dateLabel)
+            var labelParts = [dateLabel.text ?? "", entriesText]
+            var previous: UIView = entriesLine
+            if run.busiestCount > 0 {
+                let busyText = String(format: NSLocalizedString("annual_report.fill_streak_busiest", comment: ""),
+                                      monthDayString(for: run.busiestDay, timeZone: BearyBeijingDay.calendar.timeZone), run.busiestCount)
+                let busyLine = fillLine(busyText, centered: true)
+                stack.addArrangedSubview(busyLine)
+                stack.setCustomSpacing(4, after: previous)
+                previous = busyLine
+                labelParts.append(busyText)
+            }
+            // 小数据：最长连续占写作日（不足 1% 隐藏）。
+            if let share = AnnualReportFillLogic.smallPercent(part: run.length, total: data.writtenDays.count) {
+                let shareText = String(format: NSLocalizedString("annual_report.small_streak_share", comment: ""), share)
+                let shareLine = fillLine(shareText, centered: true)
+                stack.addArrangedSubview(shareLine)
+                stack.setCustomSpacing(4, after: previous)
+                labelParts.append(shareText)
+            }
+            // 趣味句居中卡内左对齐一行（预览 v3），区间外隐藏。
+            var funText: String?
+            if let fun = AnnualReportFillLogic.streakFun(streakDays: run.length) {
+                let key: String
+                switch fun {
+                case .oneWeek: key = "annual_report.fill_fun_streak_week"
+                case .almostTwoWeeks: key = "annual_report.fill_fun_streak_almost_two_weeks"
+                case .twoWeeks: key = "annual_report.fill_fun_streak_two_weeks"
+                case .threeWeeks: key = "annual_report.fill_fun_streak_three_weeks"
+                case .fourWeeks: key = "annual_report.fill_fun_streak_four_weeks"
+                case .overMonth: key = "annual_report.fill_fun_streak_over_month"
+                }
+                funText = NSLocalizedString(key, comment: "")
+            }
+            addFillFun(funText, to: stack)
+            if let funText = funText { labelParts.append(funText) }
+            card.accessibilityLabel = labelParts.joined(separator: NSLocalizedString("annual_report.fill_label_separator", comment: ""))
+            column.addArrangedSubview(card)
+            NSLayoutConstraint.activate([card.widthAnchor.constraint(equalTo: column.widthAnchor)])
+            column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: column.arrangedSubviews[column.arrangedSubviews.count - 2])
         }
         let cheer = cornerEmote(on: page, key: "cheer", right: 28, bottom: 84, size: AnnualReportMetrics.emoteLargeSize)
         let countUp = CountUpAnimator(label: numberLabel, target: data.longestStreak)
@@ -3275,6 +3451,52 @@ private extension BearyAnnualReportViewController {
         column.addArrangedSubview(note)
         NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: nightNum)
+        // 加料 v3：夜里的日记卡（晚九点后篇数·占比／过零点篇数·占比·夜晚数／
+        // 最常深夜时段／趣味句；晚九点后为 0 整块隐藏，单项为 0 只藏该行）。
+        if data.afterNineCount > 0, data.total > 0 {
+            let percent = AnnualReportFillLogic.percent(part: data.afterNineCount, total: data.total) ?? 0
+            let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_night_title", comment: ""), dark: true)
+            let mainText = String(format: NSLocalizedString("annual_report.fill_night_main", comment: ""), data.afterNineCount, percent)
+            let mainLine = fillLine(mainText, dark: true)
+            stack.addArrangedSubview(mainLine)
+            stack.setCustomSpacing(10, after: stack.arrangedSubviews[0])
+            var labelParts = [mainText]
+            var previous: UIView = mainLine
+            if data.nightEntryCount > 0 {
+                let subPercent = AnnualReportFillLogic.percent(part: data.nightEntryCount, total: data.total) ?? 0
+                let subText = String(format: NSLocalizedString("annual_report.fill_night_sub", comment: ""),
+                                     data.nightEntryCount, subPercent, lateNight.lateDays)
+                let subLine = fillLine(subText, dark: true)
+                stack.addArrangedSubview(subLine)
+                stack.setCustomSpacing(4, after: previous)
+                previous = subLine
+                labelParts.append(subText)
+            }
+            if let peak = AnnualReportFillLogic.mostFrequentNightHour(hourCounts: data.hourCounts) {
+                let peakText = String(format: NSLocalizedString("annual_report.fill_night_peak", comment: ""), peak.hour, peak.count)
+                let peakLine = fillLine(peakText, dark: true)
+                stack.addArrangedSubview(peakLine)
+                stack.setCustomSpacing(4, after: previous)
+                labelParts.append(peakText)
+            }
+            var funText: String?
+            if let fun = AnnualReportFillLogic.nightFun(afterNineCount: data.afterNineCount, total: data.total) {
+                let key: String
+                switch fun {
+                case .fifth: key = "annual_report.fill_fun_night_fifth"
+                case .third: key = "annual_report.fill_fun_night_third"
+                case .half: key = "annual_report.fill_fun_night_half"
+                case .most: key = "annual_report.fill_fun_night_most"
+                }
+                funText = NSLocalizedString(key, comment: "")
+            }
+            addFillFun(funText, to: stack, dark: true)
+            if let funText = funText { labelParts.append(funText) }
+            card.accessibilityLabel = labelParts.joined(separator: NSLocalizedString("annual_report.fill_label_separator", comment: ""))
+            column.addArrangedSubview(card)
+            NSLayoutConstraint.activate([card.widthAnchor.constraint(equalTo: column.widthAnchor)])
+            column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: note)
+        }
         let sleepy = cornerEmote(on: page, key: "sleepy", right: 28, bottom: 52, dark: true, size: AnnualReportMetrics.emoteLargeSize)
         return BuiltPage(view: page, emotes: [(sleepy, 0)], countUps: [], animateIn: nil)
     }
@@ -3308,6 +3530,12 @@ private extension BearyAnnualReportViewController {
             let note = noteLabel(String(format: NSLocalizedString("annual_report.photos_note", comment: ""), most.count, monthDayString(for: most.date, timeZone: most.entry.diaryTimeZone)))
             column.addArrangedSubview(note)
             column.setCustomSpacing(14, after: grid)
+        }
+        // 小数据：平均每篇照片＋有照片的月份数。
+        if data.totalPhotos > 0, data.total > 0 {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_photos_per_entry", comment: ""),
+                                oneDecimalString(Double(data.totalPhotos) / Double(data.total)),
+                                data.monthlyPhotos.count), to: column)
         }
         let love = cornerEmote(on: page, key: "love", right: 24, bottom: 20)
         let countUp = CountUpAnimator(label: numberLabel, target: data.totalPhotos)
@@ -3490,6 +3718,13 @@ private extension BearyAnnualReportViewController {
             column.addArrangedSubview(flow)
             column.setCustomSpacing(AnnualReportMetrics.chipsTop, after: rule)
         }
+        // 小数据：去过城市数＋第一名占（有城市记录篇数）占比，不足 1% 隐藏。
+        let cityTotal = data.cities.reduce(0) { $0 + $1.count }
+        if let share = AnnualReportFillLogic.smallPercent(part: top.count, total: cityTotal) {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_cities_share", comment: ""),
+                                data.cities.count, share), to: column)
+            column.setCustomSpacing(14, after: column.arrangedSubviews[column.arrangedSubviews.count - 2])
+        }
         return BuiltPage(view: page, emotes: [], countUps: [], animateIn: nil)
     }
 
@@ -3602,7 +3837,7 @@ private extension BearyAnnualReportViewController {
             ])
             dots.addArrangedSubview(dot)
         }
-        dots.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dots.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         row.addArrangedSubview(dots)
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
@@ -3836,6 +4071,10 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: axis)
+        // 小数据：高峰小时占比，不足 1% 隐藏。
+        if let share = AnnualReportFillLogic.smallPercent(part: peakCount, total: data.total) {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_hours_peak_share", comment: ""), share), to: column)
+        }
         let goodnight = cornerEmote(on: page, key: "goodnight", right: 28, bottom: 44)
         let countUp = CountUpAnimator(label: numberLabel, target: peakHour)
         return BuiltPage(view: page, emotes: [(goodnight, 0)], countUps: [countUp], animateIn: {
@@ -3938,6 +4177,12 @@ private extension BearyAnnualReportViewController {
         let note2 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.longest_note2", comment: "") as NSString, data.averageCharsPerEntry) as String)
         column.addArrangedSubview(note2)
         column.setCustomSpacing(6, after: note1)
+        // 小数据：最长篇占全年字数＋是平均篇幅的倍数，分母为 0／占比不足 1% 隐藏。
+        if data.averageCharsPerEntry > 0,
+           let share = AnnualReportFillLogic.smallPercent(part: longest.chars, total: data.totalChars) {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_longest_share", comment: ""),
+                                share, oneDecimalString(Double(longest.chars) / Double(data.averageCharsPerEntry))), to: column)
+        }
         let proud = cornerEmote(on: page, key: "proud", right: 28, bottom: 44)
         let countUp = CountUpAnimator(label: numberLabel, target: longest.chars)
         return BuiltPage(view: page, emotes: [(proud, 0)], countUps: [countUp], animateIn: { countUp.start() })
@@ -4078,6 +4323,12 @@ private extension BearyAnnualReportViewController {
         }
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: grid)
+        // 小数据：最旺季占全年占比，不足 1% 隐藏。
+        if let share = AnnualReportFillLogic.smallPercent(part: data.seasonCounts[mostIndex],
+                                                           total: data.seasonCounts.reduce(0, +)) {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_seasons_share", comment: ""),
+                                seasonNames[mostIndex], share), to: column)
+        }
         let shy = cornerEmote(on: page, key: "shy", right: 28, bottom: 44)
         return BuiltPage(view: page, emotes: [(shy, 0)], countUps: countUps, animateIn: {
             for countUp in countUps { countUp.start() }
@@ -4200,7 +4451,48 @@ private extension BearyAnnualReportViewController {
         }
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: barsView)
-        return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
+        // 加料 v3：上半年／下半年双色条＋细行（篇数·占比·月均·写作天数，
+        // 写作天数与 monthCounts 同源）＋趣味句；任一半为 0 或总篇数太少整块隐藏。
+        let firstHalf = data.monthCounts.prefix(6).reduce(0, +)
+        let secondHalf = data.monthCounts.suffix(6).reduce(0, +)
+        guard data.total >= 4, firstHalf > 0, secondHalf > 0,
+              let split = AnnualReportFillLogic.splitPercents(first: firstHalf, second: secondHalf) else {
+            return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
+        }
+        let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_halves_title", comment: ""))
+        let (dual, animateDual) = fillDualBar(leftFraction: CGFloat(firstHalf) / CGFloat(firstHalf + secondHalf), leftColor: AnnualReportPalette.orangeLight, rightColor: AnnualReportPalette.peach, staggerIndex: 0)
+        stack.addArrangedSubview(dual)
+        stack.setCustomSpacing(14, after: stack.arrangedSubviews[0])
+        let firstText = String(format: NSLocalizedString("annual_report.fill_first_half_detail", comment: ""),
+                               firstHalf, split.first, oneDecimalString(Double(firstHalf) / 6),
+                               data.monthWrittenDays.prefix(6).reduce(0, +))
+        let firstLine = fillLine(firstText)
+        stack.addArrangedSubview(firstLine)
+        stack.setCustomSpacing(8, after: dual)
+        let secondText = String(format: NSLocalizedString("annual_report.fill_second_half_detail", comment: ""),
+                                secondHalf, split.second, oneDecimalString(Double(secondHalf) / 6),
+                                data.monthWrittenDays.suffix(6).reduce(0, +))
+        let secondLine = fillLine(secondText)
+        stack.addArrangedSubview(secondLine)
+        stack.setCustomSpacing(4, after: firstLine)
+        var labelParts = [firstText, secondText]
+        var funText: String?
+        if let fun = AnnualReportFillLogic.halvesFun(firstHalf: firstHalf, secondHalf: secondHalf) {
+            let key: String
+            switch fun {
+            case .secondHalfSurge: key = "annual_report.fill_fun_halves_surge"
+            case .firstHalfBusier: key = "annual_report.fill_fun_halves_first"
+            case .steady: key = "annual_report.fill_fun_halves_steady"
+            }
+            funText = NSLocalizedString(key, comment: "")
+        }
+        addFillFun(funText, to: stack)
+        if let funText = funText { labelParts.append(funText) }
+        card.accessibilityLabel = labelParts.joined(separator: NSLocalizedString("annual_report.fill_label_separator", comment: ""))
+        column.addArrangedSubview(card)
+        NSLayoutConstraint.activate([card.widthAnchor.constraint(equalTo: column.widthAnchor)])
+        column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: note)
+        return BuiltPage(view: page, emotes: [], countUps: [], animateIn: { animateBars(); animateDual() })
     }
 
     /// P17 今年第一篇 & 最后一篇（两张票根卡＋虚线中间行）。
@@ -4240,6 +4532,16 @@ private extension BearyAnnualReportViewController {
         tickets.addArrangedSubview(ticketCard(entry: last.entry, date: last.date, meta: String(format: NSLocalizedString("annual_report.first_last_last_meta", comment: ""), data.total)))
         column.addArrangedSubview(tickets)
         column.setCustomSpacing(34, after: column.arrangedSubviews[0])
+        // 小数据：首末篇间隔（北京时间日差）＋期间篇数；间隔不足 1 天整条隐藏。
+        let calendar = BearyBeijingDay.calendar
+        let interval = calendar.dateComponents([.day],
+                                               from: calendar.startOfDay(for: first.date),
+                                               to: calendar.startOfDay(for: last.date)).day ?? 0
+        if interval >= 1 {
+            addSmallNote(String(format: NSLocalizedString("annual_report.small_first_last_interval", comment: ""),
+                                interval, data.total), to: column)
+            column.setCustomSpacing(14, after: tickets)
+        }
         let peek = cornerEmote(on: page, key: "peek", right: 28, bottom: 44)
         return BuiltPage(view: page, emotes: [(peek, 0)], countUps: [], animateIn: nil)
     }
@@ -4341,8 +4643,63 @@ private extension BearyAnnualReportViewController {
                 (NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_note_count", comment: "") as NSString, bestCount) as String, true),
             ]
         }
-        column.addArrangedSubview(noteLabel(parts: parts))
+        let weekdayNote = noteLabel(parts: parts)
+        column.addArrangedSubview(weekdayNote)
         column.setCustomSpacing(14, after: barsView)
+        // 加料 v3：工作日／周末双色条＋细行（篇数·占比·每 10 个该类日子篇数，
+        // 分母为当年该星期几出现次数）＋最常写星期行＋趣味句；任一为 0 整块隐藏。
+        let workCount = data.weekdayCounts.prefix(5).reduce(0, +)
+        let weekendCount = data.weekdayCounts.suffix(2).reduce(0, +)
+        var animateDual: (() -> Void)?
+        if workCount > 0, weekendCount > 0,
+           let split = AnnualReportFillLogic.splitPercents(first: workCount, second: weekendCount) {
+            let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_work_weekend_title", comment: ""))
+            let (dual, animate) = fillDualBar(leftFraction: CGFloat(workCount) / CGFloat(workCount + weekendCount), leftColor: AnnualReportPalette.orangeLight, rightColor: AnnualReportPalette.peach, staggerIndex: 0)
+            animateDual = animate
+            stack.addArrangedSubview(dual)
+            stack.setCustomSpacing(14, after: stack.arrangedSubviews[0])
+            // 当年每个星期几出现次数：1 月 1 日星期序号（周一 = 0）＋全年天数。
+            let calendar = BearyBeijingDay.calendar
+            let janFirst = calendar.date(from: DateComponents(year: data.year, month: 1, day: 1))
+            let janFirstIndex = janFirst.map { (calendar.component(.weekday, from: $0) + 5) % 7 } ?? 0
+            let occurrences = AnnualReportFillLogic.weekdayOccurrences(firstWeekdayIndex: janFirstIndex, daysInYear: data.daysInYear)
+            let workDays = occurrences.prefix(5).reduce(0, +)
+            let weekendDays = occurrences.suffix(2).reduce(0, +)
+            let workText = String(format: NSLocalizedString("annual_report.fill_workdays_detail", comment: ""),
+                                  workCount, split.first,
+                                  oneDecimalString(workDays > 0 ? Double(workCount) * 10 / Double(workDays) : 0))
+            let workLine = fillLine(workText)
+            stack.addArrangedSubview(workLine)
+            stack.setCustomSpacing(8, after: dual)
+            let weekendText = String(format: NSLocalizedString("annual_report.fill_weekend_detail", comment: ""),
+                                     weekendCount, split.second,
+                                     oneDecimalString(weekendDays > 0 ? Double(weekendCount) * 10 / Double(weekendDays) : 0))
+            let weekendLine = fillLine(weekendText)
+            stack.addArrangedSubview(weekendLine)
+            stack.setCustomSpacing(4, after: workLine)
+            var labelParts = [workText, weekendText]
+            let previous: UIView = weekendLine
+            if data.total > 0 {
+                let bestText = String(format: NSLocalizedString("annual_report.fill_weekday_best", comment: ""),
+                                      bestName, bestCount,
+                                      AnnualReportFillLogic.percent(part: bestCount, total: data.total) ?? 0)
+                let bestLine = fillLine(bestText)
+                stack.addArrangedSubview(bestLine)
+                stack.setCustomSpacing(4, after: previous)
+                labelParts.append(bestText)
+            }
+            var funText: String?
+            if let fun = AnnualReportFillLogic.weekdayFun(bestCount: bestCount, worstCount: worstCount) {
+                let key = fun == .moreThanDouble ? "annual_report.fill_fun_weekday_double" : "annual_report.fill_fun_weekday_clearly"
+                funText = String(format: NSLocalizedString(key, comment: ""), bestName, worstName)
+            }
+            addFillFun(funText, to: stack)
+            if let funText = funText { labelParts.append(funText) }
+            card.accessibilityLabel = labelParts.joined(separator: NSLocalizedString("annual_report.fill_label_separator", comment: ""))
+            column.addArrangedSubview(card)
+            NSLayoutConstraint.activate([card.widthAnchor.constraint(equalTo: column.widthAnchor)])
+            column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: weekdayNote)
+        }
         // 两颗装饰星（预览 v6：橙浅 15px 顶 130 右 40；桃 11px 顶 330 左 30）。
         let deco1 = StarView()
         deco1.fillColor = AnnualReportPalette.orangeLight
@@ -4363,7 +4720,7 @@ private extension BearyAnnualReportViewController {
             deco2.heightAnchor.constraint(equalToConstant: 11),
         ])
         let surprised = cornerEmote(on: page, key: "surprised")
-        return BuiltPage(view: page, emotes: [(surprised, 0)], countUps: [], animateIn: animateBars)
+        return BuiltPage(view: page, emotes: [(surprised, 0)], countUps: [], animateIn: { animateBars(); animateDual?() })
     }
 
     /// P19 几个冷知识（v6）：5 条事实卡（只显示有数据的条），事实间 64×8 波浪分隔；
@@ -4678,6 +5035,219 @@ private extension BearyAnnualReportViewController {
     /// 月度柱状图（P6／P16／P18 共用）：labels 为空时走月份名；峰值橙、次高浅橙、其余淡条；
     /// P6 最佳月柱顶小星（顶 -24），P16 每柱顶篇数标签（12 bold 灰、峰值橙、下 6），
     /// P18 星期页两者都要（星在篇数标签之上）。
+
+    /// 加料卡：纸白卡底＋描边＋柔影（深夜页换恒深卡底），标题走节标题同款；
+    /// 整卡一个读屏元素（调用方给完整结论句），子视图不逐个读。
+    func fillCard(title: String, dark: Bool = false, centered: Bool = false) -> (UIView, UIStackView) {
+        let card = UIView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = dark ? AnnualReportPalette.nightCard : AnnualReportPalette.card
+        card.layer.borderWidth = 1
+        card.layer.borderColor = (dark ? AnnualReportPalette.nightCardBorder : AnnualReportPalette.cardBorder).cgColor
+        card.layer.cornerRadius = BearyCorners.groupedCard
+        card.layer.shadowColor = BearyShadow.annualCardShadowColor
+        card.layer.shadowOpacity = dark ? 0 : 0.08
+        card.layer.shadowRadius = 9
+        card.layer.shadowOffset = CGSize(width: 0, height: 6)
+        card.isAccessibilityElement = true
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = centered ? .center : .fill
+        stack.spacing = 0
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: AnnualReportMetrics.fillCardPadding),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -AnnualReportMetrics.fillCardPadding),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: AnnualReportMetrics.fillCardPadding),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -AnnualReportMetrics.fillCardPadding),
+        ])
+        if centered {
+            let titleLabel = UILabel()
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
+            titleLabel.font = BearyDynamicType.annualPaperSecondaryFont()
+            titleLabel.adjustsFontForContentSizeCategory = true
+            titleLabel.textColor = AnnualReportPalette.gray
+            titleLabel.textAlignment = .center
+            titleLabel.numberOfLines = 0
+            titleLabel.text = title
+            stack.addArrangedSubview(titleLabel)
+        } else if dark {
+            let titleLabel = UILabel()
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
+            titleLabel.font = BearyDynamicType.annualReportSectionTitleFont()
+            titleLabel.adjustsFontForContentSizeCategory = true
+            titleLabel.textColor = AnnualReportPalette.nightPaper
+            titleLabel.numberOfLines = 0
+            titleLabel.text = title
+            stack.addArrangedSubview(titleLabel)
+        } else {
+            stack.addArrangedSubview(sectionTitle(title))
+        }
+        return (card, stack)
+    }
+
+    /// 加料卡内文字行（13 灰／深夜纸白 75%，行高 1.7，大字号换行不截断）。
+    func fillLine(_ text: String, dark: Bool = false, centered: Bool = false) -> UILabel {
+        let label = noteLabel(text, color: dark ? AnnualReportPalette.nightPaper.withAlphaComponent(0.75) : AnnualReportPalette.gray)
+        label.textAlignment = centered ? .center : .natural
+        return label
+    }
+
+    /// 一位小数（locale 小数点／分组，走 NumberFormatter 不走 %.1f 写死）。
+    func oneDecimalString(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 1
+        formatter.maximumFractionDigits = 1
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.1f", value)
+    }
+
+    /// 趣味句行：小橙点＋深橙一句（深夜页浅橙）；橙点装饰不读屏，
+    /// 整句并入卡片读屏结论（调用方拼 accessibilityLabel）。
+    func fillFunLine(_ text: String, dark: Bool = false) -> UIView {
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.alignment = .top
+        row.spacing = BearySpace.sm
+        let dot = UIView()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.backgroundColor = AnnualReportPalette.orange
+        dot.layer.cornerRadius = AnnualReportMetrics.fillFunDotSize / 2
+        dot.isAccessibilityElement = false
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.fillFunDotSize),
+            dot.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.fillFunDotSize),
+        ])
+        let dotWrap = UIView()
+        dotWrap.translatesAutoresizingMaskIntoConstraints = false
+        dotWrap.addSubview(dot)
+        NSLayoutConstraint.activate([
+            dotWrap.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.fillFunDotSize),
+            dot.topAnchor.constraint(equalTo: dotWrap.topAnchor, constant: 6),
+            dot.leadingAnchor.constraint(equalTo: dotWrap.leadingAnchor),
+            dot.bottomAnchor.constraint(lessThanOrEqualTo: dotWrap.bottomAnchor),
+        ])
+        row.addArrangedSubview(dotWrap)
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.annualReportNoteBoldFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = dark ? AnnualReportPalette.nightFun : AnnualReportPalette.orangeText
+        label.numberOfLines = 0
+        let style = NSMutableParagraphStyle()
+        style.lineHeightMultiple = 1.5
+        label.attributedText = NSAttributedString(string: text, attributes: [.paragraphStyle: style])
+        row.addArrangedSubview(label)
+        return row
+    }
+
+    /// 趣味句入卡（text 为 nil 时整句隐藏，块照常）；与上一行间距 12。
+    func addFillFun(_ text: String?, to stack: UIStackView, dark: Bool = false) {
+        guard let text = text, let previous = stack.arrangedSubviews.last else { return }
+        let funRow = fillFunLine(text, dark: dark)
+        stack.addArrangedSubview(funRow)
+        // 居中卡（连续段）里趣味行不超卡内宽，大字号靠换行不溢出。
+        NSLayoutConstraint.activate([funRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor)])
+        stack.setCustomSpacing(BearySpace.md, after: previous)
+    }
+
+    /// 小数据 note 入列（text 为 nil 时隐藏）；与上一行间距 6，同备注行语言。
+    func addSmallNote(_ text: String?, to column: UIStackView) {
+        guard let text = text, let previous = column.arrangedSubviews.last else { return }
+        column.addArrangedSubview(noteLabel(text))
+        column.setCustomSpacing(6, after: previous)
+    }
+
+    /// 横条：淡轨道＋橙填充（宽按比例），入场从左生长（柱升入同时长同曲线，
+    /// 调用方给错峰序号）；减动效直接终态。返回视图与入场闭包。
+    func fillBar(fraction: CGFloat, color: UIColor, staggerIndex: Int) -> (UIView, () -> Void) {
+        let track = UIView()
+        track.translatesAutoresizingMaskIntoConstraints = false
+        track.backgroundColor = AnnualReportPalette.track
+        track.layer.cornerRadius = AnnualReportMetrics.fillBarRadius
+        track.clipsToBounds = true
+        NSLayoutConstraint.activate([track.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.fillBarHeight)])
+        let fill = UIView()
+        fill.translatesAutoresizingMaskIntoConstraints = false
+        fill.backgroundColor = color
+        fill.layer.cornerRadius = AnnualReportMetrics.fillBarRadius
+        track.addSubview(fill)
+        let clamped = min(max(fraction, 0), 1)
+        let target = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: clamped)
+        NSLayoutConstraint.activate([
+            fill.topAnchor.constraint(equalTo: track.topAnchor),
+            fill.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+            fill.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+            target,
+        ])
+        let zero = fill.widthAnchor.constraint(equalToConstant: 0)
+        if BearyMotion.animated(true), clamped > 0 {
+            target.priority = UILayoutPriority(999)
+            zero.isActive = true
+        }
+        let animate = {
+            guard BearyMotion.animated(true), zero.isActive else { return }
+            track.superview?.layoutIfNeeded()
+            zero.isActive = false
+            target.priority = .required
+            UIView.animate(withDuration: AnnualReportMetrics.barRiseDuration, delay: Double(staggerIndex) * AnnualReportMetrics.barStagger, usingSpringWithDamping: AnnualReportMetrics.barRiseDamping, initialSpringVelocity: AnnualReportMetrics.barRiseVelocity, options: [.curveEaseOut], animations: {
+                track.superview?.layoutIfNeeded()
+            }, completion: nil)
+        }
+        return (track, animate)
+    }
+
+    /// 双色条：左段按比例、右段补满，两段间 2pt 卡色分隔、外轮廓胶囊；
+    /// 任一段为 0 时单色整条。入场左段生长、右段跟随。
+    func fillDualBar(leftFraction: CGFloat, leftColor: UIColor, rightColor: UIColor, staggerIndex: Int) -> (UIView, () -> Void) {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.clipsToBounds = true
+        container.layer.cornerRadius = AnnualReportMetrics.fillDualBarHeight / 2
+        NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.fillDualBarHeight)])
+        let clamped = min(max(leftFraction, 0), 1)
+        if clamped <= 0 || clamped >= 1 {
+            container.backgroundColor = clamped >= 1 ? leftColor : rightColor
+            return (container, {})
+        }
+        let left = UIView()
+        left.translatesAutoresizingMaskIntoConstraints = false
+        left.backgroundColor = leftColor
+        let right = UIView()
+        right.translatesAutoresizingMaskIntoConstraints = false
+        right.backgroundColor = rightColor
+        container.addSubview(left)
+        container.addSubview(right)
+        let target = left.widthAnchor.constraint(equalTo: container.widthAnchor, multiplier: clamped, constant: -AnnualReportMetrics.fillDualGap / 2)
+        NSLayoutConstraint.activate([
+            left.topAnchor.constraint(equalTo: container.topAnchor),
+            left.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            left.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            target,
+            right.topAnchor.constraint(equalTo: container.topAnchor),
+            right.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            right.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: AnnualReportMetrics.fillDualGap),
+            right.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        let zero = left.widthAnchor.constraint(equalToConstant: 0)
+        if BearyMotion.animated(true) {
+            target.priority = UILayoutPriority(999)
+            zero.isActive = true
+        }
+        let animate = {
+            guard BearyMotion.animated(true), zero.isActive else { return }
+            container.superview?.layoutIfNeeded()
+            zero.isActive = false
+            target.priority = .required
+            UIView.animate(withDuration: AnnualReportMetrics.barRiseDuration, delay: Double(staggerIndex) * AnnualReportMetrics.barStagger, usingSpringWithDamping: AnnualReportMetrics.barRiseDamping, initialSpringVelocity: AnnualReportMetrics.barRiseVelocity, options: [.curveEaseOut], animations: {
+                container.superview?.layoutIfNeeded()
+            }, completion: nil)
+        }
+        return (container, animate)
+    }
+
     func barChartView(values: [Int], areaHeight: CGFloat, maxBarHeight: CGFloat, barWidth: CGFloat, showCountLabels: Bool, showStar: Bool, labels: [String]? = nil) -> (UIView, () -> Void) {
         let peak = values.max() ?? 0
         let distinctSorted = Array(Set(values)).sorted(by: >)
