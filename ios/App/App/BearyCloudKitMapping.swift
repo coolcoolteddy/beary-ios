@@ -46,6 +46,7 @@ enum BearyCloudKitRecord {
         static let assignment = "BookAssignment"
         static let setting = "Setting"
         static let bookmark = "Bookmark"
+        static let trash = "TrashEntry"
         static let profileAssets = "ProfileAssets"
     }
 
@@ -61,6 +62,7 @@ enum BearyCloudKitRecord {
     static func assignmentRecordName(entryId: String) -> String { "assign-\(entryId)" }
     static func settingRecordName(key: String) -> String { "setting-\(key)" }
     static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
+    static func trashRecordName(entryId: String) -> String { "trash-\(entryId)" }
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
     static let profileAssetsRecordName = "profile-assets"
@@ -360,6 +362,53 @@ enum BearyCloudKitRecord {
               let bookmarkedAt = int64(record, "bookmarkedAt") else { return nil }
         let deleted = int64(record, "deleted").map(Int.init) ?? 0
         return BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: bookmarkedAt, deleted: deleted)
+    }
+
+    // MARK: - 回收站 TrashEntry（本地化批3 D）
+
+    /// 回收站条目 -> CKRecord：整条 TrashItem 编 JSON 进 payload
+    /// （字段增减靠 TrashItem 容缺解码）；只留本机标记与完整
+    /// entrySnapshot 永不进同步腿，编码前剥掉。deletedAt 单独
+    /// 存一份供排序/比对。
+    static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+        guard !item.id.isEmpty, !item.isDeviceOnly else { return nil }
+        var stripped = item
+        stripped.entrySnapshot = nil
+        stripped.isDeviceOnly = false
+        guard let payload = jsonString(for: stripped) else { return nil }
+        let record = CKRecord(
+            recordType: RecordType.trash,
+            recordID: CKRecord.ID(recordName: trashRecordName(entryId: item.id), zoneID: zoneID))
+        record["entryId"] = item.id as CKRecordValue
+        record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
+        record["payload"] = payload as CKRecordValue
+        return record
+    }
+
+    static func update(_ record: CKRecord, withTrash item: TrashItem) {
+        guard record.recordType == RecordType.trash, !item.isDeviceOnly else { return }
+        var stripped = item
+        stripped.entrySnapshot = nil
+        stripped.isDeviceOnly = false
+        guard let payload = jsonString(for: stripped) else { return }
+        record["entryId"] = item.id as CKRecordValue
+        record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
+        record["payload"] = payload as CKRecordValue
+    }
+
+    /// CKRecord -> 回收站条目。类型不对/payload 解不出返回 nil
+    /// （调用方整轮失败，绝不把坏记录当空回收站）。
+    static func trashItem(from record: CKRecord) -> TrashItem? {
+        guard record.recordType == RecordType.trash,
+              let payload = string(record, "payload"),
+              let data = payload.data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard var item = try? decoder.decode(TrashItem.self, from: data),
+              !item.id.isEmpty else { return nil }
+        item.entrySnapshot = nil
+        item.isDeviceOnly = false
+        return item
     }
 
     // MARK: - profile-assets
