@@ -73,10 +73,10 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
 
     // MARK: - 预置与副行
 
-    func testPresetsAreFiveWithNonEmptyNameAndBody() {
+    func testPresetsAreSixWithNonEmptyNameAndBody() {
         let presets = BearyDiaryTemplateStore.presets
-        XCTAssertEqual(presets.count, 5)
-        XCTAssertEqual(Set(presets.map { $0.id }).count, 5)
+        XCTAssertEqual(presets.count, 6)
+        XCTAssertEqual(Set(presets.map { $0.id }).count, 6)
         for preset in presets {
             XCTAssertFalse(preset.name.isEmpty)
             XCTAssertFalse(preset.body.isEmpty)
