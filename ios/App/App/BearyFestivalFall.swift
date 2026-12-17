@@ -924,7 +924,14 @@ final class BearyChristmasSnowCapView: UIImageView {
     }
 
     /// 节日期间显、过期藏（回前台／跨天由通知重算，不缓存判定）。
+    /// UserDefaults.didChangeNotification 在写入方线程同步回调：StoreKit／
+    /// RevenueCat 启动时在后台写 defaults 就会非主线程进这里碰 isHidden，
+    /// iOS 27 直接 trap（147 启动闪退），故非主线程转投主线程再刷。
     @objc func refresh() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+            return
+        }
         isHidden = !BearyChristmasHat.isChristmasPeriod
     }
 
