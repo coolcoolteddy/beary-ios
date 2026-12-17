@@ -59,7 +59,8 @@ enum BearySystemSheet {
     /// 由本方法统一做，不再各写一套。completion 在 present 完成回调里调
     /// （草稿箱编辑器侧的 isDraftBoxPresenting 防重入旗靠它复位，见调用点）。
     /// dismissable=false 时：isModalInPresentation=true（禁下滑关闭）、不挂点外关闭手势、
-    /// 抓手隐藏——供强制更新这类不可关闭的 sheet 用；其余 sheet 一律默认 true。
+    /// 抓手隐藏——供确需禁关的 sheet 用（强更已可关闭、不走此路）；
+    /// 其余 sheet 一律默认 true。
     /// 返回是否真的发起了 present：守卫吞掉时回 false，调用方据此
     /// 决定要不要记「已展示」（B18：先记后弹失败会把公告烧掉）。
     @discardableResult

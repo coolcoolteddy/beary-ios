@@ -54,9 +54,14 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     self.keysFailed = false
                     // 本机刚确认有未吊销 key：补拉收件箱（其他设备
                     // 新建 key 时本机缓存为空，靠进页刷新后 kick）。
-                    if self.keys?.contains(where: { $0.revokedAt == nil }) == true,
-                       let uid = SessionManager.shared.currentUser?.id {
-                        BearyMCPInboxSync.shared.kick(userId: uid)
+                    if let uid = SessionManager.shared.currentUser?.id {
+                        if self.keys?.contains(where: { $0.revokedAt == nil }) == true {
+                            BearyMCPInboxSync.shared.kick(userId: uid)
+                        } else {
+                            // 已确认无未吊销 key（别端吊销最后一把等）：
+                            // 停指令轮询，不空 claim。
+                            BearyMCPCommandSync.shared.stopPolling(userId: uid)
+                        }
                     }
                 case .failure:
                     self.keysFailed = true
@@ -389,6 +394,13 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         switch result {
                         case .success(let resp):
                             if resp.ok == true {
+                                // 吊销的是最后一把未吊销 key：立即停
+                                // 指令轮询，不等下轮 claim 才发现。
+                                let remainingActive = (self.keys ?? [])
+                                    .contains { $0.revokedAt == nil && $0.id != id }
+                                if !remainingActive, let uid = SessionManager.shared.currentUser?.id {
+                                    BearyMCPCommandSync.shared.stopPolling(userId: uid)
+                                }
                                 BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
                                 self.refreshKeys()
