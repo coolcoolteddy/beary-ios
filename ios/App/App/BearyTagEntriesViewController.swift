@@ -134,7 +134,7 @@ final class BearyTagEntriesViewController: UIViewController {
         // 上限只在 ≥821 激活，开关在 viewDidLayoutSubviews。
         let tagColWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
         tagColWidth.priority = .defaultHigh
-        let tagColCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        let tagColCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         tagColCapConstraint = tagColCap
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),

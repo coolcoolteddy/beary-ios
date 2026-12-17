@@ -387,19 +387,19 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
                 attributed.append(piece)
             case .added:
                 var attrs = base
-                attrs[.foregroundColor] = BearyColors.ink.withAlphaComponent(0.75)
+                attrs[.foregroundColor] = BearyColors.alpha(BearyColors.ink, 0.75)
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attrs[.underlineColor] = BearyColors.orange
                 attributed.append(NSAttributedString(string: segment.newText, attributes: attrs))
             case .deleted:
                 var attrs = base
-                attrs[.foregroundColor] = BearyColors.destructiveText.withAlphaComponent(0.75)
+                attrs[.foregroundColor] = BearyColors.alpha(BearyColors.destructiveText, 0.75)
                 attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 attributed.append(NSAttributedString(string: segment.oldText, attributes: attrs))
             case .collapsedDeleted:
                 if expandedCollapsed.contains(index) {
                     var attrs = base
-                    attrs[.foregroundColor] = BearyColors.destructiveText.withAlphaComponent(0.75)
+                    attrs[.foregroundColor] = BearyColors.alpha(BearyColors.destructiveText, 0.75)
                     attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                     attributed.append(NSAttributedString(string: segment.oldText, attributes: attrs))
                 } else {

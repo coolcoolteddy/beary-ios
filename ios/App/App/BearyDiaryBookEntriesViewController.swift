@@ -113,7 +113,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         view.addSubview(stateLabel)
         let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
         colWidth.priority = .defaultHigh
-        let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         colCapConstraint = colCap
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerView.bottomAnchor),

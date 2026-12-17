@@ -389,7 +389,7 @@ extension BearyDetailViewController {
         // 内缩 32（条 20＋框内 12），与正文列 16 拉开一档。
         commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
         commentReplyBarNarrowTrailing = commentReplyBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20)
-        commentReplyBarWideWidth = commentReplyBar.widthAnchor.constraint(equalToConstant: 600)
+        commentReplyBarWideWidth = commentReplyBar.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         commentReplyBarWideCenterX = commentReplyBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         commentReplyBarWideWidth?.isActive = false
         commentReplyBarWideCenterX?.isActive = false

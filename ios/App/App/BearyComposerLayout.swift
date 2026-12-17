@@ -84,11 +84,11 @@ extension BearyComposerViewController {
         scrollLeadingConstraint = scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
         scrollTrailingConstraint = scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         topBarCenterXConstraint = topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        topBarWidthConstraint = topBar.widthAnchor.constraint(equalToConstant: 600)
+        topBarWidthConstraint = topBar.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         toolbarCenterXConstraint = toolbarContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         toolbarWidthConstraint = toolbarContainer.widthAnchor.constraint(equalToConstant: 568)
         scrollCenterXConstraint = scrollView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        scrollWidthConstraint = scrollView.widthAnchor.constraint(equalToConstant: 600)
+        scrollWidthConstraint = scrollView.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarLeadingConstraint!,

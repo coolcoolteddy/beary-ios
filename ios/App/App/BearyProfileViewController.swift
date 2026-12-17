@@ -985,7 +985,7 @@ class BearyProfileViewController: UIViewController {
 
     var headerWidthValue: CGFloat {
         if isDesktopColumn {
-            return 600
+            return BearyDesktop.columnWidth
         }
         return view.bounds.width
     }
@@ -1095,7 +1095,7 @@ class BearyProfileViewController: UIViewController {
     lazy var moduleLeadingConstraint: NSLayoutConstraint = moduleScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
     lazy var moduleTrailingConstraint: NSLayoutConstraint = moduleScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
     lazy var moduleCenterXConstraint: NSLayoutConstraint = moduleScrollView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-    lazy var moduleWidthConstraint: NSLayoutConstraint = moduleScrollView.widthAnchor.constraint(equalToConstant: 600)
+    lazy var moduleWidthConstraint: NSLayoutConstraint = moduleScrollView.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
 
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
     /// restoreDeletedEntry 按位插回（index 为 nil 表示当时不在语料里）。

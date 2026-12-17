@@ -324,10 +324,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         demoScroll.panGestureRecognizer.require(toFail: pagePan)
 
         demoContent.addLayoutGuide(demoAreaGuide)
-        topCap = topWrap.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        columnCap = columnView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        titleCap = titlePanel.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        actionsCap = actionsView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        topCap = topWrap.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        columnCap = columnView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        titleCap = titlePanel.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        actionsCap = actionsView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         NSLayoutConstraint.activate([
             topWrap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             topWrap.centerXAnchor.constraint(equalTo: view.centerXAnchor),

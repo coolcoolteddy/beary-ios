@@ -67,7 +67,7 @@ extension BearySettingsViewController {
     /// 列宽唯一计算入口：仅 iPad 且宽 ≥821 锁 600（P2-1 同款），其余时
     /// 屏宽 -32 撑满（两侧各 16）。顶栏与正文列共用此值，600 上限不再以独立约束形式存在。
     func columnWidth(forViewWidth w: CGFloat) -> CGFloat {
-        BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+        BearyDesktop.isWide(w) ? BearyDesktop.columnWidth : max(w - 32, 0)
     }
 
     /// 列宽只由 view.bounds 定（见 columnWidth(forViewWidth:)）；顶栏与正文列
