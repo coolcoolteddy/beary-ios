@@ -1581,6 +1581,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
     private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night"]
     private var iconViews: [(key: String, view: UIImageView)] = []
     private var lottieOverlays: [String: BearyEmoteView] = [:]
+    private let titleLabel = UILabel()
 
     init(selectedKey: String?, onPick: @escaping (String?) -> Void) {
         self.selectedKey = selectedKey
@@ -1599,7 +1600,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
             object: nil
         )
         BearySheetChrome.applyTopCorners(to: view)
-        let title = UILabel()
+        let title = titleLabel
         title.translatesAutoresizingMaskIntoConstraints = false
         title.text = NSLocalizedString("composer.weather_picker_title", comment: "")
         BearySheetChrome.configureTitle(title)
@@ -1608,6 +1609,9 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         let grid = UIStackView()
         grid.axis = .vertical
         grid.spacing = BearySpace.sm
+        // 三行等高：量高有余量时均摊到行，不堆进标题与网格之间成空块
+        // （2026-12-17 Li 真机：标题下空一大截）。
+        grid.distribution = .fillEqually
         grid.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(grid)
         for row in 0..<3 {
@@ -1635,7 +1639,9 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         view.addSubview(clear)
 
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.lg),
+            // 顶距走全站标题口径（抓手区＋lg），不锚安全区：安全区顶随
+            // 呈现状态变，量高公式对不上就会多出空块。
+            title.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             grid.topAnchor.constraint(equalTo: title.bottomAnchor, constant: BearySpace.lg),
             grid.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
@@ -1681,11 +1687,13 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 28),
             iconView.heightAnchor.constraint(equalToConstant: 28),
-            contentStack.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            // 栈撑满格宽再 alignment .center：图标与名称都按格宽居中。
+            // 只锚 centerX 时栈宽随最宽子视图走，图标中心会偏离格中心
+            // （2026-12-17 Li 真机：九个天气图标全偏左约 7pt）。
+            contentStack.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.xs),
+            contentStack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearySpace.xs),
             contentStack.topAnchor.constraint(equalTo: button.topAnchor, constant: 18),
             contentStack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
-            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: BearySpace.xs),
-            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -BearySpace.xs),
         ])
         button.accessibilityLabel = BearyText.weatherNames[key]
         if key == selectedKey {
@@ -1758,6 +1766,18 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
 
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         let width = view.bounds.width > 0 ? view.bounds.width : 390
-        preferredContentSize = CGSize(width: width, height: 480 + extraBottomInset)
+        // 按约束链实算内容高，不再写死 480：旧值比内容高约 70pt，
+        // 多出的高度全堆进标题与网格之间（2026-12-17 Li 真机上半空
+        // 一大截）。格高＝最小 84 与「顶距 18＋图标 28＋间距 9＋名称
+        // 行高＋底距 sm」取大，大字号随名称长高。
+        let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
+        let nameHeight = ceil(BearyDynamicType.secondaryFont().lineHeight)
+        let cellHeight = max(84, 18 + 28 + 9 + nameHeight + BearySpace.sm)
+        let gridHeight = cellHeight * 3 + BearySpace.sm * 2
+        let height = BearySheetChrome.titleTopInset + titleHeight
+            + BearySpace.lg + gridHeight
+            + BearySpace.lg + 52
+            + BearySpace.lg + extraBottomInset
+        preferredContentSize = CGSize(width: width, height: height)
     }
 }
