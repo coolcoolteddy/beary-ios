@@ -944,15 +944,15 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     /// 分组卡行：图标＋名称＋chevron（官方手绘包图标，逐个不撞形）。
+    /// 图标与设置页统一挖空（Li 2026-12-17 定，只此分组卡三行）：
+    /// 复用设置页 makeRowIcon——bg 底容器压在 surface1 卡上如挖空，
+    /// 内 18 灰图标；抽屉其余无分组底的行保持裸图标不变。
     private func makeGroupRow(iconName: String, titleKey: String, action: Selector) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
         button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
-        let icon = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: BearyTimelineDrawerMetrics.createPlusSize))
-        icon.tintColor = BearyColors.ink
-        icon.isAccessibilityElement = false
-        icon.translatesAutoresizingMaskIntoConstraints = false
+        let icon = BearySettingsUI.makeRowIcon(iconName) { $0.isAccessibilityElement = false }
         let titleLabel = makeCellLabel(text: NSLocalizedString(titleKey, comment: ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         let chevron = BearySettingsUI.makeChevron()
         button.addSubview(icon)
@@ -962,8 +962,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.rowHeight),
             icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.lg),
             icon.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
-            icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
             titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.md),
             titleLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -BearySpace.sm),
