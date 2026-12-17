@@ -493,7 +493,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             emptyContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("memory.write", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: "icon_diary", actionTitle: NSLocalizedString("memory.write", comment: ""), onAction: { [weak self] in self?.onCompose?() })
         emptyStateView.isHidden = true
         emptyContainer.addSubview(emptyStateView)
         // 失败态复用 BearyStateView：图标走手绘包 icon_refresh（不用云加斜线），
