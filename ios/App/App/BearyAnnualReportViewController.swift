@@ -61,11 +61,11 @@ private enum AnnualReportPalette {
             ? UIColor(red: 245 / 255, green: 234 / 255, blue: 214 / 255, alpha: 1)
             : UIColor(red: 43 / 255, green: 33 / 255, blue: 24 / 255, alpha: 1)
     } }
-    /// 灰：浅 #8A7A68 / 深 #C9B8A3。
+    /// 灰：浅 #6B5B49（纸底约 6.0:1，小字达 4.5）/ 深 #C9B8A3。
     static var gray: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark
             ? UIColor(red: 201 / 255, green: 184 / 255, blue: 163 / 255, alpha: 1)
-            : UIColor(red: 138 / 255, green: 122 / 255, blue: 104 / 255, alpha: 1)
+            : UIColor(red: 107 / 255, green: 91 / 255, blue: 73 / 255, alpha: 1)
     } }
     /// 冷知识引文色：浅 #6B5B49 / 深 #C9B8A3（引文卡片上的次要文字）。
     static var factQuoteText: UIColor { UIColor { t in
@@ -118,7 +118,7 @@ private enum AnnualReportPalette {
     /// 底带副文／深夜备注 #C9B8A3：浅底带墨底用此色；深模式底带翻成纸白底时改用灰。
     static var bandSub: UIColor { UIColor { t in
         t.userInterfaceStyle == .dark
-            ? UIColor(red: 138 / 255, green: 122 / 255, blue: 104 / 255, alpha: 1)
+            ? UIColor(red: 107 / 255, green: 91 / 255, blue: 73 / 255, alpha: 1)
             : UIColor(red: 201 / 255, green: 184 / 255, blue: 163 / 255, alpha: 1)
     } }
     /// 连续页桃底：浅 #FDEBD7 / 深暖 #3A2A1A。
@@ -1126,7 +1126,7 @@ private final class CreativeYearView: UIView {
                 label.translatesAutoresizingMaskIntoConstraints = false
                 label.font = BearyDynamicType.annualReportCoverYearDigitFont(pointSize: spec.size)
                 label.adjustsFontForContentSizeCategory = true
-                label.textColor = AnnualReportPalette.orange
+                label.textColor = AnnualReportPalette.orangeText
                 label.text = String(char)
                 label.transform = CGAffineTransform(rotationAngle: radians).translatedBy(x: 0, y: spec.dy)
                 stack.addArrangedSubview(label)
@@ -2781,7 +2781,7 @@ private extension BearyAnnualReportViewController {
         quoteMark.translatesAutoresizingMaskIntoConstraints = false
         quoteMark.font = BearyDynamicType.annualReportQuoteMarkFont()
         quoteMark.adjustsFontForContentSizeCategory = true
-        quoteMark.textColor = AnnualReportPalette.orange
+        quoteMark.textColor = AnnualReportPalette.orangeText
         quoteMark.text = "“"
         quoteMark.transform = CGAffineTransform(rotationAngle: -6 * CGFloat.pi / 180)
         page.addSubview(quoteMark)
@@ -2809,7 +2809,7 @@ private extension BearyAnnualReportViewController {
                 ]))
                 quoteText.append(NSAttributedString(string: "*", attributes: [
                     .font: BearyDynamicType.annualReportQuoteFootnoteMarkFont(),
-                    .foregroundColor: AnnualReportPalette.orange,
+                    .foregroundColor: AnnualReportPalette.orangeText,
                     .baselineOffset: 12,
                     .paragraphStyle: quoteStyle,
                 ]))
@@ -3535,17 +3535,22 @@ private extension BearyAnnualReportViewController {
         wordLabel.translatesAutoresizingMaskIntoConstraints = false
         wordLabel.font = BearyDynamicType.annualReportWordFont()
         wordLabel.adjustsFontForContentSizeCategory = true
+        wordLabel.adjustsFontSizeToFitWidth = true
+        wordLabel.minimumScaleFactor = 0.7
+        wordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         wordLabel.textColor = AnnualReportPalette.ink
         wordLabel.text = word
-        NSLayoutConstraint.activate([wordLabel.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.wordColWidth)])
+        NSLayoutConstraint.activate([wordLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordColWidth)])
         row.addArrangedSubview(wordLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.adjustsFontSizeToFitWidth = true
+        countLabel.minimumScaleFactor = 0.7
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), docCount)
-        NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.wordCountColWidth)])
+        NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordCountColWidth)])
         row.addArrangedSubview(countLabel)
         let dots = UIStackView()
         dots.translatesAutoresizingMaskIntoConstraints = false
@@ -3589,17 +3594,22 @@ private extension BearyAnnualReportViewController {
         tagLabel.translatesAutoresizingMaskIntoConstraints = false
         tagLabel.font = BearyDynamicType.annualReportTagFont()
         tagLabel.adjustsFontForContentSizeCategory = true
+        tagLabel.adjustsFontSizeToFitWidth = true
+        tagLabel.minimumScaleFactor = 0.7
+        tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tagLabel.textColor = AnnualReportPalette.ink
         tagLabel.text = String(format: NSLocalizedString("annual_report.tag_format", comment: ""), tag.name)
-        NSLayoutConstraint.activate([tagLabel.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.tagColWidth)])
+        NSLayoutConstraint.activate([tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagColWidth)])
         row.addArrangedSubview(tagLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.adjustsFontSizeToFitWidth = true
+        countLabel.minimumScaleFactor = 0.7
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = String(format: NSLocalizedString("annual_report.word_doc_count", comment: ""), tag.count)
-        NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(equalToConstant: AnnualReportMetrics.tagCountColWidth)])
+        NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagCountColWidth)])
         row.addArrangedSubview(countLabel)
         let occ = UILabel()
         occ.translatesAutoresizingMaskIntoConstraints = false
@@ -4367,7 +4377,7 @@ private extension BearyAnnualReportViewController {
             for (string, orange, size) in parts {
                 text.append(NSAttributedString(string: string, attributes: [
                     .font: BearyDynamicType.annualReportFactBigFont(pointSize: size),
-                    .foregroundColor: orange ? AnnualReportPalette.orange : AnnualReportPalette.ink,
+                    .foregroundColor: orange ? AnnualReportPalette.orangeText : AnnualReportPalette.ink,
                 ]))
             }
             label.attributedText = text
