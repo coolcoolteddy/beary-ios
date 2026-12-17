@@ -740,7 +740,11 @@ extension BearyAPI {
     private func fetchLocalWeather(latitude: Double?, longitude: Double?, retried: Bool, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
         var urlString = "https://api.teddyhn.com/api/weather"
         if let lat = latitude, let lon = longitude, lat.isFinite, lon.isFinite {
-            urlString += "?lat=\(lat)&lon=\(lon)"
+            // 精确坐标不外发（纯本地定版）：请求前按 0.1° 取整，
+            // 与缓存格同精度。
+            let coarseLat = (lat * 10).rounded() / 10
+            let coarseLon = (lon * 10).rounded() / 10
+            urlString += "?lat=\(coarseLat)&lon=\(coarseLon)"
         }
         guard let url = URL(string: urlString) else {
             completion(.failure(NSError(domain: "BearyWeather", code: -1, userInfo: nil)))
@@ -748,14 +752,11 @@ extension BearyAPI {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 8 // 2026-12-14 缩短：弱网不干等 20s（重试一次最坏约 16s）
+        req.timeoutInterval = 5 // 纯本地定版：5 秒不重试，失败静默隐藏天气
         URLSession.shared.dataTask(with: req) { data, response, error in
             func fail(_ err: Error) {
-                if !retried {
-                    self.fetchLocalWeather(latitude: latitude, longitude: longitude, retried: true, completion: completion)
-                } else {
-                    completion(.failure(err))
-                }
+                _ = retried
+                completion(.failure(err))
             }
             if let error = error {
                 fail(error)

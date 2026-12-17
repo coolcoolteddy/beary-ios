@@ -259,6 +259,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             applyWeatherDefaultIfNeeded()
             return
         }
+        // 尊重自动天气开关：关了不外发天气请求（已缓存的照常显示）。
+        guard BearyAutoFetch.isWeatherEnabled else { return }
         BearyAPI.shared.fetchLocalWeather { [weak self] result in
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }

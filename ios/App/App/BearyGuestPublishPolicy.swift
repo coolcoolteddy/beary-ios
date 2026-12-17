@@ -35,9 +35,6 @@ enum BearyGuestPublishPolicy {
         /// 放行（登录态走服务端／只留本机／游客本地篇编辑／
         /// 游客新建本地发布，分流由快照字段决定）。
         case proceed
-        /// 身份未证实（authUnknown）：toast 网络不稳定，不按
-        /// 游客落 -1 桶，防登录用户被误落游客桶。
-        case blockAuthUnknown
         /// 未登录编辑非游客本地篇：仍走登录入口，不放行
         /// 服务端 PUT。
         case blockRequireLogin
@@ -47,8 +44,10 @@ enum BearyGuestPublishPolicy {
         if isLoggedIn || deviceOnly || isGuestLocalEdit {
             return .proceed
         }
+        // 纯本地定版：身份未确认（authUnknown）也先本地落盘，
+        // 单桶不认账号，身份确认后同步对账，不挡写。
         if authUnknown {
-            return .blockAuthUnknown
+            return .proceed
         }
         if isEditMode {
             return .blockRequireLogin

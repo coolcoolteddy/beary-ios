@@ -638,9 +638,6 @@ extension BearyComposerViewController {
             isGuestLocalEdit: isGuestLocalEdit) {
         case .proceed:
             break
-        case .blockAuthUnknown:
-            showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
-            return
         case .blockRequireLogin:
             onRequireLogin?()
             return
