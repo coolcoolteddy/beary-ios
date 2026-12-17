@@ -97,4 +97,38 @@ final class BearyI18nCatalogTests: XCTestCase {
             }
         }
     }
+
+    /// 字面量 key 引用完整性：App 目录 Swift 里 NSLocalizedString("...") /
+    /// String(localized: "...") 的字面量 key 必须在 Catalog 里存在，
+    /// 缺 key 时界面会直接显示原始 key（2026-12-17 MCP 删除密钥取消按钮
+    /// 漏 key 实证）。插值拼接的 key（如 "memory.weather.\\(key)"）跳过，
+    /// 由各自模块的 key 表保证。扫不到文件直接失败，防路径失效假绿。
+    func testLiteralLocalizedKeysExistInCatalog() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let testFile = URL(fileURLWithPath: #file)
+        let appDir = testFile
+            .deletingLastPathComponent() // BearyI18nCatalogTests.swift
+            .deletingLastPathComponent() // BearyCoreTests/ -> ios/App/
+            .appendingPathComponent("App")
+        let files = try FileManager.default.contentsOfDirectory(at: appDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 100, "扫到的 Swift 文件太少，路径可能失效：\(appDir.path)")
+        let pattern = try NSRegularExpression(pattern: #"(?:NSLocalizedString|String\(localized:)\s*\(\s*"([^"\\]+)""#)
+        var checked = 0
+        var missing: [String] = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            let range = NSRange(text.startIndex..., in: text)
+            for match in pattern.matches(in: text, range: range) {
+                guard let keyRange = Range(match.range(at: 1), in: text) else { continue }
+                let key = String(text[keyRange])
+                if key.contains("\\(") { continue }
+                checked += 1
+                if strings[key] == nil { missing.append("\(file.lastPathComponent): \(key)") }
+            }
+        }
+        XCTAssertGreaterThan(checked, 1000, "扫到的字面量 key 太少，正则可能失效")
+        XCTAssertTrue(missing.isEmpty, "Catalog 缺 key（界面会显示原始 key）：\(missing.joined(separator: ", "))")
+    }
 }

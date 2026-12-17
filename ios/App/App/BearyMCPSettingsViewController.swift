@@ -380,7 +380,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     @objc private func deleteTapped(_ sender: UIButton) {
         guard let idString = sender.accessibilityIdentifier, let id = Int(idString) else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.security.mcp_delete_confirm_title", comment: ""), message: NSLocalizedString("settings.security.mcp_delete_confirm_message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.security.mcp_delete", comment: ""), style: .default) { [weak self] in
                 guard let self = self else { return }
                 BearyAPI.shared.mcpKeyRevoke(id: id) { [weak self] result in

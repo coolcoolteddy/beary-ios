@@ -7,7 +7,7 @@ import UIKit
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 13 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
-// 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · 服务条款 · 恢复购买。
+// 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
 // 以最新截图为准；后者功能被 CTA 覆盖）。价格无划线原价（Li 2026-12-13 定）。
@@ -893,7 +893,7 @@ final class BearyPlusPageViewController: UIViewController {
     /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，各段可点；
     /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页，
     /// 管理订阅→苹果订阅管理页（常显，已开通时靠它取消/改档）。
-    /// 顺序：隐私政策 · 服务条款 · 恢复购买 · 管理订阅；已开通时恢复与
+    /// 顺序：隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅；已开通时恢复与
     /// 其前一个分隔符一并隐藏，管理订阅与其前分隔符保留。
     private lazy var legalTermsButton = BearySettingsUI.makeLegalLinkButton(
         title: NSLocalizedString("plus.paywall.terms", comment: ""),
