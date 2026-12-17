@@ -78,6 +78,7 @@ enum BearyOfflineOutbox {
         var userId: Int?
         var followTarget: String? // following / mutual / followedBy / none
         var pinned: Bool?
+        var emoteKeys: [String]? // kind=emote: desired mine keys (empty = none)
         var enqueuedAtMs: Int
     }
 
@@ -99,7 +100,15 @@ enum BearyOfflineOutbox {
     }
 
     static func enqueuePin(entryId: String, pinned: Bool) {
-        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
+        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, followTarget: nil, pinned: pinned, emoteKeys: nil, enqueuedAtMs: nowMs()))
+    }
+
+    /// Response intent queue: same-key keeps only the latest desired
+    /// mine set; flush retries on reconnect. Local state is never
+    /// rolled back for a queued response.
+    static func enqueueEmote(entryId: String, mineKeys: [String]) {
+        enqueue(QueuedWrite(kind: "emote", entryId: entryId, userId: nil, followTarget: nil, pinned: nil, emoteKeys: mineKeys, enqueuedAtMs: nowMs()))
+        flush()
     }
 
     static func flush() {
@@ -117,6 +126,11 @@ enum BearyOfflineOutbox {
         // BearyAPI.pinEntry/unpinEntry。
         if BearyEntrySync.shared.roadKind(for: accountId) != .cloud {
             list = migrateQueuedPins(list, accountId: accountId)
+            // Non-cloud routes never send responses to the Beary
+            // server: queued emote intents stay on disk untouched
+            // (local copy already holds the response) until a cloud
+            // route is allowed again.
+            list = list.filter { $0.kind != "emote" }
             guard !list.isEmpty else { return }
         }
         flushing = true
@@ -251,6 +265,37 @@ enum BearyOfflineOutbox {
     /// 只有传输层失败（.network）保留→停链等下次。
     private static func send(_ write: QueuedWrite, completion: @escaping (FlushOutcome) -> Void) {
         switch write.kind {
+        case "emote":
+            guard let entryId = write.entryId else { completion(.drop); return }
+            let desired = Set(write.emoteKeys ?? [])
+            // postEmote toggles one key, so diff against the server
+            // mine set first; a retry after a partial failure simply
+            // re-diffs, never double-toggles.
+            BearyAPI.shared.fetchEntry(id: entryId) { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .failure(let err):
+                        if case .network = err { completion(.keepStop) } else { completion(.drop) }
+                    case .success(let server):
+                        let mine = Set((server.emotes ?? []).filter { $0.mine == true }.compactMap { $0.emote })
+                        let toggles = mine.symmetricDifference(desired).sorted()
+                        func sendToggle(_ index: Int) {
+                            guard index < toggles.count else { completion(.drop); return }
+                            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { postResult in
+                                DispatchQueue.main.async {
+                                    switch postResult {
+                                    case .success:
+                                        sendToggle(index + 1)
+                                    case .failure(let err):
+                                        if case .network = err { completion(.keepStop) } else { completion(.drop) }
+                                    }
+                                }
+                            }
+                        }
+                        sendToggle(0)
+                    }
+                }
+            }
         case "pin":
             guard let entryId = write.entryId, let pinned = write.pinned else { completion(.drop); return }
             if pinned {

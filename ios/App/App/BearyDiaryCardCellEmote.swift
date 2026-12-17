@@ -322,10 +322,6 @@ extension BearyDiaryCardCell {
             return
         }
         if !canPostEmoteForCurrentEntry { return }
-        if SessionManager.shared.isLoggedIn == false {
-            onRequireLogin?()
-            return
-        }
         let index = sender.tag
         if index < 0 || index >= chipKeys.count { return }
         let tappedKey = chipKeys[index]
@@ -342,25 +338,17 @@ extension BearyDiaryCardCell {
             return
         }
         if !canPostEmoteForCurrentEntry { return }
-        if SessionManager.shared.isLoggedIn == false {
-            onRequireLogin?()
-            return
-        }
         onEmoteAddRequested?()
     }
 
-    /// 首贴面板选定后的入口（首页模式）：按条目 id 校验（面板弹出期间 cell 可能已被复用），
-    /// 校验失败静默丢弃；未登录时走 onRequireLogin；140ms 锁只防同一 pick 的
-    /// 重复投递（面板双击导致 onPick 连发两次），同 key 在窗内直接丢弃，
-    /// 不同 key 是合法意图，放行走串行提交。
+    /// Picker entry (feed mode): validate entry id (cell may be
+    /// reused while the sheet is up); 140ms lock only drops a
+    /// double-delivered same-key pick. No login gate: own diary
+    /// responses are local first.
     func handleEmoteSheetPick(entryIdValue: String, key: String) {
         if cellEntryId != entryIdValue { return }
         if key.isEmpty { return }
         if emotePickLocked, emotePickLockedKey == key { return }
-        if SessionManager.shared.isLoggedIn == false {
-            onRequireLogin?()
-            return
-        }
         emotePickLocked = true
         emotePickLockedKey = key
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
@@ -374,43 +362,43 @@ extension BearyDiaryCardCell {
         }
     }
 
-    /// 贴/摘回应的唯一入口（首页模式；chip 与首贴面板共用，多选）：
-    /// 同只再点即撤下那只；点自己没贴过的只直接 POST 新增，绝不因点新回应
-    /// 而摘掉用户已贴的另一只；只有被点的那只计数变化。
-    /// 先行反馈（点赞/收藏同款口径）：贴上立即进场 + 计数 +1，摘下先播退场
-    /// 动画再离行，API 在后台跑；成功对齐服务端值，失败回滚 + 拒绝动效。
-    /// 串行提交：每次点按都立即按本次点按后的态渲染，在途点按只记最新意图，
-    /// 回包后按意图补发；过期回包丢弃。
+    /// Single entry for add/remove (feed mode, chip and picker):
+    /// tapping a mine key removes it, a new key adds without
+    /// removing others. Local first: persist and render at once,
+    /// server alignment queues behind it and never rolls back.
     func chooseEmote(key: String) {
         if key.isEmpty { return }
         guard let entryIdValue = cellEntryId, !entryIdValue.isEmpty else { return }
         if !canPostEmoteForCurrentEntry { return }
-        if SessionManager.shared.isLoggedIn == false {
-            onRequireLogin?()
-            return
-        }
         var tappedMine = false
-        for item in currentEmoteList {
+        for item in currentEntry?.emotes ?? [] {
             guard let itemKey = item.emote, !itemKey.isEmpty else { continue }
             if itemKey == key && item.mine == true {
                 tappedMine = true
             }
         }
-        // 退场动画进行中时模型仍是摘下前的值：同只再点即重新贴上，不再当撤下。
-        // （main 已有口径；提交器版按 key 集判断：重贴即取消该只的待摘下标记，
-        // 旧退场动画 completion 到达时不再补摘；同只的暂存失败也清掉。）
+        // Exit animation still running: model still holds the
+        // pre-removal value, so re-tapping the same key re-adds
+        // it (target stays the current list, no count bump).
         let restagingSameKey = emoteStagedRemovals.contains(key)
         if restagingSameKey {
             tappedMine = false
             emoteStagedRemovals.remove(key)
-            if emoteDeferredFailure?.key == key { emoteDeferredFailure = nil }
         }
-        // 先记意图（在途时只排队，不发请求）；新一发开始即清掉上一发的
-        // 暂存失败——新一发的回包会决定最终显示态，旧失败不再单独回滚。
-        let decision = emoteSubmitter.tap(key: key, displayedMine: tappedMine)
+        // Local first: compute the target list, persist it to the
+        // local bucket immediately and show it; server alignment
+        // (logged in + cloud route only) queues in the offline
+        // outbox and never rolls the local copy back. Guests and
+        // non-cloud routes stay purely local, no login prompt.
+        let target = restagingSameKey ? (currentEntry?.emotes ?? []) : BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: !tappedMine)
+        if var updated = currentEntry {
+            updated.emotes = target
+            BearyBearResponse.persist(entry: updated)
+            BearyBearResponse.queueServerSyncIfAllowed(entry: updated)
+        }
         if tappedMine {
-            // 摘下：先播退场动画再离行；回包到达若动画未完先记结果、
-            // 不抢动画中的 chip，动画完再对齐或回滚。
+            // Removal: play the exit animation first, then leave
+            // the row; the local copy already holds the target.
             emoteStagedRemovals.insert(key)
             animateEmoteChipOut(key: key) { [weak self] in
                 guard let strongSelf = self, strongSelf.cellEntryId == entryIdValue,
@@ -418,109 +406,23 @@ extension BearyDiaryCardCell {
                 strongSelf.emoteStagedRemovalCompleted(entryIdValue: entryIdValue, key: key)
             }
         } else {
-            let optimistic = BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: true)
-            currentEntry?.emotes = optimistic
+            currentEntry?.emotes = target
             renderEmotes(animatedLayout: true)
             playChipIn(forKey: key)
-            onEmoteChanged?(entryIdValue, optimistic)
-        }
-        if case .send(let seq, let sendKey, let added) = decision {
-            emoteDeferredFailure = nil
-            postEmoteOnce(key: sendKey, seq: seq, added: added)
+            onEmoteChanged?(entryIdValue, target)
         }
     }
 
-    /// 摘下退场动画播完：对当前列表做摘下增量（期间的新点按已在列表里，
-    /// 不丢）；行上无其他摘下动画时，再把暂存的失败回滚或按确认态对齐。
+    /// Removal exit animation finished: apply the persisted
+    /// target list to the row (newer taps already persisted
+    /// their own target; only apply if this key is still staged).
     func emoteStagedRemovalCompleted(entryIdValue: String, key: String) {
         emoteStagedRemovals.remove(key)
-        if emoteDeferredFailure == nil {
-            let removal = BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: false)
-            currentEntry?.emotes = removal
-            renderEmotes(animatedLayout: true)
-            onEmoteChanged?(entryIdValue, removal)
-        }
-        guard emoteStagedRemovals.isEmpty else { return }
-        if let failure = emoteDeferredFailure {
-            emoteDeferredFailure = nil
-            rollbackEmoteFlight(entryIdValue: entryIdValue, key: failure.key, added: failure.added, unauthorized: failure.unauthorized)
-            return
-        }
-        if emoteSubmitter.isBusy == false {
-            alignEmoteFlight(entryIdValue: entryIdValue)
-        }
-    }
-
-    /// 在途 POST（首页模式）：只发请求与终态处理，先行渲染由 chooseEmote 做。
-    /// cell 复用后回包到达时直接丢弃（不碰新条目）。回包经串行提交器：
-    /// 有更新意图时补发下一只；收敛时对齐；失败时回滚。对齐／回滚只在
-    /// 行上无摘下动画在途时做，否则暂存，等最后一个动画 completion 收尾。
-    func postEmoteOnce(key: String, seq: Int, added: Bool) {
-        guard let entryIdValue = cellEntryId, !entryIdValue.isEmpty else { return }
-        BearyAPI.shared.postEmote(id: entryIdValue, emote: key) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self, strongSelf.cellEntryId == entryIdValue else { return }
-                switch strongSelf.emoteSubmitter.response(seq: seq, key: key, result: result.map { $0.emotes }) {
-                case .send(let nextSeq, let nextKey, let nextAdded):
-                    strongSelf.postEmoteOnce(key: nextKey, seq: nextSeq, added: nextAdded)
-                case .settled:
-                    if strongSelf.emoteStagedRemovals.isEmpty {
-                        strongSelf.alignEmoteFlight(entryIdValue: entryIdValue)
-                    }
-                case .failed(let unauthorized):
-                    if strongSelf.emoteStagedRemovals.isEmpty {
-                        strongSelf.rollbackEmoteFlight(entryIdValue: entryIdValue, key: key, added: added, unauthorized: unauthorized)
-                    } else {
-                        strongSelf.emoteDeferredFailure = (key: key, added: added, unauthorized: unauthorized)
-                    }
-                case .pending, .stale:
-                    break
-                }
-            }
-        }
-    }
-
-    /// 成功对齐：服务端值与先行值一致时不动（不重建、不重播已有 chip）；
-    /// 不一致时瞬时重绘（非用户动作，不带位移动画）并通知容器。
-    /// 表情排序批：回包先按已显示顺序合并（新贴追加末尾），再对齐；
-    /// 直接覆盖回包顺序会把刚贴的 count=1 按聚合顺序顶到前面。
-    func alignEmoteFlight(entryIdValue: String) {
-        let merged = BearyEmoteOrder.merged(previous: currentEntry?.emotes, server: emoteSubmitter.baseline)
-        if BearyEmoteOrder.signature(merged) != BearyEmoteOrder.signature(currentEntry?.emotes) {
-            currentEntry?.emotes = merged
-            renderEmotes()
-            onEmoteChanged?(entryIdValue, merged)
-        }
-    }
-
-    /// 失败回滚：恢复服务端确认态，再把保留的后来意图重放上去（失败只丢弃
-    /// 本次请求的意图，点赞 submitLike 同款），一次渲染；摘下失败时被摘 chip
-    /// 带出现动画回来，再补拒绝动效（摇头 + toast）；容器同步回滚值。
-    /// 未登录：先行态静默复原，再走登录页（不摇不 toast），不补发。
-    func rollbackEmoteFlight(entryIdValue: String, key: String?, added: Bool, unauthorized: Bool) {
-        let restored = emoteSubmitter.rollbackList(displayed: currentEntry?.emotes ?? [])
-        let desired = BearyEmoteOrder.merged(previous: restored, server: emoteSubmitter.desiredList())
-        currentEntry?.emotes = desired
+        // A newer tap on another key may have updated the model
+        // meanwhile: remove only this key from the current list.
+        let removal = BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: false)
+        currentEntry?.emotes = removal
         renderEmotes(animatedLayout: true)
-        if unauthorized {
-            onEmoteChanged?(entryIdValue, desired)
-            onRequireLogin?()
-            return
-        }
-        if added == false, let backKey = key {
-            playChipIn(forKey: backKey)
-            shakeEmoteChip(key: backKey)
-        } else {
-            shakeEmoteAddButton()
-        }
-        onEmoteFailed?()
-        onEmoteChanged?(entryIdValue, desired)
-        // 未登录不补发（补发必再 401）；保留的意图随下一次点按发出。
-        switch emoteSubmitter.startNextSend() {
-        case .send(let seq, let sendKey, let nextAdded):
-            postEmoteOnce(key: sendKey, seq: seq, added: nextAdded)
-        case .settled, .pending, .failed, .stale:
-            break
-        }
+        onEmoteChanged?(entryIdValue, removal)
     }
 }
