@@ -106,10 +106,68 @@ enum BearyOfflineOutbox {
         guard !flushing else { return }
         guard !BearyConnectivity.isOffline,
               let accountId = SessionManager.shared.currentUser?.id else { return }
-        let list = load(accountId: accountId)
+        var list = load(accountId: accountId)
         guard !list.isEmpty else { return }
+        // 路线门（功能本地化补核）：置顶已是日记本地字段（pinned/
+        // pinnedAt 落盘、随四路同步对账），新置顶不再进本队列
+        // （BearyDiaryPin.needsServer 恒 false）。存量旧 pin 条目
+        // 只在 Beary 云路线才补发服务器；非云路线（iCloud/WebDAV/
+        // Dropbox/LAN/仅本机，含路线未解析默认 .local——现行选路
+        // 永不返回 .cloud）一次性迁移到本地字段后删条，不再直连
+        // BearyAPI.pinEntry/unpinEntry。
+        if BearyEntrySync.shared.roadKind(for: accountId) != .cloud {
+            list = migrateQueuedPins(list, accountId: accountId)
+            guard !list.isEmpty else { return }
+        }
         flushing = true
         flushNext(list, accountId: accountId)
+    }
+
+    /// 存量旧 pin 条目一次性迁移：意图落回本地 pinned 字段
+    /// （patchPinned 同步 bump updatedAt，四路同步认本地版为新），
+    /// 条目从队列文件删掉。本地态已等于意图时也补一记 patch，
+    /// 确保同步脏标记在；本地态与意图相反且本地写更新
+    /// （updatedAt 晚于入队时刻，入队后又本地改过置顶）时以
+    /// 本地为准、旧意图作废；篇已不在本地（已删）意图同样作废。
+    /// 非 pin 条目原样保留，走正常补发链。
+    private static func migrateQueuedPins(_ list: [QueuedWrite], accountId: Int) -> [QueuedWrite] {
+        // 同篇多条旧 pin 只认最后一条意图（enqueue 本已同键去重，
+        // 存量文件防手改/旧版重复）：先去重再迁移，免得第一条
+        // patch bump 的 updatedAt 把后续条目误判成本地更新跳过。
+        var lastPinByEntryId: [String: QueuedWrite] = [:]
+        for write in list where write.kind == "pin" {
+            if let entryId = write.entryId { lastPinByEntryId[entryId] = write }
+        }
+        let pins = Array(lastPinByEntryId.values)
+        guard !pins.isEmpty else { return list }
+        // 本地库读失败（nil）与篇已删（空数组）分开：读失败时
+        // 旧 pin 条目留在队列文件里下次 flush 再迁，本轮只放行
+        // 非 pin 条目补发，绝不误丢未迁移意图。
+        guard let loaded = BearyEntrySyncStore.loadEntries(
+            accountId: accountId, byIds: Set(lastPinByEntryId.keys)) else {
+            return list.filter { $0.kind != "pin" }
+        }
+        let loadedById = Dictionary(
+            loaded.compactMap { entry in entry.id.map { ($0, entry) } },
+            uniquingKeysWith: { first, _ in first })
+        for write in pins {
+            guard let entryId = write.entryId, let pinned = write.pinned,
+                  let entry = loadedById[entryId] else { continue }
+            if entry.isPinned == pinned {
+                BearyEntrySyncStore.patchPinned(
+                    accountId: accountId, entryId: entryId,
+                    pinned: pinned ? 1 : 0,
+                    pinnedAt: pinned ? (entry.pinnedAt ?? write.enqueuedAtMs) : nil)
+            } else if (entry.updatedAt ?? 0) <= write.enqueuedAtMs {
+                BearyEntrySyncStore.patchPinned(
+                    accountId: accountId, entryId: entryId,
+                    pinned: pinned ? 1 : 0,
+                    pinnedAt: pinned ? write.enqueuedAtMs : nil)
+            }
+        }
+        let rest = list.filter { $0.kind != "pin" }
+        save(rest, accountId: accountId)
+        return rest
     }
 
     // MARK: - 内部
