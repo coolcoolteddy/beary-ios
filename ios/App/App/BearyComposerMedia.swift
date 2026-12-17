@@ -123,14 +123,15 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
     }
 
-    /// 文件附件钮：点开系统文件选择器（只收文档；图片走照片入口、音频走语音路）。
+    /// 文件附件钮：点开系统文件选择器（文档＋音频；图片走照片入口）。
+    /// 音频文件回包时转语音项（见 documentPicker 分流），文档进附件列。
     /// 发布在途时不接新文件（图片钮同款第一道守卫）；多选一次可加多份，
     /// 每份单独过上限（见 addAttachmentFile）。
     @objc func didTapAddFile() {
         if isPublishing {
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes(), asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + [UTType.audio], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
         present(picker, animated: BearyMotion.animated(true))
@@ -637,7 +638,7 @@ extension BearyComposerViewController {
         item.posterView.bearySetImage(url: posterURL, placeholder: nil)
     }
 
-    // ===== 语音日记（录音＋导入＋播放，不转录；见 BearyVoiceDiary.swift）=====
+    // ===== 语音日记（录音＋文件导入＋播放，不转录；见 BearyVoiceDiary.swift）=====
 
 
     /// 语音行：视频行之后、内容栈内（无录音时隐藏、不占位）。
@@ -716,9 +717,11 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 语音钮：发布中不接新录音；录音中不再接第二段；已有录音时不再接
-    /// 第二段（toast 说明，不静默替换）。出列表式底 sheet「录音／从文件导入」，
-    /// 无底部「取消」，抓手下滑／遮罩点按即取消。
+    /// 语音钮：点按先出弹窗，点「开始录音」才开始（2026-12-17 Li 定；
+    /// 不再选「录音／从文件导入」，音频文件从文件入口上传）。
+    /// 发布中不接新录音；录音中不再接第二段；已有录音时不再接
+    /// 第二段（toast 说明，不静默替换）。弹窗无底部「取消」，
+    /// 抓手下滑／遮罩点按即取消，不起录。
     @objc func didTapVoice() {
         if isPublishing {
             showToast(message: NSLocalizedString(isEditMode ? "composer.voice.save_in_progress" : "composer.voice.publish_in_progress", comment: ""))
@@ -732,12 +735,9 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
             return
         }
-        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.record", comment: ""), style: .default) { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.voice.record", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.start_recording", comment: ""), style: .default) { [weak self] in
                 self?.startVoiceRecording()
-            },
-            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.import", comment: ""), style: .default) { [weak self] in
-                self?.presentVoiceImportPicker()
             },
         ])
     }
@@ -830,16 +830,6 @@ extension BearyComposerViewController {
         case .saveFailed: return "composer.voice.save_failed"
         case .sessionFailed, .startFailed: return "composer.voice.record_failed"
         }
-    }
-
-    /// 从文件导入：系统文件选择器（只收音频，asCopy 拷进语音库；
-    /// Voice Memos／文件 App 里的录音都能导进来）。
-    func presentVoiceImportPicker() {
-        voiceImportPickerActive = true
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.audio], asCopy: true)
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-        present(picker, animated: BearyMotion.animated(true))
     }
 
     /// 导入落库：拷进语音库（新 voiceId，跟源文件扩展名），读不到时长
@@ -982,24 +972,27 @@ extension BearyComposerViewController {
     // MARK: - UIDocumentPickerDelegate
 
 
-    /// 文件选择器回包：语音导入与附件共用同一 delegate（两边各一个同名实现会编译红），
-    /// 按 voiceImportPickerActive 分流——语音只取首个（asCopy 临时拷贝进语音库），
-    /// 附件逐个入库（asCopy 临时拷贝直接搬进草稿目录，不读安全域）。
+    /// 文件选择器回包：音频文件转语音项（只收一段，已有录音／录音中／
+    /// 多选第二段音频 toast 说明、不静默替换），其余逐个进附件列
+    /// （asCopy 临时拷贝直接搬进草稿目录，不读安全域）。
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         controller.dismiss(animated: BearyMotion.animated(true))
-        if voiceImportPickerActive {
-            voiceImportPickerActive = false
-            guard let url = urls.first else { return }
-            handleImportedVoiceFile(url: url)
-            return
-        }
         for url in urls {
-            addAttachmentFile(url: url)
+            if BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
+                if voiceRecorder != nil {
+                    showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
+                } else if voiceItem != nil {
+                    showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
+                } else {
+                    handleImportedVoiceFile(url: url)
+                }
+            } else {
+                addAttachmentFile(url: url)
+            }
         }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        voiceImportPickerActive = false
         controller.dismiss(animated: BearyMotion.animated(true))
     }
 

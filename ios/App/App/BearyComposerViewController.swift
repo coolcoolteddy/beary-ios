@@ -900,9 +900,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var voiceRecordingBarBottomToKeyboardConstraint: NSLayoutConstraint?
     /// 附件行容器（contentStack 内、视频行之后）：无附件时隐藏、不占位。
     let attachmentRowView = UIStackView()
-    /// 语音导入选择器在途标记（与附件选择器共用 UIDocumentPickerDelegate 回包时分流用；
-    /// presentVoiceImportPicker 置 true，回包与取消时清掉）。
-    var voiceImportPickerActive = false
     /// 上传画质（2026-11-29 Li 定）：一次选图（一个 picker 回调）内新选
     /// 的图先只显示本地图、不上传，准备全部 settled 后按设置里的上传画质
     /// 定方式再传；原图档的 Plus 门在起传时把关（见 startUpload）。
