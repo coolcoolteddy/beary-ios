@@ -343,8 +343,8 @@ class BearyProfileViewController: UIViewController {
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
-    /// 没写时显示解释性空态（不编造、不拿别的日子顶替），不整卡消失——
-    /// 前提是语料非空（全新 0 篇用户整卡隐藏，见 renderThisDay）。
+    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏），只在今天写了
+    /// 日记时以同外壳留独立留话行（见 renderThisDayWithEntries）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
@@ -429,6 +429,19 @@ class BearyProfileViewController: UIViewController {
         return stackValue
     }()
     var thisDayMainEntry: Entry?
+    /// 留话锚点篇 id（渲染时冻结）：有往年主显篇锚主显篇；往年无篇但今天
+    /// 写了锚今天篇（明年今天它即那年今日主显，等待/送达/服务端校验全走
+    /// 原流程）；两者皆无为 nil，独立留话行不渲染（无原篇不硬造流程）。
+    /// submit/revoke/retry 只读此冻结值，同步新篇/删篇不漂移。
+    var pastSelfAnchorEntryId: String?
+    /// 锚点是否为今天篇（独立留话行形态）：入口文案/提示语/chevron 据此切换。
+    var pastSelfAnchorIsTodayEntry = false
+    /// 地图行是否有带地点日记（renderModules 按地图聚合同源谓词缓存，
+    /// layoutModuleLayer 只读；切账号清零，加载未到齐不露行）。
+    var mapEntryHasLocatedEntries = false
+    /// 独立留话行形态入口行最小高（24＋卡上下内边距 12×2=48 行高）；
+    /// 卡内形态不激活，视觉不变。
+    var pastSelfEntryRowHeightConstraint: NSLayoutConstraint?
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（官方 shuffle
     /// 图标左侧 16pt + 文字，不用 icon_refresh 顶替）。
@@ -473,6 +486,21 @@ class BearyProfileViewController: UIViewController {
         stackValue.alignment = .center
         stackValue.isHidden = true
         return stackValue
+    }()
+    /// 独立留话行行尾 chevron（官方 icon_chevron_right，与地图行同款）；
+    /// 卡内留话形态隐藏，独立行形态显示。
+    let pastSelfEntryChevronView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.image = BearyIconImages.image(named: "icon_chevron_right", pointSize: 16)
+        imageView.tintColor = BearyColors.gray
+        imageView.contentMode = .scaleAspectFit
+        imageView.isHidden = true
+        NSLayoutConstraint.activate([
+            imageView.widthAnchor.constraint(equalToConstant: 16),
+            imageView.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        return imageView
     }()
     let pastSelfComposeView = PastSelfComposeView(placeholder: NSLocalizedString("pastself.compose_placeholder", comment: ""))
     let pastSelfComposeHintLabel: UILabel = {

@@ -197,9 +197,14 @@ extension BearyProfileViewController {
             moduleContentView.addSubview(photosView)
             totalHeight = photosY + photosView.frame.height
         }
-        mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
-        moduleContentView.addSubview(mapEntryRow)
-        totalHeight += 12 + 48
+        // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
+        // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
+        // 提前露出再跳位），失败/部分态已加载部分有地点照常显。
+        if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial) {
+            mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
+            moduleContentView.addSubview(mapEntryRow)
+            totalHeight += 12 + 48
+        }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
     }

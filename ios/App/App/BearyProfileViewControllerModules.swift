@@ -121,6 +121,12 @@ extension BearyProfileViewController {
         // 入口行 + 输入区 + 已留话态 + 送达提示，四态互斥，由 renderPastSelf 开关。
         pastSelfEntryRow.addArrangedSubview(pastSelfEntryIconView)
         pastSelfEntryRow.addArrangedSubview(pastSelfEntryButton)
+        // 独立留话行形态（无往年篇、锚今天篇）行尾 chevron；卡内形态隐藏，
+        // 由 renderPastSelfThisDay 按语境开关。spacer 撑开把 chevron 推到行尾。
+        let pastSelfEntrySpacer = UIView()
+        pastSelfEntrySpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pastSelfEntryRow.addArrangedSubview(pastSelfEntrySpacer)
+        pastSelfEntryRow.addArrangedSubview(pastSelfEntryChevronView)
         pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeSubmitButton)
         pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeCancelButton)
         pastSelfComposeSection.addArrangedSubview(pastSelfComposeView)
@@ -207,11 +213,8 @@ extension BearyProfileViewController {
         modulesStack.addArrangedSubview(yearCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
 
-        // 活化（Li 2026-12-16 晚逐项加回）：相邻卡暖灰微差（奇数位暖档）
-        // ＋整卡轻按压。
-        heatmapView.setWarmSurface(true)
-        thisDayCard.setWarmSurface(true)
-        yearCard.setWarmSurface(true)
+        // 全卡统一 surface1 底（Li 2026-12-17 定版，推翻 12-16 奇偶暖灰
+        // 微差：暖档写死在卡上，藏卡后相邻还会撞色）；只留整卡轻按压。
         for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
             card.bearyAddCardPressFeedback()
         }
@@ -306,6 +309,9 @@ extension BearyProfileViewController {
             modulesRetrying = true
             currentWalkEntry = nil
             lastWalkId = nil
+            pastSelfAnchorEntryId = nil
+            pastSelfAnchorIsTodayEntry = false
+            mapEntryHasLocatedEntries = false
             thisDayExpanded = false
             pastSelfComposingThisDay = false
             pastSelfThisDayDraft = ""
@@ -467,6 +473,11 @@ extension BearyProfileViewController {
     // MARK: 批 D —— 模块渲染
 
     func renderModules() {
+        // 地图行显隐（Li 2026-12-17 定版：无带地点日记隐藏）：谓词与地图页
+        // 聚合唯一同源（groups(modulesCorpus)，非 placeholder＋hasLocation），
+        // 不另用 visible 集以免行藏页有图。结果缓存供 frame 布局读，
+        // 布局本身不重算聚合；未到齐分支由 layoutModuleLayer 守卫不露行。
+        mapEntryHasLocatedEntries = !BearyLocationMap.groups(entries: modulesCorpus, viewerIsAuthor: isOwnProfile).isEmpty
         if modulesLoadFailed || modulesCorpusPartial {
             modulesEmptyStateView.isHidden = true
             // 113 失败态 / 新一轮 06 部分态：已有语料（本轮已拉页、旧全量、
@@ -515,7 +526,7 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
+            for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
                 BearyMotion.setHidden(true, on: card)
             }
             updateModulesRetryRow()

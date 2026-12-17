@@ -5,7 +5,7 @@ import UIKit
 ///
 /// 范围：首篇所在月 → 当前月，首篇之前的空月不画；超过 12 个月只显
 /// 近 12 个月，跨年月份标年份。组件高度恒定，月数少时点放大、行距
-/// 拉开在区域内尽量铺满：单月 8 列 × 4 排大点，2–5 个月每月
+/// 拉开在区域内尽量铺满：单月 8 列大点、行数按已过天数收高，2–5 个月每月
 /// 16 列 × 2 排，6 个月起每月一行 31 列。零篇时整块静水涟漪、无文字。
 /// 点大小＝当天篇数（0 篇淡小点，1／2／3／4+ 篇逐档变大），连写的日子
 /// 同排以手绘细线相连（跨月、跨排不连线），今天橙色手绘圈。
@@ -39,13 +39,19 @@ final class BearyHeatmapView: UIView {
     /// 12 月仍为旧高 220。
     private static let maxMonths = 12
 
-    /// 自适应画布高（三方合版）：1 月月份名行 24＋4 行×36；2–5 月每行
+    /// 单月实际行数（Li 2026-12-17 定版）：8 列、未来日不画，行数按已过
+    /// 天数收（12 月 17 日=3 行），行距恒 36。configure 时算好缓存，
+    /// 算高/geometry/点按/字号回调共用同一值，不现取日期（防跨零点错位）。
+    /// 零篇涟漪态恒 4 行铺满，不读今日。
+    private var singleMonthRows = 4
+
+    /// 自适应画布高（三方合版）：1 月月份名行 24＋实际行数×36；2–5 月每行
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
-    /// 涟漪态同单月高。UI 审查二轮第 28 项：轴高/单月名行高按字号动态算，
+    /// 涟漪态同单月满行高。UI 审查二轮第 28 项：轴高/单月名行高按字号动态算，
     /// 画布高把超出默认值的部分补上，点阵行距不被大字号挤压；默认不变。
     private func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
         switch monthCount {
-        case ...1: return singleLabelHeight + 4 * 36
+        case ...1: return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 36
         case 2...5: return CGFloat(monthCount) * 40
         default: return 40 + CGFloat(monthCount) * 15 + max(0, axisHeight - 16)
         }
@@ -113,7 +119,8 @@ final class BearyHeatmapView: UIView {
 
     deinit { lineDisplayLink?.invalidate() }
 
-    /// 相邻卡暖灰档：模块组奇数位卡调用，其余保持 surface1。
+    /// 暖灰档开关：回顾页全卡统一 surface1 后（2026-12-17）本页不再调用，
+    /// 方法保留供登记范围内的其他面使用。
     func setWarmSurface(_ warm: Bool) {
         backgroundColor = warm ? BearyColors.surface1Warm : BearyColors.surface1
     }
@@ -306,6 +313,14 @@ final class BearyHeatmapView: UIView {
         rotorIndex = nil
         monthFormatter = Self.makeDateFormatter(template: "MMM")
         monthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
+        // 单月实际行数：显示月即当前月才按已过天数收；非当前月（历史月）
+        // 按整月天数，不裁下半月。未来月 displayMonths 已钳到当前月，不入。
+        if monthsList.count == 1, let ref = monthsList.first {
+            let elapsedDays = (ref.year == today.year && ref.month == today.month) ? today.day : daysInMonth(ref)
+            singleMonthRows = max(1, min(4, (elapsedDays + columnsPerRow - 1) / columnsPerRow))
+        } else {
+            singleMonthRows = 4
+        }
         if monthsList.isEmpty {
             summaryLabel.text = nil
         } else {
@@ -398,10 +413,10 @@ final class BearyHeatmapView: UIView {
 
     // MARK: - 几何（三档铺满，恒高）
 
-    /// 每月排数：单月 4 排、2–5 月 2 排、6 月起 1 排。
+    /// 每月排数：单月按实际行数（singleMonthRows）、2–5 月 2 排、6 月起 1 排。
     private var rowsPerMonth: Int {
         switch monthsList.count {
-        case 1: return 4
+        case 1: return singleMonthRows
         case 2...5: return 2
         default: return 1
         }
