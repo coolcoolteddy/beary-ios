@@ -670,7 +670,9 @@ final class BearyDiaryLockBlurView: UIView {
             for (row, fraction) in rows.enumerated() {
                 let titleRow = titleFirstRow && row == 0
                 let y = pitch * (CGFloat(row) + 0.5)
-                let rowWidth = max(12, size.width * min(1, max(0.08, fraction)))
+                // 右缘留白：满行比例可达 1，行宽按可用宽（左右各留 4）
+                // 算，末点半径＋漂移不贴边被图幅裁掉（Li 截图右边截断）。
+                let rowWidth = max(12, (size.width - 8) * min(1, max(0.08, fraction)))
                 let count = max(3, Int((38 * fraction).rounded()))
                 // 词簇预排：3–6 点一簇、簇间空 7–11，先算总宽再等比
                 // 缩放落点，行尾不挤压堆叠（旧版逐点重掷取模定空位）。
@@ -686,7 +688,7 @@ final class BearyDiaryLockBlurView: UIView {
                 let scale = rowWidth / (CGFloat(count) * step0 + gaps.reduce(0, +))
                 let step = step0 * scale
                 let phase = rng.range(0, 6.28)
-                var x = step * 0.5
+                var x = 4 + step * 0.5
                 var index = 0
                 for (clusterIndex, clusterCount) in clusters.enumerated() {
                     for _ in 0..<clusterCount {
@@ -740,7 +742,8 @@ final class BearyDiaryLockBlurView: UIView {
                     let color = palette[Int(rng.next() * CGFloat(palette.count)) % palette.count]
                     let alpha = min(0.48, max(0.28,
                         0.50 - (diameter - 7) * 0.022 + rng.range(-0.04, 0.04)))
-                    dots.append((CGPoint(x: gx + rng.range(-5, 5),
+                    dots.append((CGPoint(x: min(size.width - diameter / 2 - 1,
+                                                max(diameter / 2 + 1, gx + rng.range(-5, 5))),
                                          y: gy + rng.range(-5, 5)),
                                  diameter,
                                  color.withAlphaComponent(alpha)))
