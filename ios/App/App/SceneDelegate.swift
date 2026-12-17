@@ -511,6 +511,13 @@ final class BearyChromeViewController: UIViewController {
     /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
+    /// 悬浮＋右缘锚点两态（Li 2026-12-17 定贴内容列）：窄屏贴安全区右缘
+    /// 留 BearySpace.lg（与 iPhone 内容边距 16 同口径，不变）；桌面式
+    /// （iPad 宽 ≥821、内容列 600 居中）贴内容列右缘留同一边距，不再
+    /// 贴屏幕边。两条约束只活一条，开关随 updateDesktopLayout 与各页
+    /// 列约束同拍，初始态与 desktopActive 对齐（见 buildChrome）。
+    var composeFabEdgeTrailingConstraint: NSLayoutConstraint?
+    var composeFabColumnTrailingConstraint: NSLayoutConstraint?
     /// 圣诞积雪层（底栏胶囊＋悬浮＋顶，2026-12-16 Li 定）：宿主在
     /// chrome view，显隐/位移随 setBarsVisible 与栏同口径同步；
     /// 节日期间判定在积雪层内（isHidden），alpha 只管栏显隐。
@@ -1010,7 +1017,9 @@ final class BearyChromeViewController: UIViewController {
 
     /// 列表显隐或 bounds 变化时重算：桌面式 → 列表列锁 600 宽居中；iPhone 式 → 列表回全宽。
     /// 只开关约束，不拆子 VC（滚动位留在内存里）；重复调用无变化即无操作，不会布局循环。
-    /// 底栏分段器不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
+    /// 底栏分段器不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑；
+    /// 悬浮＋只切右缘锚点（贴内容列／贴安全区，见 composeFabButton 处），
+    /// 尺寸、底距、显隐与位移口径不动。
     func updateDesktopLayout() {
         let wantDesktop = isDesktopLayout()
         if wantDesktop == desktopActive { return }
@@ -1028,6 +1037,15 @@ final class BearyChromeViewController: UIViewController {
                 column.leading.isActive = true
                 column.trailing.isActive = true
             }
+        }
+        // 悬浮＋右缘随内容列走：桌面式贴 600 列右缘、窄屏贴安全区右缘，
+        // 两态都留 BearySpace.lg；先关旧锚再开新锚，免一帧双锚冲突。
+        if wantDesktop {
+            composeFabEdgeTrailingConstraint?.isActive = false
+            composeFabColumnTrailingConstraint?.isActive = true
+        } else {
+            composeFabColumnTrailingConstraint?.isActive = false
+            composeFabEdgeTrailingConstraint?.isActive = true
         }
     }
 
