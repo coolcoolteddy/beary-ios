@@ -559,11 +559,32 @@ extension BearyComposerViewController {
         // I6：图片移除改用 icon_close 资产（不再用文字 ×）。
         // D-G16：网页 .thumb-x 22×22、top 4、right 4；原 20/top 2/right -2 改齐，
         // 圆角随尺寸改 11 以保持正圆（裁剪钮不在本项内，不动）。
-        removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 12), for: .normal)
-        removeButton.tintColor = UIColor.white
-        removeButton.backgroundColor = BearyColors.imageScrim
-        removeButton.layer.cornerRadius = 11 // beary-lint: allow
-        removeButton.layer.masksToBounds = true
+        // UI 审查二轮 A2：原 22×22 钮靠 Hit44 向外扩，扩出 84 容器外的部分
+        // 被父容器 hitTest 截掉，有效热区只剩约 37×37。改钮帧 44×44 全收进
+        // 容器（贴顶贴右），视觉圆拆成子视图仍停在原 top 4/right 4 的
+        // 22×22 位置，默认视觉不变、热区实打实 44×44。
+        let removeCircle = UIView()
+        removeCircle.translatesAutoresizingMaskIntoConstraints = false
+        removeCircle.backgroundColor = BearyColors.imageScrim
+        removeCircle.layer.cornerRadius = 11 // beary-lint: allow
+        removeCircle.layer.masksToBounds = true
+        removeCircle.isUserInteractionEnabled = false
+        let removeIcon = UIImageView(image: BearyIconImages.image(named: "icon_close", pointSize: 12))
+        removeIcon.translatesAutoresizingMaskIntoConstraints = false
+        removeIcon.tintColor = UIColor.white
+        removeIcon.contentMode = .scaleAspectFit
+        removeCircle.addSubview(removeIcon)
+        removeButton.addSubview(removeCircle)
+        NSLayoutConstraint.activate([
+            removeCircle.topAnchor.constraint(equalTo: removeButton.topAnchor, constant: 4),
+            removeCircle.trailingAnchor.constraint(equalTo: removeButton.trailingAnchor, constant: -4),
+            removeCircle.widthAnchor.constraint(equalToConstant: 22),
+            removeCircle.heightAnchor.constraint(equalToConstant: 22),
+            removeIcon.centerXAnchor.constraint(equalTo: removeCircle.centerXAnchor),
+            removeIcon.centerYAnchor.constraint(equalTo: removeCircle.centerYAnchor),
+            removeIcon.widthAnchor.constraint(equalToConstant: 12),
+            removeIcon.heightAnchor.constraint(equalToConstant: 12),
+        ])
         removeButton.addTarget(self, action: #selector(didTapRemoveImage(_:)), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
         // C11：左下角独立裁剪钮已删，点缩略图主体直接进裁剪页（见 didTapImageItem）。
@@ -597,10 +618,10 @@ extension BearyComposerViewController {
             failStack.trailingAnchor.constraint(lessThanOrEqualTo: failView.trailingAnchor, constant: -4),
             failIcon.widthAnchor.constraint(equalToConstant: 20),
             failIcon.heightAnchor.constraint(equalToConstant: 20),
-            removeButton.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
-            removeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -4),
-            removeButton.widthAnchor.constraint(equalToConstant: 22),
-            removeButton.heightAnchor.constraint(equalToConstant: 22),
+            removeButton.topAnchor.constraint(equalTo: container.topAnchor),
+            removeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            removeButton.widthAnchor.constraint(equalToConstant: 44),
+            removeButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         if uploading {
             spinner.startSpinning()

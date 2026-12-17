@@ -554,6 +554,11 @@ final class BearyPillSegmentedControl: UIView {
             button.setTitle(title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
+            // UI 审查二轮 A6：竖向内边距＋允许换行，大字号时段高随字长；
+            // 默认 intrinsic（15pt 行高约 18＋上下 sm＋栈上下 xs 共约 42）
+            // 小于现行调用高 45 与默认 52，视觉不变。
+            button.titleLabel?.numberOfLines = 0
+            button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
             // polish-p3-13: concentric r = R - inset (12 - 4)；截图款由调用方传选中圆角。
             button.layer.cornerRadius = selectedCornerRadius ?? (BearyCorners.single - BearySpace.xs)
             button.tag = index
@@ -564,7 +569,7 @@ final class BearyPillSegmentedControl: UIView {
         }
         addSubview(stack)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: height),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: height),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.xs),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.xs),

@@ -294,7 +294,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             buttonStack.addArrangedSubview(button)
-            button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
+            // UI 审查二轮 A1：固定高改最小高＋竖向内边距，大字号随字长高不裁字；
+            // 默认字号 intrinsic（16pt 行高约 20＋上下 sm）小于 style.height，视觉不变。
+            button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
             // buttonStack.spacing（BearySpace.lg＝16）；卡圆角 16、卡底

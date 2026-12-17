@@ -260,7 +260,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.bearyAddPressFeedback()
         clearButton.isEnabled = !isClearing && (m?.appTotal ?? 0) > 0
         clearButton.alpha = clearButton.isEnabled ? 1 : 0.5
-        NSLayoutConstraint.activate([clearButton.heightAnchor.constraint(equalToConstant: 36)])
+        // UI 审查二轮 A4：固定 36 改最小 36＋竖向内边距，大字号随字长高；
+        // 默认 intrinsic（13pt 行高约 16＋上下 xs）小于 36，视觉不变，热区仍由 Hit44 扩到 44。
+        clearButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: 0, bottom: BearySpace.xs, right: 0)
+        NSLayoutConstraint.activate([clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)])
         contentStack.addArrangedSubview(clearButton)
         // 修复数据收进存储子页底部（2026-12-15 五组版）：点按先确认
         // 再跑，确认框写清后果；修复中行禁用，修完才解锁。
