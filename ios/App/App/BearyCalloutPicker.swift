@@ -133,8 +133,9 @@ final class BearyBubbleMenuView: UIView {
         }
 
         func setSelected(_ selected: Bool) {
-            titleLabel.font = BearyDynamicType.scaledFont(
-                for: selected ? UIFont.boldSystemFont(ofSize: 15) : UIFont.systemFont(ofSize: 15))
+            titleLabel.font = selected
+                ? BearyDynamicType.smallActionFont()
+                : BearyDynamicType.secondaryFont()
             iconView.image = selected
                 ? BearyIconImages.image(named: "icon_check", pointSize: 24)
                 : BearyBubbleMenuView.clearPlaceholderImage(pointSize: 24)
