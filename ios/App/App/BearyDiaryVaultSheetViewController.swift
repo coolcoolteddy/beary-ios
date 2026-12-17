@@ -332,6 +332,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     ///（本地优先下篇可能根本不在服务端，接口失败不该把暗格弹回去）。
     private func setArchived(_ target: Bool) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
+        _ = entryId
         guard !archiveBusy else { return }
         archiveBusy = true
         refreshActionRows()
@@ -348,25 +349,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         }
         onChanged?(entry)
         refreshActionRows()
-        guard SessionManager.shared.isLoggedIn,
-              entry.authorId != SessionManager.localAccountId else { return }
-        let completion: (Result<BearyAPI.ArchiveResponse, APIError>) -> Void = { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 可选镜像：只在本地态仍与本次目标一致时对齐 archivedAt，
-                // 失败静默（本地已落盘、同步路会传播）。
-                guard case .success(let resp) = result,
-                      self.entry.isArchived == target else { return }
-                self.entry.archivedAt = resp.archivedAt
-                self.persistLocally()
-                self.onChanged?(self.entry)
-            }
-        }
-        if target {
-            BearyAPI.shared.archiveEntry(id: entryId, completion: completion)
-        } else {
-            BearyAPI.shared.unarchiveEntry(id: entryId, completion: completion)
-        }
+        // 本地先行（批2 D）：暗格只落本地桶 + kick 同步路对账，
+        // 不再镜像 archive/unarchive 到 Beary 服务器。
     }
 
     /// 只留在这台手机：打开时先把服务端媒体副本搬到本地（字节进内容缓存、
