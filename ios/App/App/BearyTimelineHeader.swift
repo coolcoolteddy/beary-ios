@@ -546,7 +546,7 @@ extension BearyTimelineViewController {
         stack.setCustomSpacing(12, after: tagFilterBar)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.md),
+            stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.xs),
             stack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
