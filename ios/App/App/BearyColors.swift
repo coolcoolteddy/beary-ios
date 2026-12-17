@@ -21,15 +21,16 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.40, alpha: 1)
     } }
-    /// 轮播指示点（2026-12-15 Li 定手绘感圆点）：当前点品牌橙 orange，
-    /// 其余暖灰——浅 #A89B8A（白底约 2.7:1）／深 #7A6E60（bg 上约
-    /// 3.9:1），非文字指示不套 4.5:1，但深浅两底都可辨；高对比时
+    /// 轮播指示点（2026-12-15 Li 定手绘感圆点）：当前点走 deepOrangeText
+    /// （浅 #C2410C／深 #FF9500，2026-12-17 UI 视觉审查：品牌橙浅底
+    /// 2.2:1 不到非文字 3:1），其余暖灰——浅 #8C8072（白底约 3.9:1、
+    /// 暖底 #F3EDE4 上约 3.3:1）／深 #7A6E60（bg 上约 3.9:1）；高对比时
     /// 暖灰再加深／提亮一档。只用于轮播圆点，不替代 gray 文字。
     static var carouselDotInactive: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(red: 0.62, green: 0.56, blue: 0.48, alpha: 1) : UIColor(red: 0.45, green: 0.39, blue: 0.31, alpha: 1)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 122.0/255.0, green: 110.0/255.0, blue: 96.0/255.0, alpha: 1) : UIColor(red: 168.0/255.0, green: 155.0/255.0, blue: 138.0/255.0, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(red: 122.0/255.0, green: 110.0/255.0, blue: 96.0/255.0, alpha: 1) : UIColor(red: 140.0/255.0, green: 128.0/255.0, blue: 114.0/255.0, alpha: 1)
     } }
     /// 轮播完整显示（aspect fit）暖底（2026-12-15 Li 定：空白处暖底
     /// 衔接，不黑边硬切）：浅 #F3EDE4／深 #211D19，与页面底同明度
@@ -38,11 +39,12 @@ enum BearyColors {
         t.userInterfaceStyle == .dark ? UIColor(red: 33.0/255.0, green: 29.0/255.0, blue: 25.0/255.0, alpha: 1) : UIColor(red: 243.0/255.0, green: 237.0/255.0, blue: 228.0/255.0, alpha: 1)
     } }
     static var orange: UIColor { UIColor(red: 1.0, green: 0.584, blue: 0.0, alpha: 1) }
-    /// 收藏选中金：浅 #B8860B／深 #FFCC00（2026-11-21 Li 定，规范 v12 选 1：收藏选中色从 orange 换暖金，
-    /// 橙只留给公开档位；单值 #FFCC00 浅色对白底仅 1.51:1、不到非文本 3:1 线，故拆深浅）。
-    /// 浅色对白底约 3.25:1、深色对黑底约 13.89:1，均 ≥3:1。只用于收藏选中态；
+    /// 收藏选中金：浅 #AD7E00／深 #FFCC00（2026-11-21 Li 定，规范 v12 选 1：收藏选中色从 orange 换暖金，
+    /// 橙只留给公开档位；单值 #FFCC00 浅色对白底仅 1.51:1、不到非文本 3:1 线，故拆深浅；
+    /// 2026-12-17 UI 视觉审查浅色 #B8860B 在卡底 surface1 上 2.92:1，微压一档）。
+    /// 浅色对白底约 3.65:1、卡底约 3.27:1、暖卡底约 3.24:1，深色对黑底约 13.89:1，均 ≥3:1。只用于收藏选中态；
     /// 公开 pill／公开橙边／FAB／置顶等仍走 orange，不动。
-    static var bookmarkGold: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 204.0/255.0, blue: 0.0, alpha: 1) : UIColor(red: 184.0/255.0, green: 134.0/255.0, blue: 11.0/255.0, alpha: 1) } }
+    static var bookmarkGold: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 204.0/255.0, blue: 0.0, alpha: 1) : UIColor(red: 173.0/255.0, green: 126.0/255.0, blue: 0.0, alpha: 1) } }
     /// 品牌橙上的固定前景色（深墨色，视觉清单第 5 项）：固定纯黑，不随深浅切换。
     /// 不用 ink——ink 深色下是近白，放在固定橙底上会变白字（白字/橙底对比度
     /// 仅约 2.20:1，见 #508 注释）；onBrand 在深浅两模式下恒为墨色，
@@ -52,13 +54,29 @@ enum BearyColors {
     /// 与 imageScrim 分角色，不取同值）。只用于 Toast 类瞬时提示。
     static var toastBackground: UIColor { UIColor(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0, alpha: 0.92) }
     static var toastText: UIColor { .white }
+    /// 骨架块底（2026-12-17 UI 视觉审查收 token，值不变）：浅 white 0.92／
+    /// 深 white 0.14，压页面底 bg；扫光带 skeletonShimmerBand。骨架是瞬时
+    /// 占位，层次克制不加深（加深会首屏闪现刺眼），只收 raw 色不改值。
+    static var skeletonBlock: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.92, alpha: 1)
+    } }
+    static var skeletonShimmerBand: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.15) : UIColor(white: 1, alpha: 0.65)
+    } }
+    /// 同步缝线五色（2026-12-17 UI 视觉审查收 token，值不变，原手拼在
+    /// BearyChromeTopBar 缝线视图）：暖砂灰底线／橙墨／暖石字／橙点／砖红失败。
+    static var seamBase: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 58.0/255.0, green: 56.0/255.0, blue: 54.0/255.0, alpha: 1) : UIColor(red: 216.0/255.0, green: 211.0/255.0, blue: 205.0/255.0, alpha: 1) } }
+    static var seamInk: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 109.0/255.0, blue: 47.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 122.0/255.0, blue: 58.0/255.0, alpha: 1) } }
+    static var seamLabel: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 138.0/255.0, blue: 133.0/255.0, alpha: 1) : UIColor(red: 140.0/255.0, green: 134.0/255.0, blue: 128.0/255.0, alpha: 1) } }
+    static var seamDot: UIColor { UIColor(red: 242.0/255.0, green: 122.0/255.0, blue: 58.0/255.0, alpha: 1) }
+    static var seamFail: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 229.0/255.0, green: 90.0/255.0, blue: 64.0/255.0, alpha: 1) : UIColor(red: 217.0/255.0, green: 78.0/255.0, blue: 52.0/255.0, alpha: 1) } }
     /// 语义红：网页 --red #e5484d，浅深同值（失败徽标／横幅底等非文字语义红
     /// 走这里，不用 systemRed；删除类与错误文字走 destructiveText）。
     static var red: UIColor { UIColor(red: 0.898, green: 0.282, blue: 0.302, alpha: 1) }
     /// 删除／错误文字用深红（第十四轮审计 A1＋二-3，2026-11-12 Li 定版）：
     /// 浅 #C92A2A / 深 #FF6B61，白底／黑底对比均 ≥4.5:1。
     /// 只用于删除类与错误文字前景；描边走 BearyColors.alpha(destructiveText, 0.45)。
-    /// 失败徽标／横幅底等非文字语义红仍走 red，点赞填色仍走 likeRed，不动。
+    /// 失败徽标／横幅底等非文字语义红仍走 red，粒子填色仍走 likeRed，不动。
     static var destructiveText: UIColor { UIColor { t in
         // M1+M8 高对比：浅色钉死加深目标值 #C92A2A（与正常值相同，防日后改浅）；
         // 深色 #FF6B61 黑底对比已达标，保持。
@@ -70,8 +88,9 @@ enum BearyColors {
     /// 登录错误红专用（规范 §7）：浅 #C81E1E／深 #E5484D，只登录页错误文字，
     /// 不与通用危险色 destructiveText 混用。
     static var loginErrorText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 229.0/255.0, green: 72.0/255.0, blue: 77.0/255.0, alpha: 1) : UIColor(red: 200.0/255.0, green: 30.0/255.0, blue: 30.0/255.0, alpha: 1) } }
-    /// 点赞填色：亮红 #ff3b30（2026-10-29 Li 定，明显亮于语义红 #e5484d；仅点赞入口用——
-    /// 删除按钮走 destructiveText，语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
+    /// 粒子填色：亮红 #ff3b30（2026-10-29 Li 定，明显亮于语义红 #e5484d；点赞已删，
+    /// 现仅点按粒子效果用，BearyBurstParticles 引用——删除按钮走 destructiveText，
+    /// 语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
     /// 刻意不用 .systemRed：深色 systemRed 为 #FF453A，与本值 #FF3B30 不同（M2 审计：与网页同值，故留字面量）。
     static var likeRed: UIColor { UIColor(red: 1.0, green: 59.0/255.0, blue: 48.0/255.0, alpha: 1) }
     /// 已开通／禁用 CTA 置灰色（Plus 页已开通态与景深页禁用态共用，v32 定版：浅 #ECECEC 底＋#616161 字／深 #2C2C30 底＋#A1A1A6 字；2026-12-05 三套审查 L1：浅色 #9A9A9A 白底仅 2.38:1、深色 #8E8E93 仅 4.27:1，均未达 4.5:1）。
@@ -94,9 +113,11 @@ enum BearyColors {
     static var deepGreen: UIColor { UIColor(red: 31.0/255.0, green: 157.0/255.0, blue: 99.0/255.0, alpha: 1) }
     /// 正文用深橙（ChatGPT 审计第四类新 token）：浅 #C2410C / 深 #ff9500。
     /// 浅色白底对比约 5.18:1、橙底 0.12 浅底对比约 4.69:1；深色黑底对比约 9.55:1。
-    /// 只用于文字前景；图标/FAB/大号文字/描边仍走 orange，收藏选中走 bookmarkGold，不动。
-    /// 唯一例外（第十轮 #13）：系统通知图标（19pt 信封，橙 14% 底）浅色对比仅
-    /// 约 2.20:1，浅色改走本 token（深色与 orange 同值 #ff9500，不变）。
+    /// 文字前景与浅色小面积前景（小图标／选中勾／2pt 描边／轮播当前点）走本 token；
+    /// 品牌橙 orange 只大面积填充／深底／压图片（2026-12-17 UI 视觉审查定：橙浅底
+    /// 2.2:1 不到非文字 3:1）。深色本 token 与 orange 同值 #ff9500，不变。
+    /// 叠 12% 橙底：白底合成约 4.69:1 过 4.5，卡底 surface1 合成约 4.26:1 不过——
+    /// 小号正文只许压白底的 12% 橙底，卡底上改纯底或加深字。
     static var deepOrangeText: UIColor { UIColor { t in
         // M1+M8 高对比：浅色钉死加深目标值 #C2410C（与正常值相同，防日后改浅）；
         // 深色 #ff9500 黑底对比已达标，保持。
@@ -134,8 +155,8 @@ enum BearyColors {
     /// 页面分层（2026-11-07 微明度定版，2026-12-14 统一优化批1改值）：
     /// 页面底走 bg、surface1 页上卡片（深 #17171B／浅 #F2F2F7）、
     /// surface2 输入框／chip／嵌块（深 #1F1F24／浅 #EAEAEA 不变）、
-    /// surface3 sheet／弹窗（深 #1F1F25／浅 #F2F2F7，2026-12-14 Li 定调暗：
-    /// 旧深 #26262C／浅纯白太亮、与背景脱离，压暗一档与页面融合）。
+    /// surface3 浮层／气泡（深 #1F1F25／浅 #F2F2F7；弹窗底 2026-12-16 起
+    /// 走 sheetBackground 统一底，不再走 surface3，见下）。
     /// 高对比分支等比拉大阶差（深色按与 bg 的明度差 ×1.7、浅色逐档加深），
     /// 且 surface3 高对比不再与 surface1 同值。
     // 审查批2-30：高对比时 surface 阶差拉大（浅色逐档加深、深色逐档提亮），

@@ -281,7 +281,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         selectAllChecks.forEach { $0.removeFromSuperview() }
         selectAllChecks = ["icon_list_check_1", "icon_list_check_2", "icon_list_check_3"].map { name in
             let view = UIImageView(image: BearyIconImages.image(named: name, pointSize: 24))
-            view.tintColor = BearyColors.orange
+            view.tintColor = BearyColors.deepOrangeText
             return view
         }
         for layer in [selectAllLines, selectAllBoxes] + selectAllChecks {
@@ -606,7 +606,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// 选中图标用资产库 icon_check_circle（Li 2026-12-13：选中图标
-    /// 今天新做了），橙色手绘圈勾，不再自绘圆底+白勾。
+    /// 今天新做了），深橙手绘圈勾（浅色小面积前景走 deepOrangeText），不再自绘圆底+白勾。
     private func makeCheckView() -> UIView {
         // 实色圆底垫在图标下：勾选圈压时间线竖线时遮住线段，不穿线。
         let view = UIView()
@@ -615,7 +615,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         view.isUserInteractionEnabled = false
         let icon = UIImageView(
             image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
-        icon.tintColor = BearyColors.orange
+        icon.tintColor = BearyColors.deepOrangeText
         icon.contentMode = .scaleAspectFit
         icon.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
         view.addSubview(icon)

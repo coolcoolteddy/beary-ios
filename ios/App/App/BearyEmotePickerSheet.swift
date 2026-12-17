@@ -855,6 +855,15 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
         if playing { emoteView?.play() } else { emoteView?.stop() }
     }
 
+    /// 深橙描边是动态色转 CGColor，深浅切换时按当前 trait 重解析
+    /// （2026-12-17 Muse 复核：只在 configure 赋值会停在旧色）。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            emoteSlot.layer.borderColor = BearyColors.deepOrangeText.resolvedColor(with: traitCollection).cgColor
+        }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         emoteView?.stop()
@@ -883,10 +892,10 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
             emoteView = next
         }
         // 审计 D-13：名称跟系统字号（原 11pt 固定），与 sizeForItemAt 量取用同一缩放字。
-        // 已贴的那个给橙圈（点它取消）；圈在表情槽上，不占布局。
+        // 已贴的那个给深橙圈（点它取消，浅色小面积描边走 deepOrangeText）；圈在表情槽上，不占布局。
         emoteSlot.layer.cornerRadius = 999
         emoteSlot.layer.borderWidth = isSelected ? 2 : 0
-        emoteSlot.layer.borderColor = BearyColors.orange.cgColor
+        emoteSlot.layer.borderColor = BearyColors.deepOrangeText.resolvedColor(with: traitCollection).cgColor
         nameLabel.font = BearyDynamicType.tinyCaptionFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.gray
