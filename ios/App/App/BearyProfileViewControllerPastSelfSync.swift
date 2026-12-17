@@ -6,8 +6,20 @@ extension BearyProfileViewController {
 
     // MARK: 过去的自己对话 —— 服务端同步（最佳努力；后端未上线时静默走本地）
 
+    /// 路线门（功能本地化补核）：留话先落本地行、本地是事实源；
+    /// 补推/拉取/撤回只在 Beary 云路线才直连服务器。非云路线
+    /// （iCloud/WebDAV/Dropbox/LAN/仅本机，含路线未解析默认
+    /// .local——现行选路永不返回 .cloud）一律不发请求，本地行
+    /// 原样保留（localOnly 等待态照常显「仅保存在本设备」），
+    /// 将来云路线恢复时下轮同步照常补推，不丢行。
+    func pastSelfAllowsServerSync() -> Bool {
+        guard let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id,
+              userId > 0 else { return false }
+        return BearyEntrySync.shared.roadKind(for: userId) == .cloud
+    }
+
     func pastSelfSyncFromServer(generation: Int) {
-        guard isOwnProfile, pastSelfStore() != nil else { return }
+        guard isOwnProfile, pastSelfStore() != nil, pastSelfAllowsServerSync() else { return }
         BearyAPI.shared.fetchPastSelfMessages { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self,
@@ -53,6 +65,10 @@ extension BearyProfileViewController {
     }
 
     func pastSelfPushCreate(_ message: PastSelfMessage) {
+        // 路线门：非云路线不补推，本地行保留等待态（见
+        // pastSelfAllowsServerSync）。手动提交/重试/同步扫描
+        // 三入口都经本函数，一并覆盖。
+        guard pastSelfAllowsServerSync() else { return }
         let localId = message.id
         // 在途守卫：同一本地行只发一次创建（同步扫描与手动提交共用一条任务）。
         guard !pastSelfCreateInFlight.contains(localId) else { return }
@@ -131,6 +147,15 @@ extension BearyProfileViewController {
     /// 撤回（待确认集里有 id）由这里直接提示「已撤回」，失败明示「撤回还没同步」；
     /// 同步默默补推的不弹旧 toast。
     func pastSelfPushRevoke(_ id: String, onConfirmed: (() -> Void)? = nil) {
+        // 路线门：非云路线不补推撤回。本地撤回态已落盘即本地
+        // 确认：清待确认集、调 onConfirmed，不让界面卡在等
+        // 服务端确认；revokeSynced 不标，将来云路线恢复时
+        // 同步扫描照常补发撤回。
+        guard pastSelfAllowsServerSync() else {
+            pastSelfPendingRevokeLocalIds.remove(id)
+            onConfirmed?()
+            return
+        }
         BearyAPI.shared.revokePastSelfMessage(id: id) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self, let store = strongSelf.pastSelfStore() else { return }
