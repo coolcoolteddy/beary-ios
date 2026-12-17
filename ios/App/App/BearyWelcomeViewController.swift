@@ -74,7 +74,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 模块列宽
 
-    /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时登录模块 600 居中（反馈页同款）；600 上限只在宽屏激活。
+    /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时登录模块 432 居中（登录表单列，2026-12-17 Li 定）；432 上限只在宽屏激活。
     private var loginWidthCap: NSLayoutConstraint?
     private var welcomeColumnIsWide = false
 
@@ -190,7 +190,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // C7：821 断点——仅 iPad 且宽 ≥821 时登录模块 600 居中，状态不变不开关，避免布局循环（反馈页同款）。
+        // C7：821 断点——仅 iPad 且宽 ≥821 时登录模块 432 居中，状态不变不开关，避免布局循环（反馈页同款）。
         let wide = BearyDesktop.isWide(view.bounds.width)
         if wide != welcomeColumnIsWide {
             welcomeColumnIsWide = wide
@@ -397,14 +397,14 @@ final class BearyWelcomeViewController: UIViewController {
         loginStack.setCustomSpacing(BearySpace.md, after: guestButton)
         loginStack.setCustomSpacing(BearySpace.sm, after: backupReminderLabel)
 
-        // C7：iPad 600 居中（反馈页同款；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
-        // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 600 上限打架；
-        // 999 在 iPhone 上仍稳胜内容固有宽，宽屏时上限优先、列宽 600 居中不变）。
+        // C7：iPad 432 居中（432 上限只在宽屏激活，见 viewDidLayoutSubviews）。
+        // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 432 上限打架；
+        // 999 在 iPhone 上仍稳胜内容固有宽，宽屏时上限优先、列宽 432 居中不变）。
         let cardLeading = loginCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xxl)
         cardLeading.priority = UILayoutPriority(999)
         let cardTrailing = loginCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xxl)
         cardTrailing.priority = UILayoutPriority(999)
-        loginWidthCap = loginCard.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        loginWidthCap = loginCard.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         loginWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             cardLeading,

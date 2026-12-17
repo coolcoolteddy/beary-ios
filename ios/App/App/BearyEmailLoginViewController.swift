@@ -29,7 +29,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
-    /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中（反馈页同款）；600 上限只在宽屏激活。
+    /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时内容列 432 居中（登录表单列，2026-12-17 Li 定）；432 上限只在宽屏激活。
     private var contentWidthCap: NSLayoutConstraint?
     private var actionButtonWidthCap: NSLayoutConstraint?
     private var emailColumnIsWide = false
@@ -136,7 +136,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // C7：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中，状态不变不开关，避免布局循环（反馈页同款）。
+        // C7：821 断点——仅 iPad 且宽 ≥821 时内容列 432 居中，状态不变不开关，避免布局循环（反馈页同款）。
         let wide = BearyDesktop.isWide(view.bounds.width)
         if wide != emailColumnIsWide {
             emailColumnIsWide = wide
@@ -163,10 +163,10 @@ final class BearyEmailLoginViewController: UIViewController {
         contentStack.alignment = .fill
         contentStack.spacing = BearySpace.md
         scrollView.addSubview(contentStack)
-        // C7：iPad 600 居中（反馈页同款，含 750 宽度等式防短内容压塌；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
+        // C7：iPad 432 居中（含 750 宽度等式防短内容压塌；432 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         let contentWidthEquality = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -(BearySpace.lg * 2))
         contentWidthEquality.priority = UILayoutPriority(750)
-        contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             // E5：顶锚 safeArea（原锚 view.topAnchor，靠系统 contentInset 顶，分屏／横屏下不稳）。
@@ -314,10 +314,10 @@ final class BearyEmailLoginViewController: UIViewController {
         view.addSubview(actionButton)
         let actionButtonBottom = actionButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -44)
         actionButtonBottomConstraint = actionButtonBottom
-        // iPad 宽屏主钮同走 600 居中列（与表单列对齐）；窄屏左右 26 全宽。
+        // iPad 宽屏主钮同走 432 居中列（与表单列对齐）；窄屏左右 26 全宽。
         let actionWidthEquality = actionButton.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -52)
         actionWidthEquality.priority = UILayoutPriority(750)
-        actionButtonWidthCap = actionButton.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        actionButtonWidthCap = actionButton.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         actionButtonWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             actionButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
