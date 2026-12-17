@@ -487,6 +487,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleTextStack.axis = .horizontal
         titleTextStack.alignment = .center
         titleTextStack.spacing = 2 // beary-lint: allow
+        // 年月靠拢成一组（2026-12-17 Li 定）：标题栈与四段文字都抱紧内容宽，
+        // 标题行多余宽度只给 spacer 吃——不抱紧时 fill 分布会拉伸后缀字，
+        // 年与月被撑开老远（146 真机截图）。
+        for label in [yearNumberLabel, yearSuffixLabel, monthNumberLabel, monthSuffixLabel] {
+            label.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        titleTextStack.setContentHuggingPriority(.required, for: .horizontal)
         titleTextStack.addArrangedSubview(yearNumberLabel)
         titleTextStack.addArrangedSubview(yearSuffixLabel)
         titleTextStack.addArrangedSubview(monthNumberLabel)
@@ -536,6 +543,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.alignment = .center
         let titleSpacer = UIView()
         titleSpacer.translatesAutoresizingMaskIntoConstraints = false
+        // 标题行多余宽度全归 spacer（年月组抱紧、篇数靠右，见上）。
+        titleSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        titleSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         // 年月标题左缘对齐时间线左侧 36pt：卡片在表头栈内左偏 16pt，
         // outer 内边距 lg=16pt，标题行再补 xs=4pt → 16+16+4=36，
         // 与日记卡左缘（36pt）与日分隔头（36pt）齐平；星期头行与
@@ -554,6 +564,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         statsLabel.setContentHuggingPriority(.required, for: .horizontal)
         statsLabel.lineBreakMode = .byTruncatingTail
         statsLabel.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        // 宽度不足时让步顺序：spacer 先归零、篇数（500）再截断、年月组最后。
         titleTextStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleRow.addArrangedSubview(statsLabel)
