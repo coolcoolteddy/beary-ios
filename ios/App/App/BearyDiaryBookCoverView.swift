@@ -264,12 +264,17 @@ final class BearyDiaryBookCoverView: UIView {
     /// 图片文件读不到时退回纯色／主题，不拦点按。
     /// 本地无图但有远端 key 时按 key 下载（走日记图现成加载器），成功落盘
     /// 成本地封面文件再显示；失败留纯色／主题占位，不亮失败态。
+    /// 遗留 key 下载同样过路线门（二三轮 E）：非 Beary 云路线不向
+    /// Beary 图片域名下载、显占位、不删 key；路线进签名，路线
+    /// 变云后重新 configure 才重试，同路线不重复触发下载。
     func configure(book: BearyDiaryBook, accountId: Int) {
+        let allowsRemoteCoverDownload = BearySyncRouter.allowsBearyServerSync(accountId: accountId)
         let signature = [String(accountId), book.id, book.name, book.coverTheme,
                          book.coverFont ?? "",
                          book.customCoverColorHex ?? "",
                          book.customCoverImageKey ?? "",
-                         book.customCoverImageFileName ?? ""].joined(separator: "|")
+                         book.customCoverImageFileName ?? "",
+                         allowsRemoteCoverDownload ? "cloud" : "local"].joined(separator: "|")
         if signature == lastBookSignature { return }
         lastBookSignature = signature
         clearDynamicPreview()
@@ -283,7 +288,8 @@ final class BearyDiaryBookCoverView: UIView {
             applyCoverName(name: book.name, fontId: book.coverFont, style: .onImageOrTheme)
             return
         }
-        if let key = book.customCoverImageKey, let url = BearyImageURLs.imageURL(key: key, thumb: false) {
+        if allowsRemoteCoverDownload,
+           let key = book.customCoverImageKey, let url = BearyImageURLs.imageURL(key: key, thumb: false) {
             let identity = coverIdentity
             BearyImageLoader.shared.fetchRawData(url: url) { [weak self] data in
                 // 回调在后台队列：这里只做解码与落盘，不碰视图（身份核对只在

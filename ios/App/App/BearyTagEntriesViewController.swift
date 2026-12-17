@@ -42,6 +42,9 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 删除流程同步时间线，不经这里）。
     private var didChangeEntries = false
     private var loading = false
+    /// 本轮首拉服务器已成功：本地先画回调迟到时只叠加合并，
+    /// 不拿本地完整集整表替换刚并集好的服务器行。
+    private var firstPageNetworkSucceeded = false
     private var hasMore = true
     private var loadFailed = false
     private var loadMoreFailed = false
@@ -322,6 +325,7 @@ final class BearyTagEntriesViewController: UIViewController {
         if BearyScreenshotSeed.isSeedEnabled { return }
         guard !loading else { return }
         loading = true
+        firstPageNetworkSucceeded = false
         loadFailed = false
         loadMoreFailed = false
         updateLoadMoreFooter()
@@ -331,24 +335,66 @@ final class BearyTagEntriesViewController: UIViewController {
         // 刷新时才出 3 行骨架卡，快照已画出／静默刷新不盖真实内容。
         // 纯本地直接显示（Li 2026-12-16）：首屏不出骨架行，
         // 数据回来直接画；showingSkeleton 恒 false。
-        // 本地先行（批2 C）：后台本地桶聚合先画，服务器后台并集
-        // 合并（成功分支已有本地独有并集）；断网保留本地行。
+        // 本地先行（批2 C，二三轮 D 全量纠正）：后台本地桶聚合
+        // 先画，服务器后台并集合并；断网保留纠正后本地行。
+        // 只滤暗格、上锁照显（与时间线统一，卡片显泡泡占位）。
         let paintTag = tag
+        let paintBucket = tagCacheBucket
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let local = BearyDiaryBookStore.visibleLocalEntries(
-                accountId: SessionManager.localAccountId)
-                .filter { ($0.tags ?? []).contains(paintTag) }
+            let localResult = BearyDiaryBookStore.visibleLocalEntriesWithCompleteness(
+                accountId: SessionManager.localAccountId, includingFaceLocked: true)
+            let local = localResult.entries.filter { ($0.tags ?? []).contains(paintTag) }
             DispatchQueue.main.async {
-                guard let self = self, self.tag == paintTag, !local.isEmpty else { return }
-                let remoteIds = Set(self.entries.compactMap { $0.id })
-                let fresh = local.filter { entry in
-                    guard let entryId = entry.id else { return true }
-                    return !remoteIds.contains(entryId)
+                guard let self = self, self.tag == paintTag,
+                      self.tagCacheBucket == paintBucket else { return }
+                let merged: [Entry]
+                if localResult.complete, !self.firstPageNetworkSucceeded {
+                    // 本地完整为准整表纠正：本地编辑、进暗格、去
+                    // 标签的旧行断网即纠正（含本地已无此标签篇时
+                    // 清空旧行）；服务器成功后迟到的本地回调不走
+                    // 这里，免盖掉刚并集的服务器行。
+                    merged = self.pinnedFirstOrder(local)
+                } else {
+                    // 本地不完整（或服务器已成功）只叠加：同 id
+                    // 本地 updatedAt 更新者胜（本地编辑纠正旧行），
+                    // 本地独有并入，本地缺席的旧行保留（部分集
+                    // 缺席不等于已删/已去标签）。
+                    var localById: [String: Entry] = [:]
+                    for entry in local {
+                        if let entryId = entry.id, !entryId.isEmpty, localById[entryId] == nil {
+                            localById[entryId] = entry
+                        }
+                    }
+                    let existingIds = Set(self.entries.compactMap { $0.id })
+                    let existingNoIdFingerprints = Set(self.entries
+                        .filter { ($0.id ?? "").isEmpty }
+                        .map { BearyEntrySyncStore.contentFingerprint($0) })
+                    let overlaid = self.entries.map { old -> Entry in
+                        guard let entryId = old.id, let localEntry = localById[entryId],
+                              (localEntry.updatedAt ?? 0) > (old.updatedAt ?? 0) else { return old }
+                        return localEntry
+                    }
+                    let fresh = local.filter { entry in
+                        guard let entryId = entry.id, !entryId.isEmpty else {
+                            return !existingNoIdFingerprints.contains(
+                                BearyEntrySyncStore.contentFingerprint(entry))
+                        }
+                        return !existingIds.contains(entryId)
+                    }
+                    merged = self.pinnedFirstOrder(overlaid + fresh)
                 }
-                guard !fresh.isEmpty else { return }
-                self.entries = self.pinnedFirstOrder(self.entries + fresh)
+                // 无变化不重载（签名含 id/指纹/updatedAt/置顶，
+                // 只改置顶或标签也算变化）。
+                let signature: ([Entry]) -> [String] = { list in
+                    list.map {
+                        "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0)):\($0.updatedAt ?? 0):\($0.pinned ?? 0):\(($0.tags ?? []).joined(separator: ","))"
+                    }
+                }
+                guard signature(merged) != signature(self.entries) else { return }
+                let anchor = self.captureScrollAnchor()
+                self.entries = merged
                 self.loadFailed = false
-                self.tableView.reloadData()
+                self.reloadDataPreservingScrollPosition(anchor: anchor)
                 self.refreshStateLabel()
                 self.updateLoadMoreFooter()
             }
@@ -363,6 +409,7 @@ final class BearyTagEntriesViewController: UIViewController {
                 self.showingSkeleton = false
                 switch result {
                 case .success(let list):
+                    self.firstPageNetworkSucceeded = true
                     // 整表更新前记下首个可见日记，reload 后按它恢复滚动位置。
                     let anchor = self.captureScrollAnchor()
                     // 暗格篇不进标签页（2026-12-09 暗格）：服务端标签

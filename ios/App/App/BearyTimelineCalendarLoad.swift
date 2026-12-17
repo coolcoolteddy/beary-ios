@@ -70,7 +70,13 @@ extension BearyTimelineViewController {
     }
 
     func fetchCalendarMonth(key: String, force: Bool = false) {
-        if !force && calendarCache[key] != nil { return }
+        // 缓存命中（快照恢复填的或上次网络的）也本地现算合并
+        // （本地化二三轮 B）：快照后离线新写/删改不靠网络纠正，
+        // 断网时圆点/月总数不留在快照旧值；不发网络、不动失败态。
+        if !force && calendarCache[key] != nil {
+            fetchLocalCalendarMonth(key: key)
+            return
+        }
         if calendarFetching.contains(key) { return }
         // 游客日历读本地计数（审计 B3）：从未登录过的游客不发网络请求
         // （401 只会进 calendarFailed 挂「日历加载失败」），改从本地 −1 桶
@@ -80,12 +86,12 @@ extension BearyTimelineViewController {
             fetchGuestCalendarMonth(key: key)
             return
         }
-        // 本地先行（批2 A）：登录态缓存缺失时先本地现算画圆点，
-        // 服务器后台刷新合并；本地回调不占 calendarFetching，
-        // 不挡服务器请求，失败时已有本地圆点不标失败。
-        if calendarCache[key] == nil {
-            fetchLocalCalendarMonth(key: key)
-        }
+        // 本地先行（批2 A，二三轮 B 扩到快照/缓存命中）：先本地
+        // 现算合并圆点（缓存缺失填空、已有快照按完整性纠正/并
+        // 独有日，见 fetchLocalCalendarMonth），服务器后台刷新
+        // 合并；本地回调不占 calendarFetching，不挡服务器请求，
+        // 失败时已有本地圆点不标失败。
+        fetchLocalCalendarMonth(key: key)
         calendarFetching.insert(key)
         let requestUid = SessionManager.shared.currentUser?.id
         BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
@@ -140,17 +146,53 @@ extension BearyTimelineViewController {
     /// 其余计 priv。回主线程前复验仍是游客态，期间登录/切号即丢弃。
     /// 不落盘快照——游客每次现算，写新日记后 invalidateStatsLine 清缓存
     /// 即重算。
-    /// 登录态本地先算：与游客同口径读单桶现算，只填缓存空缺，
-    /// 不动 calendarFetching/失败态（归服务器回包）；账号已变丢弃。
+    /// 登录态本地先算：与游客同口径读单桶现算；缓存空缺填空、
+    /// 已有快照/缓存按完整性合并纠正（完整整月重算、不完整只
+    /// 并独有日）。不动 calendarFetching/失败态（归服务器回包）；
+    /// 账号已变丢弃。
     func fetchLocalCalendarMonth(key: String) {
+        // 同月本地现算在途只跑一份（缓存命中反复触发不叠读盘）。
+        guard !calendarLocalMerging.contains(key) else { return }
+        calendarLocalMerging.insert(key)
         let requestUid = SessionManager.shared.currentUser?.id
+        // 现算基线（Muse 复查）：启动时已有缓存（快照/命中）记下
+        // 签名，回主线程时缓存已被网络回包改过则跳过本次合并，
+        // 不拿可能未同步到服务器新篇的本地完整档覆盖新网络计数；
+        // 下次缓存命中现算再纠正。基线为空时不拦——快照恢复在
+        // 现算期间填入正是要合并的对象，拦了断网圆点留旧值。
+        let baselineSignature: String? = calendarCache[key].map { existing in
+            let daysPart = (existing.days ?? [:])
+                .map { "\($0.key):\($0.value.pub ?? 0):\($0.value.priv ?? 0)" }
+                .sorted().joined(separator: ",")
+            return "\(daysPart)|\(existing.monthTotal ?? 0)"
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let all = BearyEntrySyncStore.loadAllEntries(accountId: SessionManager.localAccountId)
+            // 完整存档（完成标记认）才算本地完整；只有可读日是
+            // 部分集，合并口径不同（见回主线程处）。
+            let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: SessionManager.localAccountId)
+            let all = completeEntries
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: SessionManager.localAccountId, requireCompletionMarker: false)
                 ?? []
+            let isComplete = completeEntries != nil
+            // 按 entry id 去重后重算（同 id 多份取 updatedAt 新者），
+            // 禁拿本地日计数往快照日计数上加——快照无 id 可比，
+            // 加计数必把已计入的篇重复计一遍。
+            var byId: [String: Entry] = [:]
+            var noId: [Entry] = []
+            for entry in all {
+                if let entryId = entry.id, !entryId.isEmpty {
+                    if let existing = byId[entryId],
+                       (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0) { continue }
+                    byId[entryId] = entry
+                } else {
+                    noId.append(entry)
+                }
+            }
             var days: [String: BearyCalendarDayCount] = [:]
             var monthTotal = 0
-            for entry in all where !entry.isArchived {
+            // 按篇自身时区分日（tzName，写篇时本地时区），与当日
+            // 面板同口径，不按北京日界硬切。
+            for entry in Array(byId.values) + noId where !entry.isArchived {
                 guard let created = entry.createdAt,
                       let dayKey = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName),
                       dayKey.hasPrefix(key + "-"),
@@ -164,12 +206,57 @@ extension BearyTimelineViewController {
                 days["\(day)"] = count
                 monthTotal += 1
             }
-            let response = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
             DispatchQueue.main.async {
-                guard let strongSelf = self,
-                      SessionManager.shared.currentUser?.id == requestUid,
-                      strongSelf.calendarCache[key] == nil else { return }
-                strongSelf.calendarCache[key] = response
+                guard let strongSelf = self else { return }
+                strongSelf.calendarLocalMerging.remove(key)
+                guard SessionManager.shared.currentUser?.id == requestUid else { return }
+                if let baselineSignature = baselineSignature {
+                    let currentSignature: String? = strongSelf.calendarCache[key].map { existing in
+                        let daysPart = (existing.days ?? [:])
+                            .map { "\($0.key):\($0.value.pub ?? 0):\($0.value.priv ?? 0)" }
+                            .sorted().joined(separator: ",")
+                        return "\(daysPart)|\(existing.monthTotal ?? 0)"
+                    }
+                    guard currentSignature == baselineSignature else { return }
+                }
+                let merged: BearyCalendarMonthResponse
+                if let existing = strongSelf.calendarCache[key] {
+                    if isComplete {
+                        // 本地完整即为准：圆点/月总数整月重算纠正
+                        // （快照后新写、删除、进暗格都反映），
+                        // streak 本地不重算、保留快照/服务器值。
+                        merged = BearyCalendarMonthResponse(
+                            month: key, days: days, monthTotal: monthTotal,
+                            streak: existing.streak)
+                    } else {
+                        // 本地不完整只并独有日（本地有、快照无该日）：
+                        // 已有日计数不加不减，缺日文件不得把快照
+                        // 圆点抹掉；月总数按合并后日计数重算，
+                        // 不小于快照总数（同服务器合并口径）。
+                        var mergedDays = existing.days ?? [:]
+                        for (day, count) in days where mergedDays[day] == nil {
+                            mergedDays[day] = count
+                        }
+                        merged = BearyCalendarMonthResponse(
+                            month: existing.month ?? key, days: mergedDays,
+                            monthTotal: max(existing.monthTotal ?? 0,
+                                            mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }),
+                            streak: existing.streak)
+                    }
+                    // 无变化不重渲（缓存命中反复现算不闪、不消费
+                    // 翻页跟随等挂起态）。
+                    let oldDays = existing.days ?? [:]
+                    let newDays = merged.days ?? [:]
+                    let unchanged = oldDays.count == newDays.count
+                        && (existing.monthTotal ?? 0) == (merged.monthTotal ?? 0)
+                        && oldDays.allSatisfy { day, count in
+                            newDays[day]?.pub == count.pub && newDays[day]?.priv == count.priv
+                        }
+                    guard !unchanged else { return }
+                } else {
+                    merged = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
+                }
+                strongSelf.calendarCache[key] = merged
                 strongSelf.calendarFailed.remove(key)
                 strongSelf.calendarMonthArrived(key: key)
             }

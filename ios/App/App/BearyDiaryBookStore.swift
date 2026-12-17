@@ -681,11 +681,28 @@ enum BearyDiaryBookStore {
         }
     }
 
-    /// 展示用本地日记：过滤暗格（isArchived）与上锁（isFaceLocked）篇，
-    /// 与记忆页、搜索的过滤口径一致。合集计数、本内列表、标签统计走
-    /// 这里，暗格/上锁篇的正文与篇数都不在这些页面露出；导出等需要
-    /// 全量的路径仍走 localEntries 自行决定口径。
-    static func visibleLocalEntries(accountId: Int) -> [Entry] {
-        localEntries(accountId: accountId).filter { !$0.isArchived && !$0.isFaceLocked }
+    /// 展示用本地日记：默认过滤暗格（isArchived）与上锁
+    /// （isFaceLocked）篇，与记忆页、搜索的过滤口径一致。合集
+    /// 计数、本内列表、标签统计走默认口径，暗格/上锁篇的正文与
+    /// 篇数都不在这些页面露出。includingFaceLocked 时只滤暗格、
+    /// 上锁篇照显（标签页与时间线统一：上锁行显泡泡占位，不露
+    /// 正文）；导出等需要全量的路径仍走 localEntries 自行决定。
+    static func visibleLocalEntries(accountId: Int, includingFaceLocked: Bool = false) -> [Entry] {
+        visibleLocalEntriesWithCompleteness(accountId: accountId, includingFaceLocked: includingFaceLocked).entries
+    }
+
+    /// 同上并带本地完整性：完整存档（loadAllEntries 认完成标记）
+    /// 才 complete=true，此时本地集可作纠正依据（旧行本地已
+    /// 暗格/去标签即不在集内）；只有可读日是部分集，只能并
+    /// 独有/叠新版，不能凭缺席删行。
+    static func visibleLocalEntriesWithCompleteness(accountId: Int, includingFaceLocked: Bool = false) -> (entries: [Entry], complete: Bool) {
+        let filter: ([Entry]) -> [Entry] = { list in
+            list.filter { !$0.isArchived && (includingFaceLocked || !$0.isFaceLocked) }
+        }
+        if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+            return (filter(all), true)
+        }
+        let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) ?? []
+        return (filter(readable), false)
     }
 }
