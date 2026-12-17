@@ -74,15 +74,15 @@ extension BearyDetailViewController {
     }
 
     func renderHeaderMeta() {
-        // 顶栏中间小字只显日期时间（2026-12-16 Li 定）：日期走
-        // 统一 formatter（中文 12月15日，跨年带年）；无日期不显。
-        // 公开篇编辑于只进无障碍文案，视觉不占行。
+        // 页标题位常驻日期时间含星期（2026-12-17 Li 定）：日期走
+        // 统一 formatter（中文 12月15日 星期二，跨年带年）；无日期不显。
+        // 正文顶部不再重复日期行。公开篇编辑于只进无障碍文案。
         if let createdAt = entry.createdAt {
             let createdDate = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
-            detailDateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
-            detailDateLabel.isHidden = false
-            let dateText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
+            let dateText = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
             topCenterLabel.text = dateText
+            topCenterLabel.isHidden = false
+            topCenterLabel.isAccessibilityElement = true
             let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
@@ -92,12 +92,11 @@ extension BearyDetailViewController {
                 topCenterLabel.accessibilityLabel = createdText
             }
         } else {
-            detailDateLabel.text = nil
-            detailDateLabel.isHidden = true
             topCenterLabel.text = nil
+            topCenterLabel.isHidden = true
+            topCenterLabel.isAccessibilityElement = false
             topCenterLabel.accessibilityLabel = nil
         }
-        updateTopCenterLabelAlpha()
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             BearyMotion.setHidden(false, on: recipientRow)
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。

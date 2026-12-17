@@ -197,7 +197,7 @@ enum BearyLocalizedDate {
         }
         return yearMonthDayString(from: date, timeZone: timeZone)
     }
-    /// 日记日期＋星期（详情页常显日期行，2026-12-16 Li 定）：中文同年
+    /// 日记日期＋星期（详情页页标题位常驻日期时间，2026-12-17 Li 定）：中文同年
     /// 「12月16日 星期三」、跨年带年；非中文走 locale 模板。
     static func slashDateWeekdayString(from date: Date, timeZone: TimeZone? = nil) -> String {
         let year = calendar(for: timeZone).component(.year, from: date)
