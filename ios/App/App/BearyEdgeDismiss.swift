@@ -409,6 +409,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     var sharedHeroTargetProvider: (() -> [BearySharedHeroTarget])?
     /// 边缘拖动中已起飞的飞行（松手过阈值时交接给退场动画接管）。
     private var activeFlight: BearySharedHeroFlight?
+    /// 手势松手确认退场时记下的进度与松手速度，正式退场动画器消费一次：
+    /// 退场弹簧按剩余距离折算时长、带松手速度接管，不与按钮退场同曲线。
+    private var pendingGestureDismiss: (progress: CGFloat, velocity: CGFloat)?
     /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
     /// 无封面/全部格/减动效时为 nil，走纯视差）。
     var pendingCoverFlight: BearyBookCoverFlight?
@@ -442,7 +445,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         // 不重建飞图、不跳变；非手势退场由动画器现查源卡与目标再决定飞不飞。
         let flight = activeFlight
         activeFlight = nil
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight)
+        let gesture = pendingGestureDismiss
+        pendingGestureDismiss = nil
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -452,7 +457,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     // MARK: - R14 P2-13：返回目标底层画面
 
     /// 拖动开始即把返回目标页提前放进底层：presenting 方的 view 插到
-    /// presented view 下方。上一轮复位弹簧未跑完就又开拖时（0.17s 窗口内）：
+    /// presented view 下方。上一轮复位弹簧未跑完就又开拖时（0.23s 窗口内）：
     /// 底层画面若还在（延迟清理未到），直接认领、不重复插，代次往前推，
     /// 让旧的延迟清理失效——否则旧清理会在新拖进行中把底层画面撤掉，
     /// 拖动露窗口底；若已撤掉，先把视图归位再插（新一拖取代未跑完的
@@ -507,8 +512,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 的交接；superview 已变的也一律不动，等转场自己收尾）。
     private func removePreparedUnderlyingViewAfterReset() {
         guard underlyingViewPrepared, let underlying = preparedUnderlyingView, let presented = presentedVC else { return }
-        // 延迟与复位动画同长（视差退场 0.17s 弹簧复位）；减动效时复位是瞬时的，延迟取 0。
-        let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.dismissDuration
+        // 延迟与复位动画同长（视差复位弹簧 0.23s）；减动效时复位是瞬时的，延迟取 0。
+        let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.duration
         // 只认领调度时那一代：新一拖已认领底层画面时，旧清理不再碰它。
         let generation = underlyingGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak underlying, weak presented] in
@@ -631,8 +636,10 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 if completionMode {
                     completionMode = false
                     // 松手确认退出仍走原保存流程；被拒（拖动中途状态变了）时滑回原位。
+                    pendingGestureDismiss = (progress: progress, velocity: velocity)
                     let proceeding = onEdgeSwipeCompleted?() ?? false
                     if !proceeding {
+                        pendingGestureDismiss = nil
                         // 被拒滑回：松手速度归一化后传弹簧初速度，快甩带 momentum、
                         // 慢拖近 0（与底 sheet／灯箱复位同口径）。
                         resetCompletionFollow(view: view, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: view.transform.tx))
@@ -643,6 +650,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                     // 1:1 跟手改版：松手过阈值走正常 dismiss，退场弹簧动画从手指
                     // 停下的位置接管；提前插入的底层画面按 R14 交接口径由 animator 接管。
                     BearySoundPlayer.suppressNavigationSounds()
+                    pendingGestureDismiss = (progress: progress, velocity: velocity)
                     presented.dismiss(animated: BearyMotion.animated(true))
                 }
             } else if activeFlight != nil {
@@ -705,7 +713,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     private func resetSharedFlight(view: UIView, width: CGFloat, initialSpringVelocity: CGFloat) {
         guard let flight = activeFlight else { return }
         let generation = flight.generation
-        let duration = max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(flight.progress))
+        let duration = max(BearyParallax.duration, BearyMotion.screen * TimeInterval(flight.progress))
         let shift = parallaxShift(for: width)
         let underlying = underlyingViewPrepared ? preparedUnderlyingView : nil
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
@@ -729,19 +737,19 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         guard !UIAccessibility.isReduceMotionEnabled,
               underlyingViewPrepared, let underlying = preparedUnderlyingView else { return }
         let shift = parallaxShift(for: width)
-        UIView.animate(withDuration: BearyParallax.dismissDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
+        UIView.animate(withDuration: BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
             underlying.transform = CGAffineTransform(translationX: -shift, y: 0)
             parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha
         })
     }
 
-    /// 完成模式跟手取消／被拒：视图滑回原位（视差退场弹簧 0.17s／
+    /// 完成模式跟手取消／被拒：视图滑回原位（视差复位弹簧 0.23s／
     /// damping 0.8，与同文件退场动画同档；快甩松手把手势结束速度归一化后
     /// 传 initialSpringVelocity，慢拖为 0；减动效时瞬时归位）。
     /// 取消／失败无有效松手速度，调用方不传（默认 0）。
     private func resetCompletionFollow(view: UIView, initialSpringVelocity: CGFloat = 0) {
         guard view.transform != .identity else { return }
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.dismissDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
             view.transform = .identity
         })
     }
@@ -754,12 +762,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 /// 2026-12-07 Li 再定：进／退场加快约三分之一（进页 0.35s→0.23s、
 /// 退场 0.26s→0.17s、弹簧阻尼 0.7→0.8），右滑返回阈值 0.5→0.3；
 /// 位移与变暗口径不动。
+/// 2026-12-17 Li 再定：进出速度统一——进退同为 0.23s，按钮退场走进场
+/// easeOut 的时间反向 easeIn（同为一进一出的镜像手感）；手势松手退场
+/// 保留弹簧带松手速度接管，时长按剩余距离折算。复位弹簧同档 0.23s。
 private enum BearyParallax {
-    /// 进页时长（2026-12-07 由 0.35s 改 0.23s，约快三分之一；退场走 dismissDuration 弹簧）。
-    static let presentDuration: TimeInterval = 0.23
-    /// 退场时长（2026-12-07 由 BearyMotion.normal 0.26s 改 0.17s，约快三分之一；
-    /// 只改本过渡，不动 BearyMotion.normal 共享档）。
-    static let dismissDuration: TimeInterval = 0.17
+    /// 进／退场统一时长（进页 0.23s 不动，退场 0.17s→0.23s 对齐）。
+    static let duration: TimeInterval = 0.23
+    /// 手势退场按剩余距离折算的时长下限，防拖满松手被下限拉长爬行。
+    static let minGestureDuration: TimeInterval = 0.05
     /// 退场与复位弹簧阻尼（2026-12-07 由 0.7 改 0.8，收得更干脆、少晃）。
     static let springDamping: CGFloat = 0.8
     /// 右滑返回慢拖完成阈值（占屏宽比例；2026-12-07 由 0.5 改 0.3，滑约三成即返回）。
@@ -820,8 +830,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     private let handedFlight: BearySharedHeroFlight?
     /// 封面飞入载荷（仅进场；nil 为纯视差，与现行一致）。
     private var coverFlight: BearyBookCoverFlight?
+    /// 手势松手确认退场的进度与松手速度（按钮退场为 nil，走镜像曲线）。
+    private let gestureDismiss: (progress: CGFloat, velocity: CGFloat)?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
         // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
@@ -831,19 +843,25 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         self.heroTargetProvider = heroTargetProvider
         self.handedFlight = handedFlight
         self.coverFlight = coverFlight
+        self.gestureDismiss = gestureDismiss
         super.init()
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
-        // 共享模式页面与图同走 screen 档（0.38s）；拖动交接按剩余进度折算。
+        // 共享模式页面与图同走 screen 档（0.38s）进出一致；手势交接按
+        // 剩余进度折算（下限 0.05s，防拖满松手时长被下限拉长爬行）。
         if let flight = handedFlight {
-            return max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+            return max(BearyParallax.minGestureDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+        }
+        if !isPresenting, let gesture = gestureDismiss {
+            let base = heroSourceProvider != nil ? BearyMotion.screen : BearyParallax.duration
+            return max(BearyParallax.minGestureDuration, base * TimeInterval(1 - gesture.progress))
         }
         if !heroCandidates.isEmpty || heroSourceProvider != nil {
             return BearyMotion.screen
         }
-        return isPresenting ? BearyParallax.presentDuration : BearyParallax.dismissDuration
+        return BearyParallax.duration
     }
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
@@ -905,7 +923,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         if coverSnapshot == nil { finishCoverFlight() }
         let shift = parallaxShift(for: width)
         // 共享转场：详情已按终态排版，现查首图目标组装飞行；不成立即
-        // 降级纯视差（时长回 presentDuration）。源 frame 转容器坐标。
+        // 降级纯视差（时长回统一档）。源 frame 转容器坐标。
         // 候选 frame 是点按当下量的：验锁等异步间隔里列表滚过、原卡移位
         // 即降级，不从过期位置起飞。
         let freshSources = heroCandidates.filter { candidate in
@@ -927,7 +945,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         let metaTargetItems = metaSourceItems.isEmpty ? [] : BearyMetaTransition.targetItems(targets)
         BearyMetaTransition.prepareIn(metaTargetItems)
         BearyMetaTransition.fadeOut(metaSourceItems)
-        let animateDuration = flight != nil ? BearyMotion.screen : BearyParallax.presentDuration
+        let animateDuration = flight != nil ? BearyMotion.screen : BearyParallax.duration
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
         dim.alpha = 0
@@ -1036,11 +1054,18 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         }
         BearyMetaTransition.prepareIn(metaSourceItems)
         BearyMetaTransition.fadeOut(metaTargetItems)
+        // 按钮退场与进场等时长镜像曲线；手势退场弹簧带松手速度、按
+        // 剩余距离折算时长（共享 screen 档／纯视差统一档）。
+        let isGesture = handedFlight != nil || gestureDismiss != nil
         let animateDuration: TimeInterval
-        if let flight = flight {
-            animateDuration = max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+        if let flight = flight, isGesture {
+            animateDuration = max(BearyParallax.minGestureDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+        } else if flight != nil {
+            animateDuration = BearyMotion.screen
+        } else if let gesture = gestureDismiss {
+            animateDuration = max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - gesture.progress))
         } else {
-            animateDuration = BearyParallax.dismissDuration
+            animateDuration = BearyParallax.duration
         }
         toView.transform = CGAffineTransform(translationX: startOffset, y: 0)
         let (dim, isNew) = parallaxDimView(in: toView)
@@ -1067,19 +1092,28 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             }
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
-        // 退场弹簧（视差 0.17s／共享 screen 档剩余进度，damping 0.8）：
-        // 手势松手后从手指停下的位置接管，图飞／页滑／压暗退掉同一块。
-        UIView.animate(withDuration: animateDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
+        // 退场动画：按钮退场 easeIn（进场 easeOut 的时间反向、等时长）；
+        // 手势退场弹簧 damping 0.8 带松手速度归一化接管（速度／剩余
+        // 距离，钳 0–2），图飞／页滑／压暗退掉同一块。
+        let dismissAnimations = {
             fromView.transform = CGAffineTransform(translationX: width, y: 0)
             toView.transform = .identity
             dim.alpha = 0
             flight?.apply(progress: 1)
-        }, completion: { _ in
+        }
+        let dismissCompletion: (Bool) -> Void = { _ in
             // 落回源卡同帧换真图；转场取消同样恢复两端、不留藏图。
             // 收尾在 finishDismiss（等顶栏 morph 一并落位；取消时详情仍在
             // 台上，后页回 -shift 待命、遮罩回 0.045）。
             finishDismiss()
-        })
+        }
+        if isGesture {
+            let remaining = max(width - fromView.transform.tx, 1)
+            let springVelocity = min(max((gestureDismiss?.velocity ?? 0) / remaining, 0), 2)
+            UIView.animate(withDuration: animateDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: springVelocity, options: [], animations: dismissAnimations, completion: dismissCompletion)
+        } else {
+            UIView.animate(withDuration: animateDuration, delay: 0, options: .curveEaseIn, animations: dismissAnimations, completion: dismissCompletion)
+        }
     }
 }
 
