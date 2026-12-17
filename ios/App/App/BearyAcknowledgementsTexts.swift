@@ -7,16 +7,15 @@ enum BearyAcknowledgements {
 
     struct Entry {
         let name: String
-        let url: String
         let licenseName: String
         let copyright: String
         let licenseText: String
     }
 
     static let entries: [Entry] = [
-        Entry(name: "Lottie", url: "https://github.com/airbnb/lottie-ios", licenseName: "Apache License 2.0", copyright: "Copyright 2018 Airbnb, Inc.", licenseText: lottieLicenseText),
-        Entry(name: "GoogleSignIn", url: "https://github.com/google/GoogleSignIn-iOS", licenseName: "Apache License 2.0", copyright: "Copyright 2022 Google LLC", licenseText: googleSignInLicenseText),
-        Entry(name: "Mantis", url: "https://github.com/guoyingtao/Mantis", licenseName: "MIT License", copyright: "Copyright (c) 2018 Yingtao Guo", licenseText: mantisLicenseText),
+        Entry(name: "Lottie", licenseName: "Apache License 2.0", copyright: "Copyright 2018 Airbnb, Inc.", licenseText: lottieLicenseText),
+        Entry(name: "GoogleSignIn", licenseName: "Apache License 2.0", copyright: "Copyright 2022 Google LLC", licenseText: googleSignInLicenseText),
+        Entry(name: "Mantis", licenseName: "MIT License", copyright: "Copyright (c) 2018 Yingtao Guo", licenseText: mantisLicenseText),
     ]
 
     /// Lottie（airbnb/lottie-ios）LICENSE 全文，Apache License 2.0。
