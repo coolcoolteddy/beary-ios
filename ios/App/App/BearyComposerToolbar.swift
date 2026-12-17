@@ -321,7 +321,7 @@ extension BearyComposerViewController {
     // MARK: - 底部元信息行与选地点面板（2026-11-18 定位重做，预览 v2）
 
 
-    /// 底部元信息行搭建：进 contentStack 最末（引用卡下方、工具栏上方），
+    /// 底部元信息行搭建：固定在工具栏上方常显（2026-12-17 移出滚动内容），
     /// 定位钮（图钉＋地名，点按重开选地点面板）＋天气 chip（图标＋天气名＋
     /// 气温，仅展示、不可点）＋尾部弹性空位（两项左对齐）。无地点时天气
     /// chip 在左下角；有地点时天气 chip 在定位右边（见 refreshMetaRow）。
@@ -412,8 +412,22 @@ extension BearyComposerViewController {
         metaRowStack.addArrangedSubview(weatherChipButton)
         metaRowStack.addArrangedSubview(tagMetaButton)
         metaRowStack.addArrangedSubview(metaRowSpacer)
-        contentStack.addArrangedSubview(metaRowStack)
-        contentStack.setCustomSpacing(0, after: metaRowStack)
+        // meta 行移出滚动内容、固定在工具栏上方常显（2026-12-17 Li 真机
+        // 天气/标签仍不显示，三方核定）：此前在 contentStack 末尾，正文
+        // 撑满口径下 othersHeight fitting 低估几 pt 就把整行推出可视区，
+        // 键盘升起更甚；前两轮 alpha/压缩/最小尺寸硬保证救不回位置。
+        // 左右跟滚动区同列（iPad 600 居中随 scrollView 走），底贴选择条
+        // 上方，滚动区底锚改到 meta 行顶，正文高自动让出这一行。
+        view.addSubview(metaRowStack)
+        view.bringSubviewToFront(transientBarContainer)
+        NSLayoutConstraint.activate([
+            metaRowStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: BearySpace.lg),
+            metaRowStack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -BearySpace.lg),
+            metaRowStack.bottomAnchor.constraint(equalTo: toolStripStack.topAnchor, constant: -BearySpace.sm),
+        ])
+        scrollBottomToStripConstraint?.isActive = false
+        scrollBottomToStripConstraint = scrollView.bottomAnchor.constraint(equalTo: metaRowStack.topAnchor, constant: -BearySpace.sm)
+        scrollBottomToStripConstraint?.isActive = true
         refreshMetaRow()
     }
 
