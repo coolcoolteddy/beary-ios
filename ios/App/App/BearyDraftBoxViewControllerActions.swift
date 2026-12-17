@@ -551,14 +551,17 @@ extension BearyDraftBoxViewController {
             let short = summaryText(for: only.draft)
             // 撤销条文案走转换器：先全文渲染再取前 20 字，记号变单个附件格。
             let rendered = BearyText.inlineAttributedText(from: short, font: undoLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: only.draft.images.compactMap { $0.serverKey })
-            let result = NSMutableAttributedString(string: NSLocalizedString("draftbox.deleted_prefix", comment: ""), attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink])
+            let deletedPrefix = NSLocalizedString("draftbox.deleted_prefix", comment: "")
+            let result = NSMutableAttributedString(string: deletedPrefix, attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink])
+            // Closing quote follows the prefix opening quote (zh corner bracket vs en curly).
+            let closingQuote = deletedPrefix.unicodeScalars.last?.value == 0x300C ? "\u{300D}" : "\u{201D}"
             if rendered.string.count > 20 {
                 let prefixLength = rendered.string.prefix(20).utf16.count
                 result.append(rendered.attributedSubstring(from: NSRange(location: 0, length: prefixLength)))
-                result.append(NSAttributedString(string: "…”", attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink]))
+                result.append(NSAttributedString(string: "…" + closingQuote, attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink]))
             } else {
                 result.append(rendered)
-                result.append(NSAttributedString(string: "”", attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink]))
+                result.append(NSAttributedString(string: closingQuote, attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink]))
             }
             undoLabel.attributedText = result
             // 附件只显首帧：覆盖层按文案里的 [gif:] 贴动画图；撤销条里
