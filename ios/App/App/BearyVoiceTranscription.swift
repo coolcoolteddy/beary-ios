@@ -60,7 +60,10 @@ struct BearyTranscriptRecord: Codable {
 /// 配额档位（免费/Plus 两档，单条上限与月配额）。
 enum BearyTranscriptQuota {
     static func isPlus() -> Bool {
-        BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser)
+        // 配额档位走功能门（含 7 天离线宽限），与视频时长等门控
+        // 同口径：断网／/me 未回时老 Plus 不被降到免费档配额；
+        // 展示皇冠仍走 isRealPlus，不受影响。
+        BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
     }
     static func monthlyMinutes(isPlus: Bool) -> Int { isPlus ? 180 : 30 }
     static func singleLimitMinutes(isPlus: Bool) -> Int { isPlus ? 60 : 10 }
