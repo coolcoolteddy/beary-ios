@@ -324,6 +324,7 @@ extension BearyDetailViewController {
         detailAttachmentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         detailAttachmentsTitleLabel.text = NSLocalizedString("attachment.title", comment: "")
         detailAttachmentsTitleLabel.font = BearyDynamicType.secondaryFont()
+        detailAttachmentsTitleLabel.adjustsFontForContentSizeCategory = true
         detailAttachmentsTitleLabel.textColor = BearyColors.gray
         detailAttachmentsStack.axis = .vertical
         detailAttachmentsStack.spacing = BearySpace.sm
@@ -396,6 +397,7 @@ extension BearyDetailViewController {
             let nameLabel = UILabel()
             nameLabel.text = item.fileName
             nameLabel.font = BearyDynamicType.diaryBodyFont()
+            nameLabel.adjustsFontForContentSizeCategory = true
             nameLabel.textColor = BearyColors.ink
             nameLabel.lineBreakMode = .byTruncatingTail
             // 文件名先压缩（大小与移除钮不截尾、不被挤出）。
@@ -403,6 +405,7 @@ extension BearyDetailViewController {
             let sizeLabel = UILabel()
             sizeLabel.text = BearyStorageMeter.formatted(bytes: Int64(item.size))
             sizeLabel.font = BearyDynamicType.captionFont()
+            sizeLabel.adjustsFontForContentSizeCategory = true
             sizeLabel.textColor = BearyColors.gray
             sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
             icon.isAccessibilityElement = false
