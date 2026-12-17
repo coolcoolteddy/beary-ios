@@ -29,6 +29,9 @@
 		BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */; };
 		EE8168E1B5225DD7E3877F3B /* BearySyncTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
+		A8B9A921FDEDE5E1F8D6013B /* BearyAnnualReportFillLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */; };
+		8C68447E7FD70C71721BB324 /* BearyAnnualReportFillLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */; };
+		EA77C32FC11B663852A65E77 /* BearyAnnualReportFillLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */; };
 		649D01DBF721A0947AC482C9 /* BearyEntrySyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */; };
 		DB738671EFBAF0930453DC97 /* BearyRetryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */; };
 		DB08D155917E47B9A8748063 /* BearyGuestPublishPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8C33A93E5EC45389D0B51EA /* BearyGuestPublishPolicy.swift */; };
@@ -1257,6 +1260,7 @@
 		0A68AB24CC8441039D8A909D /* BearyServerErrorMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyServerErrorMessages.swift; sourceTree = "<group>"; };
 		48C863B023B975CF633D2845 /* BearyHDRGainMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHDRGainMapTests.swift; sourceTree = "<group>"; };
 		D3B34CCAE829BE72D994771D /* BearyI18nCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyI18nCatalogTests.swift; sourceTree = "<group>"; };
+		E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportFillLogicTests.swift; sourceTree = "<group>"; };
 		81C74BBD7F1C71273D230C4F /* BearyDiaryAttachmentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryAttachmentsTests.swift; sourceTree = "<group>"; };
 		34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCoreTestHelpers.swift; sourceTree = "<group>"; };
 		70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSyncTests.swift; sourceTree = "<group>"; };
@@ -1297,6 +1301,7 @@
 		A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMCPInboxSync.swift; sourceTree = "<group>"; };
 		A6E20A51980730923E35F26C /* BearyMineSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMineSearchIndex.swift; sourceTree = "<group>"; };
 		1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBeijingDay.swift; sourceTree = "<group>"; };
+		4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportFillLogic.swift; sourceTree = "<group>"; };
 		9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntrySyncStore.swift; sourceTree = "<group>"; };
 		79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRetryPolicy.swift; sourceTree = "<group>"; };
 		F8C33A93E5EC45389D0B51EA /* BearyGuestPublishPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGuestPublishPolicy.swift; sourceTree = "<group>"; };
@@ -2390,6 +2395,7 @@
 				1072EFC22F683226AE8907EB /* BearySettingsSync.swift */,
 				A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */,
 				1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */,
+				4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */,
 				9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */,
 				79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */,
 				F8C33A93E5EC45389D0B51EA /* BearyGuestPublishPolicy.swift */,
@@ -3322,6 +3328,7 @@
 				8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */,
 				48C863B023B975CF633D2845 /* BearyHDRGainMapTests.swift */,
 				D3B34CCAE829BE72D994771D /* BearyI18nCatalogTests.swift */,
+				E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */,
 				81C74BBD7F1C71273D230C4F /* BearyDiaryAttachmentsTests.swift */,
 				34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */,
 				70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */,
@@ -4193,6 +4200,7 @@
 				2C67B7195A21C6F20152CA77 /* BearySettingsSync.swift in Sources */,
 				AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */,
 				C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */,
+				A8B9A921FDEDE5E1F8D6013B /* BearyAnnualReportFillLogic.swift in Sources */,
 				AAAF244BC0ADADEFB434B6DD /* BearyEntrySyncStore.swift in Sources */,
 				4A23F8EE24D7F6E2DE5D31B4 /* BearyRetryPolicy.swift in Sources */,
 				FED1942E672E4E4C9E579B2E /* BearyGuestPublishPolicy.swift in Sources */,
@@ -4536,6 +4544,7 @@
 			files = (
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
 				49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */,
+				8C68447E7FD70C71721BB324 /* BearyAnnualReportFillLogic.swift in Sources */,
 				B99668F3B4F38B28D660E8CA /* BearyDevPreviewState.swift in Sources */,
 				649D01DBF721A0947AC482C9 /* BearyEntrySyncStore.swift in Sources */,
 				33FA4916D2BCEF604D3A557E /* BearyDiaryBookStore.swift in Sources */,
@@ -4584,6 +4593,7 @@
 				286288FC9B112CC1AA3BB729 /* BearyHDRGainMap.swift in Sources */,
 				279669321341F6EE3C127196 /* BearyHDRGainMapTests.swift in Sources */,
 				BEC84FCD67849F4DBE3DBF33 /* BearyI18nCatalogTests.swift in Sources */,
+				EA77C32FC11B663852A65E77 /* BearyAnnualReportFillLogicTests.swift in Sources */,
 				D99C0BBD0E6CC4F987463C74 /* BearyDiaryAttachmentsTests.swift in Sources */,
 				6478C2F11C1A6DE7BC97B3BA /* BearyCoreTestHelpers.swift in Sources */,
 				787CF2DE6A160CB22860ECCB /* BearyDraftModels.swift in Sources */,
