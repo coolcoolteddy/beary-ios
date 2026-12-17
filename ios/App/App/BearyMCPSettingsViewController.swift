@@ -267,10 +267,9 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         quoteStack.axis = .vertical
         quoteStack.spacing = BearySpace.xs
         quoteStack.setCustomSpacing(BearySpace.md, after: urlLabel)
-        let quoteBlock = UIView()
-        quoteBlock.backgroundColor = BearyColors.surface2
-        quoteBlock.layer.cornerRadius = BearyCorners.small
-        quoteBlock.layer.applyLineBorder()
+        // 引用框与本页分组卡同款（surface1 底、圆角 single、无描边）：
+        // 此前 surface2＋small＋描边与上下分组卡不一致（2026-12-17 Li 报）。
+        let quoteBlock = BearySettingsUI.makeCardView()
         quoteBlock.addSubview(quoteStack)
         NSLayoutConstraint.activate([
             quoteStack.topAnchor.constraint(equalTo: quoteBlock.topAnchor, constant: BearySpace.lg),
