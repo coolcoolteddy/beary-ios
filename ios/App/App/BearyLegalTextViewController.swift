@@ -131,7 +131,7 @@ final class BearyLegalTextViewController: UIViewController {
     /// 同款 ≥821 门禁——仅 iPad 且宽 ≥821 锁 600 居中，其余全宽减 32（规范 §3 内容列）。
     /// 本页顶栏与正文列原即同宽居中，故共用此值；600 上限不再以独立约束形式存在。
     private func columnWidth(forViewWidth w: CGFloat) -> CGFloat {
-        BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+        BearyDesktop.isWide(w) ? BearyDesktop.columnWidth : max(w - 32, 0)
     }
 
     /// 列宽只由 view.bounds 定；顶栏与正文列在同一入口算出同一目标值、

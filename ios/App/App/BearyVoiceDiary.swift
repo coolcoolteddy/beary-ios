@@ -586,7 +586,7 @@ final class BearyVoiceWaveformView: UIView {
             }
         }
         if isPlayback {
-            bars(color: BearyColors.gray.withAlphaComponent(0.45))
+            bars(color: BearyColors.alpha(BearyColors.gray, 0.45))
             // 已播段连续遮罩推进，不整柱跳色。
             if playedFraction > 0, let ctx = UIGraphicsGetCurrentContext() {
                 ctx.saveGState()

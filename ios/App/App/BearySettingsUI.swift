@@ -552,7 +552,7 @@ enum BearySettingsUI {
     /// 内容列宽唯一口径：宽屏（≥821）锁 600 居中，其余屏宽 −32。
     /// 设置子页壳／导入两页／数据状态页原各抄一份公式，现统一取本值。
     static func columnWidth(forViewWidth width: CGFloat) -> CGFloat {
-        BearyDesktop.isWide(width) ? 600 : max(width - 32, 0)
+        BearyDesktop.isWide(width) ? BearyDesktop.columnWidth : max(width - 32, 0)
     }
 
     /// 分项状态行：标题 15 左、说明 14 灰右、间距 md、居中对齐。

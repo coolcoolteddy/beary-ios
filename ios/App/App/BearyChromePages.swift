@@ -442,7 +442,7 @@ extension BearyChromeViewController {
         leading.isActive = !desktopNow
         let trailing = vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         trailing.isActive = !desktopNow
-        let colWidth = vc.view.widthAnchor.constraint(equalToConstant: 600)
+        let colWidth = vc.view.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         colWidth.isActive = desktopNow
         let centerX = vc.view.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         centerX.isActive = desktopNow
@@ -795,7 +795,7 @@ extension BearyChromeViewController {
         leading.isActive = !desktopNow
         let trailing = vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         trailing.isActive = !desktopNow
-        let colWidth = vc.view.widthAnchor.constraint(equalToConstant: 600)
+        let colWidth = vc.view.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         colWidth.isActive = desktopNow
         let centerX = vc.view.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         centerX.isActive = desktopNow

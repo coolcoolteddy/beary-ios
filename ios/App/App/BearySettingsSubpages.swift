@@ -224,7 +224,7 @@ class BearySettingsSubpageViewController: UIViewController {
     private func updateSubpageColumnWidths() {
         let viewWidth = view.bounds.width
         guard viewWidth > 0 else { return }
-        let topBarWidth = BearyDesktop.isWide(viewWidth) ? 600 : viewWidth
+        let topBarWidth = BearyDesktop.isWide(viewWidth) ? BearyDesktop.columnWidth : viewWidth
         let contentWidth = BearySettingsUI.columnWidth(forViewWidth: viewWidth)
         if subpageTopBarWidthConstraint?.constant != topBarWidth {
             subpageTopBarWidthConstraint?.constant = topBarWidth

@@ -313,7 +313,7 @@ extension BearySearchViewController {
             headerBackdropView.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            topBar.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
+            topBar.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth),
             topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
 
@@ -370,7 +370,7 @@ extension BearySearchViewController {
         ])
         // P2-1：列宽二选一约束（初始按桌面态建，viewDidLayoutSubviews 的
         // updateColumnLayout 按实际宽度纠正；窄屏满宽约束与上限约束永不同时激活）。
-        contentStackWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        contentStackWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         contentStackWidthCap?.isActive = true
         contentStackFullWidth = contentStack.widthAnchor.constraint(equalTo: columnWrap.widthAnchor)
         contentStackFullWidth?.isActive = false

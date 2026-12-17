@@ -214,7 +214,7 @@ extension BearyEditProfileViewController {
         columnWidth.priority = UILayoutPriority(750)
         columnWidth.isActive = true
         // P2-1：600 上限改为可开关约束（初始激活，viewDidLayoutSubviews 按实际宽度纠正）。
-        contentColumnWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        contentColumnWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         contentColumnWidthCap?.isActive = true
     }
 }
