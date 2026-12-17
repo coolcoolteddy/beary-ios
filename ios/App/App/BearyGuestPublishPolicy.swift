@@ -104,11 +104,15 @@ enum BearyGuestPublishPolicy {
         accountId ?? localBucketAccountId
     }
 
-    /// 本地化后旧 server key 是否可删：游客无会话不调删除
-    /// 接口（必 401，key 归属留待登录并入时处理）；登录态
-    /// 只留本机篇维持现行删除。
+    /// 本地化后旧 server key 是否可删（本地化批3 E）：仅本机／
+    /// 本地发布不触服务器——本地发布成功后不再调 deleteImages
+    /// 删旧 key（旧 key 留在服务端成孤儿，由服务端清理口径处理；
+    /// 本机条目已引用内容哈希，不依赖它）。参数保留供调用点
+    /// 口径不变，判定恒为不删。
     static func shouldDeleteServerKeys(localBucket: Bool, hasSession: Bool) -> Bool {
-        !localBucket && hasSession
+        _ = localBucket
+        _ = hasSession
+        return false
     }
 
     /// key-only 媒体（无本地文件、只有 server key）是否从

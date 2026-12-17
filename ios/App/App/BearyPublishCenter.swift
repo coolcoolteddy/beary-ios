@@ -1735,6 +1735,12 @@ extension BearyPublishCenter {
     /// 返回 nil 亦含条目解码失败（不应发生）。
     private func buildLocalOnlyEntry(snapshot: PublishSnapshot, images: [BearyPublishImage]) -> (entry: Entry, keysToDelete: [String])? {
         let accountId = snapshot.accountId
+        // key-only 取字节整单预算 8 秒（本地化批3 E）：多张旧图
+        // 离线时不逐张累加超时，预算耗尽直接保留 key 发布。
+        let keyOnlyFetchDeadline = Date().addingTimeInterval(8)
+        func keyOnlyFetchTimeout() -> TimeInterval {
+            max(0, keyOnlyFetchDeadline.timeIntervalSinceNow)
+        }
         var imageKeys: [String] = []
         var liveVideos: [String: String] = [:]
         var imgDims: [String: [Int]] = [:]
@@ -1796,17 +1802,21 @@ extension BearyPublishCenter {
                 imageKey = serverKey
             } else if let serverKey = img.serverKey,
                       BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: snapshot.localBucket) {
-                // key-only 旧图：从 CDN 取回字节进缓存才算全本地；
-                // 取不到整单失败保留草稿，不留 server 引用假成功。
-                guard let url = BearyImageURLs.imageURL(key: serverKey, thumb: false),
-                      let data = Self.loadImageBytes(url: url) else {
-                    return nil
-                }
-                keysToDelete.append(serverKey)
-                let hashKey = BearyCloudKitSync.cacheMediaData(data)
-                imageKey = hashKey
-                if let uiImage = UIImage(data: data) {
-                    imgDims[hashKey] = [Int(uiImage.size.width), Int(uiImage.size.height)]
+                // key-only 旧图：先试从 CDN 取回字节进缓存（短超时，
+                // 离线不卡满 60 秒）；取不到不作发布前置（本地化
+                // 批3 E）——server key 原样保留进条目作占位引用，
+                // 发布照常成功、草稿不丢，在线时图片加载器仍可
+                // 取图，缺图时显占位。旧口径整单失败会把离线
+                // 发布整单挡下，与游客 key-only 保留口径不一致。
+                if let url = BearyImageURLs.imageURL(key: serverKey, thumb: false),
+                   let data = Self.loadImageBytes(url: url, timeout: keyOnlyFetchTimeout()) {
+                    let hashKey = BearyCloudKitSync.cacheMediaData(data)
+                    imageKey = hashKey
+                    if let uiImage = UIImage(data: data) {
+                        imgDims[hashKey] = [Int(uiImage.size.width), Int(uiImage.size.height)]
+                    }
+                } else {
+                    imageKey = serverKey
                 }
             } else if let serverKey = img.serverKey {
                 // 游客 key-only：不取字节，server key 原样保留进
@@ -1837,12 +1847,14 @@ extension BearyPublishCenter {
                 liveVideos[imageKey] = liveKey
             } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty,
                       BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: snapshot.localBucket) {
-                guard let liveURL = BearyImageURLs.liveVideoURL(liveKey: liveKey),
-                      let liveData = Self.downloadData(from: liveURL) else {
-                    return nil
+                // 实况 key-only 同图片口径（本地化批3 E）：取不到
+                // 字节保留 live key 作占位，不整单失败。
+                if let liveURL = BearyImageURLs.liveVideoURL(liveKey: liveKey),
+                   let liveData = Self.downloadData(from: liveURL, timeout: keyOnlyFetchTimeout()) {
+                    liveVideos[imageKey] = BearyCloudKitSync.cacheMediaData(liveData)
+                } else {
+                    liveVideos[imageKey] = liveKey
                 }
-                liveVideos[imageKey] = BearyCloudKitSync.cacheMediaData(liveData)
-                keysToDelete.append(liveKey)
             } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty {
                 // 游客实况 key-only：原样保留，登录并入时处理。
                 liveVideos[imageKey] = liveKey
@@ -1877,34 +1889,17 @@ extension BearyPublishCenter {
                 }
                 videoPosterKey = posterHash
             } else if let oldPoster = snapshot.video?.posterKey {
-                // 无本地封面文件、只有旧封面 key：哈希保留、游客
-                // 保留 server key、非游客整单失败保留草稿，不静默
-                // 吞掉封面后假成功（与视频 key 同口径）。
-                if BearyCloudKitSync.isContentHash(oldPoster) || snapshot.localBucket {
-                    videoPosterKey = oldPoster
-                } else {
-                    return nil
-                }
+                // 无本地封面文件、只有旧封面 key：原样保留作占位
+                // （本地化批3 E，离线不作发布前置），不整单失败。
+                videoPosterKey = oldPoster
             }
         } else if let oldVideo = snapshot.video {
-            // 无本地文件、只有旧 key：内容哈希是本地引用原样保留；
-            // server key 非游客整单失败保留草稿（取不到签名链接
-            // 本地化，不写 server 引用假成功；同步路可用后重试走
-            // transport 亦会因缺本地文件停单，草稿不丢）；游客
-            // 原样保留（旧口径）。
-            if BearyCloudKitSync.isContentHash(oldVideo.key) {
-                videoKey = oldVideo.key
-                if BearyCloudKitSync.isContentHash(oldVideo.posterKey) || snapshot.localBucket {
-                    videoPosterKey = oldVideo.posterKey
-                } else {
-                    return nil
-                }
-            } else if snapshot.localBucket {
-                videoKey = oldVideo.key
-                videoPosterKey = oldVideo.posterKey
-            } else {
-                return nil
-            }
+            // 无本地文件、只有旧 key：原样保留作占位引用发布
+            // 成功（本地化批3 E）——离线/取不到字节不作发布
+            // 前置，草稿不丢；在线时仍可按 key 取视频，缺失
+            // 显占位。内容哈希与 server key 同口径。
+            videoKey = oldVideo.key
+            videoPosterKey = oldVideo.posterKey
         }
         // 有视频意图（本地文件或旧 key）却组不出本地引用：整单
         // 失败保留草稿，不发一篇没视频的日记假成功。
@@ -2014,19 +2009,24 @@ extension BearyPublishCenter {
     }
 
     /// 图片加载器取字节（缓存优先、会话 cookie；后台队列上信号量等回包）。
-    private static func loadImageBytes(url: URL) -> Data? {
+    /// 超时 8 秒（本地化批3 E）：key-only 旧图取字节只是本地化
+    /// 优化，取不到保留 key 发布，不让离线发布卡满 60 秒。
+    private static func loadImageBytes(url: URL, timeout: TimeInterval = 8) -> Data? {
+        guard timeout > 0 else { return nil }
         var result: Data?
         let sem = DispatchSemaphore(value: 0)
         BearyImageLoader.shared.loadImageData(url: url) { r in
             if case .success(let data) = r { result = data }
             sem.signal()
         }
-        _ = sem.wait(timeout: .now() + 60)
+        _ = sem.wait(timeout: .now() + timeout)
         return result
     }
 
-    /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，60 秒超时）。
-    private static func downloadData(from url: URL) -> Data? {
+    /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，8 秒超时，
+    /// 同 loadImageBytes 口径：取不到保留 key，不挡发布）。
+    private static func downloadData(from url: URL, timeout: TimeInterval = 8) -> Data? {
+        guard timeout > 0 else { return nil }
         var result: Data?
         let sem = DispatchSemaphore(value: 0)
         let task = URLSession.shared.dataTask(with: url) { data, response, _ in
@@ -2036,7 +2036,7 @@ extension BearyPublishCenter {
             sem.signal()
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + 60)
+        _ = sem.wait(timeout: .now() + timeout)
         return result
     }
 }
