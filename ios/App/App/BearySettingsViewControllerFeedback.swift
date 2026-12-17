@@ -20,8 +20,8 @@ extension BearySettingsViewController {
 
     /// 帮助与反馈（2026-12-15 五组版；2026-12-17 使用指南 v3）：
     /// 反馈置顶；使用指南独立成页（六节直达）；2 页新手引导降为
-    /// 独立「新手引导重播」行；常见问题独立一行。致谢／诊断日志／
-    /// 开发者模式收进组底折叠，不再与常用行同级平铺。
+    /// 独立「新手引导重播」行；常见问题独立一行。诊断日志／
+    /// 开发者模式收进组底折叠，不再与常用行同级平铺。致谢入口在页底致谢块。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
@@ -40,9 +40,7 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: faqContent, button: faqButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)
-        // 组底折叠：致谢／诊断记录开关／诊断日志查看／开发者模式。
-        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
-        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
+        // 组底折叠：诊断记录开关／诊断日志查看／开发者模式。
         let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
         let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
         let diagButton = UIButton(type: .custom)
@@ -58,7 +56,6 @@ extension BearySettingsViewController {
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
         let moreRows: [UIView] = [
-            makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton),
             diagSwitchRow,
             makeSettingsTappableRow(content: diagContent, button: diagButton),
             devRow,
