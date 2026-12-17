@@ -105,6 +105,7 @@ final class BearyBubbleMenuView: UIView {
             titleLabel.textColor = BearyColors.ink
             titleLabel.backgroundColor = .clear
             titleLabel.text = title
+            titleLabel.numberOfLines = 0
             let rowStack = UIStackView(arrangedSubviews: [iconView, titleLabel])
             rowStack.translatesAutoresizingMaskIntoConstraints = false
             rowStack.axis = .horizontal
@@ -117,6 +118,9 @@ final class BearyBubbleMenuView: UIView {
                 rowStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
                 rowStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
                 rowStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+                // UI 审查二轮第 18 项：上下各留 10，标题大字号换行时行随字长高。
+                rowStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
+                rowStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -10),
             ])
             isAccessibilityElement = true
             accessibilityLabel = title
@@ -211,7 +215,8 @@ final class BearyBubbleMenuView: UIView {
             }
             let rowView = RowView(key: row.key, title: row.title)
             rowView.translatesAutoresizingMaskIntoConstraints = false
-            rowView.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
+            // 最小 44（listRowMinHeight），内容更高时随内容长（第 18 项）。
+            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.rowHeight).isActive = true
             rowView.onTap = { [weak self] key in self?.onSelect?(key) }
             stackView.addArrangedSubview(rowView)
             rowViews.append((key: row.key, row: rowView))

@@ -298,7 +298,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
+            // UI 审查二轮第 39 项：顶栏 44 改最小 60（全站统一）；内容滚动区锚顶栏底，随之顺延。
+            topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
         ])
 
         topBar.addSubview(titleLabel)
@@ -307,9 +308,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
         // 缩字只作最后兜底。
         let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
         titleCenterX.priority = .defaultHigh
+        titleLabel.numberOfLines = 0
         NSLayoutConstraint.activate([
             titleCenterX,
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.tightGap),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.tightGap),
         ])
 
         prevYearButton.addTarget(self, action: #selector(prevYearTapped), for: .touchUpInside)
@@ -335,7 +339,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             nextYearButton.heightAnchor.constraint(equalToConstant: 44),
             annualReportButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
             annualReportButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            annualReportButton.heightAnchor.constraint(equalToConstant: 36),
+            annualReportButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
+            annualReportButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
+            annualReportButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: switcherStack.trailingAnchor, constant: BearySpace.sm),
         ])
         // 非本人胶囊隐藏：标题右避让改对顶栏边，不被隐藏钮占位挤窄。

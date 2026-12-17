@@ -107,9 +107,8 @@ final class BearyWishWallCell: UITableViewCell {
             titleLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Self.cardPadding),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -Self.cardPadding),
 
-            donePill.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            donePill.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.sm),
-            donePill.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -Self.cardPadding),
+            // donePill 约束单独存组（见 updateDonePillConstraints）：隐藏时整组禁用，
+            // 标题拿回整行宽，不被隐藏 pill 的固有宽挤窄（UI 审查二轮第 23 项）。
 
             resultLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
             resultLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Self.cardPadding),
@@ -136,6 +135,8 @@ final class BearyWishWallCell: UITableViewCell {
             netLabel.leadingAnchor.constraint(greaterThanOrEqualTo: downButton.trailingAnchor, constant: BearySpace.sm),
             netLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -Self.cardPadding),
         ])
+        // 初始隐藏态：约束组禁用，configure 按 done 态再开（第 23 项）。
+        updateDonePillConstraints(isDone: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -145,13 +146,35 @@ final class BearyWishWallCell: UITableViewCell {
         onVote = nil
         onToggleExpand = nil
         detailLabel.numberOfLines = Self.detailMaxLines
+        // 复用重置：pill 回隐藏态且约束组禁用，configure 再按 done 态开关。
+        updateDonePillConstraints(isDone: false)
+    }
+
+    private var donePillConstraints: [NSLayoutConstraint] = []
+
+    /// 第 23 项：donePill 显隐与约束组同步——显示时挂 centerY/leading/trailing，
+    /// 隐藏时整组禁用（hidden 视图约束照常占位，标题会被挤窄）。
+    private func updateDonePillConstraints(isDone: Bool) {
+        donePill.isHidden = !isDone
+        if donePillConstraints.isEmpty {
+            donePillConstraints = [
+                donePill.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+                donePill.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.sm),
+                donePill.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -Self.cardPadding),
+            ]
+        }
+        if isDone {
+            NSLayoutConstraint.activate(donePillConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(donePillConstraints)
+        }
     }
 
     /// tableWidth：列表宽（cell 满宽），用来算详情是否溢出 3 行。
     func configure(with wish: BearyWish, isExpanded: Bool, isVoteBusy: Bool, tableWidth: CGFloat) {
         titleLabel.text = wish.title
 
-        donePill.isHidden = !wish.isDone
+        updateDonePillConstraints(isDone: wish.isDone)
         if wish.isDone {
             resultLabel.isHidden = false
             resultLabel.text = String(

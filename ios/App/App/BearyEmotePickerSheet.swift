@@ -686,7 +686,17 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         switch pageSections()[section] {
         case .recent:
             guard hasRecentSection else { return .zero }
-            return CGSize(width: collectionView.bounds.width, height: 28)
+            // UI 审查二轮第 19 项：节头最小 28，按标题实测高长（上下各留 6）；
+            // 默认字号实测 + 12 不超过 28，视觉不变。字号档变化已有 invalidateLayout。
+            let title = NSLocalizedString("emote_picker.section.recent", comment: "")
+            let font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold)) // beary-lint: allow（与节头 label 同款 13 semibold 定档走 scaledFont）
+            let textHeight = (title as NSString).boundingRect(
+                with: CGSize(width: max(collectionView.bounds.width - BearySpace.lg * 2, 0), height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [NSAttributedString.Key.font: font],
+                context: nil
+            ).height.rounded(.up)
+            return CGSize(width: collectionView.bounds.width, height: max(28, textHeight + 12))
         case .main:
             return .zero
         }
@@ -790,10 +800,14 @@ final class BearyEmotePickerSectionHeaderView: UICollectionReusableView {
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.gray
+        titleLabel.numberOfLines = 0
         addSubview(titleLabel)
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -BearySpace.lg),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
         ])
     }
 

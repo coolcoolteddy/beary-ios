@@ -754,6 +754,7 @@ final class BearyVoiceRecordingView: UIView {
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = BearyDynamicType.secondaryFont()
         statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.numberOfLines = 0
         statusLabel.textColor = BearyColors.ink
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("composer.voice.retry", comment: ""), for: .normal)
@@ -779,17 +780,22 @@ final class BearyVoiceRecordingView: UIView {
             micBadge.widthAnchor.constraint(equalToConstant: 32),
             micBadge.heightAnchor.constraint(equalToConstant: 32),
             waveformView.heightAnchor.constraint(equalToConstant: 32),
-            doneButton.heightAnchor.constraint(equalToConstant: 44),
+            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             recordingStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.sm),
             recordingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
             recordingStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // UI 审查二轮第 29 项：语音条最小 56，栈上下各留 6 随字长高。
+            recordingStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+            recordingStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
             statusIconView.widthAnchor.constraint(equalToConstant: 22),
             statusIconView.heightAnchor.constraint(equalToConstant: 22),
-            retryButton.heightAnchor.constraint(equalToConstant: 44),
+            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             statusStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md),
             statusStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
             statusStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 56),
+            statusStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+            statusStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
         ])
         isAccessibilityElement = true
         setState(.recording)
@@ -953,7 +959,10 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             middleStack.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: BearySpace.md),
             middleStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
             middleStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 56),
+            // 第 29 项：播放条同口径最小 56，时间行大字号时随字长高。
+            middleStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+            middleStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
         ])
         isAccessibilityElement = true
         accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")

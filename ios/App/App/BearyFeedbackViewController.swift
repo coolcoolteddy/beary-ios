@@ -521,7 +521,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         descInner.spacing = BearySpace.md
         descCard.addSubview(descInner)
         NSLayoutConstraint.activate([
-            typeSegmented.heightAnchor.constraint(equalToConstant: 36),
+            // UI 审查二轮第 35 项：分段器最小 36，大字号随字长高（字号档变化已有 attributes 重设）。
+            typeSegmented.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             textContainer.heightAnchor.constraint(equalToConstant: 160),
             descInner.topAnchor.constraint(equalTo: descCard.topAnchor, constant: 12),
             descInner.leadingAnchor.constraint(equalTo: descCard.leadingAnchor, constant: 12),

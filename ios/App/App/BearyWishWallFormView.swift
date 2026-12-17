@@ -123,6 +123,9 @@ final class BearyWishWallFormView: UIView {
             titleField.leadingAnchor.constraint(equalTo: titleContainer.leadingAnchor, constant: BearySpace.md),
             titleField.trailingAnchor.constraint(equalTo: titleContainer.trailingAnchor, constant: -BearySpace.md),
             titleField.centerYAnchor.constraint(equalTo: titleContainer.centerYAnchor),
+            // UI 审查二轮第 24 项：补上下约束，大字号时容器随输入框长高不顶出。
+            titleField.topAnchor.constraint(greaterThanOrEqualTo: titleContainer.topAnchor, constant: BearySpace.sm),
+            titleField.bottomAnchor.constraint(lessThanOrEqualTo: titleContainer.bottomAnchor, constant: -BearySpace.sm),
         ])
 
         titleCountLabel.translatesAutoresizingMaskIntoConstraints = false

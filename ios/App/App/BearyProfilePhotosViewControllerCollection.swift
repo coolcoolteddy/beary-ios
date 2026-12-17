@@ -47,7 +47,16 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForHeaderInSection section: Int) -> CGSize {
         guard section < photoSections.count else { return .zero }
-        return CGSize(width: collectionView.bounds.width, height: 36)
+        // UI 审查二轮第 27 项：节头最小 36，按标题实测高长（上下各留 8）；
+        // 默认字号实测 + 16 不超过 36，视觉不变。
+        let title = photoSections[section].title
+        let textHeight = (title as NSString).boundingRect(
+            with: CGSize(width: max(collectionView.bounds.width - BearySpace.lg * 2, 0), height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [NSAttributedString.Key.font: BearyDynamicType.secondarySemiboldFont()],
+            context: nil
+        ).height.rounded(.up)
+        return CGSize(width: collectionView.bounds.width, height: max(36, textHeight + 16))
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {

@@ -904,6 +904,7 @@ extension BearyChromeViewController {
         label.font = BearyDynamicType.buttonRegularFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
+        label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
         banner.isAccessibilityElement = true
@@ -915,9 +916,13 @@ extension BearyChromeViewController {
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            banner.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bannerHeight),
+            // UI 审查二轮第 21 项：最小 36 + 右约束 + 多行，大字号随字长高。
+            banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: banner.trailingAnchor, constant: -16),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            label.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.sm),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.sm),
         ])
     }
 
@@ -970,6 +975,7 @@ extension BearyChromeViewController {
         label.font = BearyDynamicType.buttonCompactFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.onBrand
+        label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
 
@@ -996,11 +1002,17 @@ extension BearyChromeViewController {
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            banner.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bannerHeight),
+            // UI 审查二轮第 22 项：最小 36，文案右避让「进入」钮、多行随字长高。
+            banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: enterButton.leadingAnchor, constant: -BearySpace.sm),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            label.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.sm),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.sm),
             enterButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             enterButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            enterButton.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.xs),
+            enterButton.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.xs),
             closeButton.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -8),
             closeButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 36),
