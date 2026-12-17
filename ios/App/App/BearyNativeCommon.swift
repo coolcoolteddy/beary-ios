@@ -113,6 +113,9 @@ enum BearyDesktop {
     /// （上限开关／等式直派／双组切换），数值只从这里取。
     static let columnWidth: CGFloat = 600
 
+    /// 登录页宽屏表单列宽（2026-12-17 Li 定）：432 居中，窄表单不跟全站 600 内容列。
+    static let loginColumnWidth: CGFloat = 432
+
     /// 列宽直派约束常量（暗格／收藏／回收站现行口径）：宽屏取
     /// columnWidth 居中（相对全宽的负偏移），其余全宽减 32。
     static func columnWidthConstant(boundsWidth: CGFloat) -> CGFloat {
