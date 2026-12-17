@@ -121,7 +121,7 @@ final class BearyImageStripPinch {
 }
 
 /// 轮播圆点行（2026-12-15 Li 定手绘感圆点，推翻小正方形黑白）：
-/// 当前点品牌橙、其余暖灰（BearyColors.carouselDotInactive），
+/// 当前点深橙（deepOrangeText，浅底过非文字 3:1）、其余暖灰（BearyColors.carouselDotInactive），
 /// 点形为手绘感微不规则圆（每点按下标定种子抖动半径、平滑曲线
 /// 闭合，参考同步缝线／线笔触但保持圆点可辨识），带 0.75pt 轻
 /// 描边，深浅色与图片下方都可读。尺寸：当前点直径 9、其余 7、
@@ -230,7 +230,7 @@ private final class BearyCarouselDotView: UIView {
             }
         }
         path.close()
-        let fill = isCurrent ? BearyColors.orange : BearyColors.carouselDotInactive
+        let fill = isCurrent ? BearyColors.deepOrangeText : BearyColors.carouselDotInactive
         fill.setFill()
         path.fill()
         // 轻描边：墨色 18% 叠边，浅底／深底／贴图下方都勾得出轮廓。
