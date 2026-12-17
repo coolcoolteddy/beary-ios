@@ -195,9 +195,35 @@ enum BearyTimelinePrefetch {
         return true
     }
 
+    /// 预取门控（功能本地化补审 6）：本地完整／本地路／MCP 退役
+    /// 不预取 Beary API；仅本地不完整存量才预取服务器首屏。
+    /// 完整判照 #3722：loadAllEntries(localAccountId) 非 nil，
+    /// 读盘走后台队列，回主线程再决定。
+    private static func shouldPrefetchFromServer(userId: Int, completion: @escaping (Bool) -> Void) {
+        if BearyMCPInboxSync.isServerListRetired(userId: userId)
+            || BearyEntrySync.shared.roadKind(for: userId) == .local {
+            completion(false)
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let localComplete = BearyEntrySyncStore.loadAllEntries(
+                accountId: SessionManager.localAccountId) != nil
+            DispatchQueue.main.async { completion(!localComplete) }
+        }
+    }
+
     static func maybePrefetch() {
         guard isPrefetched() == false, pendingWorkItem == nil, freshnessCheckInFlight == false,
               let uid = SessionManager.shared.currentUser?.id else { return }
+        shouldPrefetchFromServer(userId: uid) { allowed in
+            guard allowed, isPrefetched() == false, pendingWorkItem == nil,
+                  freshnessCheckInFlight == false,
+                  SessionManager.shared.currentUser?.id == uid else { return }
+            maybePrefetchFromServer(uid: uid)
+        }
+    }
+
+    private static func maybePrefetchFromServer(uid: Int) {
         let bucket = BearyLocalBucket.bucket(userId: uid)
         // 审计 13：新鲜度检查的读盘 + 解码走缓存 IO 队列，不占主线程；
         // 检查在途时被取消（时间线自己开页）须让回包不再排队，用代际守卫。
@@ -232,7 +258,13 @@ enum BearyTimelinePrefetch {
                         markPrefetched()
                         return
                     }
-                    fetchFirstPageForPrefetch(userId: uid, bucket: bucket)
+                    // 发请求前复核门控：等待期间本地变完整／切本地路即不发。
+                    shouldPrefetchFromServer(userId: uid) { allowed in
+                        guard allowed, generation == prefetchGeneration,
+                              isPrefetched() == false,
+                              SessionManager.shared.currentUser?.id == uid else { return }
+                        fetchFirstPageForPrefetch(userId: uid, bucket: bucket)
+                    }
                 }
             }
             pendingWorkItem = item

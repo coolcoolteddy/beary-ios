@@ -80,6 +80,10 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 一键清空在途（收集全量／确认后执行）：期间清空钮禁用，
     /// 防重复点按双开确认框或双跑清空。
     var trashEmptying = false
+    /// 本地回收站桶是否存在（loadAll 非 nil）：存在即本地为准，
+    /// 静默刷新／翻页／一键清空都不再翻 Beary 服务器分页；
+    /// 仅桶缺失（存量未建桶）才走服务器补齐。loadFirstPage 读桶时定。
+    var trashBucketPresent = false
     /// 恢复请求网络失败后未确认态的 id：请求可能已送达、只是回包丢了，
     /// 恢复与否未知——行按钮改成「重新检查」，点按先核对服务端状态，
     /// 确认仍在回收站才可再次恢复；核对完成（在／不在）即清掉。
