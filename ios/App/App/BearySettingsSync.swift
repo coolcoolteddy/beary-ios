@@ -161,6 +161,12 @@ final class BearySettingsSync {
     // MARK: - 同步
 
     private func kick(userId: Int) {
+        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器同步
+        // 设置。影响：选 iCloud／WebDAV／Dropbox／LAN／仅本机时，
+        // 设置不再经 Beary 服务器随账号走（本地设置照常生效，
+        // 随路线同步待接 transport）；这是 Li 定版口径，优先于
+        // 旧「设置随账号同步」。
+        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {

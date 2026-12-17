@@ -348,6 +348,10 @@ final class BearyDraftSync {
     }
 
     func kickIfNeeded(userId: Int) {
+        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器推
+        // 草稿（含位置坐标）；本地草稿照常可用，随路线同步待接
+        // transport（CloudKitMapping 已有映射、无调用方，第二步）。
+        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {

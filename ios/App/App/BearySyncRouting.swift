@@ -74,6 +74,22 @@ enum BearySyncRouter {
         return .local
     }
 
+    /// 路线门（本地化批3 A）：草稿／日记本／设置等旁路同步是否允许
+    /// 直连 Beary 服务器。只有当前路线确为 Beary 云（.cloud）才放行；
+    /// iCloud／WebDAV／Dropbox／LAN／仅本机一律禁止直连——选了非云
+    /// 路线，数据（含草稿位置坐标、封面图、设置）不得再经 Beary
+    /// 服务器。现行选路永不返回 .cloud（服务器同步已停），故本门
+    /// 现行恒拦；将来云路恢复时按已解析路线自动放行，不用改调用方。
+    /// 以日记同步已解析的路线为准，未解析（冷启动首轮前）默认
+    /// .local fail-closed：宁可这轮不推，也不先把数据发去服务器。
+    static func allowsBearyServerSync(kind: BearySyncTransportKind) -> Bool {
+        kind == .cloud
+    }
+
+    static func allowsBearyServerSync(accountId: Int) -> Bool {
+        allowsBearyServerSync(kind: BearyEntrySync.shared.roadKind(for: accountId))
+    }
+
     // MARK: - LAN run identity
 
     private static let epochLock = NSLock()
