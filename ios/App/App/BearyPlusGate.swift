@@ -172,6 +172,18 @@ enum BearyPlusGate {
         return freeTrashRetentionDays
     }
 
+    /// Plus 已过期证据：服务端 plusUntil 是过去时刻（非永久档），且当前
+    /// 已确认非 Plus。回收站降档保护据此区分「Plus 过期后 31–90 天
+    /// 存量」与从未开通过的免费用户——前者进页先提示、不得静默真删，
+    /// 后者仍按免费 30 天正常清理。plusUntil 缺失（从未开通／未知态）
+    /// 不算过期证据，未知态保留天数已 fail-safe 90 天不真删。
+    static func hasExpiredPlus(user: MeUser?) -> Bool {
+        guard let user = user, let until = user.plusUntil,
+              until < permanentPlusUntilMs else { return false }
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        return until <= now && canUsePlusFeature(user: user) == false
+    }
+
     /// 呈现链顶：presenter 已有 modal 时改走链顶呈现，不静默吞点按（opt-B13）。
     static func topPresenter(from presenter: UIViewController) -> UIViewController {
         var top = presenter

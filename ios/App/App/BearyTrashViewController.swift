@@ -84,6 +84,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 静默刷新／翻页／一键清空都不再翻 Beary 服务器分页；
     /// 仅桶缺失（存量未建桶）才走服务器补齐。loadFirstPage 读桶时定。
     var trashBucketPresent = false
+    /// Plus 过期降档提示本页只弹一次：关掉／稍后再说不删存量，
+    /// 下次进回收站再提示（满 90 天前不静默清，见 Load 降档保护）。
+    var trashDowngradePromptShown = false
     /// 恢复请求网络失败后未确认态的 id：请求可能已送达、只是回包丢了，
     /// 恢复与否未知——行按钮改成「重新检查」，点按先核对服务端状态，
     /// 确认仍在回收站才可再次恢复；核对完成（在／不在）即清掉。

@@ -3713,12 +3713,16 @@ enum BearyTrashSyncStore {
     /// 返回清理后的整桶（无桶回 nil，与 loadAll 同口径）；无过期条目
     /// 不写盘；写盘失败回原桶（不谎报已清，下次加载重试）。
     /// 不走 saveAll——它会把只留本机条目从旧盘并回，过期条目清不掉。
-    static func purgeExpiredLocalItems(accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool, nowMs: Int) -> [TrashItem]? {
+    static func purgeExpiredLocalItems(accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool, nowMs: Int, protectedIds: Set<String> = []) -> [TrashItem]? {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let items = loadAll(accountId: accountId) else { return nil }
         let retentionMs = retentionDays * 24 * 3600 * 1000
         let kept = items.filter { item in
+            // Plus 过期降档存量保护：调用方算出的 31–90 天受保护条目
+            // 本轮不清，等用户在回收站页确认／续费／恢复后再处置；
+            // 满 90 天调用方不再保护，仍按保留期清（与 Plus 档同界）。
+            if protectedIds.contains(item.id) { return true }
             if deviceOnlyOnly && !item.isDeviceOnly && !item.isLocalOrigin { return true }
             guard let deletedAt = item.deletedAt else { return true }
             return nowMs < deletedAt + retentionMs
