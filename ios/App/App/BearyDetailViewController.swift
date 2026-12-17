@@ -698,10 +698,29 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
+        // 仅 iPad 且宽 ≥821 用 600 居中，其余用安全区宽−32；切换时重算一次。
+        // 宽窄切换排在轮播同步之前：切换这一遍条框还是旧宽，轮播
+        // 同步跳过一遍，下一遍布局按新条宽（宽屏 600 列）算槽宽与
+        // 统一高，不先按屏宽撑满一帧再收回。
+        let wantWide = BearyDesktop.isWide(view.bounds.width)
+        let columnSwitched = wantWide != columnIsWide
+        if columnSwitched {
+            columnIsWide = wantWide
+            columnNarrowLeading?.isActive = !wantWide
+            columnNarrowTrailing?.isActive = !wantWide
+            columnWideWidth?.isActive = wantWide
+            columnWideCenterX?.isActive = wantWide
+            commentReplyBarNarrowLeading?.isActive = !wantWide
+            commentReplyBarNarrowTrailing?.isActive = !wantWide
+            commentReplyBarWideWidth?.isActive = wantWide
+            commentReplyBarWideCenterX?.isActive = wantWide
+            updateImageStripBleedConstraints()
+        }
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
-        imageCarousel.syncLayout()
+        if !columnSwitched { imageCarousel.syncLayout() }
         // 单图完整显示档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
-        if imageStripFitDisplay, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
+        if !columnSwitched, imageStripFitDisplay, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
             let width = imagesScrollView.bounds.width
             if let firstWidth = imageSlotWidthConstraints.first, firstWidth.constant != width {
                 firstWidth.constant = width
@@ -714,21 +733,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
-        // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
-        // 仅 iPad 且宽 ≥821 用 600 居中，其余用安全区宽−32；切换时重算一次。
-        let wantWide = BearyDesktop.isWide(view.bounds.width)
-        if wantWide != columnIsWide {
-            columnIsWide = wantWide
-            columnNarrowLeading?.isActive = !wantWide
-            columnNarrowTrailing?.isActive = !wantWide
-            columnWideWidth?.isActive = wantWide
-            columnWideCenterX?.isActive = wantWide
-            commentReplyBarNarrowLeading?.isActive = !wantWide
-            commentReplyBarNarrowTrailing?.isActive = !wantWide
-            commentReplyBarWideWidth?.isActive = wantWide
-            commentReplyBarWideCenterX?.isActive = wantWide
-            updateImageStripBleedConstraints()
-        }
         // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
         updateCommentInputHeight()
         // 批注手绘线覆盖层跟正文框走（宽变／旋转后重画）。

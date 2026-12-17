@@ -125,7 +125,7 @@ extension BearyDetailViewController {
         // 不触 #106 式无共同祖先激活崩溃。宽屏 600 居中分支与关闭钮（已用安全区）不动。
         columnNarrowLeading = contentColumnView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
         columnNarrowTrailing = contentColumnView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
-        columnWideWidth = contentColumnView.widthAnchor.constraint(equalToConstant: 600)
+        columnWideWidth = contentColumnView.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         columnWideCenterX = contentColumnView.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
         columnWideWidth?.isActive = false
         columnWideCenterX?.isActive = false
@@ -310,9 +310,12 @@ extension BearyDetailViewController {
     }
 
     /// 图片条左右约束切换：撑满档且窄屏走屏宽，宽屏（600 列）与
-    /// 非撑满档走列宽。renderImages 定档、宽窄切换时各调一次。
+    /// 非撑满档走列宽（列宽即 contentColumnView 宽，宽屏为 600 居中）。
+    /// 出血判定按当前 view 宽实时算，不靠 columnIsWide 缓存标记：
+    /// 首帧标记还是 false 时 renderImages 先定档，也不会先按屏宽
+    /// 撑满再收回。renderImages 定档、宽窄切换时各调一次。
     func updateImageStripBleedConstraints() {
-        let bleed = imageStripFullBleed && !columnIsWide
+        let bleed = imageStripFullBleed && !BearyDesktop.isWide(view.bounds.width)
         imageStripColumnLeading?.isActive = !bleed
         imageStripColumnTrailing?.isActive = !bleed
         imageStripBleedLeading?.isActive = bleed

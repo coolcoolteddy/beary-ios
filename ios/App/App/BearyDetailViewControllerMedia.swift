@@ -167,8 +167,11 @@ extension BearyDetailViewController {
         imageStripShouldShow = true
         imagesScrollView.isHidden = false
         // 容器高：完整显示档统一高（条宽 3:4 夹 [216,340]，滑动不跳高），
-        // 横列多图 216。条宽未落位时按屏宽估，layout 后 syncLayout 纠。
-        let estimatedPageWidth = imagesScrollView.bounds.width > 0 ? imagesScrollView.bounds.width : view.bounds.width
+        // 横列多图 216。条宽未落位时按落位后的条宽估：宽屏轮播收进
+        // 600 内容列、按列宽估，窄屏撑满按屏宽估，layout 后 syncLayout 纠。
+        let estimatedPageWidth = imagesScrollView.bounds.width > 0
+            ? imagesScrollView.bounds.width
+            : (BearyDesktop.isWide(view.bounds.width) ? BearyDesktop.columnWidth : view.bounds.width)
         let containerHeight = imageStripFitDisplay
             ? BearyImageStrip.carouselHeight(pageWidth: estimatedPageWidth)
             : BearyImageStrip.height
