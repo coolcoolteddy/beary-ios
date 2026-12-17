@@ -224,7 +224,7 @@ private enum AnnualReportMetrics {
     static let wordCountColWidth: CGFloat = 44
     static let tagColWidth: CGFloat = 62
     static let tagCountColWidth: CGFloat = 40
-    /// 词／标签列上限：长英文词到顶缩字，不把点阵／轨道挤出屏。
+    /// 词／标签列上限：长词到顶换行（最多两行）不缩字，不把点阵／轨道挤出屏。
     static let wordColMaxWidth: CGFloat = 120
     static let tagColMaxWidth: CGFloat = 140
     static let tagTrackMinWidth: CGFloat = 24
@@ -3673,6 +3673,9 @@ private extension BearyAnnualReportViewController {
         cityLabel.translatesAutoresizingMaskIntoConstraints = false
         cityLabel.font = BearyDynamicType.annualReportCityFont()
         cityLabel.adjustsFontForContentSizeCategory = true
+        // 长城市名／大字号最多两行换行，不缩字号。
+        cityLabel.numberOfLines = 2
+        cityLabel.lineBreakMode = .byWordWrapping
         cityLabel.textColor = AnnualReportPalette.ink
         cityLabel.text = top.name
         cityRow.addArrangedSubview(cityLabel)
@@ -3687,9 +3690,8 @@ private extension BearyAnnualReportViewController {
         let cityWave = SquiggleView()
         cityWave.translatesAutoresizingMaskIntoConstraints = false
         cityContainer.addSubview(cityWave)
-        cityLabel.adjustsFontSizeToFitWidth = true
-        cityLabel.minimumScaleFactor = 0.5
         cityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        cityUnit.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             cityRow.topAnchor.constraint(equalTo: cityContainer.topAnchor),
             cityRow.leadingAnchor.constraint(equalTo: cityContainer.leadingAnchor),
@@ -3804,8 +3806,9 @@ private extension BearyAnnualReportViewController {
         wordLabel.translatesAutoresizingMaskIntoConstraints = false
         wordLabel.font = BearyDynamicType.annualReportWordFont()
         wordLabel.adjustsFontForContentSizeCategory = true
-        wordLabel.adjustsFontSizeToFitWidth = true
-        wordLabel.minimumScaleFactor = 0.7
+        // 长词最多两行换行，不缩字号；列宽先让、点阵不挤出屏。
+        wordLabel.numberOfLines = 2
+        wordLabel.lineBreakMode = .byWordWrapping
         wordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         wordLabel.textColor = AnnualReportPalette.ink
         wordLabel.text = word
@@ -3818,8 +3821,8 @@ private extension BearyAnnualReportViewController {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.adjustsFontSizeToFitWidth = true
-        countLabel.minimumScaleFactor = 0.7
+        countLabel.numberOfLines = 1
+        countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.word_doc_count", comment: "") as NSString, docCount) as String
         NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordCountColWidth)])
@@ -3850,6 +3853,8 @@ private extension BearyAnnualReportViewController {
         occ.translatesAutoresizingMaskIntoConstraints = false
         occ.font = BearyDynamicType.annualReportOccFont()
         occ.adjustsFontForContentSizeCategory = true
+        occ.numberOfLines = 1
+        occ.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         occ.textColor = AnnualReportPalette.orangeText
         occ.text = String(format: NSLocalizedString("annual_report.occ_format", comment: ""), totalCount)
         row.addArrangedSubview(occ)
@@ -3867,8 +3872,9 @@ private extension BearyAnnualReportViewController {
         tagLabel.translatesAutoresizingMaskIntoConstraints = false
         tagLabel.font = BearyDynamicType.annualReportTagFont()
         tagLabel.adjustsFontForContentSizeCategory = true
-        tagLabel.adjustsFontSizeToFitWidth = true
-        tagLabel.minimumScaleFactor = 0.7
+        // 长标签最多两行换行，不缩字号；列宽先让、轨道不挤出屏。
+        tagLabel.numberOfLines = 2
+        tagLabel.lineBreakMode = .byWordWrapping
         tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tagLabel.textColor = AnnualReportPalette.ink
         tagLabel.text = String(format: NSLocalizedString("annual_report.tag_format", comment: ""), tag.name)
@@ -3881,8 +3887,8 @@ private extension BearyAnnualReportViewController {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
         countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.adjustsFontSizeToFitWidth = true
-        countLabel.minimumScaleFactor = 0.7
+        countLabel.numberOfLines = 1
+        countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         countLabel.textColor = AnnualReportPalette.gray
         countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("annual_report.word_doc_count", comment: "") as NSString, tag.count) as String
         NSLayoutConstraint.activate([countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagCountColWidth)])
@@ -3891,6 +3897,8 @@ private extension BearyAnnualReportViewController {
         occ.translatesAutoresizingMaskIntoConstraints = false
         occ.font = BearyDynamicType.annualReportOccFont()
         occ.adjustsFontForContentSizeCategory = true
+        occ.numberOfLines = 1
+        occ.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         occ.textColor = AnnualReportPalette.orangeText
         occ.text = String(format: NSLocalizedString("annual_report.occ_format", comment: ""), tag.count)
         row.addArrangedSubview(occ)
