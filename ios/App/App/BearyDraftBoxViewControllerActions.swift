@@ -208,10 +208,37 @@ extension BearyDraftBoxViewController {
         }
     }
 
+    /// 长按菜单（2026-12-17 Li 定删除键不常显）：打开（发布失败行即重试，
+    /// 与整卡点按同路）＋删除，取消垫底；不加新功能。菜单走站内确认
+    /// sheet，删除项挂官方 icon_trash。
+    @objc func draftCardLongPressed(_ sender: UILongPressGestureRecognizer) {
+        guard sender.state == .began,
+              let card = sender.view as? UIButton,
+              let draftValue = cardEntries.first(where: { $0.button === card })?.draftValue else { return }
+        let openTitle = draftValue.lastPublishFailure != nil
+            ? NSLocalizedString("common.retry", comment: "")
+            : NSLocalizedString("draftbox.open", comment: "")
+        // 菜单标题只取摘要首行前段，长正文不撑高 sheet。
+        let menuTitle = String(summaryText(for: draftValue).split(separator: "\n").first ?? "").prefix(30)
+        BearyConfirmSheet.show(from: self, title: String(menuTitle), message: nil, actions: [
+            BearyConfirmSheet.Action(title: openTitle) { [weak self] in
+                guard let strongSelf = self,
+                      let currentCard = strongSelf.cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button else { return }
+                strongSelf.cardTapped(currentCard)
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("draftbox.delete", comment: ""), style: .destructive, handler: { [weak self] in
+                guard let strongSelf = self,
+                      let target = strongSelf.drafts.first(where: { $0.draftId == draftValue.draftId }) else { return }
+                strongSelf.deleteDraft(target)
+            }, iconName: "icon_trash"),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
+    }
+
     /// 本地删卡：从列表移除并只删该篇 v3 草稿；图片文件不动（撤销期内可原样恢复，
     /// 超时后由编辑器侧的孤文件清理承接，不在此处改存储结构）。
-    @objc func deleteTapped(_ sender: UIButton) {
-        guard let draftValue = deleteEntries.value(for: sender) else { return }
+    /// 入口三路共用：左滑过阈值、长按菜单删除、读屏自定义动作。
+    func deleteDraft(_ draftValue: BearyDraft) {
         // 发布后台化：发布中的草稿不许从草稿箱删——只删记录不删文件，
         // 失败后重发即丢正文。拦在动画与 pendingUndos 之前，卡片不动。
         if BearyPublishCenter.shared.isPublishing(draftId: draftValue.draftId) {
@@ -239,10 +266,8 @@ extension BearyDraftBoxViewController {
         // 不再等删盘回调才刷新，否则 B 的退场／删盘未完成时条仍显示 A，
         // 点撤销却取到 B，与显示不一致。
         refreshUndoBar()
-        // A3：删盘先行——卡片只给按压反馈（删除钮自带 bearyAddPressFeedback），
-        // 删盘成功后才收起移除；失败卡片原地不动（见 finishDelete）。
-        // 先禁用删钮与卡片，免得删盘在途时重复进删或点开该卡。
-        sender.isEnabled = false
+        // A3：删盘先行——删盘成功后才收起移除；失败卡片原地不动（见 finishDelete）。
+        // 先禁用卡片，免得删盘在途时重复进删或点开该卡。
         cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button.isUserInteractionEnabled = false
         finishDelete(draftValue: draftValue)
     }
@@ -262,7 +287,7 @@ extension BearyDraftBoxViewController {
             guard strongSelf.pendingUndos.contains(where: { $0.draft.draftId == draftValue.draftId }) else { return }
             if !ok {
                 // 失败：只清本笔的暂存与计时器（撤销条尚未出），不动队列里其余笔；
-                // 内存与卡片都没动过，只需解禁删钮与卡片、摇头＋toast。
+                // 内存与卡片都没动过，只需解禁卡片、摇头＋toast。
                 if let idx = strongSelf.pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }) {
                     strongSelf.pendingUndos[idx].timer?.invalidate()
                     strongSelf.pendingUndos.remove(at: idx)
@@ -278,9 +303,6 @@ extension BearyDraftBoxViewController {
                         guard let strongSelf = self else { return }
                         BearyIconMotion.denyShake(on: cardView, key: "bearyDenyShake")
                     }
-                }
-                if let deleteButton = strongSelf.deleteEntries.button(forID: draftValue.draftId) {
-                    deleteButton.isEnabled = true
                 }
                 strongSelf.showDraftToast(message: BearyRepeatedCopy.deleteFailedRetry)
                 return
@@ -350,7 +372,6 @@ extension BearyDraftBoxViewController {
                 cardEntry.button.removeFromSuperview()
             }
             cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
-            deleteEntries.removeAll(id: draftValue.draftId)
             lostEntries.removeAll(id: draftValue.draftId)
             retryEntries.removeAll(id: draftValue.draftId)
             updateDraftCountLabel()
@@ -432,7 +453,7 @@ extension BearyDraftBoxViewController {
             renderDrafts()
             return
         }
-        // makeCard 会把删除钮／丢失图钮登记进 deleteEntries／lostEntries（与 renderDrafts 同路）。
+        // makeCard 会把丢失图钮登记进 lostEntries（与 renderDrafts 同路）。
         let card = makeCard(for: draftValue)
         let restoredIndex = drafts.firstIndex(where: { $0.draftId == draftValue.draftId }) ?? drafts.count
         // 按草稿在 drafts 里的先后排位，不依赖卡片数组与草稿数组下标对齐。
@@ -515,7 +536,6 @@ extension BearyDraftBoxViewController {
             cardEntry.button.removeFromSuperview()
         }
         cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
-        deleteEntries.removeAll(id: draftValue.draftId)
         lostEntries.removeAll(id: draftValue.draftId)
         updateDraftCountLabel()
     }
