@@ -168,13 +168,12 @@ extension BearyDraftBoxViewController {
 
     func renderDrafts() {
         // 复用未变的旧卡（按 draftId + 签名认领）：旧卡的操作钮登记
-        // （删除/忽略丢失/重试）与 GIF 覆盖层随卡一并保留，只清被
+        // （忽略丢失/重试）与 GIF 覆盖层随卡一并保留，只清被
         // 换掉/消失的卡的覆盖层。
         var reusableCards: [String: (button: UIButton, signature: String)] = [:]
         for entry in cardEntries where reusableCards[entry.draftValue.draftId] == nil {
             reusableCards[entry.draftValue.draftId] = (entry.button, draftCardSignature(entry.draftValue))
         }
-        let oldDeleteEntries = deleteEntries
         let oldLostEntries = lostEntries
         let oldRetryEntries = retryEntries
         let oldOverlays = cardGIFOverlays
@@ -184,7 +183,6 @@ extension BearyDraftBoxViewController {
             arranged.removeFromSuperview()
         }
         cardEntries = []
-        deleteEntries.removeAll()
         lostEntries.removeAll()
         retryEntries.removeAll()
         cardGIFOverlays = [:]
@@ -231,9 +229,6 @@ extension BearyDraftBoxViewController {
                     keptCardIds.insert(ObjectIdentifier(card))
                     if let overlays = oldOverlays[ObjectIdentifier(card)] {
                         cardGIFOverlays[ObjectIdentifier(card)] = overlays
-                    }
-                    if let button = oldDeleteEntries.button(forID: draftValue.draftId) {
-                        deleteEntries.append(button: button, value: draftValue)
                     }
                     if let button = oldLostEntries.button(forID: draftValue.draftId) {
                         lostEntries.append(button: button, value: draftValue)
@@ -319,35 +314,16 @@ extension BearyDraftBoxViewController {
         textColumn.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(textColumn)
 
-        // 删除钮：官方 icon_trash，44×44 热区，灰色弱化（口径不变）。
-        let deleteButton = UIButton(type: .custom)
-        if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 24) {
-            deleteButton.setImage(trashImage, for: .normal)
-        }
-        deleteButton.imageView?.contentMode = .scaleAspectFit
-        deleteButton.tintColor = BearyColors.gray
-        let draftName = titleText
-        deleteButton.accessibilityLabel = draftName.isEmpty
-            ? String(format: NSLocalizedString("draftbox.delete_accessibility_dated", comment: ""), draftTimeText(updatedAtSeconds: draftValue.updatedAt))
-            : String(format: NSLocalizedString("draftbox.delete_accessibility_named", comment: ""), draftName)
-        deleteButton.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            deleteButton.widthAnchor.constraint(equalToConstant: 44),
-            deleteButton.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        deleteButton.addTarget(self, action: #selector(deleteTapped(_:)), for: .touchUpInside)
-        deleteButton.bearyAddPressFeedback()
-        card.addSubview(deleteButton)
-        deleteEntries.append(button: deleteButton, value: draftValue)
-
-        // 丢失图片清除操作只在异常时出现，挂行尾删除钮左侧，不占正常行高。
-        var trailingAnchor = deleteButton.leadingAnchor
+        // 删除键不常显（2026-12-17 Li 定）：左滑过阈值直接删（见 Drag），
+        // 长按出菜单删（见 Actions draftCardLongPressed），行内只留标题＋时间。
+        // 丢失图片清除操作只在异常时出现，挂行尾，不占正常行高。
+        var trailingAnchor = card.trailingAnchor
         if hasUnrecoverableImage(for: draftValue) {
             let lostButton = makeDraftPillButton(title: NSLocalizedString("draftbox.ignore_lost_images", comment: ""), titleColor: BearyColors.gray, font: BearyDynamicType.captionMediumFont(), accessibilityLabel: NSLocalizedString("draftbox.remove_unrecoverable_images_accessibility", comment: ""), action: #selector(clearLostTapped(_:)))
             card.addSubview(lostButton)
             lostEntries.append(button: lostButton, value: draftValue)
             NSLayoutConstraint.activate([
-                lostButton.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -BearySpace.xs),
+                lostButton.trailingAnchor.constraint(equalTo: card.trailingAnchor),
                 lostButton.centerYAnchor.constraint(equalTo: card.centerYAnchor),
             ])
             trailingAnchor = lostButton.leadingAnchor
@@ -356,6 +332,23 @@ extension BearyDraftBoxViewController {
         if draftValue.lastPublishFailure != nil {
             retryEntries.append(button: card, value: draftValue)
         }
+
+        // 左滑露出的删除图标：藏在行尾外侧（alpha 0），拖动时随位移渐显、
+        // 过阈值转红（见 Drag）；静止时不占位、不进读屏。
+        let swipeDeleteIcon = UIImageView(image: BearyIconImages.image(named: "icon_trash", pointSize: 24))
+        swipeDeleteIcon.contentMode = .center
+        swipeDeleteIcon.tintColor = BearyColors.gray
+        swipeDeleteIcon.alpha = 0
+        swipeDeleteIcon.isAccessibilityElement = false
+        swipeDeleteIcon.accessibilityIdentifier = "draftSwipeDeleteIcon"
+        swipeDeleteIcon.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(swipeDeleteIcon)
+        NSLayoutConstraint.activate([
+            swipeDeleteIcon.leadingAnchor.constraint(equalTo: card.trailingAnchor, constant: BearySpace.xs),
+            swipeDeleteIcon.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            swipeDeleteIcon.widthAnchor.constraint(equalToConstant: 44),
+            swipeDeleteIcon.heightAnchor.constraint(equalToConstant: 44),
+        ])
 
         let divider = UIView()
         divider.backgroundColor = BearyColors.line
@@ -366,8 +359,6 @@ extension BearyDraftBoxViewController {
             textColumn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.xs),
             textColumn.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
             textColumn.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
-            deleteButton.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            deleteButton.centerYAnchor.constraint(equalTo: card.centerYAnchor),
             divider.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: card.bottomAnchor),
@@ -378,6 +369,23 @@ extension BearyDraftBoxViewController {
         drag.delegate = self
         card.addGestureRecognizer(drag)
         sheetScrollView.panGestureRecognizer.require(toFail: drag)
+        // 长按出菜单（打开/重试＋删除）：cancelsTouchesInView 默认开，
+        // 长按成立即取消整卡点按，松手不误打开。
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(draftCardLongPressed(_:)))
+        card.addGestureRecognizer(longPress)
+        // 读屏：删除键不常显后，删除走卡片自定义动作，不丢入口。
+        let deleteActionName = titleText.isEmpty
+            ? String(format: NSLocalizedString("draftbox.delete_accessibility_dated", comment: ""), draftTimeText(updatedAtSeconds: draftValue.updatedAt))
+            : String(format: NSLocalizedString("draftbox.delete_accessibility_named", comment: ""), titleText)
+        let draftId = draftValue.draftId
+        card.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: deleteActionName) { [weak self] _ in
+                guard let strongSelf = self,
+                      let target = strongSelf.drafts.first(where: { $0.draftId == draftId }) else { return false }
+                strongSelf.deleteDraft(target)
+                return true
+            },
+        ]
         // 读屏名保留全信息（标题／摘要／时间／状态），视觉减法不减无障碍。
         var nameParts = [NSLocalizedString("settings.data_status.drafts", comment: "")]
         if !titleText.isEmpty { nameParts.append(titleText) }
@@ -492,10 +500,9 @@ extension BearyDraftBoxViewController {
         listStack.removeArrangedSubview(oldCard)
         oldCard.removeFromSuperview()
         cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
-        deleteEntries.removeAll(id: draftValue.draftId)
         lostEntries.removeAll(id: draftValue.draftId)
         retryEntries.removeAll(id: draftValue.draftId)
-        // makeCard 会把删除钮／丢失图钮登记进 deleteEntries／lostEntries（与 renderDrafts 同路），
+        // makeCard 会把丢失图钮登记进 lostEntries（与 renderDrafts 同路），
         // 卡片登记追加在末尾，再挪回旧卡的位置，保持卡片数组与栈内顺序一致。
         let card = makeCard(for: draftValue)
         if let appendedIndex = cardEntries.firstIndex(where: { $0.draftValue.draftId == draftValue.draftId }),
