@@ -863,7 +863,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
         override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
             super.init(style: style, reuseIdentifier: reuseIdentifier)
-            selectionStyle = .default
+            // 不走系统选中灰底，按压反馈由 setHighlighted 的内容淡化承担。
+            selectionStyle = .none
             backgroundColor = BearyColors.bg
             divider.backgroundColor = BearyColors.line
             divider.translatesAutoresizingMaskIntoConstraints = false
@@ -896,6 +897,16 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
 
         required init?(coder: NSCoder) { return nil }
+
+        override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+            super.setHighlighted(highlighted, animated: animated)
+            let apply = { self.contentView.alpha = highlighted ? 0.55 : 1 }
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+            } else {
+                apply()
+            }
+        }
 
         /// 日记文字统一走 inlineAttributedText（[mood:]/[gif:] 记号转内联图，
         /// 不许纯文本贴出）；标题缺失时取正文首行，摘要取下一行。

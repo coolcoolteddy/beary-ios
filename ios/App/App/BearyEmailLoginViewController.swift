@@ -341,7 +341,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeCheckboxBox.translatesAutoresizingMaskIntoConstraints = false
         agreeCheckboxBox.layer.cornerRadius = 6 // beary-lint: allow（22pt 勾选框微元素圆角）
         agreeCheckboxBox.layer.borderWidth = 1.5
-        agreeCheckboxBox.layer.borderColor = BearyColors.gray.cgColor
+        agreeCheckboxBox.layer.bearyDynamicBorderColor = BearyColors.gray
         agreeCheckboxBox.isUserInteractionEnabled = false
         agreeCheckboxCheck.translatesAutoresizingMaskIntoConstraints = false
         agreeCheckboxCheck.image = BearyIconImages.image(named: "icon_check", pointSize: 16)
@@ -554,7 +554,7 @@ final class BearyEmailLoginViewController: UIViewController {
         hasAgreedToLegal.toggle()
         agreeCheckboxCheck.isHidden = !hasAgreedToLegal
         agreeCheckboxBox.backgroundColor = hasAgreedToLegal ? BearyColors.orange : .clear
-        agreeCheckboxBox.layer.borderColor = (hasAgreedToLegal ? BearyColors.orange : BearyColors.gray).cgColor
+        agreeCheckboxBox.layer.bearyDynamicBorderColor = hasAgreedToLegal ? BearyColors.orange : BearyColors.gray
         agreeCheckboxButton.accessibilityTraits = hasAgreedToLegal ? [.button, .selected] : [.button]
         if hasAgreedToLegal {
             agreeErrorLabel.text = nil

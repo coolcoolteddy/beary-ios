@@ -1680,7 +1680,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         button.accessibilityLabel = BearyText.weatherNames[key]
         if key == selectedKey {
             button.layer.borderWidth = 1.5
-            button.layer.borderColor = BearyColors.ink.cgColor
+            button.layer.bearyDynamicBorderColor = BearyColors.ink
             button.accessibilityTraits = [.button, .selected]
             let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 16))
             check.tintColor = BearyColors.ink
