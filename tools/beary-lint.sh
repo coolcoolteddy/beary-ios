@@ -35,6 +35,9 @@
 #   bash tools/beary-lint.sh --diff-file <file> [repo-root]  # 读现成 diff（测试用）
 # 退出码：0 通过；1 发现新增违规；2 用法/取 diff 失败。
 #
+# 纯本地守卫：增量/diff-file 模式末尾连跑 tools/check-local-first.py
+# （口径见规范册《数据同步与远程配置规范 v3》§九），任一红即 exit 1；--full 只盘点不拦。
+#
 # 已知局限（有意收窄，宁漏勿炸）：
 # - 只认字面量数字，不认变量（如 ofSize: size 不拦）。
 # - 间距不拦裸 `constant:`（宽/高约束与间距约束在该位置无法用正则区分）。
@@ -197,13 +200,20 @@ if [ "$MODE" = "full" ]; then
     (cd "$ROOT" && find ios/App/App ios/App/BearyCoreTests -name '*.swift' -print0 2>/dev/null | sort -z > "$LIST_FILE") || exit 2
     if [ ! -s "$LIST_FILE" ]; then echo "beary-lint 存量计量：没有 Swift 文件。" ; exit 0; fi
     (cd "$ROOT" && xargs -0 awk -f "$AWK_FILE" -v MODE=full < "$LIST_FILE")
+    if [ -f "$ROOT/tools/check-local-first.py" ]; then
+        python3 "$ROOT/tools/check-local-first.py" --full "$ROOT"
+    fi
     exit 0
 fi
 
 if [ "$MODE" = "difffile" ]; then
     if [ ! -f "$DIFF_FILE" ]; then echo "找不到 diff 文件：$DIFF_FILE" >&2; exit 2; fi
     awk -f "$AWK_FILE" -v MODE=diff "$DIFF_FILE"
-    exit $?
+    rc=$?
+    if [ -f "$ROOT/tools/check-local-first.py" ]; then
+        python3 "$ROOT/tools/check-local-first.py" --diff-file "$DIFF_FILE" "$ROOT" || rc=1
+    fi
+    exit $rc
 fi
 
 # 增量模式：git diff -U0 <base>...HEAD（i18n-guard 同口径）。
@@ -218,4 +228,8 @@ if [ "$rc" -gt 1 ]; then
     exit 2
 fi
 awk -f "$AWK_FILE" -v MODE=diff "$DIFF_TMP"
-exit $?
+rc=$?
+if [ -f "$ROOT/tools/check-local-first.py" ]; then
+    python3 "$ROOT/tools/check-local-first.py" --base "$BASE" "$ROOT" || rc=1
+fi
+exit $rc
