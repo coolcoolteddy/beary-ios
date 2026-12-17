@@ -52,6 +52,12 @@ final class BearyMCPInboxSync {
     // MARK: - 触发
 
     func kick(userId: Int) {
+        // 仅启用 MCP（本地有未吊销 key 元数据）才拉收件箱/指令；
+        // 未退役账号保留一次存量扫入（退役后非 MCP 用户不再拉）。
+        // 在其他设备新建 key 时，进 MCP 设置页刷新缓存后会再 kick。
+        let hasActiveKey = (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
+            .contains { $0.revokedAt == nil }
+        guard hasActiveKey || !Self.isServerListRetired(userId: userId) else { return }
         // MCP 指令队列与收件箱同触发（登录／回前台），指令侧
         // 自带前台轮询，见 BearyMCPCommandSync。
         BearyMCPCommandSync.shared.kick(userId: userId)

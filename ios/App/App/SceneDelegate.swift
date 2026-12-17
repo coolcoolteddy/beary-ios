@@ -30,8 +30,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         DiagFile.mark("launch")
         // 反馈日志：生命周期只记固定事件名（不含任何用户内容）。
         BearyAppLog.event("app launch")
-        // iCity §12：App 启动记 app_open 事件（fire-and-forget，失败不阻塞、不 toast）。
-        BearyAPI.shared.sendEvent(eventType: "app_open")
+        // 埋点停发（纯本地定版）：不再上报 app_open，本地日志保留。
         // 登出队列补发（数据同步审阅 #8）：上次登出未落定的，下次启动补发。
         BearyLogoutQueue.flush()
         // 离线保存已删（2026-12-07 本地优先收窄）：清掉残留的
@@ -82,7 +81,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // RevenueCat 全替（2026-12-11 Li 定）：冷启动配好 SDK 并按当前登录态
         // 绑身份；续订／退款／过期由 RevenueCat 服务端推到 SDK，权益经 delegate
         // 更新，不再自搭 StoreKit 交易监听与服务端验单。
-        BearyRevenueCat.configure()
+        // 纯游客延后 configure，不建匿名档案；已登录/曾登录冷启动
+        // 照常 configure，续订等异步交易事件有人监听、权益不丢。
+        // 纯游客进 Plus/登录页时由 refreshPlusStatus 补 configure。
+        if SessionManager.shared.isLoggedIn || SessionManager.shared.hasPriorSession {
+            BearyRevenueCat.configure()
+        }
         // P0-3：App 级 reachability 随场景启动（唯一一份 NWPathMonitor；
         // 预取器复用同一份，不再自起。离线横幅由容器订阅变化驱动，
         // 见 BearyChromeViewController.buildOfflineBanner）。
@@ -875,26 +879,10 @@ final class BearyChromeViewController: UIViewController {
         // 本地免登（2026-12-07 Li 定）：从未登录过（保管库空）时 401 只是“无会话”，
         // 不 toast、不弹登录门；会话过期／被踢／被封（保管库仍有账号）时走原口径。
         SessionManager.shared.onUnauthorized = { [weak self] in
+            // 纯本地定版：云端会话过期只提示一次，不切页、不自动
+            // 弹登录；本地照常使用，重登入口在设置/同步页。
             guard let self = self else { return }
-            guard SessionManager.shared.hasPriorSession else { return }
-            BearyHaptics.rejectionWarning()
-            if self.currentPage == .timeline || self.currentPage == .me {
-                self.showPage(.timeline)
-            }
-            self.showToast(message: BearyRepeatedCopy.loginRequired)
-            let triggerPage = self.currentPage
-            // 登录循环修：已有待触发的自动弹登录定时器时不再排队，避免多个 401
-            // 各排一个定时器、关掉一个又弹一个。
-            guard !autoLoginPromptPending else { return }
-            autoLoginPromptPending = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                guard let self = self else { return }
-                self.autoLoginPromptPending = false
-                guard SessionManager.shared.isLoggedIn == false,
-                      self.currentPage == triggerPage,
-                      self.presentedViewController == nil else { return }
-                self.presentLogin()
-            }
+            self.showToast(message: NSLocalizedString("session.cloud_expired_local_ok", comment: ""))
         }
         // G26：refreshMe 网络失败时只 toast，不弹登录页、不按未登录渲染
         //（SessionManager 侧网络失败不发 onUserChanged，currentUser 保持旧值）。

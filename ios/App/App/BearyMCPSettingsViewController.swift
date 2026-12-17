@@ -52,6 +52,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 case .success(let resp):
                     self.keys = resp.keys ?? []
                     self.keysFailed = false
+                    // 本机刚确认有未吊销 key：补拉收件箱（其他设备
+                    // 新建 key 时本机缓存为空，靠进页刷新后 kick）。
+                    if self.keys?.contains(where: { $0.revokedAt == nil }) == true,
+                       let uid = SessionManager.shared.currentUser?.id {
+                        BearyMCPInboxSync.shared.kick(userId: uid)
+                    }
                 case .failure:
                     self.keysFailed = true
                 }

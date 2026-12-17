@@ -109,8 +109,9 @@ extension BearyTrashViewController {
         // 本地读桶路径，差异只在桶不存在不落网络、本地即权威不立快照
         // 标注、不静默刷新（见下方分支）；会话过期（hasPriorSession）
         // 不进本路径，仍走网络首拉保留登录空态。
-        let bucketUid = SessionManager.shared.currentUser?.id
-            ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
+        // 会话过期也读本地桶（纯本地定版），不走网络登录空态。
+        let bucketUid: Int? = SessionManager.shared.currentUser?.id
+            ?? SessionManager.localAccountId
         if let uid = bucketUid {
             let isGuestBucket = SessionManager.shared.currentUser == nil
             // 本地过期清理（阶段3对表第7项）：加载本地桶时按门控保留
@@ -138,8 +139,8 @@ extension BearyTrashViewController {
                     // 读桶期间切号：丢弃本桶结果，不渲染、不静默刷新，
                     // 防跨账号显错桶（静默刷新启动时捕获的 accountId 同理）。
                     // 游客桶同理复验仍是游客态（期间登录即丢弃 −1 桶结果）。
-                    let currentBucketUid = SessionManager.shared.currentUser?.id
-                        ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
+                    let currentBucketUid: Int? = SessionManager.shared.currentUser?.id
+                        ?? SessionManager.localAccountId
                     guard currentBucketUid == uid else { return }
                     guard let localItems = localItems else {
                         if isGuestBucket {
