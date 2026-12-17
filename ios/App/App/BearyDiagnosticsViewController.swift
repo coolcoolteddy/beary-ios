@@ -83,7 +83,8 @@ final class BearyDiagnosticsViewController: UIViewController {
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.isEditable = false
         textView.isSelectable = true
-        textView.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular) // beary-lint: allow
+        textView.font = BearyDynamicType.diagnosticsFont()
+        textView.adjustsFontForContentSizeCategory = true
         textView.textColor = BearyColors.ink
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
@@ -127,7 +128,7 @@ final class BearyDiagnosticsViewController: UIViewController {
     /// 同款 ≥821 门禁——仅 iPad 且宽 ≥821 锁 600 居中，其余全宽减 32（规范 §3 内容列）。
     /// 本页顶栏与正文列原即同宽居中，故共用此值；600 上限不再以独立约束形式存在。
     private func columnWidth(forViewWidth w: CGFloat) -> CGFloat {
-        BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+        BearyDesktop.isWide(w) ? BearyDesktop.columnWidth : max(w - 32, 0)
     }
 
     /// 列宽只由 view.bounds 定；顶栏与正文列在同一入口算出同一目标值、

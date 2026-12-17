@@ -204,10 +204,10 @@ private enum AnnualReportMetrics {
     /// 冷知识天气分段条高 10（圆角取半高药丸）。
     static let weatherBarHeight: CGFloat = 10
     static let seasonGridGap: CGFloat = 12
-    static let seasonCardRadius: CGFloat = 16
+    static let seasonCardRadius: CGFloat = BearyCorners.groupedCard
     static let seasonBarHeight: CGFloat = 3
     static let seasonBarInset: CGFloat = 16
-    static let ticketRadius: CGFloat = 16
+    static let ticketRadius: CGFloat = BearyCorners.groupedCard
     static let ticketMidMargin: CGFloat = 22
     static let ticketMidGap: CGFloat = 12
     static let chipGap: CGFloat = 10
@@ -231,7 +231,7 @@ private enum AnnualReportMetrics {
     static let tagTrackHeight: CGFloat = 8
     static let tagTrackRadius: CGFloat = 4
     static let sectionDotRadius: CGFloat = 3.5
-    static let edgeCardRadius: CGFloat = 18
+    static let edgeCardRadius: CGFloat = BearyCorners.groupedCard
     static let edgeCardPadding: CGFloat = 20
     static let coverBearWidth: CGFloat = 148
     static let coverYearTop: CGFloat = 16
@@ -256,15 +256,15 @@ private enum AnnualReportMetrics {
     static let segRadius: CGFloat = 2
     static let dotGap: CGFloat = 3
     static let dotColumns: Int = 26
-    static let dotCardRadius: CGFloat = 14
+    static let dotCardRadius: CGFloat = BearyCorners.groupedCard
     static let dotCardTopPadding: CGFloat = 13
     static let dotCardSidePadding: CGFloat = 10
     static let dotCardBottomPadding: CGFloat = 11
     static let bandTopPadding: CGFloat = 26
     static let bandBottomPadding: CGFloat = 42
-    static let bandTopRadius: CGFloat = 18
+    static let bandTopRadius: CGFloat = BearyCorners.groupedCard
     static let bookCardTop: CGFloat = 42
-    static let bookCardRadius: CGFloat = 18
+    static let bookCardRadius: CGFloat = BearyCorners.groupedCard
     static let tickHeight: CGFloat = 34
     static let tickGap: CGFloat = 3
     static let tickWidth: CGFloat = 4
@@ -277,7 +277,7 @@ private enum AnnualReportMetrics {
     static let orbitWidth: CGFloat = 150
     static let orbitHeight: CGFloat = 76
     static let photoGridGap: CGFloat = 8
-    static let photoRadius: CGFloat = 10
+    static let photoRadius: CGFloat = BearyCorners.small
     static let photoBorderWidth: CGFloat = 3
     static let cityWaveWidth: CGFloat = 150
     static let cityWaveHeight: CGFloat = 9

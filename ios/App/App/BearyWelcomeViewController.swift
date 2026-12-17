@@ -285,8 +285,7 @@ final class BearyWelcomeViewController: UIViewController {
         title.numberOfLines = 0
         title.textAlignment = .center
         title.textColor = BearyColors.ink
-        title.adjustsFontSizeToFitWidth = true
-        title.minimumScaleFactor = 0.8
+        // 钮文案已可多行换行，不再缩字号。
         content.addArrangedSubview(title)
         button.addSubview(content)
         NSLayoutConstraint.activate([

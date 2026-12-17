@@ -677,7 +677,7 @@ final class BearyMonthlyCharsChartView: UIView {
     }
 
     /// 窄屏判定：12 列 fillEqually、间距 2，列宽 = (总宽 − 11×2) / 12；
-    /// 6 位完整数 9pt 约 30pt，列宽 < 34pt 时常显数字会超列宽。
+    /// 6 位完整数 11pt 约 40pt，列宽 < 34pt 时常显数字会超列宽。
     private func isNarrowChart() -> Bool {
         guard bounds.width > 0 else { return false }
         return (bounds.width - 11 * 2) / 12 < 34
@@ -824,15 +824,17 @@ final class BearyMonthlyCharsChartView: UIView {
             column.accessibilityHint = NSLocalizedString("year_review.chart_hint", comment: "")
             column.accessibilityTraits = .button
             let valueLabel = UILabel()
-            // 12 列固定宽，柱顶数字走等宽数字入口（tabularDigitsFont，9pt）：
-            // 系统放大后由 adjustsFontSizeToFitWidth 收进柱宽；仅选中月显完整数，
-            // 其余过万简写（见 monthValueText）。完整数值走点选浮层（numberFont 12pt
-            // 半粗，见 showValuePopover，审计 ②／④-9）；窄屏默认只留选中月与峰值月
-            // （见 displayValueText）。单行＋按宽自缩＋定高，窄屏留空时不顶柱形。
-            valueLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 9)
+            // 12 列固定宽，柱顶数字走等宽数字入口（tabularDigitsFont，11pt，
+            // 核心字阶最小档）：仅选中月显完整数，其余过万简写（见
+            // monthValueText）。完整数值走点选浮层（见 showValuePopover）；
+            // 窄屏默认只留选中月与峰值月（见 displayValueText）。单行定高，
+            // 窄屏留空时不顶柱形；缩字只作极端字号下收进柱宽的兜底，
+            // 下限 0.75（有效字号不低于约 8.25pt）。
+            valueLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 11)
+            valueLabel.adjustsFontForContentSizeCategory = true
             valueLabel.numberOfLines = 1
             valueLabel.adjustsFontSizeToFitWidth = true
-            valueLabel.minimumScaleFactor = 0.6
+            valueLabel.minimumScaleFactor = 0.75
             valueLabel.textAlignment = .center
             valueLabel.textColor = BearyColors.gray
             valueLabel.text = displayValueText(month: month, value: value, maxValue: maxValue)
@@ -855,11 +857,13 @@ final class BearyMonthlyCharsChartView: UIView {
                 fill.heightAnchor.constraint(equalToConstant: fillHeight),
             ])
             let monthLabel = UILabel()
-            // 月份走 12pt regular scaled（captionFont，审计 ②）；列宽有限时自动缩小、不裁字。
+            // 月份走 captionFont（13pt scaled）；列宽有限时缩字只作兜底，
+            // 下限 0.85，不裁字。
             monthLabel.font = BearyDynamicType.captionFont()
+            monthLabel.adjustsFontForContentSizeCategory = true
             monthLabel.numberOfLines = 1
             monthLabel.adjustsFontSizeToFitWidth = true
-            monthLabel.minimumScaleFactor = 0.7
+            monthLabel.minimumScaleFactor = 0.85
             monthLabel.textAlignment = .center
             monthLabel.textColor = BearyColors.gray
             monthLabel.text = String(format: NSLocalizedString("year_review.month_label", comment: ""), "\(month)")

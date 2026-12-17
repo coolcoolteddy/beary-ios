@@ -1310,9 +1310,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             wordLabel.translatesAutoresizingMaskIntoConstraints = false
             wordLabel.font = BearyDynamicType.heroNameFont()
             wordLabel.adjustsFontForContentSizeCategory = true
-            wordLabel.adjustsFontSizeToFitWidth = true
-            wordLabel.numberOfLines = 1
-            wordLabel.minimumScaleFactor = 0.5
+            // 长词最多两行换行，不缩字号（与年报词标签同口径）。
+            wordLabel.numberOfLines = 2
+            wordLabel.lineBreakMode = .byWordWrapping
             // v12：四季各一色——春粉、夏橙、秋金、冬蓝。
             wordLabel.textColor = seasonWordColor(season)
             wordLabel.textAlignment = .center
@@ -1346,8 +1346,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             tagLabel.translatesAutoresizingMaskIntoConstraints = false
             tagLabel.font = BearyDynamicType.smallSemiboldFont()
             tagLabel.adjustsFontForContentSizeCategory = true
-            tagLabel.adjustsFontSizeToFitWidth = true
-            tagLabel.minimumScaleFactor = 0.8
+            // 长标签最多两行换行，不缩字号；列宽先让、轨道不挤出屏。
+            tagLabel.numberOfLines = 2
+            tagLabel.lineBreakMode = .byWordWrapping
             tagLabel.textColor = BearyColors.ink
             tagLabel.text = "#" + tag.name
             tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
@@ -1358,8 +1359,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             countLabel.translatesAutoresizingMaskIntoConstraints = false
             countLabel.font = BearyDynamicType.annualPaperSecondaryFont()
             countLabel.adjustsFontForContentSizeCategory = true
-            countLabel.adjustsFontSizeToFitWidth = true
-            countLabel.minimumScaleFactor = 0.7
+            countLabel.numberOfLines = 1
+            countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             countLabel.textColor = BearyColors.gray
             countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(tag.count)")
             countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
@@ -1418,9 +1419,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             string: " · " + String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(topCity.count)"),
             attributes: [.font: BearyDynamicType.smallSemiboldFont()]
         ))
+        // 长城市名换行不缩字号（与年报城市同口径）。
         cityNumberLabel.numberOfLines = 0
-        cityNumberLabel.adjustsFontSizeToFitWidth = true
-        cityNumberLabel.minimumScaleFactor = 0.7
+        cityNumberLabel.lineBreakMode = .byWordWrapping
         cityNumberLabel.attributedText = cityText
         let cityLabel = UILabel()
         cityLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1529,8 +1530,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
         monthLabel.translatesAutoresizingMaskIntoConstraints = false
         monthLabel.font = BearyDynamicType.annualPaperCaptionFont()
         monthLabel.adjustsFontForContentSizeCategory = true
-        monthLabel.adjustsFontSizeToFitWidth = true
-        monthLabel.minimumScaleFactor = 0.75
+        // 月份名最多两行换行，不缩字号。
+        monthLabel.numberOfLines = 2
+        monthLabel.lineBreakMode = .byWordWrapping
         monthLabel.textColor = BearyColors.gray
         monthLabel.textAlignment = .center
         monthLabel.text = monthName(month)
@@ -1539,7 +1541,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let button = UIButton(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.backgroundColor = FancyV12.card
-            button.layer.cornerRadius = 10 // beary-lint: allow
+            button.layer.cornerRadius = BearyCorners.small
             button.clipsToBounds = true
             button.heightAnchor.constraint(equalTo: button.widthAnchor).isActive = true
             button.accessibilityLabel = String(format: NSLocalizedString("year_review.fancy.photo_month_accessibility", comment: ""), monthName(month))
@@ -1574,7 +1576,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let empty = DashedBorderView()
             empty.translatesAutoresizingMaskIntoConstraints = false
             empty.backgroundColor = FancyV12.card
-            empty.layer.cornerRadius = 10 // beary-lint: allow
+            empty.layer.cornerRadius = BearyCorners.small
             empty.heightAnchor.constraint(equalTo: empty.widthAnchor).isActive = true
             empty.isAccessibilityElement = true
             empty.accessibilityLabel = String(format: NSLocalizedString("year_review.fancy.photo_month_empty_accessibility", comment: ""), monthName(month))
@@ -1604,7 +1606,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.backgroundColor = FancyV12.card
-        button.layer.cornerRadius = 18 // beary-lint: allow
+        button.layer.cornerRadius = BearyCorners.groupedCard
         button.layer.borderWidth = 1
         button.layer.borderColor = FancyV12.cardBorder.cgColor
         // v12：暖色柔影（mockup：0 8 26 rgba(180,120,60,.10)），阴影要露出来所以不裁剪。
@@ -2040,7 +2042,7 @@ private final class DashedBorderView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         shapeLayer.frame = bounds
-        shapeLayer.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 10).cgPath // beary-lint: allow
+        shapeLayer.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: BearyCorners.small).cgPath
     }
 }
 
