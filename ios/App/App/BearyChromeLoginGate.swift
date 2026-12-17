@@ -127,8 +127,23 @@ extension BearyChromeViewController {
                 self?.showPage(.timeline)
             }
         }
-        // C2：设置页通用组内「使用指南」行 → 教程重播页（原齿轮菜单项迁移）。
+        // C2：设置页「新手引导重播」行 → 教程重播页（原齿轮菜单项迁移）。
         vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
+        // 使用指南六节的页外落点：设置页已先 dismiss，容器直达
+        // 编辑器／暗格（Face ID 门在 presentArchived 内）／回顾页。
+        vc.onGuideDestination = { [weak self] destination in
+            guard let self = self else { return }
+            switch destination {
+            case .write:
+                self.presentComposer()
+            case .vault:
+                self.presentArchived()
+            case .review:
+                self.showPage(.me)
+            case .sync, .importExport, .agent:
+                break
+            }
+        }
         vc.onAccountDeleted = { [weak self, weak vc] in
             // 注销清本机该账号数据（审计 C8-5）：须在 signOutLocally
             // 清掉 currentUser 之前拿到账号 id。
