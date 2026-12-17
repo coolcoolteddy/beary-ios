@@ -481,8 +481,9 @@ final class BearyThreeDotsView: UIView {
     }
 }
 
-/// 信息流底部脚部：加载中 3 个跳动小圆点；到底显示“没有更多了”；
-/// 分页失败显示可点重试。调用方按状态显隐（hidden 时高 0）。
+/// 信息流底部脚部：加载中 3 个跳动小圆点；到底只留小物件＋橙色
+/// 手绘波浪线小记号（2026-12-17 Li 选 A，去文字）；分页失败显示
+/// 可点重试。调用方按状态显隐（hidden 时高 0）。
 final class BearyLoadMoreFooterView: UIView {
 
     enum State {
@@ -498,8 +499,33 @@ final class BearyLoadMoreFooterView: UIView {
 
     private let dotsStack = UIStackView()
     private var dots: [UIView] = []
-    private let endLabel = UILabel()
+    private let endMark = UIView()
+    private var floatingViews: [UIImageView] = []
     private let retryButton = BearyHit44Button(type: .system)
+
+    /// 到底小物件：星芒居中品牌橙，小星／铅笔中性灰半透明；
+    /// 漂浮口径同空态规范（位移 ≤4pt、单程 1.6／1.8／2.0 秒
+    /// 错相位往返，减动效／离窗／退后台冻结静态位）。
+    private struct FloatingSpec {
+        let iconName: String
+        let size: CGFloat
+        let centerX: CGFloat
+        let centerY: CGFloat
+        let isOrange: Bool
+        let alpha: CGFloat
+        let duration: TimeInterval
+        let delay: TimeInterval
+        let driftX: CGFloat
+    }
+
+    private static let floatingSpecs: [FloatingSpec] = [
+        FloatingSpec(iconName: "icon_sparkles", size: 18, centerX: 0, centerY: -12,
+                     isOrange: true, alpha: 0.9, duration: 1.6, delay: 0, driftX: 1.5),
+        FloatingSpec(iconName: "icon_star_fill", size: 12, centerX: -30, centerY: -5,
+                     isOrange: false, alpha: 0.45, duration: 1.8, delay: 0.45, driftX: -1.5),
+        FloatingSpec(iconName: "icon_edit", size: 13, centerX: 31, centerY: -4,
+                     isOrange: false, alpha: 0.38, duration: 2.0, delay: 0.9, driftX: 1),
+    ]
 
     private(set) var state: State = .hidden
 
@@ -525,13 +551,8 @@ final class BearyLoadMoreFooterView: UIView {
         dotsStack.alignment = .center
         dotsStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dotsStack)
-        endLabel.text = NSLocalizedString("common.no_more", comment: "")
-        endLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
-        endLabel.adjustsFontForContentSizeCategory = true
-        endLabel.textColor = BearyColors.gray
-        endLabel.textAlignment = .center
-        endLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(endLabel)
+        buildEndMark()
+        addSubview(endMark)
         retryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
         retryButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -542,24 +563,104 @@ final class BearyLoadMoreFooterView: UIView {
         NSLayoutConstraint.activate([
             dotsStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             dotsStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            endLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            endLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            endMark.centerXAnchor.constraint(equalTo: centerXAnchor),
+            endMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            endMark.widthAnchor.constraint(equalToConstant: 96),
+            endMark.heightAnchor.constraint(equalToConstant: 44),
             retryButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             retryButton.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         // 初始态 hidden：三个子视图先全部藏起（setState(.hidden) 在 state
         // 已是 .hidden 时直接返回，不会再藏一遍）。
         dotsStack.isHidden = true
-        endLabel.isHidden = true
+        endMark.isHidden = true
         retryButton.isHidden = true
         setState(.hidden)
         // 审计 ③-6 同缺口：圆点跳动同样是无限循环＋一次性减动效快照，
         // 运行中开关减动效不会实时响应；与骨架扫光同支修（与
         // BearyWebRingSpinnerView 同口径）。
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(floatingEnvironmentChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(floatingEnvironmentChanged), name: UIApplication.willResignActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopFloating()
+        } else if state == .end {
+            startFloatingIfNeeded()
+        }
+    }
+
+    private func buildEndMark() {
+        endMark.backgroundColor = .clear
+        endMark.isUserInteractionEnabled = false
+        endMark.translatesAutoresizingMaskIntoConstraints = false
+        // 无可见文字，读屏仍报到底语义；小物件本身不停靠。
+        endMark.isAccessibilityElement = true
+        endMark.accessibilityLabel = NSLocalizedString("common.no_more", comment: "")
+        for spec in Self.floatingSpecs {
+            let floating = UIImageView(
+                image: BearyIconImages.image(named: spec.iconName, pointSize: spec.size))
+            floating.tintColor = spec.isOrange ? BearyColors.orange : BearyColors.gray
+            floating.alpha = spec.alpha
+            floating.contentMode = .scaleAspectFit
+            floating.isUserInteractionEnabled = false
+            floating.isAccessibilityElement = false
+            floating.translatesAutoresizingMaskIntoConstraints = false
+            endMark.addSubview(floating)
+            floatingViews.append(floating)
+            NSLayoutConstraint.activate([
+                floating.centerXAnchor.constraint(
+                    equalTo: endMark.centerXAnchor, constant: spec.centerX),
+                floating.centerYAnchor.constraint(
+                    equalTo: endMark.centerYAnchor, constant: spec.centerY),
+                floating.widthAnchor.constraint(equalToConstant: spec.size),
+                floating.heightAnchor.constraint(equalToConstant: spec.size),
+            ])
+        }
+        let wavy = BearyEndWavyLineView()
+        endMark.addSubview(wavy)
+        NSLayoutConstraint.activate([
+            wavy.centerXAnchor.constraint(equalTo: endMark.centerXAnchor),
+            wavy.centerYAnchor.constraint(equalTo: endMark.centerYAnchor, constant: 12),
+            wavy.widthAnchor.constraint(equalToConstant: 64),
+            wavy.heightAnchor.constraint(equalToConstant: 8),
+        ])
+    }
+
+    @objc private func floatingEnvironmentChanged() {
+        stopFloating()
+        if state == .end { startFloatingIfNeeded() }
+    }
+
+    private func startFloatingIfNeeded() {
+        stopFloating()
+        guard state == .end, window != nil, !isHidden, !endMark.isHidden,
+              UIApplication.shared.applicationState == .active,
+              BearyMotion.animated(true) else { return }
+        for (index, floating) in floatingViews.enumerated() {
+            let spec = Self.floatingSpecs[index]
+            UIView.animate(withDuration: spec.duration, delay: spec.delay,
+                           options: [.curveEaseInOut, .autoreverse, .repeat,
+                                     .allowUserInteraction],
+                           animations: {
+                floating.transform = CGAffineTransform(
+                    translationX: spec.driftX, y: -3)
+            })
+        }
+    }
+
+    private func stopFloating() {
+        for (index, floating) in floatingViews.enumerated() {
+            floating.layer.removeAllAnimations()
+            floating.transform = .identity
+            floating.alpha = Self.floatingSpecs[index].alpha
+        }
+    }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -570,14 +671,17 @@ final class BearyLoadMoreFooterView: UIView {
     func setState(_ newState: State) {
         guard newState != state else {
             if newState == .loading { startDots() }
+            if newState == .end { startFloatingIfNeeded() }
             return
         }
         state = newState
         stopDots()
+        stopFloating()
         BearyMotion.setHidden(newState != .loading, on: dotsStack)
-        BearyMotion.setHidden(newState != .end, on: endLabel)
+        BearyMotion.setHidden(newState != .end, on: endMark)
         BearyMotion.setHidden(newState != .failed, on: retryButton)
         if newState == .loading { startDots() }
+        if newState == .end { startFloatingIfNeeded() }
     }
 
     private func startDots() {
@@ -607,10 +711,79 @@ final class BearyLoadMoreFooterView: UIView {
     @objc private func reduceMotionChanged() {
         if UIAccessibility.isReduceMotionEnabled {
             stopDots()
-        } else {
-            guard state == .loading, window != nil else { return }
-            startDots()
+            stopFloating()
+        } else if window != nil {
+            if state == .loading { startDots() }
+            if state == .end { startFloatingIfNeeded() }
         }
+    }
+}
+
+/// 到底橙色手绘波浪线：2.5 个缓波、逐段振幅微差（同抽屉选中
+/// 下划线口径缩小），不做几何对称小碎波。装饰不交互不停靠。
+private final class BearyEndWavyLineView: UIView {
+    private let lineLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        lineLayer.fillColor = UIColor.clear.cgColor
+        lineLayer.lineWidth = 2
+        lineLayer.lineCap = .round
+        lineLayer.lineJoin = .round
+        updateLineColor()
+        layer.addSublayer(lineLayer)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        lineLayer.frame = bounds
+        lineLayer.path = wavyPath().cgPath
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            updateLineColor()
+        }
+    }
+
+    private func updateLineColor() {
+        lineLayer.strokeColor = BearyColors.orange
+            .resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func wavyPath() -> UIBezierPath {
+        let path = UIBezierPath()
+        let inset = lineLayer.lineWidth / 2
+        let width = bounds.width - lineLayer.lineWidth
+        guard width > 0 else { return path }
+        let centerY = bounds.height / 2
+        let fractions: [CGFloat] = [0, 0.18, 0.39, 0.58, 0.79, 1]
+        let amplitudes: [CGFloat] = [0, -1, 0.85, -1.15, 0.7, -0.35]
+        var points: [CGPoint] = []
+        for index in fractions.indices {
+            points.append(CGPoint(
+                x: inset + width * fractions[index],
+                y: centerY + amplitudes[index] * 1.4 - fractions[index]))
+        }
+        path.move(to: points[0])
+        for index in 1..<points.count {
+            let peak = points[index]
+            if index == points.count - 1 {
+                path.addQuadCurve(to: peak, controlPoint: peak)
+            } else {
+                let mid = CGPoint(x: (peak.x + points[index + 1].x) / 2,
+                                  y: (peak.y + points[index + 1].y) / 2)
+                path.addQuadCurve(to: mid, controlPoint: peak)
+            }
+        }
+        return path
     }
 }
 
