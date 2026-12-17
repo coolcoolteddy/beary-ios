@@ -1130,9 +1130,12 @@ private final class BearyEnvelopeStackView: UIView {
         topFace.addLine(to: CGPoint(x: x0 + inset, y: y0 + thick))
         topFace.close()
 
-        let fillA = dark ? UIColor(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 28.0 / 255.0, alpha: 1) : UIColor.white
-        let fillB = dark ? UIColor(red: 32.0 / 255.0, green: 32.0 / 255.0, blue: 39.0 / 255.0, alpha: 1) : UIColor(red: 241.0 / 255.0, green: 241.0 / 255.0, blue: 244.0 / 255.0, alpha: 1)
-        let topFill = dark ? UIColor(red: 35.0 / 255.0, green: 35.0 / 255.0, blue: 42.0 / 255.0, alpha: 1) : UIColor(red: 252.0 / 255.0, green: 252.0 / 255.0, blue: 253.0 / 255.0, alpha: 1)
+        // 信封面三色走 BearyColors token（值不变）；位图按 dark 入参画，
+        // 以对应 trait 解析动态色，深浅切换重建时不串色。
+        let tileTrait = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        let fillA = BearyColors.welcomeEnvelopeFillA.resolvedColor(with: tileTrait)
+        let fillB = BearyColors.welcomeEnvelopeFillB.resolvedColor(with: tileTrait)
+        let topFill = BearyColors.welcomeEnvelopeTopFill.resolvedColor(with: tileTrait)
         let lineColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(dark ? lineAlpha * 0.8 : lineAlpha)
         let flapColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(max(0.04, lineAlpha - 10.0 / 255.0) * (dark ? 0.8 : 1))
         let seamColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(24.0 / 255.0 * (dark ? 0.8 : 1))

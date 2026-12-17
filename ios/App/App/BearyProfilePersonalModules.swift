@@ -31,17 +31,9 @@ enum BearyProfileThemeTint {
         case .ink:
             return BearyColors.bg
         case .warmOrange:
-            return UIColor { trait in
-                trait.userInterfaceStyle == .dark
-                    ? UIColor(red: 42.0 / 255.0, green: 23.0 / 255.0, blue: 0, alpha: 1)
-                    : UIColor(red: 1, green: 0.945, blue: 0.878, alpha: 1)
-            }
+            return BearyColors.profileThemeWarmBackground
         case .calmBlue:
-            return UIColor { trait in
-                trait.userInterfaceStyle == .dark
-                    ? UIColor(red: 10.0 / 255.0, green: 26.0 / 255.0, blue: 46.0 / 255.0, alpha: 1)
-                    : UIColor(red: 0.918, green: 0.953, blue: 1, alpha: 1)
-            }
+            return BearyColors.profileThemeCalmBackground
         }
     }
 }
