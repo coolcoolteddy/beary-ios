@@ -168,7 +168,18 @@ enum BearyCloudKitRecord {
     static func entry(from record: CKRecord) -> Entry? {
         guard record.recordType == RecordType.entry,
               let entryId = string(record, "entryId"), !entryId.isEmpty,
-              let createdAt = int64(record, "createdAt") else { return nil }
+              let rawCreatedAt = int64(record, "createdAt") else { return nil }
+        // 存量修复：旧版发布误把可见性旗标 published（0／1）当
+        // 毫秒时间写进 createdAt，篇沉到 1970 年看不见。字段
+        // 不像毫秒时间戳时改用记录在云上的创建时间回正。
+        let createdAt: Int64
+        if rawCreatedAt > 1_000_000_000_000 {
+            createdAt = rawCreatedAt
+        } else if let recordCreated = record.creationDate {
+            createdAt = Int64(recordCreated.timeIntervalSince1970 * 1000)
+        } else {
+            createdAt = rawCreatedAt
+        }
         var dict: [String: Any] = ["id": entryId, "createdAt": createdAt]
         if let content = string(record, "content") { dict["content"] = content }
         if let title = string(record, "title") { dict["title"] = title }
@@ -185,7 +196,9 @@ enum BearyCloudKitRecord {
         if let locationStreet = string(record, "locationStreet") { dict["locationStreet"] = locationStreet }
         if let quoteId = string(record, "quoteId") { dict["quoteId"] = quoteId }
         if let tzName = string(record, "tzName") { dict["tzName"] = tzName }
-        if let updatedAt = int64(record, "updatedAt") { dict["updatedAt"] = updatedAt }
+        if let updatedAt = int64(record, "updatedAt") {
+            dict["updatedAt"] = updatedAt > 1_000_000_000_000 ? updatedAt : createdAt
+        }
         if let images = stringArray(record, "images") { dict["images"] = images }
         if let imageDimsJSON = string(record, "imageDims"),
            let imgDims = decodeJSONDictionary(imageDimsJSON, as: [String: [Int]].self) {

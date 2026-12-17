@@ -1372,7 +1372,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 return
             }
             let entryId = BearyWebDAVIdMap.davId(forClientReq: clientReq)
-            let createdAt = Self.createdAtMs(date: date, timeZoneName: timeZoneName, published: published)
+            let createdAt = Self.createdAtMs(date: date, timeZoneName: timeZoneName)
             guard let entry = Self.entryFromPublishParams(
                 content: content, images: images, weather: weather, quoteId: quoteId,
                 mentionedUserId: mentionedUserId, title: title, clientReq: clientReq,
@@ -2251,10 +2251,10 @@ final class BearyWebDAVSync: BearySyncTransport {
         return entry
     }
 
-    /// 与 BearyCloudKitSync.createdAtMs 同款：published 优先，其次
-    /// date 当天中午，否则现在。
-    private static func createdAtMs(date: String?, timeZoneName: String?, published: Int?) -> Int {
-        if let published { return published }
+    /// 与 BearyCloudKitSync.createdAtMs 同款：date 当天中午，
+    /// 否则现在。published 是可见性旗标（0／1），不是时间戳，
+    /// 误用会让新篇 createdAt 落成 0／1 沉到 1970 年。
+    private static func createdAtMs(date: String?, timeZoneName: String?) -> Int {
         if let date, let noon = noonMs(of: date, timeZoneName: timeZoneName) { return noon }
         return Int(Date().timeIntervalSince1970 * 1000)
     }
