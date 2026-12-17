@@ -31,9 +31,9 @@ extension BearyComposerViewController {
         if uploadedVideo()?.key != entry.videoKey { return true }
         if videoItem != nil && uploadedVideo() == nil { return true }
         if selectedTags != originalTags { return true }
-        // 引用：补拉在途/失败时 lockedQuote 尚未回填（nil），此时不判脏——
-        // 否则打开即误判改过，退出会误弹丢弃提示；重试成功回填后即恢复准确。
-        if !editQuoteFetchInFlight && !editQuoteFetchFailed && lockedQuote?.entryId != originalQuoteId() { return true }
+        // 引用：按 id 比（补审 2 占位 id 即原 id，没动过不判
+        // 脏；用户清掉／换篇才算改动，后台补拉在途不影响）。
+        if lockedQuote?.entryId != originalQuoteId() { return true }
         return false
     }
 
@@ -286,10 +286,10 @@ extension BearyComposerViewController {
         autoFillWeatherIfNeeded()
     }
 
-    /// 检查点引用换篇恢复：先查本机桶（媒体迁移片4），查不
-    /// 到且非本地篇才按 id 拉被引篇，按选引用页同款字段重建
-    /// lockedQuote；失败时立 editQuoteFetchFailed 禁保存（防
-    /// 误清引用），检查点留盘不删，下次重进编辑器可再问恢复。
+    /// 检查点引用换篇恢复：先查本机桶（媒体迁移片4／补审
+    /// 2），命中按选引用页同款字段重建 lockedQuote；查不到
+    /// 保留检查点 quoteId 占位，不禁保存、不拉服务器，保存
+    /// 时按占位 id 落盘（见 commitEditSave）。
     func restoreCheckpointQuote(quoteId: String) {
         // 媒体迁移片4：被引篇在本机桶查得到就本地重建，不走
         // 服务端补拉（待同步／只留本机／游客篇的引用服务端
@@ -302,10 +302,12 @@ extension BearyComposerViewController {
             updatePublishState()
             return
         }
-        // 本地先行（批2 C）：本机查不到也不补拉服务端、不禁保存——
-        // 保留原 quoteId 占位，保存时不误清（见 commitEditSave
-        // 引用保留口径）；引用篇之后同步进本地桶即可正常显示。
-        _ = isGuestLocalEdit
+        // 本地先行（批2 C／补审 2）：本机查不到也不补拉服务
+        // 端、不禁保存——lockedQuote 换成检查点 quoteId 占位
+        // （不能留旧引用冒充换篇结果），保存时按占位 id 保留；
+        // 引用篇之后同步进本地桶即可正常显示。
+        lockedQuote = SelectedQuote(entryId: quoteId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
+        editQuoteClearedByUser = false
         editQuoteFetchFailed = false
         pendingCheckpointQuoteId = nil
         refreshQuoteSection()
@@ -619,12 +621,8 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("repeated.saving", comment: ""))
             return
         }
-        // 补拉在途/失败：保存钮已由 updatePublishState 禁用，此处再拦一道
-        // （防按钮态竞态），不发 PUT——此时回填未完成，发 PUT 会误清原引用与原图。
-        if isEditMode && (editQuoteFetchFailed || editQuoteFetchInFlight) {
-            showToast(message: editQuoteFetchFailed ? NSLocalizedString("composer.quote.load_failed_save_retry", comment: "") : NSLocalizedString("composer.quote.loading_save_later", comment: ""))
-            return
-        }
+        // 补审 2：引用体缺失占位／后台补拉在途都不拦保存——
+        // quoteId 已保留，commitEditSave 未主动清即原样保留。
         // 发布门（片1）：只留本机篇、游客本地篇编辑、游客新建
         // 本地发布都跳过登录门——游客发布落本地 -1 桶，登录
         // 不是写日记的前提。authUnknown 仍 toast 拦截（身份未
@@ -1223,13 +1221,22 @@ extension BearyComposerViewController {
         updated.locationCity = selectedLocation?.city
         updated.locationStreet = selectedLocation?.street
         updated.quoteId = lockedQuote?.entryId
-        if lockedQuote == nil, !editQuoteClearedByUser, let originalQuoteId = editingEntry?.quoteId,
-           guestLocal || isPendingLocalEdit || editingEntry?.isDeviceOnly == true {
-            // 本地篇引用体没补拉（服务端无此 id／本篇不上云），
-            // lockedQuote 为空不等于用户清了引用：原
-            // quoteId／quote 原样保留，不误清。
+        if lockedQuote == nil, !editQuoteClearedByUser,
+           let originalQuoteId = editingEntry?.quoteId ?? editingEntry?.quote?.id {
+            // 补审 2 保留口径扩到未主动清：lockedQuote 为空
+            // 且用户没亲手清过（游客／待同步／只留本机／登录
+            // 态同口径），原 quoteId／quote 原样保留，不误清。
             updated.quoteId = originalQuoteId
             updated.quote = editingEntry?.quote
+        } else if let locked = lockedQuote, locked.isDeleted == false,
+                  locked.isUnavailable || locked.isPendingVerification {
+            // 占位引用（引用体本机查不到）：只保留 quoteId，
+            // 不拿空正文盖掉原 quote 快照；占位即原引用时原
+            // 快照原样保留，检查点换篇占位则 quote 置空待同步
+            // 进本地桶后按 id 显示。
+            updated.quoteId = locked.entryId
+            updated.quote = locked.entryId == (editingEntry?.quoteId ?? editingEntry?.quote?.id)
+                ? editingEntry?.quote : nil
         } else if let locked = lockedQuote, locked.isDeleted == false {
             updated.quote = Quote(
                 id: locked.entryId,

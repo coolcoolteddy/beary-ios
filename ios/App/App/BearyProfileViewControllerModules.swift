@@ -287,8 +287,10 @@ extension BearyProfileViewController {
     }
 
     func scheduleModulesRefresh() {
-        // 本页只显本人模块：语料 = 本地桶（账号桶／游客 -1 桶）∪ 服务端
-        // author 全量分页。游客只读本地、不发网络。
+        // 本页只显本人模块（补审 4 本地先行）：先读本地桶判
+        // 完整性，本地完整不打服务器；非云路线本地不完整只
+        // 本地部分态；只有 Beary 云路线且本地不完整才走服务
+        // 端 author 全量分页补齐。游客只读本地、不发网络。
         guard let profileId = viewerUserIdValue else { return }
         // 14：本轮加载中（含首次加载）置加载旗，加载行据此显“加载中…”；
         // 完成 / 失败时各分支复位。renderModules 未到齐分支据此先显
@@ -323,46 +325,87 @@ extension BearyProfileViewController {
         }
         modulesGeneration += 1
         let generation = modulesGeneration
+        // 服务器分页不在此处无条件启动：等本地读完判完整性
+        // 后再决定（见 loadLocalModulesCorpus），登录态不再
+        // 每次进页全量翻服务器。
         loadLocalModulesCorpus(generation: generation, profileId: profileId)
-        guard !isGuestProfile else { return }
-        loadModulesPage(before: nil, beforeId: nil, accumulated: [], seenIds: [], generation: generation)
     }
 
-    /// 本地源：读本地桶全量（DiaryBookStore.localEntries，与合集／标签
-    /// 同口径：完整快照优先、不完整退可读日并集）。无完整性标记时为空
-    /// ——标记自愈归本地桶完整性那片，本处不另建标记。读盘走后台，
-    /// 代次／目标守卫防切账号后旧桶回填。
+    /// 本地源＋完整性判定（补审 4，照 #3722 口径）：完整
+    /// 存档（loadAllEntries 认完成标记）即本地完整；不完整
+    /// 退可读日并集（与 DiaryBookStore.localEntries 同口径，
+    /// 此处内联以免全量读两遍）。读盘走后台，代次／目标
+    /// 守卫防切账号后旧桶回填。判定后分三路：
+    /// 本地完整 → 本地为准到齐，不打服务器；
+    /// 非云路线不完整 → 只本地部分态，不打服务器；
+    /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
+    /// pastSelf 同步与语料分页解耦：本地两路都独立触发
+    /// pastSelfSyncFromServer（其内自带云路线门），停分页
+    /// 不误停 pastSelf。
     func loadLocalModulesCorpus(generation: Int, profileId: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let local = BearyDiaryBookStore.localEntries(accountId: profileId)
+            let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
+            let local = completeEntries
+                ?? BearyEntrySyncStore.loadReadableEntries(
+                    accountId: profileId, requireCompletionMarker: false) ?? []
+            let localComplete = completeEntries != nil
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
                       profileId == strongSelf.modulesProfileId else { return }
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
-                strongSelf.mergeModulesCorpus()
                 if strongSelf.isGuestProfile {
                     // 游客语料只有本地源：读完即到齐（空桶亦然，全卡隐藏、
                     // 只剩地图行），不置失败／部分态、不给重试行。
+                    strongSelf.modulesServerCorpus = []
+                    strongSelf.mergeModulesCorpus()
                     strongSelf.modulesCorpusComplete = true
                     strongSelf.modulesCorpusPartial = false
                     strongSelf.modulesLoadFailed = false
                     strongSelf.modulesRetrying = false
                     strongSelf.renderModules()
-                } else if strongSelf.modulesCorpusComplete {
-                    // 本地晚于服务端到齐：重并集后重渲染，本地独有篇补进
-                    // 各模块，快照随新聚合更新。
+                    return
+                }
+                if localComplete {
+                    // 本地完整：整表以本地为准（旧服务端语料清掉，
+                    // 本地已删／暗格的旧行一并纠正），不发服务器
+                    // 请求；快照随本地聚合更新。
+                    strongSelf.modulesServerCorpus = []
+                    strongSelf.mergeModulesCorpus()
+                    strongSelf.modulesCorpusComplete = true
+                    strongSelf.modulesCorpusPartial = false
+                    strongSelf.modulesLoadFailed = false
+                    strongSelf.modulesRetrying = false
+                    strongSelf.modulesAutoRetryUsed = false
                     strongSelf.renderModules()
                     strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
-                } else if strongSelf.modulesLoadFailed || strongSelf.modulesCorpusPartial {
+                    strongSelf.pastSelfSyncFromServer(generation: generation)
+                    return
+                }
+                guard BearySyncRouter.allowsBearyServerSync(accountId: profileId) else {
+                    // 非云路线本地不完整：只本地部分态（重试行
+                    // 明示未完整，不冒充全量），不向 Beary 服务
+                    // 器翻页补旧篇——非云路线的旧篇由同步路带回
+                    // 本地桶后再完整。旧服务端语料清掉，只认本地。
+                    strongSelf.modulesServerCorpus = []
+                    strongSelf.mergeModulesCorpus()
+                    strongSelf.modulesCorpusComplete = false
+                    strongSelf.modulesCorpusPartial = true
+                    strongSelf.modulesLoadFailed = false
+                    strongSelf.modulesRetrying = false
                     strongSelf.renderModules()
-                } else if !strongSelf.modulesCorpus.isEmpty {
-                    // 服务端在途、本地先到：部分态先画本地语料，重试行
-                    // 明示未完整，服务端到齐后替换为并集全量。
+                    strongSelf.pastSelfSyncFromServer(generation: generation)
+                    return
+                }
+                // 云路线本地不完整：旧口径服务端分页补齐；本地
+                // 先到先部分态画本地语料，服务端到齐后并集全量。
+                strongSelf.mergeModulesCorpus()
+                if !strongSelf.modulesCorpus.isEmpty {
                     strongSelf.modulesCorpusPartial = true
                     strongSelf.renderModules()
                 }
+                strongSelf.loadModulesPage(before: nil, beforeId: nil, accumulated: [], seenIds: [], generation: generation)
             }
         }
     }
