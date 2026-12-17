@@ -347,7 +347,11 @@ extension BearyChromeViewController {
         // 此前是实色橙底＋L1 三层影（深色另带 0.5pt 白边），读作套了一层
         // 玻璃壳——玻璃钮不叠多层影，L1 与白边一并去掉，分离感靠玻璃
         // 自身边缘。onBrand ＋ 不变（橙底前景走 onBrand，白字在橙底上
-        // 对比不够）；位置在底栏右上 16pt；初始 alpha 0＋不可点，
+        // 对比不够）；位置在底栏右上 16pt，右缘锚点贴内容列（Li
+        // 2026-12-17 定）：窄屏贴安全区右缘留 16 与内容边距对齐（不变），
+        // 桌面式内容列 600 居中时贴列右缘留 16，不贴屏幕边；两条约束
+        // 只活一条、随 updateDesktopLayout 开关，初始态对齐 desktopActive，
+        // 首帧布局即纠正到当前宽窄。初始 alpha 0＋不可点，
         // 随 setBarsVisible 翻转（与分段器同口径）。
         let fab = BearyGlassButton(type: .custom)
         fab.glassTint = BearyColors.orange
@@ -363,8 +367,17 @@ extension BearyChromeViewController {
         composeFabButton = fab
         fab.alpha = 0
         fab.isUserInteractionEnabled = false
+        let fabEdgeTrailing = fab.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
+        // 列右缘 = 屏心 + 600 列半宽，留既有边距 BearySpace.lg 后即
+        // 卡片右缘，与窄屏贴边留 16 同一视觉对齐。
+        let fabColumnTrailing = fab.trailingAnchor.constraint(
+            equalTo: view.centerXAnchor, constant: 600 / 2 - BearySpace.lg)
+        composeFabEdgeTrailingConstraint = fabEdgeTrailing
+        composeFabColumnTrailingConstraint = fabColumnTrailing
+        fabEdgeTrailing.isActive = !desktopActive
+        fabColumnTrailing.isActive = desktopActive
         NSLayoutConstraint.activate([
-            fab.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             fab.bottomAnchor.constraint(equalTo: seg.topAnchor, constant: -BearySpace.lg),
             fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
             fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
