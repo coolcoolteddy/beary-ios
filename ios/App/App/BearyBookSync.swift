@@ -152,7 +152,10 @@ final class BearyBookSync {
     /// 512px JPEG 走 base64 dataUrl；成功回 R2 key，失败（未登录／断网／服务端拒）
     /// 回 nil——调用方按本地封面处理，不拦保存、不弹错（下轮同步自愈重传）。
     static func uploadCoverImageData(_ data: Data, completion: @escaping (String?) -> Void) {
-        guard SessionManager.shared.currentUser != nil else { completion(nil); return }
+        // 路线门（本地化批3 A）：非 Beary 云路线封面只存本地，
+        // 不上传 R2；回 nil 与断网同口径，调用方按本地封面处理。
+        guard let userId = SessionManager.shared.currentUser?.id,
+              BearySyncRouter.allowsBearyServerSync(accountId: userId) else { completion(nil); return }
         let dataUrl = "data:image/jpeg;base64," + data.base64EncodedString()
         let body: [String: Any] = ["dataUrl": dataUrl, "w": 512, "h": 512]
         BearyAPI.shared.request("/beary/api/images/upload", method: "POST", jsonBody: body) { (result: Result<BookCoverUploadResponse, APIError>) in
@@ -239,6 +242,9 @@ final class BearyBookSync {
     }
 
     func kickIfNeeded(userId: Int) {
+        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器推
+        // 日记本／指派；本地本照常可用，随路线同步待接 transport。
+        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
