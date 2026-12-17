@@ -166,6 +166,10 @@ enum BearyBearResponse {
             guard entries.contains(where: { $0.id == entryId }) else { continue }
             for index in entries.indices where entries[index].id == entryId {
                 entries[index].emotes = emotes
+                // Local write: bump updatedAt (patchPinned parity) so
+                // sync routes and background merges treat the local
+                // copy as newer instead of overwriting the response.
+                entries[index].updatedAt = max(Date.nowMs, (entries[index].updatedAt ?? 0) + 1)
             }
             _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
             return true
@@ -173,22 +177,34 @@ enum BearyBearResponse {
         return false
     }
 
-    /// 服务端同步：postEmote 是同 key 切换，替换要先撤旧 mine（含旧数据
-    /// 多条 mine，逐个撤）再贴新 key，串行发；本地篇/游客不发。
-    /// completion 回 nil 表示无需回滚（成功，或已被更新的选择取代、
-    /// 由后一请求对账）；回非 nil 表示本请求是最新选择且服务端没落定，
-    /// 调用方须回滚到该 entry——它按服务端确认态重建，不是选之前的
-    /// 乐观 previous（连点 A→B 且 A 失败时 previous 的 A 从未上过服务端，
-    /// 拿它算 toggle 会把 A 误贴回去、或回滚盖掉 B）。
-    /// 串行队列防 toggle 交错；每篇一个 generation token 防旧请求
-    /// 失败回滚盖新选择（A→B→A 时旧 A 失败、当前 key 又是 A，
-    /// 只比 key 的旧守卫会误回滚）；confirmedMine 记服务端已确认的
-    /// mine 集，toggle 清单在真正执行时按它现算，不按乐观 previous。
+    /// Server alignment only, never the source of truth: the local
+    /// copy is persisted first by the caller and is never rolled
+    /// back. Sent only when logged in and the current route allows
+    /// the Beary server (allowsBearyServerSync); guests and
+    /// non-cloud routes keep the response purely local and are
+    /// never asked to log in. Offline or failed sends go to the
+    /// offline outbox as the desired mine set and retry on
+    /// reconnect. completion always returns nil (no rollback);
+    /// the Entry? shape is kept for existing callers.
+    /// Serial queue prevents toggle interleaving; confirmedMine
+    /// tracks the server-confirmed mine set so toggles are computed
+    /// at execution time, not from the optimistic previous.
     private static var submitBusy = false
     private static var submitQueue: [() -> Void] = []
     private static var generationByEntry: [String: Int] = [:]
     private static var confirmedMineByEntry: [String: Set<String>] = [:]
     private static var pendingByEntry: [String: Int] = [:]
+
+    /// Queue server alignment for an already-persisted local
+    /// response (feed card path): only when logged in and the
+    /// route allows the Beary server; otherwise purely local.
+    static func queueServerSyncIfAllowed(entry: Entry) {
+        guard SessionManager.shared.isLoggedIn,
+              BearySyncRouter.allowsBearyServerSync(accountId: BearyDiaryPin.pinAccountId(for: entry)),
+              let entryId = entry.id, !entryId.isEmpty else { return }
+        let mineKeys = (entry.emotes ?? []).filter { $0.mine == true }.compactMap { $0.emote }.sorted()
+        BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: mineKeys)
+    }
 
     static func submit(previous: Entry, updated: Entry, completion: @escaping (Entry?) -> Void) {
         let entryId = updated.id ?? ""
@@ -232,8 +248,15 @@ enum BearyBearResponse {
 
     private static func submitNow(previous: Entry, updated: Entry, generation: Int,
                                   completion: @escaping (Entry?) -> Void) {
-        guard BearyDiaryPin.needsServer(updated),
+        guard SessionManager.shared.isLoggedIn,
+              BearySyncRouter.allowsBearyServerSync(accountId: BearyDiaryPin.pinAccountId(for: updated)),
               let entryId = updated.id, !entryId.isEmpty else {
+            completion(nil)
+            return
+        }
+        if BearyConnectivity.isOffline {
+            let desired = currentKey(entry: updated).map { [$0] } ?? []
+            BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: desired)
             completion(nil)
             return
         }
@@ -251,27 +274,17 @@ enum BearyBearResponse {
             confirmedMineByEntry[entryId] = mine
         }
         func finishFailure() {
-            // 已被更新的选择取代：不回滚，后一请求按确认态对账到最新选择。
+            // Superseded by a newer pick: that request reconciles.
             guard generationByEntry[entryId] == generation else {
                 completion(nil)
                 return
             }
-            // 回滚到服务端确认态：非 mine 旧数据保留，mine 按确认集重建。
-            var rollback = updated
-            var list = (updated.emotes ?? []).filter { $0.mine != true }
-            // 旧数据多条 mine 时按 previous 的原序排（首条即显示条），
-            // 确认态里多出的（补偿失败残留）排在后面。
-            let confirmedMine = confirmedMineByEntry[entryId] ?? []
-            var ordered = (previous.emotes ?? [])
-                .filter { $0.mine == true }
-                .compactMap { $0.emote }
-                .filter { confirmedMine.contains($0) }
-            ordered.append(contentsOf: confirmedMine.subtracting(ordered).sorted())
-            for key in ordered {
-                list.append(EmoteCount(emote: key, count: 1, mine: true))
-            }
-            rollback.emotes = list
-            completion(rollback)
+            // Local copy stands; queue the desired mine set for
+            // retry on reconnect instead of rolling back. Partial
+            // toggles already applied stay in confirmedMine, and
+            // the outbox re-diffs against the server before sending.
+            BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: target.sorted())
+            completion(nil)
         }
         func sendNext(_ index: Int) {
             guard index < toggles.count else { completion(nil); return }
@@ -282,27 +295,8 @@ enum BearyBearResponse {
                         applyConfirmedToggle(toggles[index])
                         sendNext(index + 1)
                     case .failure:
-                        // 多步切换非原子：已成功的逐个切回去补偿。
-                        compensate(index - 1)
+                        finishFailure()
                     }
-                }
-            }
-        }
-        func compensate(_ index: Int) {
-            guard index >= 0 else { finishFailure(); return }
-            BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { result in
-                DispatchQueue.main.async {
-                    switch result {
-                    case .success:
-                        applyConfirmedToggle(toggles[index])
-                    case .failure:
-                        // 补偿失败不再吞：确认态保留实际服务端状态，
-                        // finishFailure 按它回滚本地并由调用方 toast，
-                        // 用户看到的即服务端实况，不假装已恢复。
-                        BearyLog.debug(tag: "BearyBearResponse",
-                                       "compensate failed entry=%@ key=%@", entryId, toggles[index])
-                    }
-                    compensate(index - 1)
                 }
             }
         }
