@@ -50,7 +50,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 self.keyListTask = nil
                 switch result {
                 case .success(let resp):
-                    self.keys = resp.keys ?? []
+                    self.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
                     self.keysFailed = false
                     // 本机刚确认有未吊销 key：补拉收件箱（其他设备
                     // 新建 key 时本机缓存为空，靠进页刷新后 kick）。
@@ -118,7 +118,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         let createButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_create", comment: ""), target: self, action: #selector(createTapped))
         keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_create", comment: ""), detail: createDetail), button: createButton))
         if let keys = keys {
-            for item in keys {
+            for item in keys where item.revokedAt == nil {
                 let nameLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
                 nameLabel.text = item.name ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
@@ -135,9 +135,6 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 }
                 details.append(NSLocalizedString(item.scope == "read" ? "settings.security.mcp_scope_read" : "settings.security.mcp_scope_write", comment: ""))
                 details.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.security.mcp_calls", comment: "") as NSString, item.callCount ?? 0) as String)
-                if item.revokedAt != nil {
-                    details.append(NSLocalizedString("settings.security.mcp_revoked", comment: ""))
-                }
                 let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 detailLabel.text = details.joined(separator: "\n")
                 let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
