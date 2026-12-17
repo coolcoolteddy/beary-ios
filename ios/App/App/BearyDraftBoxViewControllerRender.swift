@@ -48,7 +48,7 @@ extension BearyDraftBoxViewController {
                     // A1：部分恢复写实际结果——好草稿已回写、坏的只留备份时，
                     // 报实际找回数，不报“全部找回”也不报“全部丢失”。
                     if let recovered = BearyDraftStore.lastPartialRecovery, recovered.skipped > 0 {
-                        strongSelf.showDraftToast(message: String(format: NSLocalizedString("draftbox.recovered_partial", comment: ""), recovered.kept, recovered.skipped))
+                        strongSelf.showDraftToast(message: NSString.localizedStringWithFormat(NSLocalizedString("draftbox.recovered_partial", comment: "") as NSString, recovered.kept, recovered.skipped) as String)
                     }
                 case .failure(let err):
                     if case .partialSaveFailed(let recovered, let kept, let skipped, _) = err {
@@ -57,7 +57,7 @@ extension BearyDraftBoxViewController {
                         strongSelf.drafts = recovered
                         strongSelf.draftsLoadFailed = false
                         strongSelf.draftsLoadCorrupt = false
-                        strongSelf.showDraftToast(message: String(format: NSLocalizedString("draftbox.recovered_partial", comment: ""), kept, skipped))
+                        strongSelf.showDraftToast(message: NSString.localizedStringWithFormat(NSLocalizedString("draftbox.recovered_partial", comment: "") as NSString, kept, skipped) as String)
                     } else {
                         strongSelf.drafts = []
                         strongSelf.draftsLoadFailed = true
@@ -215,10 +215,10 @@ extension BearyDraftBoxViewController {
         }
         if drafts.isEmpty {
             updateDraftCountLabel()
-            // 审查 G16：草稿箱空态同款统一（熊脸＋标题＋「去写一篇」，走「新建日记」同路）。
+            // 整页空态一句定版（2026-12-17）：只留主文案，无副文无按钮。
             let emptyStateView = BearyEmptyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-            emptyStateView.configure(title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: NSLocalizedString("draftbox.empty.subtitle", comment: ""), actionTitle: NSLocalizedString("draftbox.empty.action", comment: ""), onAction: { [weak self] in self?.newDraftTapped() })
+            emptyStateView.configure(title: NSLocalizedString("draftbox.empty.title", comment: ""))
             listStack.addArrangedSubview(emptyStateView)
         } else {
             updateDraftCountLabel()
@@ -293,7 +293,7 @@ extension BearyDraftBoxViewController {
                 metaParts.append("@" + recipientName)
             }
             if !draftValue.images.isEmpty {
-                metaParts.append(String(format: NSLocalizedString("draftbox.summary_images", comment: ""), draftValue.images.count))
+                metaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("draftbox.summary_images", comment: "") as NSString, draftValue.images.count) as String)
             }
             if status == .partial {
                 metaParts.append(saveStatusText(status))
@@ -538,9 +538,9 @@ extension BearyDraftBoxViewController {
             let district = (draftValue.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let place = district.isEmpty ? (draftValue.locationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : district
             if place.isEmpty {
-                return String(format: NSLocalizedString("draftbox.summary_images", comment: ""), draftValue.images.count)
+                return NSString.localizedStringWithFormat(NSLocalizedString("draftbox.summary_images", comment: "") as NSString, draftValue.images.count) as String
             }
-            return String(format: NSLocalizedString("draftbox.summary_images_place", comment: ""), draftValue.images.count, place)
+            return NSString.localizedStringWithFormat(NSLocalizedString("draftbox.summary_images_place", comment: "") as NSString, draftValue.images.count, place) as String
         }
         if draftValue.quoteId != nil {
             return NSLocalizedString("draftbox.summary_quote_only", comment: "")

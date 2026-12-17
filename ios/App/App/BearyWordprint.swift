@@ -272,7 +272,7 @@ final class BearyWordprintView: UIView {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = BearyDynamicType.numberFont()
         countLabel.textColor = BearyColors.gray
-        countLabel.text = String(format: NSLocalizedString("profile.wordprint.counts", comment: ""), item.docCount, item.totalCount)
+        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.wordprint.counts", comment: "") as NSString, item.docCount, item.totalCount) as String
         // 审计 N3：计数已走 numberFont（scaled），补自动更新开关，与词语同行跟随。
         countLabel.adjustsFontForContentSizeCategory = true
         let wordRowSpacer = UIView()
@@ -443,7 +443,7 @@ final class BearyWordprintDetailViewController: UIViewController {
         countsLabel.font = BearyDynamicType.secondaryFont()
         countsLabel.adjustsFontForContentSizeCategory = true
         countsLabel.textColor = BearyColors.ink
-        countsLabel.text = String(format: NSLocalizedString("profile.wordprint.detail_counts", comment: ""), item.docCount, item.totalCount)
+        countsLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.wordprint.detail_counts", comment: "") as NSString, item.docCount, item.totalCount) as String
         stack.addArrangedSubview(countsLabel)
 
         let monthsTitle = UILabel()
@@ -499,7 +499,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             // A10：计数已走 numberFont（scaled），补自动更新开关，与同行月份名同步跟随系统字号。
             countLabel.adjustsFontForContentSizeCategory = true
             countLabel.textColor = BearyColors.gray
-            countLabel.text = String(format: NSLocalizedString("profile.wordprint.month_count", comment: ""), monthCount)
+            countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.wordprint.month_count", comment: "") as NSString, monthCount) as String
             row.addArrangedSubview(monthLabel)
             row.addArrangedSubview(barBackground)
             row.addArrangedSubview(countLabel)

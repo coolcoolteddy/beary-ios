@@ -111,7 +111,7 @@ extension BearyProfileViewController {
             return
         }
         yearCard.isHidden = false
-        yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), count)
+        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, count) as String
         yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
     }
 

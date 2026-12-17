@@ -1189,7 +1189,7 @@ extension BearyComposerViewController {
             parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
         }
         if imageCount > 0 {
-            parts.append(String(format: NSLocalizedString("composer.quote.image_count", comment: ""), imageCount))
+            parts.append(NSString.localizedStringWithFormat(NSLocalizedString("composer.quote.image_count", comment: "") as NSString, imageCount) as String)
         }
         return parts.joined(separator: "，")
     }

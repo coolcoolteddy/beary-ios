@@ -193,7 +193,7 @@ extension BearyProfileViewController {
         let totalCount = grouped.reduce(0) { $0 + $1.entries.count }
         let hasYearNotes = yearsToShow.contains { groupedByYear[$0] == nil }
         if totalCount > 1 || hasYearNotes {
-            thisDayExpandCollapsedTitle = totalCount > 1 ? String(format: NSLocalizedString("profile.this_day.expand_years", comment: ""), totalCount) : NSLocalizedString("profile.this_day.view_years", comment: "")
+            thisDayExpandCollapsedTitle = totalCount > 1 ? NSString.localizedStringWithFormat(NSLocalizedString("profile.this_day.expand_years", comment: "") as NSString, totalCount) as String : NSLocalizedString("profile.this_day.view_years", comment: "")
             BearyMotion.setHidden(false, on: thisDayExpandButton)
             thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
             thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)

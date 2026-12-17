@@ -238,7 +238,7 @@ extension BearySearchViewController {
             entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (contentText.count > 100 ? "…" : "")))
         }
         if let imageCount = entry.images?.count, imageCount > 0 {
-            entryA11yParts.append(String(format: NSLocalizedString("search.result.image_count", comment: ""), imageCount))
+            entryA11yParts.append(NSString.localizedStringWithFormat(NSLocalizedString("search.result.image_count", comment: "") as NSString, imageCount) as String)
         }
         if !tags.isEmpty {
             entryA11yParts.append(String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tags.joined(separator: "、")))

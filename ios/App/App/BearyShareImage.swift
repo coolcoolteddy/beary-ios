@@ -702,7 +702,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             let missing = BearyShareImageRenderer.missingPhotoCount(for: self.entry)
             if missing > 0 {
                 self.missingPhotosWarned = true
-                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("share_image.missing_photos_warning", comment: ""), missing))
+                BearyToast.show(in: self.view, message: NSString.localizedStringWithFormat(NSLocalizedString("share_image.missing_photos_warning", comment: "") as NSString, missing) as String)
             } else {
                 self.beginShareRender()
             }

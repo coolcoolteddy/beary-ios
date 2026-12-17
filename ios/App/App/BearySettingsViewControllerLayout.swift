@@ -485,7 +485,7 @@ extension BearySettingsViewController {
             base = state.displayText
         }
         guard pendingDays > 0 else { return base }
-        return base + " · " + String(format: NSLocalizedString("settings.sync_status.pending_days", comment: ""), pendingDays)
+        return base + " · " + (NSString.localizedStringWithFormat(NSLocalizedString("settings.sync_status.pending_days", comment: "") as NSString, pendingDays) as String)
     }
 
     /// 同步状态变迁／待办变迁广播：行尾状态实时跟进（失败不弹提示，

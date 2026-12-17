@@ -282,7 +282,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             })
         }
         entries = pinnedFirstOrder(entries)
-        headerCountLabel.text = String(format: NSLocalizedString("books.count", comment: ""), entries.count)
+        headerCountLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, entries.count) as String
         refreshEmptyState()
         tableView.reloadData()
     }

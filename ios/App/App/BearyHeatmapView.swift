@@ -250,7 +250,7 @@ final class BearyHeatmapView: UIView {
     private func countText(forCount count: Int) -> String {
         count == 0
             ? NSLocalizedString("profile.heatmap.no_entries", comment: "")
-            : String(format: NSLocalizedString("profile.heatmap.day_count_format", comment: ""), count)
+            : NSString.localizedStringWithFormat(NSLocalizedString("profile.heatmap.day_count_format", comment: "") as NSString, count) as String
     }
 
     /// 全量按北京日计数：供统计卡快照与年度回顾小热力共用。

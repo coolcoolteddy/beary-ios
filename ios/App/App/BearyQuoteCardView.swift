@@ -530,7 +530,7 @@ final class BearyQuoteCardView: UIView {
             }
         }
         if quoteImageCount > 0 {
-            parts.append(String(format: NSLocalizedString("diary_card.quote_image_count", comment: ""), quoteImageCount))
+            parts.append(NSString.localizedStringWithFormat(NSLocalizedString("diary_card.quote_image_count", comment: "") as NSString, quoteImageCount) as String)
         }
         if quoteExpanded {
             parts.append(NSLocalizedString("settings.faq.expanded", comment: ""))

@@ -448,7 +448,7 @@ extension BearyTrashViewController {
         if !title.isEmpty { return title }
         let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !body.isEmpty { return body }
-        if let count = trashValue.imageKeys?.count, count > 0 { return String(format: NSLocalizedString("trash.image_count_suffix", comment: ""), count) }
+        if let count = trashValue.imageKeys?.count, count > 0 { return NSString.localizedStringWithFormat(NSLocalizedString("trash.image_count_suffix", comment: "") as NSString, count) as String }
         return NSLocalizedString("diary.no_text", comment: "")
     }
 

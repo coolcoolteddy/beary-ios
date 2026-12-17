@@ -146,7 +146,7 @@ extension BearyDiaryMapViewController {
             annotation.totalCount = totalCount
             annotation.coordinate = coordinate
             annotation.title = bucket.title
-            annotation.subtitle = String(format: NSLocalizedString("books.count", comment: ""), totalCount)
+            annotation.subtitle = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, totalCount) as String
             refreshGlyph(for: annotation, count: totalCount)
         }
         if !newAnnotations.isEmpty {

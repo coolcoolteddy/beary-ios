@@ -689,7 +689,7 @@ extension BearyTimelineViewController {
         }
         var suffix = ""
         if weekdayText.isEmpty {
-            suffix = String(format: NSLocalizedString("timeline.day_panel.count_suffix", comment: ""), dayEntries.count)
+            suffix = NSString.localizedStringWithFormat(NSLocalizedString("timeline.day_panel.count_suffix", comment: "") as NSString, dayEntries.count) as String
         } else {
             suffix = String(format: NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: ""), weekdayText, dayEntries.count)
         }

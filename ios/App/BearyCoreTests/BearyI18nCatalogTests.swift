@@ -131,4 +131,79 @@ final class BearyI18nCatalogTests: XCTestCase {
         XCTAssertGreaterThan(checked, 1000, "扫到的字面量 key 太少，正则可能失效")
         XCTAssertTrue(missing.isEmpty, "Catalog 缺 key（界面会显示原始 key）：\(missing.joined(separator: ", "))")
     }
+
+    /// 英文计数单复数规则（2026-12-17 收窄为可检查口径）：
+    /// 英文值里第一个占位符是整数、且紧跟可数名词复数形
+    /// （如 "%d entries"、"Move %d entries…"）的 key，必须配
+    /// plural one/other 变体，且 one 与 other 不同——否则数量为 1
+    /// 时会显示 "1 entries"。调用方须走 localizedStringWithFormat
+    /// 才会按数量选变体（String(format:) 不处理复数规则）。
+    /// 例外（第一个数字不是可数计数、恒不为 1，写明理由）：
+    ///  - annual_report.dots_kicker：第一个数字是一年的天数（365/366）；
+    ///  - composer.over_limit_toast：第一个数字是字数上限。
+    /// 多数字串里排在后面的可数名词（如 "Most in month %d: %d entries"）
+    /// 复数变体选不了（变体按第一个数字选），不在本规则内，
+    /// 靠改写英文语序或拆串处理，见文案规范。含两个以上数字占位符的
+    /// 串也不能配 plural 变体：xcstrings 编译器推断不出按哪个数字选
+    /// 变体，会直接编译报错（2026-12-17 #3718 实证）；这类串一律改写
+    /// 英文为名词前置（如 "Entries: %d · …"）避开单复数。
+    func testEnglishCountableFirstNumberHasPluralVariants() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let exceptions: Set<String> = [
+            "annual_report.dots_kicker",
+            "composer.over_limit_toast",
+        ]
+        let nouns = "entries|drafts|photos|days|characters|times|pages|tags|attachments|videos|diaries|devices|Devices|items|benefits|grants|calls|bookmarks|places|cities|months|years|minutes|hours|nights|marks|passages|copies|saves|images|Attempts|photo\\(s\\)"
+        let pattern = try NSRegularExpression(
+            pattern: "^[^%]*%(?:lld|ld|d)\\s+(?:diary\\s+|original\\s+|late\\s+|exclamation\\s+|offline\\s+|deleted\\s+|conflict\\s+|Failed\\s+)?(?:\(nouns))\\b"
+        )
+        var checked = 0
+        var violations: [String] = []
+        for (key, entry) in strings {
+            if exceptions.contains(key) { continue }
+            guard let entry = entry as? [String: Any],
+                  let enLocalization = (entry["localizations"] as? [String: Any])?["en"] as? [String: Any]
+            else { continue }
+            if let plural = (enLocalization["variations"] as? [String: Any])?["plural"] as? [String: Any] {
+                let one = ((plural["one"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+                let other = ((plural["other"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+                // 两个以上数字占位符禁止配 plural 变体（编译器报错，
+                // 见上）；这类串必须改写语序，不能靠变体。
+                if let other {
+                    let numerical = try NSRegularExpression(pattern: "%(?:lld|ld|d|\\.\\d+f|f)")
+                    if numerical.numberOfMatches(in: other, range: NSRange(other.startIndex..., in: other)) > 1 {
+                        violations.append(key)
+                    }
+                }
+                if let other, pattern.firstMatch(in: other, range: NSRange(other.startIndex..., in: other)) != nil {
+                    checked += 1
+                    if one == nil || one == other { violations.append(key) }
+                    // one/other/zh 占位符序列必须一致（类型与顺序），
+                    // 否则 localizedStringWithFormat 变参会错位。
+                    let specPattern = try NSRegularExpression(pattern: "%(?:lld|ld|d|@|\\.\\d+f|f|%)")
+                    func specs(_ value: String) -> [String] {
+                        specPattern.matches(in: value, range: NSRange(value.startIndex..., in: value))
+                            .compactMap { Range($0.range, in: value).map { String(value[$0]) } }
+                    }
+                    let zh = ((entry["localizations"] as? [String: Any])?["zh-Hans"] as? [String: Any])
+                        .flatMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+                    if let one, specs(one) != specs(other) { violations.append(key) }
+                    if let zh, specs(zh) != specs(other) { violations.append(key) }
+                }
+            } else if let en = (enLocalization["stringUnit"] as? [String: Any])?["value"] as? String,
+                      pattern.firstMatch(in: en, range: NSRange(en.startIndex..., in: en)) != nil {
+                // 两个以上数字占位符配不了 plural 变体（编译器推断
+                // 不出按哪个数字选），靠改写语序处理，不在本规则内。
+                let numerical = try NSRegularExpression(pattern: "%(?:lld|ld|d|\\.\\d+f|f)")
+                let count = numerical.numberOfMatches(in: en, range: NSRange(en.startIndex..., in: en))
+                if count <= 1 {
+                    checked += 1
+                    violations.append(key)
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 80, "扫到的可数计数 key 太少，正则可能失效")
+        XCTAssertTrue(violations.isEmpty, "英文计数缺单复数变体（1 时会显示复数形）：\(violations.sorted().joined(separator: ", "))")
+    }
 }

@@ -130,13 +130,13 @@ extension BearyDiaryMapViewController {
         // 2026-11-14 存经纬度：有坐标的组按当前语言重取过展示名时用它，否则用组键（存量文本）。
         config.text = groupDisplayNames[group.id] ?? group.key
         if transientFailedGroups.contains(where: { $0.id == group.id }) {
-            config.secondaryText = String(format: NSLocalizedString("map.group_row.locate_failed_format", comment: ""), group.count)
+            config.secondaryText = NSString.localizedStringWithFormat(NSLocalizedString("map.group_row.locate_failed_format", comment: "") as NSString, group.count) as String
         } else if pendingGeocodeGroupIds.contains(group.id) {
-            config.secondaryText = String(format: NSLocalizedString("map.group_row.locating_format", comment: ""), group.count)
+            config.secondaryText = NSString.localizedStringWithFormat(NSLocalizedString("map.group_row.locating_format", comment: "") as NSString, group.count) as String
         } else if unlocatedGroups.contains(where: { $0.id == group.id }) {
-            config.secondaryText = String(format: NSLocalizedString("map.group_row.unlocated_format", comment: ""), group.count)
+            config.secondaryText = NSString.localizedStringWithFormat(NSLocalizedString("map.group_row.unlocated_format", comment: "") as NSString, group.count) as String
         } else {
-            config.secondaryText = String(format: NSLocalizedString("books.count", comment: ""), group.count)
+            config.secondaryText = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, group.count) as String
         }
         cell.contentConfiguration = config
         if transientFailedGroups.contains(where: { $0.id == group.id }) {
