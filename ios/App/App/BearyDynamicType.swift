@@ -177,6 +177,12 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
+    /// 语义：诊断日志等宽正文。定版值：12 regular monospaced，scaled
+    /// （跟 Dynamic Type；此前诊断页写死 12pt 不缩放）。
+    static func diagnosticsFont() -> UIFont {
+        scaledFont(for: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular))
+    }
+
     /// 语义：小号半粗元信息（状态／置顶／重试 chip）。定版值：13 semibold，scaled
     /// （三套审查 G10 新增，N2/M5 迁移用；2026-12-14 字阶整档升 12→13）。
     static func captionSemiboldFont() -> UIFont {
