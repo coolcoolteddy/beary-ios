@@ -39,6 +39,7 @@ extension BearyComposerViewController {
         refreshEditorGIFOverlays()
         // 打 # 浮最近标签＋token 派生（2026-12-15 Li 定）。
         handleTagHashTextChange()
+        scheduleAccountingRefresh()
         // 审计第 26 项：正文变化递增编辑版本（标题分支已由 headlineDidChange 递增）。
         editorEditVersion += 1
         updateCountLabel()
@@ -1011,7 +1012,7 @@ extension BearyComposerViewController {
     ///（减动效或未进窗口时直设终值；条已不在内容栈，不再改内容高）。
     func refreshTransientBarContainer() {
         guard isViewLoaded else { return }
-        let visible = !imageUndoBar.isHidden || !tagHashBar.isHidden
+        let visible = !imageUndoBar.isHidden || !tagHashBar.isHidden || !accountingBar.isHidden
         if visible {
             guard transientBarContainer.isHidden || transientBarContainer.alpha < 1 else { return }
             transientBarContainer.layer.removeAllAnimations()
@@ -1039,7 +1040,7 @@ extension BearyComposerViewController {
                     self.transientBarContainer.transform = CGAffineTransform(translationX: 0, y: 8)
                 }, completion: { _ in
                     // 动画期间若又有条要显示，不抢藏。
-                    if self.imageUndoBar.isHidden && self.tagHashBar.isHidden {
+                    if self.imageUndoBar.isHidden && self.tagHashBar.isHidden && self.accountingBar.isHidden {
                         self.transientBarContainer.isHidden = true
                     }
                 })

@@ -175,7 +175,7 @@ enum BearyDiaryTemplateStore {
         return true
     }
 
-    /// 预置 5 套：名与结构走 xcstrings（中文定版待 Li 确认，英文为 agent 译法）。
+    /// 预置 6 套：名与结构走 xcstrings（中文定版待 Li 确认，英文为 agent 译法）。
     static var presets: [BearyDiaryTemplate] {
         return [
             BearyDiaryTemplate(id: "preset-daily", name: NSLocalizedString("template.preset.daily.name", comment: ""), body: NSLocalizedString("template.preset.daily.body", comment: ""), createdAt: 0),
@@ -183,6 +183,7 @@ enum BearyDiaryTemplateStore {
             BearyDiaryTemplate(id: "preset-reading", name: NSLocalizedString("template.preset.reading.name", comment: ""), body: NSLocalizedString("template.preset.reading.body", comment: ""), createdAt: 0),
             BearyDiaryTemplate(id: "preset-travel", name: NSLocalizedString("template.preset.travel.name", comment: ""), body: NSLocalizedString("template.preset.travel.body", comment: ""), createdAt: 0),
             BearyDiaryTemplate(id: "preset-weekly", name: NSLocalizedString("template.preset.weekly.name", comment: ""), body: NSLocalizedString("template.preset.weekly.body", comment: ""), createdAt: 0),
+            BearyDiaryTemplate(id: "preset-accounting", name: NSLocalizedString("template.preset.accounting.name", comment: ""), body: NSLocalizedString("template.preset.accounting.body", comment: ""), createdAt: 0),
         ]
     }
 
