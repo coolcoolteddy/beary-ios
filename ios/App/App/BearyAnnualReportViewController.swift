@@ -219,6 +219,10 @@ private enum AnnualReportMetrics {
     static let wordCountColWidth: CGFloat = 44
     static let tagColWidth: CGFloat = 62
     static let tagCountColWidth: CGFloat = 40
+    /// 词／标签列上限：长英文词到顶缩字，不把点阵／轨道挤出屏。
+    static let wordColMaxWidth: CGFloat = 120
+    static let tagColMaxWidth: CGFloat = 140
+    static let tagTrackMinWidth: CGFloat = 24
     static let tagTrackHeight: CGFloat = 8
     static let tagTrackRadius: CGFloat = 4
     static let sectionDotRadius: CGFloat = 3.5
@@ -3540,7 +3544,10 @@ private extension BearyAnnualReportViewController {
         wordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         wordLabel.textColor = AnnualReportPalette.ink
         wordLabel.text = word
-        NSLayoutConstraint.activate([wordLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordColWidth)])
+        NSLayoutConstraint.activate([
+            wordLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.wordColWidth),
+            wordLabel.widthAnchor.constraint(lessThanOrEqualToConstant: AnnualReportMetrics.wordColMaxWidth),
+        ])
         row.addArrangedSubview(wordLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -3568,6 +3575,7 @@ private extension BearyAnnualReportViewController {
             ])
             dots.addArrangedSubview(dot)
         }
+        dots.setContentCompressionResistancePriority(.required, for: .horizontal)
         row.addArrangedSubview(dots)
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
@@ -3599,7 +3607,10 @@ private extension BearyAnnualReportViewController {
         tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tagLabel.textColor = AnnualReportPalette.ink
         tagLabel.text = String(format: NSLocalizedString("annual_report.tag_format", comment: ""), tag.name)
-        NSLayoutConstraint.activate([tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagColWidth)])
+        NSLayoutConstraint.activate([
+            tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagColWidth),
+            tagLabel.widthAnchor.constraint(lessThanOrEqualToConstant: AnnualReportMetrics.tagColMaxWidth),
+        ])
         row.addArrangedSubview(tagLabel)
         let countLabel = UILabel()
         countLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -3622,7 +3633,10 @@ private extension BearyAnnualReportViewController {
         track.translatesAutoresizingMaskIntoConstraints = false
         track.backgroundColor = AnnualReportPalette.track
         track.layer.cornerRadius = AnnualReportMetrics.tagTrackRadius
-        NSLayoutConstraint.activate([track.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.tagTrackHeight)])
+        NSLayoutConstraint.activate([
+            track.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.tagTrackHeight),
+            track.widthAnchor.constraint(greaterThanOrEqualToConstant: AnnualReportMetrics.tagTrackMinWidth),
+        ])
         track.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // 填充用 CAGradientLayer 作图层的视图，渐变自动跟随 fill 的尺寸。
         let fill = GradientFillView()

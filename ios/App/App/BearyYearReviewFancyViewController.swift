@@ -1351,6 +1351,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             tagLabel.textColor = BearyColors.ink
             tagLabel.text = "#" + tag.name
             tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+            tagLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140).isActive = true
+            tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
             let countLabel = UILabel()
             countLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1368,6 +1370,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             track.backgroundColor = FancyV12.track
             track.layer.cornerRadius = 4 // beary-lint: allow
             track.heightAnchor.constraint(equalToConstant: 8).isActive = true
+            track.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
             let fill = OrangeGradientView()
             fill.translatesAutoresizingMaskIntoConstraints = false
             fill.layer.cornerRadius = 4 // beary-lint: allow
