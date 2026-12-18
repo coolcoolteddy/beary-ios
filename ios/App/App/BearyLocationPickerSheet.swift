@@ -70,11 +70,6 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private var confirmingKey: String?
     /// 第 25 轮 30 项：无区级提示是否正在显示——输入变化时恢复默认（提示行隐藏）。
     private var showingNoDistrictNotice = false
-    /// 已播过入场错峰的行键（@ 选人 animatedRowKeys 同口径）：同一选地点
-    /// 会话内多次刷新，已播过的行不重播，只播新 key 行；sheet 每次新建实例，
-    /// 键集随实例生灭。
-    private var animatedRowKeys: Set<String> = []
-
     private let completer = MKLocalSearchCompleter()
 
     private let scrollView = UIScrollView()
@@ -111,22 +106,6 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         case manual(query: String)
         case completion(MKLocalSearchCompletion)
         case nearby(MKMapItem)
-
-        /// 错峰键：按展示内容取（标题＋副标题，与 #1606 同口径）；manual 行取
-        /// 查询词，nearby 行取名字＋区域＋坐标（同名同区连锁店靠坐标区分）。
-        var staggerKey: String {
-            switch self {
-            case .manual(let query):
-                return "manual:\n" + query
-            case .completion(let completion):
-                return "completion:\n" + completion.title + "\n" + completion.subtitle
-            case .nearby(let item):
-                let name = item.name ?? ""
-                let district = BearyLocationDisplay.district(from: item.placemark) ?? ""
-                let coordinate = item.placemark.coordinate
-                return "nearby:\n" + name + "\n" + district + "\n\(coordinate.latitude),\(coordinate.longitude)"
-            }
-        }
     }
     private var rows: [Row] = []
 
@@ -745,22 +724,14 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         BearyIconMotion.rowPressUp(on: cell.contentView)
     }
 
-    /// 新行滑入（#1606 移植到新 sheet）：行将上屏时，未播过的 key
-    /// 按 BearyEntranceConfig 分页档（性能口径批 24：分页取消错峰，
-    /// fast 时长、8pt 上移、零延迟齐入），播过即记、不重播；
-    /// 减动效直接落终值。只动 transform/opacity，不改布局/行高。
+    /// 分页行直显（补修组 D）：本表行全是 BearyEntranceConfig 分页档，
+    /// 分页取消错峰不只是零延迟——滚动新滚入的行、搜索逐字刷新的
+    /// 建议行都不再逐行淡入上移，willDisplay 只落终值（顺带清掉
+    /// 复用 cell 可能残留的 alpha/transform）。整表刷新已有
+    /// refreshList 的 crossfade 覆盖入场，不叠第二层动画。
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
-        guard indexPath.row < rows.count else { return }
-        let key = rows[indexPath.row].staggerKey
-        guard !animatedRowKeys.contains(key) else { return }
-        animatedRowKeys.insert(key)
-        cell.alpha = 0
-        cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: .pagination))
-        UIView.animate(withDuration: BearyEntranceConfig.duration, delay: BearyEntranceConfig.delay(for: .pagination, order: indexPath.row), options: [.curveEaseOut, .allowUserInteraction], animations: {
-            cell.alpha = 1
-            cell.transform = .identity
-        }, completion: nil)
+        cell.alpha = 1
+        cell.transform = .identity
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
