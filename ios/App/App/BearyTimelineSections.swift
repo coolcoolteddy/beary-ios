@@ -332,13 +332,13 @@ extension BearyTimelineViewController {
         BearyToast.show(in: view, message: message)
     }
 
-    /// 已有内容刷新失败条显隐（RefreshFailedBanner，四页共用）：只换表顶约束，不碰
-    /// contentOffset、不清列表，滚动位置不动；吸顶日期头移到失败条底边／移回
-    /// 顶栏底边，与失败条淡入淡出同速让位，不再生硬藏起（2026-12-17 重做）。
+    /// 已有内容刷新失败条显隐（RefreshFailedBanner）：覆盖浮层式——表顶恒贴
+    /// view 顶，横条浮在表上淡入淡出，不占表内高度、不顶表 44pt（布局跳动
+    /// 批 8）；不碰 contentOffset、不清列表。吸顶日期头仍移到失败条底边／
+    /// 移回顶栏底边，与淡入淡出同速让位（2026-12-17 重做口径保留）。
     func setRefreshFailedBannerVisible(_ visible: Bool) {
+        if visible { view.bringSubviewToFront(refreshFailedBanner) }
         refreshFailedBanner.setVisible(visible, animated: true)
-        tableViewTopToViewTopConstraint?.isActive = !visible
-        tableViewTopToBannerConstraint?.isActive = visible
         refreshBannerVisibilityChanged(visible: visible)
     }
 

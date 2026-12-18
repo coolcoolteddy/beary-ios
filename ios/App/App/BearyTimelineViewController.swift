@@ -638,8 +638,6 @@ class BearyTimelineViewController: UIViewController {
     /// 不清列表，内容顶下方出“未能刷新 · 重试”常驻条；成功或下次刷新时收起。
     let refreshFailedBanner = RefreshFailedBanner(retryAccessibilityHint: NSLocalizedString("timeline.refresh_retry_hint", comment: ""))
     var refreshFailedBannerTopConstraint: NSLayoutConstraint?
-    var tableViewTopToViewTopConstraint: NSLayoutConstraint?
-    var tableViewTopToBannerConstraint: NSLayoutConstraint?
 
     /// 表头容器：标题行 + 统计小字 + 连续写作行 + 日历卡 + 筛选行。
     /// 用 tableHeaderView 承载（随列表一起滚走，不常驻占位）；高度每次渲染后重算。
@@ -709,9 +707,8 @@ class BearyTimelineViewController: UIViewController {
         view.addSubview(refreshFailedBanner)
         refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset)
         refreshFailedBannerTopConstraint?.isActive = true
-        tableViewTopToViewTopConstraint = tableView.topAnchor.constraint(equalTo: view.topAnchor)
-        tableViewTopToBannerConstraint = tableView.topAnchor.constraint(equalTo: refreshFailedBanner.bottomAnchor)
-        tableViewTopToViewTopConstraint?.isActive = true
+        // 表顶恒贴 view 顶：失败条是覆盖浮层（不透明底），显隐不改表框。
+        tableView.topAnchor.constraint(equalTo: view.topAnchor).isActive = true
         NSLayoutConstraint.activate([
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
