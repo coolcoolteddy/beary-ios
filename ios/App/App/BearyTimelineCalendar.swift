@@ -648,8 +648,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 只算列表滚动。
         addGestureRecognizer(calendarPan)
 
-        // R15-L1：失败行挂在网格下方（卡内最后一行），默认隐藏、不占位；
-        // 显隐只由 setLoadFailed 改，render 的格子签名不管它。
+        // R15-L1：失败行卡内覆盖式（布局跳动批 16）——浮在卡片底边之上，
+        // 不进 outer 栈、不占卡高，出现时不顶表；默认隐藏，显隐只由
+        // setLoadFailed 改，render 的格子签名不管它。不透明底盖住其下格子。
         calendarFailedLabel.translatesAutoresizingMaskIntoConstraints = false
         calendarFailedLabel.font = BearyDynamicType.secondaryFont()
         calendarFailedLabel.adjustsFontForContentSizeCategory = true
@@ -668,7 +669,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         calendarFailedRow.addArrangedSubview(calendarFailedRetryButton)
         calendarFailedRow.addArrangedSubview(UIView())
         calendarFailedRow.isHidden = true
-        outer.addArrangedSubview(calendarFailedRow)
+        calendarFailedRow.backgroundColor = BearyColors.bg
+        addSubview(calendarFailedRow)
+        NSLayoutConstraint.activate([
+            calendarFailedRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
+            calendarFailedRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
+            calendarFailedRow.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
     }
 
     required init?(coder: NSCoder) {
@@ -743,8 +750,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// R15-L1：日历失败行显隐（任一可视月份失败即显，见 VC
-    /// updateStatsLine；成功/切走即藏）。返回是否真的改了显隐——VC 据此
-    /// 决定要不要重算表头高度（行高约 20pt，显隐即表头高度变化）。
+    /// updateStatsLine；成功/切走即藏）。覆盖式不改卡高，恒返回 false
+    /// （VC 不再为失败行重算表头高度，布局跳动批 16）。
     /// r17-C1：文案三态由调用方按失败/缓存组合传入（无数据「日历加载失败」、
     /// 有旧快照「显示的是上次的数据」、只到一部分「只加载了一部分」）；
     /// 文案只在显行时写，藏行时不动（下次显时再写）。
@@ -755,9 +762,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             calendarFailedLabel.text = text
             calendarFailedRetryButton.accessibilityLabel = text + NSLocalizedString("timeline.calendar.retry_suffix", comment: "")
         }
-        guard calendarFailedRow.isHidden != shouldHide else { return false }
-        BearyMotion.setHidden(shouldHide, on: calendarFailedRow)
-        return true
+        if calendarFailedRow.isHidden != shouldHide {
+            if !shouldHide { bringSubviewToFront(calendarFailedRow) }
+            BearyMotion.setHidden(shouldHide, on: calendarFailedRow)
+        }
+        return false
     }
 
     @objc private func didTapCalendarRetry() {
