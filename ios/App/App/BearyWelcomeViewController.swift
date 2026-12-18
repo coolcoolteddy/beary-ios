@@ -226,7 +226,7 @@ final class BearyWelcomeViewController: UIViewController {
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
         logoImageView.image = UIImage(named: BearyAssets.logoHorizontal)
         logoImageView.contentMode = .scaleAspectFit
-        logoImageView.accessibilityLabel = "beary"
+        logoImageView.accessibilityLabel = "Beary"
         view.addSubview(logoImageView)
 
         sloganLabel.translatesAutoresizingMaskIntoConstraints = false

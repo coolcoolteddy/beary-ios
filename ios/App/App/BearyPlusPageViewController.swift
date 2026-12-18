@@ -351,7 +351,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func selectPlan(_ plan: BearyPlusProduct) {
         guard plan != selectedPlan else { return }
         selectedPlan = plan
-        UISelectionFeedbackGenerator().selectionChanged()
+        BearyHaptics.selection()
         if let index = BearyPlusProduct.allCases.firstIndex(of: plan) {
             segmentControl?.selectedIndex = index
         }
