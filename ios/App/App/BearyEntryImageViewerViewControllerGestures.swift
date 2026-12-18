@@ -159,12 +159,14 @@ extension BearyEntryImageViewerViewController {
         if sender.state == .began {
             finalizePendingPageTurn()
         }
-        if isNavigating == true {
         // 下甩关闭拖动中不接捏合：pinchScale0 会取到跟手缩小后的 scale（<1），
-        // .changed 里 max(1, …) 会把图瞬间弹回 1 倍；且 pinchActive 会冻住 panChanged。
+        // .changed 里 max(1, …) 会把图瞬间弹回 1 倍；且 pinchActive 会冻住
+        // panChanged。此守卫不能嵌在 isNavigating 里——下甩拖动时
+        // isNavigating 为假，嵌套等于没守。
         if dismissDragActive {
             return
         }
+        if isNavigating == true {
             return
         }
         if sender.state == .began {

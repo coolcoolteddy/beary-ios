@@ -168,6 +168,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private var settleStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
     private var settleTargetProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
     private var interactiveStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
+    /// 交互打开会话是否在途：begin 成功才置真，finish／程序化开合清掉。
+    /// 已开时 begin 被拒、会话不成立，update／finish 一律不碰进度，
+    /// 防旧基线把已开的抽屉算跳回。
+    private var interactiveOpenActive = false
     private var closePanStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressOpen
 
     private let panelView = UIView()
@@ -1028,6 +1032,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// hapticOnSettle 只给交互松手落位（Li 2026-12-13 22:26）：动画落停
     /// 且真到位才 selection；菜单钮点按与程序化开关不震。
     func open(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
+        interactiveOpenActive = false
         if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
@@ -1058,6 +1063,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 关闭抽屉（已关好时 no-op；交互打开中途取消也走这里滑回并隐藏）。
     /// hapticOnSettle 口径同 open：只给交互松手落位，落停真到位才震。
     func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
+        interactiveOpenActive = false
         if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
         setCoverMotionSuspended(true)
         isOpen = false
@@ -1079,6 +1085,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         interruptSettleForGrab()
         setCoverMotionSuspended(true)
         reloadContent()
+        interactiveOpenActive = true
         interactiveStartProgress = progress
         view.isHidden = false
         view.setNeedsLayout()
@@ -1089,6 +1096,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 交互打开跟手（宿主左边缘 pan .changed）：进度＝起播进度＋手指位移／面板宽。
     func updateInteractiveOpen(translationX: CGFloat) {
+        guard interactiveOpenActive else { return }
         let width = drawerWidth
         guard width > BearyTimelineDrawerMetrics.progressClosed else { return }
         progress = min(max(interactiveStartProgress + translationX / width, BearyTimelineDrawerMetrics.progressClosed), BearyTimelineDrawerMetrics.progressOpen)
@@ -1097,6 +1105,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 交互打开松手（宿主左边缘 pan .ended）：滑过 1/3 或一甩即开，不够滑回。
     func finishInteractiveOpen(velocity: CGFloat) {
+        guard interactiveOpenActive else { return }
+        interactiveOpenActive = false
         if progress > BearyTimelineDrawerMetrics.completionThreshold || velocity > BearyTimelineDrawerMetrics.flickVelocity {
             // 起始为关、落位为开，真改状态才带落位振动；不够滑回不震。
             open(animated: true, velocity: velocity, hapticOnSettle: true)
@@ -1107,6 +1117,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 交互关闭开始（面板左滑／内容左滑的 .began）：记下起播进度。
     func beginInteractiveClose() {
+        interactiveOpenActive = false
         // 同 beginInteractiveOpen：落位中途抓取从呈现进度接续。
         interruptSettleForGrab()
         setCoverMotionSuspended(true)
