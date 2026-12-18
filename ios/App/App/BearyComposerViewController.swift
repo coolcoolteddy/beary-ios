@@ -917,6 +917,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var imageItems: [ComposerImageItem] = [] {
         didSet { editorEditVersion += 1 }
     }
+    /// 图片长按拖动排序在途项（nil=未拖）；拖动结束时刻供点按手势
+    /// 吞掉拖后误触的预览打开（长按抬手与点按同帧到达）。
+    var draggingImageItem: ComposerImageItem?
+    var imageDragStartX: CGFloat = 0
+    var imageDragEndedAt: TimeInterval = 0
     /// 视频日记（单段，最长 60 秒）：nil=无视频；非 nil 即视频行在位。
     /// 新建态不预上传、闲置待发布，发布时由发布中心上传（媒体
     /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见

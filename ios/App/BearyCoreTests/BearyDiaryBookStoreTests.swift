@@ -50,6 +50,17 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 0)
     }
 
+    func testCreateAndRenameSameNameGetsSuffix() throws {
+        _ = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
+        let second = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "japan"))
+        XCTAssertEqual(second.name, "Work（2）")
+        let third = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "korea"))
+        XCTAssertEqual(third.name, "Work（3）")
+        // 改名撞同名自动后缀；改回自己原名不后缀。
+        XCTAssertTrue(BearyDiaryBookStore.renameBook(accountId: testAccountId, bookId: third.id, name: "Work", coverTheme: "korea"))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first(where: { $0.id == third.id })?.name, "Work（3）")
+    }
+
     func testRenameBookUpdatesNameAndCover() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
         XCTAssertTrue(BearyDiaryBookStore.renameBook(accountId: testAccountId, bookId: book.id, name: "Life", coverTheme: "japan"))
@@ -257,10 +268,15 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     /// 存量随机 id 同名重复本合并：只留一本，指派改指保留本不丢；
     /// 已播种桶（defaultsSeeded=true）同样清理。
     func testDeduplicateDefaultBooksMergesAssignments() throws {
-        let first = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "china"))
-        let second = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "japan"))
-        let third = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "korea"))
-        _ = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: workName, coverTheme: "usa"))
+        // 存量同名重复本是旧版本留下的：手动建本现在会自动加后缀，
+        // 故直接写状态造存量数据，不走 createBook。
+        let first = BearyDiaryBook(id: UUID().uuidString, name: lifeName, coverTheme: "china", createdAt: 1000)
+        let second = BearyDiaryBook(id: UUID().uuidString, name: lifeName, coverTheme: "japan", createdAt: 2000)
+        let third = BearyDiaryBook(id: UUID().uuidString, name: lifeName, coverTheme: "korea", createdAt: 3000)
+        let work = BearyDiaryBook(id: UUID().uuidString, name: workName, coverTheme: "usa", createdAt: 4000)
+        var legacy = BearyDiaryBookStore.State()
+        legacy.books = [first, second, third, work]
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: legacy))
         XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e1", bookId: second.id))
         XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e2", bookId: third.id))
         XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e3", bookId: third.id))

@@ -113,6 +113,9 @@ extension BearyEntryImageViewerViewController {
         if chromeVisible && hasViewEntry && viewEntryButton.isHidden == false && viewEntryButton.frame.contains(point) {
             return
         }
+        if chromeVisible && onCropAtIndex != nil && cropButton.frame.contains(point) {
+            return
+        }
         // 动效预览⑥：单击照片上下栏淡出只剩照片，再点回来，不自动
         // 藏。放大态同样可切（原审计 P2-25「放大后单点不关闭」随
         // 点按关闭一并退役：单击不再关场，关场走返回钮/拖关）。

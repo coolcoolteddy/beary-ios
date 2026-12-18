@@ -6,6 +6,11 @@ import ObjectiveC
 
 extension BearyEntryImageViewerViewController {
 
+    @objc func cropButtonTapped() {
+        suppressNextStageTapAfterLive = false
+        onCropAtIndex?(currentIndex)
+    }
+
     @objc func viewEntryButtonTapped() {
         // B5：入口与画面同 ID 兜底——屏上图不是当前下标那张时不发
         //（按钮禁用态本已不发点按，此处防任何旁路调用）。

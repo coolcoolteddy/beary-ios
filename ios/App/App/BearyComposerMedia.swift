@@ -4,6 +4,9 @@ import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
+import AVFoundation
+import AVKit
+import QuickLook
 
 // O-2 拆分：编辑器图片／视频／文件附件／语音（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
@@ -67,7 +70,7 @@ extension BearyComposerViewController {
 
 
     /// 附件行：视频行之后、内容栈内（无附件时隐藏、不占位）；每文件一行，
-    /// 见 refreshAttachmentRow。行内只有展示＋移除钮，预览只在详情页。
+    /// 见 refreshAttachmentRow。点内容段开系统预览，移除钮在段外。
     func buildAttachmentRow() {
         attachmentRowView.axis = .vertical
         attachmentRowView.spacing = BearySpace.sm
@@ -112,9 +115,29 @@ extension BearyComposerViewController {
                 accessibilityLabel: NSLocalizedString("attachment.delete", comment: ""))
             removeButton.tag = index
             removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
-            row.addArrangedSubview(icon)
-            row.addArrangedSubview(nameLabel)
-            row.addArrangedSubview(sizeLabel)
+            // 内容段（图标＋文件名＋大小）点开系统预览，详情页同款；
+            // 移除钮在段外，点按不进预览。
+            let contentStack = UIStackView()
+            contentStack.axis = .horizontal
+            contentStack.spacing = BearySpace.sm
+            contentStack.alignment = .center
+            contentStack.isUserInteractionEnabled = true
+            contentStack.tag = index
+            contentStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapAttachmentRow(_:))))
+            contentStack.isAccessibilityElement = true
+            contentStack.accessibilityTraits = .button
+            contentStack.accessibilityLabel = String(
+                format: NSLocalizedString("attachment.preview.accessibility_label", comment: ""),
+                item.fileName,
+                BearyStorageMeter.formatted(bytes: Int64(item.size))
+            )
+            icon.isAccessibilityElement = false
+            nameLabel.isAccessibilityElement = false
+            sizeLabel.isAccessibilityElement = false
+            contentStack.addArrangedSubview(icon)
+            contentStack.addArrangedSubview(nameLabel)
+            contentStack.addArrangedSubview(sizeLabel)
+            row.addArrangedSubview(contentStack)
             row.addArrangedSubview(removeButton)
             attachmentRowView.addArrangedSubview(row)
         }
@@ -137,41 +160,93 @@ extension BearyComposerViewController {
         present(picker, animated: BearyMotion.animated(true))
     }
 
+    /// 单份文件入库结果：批量添加时调用方凭它汇总失败数，
+    /// Plus 撞门单独记（汇总后统一说明＋跳 Plus 页）。
+    enum AttachmentAddResult {
+        case added
+        case failed
+        case plusGated
+    }
+
     /// 单份文件入库：先给分得清的 toast（类型／单文件上限），
     /// 再由 store 做最终校验与拷贝（双重校验，防并发误判）。
-    /// 成功即进附件列、刷新行、排一次草稿保存。
-    func addAttachmentFile(url: URL) {
+    /// 成功即进附件列、刷新行、排一次草稿保存。quiet 时不弹
+    /// 单份 toast／不跳 Plus 页，失败由批量调用方汇总一句。
+    @discardableResult
+    func addAttachmentFile(url: URL, quiet: Bool = false) -> AttachmentAddResult {
         let fileName = url.lastPathComponent
         guard BearyDiaryAttachmentStore.isAllowedExtension(fileName) else {
-            showToast(message: NSLocalizedString("attachment.unsupported", comment: ""))
-            return
+            if !quiet { showToast(message: NSLocalizedString("attachment.unsupported", comment: "")) }
+            return .failed
         }
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let sizeNumber = attrs[.size] as? NSNumber else {
-            showToast(message: NSLocalizedString("attachment.add_failed", comment: ""))
-            return
+            if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
+            return .failed
         }
         let size = sizeNumber.int64Value
         // 附件免费单份 10MB、Plus 不限（2026-12-11 Li 定）；存量大附件
-        // 不删、照常可用，只拦新增。撞门直跳 Plus 页。
+        // 不删、照常可用，只拦新增。撞门先 toast 说明再跳 Plus 页。
         if size > BearyPlusGate.freeAttachmentMaxBytes,
            !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            BearyPlusGate.presentPlusPage(from: self)
-            return
+            if !quiet { presentPlusPageAfterAttachmentToast() }
+            return .plusGated
         }
         let isPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         if !isPlus, size > BearyDiaryAttachmentStore.maxSingleFileBytes {
-            showToast(message: NSLocalizedString("attachment.too_large", comment: ""))
-            return
+            if !quiet { showToast(message: NSLocalizedString("attachment.too_large", comment: "")) }
+            return .failed
         }
         guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName, accountId: accountId, isPlus: isPlus) else {
-            showToast(message: NSLocalizedString("attachment.add_failed", comment: ""))
-            return
+            if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
+            return .failed
         }
         attachmentItems.append(item)
         refreshAttachmentRow()
         scheduleDraftSave()
+        return .added
+    }
+
+    /// 免费超 10MB：先 toast 说明上限，再跳 Plus 页（说明先看清，
+    /// 不直接被 Plus 页盖住）。
+    func presentPlusPageAfterAttachmentToast() {
+        showToast(message: NSLocalizedString("attachment.plus_size_limit", comment: ""))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self = self, self.presentedViewController == nil else { return }
+            BearyPlusGate.presentPlusPage(from: self)
+        }
+    }
+
+    /// 附件内容段点按：系统预览打开（QLPreviewController，数据源
+    /// 见文件尾扩展；多份时可在预览里左右翻）。
+    @objc func didTapAttachmentRow(_ gesture: UITapGestureRecognizer) {
+        guard let index = gesture.view?.tag,
+              attachmentItems.indices.contains(index),
+              presentedViewController == nil else { return }
+        guard attachmentPreviewURL(for: attachmentItems[index]) != nil else {
+            showToast(message: NSLocalizedString("attachment.preview_unavailable", comment: ""))
+            return
+        }
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        preview.currentPreviewItemIndex = index
+        present(preview, animated: BearyMotion.animated(true))
+    }
+
+    /// 附件文件 URL：编辑态原篇附件在日记目录，其余在草稿目录；
+    /// 两处都探（编辑态新加的在草稿目录），文件不在回 nil。
+    func attachmentPreviewURL(for item: BearyDiaryAttachment) -> URL? {
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        var candidates: [URL] = []
+        if isEditMode, let entryId = editingEntry?.id, !entryId.isEmpty,
+           let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+            candidates.append(url)
+        }
+        if let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: accountId) {
+            candidates.append(url)
+        }
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// 附件行移除钮：复用图片 10 秒撤销条（不确认、可撤销）。
@@ -397,14 +472,44 @@ extension BearyComposerViewController {
         posterView.layer.cornerRadius = BearyCorners.single
         posterView.backgroundColor = BearyColors.surface2
         posterView.image = posterImage
-        posterView.isAccessibilityElement = true
-        posterView.accessibilityLabel = NSLocalizedString("composer.video.poster", comment: "")
+        posterView.isAccessibilityElement = false
+        posterView.isUserInteractionEnabled = true
+        // 点海报播放（系统播放器）：整面透明播放钮，移除钮压在其上。
+        let playButton = UIButton(type: .custom)
+        playButton.translatesAutoresizingMaskIntoConstraints = false
+        playButton.accessibilityLabel = NSLocalizedString("video_diary.play", comment: "")
+        playButton.addTarget(self, action: #selector(didTapVideoPoster), for: .touchUpInside)
+        posterView.addSubview(playButton)
+        NSLayoutConstraint.activate([
+            playButton.topAnchor.constraint(equalTo: posterView.topAnchor),
+            playButton.bottomAnchor.constraint(equalTo: posterView.bottomAnchor),
+            playButton.leadingAnchor.constraint(equalTo: posterView.leadingAnchor),
+            playButton.trailingAnchor.constraint(equalTo: posterView.trailingAnchor),
+        ])
+        // 跟图片条同款：84×84 海报缩略图＋居中播放标＋右下时长
+        // 角标，不露文件名（时长/播放标/移除钮都压在海报上）。
+        let playBadge = UIView()
+        playBadge.translatesAutoresizingMaskIntoConstraints = false
+        playBadge.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        playBadge.layer.cornerRadius = BearyCorners.groupedCard
+        playBadge.clipsToBounds = true
+        playBadge.isUserInteractionEnabled = false
+        let playIcon = UIImageView(image: UIImage(named: "icon_play"))
+        playIcon.translatesAutoresizingMaskIntoConstraints = false
+        playIcon.tintColor = .white
+        playIcon.contentMode = .scaleAspectFit
+        playBadge.addSubview(playIcon)
         let durationLabel = UILabel()
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
-        durationLabel.font = BearyDynamicType.secondaryFont()
+        durationLabel.font = BearyDynamicType.captionFont()
         durationLabel.adjustsFontForContentSizeCategory = true
-        durationLabel.textColor = BearyColors.ink
+        durationLabel.textColor = .white
+        durationLabel.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        durationLabel.layer.cornerRadius = BearyCorners.small
+        durationLabel.clipsToBounds = true
+        durationLabel.textAlignment = .center
         durationLabel.text = BearyVideoDiary.formattedDuration(TimeInterval(duration))
+        durationLabel.isAccessibilityElement = false
         let statusLabel = UILabel()
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = BearyDynamicType.captionFont()
@@ -422,10 +527,56 @@ extension BearyComposerViewController {
         retryButton.addTarget(self, action: #selector(didTapVideoRetry), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()
         retryButton.isHidden = true
-        let removeButton = BearyButton.smallTextButton(title: NSLocalizedString("composer.video.remove", comment: ""))
+        // 移除钮跟图片条同款：右上 × 圆（44 热区全收进海报内）。
+        let removeButton = BearyHit44Button(type: .system)
+        removeButton.translatesAutoresizingMaskIntoConstraints = false
+        removeButton.accessibilityLabel = NSLocalizedString("composer.video.remove", comment: "")
+        let removeCircle = UIView()
+        removeCircle.translatesAutoresizingMaskIntoConstraints = false
+        removeCircle.backgroundColor = BearyColors.imageScrim
+        removeCircle.layer.cornerRadius = 11 // beary-lint: allow
+        removeCircle.layer.masksToBounds = true
+        removeCircle.isUserInteractionEnabled = false
+        let removeIcon = UIImageView(image: BearyIconImages.image(named: "icon_close", pointSize: 12))
+        removeIcon.translatesAutoresizingMaskIntoConstraints = false
+        removeIcon.tintColor = UIColor.white
+        removeIcon.contentMode = .scaleAspectFit
+        removeCircle.addSubview(removeIcon)
+        removeButton.addSubview(removeCircle)
+        NSLayoutConstraint.activate([
+            removeCircle.topAnchor.constraint(equalTo: removeButton.topAnchor, constant: 4),
+            removeCircle.trailingAnchor.constraint(equalTo: removeButton.trailingAnchor, constant: -4),
+            removeCircle.widthAnchor.constraint(equalToConstant: 22),
+            removeCircle.heightAnchor.constraint(equalToConstant: 22),
+            removeIcon.centerXAnchor.constraint(equalTo: removeCircle.centerXAnchor),
+            removeIcon.centerYAnchor.constraint(equalTo: removeCircle.centerYAnchor),
+            removeIcon.widthAnchor.constraint(equalToConstant: 12),
+            removeIcon.heightAnchor.constraint(equalToConstant: 12),
+        ])
         removeButton.addTarget(self, action: #selector(didTapVideoRemove), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
-        let textStack = UIStackView(arrangedSubviews: [durationLabel, statusLabel])
+        posterView.addSubview(playBadge)
+        posterView.addSubview(durationLabel)
+        posterView.addSubview(removeButton)
+        NSLayoutConstraint.activate([
+            playBadge.centerXAnchor.constraint(equalTo: posterView.centerXAnchor),
+            playBadge.centerYAnchor.constraint(equalTo: posterView.centerYAnchor),
+            playBadge.widthAnchor.constraint(equalToConstant: 32),
+            playBadge.heightAnchor.constraint(equalToConstant: 32),
+            playIcon.centerXAnchor.constraint(equalTo: playBadge.centerXAnchor),
+            playIcon.centerYAnchor.constraint(equalTo: playBadge.centerYAnchor),
+            playIcon.widthAnchor.constraint(equalToConstant: 16),
+            playIcon.heightAnchor.constraint(equalToConstant: 16),
+            durationLabel.trailingAnchor.constraint(equalTo: posterView.trailingAnchor, constant: -BearySpace.xs),
+            durationLabel.bottomAnchor.constraint(equalTo: posterView.bottomAnchor, constant: -BearySpace.xs),
+            durationLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            removeButton.topAnchor.constraint(equalTo: posterView.topAnchor),
+            removeButton.trailingAnchor.constraint(equalTo: posterView.trailingAnchor),
+            removeButton.widthAnchor.constraint(equalToConstant: 44),
+            removeButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        // 行内只剩状态文案（上传中/失败），时长已进海报角标。
+        let textStack = UIStackView(arrangedSubviews: [statusLabel])
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs
@@ -434,7 +585,7 @@ extension BearyComposerViewController {
         // required 抗拉/抗压，不被 stack .fill 拉伸飘远。
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for view in [posterView, spinner, retryButton, removeButton] as [UIView] {
+        for view in [posterView, spinner, retryButton] as [UIView] {
             view.setContentHuggingPriority(.required, for: .horizontal)
             view.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -455,8 +606,9 @@ extension BearyComposerViewController {
         item.fileSize = fileSize
         item.mimeType = mimeType
         NSLayoutConstraint.activate([
-            posterView.widthAnchor.constraint(equalToConstant: BearyImageStrip.height * 4 / 9),
-            posterView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height / 4),
+            // 与图片条单项同尺寸 84×84。
+            posterView.widthAnchor.constraint(equalToConstant: 84),
+            posterView.heightAnchor.constraint(equalToConstant: 84),
         ])
         return item
     }
@@ -474,7 +626,7 @@ extension BearyComposerViewController {
             videoRowView.addArrangedSubview(item.textStack)
             videoRowView.addArrangedSubview(item.spinner)
             videoRowView.addArrangedSubview(item.retryButton)
-            videoRowView.addArrangedSubview(item.removeButton)
+            // 移除钮在海报右上（图片条同款），不单独进行。
             if item.uploading {
                 markVideoUploading(item)
             } else if item.failed {
@@ -484,6 +636,25 @@ extension BearyComposerViewController {
             }
         }
         refreshVideoRowVisibility()
+    }
+
+    /// 点视频海报播放：本地文件走系统播放器；本地文件不在
+    /// （编辑态原篇视频未落本机）只提示，不静默无反应。
+    @objc func didTapVideoPoster() {
+        guard let item = videoItem, presentedViewController == nil else { return }
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard let localFile = item.localFile,
+              let url = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: accountId),
+              FileManager.default.fileExists(atPath: url.path) else {
+            showToast(message: NSLocalizedString("composer.video.preview_unavailable", comment: ""))
+            return
+        }
+        let player = AVPlayer(url: url)
+        let playerVC = AVPlayerViewController()
+        playerVC.player = player
+        present(playerVC, animated: BearyMotion.animated(true)) {
+            player.play()
+        }
     }
 
     /// 删视频：取消在途上传、删本地 mp4 与封面、行撤下、重存草稿。
@@ -769,8 +940,8 @@ extension BearyComposerViewController {
         recorder.onElapsed = { [weak self] elapsed, level in
             self?.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
-        recorder.onFinish = { [weak self] result in
-            self?.handleVoiceRecordFinish(result)
+        recorder.onFinish = { [weak self, weak recorder] result in
+            self?.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
         }
         voiceRecorder = recorder
         recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
@@ -794,7 +965,7 @@ extension BearyComposerViewController {
     /// 播放卡塞进弹窗录好了态（关闭时整卡飞进录音行）；失败即
     /// 弹窗切 error（原因＋重试），文件已由录音器清掉，不再
     /// 叠 toast（原因已在弹窗里摆明）。
-    func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>) {
+    func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>, reachedLimit: Bool = false) {
         voiceRecorder = nil
         switch result {
         case .success(let (voiceId, duration)):
@@ -803,6 +974,16 @@ extension BearyComposerViewController {
                 return
             }
             pendingVoiceItem = item
+            if reachedLimit {
+                // 30 分钟上限自动停录：已录部分照常成稿，提示一句
+                //（弹窗开着时 toast 落弹窗上，不被盖住）。
+                let message = NSLocalizedString("composer.voice.max_duration_reached", comment: "")
+                if let sheet = voiceRecordSheet {
+                    BearyToast.show(in: sheet.view, message: message)
+                } else {
+                    showToast(message: message)
+                }
+            }
             if let sheet = voiceRecordSheet {
                 sheet.showRecorded(playerView: item.playerView, duration: duration)
             } else {
@@ -1077,18 +1258,53 @@ extension BearyComposerViewController {
     /// （asCopy 临时拷贝直接搬进草稿目录，不读安全域）。
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         controller.dismiss(animated: BearyMotion.animated(true))
+        // 多选批量：单份失败不逐个弹 toast，收尾汇总一句；
+        // 单选保持原口径（具体原因 toast／Plus 说明）。
+        let isBatch = urls.count > 1
+        var failedCount = 0
+        var plusGatedCount = 0
         for url in urls {
             if BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
                 if voiceRecorder != nil {
-                    showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
+                    if isBatch { failedCount += 1 } else {
+                        showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
+                    }
                 } else if voiceItem != nil {
-                    showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
+                    if isBatch { failedCount += 1 } else {
+                        showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
+                    }
                 } else {
                     handleImportedVoiceFile(url: url)
                 }
             } else {
-                addAttachmentFile(url: url)
+                switch addAttachmentFile(url: url, quiet: isBatch) {
+                case .added:
+                    break
+                case .failed:
+                    failedCount += 1
+                case .plusGated:
+                    plusGatedCount += 1
+                }
             }
+        }
+        guard isBatch else { return }
+        if plusGatedCount > 0 {
+            // 有超免费上限的：说明 toast＋跳 Plus 页（汇总失败数并入同一句）。
+            if failedCount > 0 {
+                showToast(message: String(
+                    format: NSLocalizedString("attachment.batch_failed_plus", comment: ""),
+                    failedCount + plusGatedCount))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self = self, self.presentedViewController == nil else { return }
+                    BearyPlusGate.presentPlusPage(from: self)
+                }
+            } else {
+                presentPlusPageAfterAttachmentToast()
+            }
+        } else if failedCount > 0 {
+            showToast(message: String(
+                format: NSLocalizedString("attachment.batch_failed", comment: ""),
+                failedCount))
         }
     }
 
@@ -1135,5 +1351,24 @@ extension BearyComposerViewController {
         // 图片条显隐改内容栈高（96 高约束启停）：正文高滞留则底部留空；
         // 插图/删图/撤销恢复都走本函数，一处重算全覆盖（insert/remove 两处另有直调）。
         updateTextViewHeight()
+    }
+}
+
+// MARK: - 附件系统预览数据源（编辑器内点文件打开，详情页同款）
+
+extension BearyComposerViewController: QLPreviewControllerDataSource {
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+        attachmentItems.count
+    }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let item = attachmentItems[index]
+        if let url = attachmentPreviewURL(for: item) {
+            return url as QLPreviewItem
+        }
+        // 文件已不在（打开前已核，理论不可达）：仍回一个 URL，
+        // 预览层报错，不崩。
+        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(item.storedName) as QLPreviewItem
     }
 }

@@ -126,6 +126,9 @@ extension BearyEntryImageViewerViewController {
         if hasViewEntry {
             views.append(viewEntryButton)
         }
+        if onCropAtIndex != nil {
+            views.append(cropButton)
+        }
         return views
     }
 
