@@ -110,6 +110,9 @@ final class BearyBodyTextView: UITextView {
                     if !hasMood && !hasGif { doomed.append(range) }
                 }
                 if !doomed.isEmpty {
+                    // 混贴里的无记号附件删掉时给一句提示，不静默消失
+                    // （复用纯图粘贴被拒的同一句 toast 文案）。
+                    onPasteImageRejected?()
                     let storage = textStorage
                     storage.beginEditing()
                     for range in doomed.reversed() {

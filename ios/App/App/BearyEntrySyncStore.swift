@@ -741,7 +741,7 @@ enum BearyEntrySyncStore {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            NSLog("[BearyEntrySync] adjustCompletionCount write failed: accountId=%d error=%@", accountId, String(describing: error))
+            NSLog("[BearyEntrySync] adjustCompletionCount write failed: error=%@", String(describing: error))
         }
     }
 
@@ -818,7 +818,7 @@ enum BearyEntrySyncStore {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            NSLog("[BearyEntrySync] bumpRevision write failed: accountId=%d revision=%d error=%@", accountId, next, String(describing: error))
+            NSLog("[BearyEntrySync] bumpRevision write failed: revision=%d error=%@", next, String(describing: error))
         }
     }
 
