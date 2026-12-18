@@ -277,9 +277,13 @@ final class BearyDropboxClient: BearyRemoteFileClient {
     private static let tokenLock = NSLock()
     private static var cachedAccessToken: String?
     private static var cachedExpiry: Date?
+    /// 缓存代次：断开/换账号（invalidate 或新 token 入缓存）即递增；
+    /// 在途刷新回包时代次已变，旧账号 token 不回填、不交付。
+    private static var cacheGeneration = 0
 
     static func cacheSharedAccessToken(_ token: String, expiresIn: TimeInterval) {
         tokenLock.lock()
+        cacheGeneration += 1
         cachedAccessToken = token
         cachedExpiry = Date().addingTimeInterval(max(60, expiresIn - 120))
         tokenLock.unlock()
@@ -287,6 +291,7 @@ final class BearyDropboxClient: BearyRemoteFileClient {
 
     static func invalidateSharedAccessToken() {
         tokenLock.lock()
+        cacheGeneration += 1
         cachedAccessToken = nil
         cachedExpiry = nil
         tokenLock.unlock()
@@ -303,6 +308,7 @@ final class BearyDropboxClient: BearyRemoteFileClient {
             completion(.success(cached))
             return
         }
+        let generation = Self.cacheGeneration
         Self.tokenLock.unlock()
         guard let refreshToken = tokenStore.loadRefreshToken() else {
             completion(.failure(.unauthorized))
@@ -329,6 +335,14 @@ final class BearyDropboxClient: BearyRemoteFileClient {
                 return
             }
             let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 14400
+            // 刷新在途期间断开/换了账号：旧 token 作废，不回填缓存。
+            Self.tokenLock.lock()
+            let stale = generation != Self.cacheGeneration
+            Self.tokenLock.unlock()
+            guard !stale else {
+                completion(.failure(.unauthorized))
+                return
+            }
             Self.cacheSharedAccessToken(token, expiresIn: expiresIn)
             completion(.success(token))
         }.resume()
