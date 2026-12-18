@@ -258,23 +258,8 @@ extension BearyTimelineViewController {
             tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline)
             newBackgroundKind = "empty"
         } else {
-            // 加载三件套·骨架淡出：首屏骨架出过屏时，背景视图 0.26s 淡出再摘；
-            // 减动效或非骨架背景时直接摘（骨架淡出与内容 60ms/8px 入场同步）。
-            if didShowTimelineSkeleton, let oldBackground = tableView.backgroundView, BearyMotion.animated(true) {
-                didShowTimelineSkeleton = false
-                UIView.animate(withDuration: BearyMotion.normal, animations: {
-                    oldBackground.alpha = 0
-                }, completion: { [weak self] _ in
-                    guard let self = self, self.tableView.backgroundView === oldBackground else { return }
-                    self.tableView.backgroundView = nil
-                    oldBackground.alpha = 1
-                })
-            } else if let bg = tableView.backgroundView, bg === timelineSkeletonView, bg.alpha < 1 {
-                // 骨架正在淡出中（0.26s 内 updateChrome 重入）：不动，等淡出完成自摘。
-            } else {
-                didShowTimelineSkeleton = false
-                tableView.backgroundView = nil
-            }
+            // 纯本地直接显示：有行即摘背景（空态/失败态退场走下方 crossfade）。
+            tableView.backgroundView = nil
         }
         // 空态/骨架切换 crossfade＋4pt 上移：新背景淡入上移落位，
         // 旧背景快照同钟淡出（骨架失败退场、空态消失都走这里）；
@@ -282,9 +267,7 @@ extension BearyTimelineViewController {
         if newBackgroundKind != oldBackgroundKind,
            UIAccessibility.isReduceMotionEnabled == false,
            view.window != nil {
-            // 骨架→有行已有背景自身淡出（上方 else 分支），不叠快照。
             if let oldBackground = oldBackground, filterTransitionSnapshot == nil,
-               !(oldBackgroundKind == "loading-skeleton" && newBackgroundKind == "none"),
                oldBackground !== tableView.backgroundView,
                let snapshot = oldBackground.snapshotView(afterScreenUpdates: false) {
                 snapshot.frame = tableView.frame

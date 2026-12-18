@@ -168,30 +168,9 @@ class BearyTimelineViewController: UIViewController {
     ///（60ms 步进、8pt 上移）还是分页追加（50ms 步进、24pt 下滑入），
     ///见 BearyEntranceConfig；减动效时队列为空，不播。
     var staggerInsertFirstLoad = false
-    /// 加载三件套·骨架屏：首屏加载（timelineState == .loading 且无行）时，
-    /// 背景视图出 3 张骨架卡（与真实卡片同布局），取代中央转圈；下拉刷新
-    /// 进行中（isCustomPullRefreshing）仍按现行口径不挂背景视图。
-    lazy var timelineSkeletonView: UIView = {
-        let container = UIView()
-        container.backgroundColor = BearyColors.bg
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = BearySpace.md
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-        ])
-        for _ in 0..<3 {
-            stack.addArrangedSubview(BearySkeletonCardView())
-        }
-        return container
-    }()
-    /// 骨架是否实际出过屏：首屏回包时内容按 60ms/8px 入场，骨架背景视图
-    /// 0.26s 淡出再摘（见 updateChrome）。
-    var didShowTimelineSkeleton = false
+    /// 纯本地定版（Li 2026-12-16）：时间线不出骨架屏，本地数据直接显示
+    /// （布局跳动批 17 撤旧骨架视图与 didShowTimelineSkeleton 死代码；
+    /// 图片模糊占位保留，不在此列）。
     /// 本页是否已展示过日记行：首进冷启动的首屏直接落位，不播 60ms/8px
     /// 入场错峰（行先摆低 8pt 再上移即“往上移动一下”）；之后重载
     /// 仍按旧口径错峰入场。

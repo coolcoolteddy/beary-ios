@@ -325,19 +325,12 @@ extension BearyTimelineViewController {
         // 错峰入场，不被分区 diff 抢。空表无骨架（空态在屏）时
         // 首篇以 insertSections fade 落点，空态由 updateChrome 退场。
         if diffEligible, tableView.window != nil,
-           (hadOldRows || !didShowTimelineSkeleton),
            applyFirstPageDiff(oldSections: oldSections)
             || applySectionDiff(oldSections: oldSections) {
             // diff 已插删改，跳过整表重载。
         } else {
+            // 纯本地直接显示：整表重载直接落位，不播骨架淡出后的错峰入场。
             tableView.reloadData()
-            if didShowTimelineSkeleton && hasShownTimelineRows {
-                // 加载三件套·骨架淡出后内容入场：首屏行从上到下每块错开 60ms、
-                // 依次淡入并上移 8px（骨架背景视图由 updateChrome 0.26s 淡出）。
-                tableView.layoutIfNeeded()
-                let cells = (tableView.indexPathsForVisibleRows ?? []).sorted().compactMap { tableView.cellForRow(at: $0) }
-                BearyLoadingUX.staggerIn(cells: cells, delayStep: 0.06, yOffset: 8)
-            }
         }
         // 首屏已落表：之后重载恢复 60ms/8px 入场错峰；本次是否错峰
         // 由上面分支在置位前判定，故首进直接落位、之后仍错峰。
