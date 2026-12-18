@@ -825,7 +825,7 @@ final class BearyTimelineCell: UITableViewCell {
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
             guard let self = self, self.currentEntry?.id == entryId else { return }
             guard let resolved = resolved else {
-                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() })
+                BearyBottomRow.retainLocationPlaceholder(locationLabel: self.timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() })
                 return
             }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.timelineLocationLabel, locationLineRow: self.timelineLocationStack, updateVisibility: { self.updateTimelineLocationVisibility() }, animateTransition: false)
@@ -879,6 +879,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 2026-12-11 Li 定：天气回 meta 行，底行只剩位置——无地址即整组隐藏。
     private func updateTimelineLocationVisibility() {
         let hasLocation = !(timelineLocationLabel.text ?? "").isEmpty
+        // 空格占位保留行高时图标淡出保宽（与 BearyBottomRow.updateVisibility 同口径）。
+        timelineLocationIconView.alpha = timelineLocationLabel.text == " " ? 0 : 1
         timelineLocationIconView.isHidden = !hasLocation
         timelineLocationLabel.isHidden = !hasLocation
         timelineLocationStack.isHidden = !hasLocation

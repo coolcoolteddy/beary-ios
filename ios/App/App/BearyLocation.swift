@@ -448,6 +448,9 @@ enum BearyBottomRow {
     static func updateVisibility(locationLabel: UILabel, locationIconView: UIView, weatherSpacer: UIView, locationStack: UIView, weatherWrapLabel: UILabel, weatherNameLabel: UILabel, weatherTempLabel: UILabel) {
         let hasLocation = !(locationLabel.text ?? "").isEmpty
         let hasWeather = !weatherWrapLabel.isHidden || !weatherNameLabel.isHidden || !weatherTempLabel.isHidden
+        // 空格占位（坐标篇反解中/失败保留行高）：图标只淡出不藏——藏掉会
+        // 收掉图标宽与间距、天气组横移；alpha 0 保宽保位，真实行文回来恢复。
+        locationIconView.alpha = locationLabel.text == " " ? 0 : 1
         locationIconView.isHidden = !hasLocation
         locationLabel.isHidden = !hasLocation
         weatherSpacer.isHidden = !hasLocation
@@ -465,7 +468,7 @@ enum BearyBottomRow {
             // 只有坐标、无地名文本：仍走异步反解补名（2026-12-14 修，
             // 此前直接返回 false，坐标篇永远补不上地名）。布局跳动批 13：
             // 首帧预留一行高（空格占位），反解回来同高换文，不顶动下方内容；
-            // 反解失败由调用方 clearLocationPlaceholder 收掉占位。
+            // 反解失败由调用方 retainLocationPlaceholder 保留占位高（见下）。
             if DiaryLocation(entry: entry).hasCoordinates {
                 locationLabel.text = " "
                 updateVisibility()
@@ -498,10 +501,12 @@ enum BearyBottomRow {
         updateVisibility()
     }
 
-    /// 反解失败收占位：空格占位清掉、整行按无位置收起；真实行文不动。
-    static func clearLocationPlaceholder(locationLabel: UILabel, updateVisibility: () -> Void) {
+    /// 反解失败保留占位（布局补修）：空格占位不清、整行不塌——清掉会让
+    /// 下方内容当场上跳一行。占位行高保留、图标经 updateVisibility 淡出
+    /// 保宽，天气组位置不动；真实行文（非占位）本就不走这里、不动。
+    /// 下次刷新若反解成功（缓存/重试），同高换真实行文、图标恢复。
+    static func retainLocationPlaceholder(locationLabel: UILabel, updateVisibility: () -> Void) {
         guard locationLabel.text == " " else { return }
-        locationLabel.text = nil
         updateVisibility()
     }
 }
