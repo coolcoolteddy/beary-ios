@@ -274,7 +274,7 @@ extension BearyTimelineViewController {
                 snapshot.isUserInteractionEnabled = false
                 view.addSubview(snapshot)
                 UIView.animate(withDuration: BearyMotion.micro, delay: 0,
-                               options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                                animations: { snapshot.alpha = 0 },
                                completion: { _ in snapshot.removeFromSuperview() })
             }

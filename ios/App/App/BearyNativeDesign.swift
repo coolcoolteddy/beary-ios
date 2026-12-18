@@ -209,9 +209,10 @@ enum BearyMotion {
     static let moduleStagger: TimeInterval = 0.04
     static let inkLineDraw: TimeInterval = 0.35
     static let springDamping: CGFloat = 0.7
-    /// 缓动统一（2026-12-15）：入场/显现 easeOut、退场/隐藏 easeIn、弹簧阻尼 0.7。
+    /// 缓动统一（2026-12-18 Li 定）：入场/显现与小元素退场/隐藏均
+    /// easeOut、弹簧阻尼 0.7；详情共享转场与页面级镜像转场的退场
+    /// easeIn 为定版例外，不走本 token。
     static let easeOut: UIView.AnimationOptions = .curveEaseOut
-    static let easeIn: UIView.AnimationOptions = .curveEaseIn
     /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
     /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
     /// options: [], animations:)` 同形；duration／options 不同时作参数传。
@@ -317,7 +318,7 @@ enum BearyMotion {
                 return
             }
             UIView.animate(withDuration: duration * 0.7, delay: 0,
-                           options: [easeIn, .beginFromCurrentState, .allowUserInteraction],
+                           options: [easeOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
                 view.alpha = 0
                 if collapses {

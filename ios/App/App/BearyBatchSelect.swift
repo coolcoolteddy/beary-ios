@@ -201,7 +201,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 顶栏上滑淡出、操作条下滑淡出，与行复位同 normal 档；
         // 动画中重新进入多选时完成回调不摘新覆盖层（代次守卫）。
         if BearyMotion.animated(true), topBar.window != nil {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
                 self.topBar.transform = CGAffineTransform(translationX: 0, y: -12)
                 self.actionBar.alpha = 0
@@ -593,7 +593,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             if !selected.contains(entryId), visibleIds.contains(entryId),
                BearyMotion.animated(true), view.window != nil {
                 // 取消勾选：勾选圈 micro 缩小淡出后摘除；滚出屏的直接摘。
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                     view.alpha = 0
                     view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
                 }, completion: { _ in view.removeFromSuperview() })

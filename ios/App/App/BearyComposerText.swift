@@ -317,7 +317,7 @@ extension BearyComposerViewController {
         if hasText {
             guard !placeholderLabel.isHidden else { return }
             UIView.animate(withDuration: 0.07, delay: 0, // beary-lint: allow（占位字先清定版 0.06-0.08s）
-                           options: [.curveEaseIn, .beginFromCurrentState],
+                           options: [.curveEaseOut, .beginFromCurrentState],
                            animations: { self.placeholderLabel.alpha = 0 },
                            completion: { [weak self] _ in
                 guard let self = self, !self.textView.text.isEmpty else { return }
