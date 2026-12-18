@@ -442,6 +442,10 @@ extension BearyDetailViewController {
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
+        // 评论胶囊按压放大形变（2026-12-19 Li 报）：玻璃是独立背景层、
+        // 触摸落在输入框／钮上，官方玻璃形变到不了，整条回复条挂
+        // 触摸跟踪驱动放大（见 bearyAddGlassCapsulePressFeedback）。
+        commentReplyBar.bearyAddGlassCapsulePressFeedback()
         BearyMotion.setHidden(true, on: commentReplyBar)
         restoreCommentDraft()
         updateCommentSendButton()
