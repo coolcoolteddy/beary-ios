@@ -462,11 +462,18 @@ enum BearyBottomRow {
     @discardableResult
     static func refreshLocationRow(entry: Entry, locationLabel: UILabel, updateVisibility: () -> Void) -> Bool {
         guard let line = BearyLocationDisplay.display(entry: entry) else {
+            // 只有坐标、无地名文本：仍走异步反解补名（2026-12-14 修，
+            // 此前直接返回 false，坐标篇永远补不上地名）。布局跳动批 13：
+            // 首帧预留一行高（空格占位），反解回来同高换文，不顶动下方内容；
+            // 反解失败由调用方 clearLocationPlaceholder 收掉占位。
+            if DiaryLocation(entry: entry).hasCoordinates {
+                locationLabel.text = " "
+                updateVisibility()
+                return true
+            }
             locationLabel.text = nil
             updateVisibility()
-            // 只有坐标、无地名文本：仍走异步反解补名（2026-12-14 修，
-            // 此前直接返回 false，坐标篇永远补不上地名）。
-            return DiaryLocation(entry: entry).hasCoordinates
+            return false
         }
         locationLabel.text = line
         updateVisibility()
@@ -480,16 +487,22 @@ enum BearyBottomRow {
         return true
     }
 
-    /// 位置行异步回包应用：文案没变不碰布局；变了用 0.18s 局部过渡推天气组，
-    /// 不瞬间横移（减动效／未进窗口时直设终值）；animateTransition=false 时直设、不做过渡（时间线简化变体）。
+    /// 位置行异步回包应用（布局跳动批 13）：已有真实行文时不当场换文顶动
+    /// 天气组/下方内容——反解结果已进缓存，下次刷新首帧经 cachedDisplayLine
+    /// 生效；只有空格占位（坐标篇预留行高）或空行时才同高换文。
     static func applyResolvedLine(_ resolved: String, locationLabel: UILabel, locationLineRow: UIView, updateVisibility: () -> Void, animateTransition: Bool = true) {
-        guard resolved != locationLabel.text else { return }
+        let current = locationLabel.text ?? ""
+        guard current.isEmpty || current == " " else { return }
+        guard resolved != current else { return }
         locationLabel.text = resolved
         updateVisibility()
-        guard animateTransition, !UIAccessibility.isReduceMotionEnabled, locationLineRow.window != nil else { return }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
-            locationLineRow.layoutIfNeeded()
-        })
+    }
+
+    /// 反解失败收占位：空格占位清掉、整行按无位置收起；真实行文不动。
+    static func clearLocationPlaceholder(locationLabel: UILabel, updateVisibility: () -> Void) {
+        guard locationLabel.text == " " else { return }
+        locationLabel.text = nil
+        updateVisibility()
     }
 }
 
