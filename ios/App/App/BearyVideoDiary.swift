@@ -326,6 +326,13 @@ enum BearyVideoDiary {
     }
 }
 
+/// 入库封面宽高（imgDims 以封面 key 索引）：首帧定封面容器比用；无记录回 nil 走 16:9。
+func bearyPosterSize(entry: Entry) -> CGSize? {
+    guard let key = entry.videoPosterKey, let dims = entry.imgDims?[key],
+          dims.count >= 2, dims[0] > 0, dims[1] > 0 else { return nil }
+    return CGSize(width: dims[0], height: dims[1])
+}
+
 final class BearyVideoPlayerView: UIView {
     private let posterImageView = UIImageView()
     /// 共享转场只飞封面：对外只暴露封面图层（播放钮／角标不飞）。
@@ -343,7 +350,7 @@ final class BearyVideoPlayerView: UIView {
     private var player: AVPlayer?
     private weak var presentedPlayerVC: AVPlayerViewController?
 
-    /// 封面加载后回调（长宽比已由本视图自行按实测图重算，调用方一般不用管）。
+    /// 封面加载后回调（长宽比首帧已定版、不随封面到达改高，调用方一般不用管）。
     var onPosterLoaded: ((UIImage) -> Void)?
 
     override init(frame: CGRect) {
@@ -413,7 +420,9 @@ final class BearyVideoPlayerView: UIView {
         durationBadge.layer.cornerRadius = durationBadge.bounds.height / 2
     }
 
-    /// 封面按实测图重算长宽比（竖图不被 16:9 压扁）；图未到之前保持默认比。
+    /// 封面容器长宽比首帧定版：有入库宽高（imgDims 封面项）按其夹取后定版，
+    /// 无宽高恒 16:9；封面图到达后不再改比，避免高度二次变化顶走下方内容
+    /// （布局跳动批 7）。竖版封面在容器内 aspectFill 裁切，播放仍是完整画面。
     private func setAspectRatio(_ ratio: CGFloat) {
         guard ratio > 0 else { return }
         aspectConstraint?.isActive = false
@@ -425,7 +434,7 @@ final class BearyVideoPlayerView: UIView {
 
     /// 配视频：posterURL 缺失时只留底色＋播放钮，不亮失败态；
     /// videoURL 缺失时整区由调用方隐藏（本视图不自行决定显隐）。
-    func configure(posterURL: URL?, videoURL: URL?, duration: TimeInterval?) {
+    func configure(posterURL: URL?, videoURL: URL?, duration: TimeInterval?, posterSize: CGSize? = nil) {
         stopPlayback()
         signedRefreshAttempted = false
         self.videoURL = videoURL
@@ -438,10 +447,15 @@ final class BearyVideoPlayerView: UIView {
             durationBadge.isHidden = true
             accessibilityValue = nil
         }
-        setAspectRatio(Self.defaultAspectRatio)
+        // 首帧定版：入库宽高夹在 [3:4, 16:9] 内（极端竖图不把卡撑爆），
+        // 无宽高用默认 16:9；封面到达只换图、不改高。
+        if let posterSize, posterSize.width > 0, posterSize.height > 0 {
+            setAspectRatio(min(Self.defaultAspectRatio, max(3.0 / 4.0, posterSize.width / posterSize.height)))
+        } else {
+            setAspectRatio(Self.defaultAspectRatio)
+        }
         posterImageView.bearySetImage(url: posterURL, placeholder: nil, onSuccess: { [weak self] image in
             guard let self = self, image.size.width > 0, image.size.height > 0 else { return }
-            self.setAspectRatio(image.size.width / image.size.height)
             self.onPosterLoaded?(image)
         })
     }

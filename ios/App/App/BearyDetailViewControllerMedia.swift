@@ -24,7 +24,7 @@ extension BearyDetailViewController {
         if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
             let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
             let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration)
+            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
             return
         }
         if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
@@ -35,7 +35,7 @@ extension BearyDetailViewController {
                 posterURL = nil
             }
             let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration)
+            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
             return
         }
         guard let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
@@ -51,7 +51,7 @@ extension BearyDetailViewController {
             posterURL = nil
         }
         let duration = entry.videoDuration.map { TimeInterval($0) }
-        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
         // 本地化批4支17：本人视频后台落盘；签名过期重拉条目只刷新
         // 签名（条目 id 核对后才换），刷新后自动续播。
         BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
