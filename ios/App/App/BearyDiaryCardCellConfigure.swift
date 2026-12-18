@@ -83,7 +83,7 @@ extension BearyDiaryCardCell {
         // 中文天气名（BearyText.weatherNames）：有映射才显，无 key 或查不到
         // 映射时隐藏、不留空位。
         if !BearyDiaryLock.isLockedUnrevealed(entry: entry),
-           let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
+           let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[BearyText.weatherStaticKey(for: weatherKey)] {
             weatherNameLabel.text = weatherName
             weatherNameLabel.isHidden = false
         } else {
@@ -213,7 +213,7 @@ extension BearyDiaryCardCell {
         }
         // 中文天气名（BearyText.weatherNames）：有映射才显，无 key 或查不到
         // 映射时隐藏、不留空位。
-        if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
+        if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[BearyText.weatherStaticKey(for: weatherKey)] {
             weatherNameLabel.text = weatherName
             weatherNameLabel.isHidden = false
         } else {

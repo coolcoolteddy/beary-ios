@@ -132,7 +132,7 @@ final class BearyTimelineCell: UITableViewCell {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.tintColor = BearyColors.gray
         v.contentMode = .scaleAspectFit
-        // 显隐由外层 metaWeatherStack 一处管，图标本身不单独藏（组藏即全藏）。
+        // 组显隐由外层 metaWeatherStack 管；只有气温、无图标时图标单独藏、不占宽。
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
@@ -982,28 +982,33 @@ final class BearyTimelineCell: UITableViewCell {
         metaStack.addArrangedSubview(metaWeatherStack)
         if locked {
             metaWeatherIconView.image = nil
+            metaWeatherIconView.isHidden = true
             weatherLabel.text = nil
             weatherLabel.isHidden = true
             metaWeatherStack.isHidden = true
-        } else if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
+        } else {
+            // drizzle/hail/overcast 不在 weatherNames 九键里，先归一化到
+            // rain/snow/cloudy 再查名、取图，整组不因原 key 查不到名消失。
+            // 显隐以归一化后的图标／天气名为准；只有气温（无天气 key 或
+            // 图标取不到）时气温单独显，图标藏起不占宽。
+            let weatherKey = entry.weather?.isEmpty == false ? entry.weather : nil
+            let weatherName = weatherKey.flatMap {
+                BearyText.weatherNames[BearyText.weatherStaticKey(for: $0)]
+            }
+            let weatherImage = weatherKey.flatMap {
+                BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: $0))", pointSize: 14)
+            }
             weatherLabel.text = entry.temperatureC.map { "\($0)°" } ?? weatherName
-            if let weatherImage = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weatherKey))", pointSize: 14) {
-                metaWeatherIconView.image = weatherImage
-                weatherLabel.isHidden = false
-                metaWeatherStack.isHidden = false
+            weatherLabel.isHidden = weatherLabel.text == nil
+            metaWeatherIconView.image = weatherImage
+            metaWeatherIconView.isHidden = weatherImage == nil
+            metaWeatherStack.isHidden = weatherImage == nil && weatherLabel.text == nil
+            if weatherImage != nil {
                 // 本图标即 Lottie 锚点：逐行播彩色动图（同 key 覆盖层只重播、不重建；
                 // 解析中／失败时仍显底层静态图，不留空白）。
                 self.weatherIconView = metaWeatherIconView
                 playWeatherLottie()
-            } else {
-                metaWeatherIconView.image = nil
-                weatherLabel.isHidden = true
-                metaWeatherStack.isHidden = true
             }
-        } else {
-            metaWeatherIconView.image = nil
-            weatherLabel.isHidden = true
-            metaWeatherStack.isHidden = true
         }
         // 2026-12-10 昵称清理：时间线卡片藏掉旧 @ 数据——mentionedName 是社交期
         // 残留，不再把 recipientLabel 加进 meta 行（build 里仍建，永不挂载）。
