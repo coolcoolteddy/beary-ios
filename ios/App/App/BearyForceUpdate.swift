@@ -121,12 +121,13 @@ final class BearyForceUpdateCenter {
         return Self.validatedUpdateURL(url) == nil ? Self.defaultUpdateURL : url
     }
 
-    /// 只认带 host 的 http/https：相对串、拼写错误一律无效。
+    /// 只认带 host 的 https：相对串、拼写错误、明文 http 一律
+    /// 无效（远程配置不得把更新入口降到明文站点）。
     static func validatedUpdateURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
+              scheme == "https",
               url.host != nil else { return nil }
         return url
     }
