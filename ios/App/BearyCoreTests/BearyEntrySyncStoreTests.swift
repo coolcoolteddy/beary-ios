@@ -22,13 +22,13 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.setUp()
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         BearyTombstoneStore.clearAll(accountId: testAccountId)
-        BearySyncOutbox.purge(accountId: testAccountId)
+        BearySyncOutbox.purge(accountId: -1) // 单桶共用一份，清表只认 -1
     }
 
     override func tearDown() {
         BearyTombstoneStore.clearAll(accountId: testAccountId)
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
-        BearySyncOutbox.purge(accountId: testAccountId)
+        BearySyncOutbox.purge(accountId: -1) // 单桶共用一份，清表只认 -1
         super.tearDown()
     }
 
@@ -1082,7 +1082,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertFalse(BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e1"], op: .save))
         XCTAssertTrue(BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e2"], op: .delete))
         _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e3", op: .save, nowMs: 1000)
-        BearySyncOutbox.purge(accountId: testAccountId)
+        BearySyncOutbox.purge(accountId: -1) // 单桶共用一份，清表只认 -1
         XCTAssertTrue(BearySyncOutbox.load(accountId: testAccountId).isEmpty)
     }
 

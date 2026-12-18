@@ -10,9 +10,11 @@ import Foundation
 /// 未到期且无到期项时日记腿不跑、由定时器到期再 kick。
 ///
 /// 文件与同步状态文件同款：Application Support 下与账号桶平行的
-/// 单文件 beary_entry_sync_<uid>_outbox.json、原子写。不进账号桶
+/// 单文件 beary_entry_sync_-1_outbox.json、原子写。日记是单桶
+/// （localBucketAccountId = -1，不认登录账号），脏表随单桶共用
+/// 一份，accountId 参数只作调用方身份、不分文件。不进账号桶
 /// 目录——commitFullSync 换盘（staging→活盘）会把桶内非日文件
-/// 一并换掉，脏表不能随换盘消失。退出清账号时随 purgeAccount
+/// 一并换掉，脏表不能随换盘消失。清单桶时随 purgeAccount
 /// 一并删（见 BearyEntrySyncStore.purgeAccount）。
 /// 损坏按空表处理：reconcile 会按 localOrigin／回收站重新播种，
 /// 丢的只是 attempts／退避时刻，不丢条目本身。
@@ -192,8 +194,11 @@ enum BearySyncOutbox {
         return items.isEmpty
     }
 
-    /// 退出／注销清表（随账号桶一并删，见 purgeAccount）。
+    /// 清单桶时清表（随单桶一并删，见 purgeAccount）。脏表是
+    /// 单桶共用一份：清某个登录账号不得删掉单桶的待推登记，
+    /// 只有清单桶本身（-1）才删文件。
     static func purge(accountId: Int) {
+        guard accountId == -1 else { return }
         lock.lock()
         defer { lock.unlock() }
         guard let url = fileURL(accountId: accountId) else { return }
