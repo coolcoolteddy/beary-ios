@@ -391,6 +391,10 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
         bigNumberLabel.numberOfLines = 1
         bigNumberLabel.adjustsFontForContentSizeCategory = true
+        // 布局补修（同回顾统计卡）：大数字与最早一行首帧空格占位一行高，
+        // 数值/最早文案填入或消失只换字，卡高恒定、不顶下方 pill 行。
+        bigNumberLabel.attributedText = NSAttributedString(string: " ", attributes: [.font: BearyDynamicType.memoryBigNumberFont()])
+        bigEarliestLabel.text = " "
         bigEarliestLabel.font = BearyDynamicType.secondaryFont()
         bigEarliestLabel.adjustsFontForContentSizeCategory = true
         bigEarliestLabel.textColor = BearyColors.gray
@@ -674,7 +678,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 let yearMonth = BearyLocalizedDate.yearMonthString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: BearyBeijingDay.timeZone(tzName: earliest.tzName))
                 bigEarliestLabel.text = String(format: NSLocalizedString("memory.earliest", comment: ""), yearMonth)
             } else {
-                bigEarliestLabel.text = nil
+                // 无最早一篇也保留一行占位高，筛选切换时卡高不变。
+                bigEarliestLabel.text = " "
             }
         } else {
             BearyMotion.setHidden(true, on: bigCard)

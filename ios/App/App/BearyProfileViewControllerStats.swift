@@ -52,10 +52,14 @@ extension BearyProfileViewController {
         statsRequest += 1
         let request = statsRequest
         let accountKey = "profile:\(viewerUserIdValue ?? -1)"
-        // 布局跳动批 14：有可见篇时统计卡恒占位——未命中不藏卡，旧数字
-        // 原地保留、算完原地更新，不异步出现顶走下方模块；首帧无旧数字时
-        // 卡内行高由标签行定版、数字填入不改高。无可见篇才藏卡。
+        // 布局跳动批 14＋补修：有可见篇时统计卡恒占位——未命中不藏卡，旧数字
+        // 原地保留、算完原地更新，不异步出现顶走下方模块。首帧无旧数字时
+        // 空 label 不占行高（标签行定不了值行高），五处数值先空格占位一行，
+        // 数字填入同高换字、整卡不变高。无可见篇才藏卡。
         statsCard.isHidden = visible.isEmpty
+        for label in [statsTotalValueLabel, statsCharsValueLabel, statsMonthValueLabel, statsStreakValueLabel, statsRhythmValueLabel] where label.text?.isEmpty ?? true {
+            label.text = " "
+        }
         // 缓存命中时 completion 在本调用内同步执行（此时 renderModules 尚未
         // 算容器显隐，容器复核须留给它）；未命中时 completion 在 renderStats
         // 返回后才执行，容器显隐由回填侧复核。callReturned 即区分二者：
