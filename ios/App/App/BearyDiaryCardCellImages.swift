@@ -217,8 +217,10 @@ extension BearyDiaryCardCell {
                 setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
                 continue
             }
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
-                self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { image in
+                // 布局跳动批 12：异步到图只记实测尺寸供下次首帧定宽，
+                // 不再当场纠宽横移后续槽位（同步缓存命中仍首帧纠宽）。
+                BearyStripDimsCache.record(key: imageKey, size: image.size)
             })
             imageSlotWidthConstraints[imageIndex].constant = slotWidth
             if let shownImage = slot.image {

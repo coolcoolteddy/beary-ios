@@ -15,15 +15,32 @@ func bearyStripWidth(forImageSize size: CGSize, height: CGFloat) -> CGFloat {
     let raw = height * size.width / size.height
     return round(max(height * 0.55, min(height * 2.22, raw)))
 }
+/// 图片实测尺寸缓存（布局跳动批 12）：图到后只记尺寸、不改当前槽宽，
+/// 下次 configure 首帧即按实测比定宽。卡片／详情／时间线三处共用，
+/// 口径统一；内存缓存，进程内有效（dims 下发后以 dims 为准）。
+enum BearyStripDimsCache {
+    private static var sizes: [String: CGSize] = [:]
+    static func record(key: String, size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        if sizes.count > 500 { sizes.removeAll() }
+        sizes[key] = size
+    }
+    static func size(forKey key: String) -> CGSize? { sizes[key] }
+}
+
 /// 图片条槽宽 dims 版（与 CGSize 版同口径）：高按宽高比定宽，
 /// 0.55–2.22 倍高夹取；无 dims／尺寸无效时回落 280 默认宽。
 /// 卡片／详情／预热／时间线四处原私有同款合于此。
+/// 首帧定宽顺序：入库 dims → 实测尺寸缓存 → 280；图到后不再纠宽横移。
 func bearyStripWidth(forKey key: String, dims: [String: [Int]]?, height: CGFloat) -> CGFloat {
     if let dims = dims, let d = dims[key], d.count >= 2, d[0] > 0, d[1] > 0 {
         let raw = height * CGFloat(d[0]) / CGFloat(d[1])
         let low = height * 0.55
         let high = height * 2.22
         return round(max(low, min(high, raw)))
+    }
+    if let cached = BearyStripDimsCache.size(forKey: key) {
+        return bearyStripWidth(forImageSize: cached, height: height)
     }
     return 280
 }
