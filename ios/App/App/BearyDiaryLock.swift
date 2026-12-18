@@ -661,9 +661,8 @@ final class BearyDiaryLockBlurView: UIView {
         var rng = DotRandom(state: seed | 1)
         // 先算全部圆点（中心／直径／颜色），再分组落图。
         var dots: [(center: CGPoint, diameter: CGFloat, color: UIColor)] = []
-        // 暖墨／暖白，不用纯黑白（2026-12-17 三方打磨定版）。
-        let ink = dark ? UIColor(red: 243.0 / 255.0, green: 238.0 / 255.0, blue: 230.0 / 255.0, alpha: 1)
-                       : UIColor(red: 42.0 / 255.0, green: 38.0 / 255.0, blue: 34.0 / 255.0, alpha: 1)
+        // 暖墨／暖白走 BearyColors 锁屏美术 token，色值不变。
+        let ink = BearyColors.lockMaskInk(dark: dark)
         switch kind {
         case .text, .meta:
             // 很密档：满行约 38 点，行长按 fractions 分档，短行等比减点；
@@ -729,14 +728,7 @@ final class BearyDiaryLockBlurView: UIView {
             }
         case .image:
             // 降饱和暖色板，半透明散布在页面底色上。
-            let palette: [UIColor] = [
-                UIColor(red: 196.0 / 255.0, green: 150.0 / 255.0, blue: 128.0 / 255.0, alpha: 1),
-                UIColor(red: 152.0 / 255.0, green: 164.0 / 255.0, blue: 146.0 / 255.0, alpha: 1),
-                UIColor(red: 146.0 / 255.0, green: 160.0 / 255.0, blue: 176.0 / 255.0, alpha: 1),
-                UIColor(red: 203.0 / 255.0, green: 182.0 / 255.0, blue: 148.0 / 255.0, alpha: 1),
-                UIColor(red: 176.0 / 255.0, green: 152.0 / 255.0, blue: 164.0 / 255.0, alpha: 1),
-                UIColor(red: 160.0 / 255.0, green: 156.0 / 255.0, blue: 150.0 / 255.0, alpha: 1),
-            ]
+            let palette = BearyColors.lockMaskPalette
             // 更疏更淡：pitch 22 错行，径三角 7–14 封顶，alpha 与径负相关。
             let imagePitch: CGFloat = 22
             var gy = imagePitch / 2
