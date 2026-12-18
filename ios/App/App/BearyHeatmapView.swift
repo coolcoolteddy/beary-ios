@@ -119,12 +119,6 @@ final class BearyHeatmapView: UIView {
 
     deinit { lineDisplayLink?.invalidate() }
 
-    /// 暖灰档开关：回顾页全卡统一 surface1 后（2026-12-17）本页不再调用，
-    /// 方法保留供登记范围内的其他面使用。
-    func setWarmSurface(_ warm: Bool) {
-        backgroundColor = warm ? BearyColors.surface1Warm : BearyColors.surface1
-    }
-
     /// 连写线入场描一次（0.35s easeOut）；减动效直接画满。
     func playEntranceLineAnimation() {
         lineDisplayLink?.invalidate()

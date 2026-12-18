@@ -176,6 +176,21 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 27.0/255.0, green: 25.0/255.0, blue: 23.0/255.0, alpha: 1) : UIColor(red: 246.0/255.0, green: 241.0/255.0, blue: 234.0/255.0, alpha: 1)
     } }
+    /// 上锁日记码墨色（2026-12-17 三方打磨定版，暖墨／暖白不用纯黑白）：
+    /// 锁屏美术专用例外 token，色值与原字面量逐一相同。
+    static func lockMaskInk(dark: Bool) -> UIColor {
+        dark ? UIColor(red: 243.0 / 255.0, green: 238.0 / 255.0, blue: 230.0 / 255.0, alpha: 1)
+             : UIColor(red: 42.0 / 255.0, green: 38.0 / 255.0, blue: 34.0 / 255.0, alpha: 1)
+    }
+    /// 上锁日记图片码降饱和暖色板（锁屏美术专用例外 token，色值不变）。
+    static var lockMaskPalette: [UIColor] { [
+        UIColor(red: 196.0 / 255.0, green: 150.0 / 255.0, blue: 128.0 / 255.0, alpha: 1),
+        UIColor(red: 152.0 / 255.0, green: 164.0 / 255.0, blue: 146.0 / 255.0, alpha: 1),
+        UIColor(red: 146.0 / 255.0, green: 160.0 / 255.0, blue: 176.0 / 255.0, alpha: 1),
+        UIColor(red: 203.0 / 255.0, green: 182.0 / 255.0, blue: 148.0 / 255.0, alpha: 1),
+        UIColor(red: 176.0 / 255.0, green: 152.0 / 255.0, blue: 164.0 / 255.0, alpha: 1),
+        UIColor(red: 160.0 / 255.0, green: 156.0 / 255.0, blue: 150.0 / 255.0, alpha: 1),
+    ] }
     static var surface2: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(red: 45.0/255.0, green: 45.0/255.0, blue: 52.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)
