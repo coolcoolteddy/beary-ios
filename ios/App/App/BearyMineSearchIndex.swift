@@ -28,7 +28,7 @@ import SQLite3
 final class BearyMineSearchIndex {
     static let shared = BearyMineSearchIndex()
 
-    private let queue = DispatchQueue(label: "beary.mineSearchIndex")
+    private let queue = DispatchQueue(label: "beary.mineSearchIndex", qos: .userInitiated)
     private let pageSize = 20
     /// 分词方案版本（mine_meta.schema_version）："1" = unicode61（旧版，未记
     /// 版本时按 nil 处理），"2" = trigram，"3" = trigram＋转录进正文列，
@@ -555,7 +555,7 @@ final class BearyMineSearchIndex {
         }
         if ok, sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK {
             storeFingerprint(fingerprint)
-            storeIndexedCount(entries.filter { $0.id != nil }.count)
+            storeIndexedCount(entries.reduce(0) { $0 + ($1.id != nil ? 1 : 0) })
             return true
         } else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)

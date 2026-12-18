@@ -26,10 +26,13 @@ enum BearyMarkdownExport {
     /// 导出全部本地日记，打成一个 zip；完成时在主线程回调结果报告。
     /// 图片逐张经 BearyImageLoader 取原图（内存→磁盘→网络），失败的图跳过、
     /// 正文里不留它的引用并计入 missingImages；图片全失败也不影响正文导出。
-    static func exportAll(accountId: Int, completion: @escaping (Result<ExportReport, Error>) -> Void) {
+    /// lockedVerified：调用方本次已过 Face ID 才传 true；默认 false 时
+    /// 上锁篇在入口即剔除，任一调用点忘验也不会把上锁篇打包明文。
+    static func exportAll(accountId: Int, lockedVerified: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
-            let entries = BearyDiaryBookStore.localEntries(accountId: accountId).filter { !$0.isArchived }
+            let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
+                .filter { !$0.isArchived && (lockedVerified || !$0.isFaceLocked) }
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return

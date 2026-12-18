@@ -280,7 +280,7 @@ extension BearySettingsViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard locked > 0 else {
-                    self.startMarkdownExport(accountId: accountId)
+                    self.startMarkdownExport(accountId: accountId, lockedVerified: false)
                     return
                 }
                 // 已有弹窗在途时 ConfirmSheet 会静默跳过、回调永不触发，
@@ -301,7 +301,7 @@ extension BearySettingsViewController {
                                 DispatchQueue.main.async {
                                     guard let self = self else { return }
                                     if granted {
-                                        self.startMarkdownExport(accountId: accountId)
+                                        self.startMarkdownExport(accountId: accountId, lockedVerified: true)
                                     } else {
                                         self.finishMarkdownExportGate()
                                     }
@@ -328,10 +328,10 @@ extension BearySettingsViewController {
         markdownExportButton.accessibilityValue = nil
     }
 
-    private func startMarkdownExport(accountId: Int) {
+    private func startMarkdownExport(accountId: Int, lockedVerified: Bool) {
         importExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
         markdownExportButton.accessibilityValue = importExportDetailLabel.text
-        BearyMarkdownExport.exportAll(accountId: accountId) { [weak self] result in
+        BearyMarkdownExport.exportAll(accountId: accountId, lockedVerified: lockedVerified) { [weak self] result in
             guard let self = self else { return }
             self.isMarkdownExporting = false
             self.markdownExportButton.isEnabled = true
