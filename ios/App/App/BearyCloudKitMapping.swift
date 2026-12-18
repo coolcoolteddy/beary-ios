@@ -33,7 +33,111 @@ import Foundation
 // 本地模型 -> 服务端记录（现成函数）-> CKRecord；反向亦然。合并函数
 // （mergedDraft／Book.merge）不用改，P1 的引擎直接复用。
 
+// 端到端加密片2：开启时每条记录的敏感字段整包编 JSON 加密进
+// encPayload（Data，容器格式见 BearySyncEncryption，AAD 绑
+// recordName），明文字段只留身份/排序/比对必需的 id 与时间戳
+// （及 profile-assets 的内容哈希，引擎判定挂 asset 用）；
+// 未开启时字段布局与现行完全一致。读侧双读：有 encPayload 先
+// 解密取字段，没有按旧明文字段读（迁移期兼容，存量明文加密
+// 替换归片3）。注意：生产 CloudKit schema 须先在 Dashboard 部署
+// encPayload 字段，否则开启加密后的保存会被生产环境拒（同
+// coverFont 口径，片4开启流程前置条件）。
 enum BearyCloudKitRecord {
+
+    /// 加密载荷字段名（Data 容器）。
+    static let encryptedPayloadField = "encPayload"
+
+    /// encPayload 在位时仍可回落明文读的身份/排序字段白名单；
+    /// 其余字段只认解密结果，防云端往加密记录里塞明文字段冒充。
+    private static let plaintextIdentityFields: Set<String> = [
+        "entryId", "draftId", "bookId", "key",
+        "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
+        "avatarHash", "avatarUpdatedAt", "emojiHashes", "commentHashes",
+    ]
+
+    /// 敏感字段整包写入：开启加密编 JSON -> 容器 -> encPayload，
+    /// 并清掉同名明文字段（就地更新旧明文记录时不留残留）；
+    /// 未开启逐字段明文写并清 encPayload（关闭后回滚口径，片3
+    /// 逐个解密替换时靠此）。加密失败（开启但无密钥）写空容器
+    /// 占位、绝不回落明文——引擎 sendPending/nextBatch 有密钥门，
+    /// 占位记录不会被发出去冲掉云端好记录。
+    private static func writeFields(_ fields: [String: Any], into record: CKRecord) {
+        guard BearySyncEncryption.isEnabled else {
+            record[encryptedPayloadField] = nil
+            for (key, value) in fields {
+                // 显式转换：Any 里的 Int64/Double 动态转 CKRecordValue
+                // 协议不走 NSNumber 桥接，会静默 nil 丢字段。
+                switch value {
+                case let string as String:
+                    record[key] = string as CKRecordValue
+                case let strings as [String]:
+                    record[key] = strings as CKRecordValue
+                case let int as Int64:
+                    record[key] = NSNumber(value: int) as CKRecordValue
+                case let double as Double:
+                    record[key] = NSNumber(value: double) as CKRecordValue
+                default:
+                    record[key] = nil
+                }
+            }
+            return
+        }
+        for key in fields.keys { record[key] = nil }
+        let logicalPath = "icloud/\(record.recordID.recordName)/\(encryptedPayloadField)"
+        guard let json = try? JSONSerialization.data(withJSONObject: fields),
+              let sealed = try? BearySyncEncryption.encrypt(json, logicalPath: logicalPath) else {
+            record[encryptedPayloadField] = Data() as CKRecordValue
+            return
+        }
+        record[encryptedPayloadField] = sealed as CKRecordValue
+    }
+
+    /// 解密字段缓存：同一记录读侧逐字段取（entry 约 25 个字段），
+    /// 不缓存会重复解密+读钥匙串。键含载荷哈希，记录更新自动失效。
+    private static let decryptedCacheLock = NSLock()
+    private static var decryptedCache: [String: [String: Any]] = [:]
+
+    /// 记录的解密字段：无 encPayload 回 nil（旧明文记录）；
+    /// 有但解不开回空字典（字段全缺失 -> 上层按坏条目处理，
+    /// 不回落明文字段）。
+    private static func decryptedFields(_ record: CKRecord) -> [String: Any]? {
+        guard let sealed = record[encryptedPayloadField] as? Data else { return nil }
+        let cacheKey = record.recordID.recordName + "|" + BearyCrypto.sha256Hex(sealed)
+        if let cached = decryptedCacheLock.withLock({ decryptedCache[cacheKey] }) {
+            return cached
+        }
+        let logicalPath = "icloud/\(record.recordID.recordName)/\(encryptedPayloadField)"
+        let fields: [String: Any]
+        if let json = try? BearySyncEncryption.decrypt(sealed, logicalPath: logicalPath),
+           let parsed = try? JSONSerialization.jsonObject(with: json) as? [String: Any] {
+            fields = parsed
+        } else {
+            fields = [:]
+        }
+        decryptedCacheLock.withLock {
+            if decryptedCache.count > 512 { decryptedCache.removeAll() }
+            decryptedCache[cacheKey] = fields
+        }
+        return fields
+    }
+
+    /// 加密载荷是否解得开（无载荷的旧明文记录恒 true）。归属
+    /// 解绑的载荷只有 deleted 标记，靠此与解不开区分，防无密钥
+    /// 时把绑定记录误读成解绑墓碑。
+    private static func encryptedPayloadDecodable(_ record: CKRecord) -> Bool {
+        guard let fields = decryptedFields(record) else { return true }
+        return !fields.isEmpty
+    }
+
+    /// 字段原始值：加密记录先查解密字典，身份字段可回落明文；
+    /// 明文记录直读字段。
+    private static func fieldValue(_ record: CKRecord, _ key: String) -> Any? {
+        if let fields = decryptedFields(record) {
+            if let value = fields[key] { return value }
+            guard plaintextIdentityFields.contains(key) else { return nil }
+        }
+        return record[key]
+    }
 
     /// 自定义同步 zone 名（私有数据库内，所有记录类型共用一个 zone）。
     static let zoneName = "BearySync"
@@ -91,7 +195,7 @@ enum BearyCloudKitRecord {
         guard record.recordType == RecordType.entry,
               let entryId = entry.id, !entryId.isEmpty,
               entry.createdAt != nil else { return }
-        for key in ["title", "tags", "weather", "temperatureC",
+        for key in ["content", encryptedPayloadField, "title", "tags", "weather", "temperatureC",
                     "locationName", "locationDistrict", "locationLatitude", "locationLongitude",
                     "locationCountry", "locationRegion", "locationCity", "locationStreet",
                     "quoteId", "tzName", "images", "imageDims", "liveVideos",
@@ -121,46 +225,49 @@ enum BearyCloudKitRecord {
         record["createdAt"] = Int64(createdAt) as CKRecordValue
         // 冲突裁决只认 updatedAt（毫秒）；未编辑过时取 createdAt。
         record["updatedAt"] = Int64(entry.updatedAt ?? createdAt) as CKRecordValue
-        record["content"] = (entry.content ?? "") as CKRecordValue
-        if let title = entry.title { record["title"] = title as CKRecordValue }
-        if let tags = entry.tags, !tags.isEmpty { record["tags"] = tags as CKRecordValue }
-        if let weather = entry.weather { record["weather"] = weather as CKRecordValue }
-        if let temperatureC = entry.temperatureC { record["temperatureC"] = Int64(temperatureC) as CKRecordValue }
-        if let locationName = entry.locationName { record["locationName"] = locationName as CKRecordValue }
-        if let locationDistrict = entry.locationDistrict { record["locationDistrict"] = locationDistrict as CKRecordValue }
-        if let locationLatitude = entry.locationLatitude { record["locationLatitude"] = locationLatitude as CKRecordValue }
-        if let locationLongitude = entry.locationLongitude { record["locationLongitude"] = locationLongitude as CKRecordValue }
-        if let locationCountry = entry.locationCountry { record["locationCountry"] = locationCountry as CKRecordValue }
-        if let locationRegion = entry.locationRegion { record["locationRegion"] = locationRegion as CKRecordValue }
-        if let locationCity = entry.locationCity { record["locationCity"] = locationCity as CKRecordValue }
-        if let locationStreet = entry.locationStreet { record["locationStreet"] = locationStreet as CKRecordValue }
-        if let quoteId = entry.quoteId { record["quoteId"] = quoteId as CKRecordValue }
-        if let tzName = entry.tzName { record["tzName"] = tzName as CKRecordValue }
+        // 其余字段整包：未开启逐字段明文（与现行布局一致），开启
+        // 整包加密进 encPayload（正文/标题/标签/位置/媒体 key 全走）。
+        var fields: [String: Any] = ["content": entry.content ?? ""]
+        if let title = entry.title { fields["title"] = title }
+        if let tags = entry.tags, !tags.isEmpty { fields["tags"] = tags }
+        if let weather = entry.weather { fields["weather"] = weather }
+        if let temperatureC = entry.temperatureC { fields["temperatureC"] = Int64(temperatureC) }
+        if let locationName = entry.locationName { fields["locationName"] = locationName }
+        if let locationDistrict = entry.locationDistrict { fields["locationDistrict"] = locationDistrict }
+        if let locationLatitude = entry.locationLatitude { fields["locationLatitude"] = locationLatitude }
+        if let locationLongitude = entry.locationLongitude { fields["locationLongitude"] = locationLongitude }
+        if let locationCountry = entry.locationCountry { fields["locationCountry"] = locationCountry }
+        if let locationRegion = entry.locationRegion { fields["locationRegion"] = locationRegion }
+        if let locationCity = entry.locationCity { fields["locationCity"] = locationCity }
+        if let locationStreet = entry.locationStreet { fields["locationStreet"] = locationStreet }
+        if let quoteId = entry.quoteId { fields["quoteId"] = quoteId }
+        if let tzName = entry.tzName { fields["tzName"] = tzName }
         // 图片只存 keys（元数据）：CKAsset 挂接随 P1 的媒体管线来。
-        if let images = entry.images, !images.isEmpty { record["images"] = images as CKRecordValue }
+        if let images = entry.images, !images.isEmpty { fields["images"] = images }
         if let imgDims = entry.imgDims, !imgDims.isEmpty, let json = jsonString(for: imgDims) {
-            record["imageDims"] = json as CKRecordValue
+            fields["imageDims"] = json
         }
         if let liveVideos = entry.liveVideos, !liveVideos.isEmpty, let json = jsonString(for: liveVideos) {
-            record["liveVideos"] = json as CKRecordValue
+            fields["liveVideos"] = json
         }
-        if let videoKey = entry.videoKey { record["videoKey"] = videoKey as CKRecordValue }
+        if let videoKey = entry.videoKey { fields["videoKey"] = videoKey }
         // videoPosterHash 存海报 key：内容寻址下 key 即字节 SHA-256（见
         // BearyCloudKitSync），真哈希与 key 是同一个值，不再另存。
-        if let videoPosterKey = entry.videoPosterKey { record["videoPosterHash"] = videoPosterKey as CKRecordValue }
-        if let videoDuration = entry.videoDuration { record["videoDuration"] = Int64(videoDuration) as CKRecordValue }
-        if let voiceKey = entry.voiceKey { record["voiceKey"] = voiceKey as CKRecordValue }
-        if let voiceDuration = entry.voiceDuration { record["voiceDuration"] = Int64(voiceDuration) as CKRecordValue }
-        if let voiceFileExtension = entry.voiceFileExtension { record["voiceFileExtension"] = voiceFileExtension as CKRecordValue }
+        if let videoPosterKey = entry.videoPosterKey { fields["videoPosterHash"] = videoPosterKey }
+        if let videoDuration = entry.videoDuration { fields["videoDuration"] = Int64(videoDuration) }
+        if let voiceKey = entry.voiceKey { fields["voiceKey"] = voiceKey }
+        if let voiceDuration = entry.voiceDuration { fields["voiceDuration"] = Int64(voiceDuration) }
+        if let voiceFileExtension = entry.voiceFileExtension { fields["voiceFileExtension"] = voiceFileExtension }
         // 暗格标记：archived=1 的篇照常同步（Li 2026-12-09 20:55 定）。
-        if let archived = entry.archived, archived != 0 { record["archived"] = Int64(1) as CKRecordValue }
-        if let archivedAt = entry.archivedAt { record["archivedAt"] = Int64(archivedAt) as CKRecordValue }
+        if let archived = entry.archived, archived != 0 { fields["archived"] = Int64(1) }
+        if let archivedAt = entry.archivedAt { fields["archivedAt"] = Int64(archivedAt) }
         // 上锁标记：照 archived 同款随 Entry 走（Li 2026-12-11 定：锁了换设备也锁）。
-        if let faceLocked = entry.faceLocked, faceLocked != 0 { record["faceLocked"] = Int64(1) as CKRecordValue }
-        if let faceLockedAt = entry.faceLockedAt { record["faceLockedAt"] = Int64(faceLockedAt) as CKRecordValue }
+        if let faceLocked = entry.faceLocked, faceLocked != 0 { fields["faceLocked"] = Int64(1) }
+        if let faceLockedAt = entry.faceLockedAt { fields["faceLockedAt"] = Int64(faceLockedAt) }
         // 原图视频 1.0 不同步：videoKey 在即原图待补；Entry 没有这个字段，
         // entry(from:) 不读它，标记只供别的设备识别。
-        if entry.videoKey != nil { record["originalPending"] = Int64(1) as CKRecordValue }
+        if entry.videoKey != nil { fields["originalPending"] = Int64(1) }
+        writeFields(fields, into: record)
     }
 
     /// CKRecord -> Entry。类型不对、entryId 缺失、createdAt 缺失时返回 nil。
@@ -169,6 +276,11 @@ enum BearyCloudKitRecord {
         guard record.recordType == RecordType.entry,
               let entryId = string(record, "entryId"), !entryId.isEmpty,
               let rawCreatedAt = int64(record, "createdAt") else { return nil }
+        // 加密记录解不开时 content 缺失：回 nil 按坏条目隔离，
+        // 绝不翻出只有 id/时间戳的空心篇进收尾盖掉本机正文。
+        if record[encryptedPayloadField] != nil, string(record, "content") == nil {
+            return nil
+        }
         // 存量修复：旧版发布误把可见性旗标 published（0／1）当
         // 毫秒时间写进 createdAt，篇沉到 1970 年看不见。字段
         // 不像毫秒时间戳时改用记录在云上的创建时间回正。
@@ -233,11 +345,11 @@ enum BearyCloudKitRecord {
             recordType: RecordType.draft,
             recordID: CKRecord.ID(recordName: draftRecordName(draftId: draft.draftId), zoneID: zoneID))
         record["draftId"] = draft.draftId as CKRecordValue
-        if let title = draft.title { record["title"] = title as CKRecordValue }
-        record["content"] = draft.content as CKRecordValue
-        record["payload"] = payload as CKRecordValue
         record["updatedAt"] = BearyDraftSync.updatedAtMs(of: draft) as CKRecordValue
         record["deleted"] = 0 as CKRecordValue
+        var fields: [String: Any] = ["content": draft.content, "payload": payload]
+        if let title = draft.title { fields["title"] = title }
+        writeFields(fields, into: record)
         return record
     }
 
@@ -266,15 +378,17 @@ enum BearyCloudKitRecord {
             recordType: RecordType.book,
             recordID: CKRecord.ID(recordName: bookRecordName(bookId: book.id), zoneID: zoneID))
         record["bookId"] = book.id as CKRecordValue
-        record["name"] = book.name as CKRecordValue
-        record["coverTheme"] = book.coverTheme as CKRecordValue
+        record["updatedAt"] = BearyBookSync.updatedAtMs(of: book) as CKRecordValue
+        record["deleted"] = 0 as CKRecordValue
         // 封面字体 id；未选过不占字段，解回 nil 与未选同义。
         // 注意：生产 CloudKit schema 须先在 Dashboard 部署 coverFont
         // 字段，否则带此字段的保存会被生产环境拒（见 PR 说明）。
-        if let coverFont = book.coverFont { record["coverFont"] = coverFont as CKRecordValue }
-        record["sortOrder"] = book.sortOrder as CKRecordValue
-        record["updatedAt"] = BearyBookSync.updatedAtMs(of: book) as CKRecordValue
-        record["deleted"] = 0 as CKRecordValue
+        var fields: [String: Any] = [
+            "name": book.name, "coverTheme": book.coverTheme,
+            "sortOrder": Int64(book.sortOrder),
+        ]
+        if let coverFont = book.coverFont { fields["coverFont"] = coverFont }
+        writeFields(fields, into: record)
         return record
     }
 
@@ -305,15 +419,18 @@ enum BearyCloudKitRecord {
             recordType: RecordType.assignment,
             recordID: CKRecord.ID(recordName: assignmentRecordName(entryId: change.entryId), zoneID: zoneID))
         record["entryId"] = change.entryId as CKRecordValue
-        if let bookId = change.bookId { record["bookId"] = bookId as CKRecordValue }
         record["updatedAt"] = change.updatedAt as CKRecordValue
         record["deleted"] = (change.bookId == nil ? 1 : 0) as CKRecordValue
+        var fields: [String: Any] = ["deleted": Int64(change.bookId == nil ? 1 : 0)]
+        if let bookId = change.bookId { fields["bookId"] = bookId }
+        writeFields(fields, into: record)
         return record
     }
 
     /// CKRecord -> 归属改动。deleted 非 0 即解绑（bookId 按 nil 解）。
     static func assignmentChange(from record: CKRecord) -> BearyBookAssignmentChange? {
         guard record.recordType == RecordType.assignment,
+              encryptedPayloadDecodable(record),
               let entryId = string(record, "entryId"),
               let updatedAt = int64(record, "updatedAt") else { return nil }
         let deleted = int64(record, "deleted") ?? 0
@@ -329,8 +446,8 @@ enum BearyCloudKitRecord {
             recordType: RecordType.setting,
             recordID: CKRecord.ID(recordName: settingRecordName(key: setting.key), zoneID: zoneID))
         record["key"] = setting.key as CKRecordValue
-        record["value"] = setting.value as CKRecordValue
         record["updatedAtMs"] = setting.updatedAtMs as CKRecordValue
+        writeFields(["value": setting.value], into: record)
         return record
     }
 
@@ -339,8 +456,8 @@ enum BearyCloudKitRecord {
     static func update(_ record: CKRecord, with setting: BearySettingsSyncEntry) {
         guard record.recordType == RecordType.setting else { return }
         record["key"] = setting.key as CKRecordValue
-        record["value"] = setting.value as CKRecordValue
         record["updatedAtMs"] = setting.updatedAtMs as CKRecordValue
+        writeFields(["value": setting.value], into: record)
     }
 
     /// CKRecord -> 设置项。
@@ -361,8 +478,8 @@ enum BearyCloudKitRecord {
             recordType: RecordType.bookmark,
             recordID: CKRecord.ID(recordName: bookmarkRecordName(entryId: bookmark.entryId), zoneID: zoneID))
         record["entryId"] = bookmark.entryId as CKRecordValue
-        record["bookmarkedAt"] = bookmark.bookmarkedAt as CKRecordValue
-        record["deleted"] = Int64(bookmark.deleted) as CKRecordValue
+        writeFields(["bookmarkedAt": bookmark.bookmarkedAt,
+                     "deleted": Int64(bookmark.deleted)], into: record)
         return record
     }
 
@@ -372,8 +489,8 @@ enum BearyCloudKitRecord {
         guard record.recordType == RecordType.bookmark,
               !bookmark.entryId.isEmpty else { return }
         record["entryId"] = bookmark.entryId as CKRecordValue
-        record["bookmarkedAt"] = bookmark.bookmarkedAt as CKRecordValue
-        record["deleted"] = Int64(bookmark.deleted) as CKRecordValue
+        writeFields(["bookmarkedAt": bookmark.bookmarkedAt,
+                     "deleted": Int64(bookmark.deleted)], into: record)
     }
 
     /// CKRecord -> 收藏记录。类型不对、entryId 缺失、bookmarkedAt 缺失时
@@ -403,7 +520,7 @@ enum BearyCloudKitRecord {
             recordID: CKRecord.ID(recordName: trashRecordName(entryId: item.id), zoneID: zoneID))
         record["entryId"] = item.id as CKRecordValue
         record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
-        record["payload"] = payload as CKRecordValue
+        writeFields(["payload": payload], into: record)
         return record
     }
 
@@ -415,7 +532,7 @@ enum BearyCloudKitRecord {
         guard let payload = jsonString(for: stripped) else { return }
         record["entryId"] = item.id as CKRecordValue
         record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
-        record["payload"] = payload as CKRecordValue
+        writeFields(["payload": payload], into: record)
     }
 
     /// CKRecord -> 回收站条目。类型不对/payload 解不出返回 nil
@@ -445,7 +562,7 @@ enum BearyCloudKitRecord {
         let record = CKRecord(
             recordType: RecordType.profileAssets,
             recordID: CKRecord.ID(recordName: profileAssetsRecordName, zoneID: zoneID))
-        record["payload"] = payload as CKRecordValue
+        writeFields(["payload": payload], into: record)
         if let hash = set.avatar.hash { record["avatarHash"] = hash as CKRecordValue }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
         let emojiHashes = set.liveEmojis.map { $0.hash }.sorted()
@@ -462,7 +579,7 @@ enum BearyCloudKitRecord {
     static func update(_ record: CKRecord, withProfileAssets set: BearyProfileAssetsSet) {
         guard record.recordType == RecordType.profileAssets,
               let payload = jsonString(for: set) else { return }
-        record["payload"] = payload as CKRecordValue
+        writeFields(["payload": payload], into: record)
         if let hash = set.avatar.hash {
             record["avatarHash"] = hash as CKRecordValue
         } else {
@@ -484,19 +601,19 @@ enum BearyCloudKitRecord {
     // MARK: - 取值小工具
 
     static func string(_ record: CKRecord, _ key: String) -> String? {
-        record[key] as? String
+        fieldValue(record, key) as? String
     }
 
     static func int64(_ record: CKRecord, _ key: String) -> Int64? {
-        (record[key] as? NSNumber)?.int64Value
+        (fieldValue(record, key) as? NSNumber)?.int64Value
     }
 
     static func double(_ record: CKRecord, _ key: String) -> Double? {
-        (record[key] as? NSNumber)?.doubleValue
+        (fieldValue(record, key) as? NSNumber)?.doubleValue
     }
 
     static func stringArray(_ record: CKRecord, _ key: String) -> [String]? {
-        record[key] as? [String]
+        fieldValue(record, key) as? [String]
     }
 
     /// 字典字段编 JSON 字符串（plain 编码器：不用 BearyJSON 的 snake_case 策略，

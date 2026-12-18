@@ -257,20 +257,30 @@ final class BearyWebDAVSync: BearySyncTransport {
     }
 
     private func makeClient() -> BearyRemoteFileClient? {
+        let raw: BearyRemoteFileClient?
         switch backend {
         case .webdav:
             if let testPasswordStore {
-                return BearyWebDAVSettings.client(session: testSession, passwordStore: testPasswordStore)
+                raw = BearyWebDAVSettings.client(session: testSession, passwordStore: testPasswordStore)
+            } else {
+                raw = BearyWebDAVSettings.client(session: testSession)
             }
-            return BearyWebDAVSettings.client(session: testSession)
         case .dropbox:
             if let testDropboxTokenStore {
-                return BearyDropboxClient(session: testSession, tokenStore: testDropboxTokenStore,
-                                          fixedAccessToken: testDropboxAccessToken)
+                raw = BearyDropboxClient(session: testSession, tokenStore: testDropboxTokenStore,
+                                         fixedAccessToken: testDropboxAccessToken)
+            } else if BearyDropboxAccount.isConnected {
+                raw = BearyDropboxClient(session: testSession)
+            } else {
+                raw = nil
             }
-            guard BearyDropboxAccount.isConnected else { return nil }
-            return BearyDropboxClient(session: testSession)
         }
+        // 端到端加密片2：两路共用引擎的唯一客户端口包一层加密装饰器
+        // ——日记/回收站 JSON、媒体、profile-assets 上传前加密、下载
+        // 后解密（双读明文）；未开启时原样透传，行为与现行一致。
+        // 将来草稿/日记本/设置腿经此口自动走加密，不留明文旁路。
+        guard let raw else { return nil }
+        return BearyEncryptingRemoteFileClient(underlying: raw)
     }
 
     // MARK: - 目录
@@ -283,7 +293,10 @@ final class BearyWebDAVSync: BearySyncTransport {
             return
         }
         let paths = [rootPath, entriesPath, trashPath, mediaPath]
-        if backend == .webdav, let davClient = client as? BearyWebDAVClient {
+        // 旧根迁移走原始客户端（MOVE 整目录，载荷不经加解密口；
+        // 迁过来的旧明文由装饰器双读，加密替换归片3迁移）。
+        let rawClient = (client as? BearyEncryptingRemoteFileClient)?.underlying ?? client
+        if backend == .webdav, let davClient = rawClient as? BearyWebDAVClient {
             BearyWebDAVSettings.migrateLegacyRootIfNeeded(client: davClient) { [weak self] result in
                 guard let self else { return }
                 switch result {
