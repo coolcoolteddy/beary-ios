@@ -239,6 +239,53 @@ extension BearyChromeViewController {
     /// 编辑／删除先关详情再走既有流程；作者／引用点按先关详情再路由（防 modal 叠 modal）；
     /// 可见性与互动变化同步各列表。
 
+    // MARK: - iPad/Duo 两栏右栏（2026-12-18 Li 定左 320）
+
+    /// 右栏内嵌：child 贴左栏右缘吃余宽通高；详情/编辑器自身的
+    /// 600 内容列逻辑按右栏宽（≥821）自动居中，不另定宽。
+    /// 栏层（顶栏/底栏/＋/分界线）保持在上，右栏内容不盖左栏 chrome。
+    func embedInSplitPane(_ vc: UIViewController) {
+        addChild(vc)
+        vc.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(vc.view)
+        NSLayoutConstraint.activate([
+            vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth),
+            vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            vc.view.topAnchor.constraint(equalTo: view.topAnchor),
+            vc.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        vc.didMove(toParent: self)
+        bringChromeToFront()
+        if let divider = splitDividerView { view.bringSubviewToFront(divider) }
+    }
+
+    func removeFromSplitPane(_ vc: UIViewController) {
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
+    }
+
+    /// 关右栏详情并上报 onDismissed（modal 时由 viewDidDisappear
+    /// isBeingDismissed 触发，内嵌摘除不走那条，须手动同口径上报）。
+    func closeSplitDetail() {
+        guard let detail = splitDetailVC else { return }
+        splitDetailVC = nil
+        detail.onCloseRequest = nil
+        removeFromSplitPane(detail)
+        if let entryId = detail.entry.id, !entryId.isEmpty {
+            detail.onDismissed?(entryId)
+        }
+    }
+
+    /// 关右栏编辑器后重算布局（变窄期间靠编辑器保持的两栏在此收起）。
+    func closeSplitComposer() {
+        guard let composer = splitComposerVC else { return }
+        splitComposerVC = nil
+        composer.onCloseRequest = nil
+        removeFromSplitPane(composer)
+        updateDesktopLayout()
+    }
+
     @discardableResult
     func presentDetail(entry: Entry, source: DetailReturnSource? = nil) -> BearyDetailViewController? {
         // 开发者模式假日记（仅内存）：点进详情被拦截——假篇没有真实后端记录，详情页的点赞等互动会发带假 id 的请求。
@@ -343,6 +390,20 @@ extension BearyChromeViewController {
         }
         detail.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         BearySoundPlayer.suppressNavigationSounds()
+        // 两栏：详情嵌右栏不走全屏 modal（左时间线常驻可连点切换，
+        // 旧详情静默换掉不报 onDismissed，锚点上下文已由新篇重记）；
+        // 编辑器内嵌中点卡不抢右栏。单栏走原 modal+视差/共享转场。
+        if splitActive && splitComposerVC == nil {
+            if let old = splitDetailVC {
+                splitDetailVC = nil
+                old.onCloseRequest = nil
+                removeFromSplitPane(old)
+            }
+            detail.onCloseRequest = { [weak self] in self?.closeSplitDetail() }
+            splitDetailVC = detail
+            embedInSplitPane(detail)
+            return detail
+        }
         topmostViewController().present(detail, animated: BearyMotion.animated(true))
         return detail
     }
@@ -399,6 +460,8 @@ extension BearyChromeViewController {
     /// 独立触摸在首个 present 动画未完成时仍能叠上）。正常流程里编辑器之上
     /// 不会再开编辑器，守卫不影响登录后补开等路径（那时栈上无编辑器）。
     func isComposerPresented() -> Bool {
+        // 两栏右栏内嵌的编辑器不在 presented 链上，单独认（2026-12-18）。
+        if splitComposerVC != nil { return true }
         var top: UIViewController = self
         while let next = top.presentedViewController {
             if next is BearyComposerViewController { return true }
@@ -486,6 +549,13 @@ extension BearyChromeViewController {
                 profileVC?.reloadProfile()
             }
             guard token == self.latestPublishToken, self.presentedViewController == nil else { return }
+            // 两栏内嵌编辑器发布成功：摘右栏后同走落时间线+通知提示。
+            if self.splitComposerVC != nil {
+                self.closeSplitComposer()
+                self.showPage(.timeline)
+                BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
+                return
+            }
             self.dismiss(animated: BearyMotion.animated(true)) {
                 // 发帖落点是原生时间线。
                 self.showPage(.timeline)
@@ -504,6 +574,22 @@ extension BearyChromeViewController {
         configureComposerPresentation(c, forEdit: false)
         // 临时诊断（86 包，定根因后删除）：present 调用之前。
         DiagFile.mark("presentComposer-willPresent")
+        // 两栏：编辑器嵌右栏（右栏详情先关，编辑优先占右栏）；
+        // 草稿载入/引用预挂在内嵌完成后同口径执行。单栏走原 modal。
+        if splitActive {
+            closeSplitDetail()
+            c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
+            splitComposerVC = c
+            embedInSplitPane(c)
+            if let draft = openingDraft {
+                c.openDraftFromBox(draft)
+            }
+            if let quoteEntry = presetQuoteEntry {
+                c.presetQuote(from: quoteEntry)
+            }
+            DiagFile.mark("present-returned")
+            return
+        }
         present(c, animated: BearyMotion.animated(true)) { [weak c] in
             // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
             if let draft = openingDraft {
@@ -673,6 +759,14 @@ extension BearyChromeViewController {
             self?.presentLoginGate()
         }
         configureComposerPresentation(c, forEdit: true)
+        // 两栏：编辑器嵌右栏（详情已由 onEdit 先关）；单栏走原 modal。
+        if splitActive {
+            closeSplitDetail()
+            c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
+            splitComposerVC = c
+            embedInSplitPane(c)
+            return
+        }
         topmostViewController().present(c, animated: BearyMotion.animated(true))
     }
 

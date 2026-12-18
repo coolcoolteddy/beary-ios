@@ -675,6 +675,25 @@ final class BearyChromeViewController: UIViewController {
     // 分栏已整体撤除，不留分栏状态；底栏分段器在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
     /// 桌面式当前状态（updateDesktopLayout 的幂等守卫：状态不变直接返回，绝不在布局回调里反复开关约束）
     var desktopActive = false
+    /// iPad/Duo 两栏当前状态（2026-12-18 Li 定左 320）：宽 ≥952 且在
+    /// 时间线页时左时间线定宽 320、右详情/编辑器吃余宽；窄窗收回单栏。
+    /// 底栏两段保留、无左图标栏；顶栏/底栏/＋ 收进左栏（见 buildChrome
+    /// 的分栏约束变体，updateDesktopLayout 统一开关）。
+    var splitActive = false
+    /// 右栏内嵌的详情/编辑器（两栏时不走全屏 modal，child 嵌右栏；
+    /// 关闭经各自 onCloseRequest 回容器摘除，见 BearyChromeEntry）。
+    var splitDetailVC: BearyDetailViewController?
+    var splitComposerVC: BearyComposerViewController?
+    /// 左右栏分界线（贴左栏右缘，splitActive 时显）。
+    var splitDividerView: UIView?
+    /// 顶栏栈右缘两态：常规贴安全区右缘；分栏贴左栏右缘留边距。
+    var topStackTrailingConstraint: NSLayoutConstraint?
+    var topStackSplitTrailingConstraint: NSLayoutConstraint?
+    /// 底栏分段器居中两态：常规屏心；分栏左栏心。
+    var bottomSegCenterConstraint: NSLayoutConstraint?
+    var bottomSegSplitCenterConstraint: NSLayoutConstraint?
+    /// 悬浮＋右缘分栏态：贴左栏右缘留边距（优先于桌面列/贴边两态）。
+    var composeFabSplitTrailingConstraint: NSLayoutConstraint?
 
 
     override func viewDidLoad() {
@@ -1020,13 +1039,26 @@ final class BearyChromeViewController: UIViewController {
     /// 尺寸、底距、显隐与位移口径不动。
     func updateDesktopLayout() {
         let wantDesktop = isDesktopLayout()
-        if wantDesktop == desktopActive { return }
+        // 两栏只在时间线页（左时间线、右详情/编辑器）；编辑器内嵌中
+        // 窗口变窄也先保持两栏到关闭，免得未保存内容被布局切换打断。
+        let wantSplit = (BearyDesktop.isSplitLayout(view.bounds.width) && currentPage == .timeline)
+            || splitComposerVC != nil
+        if wantDesktop == desktopActive && wantSplit == splitActive { return }
         desktopActive = wantDesktop
+        splitActive = wantSplit
         // 各页桌面式列锁 600 宽居中，iPhone 式回全宽（首页已删，feed 列锚随之取消）。
-        for column in pageColumns.values {
-            if wantDesktop {
+        // 分栏时时间线页改左栏定宽 320 贴左缘，其余页口径不变。
+        for (page, column) in pageColumns {
+            if wantSplit && page == .timeline {
+                column.trailing.isActive = false
+                column.centerX.isActive = false
+                column.colWidth.constant = BearyDesktop.splitListWidth
+                column.leading.isActive = true
+                column.colWidth.isActive = true
+            } else if wantDesktop {
                 column.leading.isActive = false
                 column.trailing.isActive = false
+                column.colWidth.constant = BearyDesktop.columnWidth
                 column.colWidth.isActive = true
                 column.centerX.isActive = true
             } else {
@@ -1036,13 +1068,28 @@ final class BearyChromeViewController: UIViewController {
                 column.trailing.isActive = true
             }
         }
-        // 悬浮＋右缘随内容列走：桌面式贴 600 列右缘、窄屏贴安全区右缘，
-        // 两态都留 BearySpace.lg；先关旧锚再开新锚，免一帧双锚冲突。
-        if wantDesktop {
-            composeFabEdgeTrailingConstraint?.isActive = false
+        // 分栏收起（变窄/切页）时右栏详情一并关掉并上报关闭回调；
+        // 编辑器在场时 wantSplit 恒真，不会走到这里。
+        if !wantSplit && splitDetailVC != nil {
+            closeSplitDetail()
+        }
+        splitDividerView?.isHidden = !wantSplit
+        // 顶栏栈/底栏分段器收进左栏：右缘/居中锚点分栏态与常规态互斥开关。
+        topStackTrailingConstraint?.isActive = !wantSplit
+        topStackSplitTrailingConstraint?.isActive = wantSplit
+        bottomSegCenterConstraint?.isActive = !wantSplit
+        bottomSegSplitCenterConstraint?.isActive = wantSplit
+        // 悬浮＋右缘：分栏贴左栏右缘、桌面式贴 600 列右缘、窄屏贴
+        // 安全区右缘，三态都留 BearySpace.lg；先全关再开目标锚，
+        // 免一帧双锚冲突。
+        composeFabEdgeTrailingConstraint?.isActive = false
+        composeFabColumnTrailingConstraint?.isActive = false
+        composeFabSplitTrailingConstraint?.isActive = false
+        if wantSplit {
+            composeFabSplitTrailingConstraint?.isActive = true
+        } else if wantDesktop {
             composeFabColumnTrailingConstraint?.isActive = true
         } else {
-            composeFabColumnTrailingConstraint?.isActive = false
             composeFabEdgeTrailingConstraint?.isActive = true
         }
     }
