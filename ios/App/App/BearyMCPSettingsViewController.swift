@@ -490,17 +490,25 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             row.bearyAddPressFeedback()
             scopeCard.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
         }
+        // 卡高由行数定，不吃键盘升档多出的高度（2026-12-18 Li
+        // 真机：两行被 fillEqually 拉成巨大行高）。同
+        // BearyConfirmSheet 去拉伸口径：卡 hugging required、
+        // 底锚等式 900 先断、多余高度落卡下方。
+        scopeCard.setContentHuggingPriority(.required, for: .vertical)
         view.addSubview(scopeCard)
 
         let cardBottom = scopeCard.bottomAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.bottomAnchor,
             constant: -BearySystemSheet.contentBottomPadding)
+        cardBottom.priority = UILayoutPriority(rawValue: 900)
         cardBottomConstraint = cardBottom
         let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: scopeCard.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
+        // 950 同 BearyConfirmSheet：键盘升档 detent 高于内容时
+        // 先断本条与底锚等式，多余高度不进选项卡行高。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
-        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        scrollHeight.priority = UILayoutPriority(rawValue: 950)
         scrollHeight.isActive = true
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
@@ -512,6 +520,9 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             container.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
             scopeCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             scopeCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            scopeCard.bottomAnchor.constraint(
+                lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -BearySystemSheet.contentBottomPadding),
             cardBottom,
         ])
 
