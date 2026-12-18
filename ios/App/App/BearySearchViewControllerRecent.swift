@@ -95,7 +95,7 @@ extension BearySearchViewController {
             // 首次出现（整区刚由隐藏变可见）时整块淡入已覆盖新行，此处直设终值，
             // 不叠加错峰；展开时整区已在屏上，新行才错峰滑入。
             if staggerEnabled && wasHidden == false {
-                BearyLoadingUX.staggerIn(button, delay: Double(staggerIndex) * 0.03, yOffset: 6, allowUserInteraction: false)
+                BearyLoadingUX.staggerIn(button, order: staggerIndex, yOffset: 6, allowUserInteraction: false)
             }
             staggerIndex += 1
         }

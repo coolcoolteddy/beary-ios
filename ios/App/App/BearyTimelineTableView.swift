@@ -319,10 +319,14 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     if daySwitchStagger.isEmpty { daySwitchSlideDirection = nil }
                     return
                 }
+                // 切日错峰同走入场配置（性能口径批 24）：只前 6 行、
+                // 步进递减、总封顶 0.25s；位移仍 12pt。
+                guard BearyEntranceConfig.shouldStagger(for: .firstLoad, order: dayOrder) else { return }
                 cell.alpha = 0
                 cell.transform = CGAffineTransform(translationX: 0, y: BearySpace.md)
-                let delay = min(Double(dayOrder) * 0.03, 0.24)
-                UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyEntranceConfig.duration,
+                               delay: BearyEntranceConfig.delay(for: .firstLoad, order: dayOrder),
+                               options: [.curveEaseOut, .allowUserInteraction], animations: {
                     cell.alpha = 1
                     cell.transform = .identity
                 }, completion: nil)
@@ -335,14 +339,16 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         staggerInsertOrder[indexPath] = nil
         // 80 包 A2-3②：队列代际不符时丢弃残留条目，不在新数据行上重播旧错峰。
         guard staggerQueueGeneration == staggerGeneration else { return }
-        // 审计 r16 第 10 项：步进／位移走 BearyEntranceConfig（首屏／筛子切换
-        // 60ms／8pt、分页追加 30ms／8pt），与广场共用一套配置；0.26s、
-        // 封顶 0.24s、可交互。减动效时队列为空，不播。
+        // 入场走 BearyEntranceConfig（性能口径批 24）：只首屏前 6 行
+        // 错峰、步进递减、总封顶 0.25s；分页不排队（见分页落表），
+        // 残留分页队列条目在此直接落终值不播。减动效时队列为空。
         let entranceKind: BearyEntranceConfig.Kind = staggerInsertFirstLoad ? .firstLoad : .pagination
+        guard BearyEntranceConfig.shouldStagger(for: entranceKind, order: order) else { return }
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: entranceKind))
-        let delay = BearyEntranceConfig.delay(for: entranceKind, order: order)
-        UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyEntranceConfig.duration,
+                       delay: BearyEntranceConfig.delay(for: entranceKind, order: order),
+                       options: [.curveEaseOut, .allowUserInteraction], animations: {
             cell.alpha = 1
             cell.transform = .identity
         }, completion: nil)

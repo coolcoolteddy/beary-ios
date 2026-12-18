@@ -29,7 +29,7 @@ extension BearySearchViewController {
             // 审计：新批错峰延迟封顶 0.24s（此前 48 行末行约 1.41s＋0.26s，与同批分支同口径）。
             let rowViews: [UIView] = entryButtons
             for (index, rowView) in rowViews.enumerated() {
-                BearyLoadingUX.staggerIn(rowView, delay: Double(index) * 0.03, yOffset: 8, allowUserInteraction: false)
+                BearyLoadingUX.staggerIn(rowView, order: index, yOffset: 8, allowUserInteraction: false)
             }
         } else {
             // 同批（5-20 / 6-6 / 6-9）：按行身份 key 查视图，不按下标配对；
@@ -39,7 +39,7 @@ extension BearySearchViewController {
             // 故 6-9 不需“无法区分则不加”的兜底：区分在静态上已证实。
             var order = 0
             let staggerIn: (UIView, CGFloat) -> Void = { rowView, _ in
-                BearyLoadingUX.staggerIn(rowView, delay: Double(order) * 0.03, yOffset: 8, allowUserInteraction: false)
+                BearyLoadingUX.staggerIn(rowView, order: order, yOffset: 8, allowUserInteraction: false)
                 order += 1
             }
             if let fastEntryIds = fastEntryIds {

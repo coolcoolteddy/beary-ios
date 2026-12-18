@@ -611,25 +611,24 @@ enum BearyLoginFinish {
 }
 
 
-/// 新卡片入场统一配置（审计 r16 第 10 项，Li 定版 2026-11-06，规范 §6）：
-/// 首屏／筛子切换 60ms 步进、8pt 上移；分页追加 30ms 步进、8pt 上移；
-/// motion.normal 0.25s、封顶 0.24s、可交互。广场（BearyFeedViewController.
-/// staggerFadeCells）与时间线（BearyTimelineViewController willDisplay
-/// M2 块）两处共用；减动效时调用方不播。
-/// 分页档 30ms／8pt（2026-11-11 定版）；切日 N3 行仍走
-/// 0.03s／12pt（预览定版③，见时间线 N3 注释），不在本配置内。
-/// 骨架交接：数据到达后骨架 normal 交叉溶解淡出，内容随即按首屏档错峰进入。
+/// 新卡片入场统一配置（性能口径批 24）：只首屏前 6 行错峰，
+/// 步进递减（40/30/20/10/10ms），单行时长 fast 0.14s，末行
+/// 延迟 0.11s，总时长封顶 0.25s（≤0.3s；此前延迟封顶 0.24＋
+/// normal 0.25 近 0.5s）。分页加载取消错峰（pagination 恒不
+/// 错峰、延迟 0）。8pt 上移、可交互；减动效时调用方不播。
+/// 切日 N3 行同走本配置（位移仍 12pt，见时间线 N3 注释）。
 enum BearyEntranceConfig {
     enum Kind {
         case firstLoad
         case pagination
     }
-    static let maxDelay: TimeInterval = 0.24
-    static func delayStep(for kind: Kind) -> TimeInterval {
-        switch kind {
-        case .firstLoad: return 0.06
-        case .pagination: return 0.03
-        }
+    static let maxStaggeredRows = 6
+    static let duration: TimeInterval = BearyMotion.fast
+    static let maxDelay: TimeInterval = 0.11
+    /// 前 6 行累计延迟：步进 40/30/20/10/10ms 递减。
+    private static let firstLoadDelays: [TimeInterval] = [0, 0.04, 0.07, 0.09, 0.10, 0.11]
+    static func shouldStagger(for kind: Kind, order: Int) -> Bool {
+        kind == .firstLoad && order >= 0 && order < maxStaggeredRows
     }
     static func yOffset(for kind: Kind) -> CGFloat {
         switch kind {
@@ -638,7 +637,8 @@ enum BearyEntranceConfig {
         }
     }
     static func delay(for kind: Kind, order: Int) -> TimeInterval {
-        min(Double(order) * delayStep(for: kind), maxDelay)
+        guard kind == .firstLoad else { return 0 }
+        return firstLoadDelays[min(max(order, 0), firstLoadDelays.count - 1)]
     }
 }
 

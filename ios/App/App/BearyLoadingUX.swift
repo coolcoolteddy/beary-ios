@@ -852,19 +852,20 @@ final class BearySkeletonState {
 enum BearyLoadingUX {
 
     /// 新内容入场：淡入 + 从下方 yOffset 处上移（transform + opacity）。
-    /// delayStep 为每块错峰步进（首屏 60ms、分页 50ms）；减动效直接落终值。
-    static func staggerIn(cells: [UIView], delayStep: TimeInterval, yOffset: CGFloat, duration: TimeInterval = BearyMotion.normal) {
+    /// 只前 6 行错峰（性能口径批 24，步进递减/总封顶见
+    /// BearyEntranceConfig），其余行直设终值不播；减动效直接落终值。
+    static func staggerIn(cells: [UIView], yOffset: CGFloat) {
         for (order, cell) in cells.enumerated() {
-            staggerIn(cell, delay: Double(order) * delayStep, yOffset: yOffset, duration: duration, allowUserInteraction: true)
+            staggerIn(cell, order: order, yOffset: yOffset, allowUserInteraction: true)
         }
     }
 
-    /// 单个新行错峰入场（批3 F组条79：搜索最近行/搜索结果/回收站/照片墙
-    /// 四个文件六个调用点手写收口到此）。delay 由调用方按各自序数算（步进 0.03、封顶
-    /// 0.24 在此统一封顶）；allowUserInteraction 显式传，迁移处保持原
-    /// 动画 options 不变（原四处均无此项，整表版有）。
-    static func staggerIn(_ cell: UIView, delay: TimeInterval, yOffset: CGFloat, duration: TimeInterval = BearyMotion.normal, allowUserInteraction: Bool) {
-        guard BearyMotion.animated(true) else {
+    /// 单个新行错峰入场：order 为本批序数，前 6 行按递减步进
+    /// 错峰、单行 fast 时长，总封顶 0.25s；第 7 行起直设终值。
+    /// allowUserInteraction 显式传，迁移处保持原动画 options 不变。
+    static func staggerIn(_ cell: UIView, order: Int, yOffset: CGFloat, allowUserInteraction: Bool) {
+        guard BearyMotion.animated(true),
+              BearyEntranceConfig.shouldStagger(for: .firstLoad, order: order) else {
             cell.alpha = 1
             cell.transform = .identity
             return
@@ -872,7 +873,9 @@ enum BearyLoadingUX {
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: yOffset)
         let options: UIView.AnimationOptions = allowUserInteraction ? [.curveEaseOut, .allowUserInteraction] : .curveEaseOut
-        UIView.animate(withDuration: duration, delay: min(delay, 0.24), options: options, animations: {
+        UIView.animate(withDuration: BearyEntranceConfig.duration,
+                       delay: BearyEntranceConfig.delay(for: .firstLoad, order: order),
+                       options: options, animations: {
             cell.alpha = 1
             cell.transform = .identity
         }, completion: nil)
