@@ -178,11 +178,10 @@ enum BearyMotion {
     /// 选中态、局部状态、数字淡变、图片 crossfade、chip 出入、点赞／收藏爆点；
     /// normal 0.25s——卡片展开、页面内位移、入场错峰、通用转场／模态、Toast
     /// 淡入淡出、列表新行、日历切换、下拉刷新、拖拽收尾弹簧；screen 0.38s——
-    /// 页面进出、sheet 出现／消失、启动揭开、下拉刷新进入／收回、拒绝摇头、
+    /// 页面进出、启动揭开、下拉刷新进入／收回、拒绝摇头、（screen 档仅页面级，sheet 不走本档）
     /// 表情 chip-in。弹簧阻尼统一 0.7。筛选／切日内容过渡位移 ±12pt
     /// （BearySpace.md，预览定版③），旧内容 micro 淡出、新内容 normal 淡入。
     /// Pass 9 收口（2026-12-05）：三档之外不再新增时长；入场只保留一种——短淡入＋
-    /// 上移 6–12pt（BearyEntranceConfig：normal 0.25s／8pt／步进 0.03／封顶 0.24）。
     /// 仍在三档外的数值均为已定版例外，不收：按压按下 0.1s（Li 2026-11-21 定）、
     /// 解锁皇冠 0.8s（v32 定版）、视差进页 0.35s（Threads 实测，Li 2026-11-30 定）、
     /// 键盘跟随取系统通知时长、DM 命中行高亮 0.3s 进／0.6s 出（lint 放行 0.6）、
@@ -213,10 +212,12 @@ enum BearyMotion {
     /// 非手势场景阻尼（性能口径批 23）：布局/显隐类弹簧无初速时
     /// 用 0.92 近临界，不再恒 0.7 回弹晃一下。
     static let springDampingCalm: CGFloat = 0.92
-    /// 缓动统一（2026-12-18 Li 定）：入场/显现与小元素退场/隐藏均
-    /// easeOut、弹簧阻尼分档见上；详情共享转场与页面级镜像转场的退场
-    /// easeIn 为定版例外，不走本 token。
+    /// 缓动统一（2026-12-18 动效审查定）：入场/显现 easeOut 减速落稳、
+    /// 小元素退场/隐藏 easeIn 加速离开、屏内移动 easeInOut；弹簧阻尼
+    /// 分档见上。详情共享转场与页面级镜像转场退场同为 easeIn。
     static let easeOut: UIView.AnimationOptions = .curveEaseOut
+    static let easeIn: UIView.AnimationOptions = .curveEaseIn
+    static let easeInOut: UIView.AnimationOptions = .curveEaseInOut
     /// 弹簧动画统一入口（性能口径批 23）：velocity 传手势松手归一化
     /// 初速（见 restoreSpringVelocity），非 0 时默认手势阻尼 0.7
     /// 带速回弹；velocity 为 0 的非手势场景默认 calm 阻尼 0.92
@@ -324,7 +325,7 @@ enum BearyMotion {
                 return
             }
             UIView.animate(withDuration: duration * 0.7, delay: 0,
-                           options: [easeOut, .beginFromCurrentState, .allowUserInteraction],
+                           options: [easeIn, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
                 view.alpha = 0
                 if collapses {

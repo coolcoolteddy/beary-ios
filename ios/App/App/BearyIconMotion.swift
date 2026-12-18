@@ -84,7 +84,7 @@ enum BearyIconMotion {
     /// 通用按压反馈（80 包 W6 全量推广）：按下缩 0.95，松手弹簧回 1。（2026-11-19 震动精简：轻震去掉）
     /// Li 2026-11-21 点选：按下 0.1s、松开 0.14s 两段（取代 2026-11-12
     /// 第十四轮审计二-2「按下与回弹同为单段 0.18s」的定版）；按下时长
-    /// 不走 BearyMotion.micro（全局 0.18s token，动全站 micro 动效），
+    /// 不走 BearyMotion.micro（全局 0.16s token，动全站 micro 动效），
     /// 此处单独传 0.1s；松开走 fast 0.14s。
     /// 口径（2026-11-19 震动精简，改 2026-10-28 定版）：按压只留视觉缩放，不发轻震；
     /// 点赞/发布/拒绝三处专属反馈（成功/警告）另算。
@@ -109,7 +109,7 @@ enum BearyIconMotion {
             control.alpha = 0.9
             return
         }
-        // Li 2026-11-21 点选：按下 0.1s，不走 BearyMotion.micro（全局 0.18s token）。
+        // Li 2026-11-21 点选：按下 0.1s，不走 BearyMotion.micro（全局 0.16s token）。
         UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: { // beary-lint: allow
             control.transform = pressed
         })
@@ -146,7 +146,7 @@ enum BearyIconMotion {
             view.alpha = 0.9
             return
         }
-        // Li 2026-11-21 定版：按压按下 0.1s；token 表只有 micro 0.18 一档，0.1 无 token，用具名常量。
+        // Li 2026-11-21 定版：按压按下 0.1s；token 表只有 micro 0.16 一档，0.1 无 token，用具名常量。
         let pressDownDuration: TimeInterval = 0.1
         UIView.animate(withDuration: pressDownDuration, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
             view.alpha = 0.9

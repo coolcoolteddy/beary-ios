@@ -1388,12 +1388,12 @@ private final class LineChartView: UIView {
     private let band1Layer = CAShapeLayer()
     private let band2Layer = CAShapeLayer()
     private var dotLayers: [CAShapeLayer] = []
-    private let reduceMotion: Bool
+    /// 减动效用时现读，不在出生时定死（系统开关中途改即时生效）。
+    private var reduceMotion: Bool { !BearyMotion.animated(true) }
     private var hasAnimated = false
 
     init(values: [Int]) {
         self.values = values
-        self.reduceMotion = !BearyMotion.animated(true)
         super.init(frame: .zero)
         band1Layer.fillColor = AnnualReportPalette.paleGold.withAlphaComponent(0.65).cgColor
         band2Layer.fillColor = AnnualReportPalette.peach.withAlphaComponent(0.55).cgColor
@@ -1409,6 +1409,7 @@ private final class LineChartView: UIView {
         layer.addSublayer(areaLayer)
         layer.addSublayer(lineLayer)
         isUserInteractionEnabled = false
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         // 审查批2-33：折线图读屏报结论句（最多月＋天数），不逐点读。
         isAccessibilityElement = true
         let peak = values.max() ?? 0
@@ -1417,6 +1418,16 @@ private final class LineChartView: UIView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// 页面开着开减动效：在途描边/淡入即时停、落终态。
+    @objc private func reduceMotionChanged() {
+        guard reduceMotion else { return }
+        lineLayer.removeAllAnimations()
+        lineLayer.strokeEnd = 1
+        for dot in dotLayers { dot.removeAllAnimations(); dot.opacity = 1 }
+    }
 
     private func point(at index: Int, maxValue: Int, scaleX: CGFloat, scaleY: CGFloat) -> CGPoint {
         let value = index < values.count ? values[index] : 0
@@ -1536,12 +1547,12 @@ private final class DotGridView: UIView {
     private let daysInYear: Int
     private var dots: [UIView] = []
     private var heightConstraint: NSLayoutConstraint?
-    private let reduceMotion: Bool
+    /// 减动效用时现读，不在出生时定死。
+    private var reduceMotion: Bool { !BearyMotion.animated(true) }
 
     init(dayOfYearCounts: [Int: Int], daysInYear: Int) {
         self.dayCounts = dayOfYearCounts
         self.daysInYear = daysInYear
-        self.reduceMotion = !BearyMotion.animated(true)
         super.init(frame: .zero)
         backgroundColor = AnnualReportPalette.card
         layer.borderWidth = 1
@@ -1566,6 +1577,15 @@ private final class DotGridView: UIView {
         let constraint = heightAnchor.constraint(equalToConstant: 0)
         constraint.isActive = true
         heightConstraint = constraint
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// 页面开着开减动效：错峰淡入即时停、全部显现。
+    @objc private func reduceMotionChanged() {
+        guard reduceMotion else { return }
+        for dot in dots { dot.layer.removeAllAnimations(); dot.alpha = 1 }
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -1660,6 +1680,13 @@ private final class CountUpAnimator {
         // 审查批2-32：读屏 label／value 恒为终值，滚动中间值不被读到。
         label.accessibilityLabel = Self.grouped(target)
         label.accessibilityValue = Self.grouped(target)
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func reduceMotionChanged() {
+        if !BearyMotion.animated(true) { stop() }
     }
 
     func start() {

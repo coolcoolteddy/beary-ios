@@ -618,7 +618,7 @@ enum BearySettingsUI {
 
 /// 子页行按压视觉反馈（审查批3条47 自 BearySettingsSubpages2 迁入共享工厂旁）：
 /// 只降透明度到 0.55，与主页 rowGesture 的 0.9 是两档现行值，统一待预览。
-/// 两段时长与全站按压口径一致：按下 0.1s、抬手 0.18s（BearyMotion.micro）。
+/// 两段时长与全站按压口径一致：按下 0.1s、抬手 0.16s（BearyMotion.micro）。
 final class BearySettingsRowPressTarget: NSObject {
     static let shared = BearySettingsRowPressTarget()
     @objc func pressDown(_ sender: UIButton) {

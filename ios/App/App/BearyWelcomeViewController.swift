@@ -973,6 +973,19 @@ private final class BearyEnvelopeStackView: UIView {
     private static let lineAlphas: [CGFloat] = [34.0 / 255.0, 44.0 / 255.0, 58.0 / 255.0, 44.0 / 255.0, 34.0 / 255.0]
     private static let drawOrder = [0, 4, 1, 3, 2]
 
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // 减动效通知由摇晃视图自己听：页面开着翻开关即时停，
+        // 不只靠宿主转发（2026-12-18 动效审查）。
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func reduceMotionChanged() { refreshForReduceMotionChange() }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let dark = traitCollection.userInterfaceStyle == .dark
@@ -1269,10 +1282,15 @@ private final class BearyEnvelopeStackView: UIView {
 
     func stopAnimation() {
         isSwaying = false
+        // 全摘：摇晃无限循环与未播完的入场下落/淡入一并停，
+        // 定格静态终态。
         for envelope in envelopes {
-            envelope.layer.removeAnimation(forKey: "swayRotate")
-            envelope.layer.removeAnimation(forKey: "swayShift")
+            envelope.layer.removeAllAnimations()
         }
+        haloLayer?.removeAllAnimations()
+        sloganLabel?.layer.removeAllAnimations()
+        sloganLabel?.alpha = 1
+        haloLayer?.opacity = 1
     }
 }
 

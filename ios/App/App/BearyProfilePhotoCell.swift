@@ -82,7 +82,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     }
 
     /// r22-A10：照片格按下即时视觉反馈——手指落下时照片轻缩 0.95
-    /// （micro 0.18s，与按钮 pressDownVisual 同档同幅），抬手／取消回弹。
+    /// （micro 0.16s，与按钮 pressDownVisual 同档同幅），抬手／取消回弹。
     /// 九宫格与个人照片页共用本 cell，修在 cell 侧一次到位；只动
     /// photoImageView，不动 cell 本体（错峰入场动的就是 cell transform）。
     /// 减动效时直达终值；抬手后的震动与打开／重试逻辑不动。
