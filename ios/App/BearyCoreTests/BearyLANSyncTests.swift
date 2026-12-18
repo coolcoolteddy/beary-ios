@@ -319,6 +319,29 @@ final class BearyLANSyncTests: XCTestCase {
         }
     }
 
+    func testPairingHandshakeRateLimitGate() {
+        // The listener refuses new handshakes during the failure backoff
+        // and after expiry; refusals do not count as failed attempts.
+        let manager = makeManager(peerId: "rate-limit-peer")
+        let now = Date()
+        XCTAssertFalse(manager.pairingHandshakeAllowed(now: now))
+        _ = manager.generateCode(now: now)
+        XCTAssertTrue(manager.pairingHandshakeAllowed(now: now))
+        XCTAssertTrue(manager.recordFailedHandshake(now: now))
+        XCTAssertFalse(manager.pairingHandshakeAllowed(now: now.addingTimeInterval(0.5)))
+        XCTAssertEqual(manager.pairingFailureCount, 1)
+        XCTAssertTrue(manager.pairingHandshakeAllowed(now: now.addingTimeInterval(1.5)))
+        let late = now.addingTimeInterval(BearyLANPairingPolicy.codeValiditySeconds + 1)
+        XCTAssertFalse(manager.pairingHandshakeAllowed(now: late))
+        // Voiding the code closes the gate for good.
+        _ = manager.generateCode(now: now)
+        for _ in 1...BearyLANPairingPolicy.maxFailedAttempts {
+            _ = manager.recordFailedHandshake(now: now)
+        }
+        XCTAssertNil(manager.currentCode)
+        XCTAssertFalse(manager.pairingHandshakeAllowed(now: now))
+    }
+
     func testKeychainStoreRoundTrip() throws {
         // The CI test bundle runs unsigned with no host app, and the
         // simulator keychain refuses it there (SecItemAdd fails outright,
