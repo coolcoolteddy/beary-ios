@@ -183,6 +183,7 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
     private var artBBox = CGRect(x: 0, y: 0, width: 100, height: 100)
     private var partLayers: [(String, CALayer)] = []
     private var reduceMotionObserver: NSObjectProtocol?
+    private var lowPowerObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -190,6 +191,13 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
         backgroundColor = .clear
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            self?.restartAnimations()
+        }
+        // 低电量模式停动态只画静态部件树（性能口径批 19），
+        // 关掉低电量后同通知恢复播放。
+        lowPowerObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
             object: nil, queue: .main) { [weak self] _ in
             self?.restartAnimations()
         }
@@ -201,6 +209,9 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
         if let reduceMotionObserver {
             NotificationCenter.default.removeObserver(reduceMotionObserver)
         }
+        if let lowPowerObserver {
+            NotificationCenter.default.removeObserver(lowPowerObserver)
+        }
     }
 
     /// slug 为 nil 或非黄脸时清空隐藏（调用方回落静态图）。
@@ -210,8 +221,7 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
         artLayer?.removeFromSuperlayer()
         artLayer = nil
         partLayers = []
-        guard let slug, let art = BearyWinkfoldDoodlesArt.art[slug],
-              let root = BearyWinkfoldSVGParser.parse(body: art.body) else {
+        guard let slug, let root = BearyWinkfoldParsedArt.cached(slug: slug)?.root else {
             isHidden = true
             return
         }
@@ -255,9 +265,10 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
             partLayer.removeAnimation(forKey: "winkfold-opacity")
         }
         guard window != nil, !isHidden, !UIAccessibility.isReduceMotionEnabled,
-              let slug, let art = BearyWinkfoldDoodlesArt.art[slug] else { return }
-        let rules = BearyWinkfoldCSS.parseRules(art.rules)
-        let keyframes = BearyWinkfoldCSS.parseKeyframes(art.keyframes)
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              let slug, let parsed = BearyWinkfoldParsedArt.cached(slug: slug) else { return }
+        let rules = parsed.rules
+        let keyframes = parsed.keyframes
         let now = CACurrentMediaTime()
         for (part, partLayer) in partLayers {
             guard let rule = rules[part], let frames = keyframes[rule.name], frames.count > 1 else { continue }
@@ -289,6 +300,34 @@ final class BearyWinkfoldAnimatedAvatarView: UIView {
                 partLayer.add(opacity, forKey: "winkfold-opacity")
             }
         }
+    }
+}
+
+// MARK: - 解析结果缓存（性能口径批 19）
+
+/// 按 slug 静态缓存 SVG 节点树＋CSS rules/keyframes 解析结果：
+/// 选择页每格新建动态视图、离窗/回窗 restartAnimations，此前每次
+/// 都重跑 XMLParser＋两轮正则；缓存后同款只解析一次，层树仍每
+/// 视图新建（CALayer 不能跨视图共享）。节点树只读（LayerBuilder
+/// 不改节点），可安全复用。只在主线程 configure/restart 调用。
+private enum BearyWinkfoldParsedArt {
+    struct Parsed {
+        let root: BearyWinkfoldSVGNode
+        let rules: [String: BearyWinkfoldCSS.Rule]
+        let keyframes: [String: [BearyWinkfoldCSS.Frame]]
+    }
+
+    private static var cache: [String: Parsed] = [:]
+
+    static func cached(slug: String) -> Parsed? {
+        if let hit = cache[slug] { return hit }
+        guard let art = BearyWinkfoldDoodlesArt.art[slug],
+              let root = BearyWinkfoldSVGParser.parse(body: art.body) else { return nil }
+        let parsed = Parsed(root: root,
+                            rules: BearyWinkfoldCSS.parseRules(art.rules),
+                            keyframes: BearyWinkfoldCSS.parseKeyframes(art.keyframes))
+        cache[slug] = parsed
+        return parsed
     }
 }
 
