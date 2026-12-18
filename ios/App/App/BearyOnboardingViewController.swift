@@ -918,7 +918,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
                 let shouldCommit = abs(translation.x) >= width * OnboardingAnim.pageCommitFraction
                     || (direction == 1 && velocity <= -OnboardingAnim.pageFlingVelocity)
                     || (direction == -1 && velocity >= OnboardingAnim.pageFlingVelocity)
-                settleInteractiveDrag(to: shouldCommit ? dragTarget : currentPage)
+                settleInteractiveDrag(to: shouldCommit ? dragTarget : currentPage, dragTarget: dragTarget)
             }
             dragTargetPage = nil
             dragTranslation = 0
@@ -927,19 +927,23 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }
     }
 
-    private func settleInteractiveDrag(to finalPage: Int) {
+    private func settleInteractiveDrag(to finalPage: Int, dragTarget: Int) {
         if finished { return }
         isTransitioning = true
         let fromView = pageViews[currentPage]
         let toView = pageViews[finalPage]
         let targetTranslation = CGFloat(finalPage > currentPage ? 1 : -1) * pageWidth()
         if finalPage == currentPage {
-            // 未过阈值：目标页回到原侧隐藏，当前页回到原位（回弹）。
+            // 未过阈值：当前页回到原位（回弹），预摆的目标页回到它预摆的
+            // 那一侧隐藏。目标页是 dragTarget、不是 finalPage——finalPage
+            // 与当前页同为一页，拿它当目标页会把当前页自己滑走再 snap 回。
+            let stagedView = pageViews[dragTarget]
+            let stagedTranslation = CGFloat(dragTarget > currentPage ? 1 : -1) * pageWidth()
             UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
                 fromView.transform = .identity
                 fromView.alpha = 1
-                toView.transform = CGAffineTransform(translationX: targetTranslation, y: 0)
-                toView.alpha = 0.9
+                stagedView.transform = CGAffineTransform(translationX: stagedTranslation, y: 0)
+                stagedView.alpha = 0.9
             }, completion: { _ in
                 self.completeTransition(to: finalPage)
             })

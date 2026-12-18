@@ -1087,11 +1087,17 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         } else {
             flight = nil
         }
-        BearyMetaTransition.prepareIn(metaSourceItems)
+        // 手势退场交接时卡片元数据已在拖动中露出（底层画面开拖即插入），
+        // 再 prepareIn 会把它瞬间压 alpha 0＋下移、动画里又淡回来，闪没
+        // 一下；已露出的元数据保持原样，详情滑走自然全露。按钮退场
+        // 未露出过，照旧 prepareIn 藏起待同钟淡入。
+        let isGesture = handedFlight != nil || gestureDismiss != nil
+        if !isGesture {
+            BearyMetaTransition.prepareIn(metaSourceItems)
+        }
         BearyMetaTransition.fadeOut(metaTargetItems)
         // 按钮退场与进场等时长镜像曲线；手势退场弹簧带松手速度、按
         // 剩余距离折算时长（共享与纯视差同统一档）。
-        let isGesture = handedFlight != nil || gestureDismiss != nil
         let animateDuration: TimeInterval
         if let flight = flight, isGesture {
             animateDuration = max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - flight.progress))
