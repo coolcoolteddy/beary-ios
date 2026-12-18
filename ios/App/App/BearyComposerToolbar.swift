@@ -258,6 +258,13 @@ extension BearyComposerViewController {
             textView.selectedRange = NSRange(location: 0, length: (textView.attributedText ?? NSAttributedString()).length)
             textView.insertText(body)
             let nsBody = body as NSString
+            // 有占位下划线（记账模板 ¥____）先选中第一处，打字直接替换不用删；
+            // 没有占位才落到第一小标题后的空行。
+            let placeholder = nsBody.range(of: "_{2,}", options: .regularExpression)
+            if placeholder.location != NSNotFound {
+                textView.selectedRange = placeholder
+                return
+            }
             let firstNewline = nsBody.range(of: "\n")
             if firstNewline.location != NSNotFound {
                 textView.selectedRange = NSRange(location: firstNewline.location + 1, length: 0)
@@ -275,6 +282,11 @@ extension BearyComposerViewController {
             padded = padded + "\n"
         }
         textView.insertText(padded)
+        // 保留插入同样选中第一处占位下划线，打字直接替换。
+        let placeholder = (padded as NSString).range(of: "_{2,}", options: .regularExpression)
+        if placeholder.location != NSNotFound {
+            textView.selectedRange = NSRange(location: cursor + placeholder.location, length: placeholder.length)
+        }
     }
 
     /// 存为模板：当前正文（committedContent 口径，含 [mood:]/[gif:] 记号）
