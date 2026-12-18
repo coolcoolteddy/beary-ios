@@ -8,6 +8,9 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     private var keys: [MCPKeyItem]?
     private var keysFailed = false
     private var keyListTask: URLSessionDataTask?
+    /// 请求代次：旧请求后返回不盖新结果、不误触发同步启停。
+    private var keysGeneration = 0
+    private var callsGeneration = 0
     /// 刚建好的完整 key（只留内存，离开本页即丢弃）。
     private var freshKey: String?
     /// 新建在途（防重复点按）。
@@ -44,9 +47,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     /// 拉 key 列表（进页与返回时都刷新；失败只记态、不弹 toast，新建行照常可用）。
     private func refreshKeys() {
+        keysGeneration += 1
+        let generation = keysGeneration
+        keyListTask?.cancel()
         keyListTask = BearyAPI.shared.mcpKeyList { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, generation == self.keysGeneration else { return }
                 self.keyListTask = nil
                 switch result {
                 case .success(let resp):
@@ -73,9 +79,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     /// 拉调用记录（失败只记态、不弹 toast，key 区照常可用）。
     private func refreshCalls() {
+        callsGeneration += 1
+        let generation = callsGeneration
         BearyAPI.shared.mcpCallList { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, generation == self.callsGeneration else { return }
                 switch result {
                 case .success(let items):
                     self.calls = items
