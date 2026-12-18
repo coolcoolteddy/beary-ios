@@ -277,13 +277,13 @@ extension BearyDiaryCardCell {
         if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
             let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
             let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration)
+            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
             return
         }
         if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
             let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
             let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration)
+            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
             return
         }
         guard let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
@@ -299,7 +299,7 @@ extension BearyDiaryCardCell {
             posterURL = nil
         }
         let duration = entry.videoDuration.map { TimeInterval($0) }
-        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
         // 本地化批4支17：本人视频后台按 videoKey 落盘（签名只作下载
         // 地址）；签名过期播放失败时重拉条目只刷新签名再续播，卡片
         // 已复用到别的篇则不续（凭 entry id 核对）。
