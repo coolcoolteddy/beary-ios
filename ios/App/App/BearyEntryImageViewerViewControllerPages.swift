@@ -99,7 +99,7 @@ extension BearyEntryImageViewerViewController {
         // 仍停在越过末尾那张、手指已离开、且新页确实到了，才自动往前翻；
         // 用户已翻走或手指还在拖动时不抢方向，留给下次滑动。
         guard from == currentIndex, from == oldCount - 1,
-              imageKeys.count > oldCount, !isNavigating,
+              imageKeys.count > oldCount,
               panGesture?.state != .began, panGesture?.state != .changed else { return }
         navigate(direction: 1)
     }
@@ -236,10 +236,30 @@ extension BearyEntryImageViewerViewController {
         resetZoom(animated: true)
     }
 
-    func navigate(direction: Int) {
-        if isNavigating == true {
-            return
-        }
+    /// 翻页时长按松手速度折算：剩余距离／朝目标速度与剩余比例档
+    /// 取小，封顶 normal、下限 fast 半档；慢拖松手不爬行、快甩跟速。
+    func pageTurnDuration(direction: Int, velocityX: CGFloat, width: CGFloat) -> TimeInterval {
+        guard width > 0 else { return BearyMotion.normal }
+        let remaining = max(width - abs(tx), 0)
+        let base = BearyMotion.normal * TimeInterval(remaining / width)
+        let speed = direction > 0 ? -velocityX : velocityX
+        let byVelocity = speed > 0 ? TimeInterval(remaining / speed) : base
+        return max(BearyMotion.fast / 2, min(BearyMotion.normal, min(base, byVelocity)))
+    }
+
+    /// 定格未跑完的翻页交接（手势抓取／再次翻页时）：停滑入动画、
+    /// 立即执行视觉收尾，状态早已提交，不跳页、不锁手势。
+    func finalizePendingPageTurn() {
+        guard let finish = pendingPageTurnFinish else { return }
+        pendingPageTurnFinish = nil
+        imageView.layer.removeAllAnimations()
+        neighborImageView.layer.removeAllAnimations()
+        finish()
+    }
+
+    func navigate(direction: Int, velocityX: CGFloat = 0) {
+        // 上一页滑入未完又翻：先定格交接再起新页，不吞手势。
+        finalizePendingPageTurn()
         if imageKeys.count <= 1 {
             // 审计三轮 #27：单张时不翻页，但向前越过末尾仍可向网格要下一页
             //（首开即末张时 maybeRequestMorePages 已发过首轮请求；空页回包
@@ -252,32 +272,17 @@ extension BearyEntryImageViewerViewController {
         }
         let next = currentIndex + direction
         let wrapped = (next + imageKeys.count) % imageKeys.count
-        // 审计 15 项第 2 项：延迟提交按目标 key 重新定位——commit 在翻页
-        // 动画（BearyMotion.normal）结束时才执行，动画期间到期过滤可能
-        // 缩短 imageKeys；旧下标 wrapped 可能指向另一张图或越界。
         let targetKey = imageKeys[wrapped]
         let isWrap = next < 0 || next >= imageKeys.count
         if isWrap, direction == 1 {
             // C1：还有后续页时不回绕——先请网格续拉，等新页到了再往前翻；
             // 确认末页（hasMorePages 为 false）后才走原有回绕。
-            // navigate 只在 pan .ended 调，手指已离开，直接弹回当前图
-            //（相邻槽里是回绕首张，不留；减动效时 resetZoom 直切终态）。
-            // 只拦向前越过末尾：从首张往回翻不在此列（updateNeighbor
-            // 同口径只拦向前，首张往回仍正常回绕到末张）。
             if hasMorePages || isRequestingMorePages {
                 requestMorePagesBeyondEnd()
                 return
             }
         }
-        // 审计三轮 05：回绕不再瞬时归位——旧路径先改下标/页码再加载，
-        // 弱网下页码与“查看日记”已指新图、画面仍是旧图。现与普通翻页
-        // 同走相邻槽位交接（拖动时 updateNeighbor 已按取模贴好回绕目标）：
-        // 目标就绪走快速交接、未就绪走回落路径（先空＋加载圈，旧图不冒充
-        // 新图）；页码与代次/loadingKey/isNavigating 都在 commit 里同步。
-        // 动画与普通翻页同为沿滑动方向的一页滑入，不是长距离倒带。
-        // B5 补：回绕目标在内存缓存里、相邻槽又没就绪时直接即时交接——
-        // 缓存图与 loadCurrent 同下采样宽，只是同一张图，不等一次异步
-        // 回包、不闪空＋加载圈；相邻槽已就绪时走下方快路径（带滑入动画）。
+        // B5 补：回绕目标在内存缓存里、相邻槽又没就绪时直接即时交接。
         if isWrap, !(neighborIndex == wrapped && neighborImageView.image != nil),
            let cached = cachedWrapTargetImage(forKey: imageKeys[wrapped]) {
             currentIndex = wrapped
@@ -287,83 +292,69 @@ extension BearyEntryImageViewerViewController {
             updateViewEntryAvailability()
             return
         }
-        // 连续翻页：拖动时相邻图已贴在边上跟手（updateNeighbor），直接把两图
-        // 一次动画到终位再交接——当前图出屏、相邻图正好居中，全程相邻无间隙。
-        // 相邻图未就绪时走回落路径（目标槽位先空＋加载圈，见下方 110 注释）。
+        let width = pageWidthValue()
+        let offX: CGFloat = direction > 0 ? -width : width
+        let duration = pageTurnDuration(direction: direction, velocityX: velocityX, width: width)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        pageTurnGeneration += 1
+        let generation = pageTurnGeneration
+        isNavigating = true
+        // 状态先提交：下标／页码／显示身份立即生效，动画只剩视觉滑入；
+        // 中途抓取定格交接后即可再拖（见 finalizePendingPageTurn）。
+        currentIndex = wrapped
+        updateCounter()
+        showingInitialThumbnail = false
+        clearTiledZoom()
+        zoomHiResKey = nil
+        zoomHiResWidth = 0
         if neighborIndex == wrapped && neighborImageView.image != nil {
-            isNavigating = true
+            // 快路径：相邻图已贴边跟手，两图一次动画到终位再换图交接。
+            displayedImageKey = targetKey
+            isFailed = false
+            retryButton.isHidden = true
+            loadingKey = targetKey
+            imageLoadGeneration += 1
+            prefetchAdjacent()
             updateViewEntryAvailability()
-            let width = pageWidthValue()
-            let offX: CGFloat = direction > 0 ? -width : width
-            let reduceMotion = UIAccessibility.isReduceMotionEnabled
-            let commit: () -> Void = { [weak self] in
+            let finish: () -> Void = { [weak self] in
                 guard let self = self else { return }
-                // 目标已撤（动画期间 prune 掉）：放弃本次翻页，安全回退
-                // 到当前图，不用旧下标读新数组。
-                guard let resolvedIndex = self.imageKeys.firstIndex(of: targetKey) else {
+                guard self.imageKeys.indices.contains(self.currentIndex),
+                      self.imageKeys[self.currentIndex] == targetKey else {
                     self.abortStalePageTurn()
                     return
                 }
-                self.currentIndex = resolvedIndex
                 self.scale = 1
                 self.tx = 0
                 self.ty = 0
                 self.imageView.image = self.neighborImageView.image
-                self.displayedImageKey = self.imageKeys[resolvedIndex]
-                self.showingInitialThumbnail = false
-                self.clearTiledZoom()
                 self.imageView.transform = .identity
                 self.liveOverlay?.transform = .identity
                 self.hideNeighbor()
-                // 5-16（选 commit 内同步清态，不走 loadCurrent 重载闪图）：
-                // 相邻图既已成功显示，上一张的失败态必须同步清除，否则
-                // 成功图上仍压着“图片加载失败，重试”；loadingKey 同步
-                // 跟进为当前图 key，后续 loadCurrent 回包代次校验才对得上。
-                // 第 4 项：此处直接换图、未走 loadCurrent，代次也须同步 +1，
-                // 否则换图前在途的旧升级回包仍可能凭旧代次蒙混过关。
-                self.isFailed = false
-                self.retryButton.isHidden = true
-                self.loadingKey = self.imageKeys[resolvedIndex]
-                self.imageLoadGeneration += 1
-                // 快速通道交接：当前显示的是相邻槽位的基础图，高清标记须随图清零
-                //（否则回 A 时标记仍在、再放大跳过升级）；加载圈同步重算，
-                // 否则 A 加载中的圈与占位层会一直盖在已就绪的 B 图上。
-                self.zoomHiResKey = nil
-                self.zoomHiResWidth = 0
                 self.updateLoadingSpinner()
-                self.updateCounter()
-                self.prefetchAdjacent()
                 self.updateLiveOverlay()
                 self.isNavigating = false
                 self.updateViewEntryAvailability()
                 self.maybeRequestMorePages()
             }
-            if reduceMotion == true {
-                commit()
+            if reduceMotion {
+                finish()
                 return
             }
-            UIView.animate(withDuration: BearyMotion.normal, animations: {
+            pendingPageTurnFinish = finish
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
                 self.tx = offX
                 self.ty = 0
                 self.applyTransform(animated: false)
                 self.neighborImageView.transform = .identity
-            }, completion: { _ in
-                commit()
+            }, completion: { [weak self] _ in
+                guard let self = self, self.pageTurnGeneration == generation else { return }
+                self.finalizePendingPageTurn()
             })
             return
         }
-        // 110：回落路径统一走相邻图轨道，不再两段式。旧两段式是
-        // “当前图先滑出（邻槽空着即黑场）→交接时把旧图从另一侧滑回→
-        // 新图到达才替换”，即中间黑 + 滑回的是上一张、弱网下尤其明显。
-        // 现：目标槽位先贴到翻页方向外侧（拖动中已贴好的槽位不重置，
-        // 避免跳变；未贴时新建槽位并起目标加载，与 loadCurrent 在途合并），
+        // 回落路径：目标槽位贴到翻页方向外侧（拖动中已贴好不重置），
         // 两图一次动画同步到位；交接时目标已加载即用目标图，未加载则
-        // imageView 先空 + 加载圈（见 updateLoadingSpinner），loadCurrent
-        // 回包到达即填图，旧图绝不滑回来。减动效时瞬时交接，不播动画。
-        isNavigating = true
-        updateViewEntryAvailability()
-        let width = pageWidthValue()
-        let offX: CGFloat = direction > 0 ? -width : width
+        // imageView 先空 + 加载圈，loadCurrent 回包填图，旧图不滑回。
         let hadNeighborSlot = (neighborIndex == wrapped)
         neighborIndex = wrapped
         neighborDirection = direction
@@ -380,16 +371,15 @@ extension BearyEntryImageViewerViewController {
         } else {
             neighborImageView.isHidden = false
         }
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        let commitFallback: () -> Void = { [weak self] in
+        displayedImageKey = neighborImageView.image != nil ? targetKey : nil
+        updateViewEntryAvailability()
+        let finishFallback: () -> Void = { [weak self] in
             guard let self = self else { return }
-            // 目标已撤（动画期间 prune 掉）：放弃本次翻页，安全回退
-            // 到当前图，不用旧下标读新数组。
-            guard let resolvedIndex = self.imageKeys.firstIndex(of: targetKey) else {
+            guard self.imageKeys.indices.contains(self.currentIndex),
+                  self.imageKeys[self.currentIndex] == targetKey else {
                 self.abortStalePageTurn()
                 return
             }
-            self.currentIndex = resolvedIndex
             self.scale = 1
             self.tx = 0
             self.ty = 0
@@ -397,34 +387,33 @@ extension BearyEntryImageViewerViewController {
             self.liveOverlay?.transform = .identity
             if let targetImage = self.neighborImageView.image {
                 self.imageView.image = targetImage
-                self.displayedImageKey = self.imageKeys[resolvedIndex]
+                self.displayedImageKey = targetKey
                 self.isFailed = false
                 self.retryButton.isHidden = true
-                self.loadingKey = self.imageKeys[resolvedIndex]
+                self.loadingKey = targetKey
             } else {
-                // 目标未到：先空 + 加载圈，loadCurrent 回包填图（不留旧图）。
                 self.imageView.image = nil
                 self.displayedImageKey = nil
             }
-            self.showingInitialThumbnail = false
             self.hideNeighbor()
-            self.updateCounter()
             self.loadCurrent()
             self.isNavigating = false
             self.updateViewEntryAvailability()
             self.maybeRequestMorePages()
         }
-        if reduceMotion == true {
-            commitFallback()
+        if reduceMotion {
+            finishFallback()
             return
         }
-        UIView.animate(withDuration: BearyMotion.normal, animations: {
+        pendingPageTurnFinish = finishFallback
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
             self.tx = offX
             self.ty = 0
             self.applyTransform(animated: false)
             self.neighborImageView.transform = .identity
-        }, completion: { _ in
-            commitFallback()
+        }, completion: { [weak self] _ in
+            guard let self = self, self.pageTurnGeneration == generation else { return }
+            self.finalizePendingPageTurn()
         })
     }
 
@@ -433,6 +422,7 @@ extension BearyEntryImageViewerViewController {
     /// 重新加载当前下标（prune 若换了当前图，loadCurrent 会跟进新下标；
     /// 全部撤完时 prune 已关灯箱，loadCurrent 的空表守卫直接返回）。
     func abortStalePageTurn() {
+        pendingPageTurnFinish = nil
         scale = 1
         tx = 0
         ty = 0

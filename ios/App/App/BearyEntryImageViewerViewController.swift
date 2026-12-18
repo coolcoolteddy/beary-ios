@@ -160,6 +160,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 定向后不再切换，避免斜向拖动中途从翻页跳成纵向甩（或反向）。
     var panMode: Int = 0
     var isNavigating: Bool = false
+    /// 翻页视觉交接收尾（状态已先提交，动画只剩滑入）：手势中途抓取
+    /// 时即时定格调用，不锁手势；代次防旧动画 completion 重复收尾。
+    var pendingPageTurnFinish: (() -> Void)?
+    var pageTurnGeneration = 0
     var isFailed: Bool = false
     var loadingKey: String?
     /// 高清升级竞态守门：第 4 项——每次“当前图身份”变化（loadCurrent 发起、
