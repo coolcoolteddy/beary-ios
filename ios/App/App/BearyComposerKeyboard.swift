@@ -183,6 +183,8 @@ extension BearyComposerViewController {
                 curveRaw = c.uintValue
             }
         }
+        // 减动效：不做键盘跟随动画（时长归零直达终位，位置仍正确）。
+        if UIAccessibility.isReduceMotionEnabled { duration = 0 }
         // 2026-10-31 闪回去重：WillShow 与 WillChangeFrame 对同一次出现
         // 各发一次，高度与可见态都未变时第二遍直接跳过——不重跑 inset
         // 动画、不重跑完成回调的偏移修正，否则两遍动画＋瞬时修正打架。

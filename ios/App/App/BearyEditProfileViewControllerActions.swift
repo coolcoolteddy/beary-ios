@@ -69,7 +69,8 @@ extension BearyEditProfileViewController {
 
     // inset／滚到输入框都跟键盘通知的时长和曲线走。
     func setEditKeyboardInset(_ inset: CGFloat, notification: Notification, keyboardFrameInView: CGRect?) {
-        let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
+        // 减动效：不做键盘跟随动画（时长归零直达终位，inset 仍正确）。
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : ((notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal)
         let curveValue = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
         let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
         // 当前输入框滚到距键盘顶 ≥24（统一口径，原只留 8）。

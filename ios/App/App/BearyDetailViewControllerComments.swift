@@ -1456,7 +1456,8 @@ extension BearyDetailViewController {
         let scrollBottom = scrollView.frame.maxY
         let reachesBottom = keyboardFrame.maxY >= scrollBottom && keyboardFrame.minY < scrollBottom
         commentKeyboardInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
+        // 减动效：不做键盘跟随动画（时长归零直达终位，胶囊位置仍正确）。
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : ((note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal)
         let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
         let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
         UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
@@ -1479,7 +1480,8 @@ extension BearyDetailViewController {
             clearPendingAnnotation()
         }
         commentKeyboardInset = 0
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
+        // 减动效：不做键盘跟随动画（时长归零直达终位，胶囊位置仍正确）。
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : ((note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal)
         let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
         let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
         UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
