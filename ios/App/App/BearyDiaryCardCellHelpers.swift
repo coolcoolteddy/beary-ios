@@ -248,7 +248,7 @@ extension BearyDiaryCardCell {
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
             guard let self = self, self.cellEntryId == entryId else { return }
             guard let resolved = resolved else {
-                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.locationLabel, updateVisibility: { self.updateBottomRowVisibility() })
+                BearyBottomRow.retainLocationPlaceholder(locationLabel: self.locationLabel, updateVisibility: { self.updateBottomRowVisibility() })
                 return
             }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() })

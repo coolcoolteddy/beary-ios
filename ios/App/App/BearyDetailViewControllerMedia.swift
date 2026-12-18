@@ -391,7 +391,7 @@ extension BearyDetailViewController {
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
             guard let self = self, self.entry.id == entryId else { return }
             guard let resolved = resolved else {
-                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() })
+                BearyBottomRow.retainLocationPlaceholder(locationLabel: self.detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() })
                 return
             }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.detailLocationLabel, locationLineRow: self.detailLocationLineRow, updateVisibility: { self.updateDetailBottomRowVisibility() })
