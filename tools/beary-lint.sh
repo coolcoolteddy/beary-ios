@@ -37,6 +37,8 @@
 #
 # 纯本地守卫：增量/diff-file 模式末尾连跑 tools/check-local-first.py
 # （口径见规范册《数据同步与远程配置规范 v3》§九），任一红即 exit 1；--full 只盘点不拦。
+# 发版渠道断言：同模式末尾连跑 tools/check-distribution-channel.py（源码接线
+# 校验，防 beta 硬编码回潮/注入断言被删），任一红即 exit 1；--full 只盘点。
 #
 # 已知局限（有意收窄，宁漏勿炸）：
 # - 只认字面量数字，不认变量（如 ofSize: size 不拦）。
@@ -203,6 +205,9 @@ if [ "$MODE" = "full" ]; then
     if [ -f "$ROOT/tools/check-local-first.py" ]; then
         python3 "$ROOT/tools/check-local-first.py" --full "$ROOT"
     fi
+    if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
+        python3 "$ROOT/tools/check-distribution-channel.py" --full "$ROOT"
+    fi
     exit 0
 fi
 
@@ -212,6 +217,9 @@ if [ "$MODE" = "difffile" ]; then
     rc=$?
     if [ -f "$ROOT/tools/check-local-first.py" ]; then
         python3 "$ROOT/tools/check-local-first.py" --diff-file "$DIFF_FILE" "$ROOT" || rc=1
+    fi
+    if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
+        python3 "$ROOT/tools/check-distribution-channel.py" --diff-file "$DIFF_FILE" "$ROOT" || rc=1
     fi
     exit $rc
 fi
@@ -231,5 +239,8 @@ awk -f "$AWK_FILE" -v MODE=diff "$DIFF_TMP"
 rc=$?
 if [ -f "$ROOT/tools/check-local-first.py" ]; then
     python3 "$ROOT/tools/check-local-first.py" --base "$BASE" "$ROOT" || rc=1
+fi
+if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
+    python3 "$ROOT/tools/check-distribution-channel.py" --base "$BASE" "$ROOT" || rc=1
 fi
 exit $rc

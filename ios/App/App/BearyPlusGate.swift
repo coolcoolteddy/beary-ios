@@ -38,7 +38,11 @@ enum BearyPlusGate {
     static let openAllFeaturesForLaunch = false
 
     /// 测试版判定：Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
-    /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
+    /// （beta／缺失）即测试版。渠道由构建配置注入、不要手改 Info.plist：pbxproj
+    /// 默认 beta（本地／模拟器／侧载），codemagic ios-appstore 打包时命令行注入
+    /// appstore（App Store 分发链路，含经 ASC 上传的 TestFlight 包），打包后
+    /// tools/check-distribution-channel.py 断言产物渠道，不符打包直接失败
+    ///（2026-12-19，防忘改 beta 发错版）。
     static var isTestFlight: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String) != "appstore"
     }
