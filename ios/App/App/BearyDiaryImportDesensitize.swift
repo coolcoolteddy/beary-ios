@@ -2,7 +2,9 @@ import Foundation
 
 /// 日记导入脱敏（脱敏 AI 客户端侧）：把未知格式的纯文本导出（以一叶
 /// 日记为代表：`### 2026/12/9` 标题＋`时间：`／`心情：`标记行＋正文）
-/// 逐行脱敏——结构行原样留、正文行换成 `[正文]` 占位，行数与原文一一对应，
+/// 逐行脱敏——日期／时间结构行原样留，其余行只留标记形态、值换成
+/// `[正文]` 占位（引用／地点／标题／标签／心情的值都是正文级内容，
+/// 原样发会把地名标题带出本机），行数与原文一一对应，
 /// 行号才能对上服务端 segment 回的 startLine/endLine。
 /// 只发脱敏后的结构与截断样本；全文、照片、人名地名绝不离机。
 /// 分类是启发式：日期／时间只认行首附近的串（正文中间提到的日期不算
@@ -52,7 +54,7 @@ enum BearyDiaryImportDesensitize {
                 out.append("")
                 continue
             }
-            out.append(kind == .bodyLine ? bodyPlaceholder : line)
+            out.append(maskedLine(line, kind: kind))
         }
         var sent = out
         while structureJSONLength(lineCount: lines.count, lines: sent) > 4000, !sent.isEmpty {
@@ -61,6 +63,30 @@ enum BearyDiaryImportDesensitize {
         return Desensitized(
             desensitizedLines: out, sentLines: sent, lineCount: lines.count,
             wasTruncated: sent.count < out.count, samples: sampleLines(from: out))
+    }
+
+    /// 单行脱敏：日期／时间是切篇必需的结构值，原样留；其余只保留
+    /// 服务端认形态要用的标记（引用符／井号／冒号前前缀），值一律占位。
+    static func maskedLine(_ line: String, kind: LineKind) -> String {
+        switch kind {
+        case .dateLine, .timeLine:
+            return line
+        case .bodyLine:
+            return bodyPlaceholder
+        case .quoteLine:
+            return "> " + bodyPlaceholder
+        case .tagLine:
+            return "#" + bodyPlaceholder
+        case .heading:
+            let hashes = line.trimmingCharacters(in: .whitespaces).prefix { $0 == "#" }
+            return hashes.isEmpty ? bodyPlaceholder : String(hashes) + " " + bodyPlaceholder
+        case .moodLine, .locationLine:
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let colon = trimmed.firstIndex(where: { $0 == ":" || $0 == "\u{FF1A}" }) {
+                return String(trimmed[...colon]) + bodyPlaceholder
+            }
+            return bodyPlaceholder
+        }
     }
 
     /// 文本版入口：统一换行符后按行切。
