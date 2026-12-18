@@ -624,6 +624,8 @@ extension BearySettingsViewController {
             guard let self = self else { return }
             var data: [String: Any] = [:]
             data["exported_at"] = ISO8601DateFormatter().string(from: Date())
+            // 专家审查19：导出包带格式版本，跨大版本/降级导入可识别（旧包无此键按 v0）。
+            data["format_version"] = 1
             data["site"] = "teddyhn.com"
             data["profile"] = self.exportProfileDict(user: user)
             if pin.userId == SessionManager.localAccountId {
@@ -907,6 +909,10 @@ extension BearySettingsViewController {
         if let value = entry.deviceOnly { dict["device_only"] = value }
         if let value = entry.localOrigin { dict["local_origin"] = value }
         if let value = entry.transcriptText, !value.isEmpty { dict["transcript_text"] = value }
+        // 专家审查19：语音元数据进 JSON 导出（音频字节在 Markdown zip），往返不丢关联信息。
+        if let value = entry.voiceKey, !value.isEmpty { dict["voice_key"] = value }
+        if let value = entry.voiceDuration { dict["voice_duration"] = value }
+        if let value = entry.voiceFileExtension, !value.isEmpty { dict["voice_file_extension"] = value }
         if let value = entry.pinned { dict["pinned"] = value == 1 }
         if let value = BearyAccountText.isoString(ms: entry.pinnedAt) { dict["pinned_at"] = value }
         if let value = entry.quoteId { dict["quote_id"] = value }
