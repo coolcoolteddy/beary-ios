@@ -40,6 +40,11 @@ final class BearyRouteTests: XCTestCase {
     func testWebURLs() {
         XCTAssertNil(BearyRoute.entry("b_x").webURL)
     }
+
+    func testParseRejectsNonHttpsScheme() {
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "http://teddyhn.com/beary/trash")!))
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "ftp://teddyhn.com/beary/d/b_abc123")!))
+    }
 }
 
 final class BearyDecodingTests: XCTestCase {

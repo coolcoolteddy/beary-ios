@@ -740,18 +740,23 @@ final class BearySyncRecoveryCodeViewController: BearySettingsSubpageViewControl
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Beary-Recovery-Code.txt")
         do {
-            try (code + "\n").write(to: url, atomically: true, encoding: .utf8)
+            // 恢复码即主密钥明文：完整文件保护落盘，分享结束即删，
+            // 不在临时目录长期残留。
+            try Data((code + "\n").utf8).write(
+                to: url, options: [.atomic, .completeFileProtection])
         } catch {
             BearyToast.show(in: view, message: BearyRepeatedCopy.operationFailedRetry)
             return
         }
         let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        // iPad 上分享单须锚定来源，否则闪退。
-        activity.popoverPresentationController?.sourceView = view
-        activity.popoverPresentationController?.sourceRect = CGRect(
-            x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1
-        )
-        present(activity, animated: BearyMotion.animated(true))
+        BearyShareSheet.present(
+            activity, from: self, sourceView: view,
+            sourceRect: CGRect(
+                x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1
+            )
+        ) { _, _, _, _ in
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     @objc private func confirmTapped() {

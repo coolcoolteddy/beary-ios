@@ -35,7 +35,8 @@ enum BearyRoute: Equatable {
             while id.count > 1 && id.hasSuffix("/") { id.removeLast() }
             return id.isEmpty || id.contains("/") ? nil : .entry(id)
         }
-        guard url.host == "teddyhn.com" || url.host == "www.teddyhn.com" else { return nil }
+        guard url.scheme == "https",
+              url.host == "teddyhn.com" || url.host == "www.teddyhn.com" else { return nil }
         var path = url.path
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
         if path == "/beary" { return .home }
