@@ -850,7 +850,7 @@ enum BearyMCPCommandExecutor {
     private static func stats(accountId: Int) -> ResultDict {
         let entries = visibleEntries(accountId: accountId)
         let days = Set(entries.compactMap { dayKey(of: $0) })
-        let totalChars = entries.reduce(0) { $0 + ($1.content ?? "").count }
+        let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
         // 连续天数：从今天（北京日）往回数，今天没写从昨天起算。
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current

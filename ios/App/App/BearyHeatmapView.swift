@@ -247,13 +247,13 @@ final class BearyHeatmapView: UIView {
             : NSString.localizedStringWithFormat(NSLocalizedString("profile.heatmap.day_count_format", comment: "") as NSString, count) as String
     }
 
-    /// 全量按北京日计数：供统计卡快照与年度回顾小热力共用。
+    /// 全量按回顾口径日计数（最新一篇时区）：供统计卡快照与年度回顾小热力共用。
     static func allDayCounts(from entries: [Entry]) -> [String: Int] {
+        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
         var counts: [String: Int] = [:]
         for entry in entries {
-            guard let createdAt = entry.createdAt,
-                  let key = BearyBeijingDay.dayKey(ofMs: createdAt) else { continue }
-            counts[key, default: 0] += 1
+            guard let createdAt = entry.createdAt else { continue }
+            counts[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: calendar), default: 0] += 1
         }
         return counts
     }
@@ -293,13 +293,14 @@ final class BearyHeatmapView: UIView {
     }
 
     func configure(entries: [Entry]) {
-        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: nil)
+        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
+        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: nil, timeZone: calendar.timeZone)
     }
 
     /// 按日计数画首篇月 → 当前月（至多近 12 个月）；零篇出涟漪态。
     /// earliestMs 为旧窗口口径参数，保留签名。
-    func configure(dayCounts: [String: Int], earliestMs: Int?) {
-        guard let today = BearyBeijingDay.todayComponents() else { return }
+    func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current) {
+        guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
         self.dayCounts = dayCounts
         todayYear = today.year
         todayMonth = today.month
@@ -727,6 +728,7 @@ final class BearyHeatmapView: UIView {
     private func updateCanvasAccessibilityLabel() {
         guard !monthsList.isEmpty else {
             canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
+                + NSLocalizedString("profile.heatmap.no_entries_suffix", comment: "")
             return
         }
         let index = rotorIndex ?? (monthsList.count - 1)
@@ -752,6 +754,7 @@ final class BearyHeatmapView: UIView {
                 return
             }
         }
-        onSelectDay?(BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: 1))
+        // 该月无日记：转子点按留在原地，不跳进空时间线。
+        return
     }
 }

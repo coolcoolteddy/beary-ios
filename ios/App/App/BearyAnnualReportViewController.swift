@@ -402,6 +402,7 @@ struct AnnualReportData {
     }
 
     let year: Int
+    let reviewCalendar: Calendar
     let total: Int
     let writtenDays: Set<Date>
     let dayCounts: [Date: Int]
@@ -442,7 +443,7 @@ struct AnnualReportData {
     let longestSentence: SentenceInfo?
     /// v6 冷知识：各天气写过的天数（按天计，篇数降序、平手按先出现）。
     let weatherDays: [WeatherDays]
-    /// v6 冷知识：相邻两篇之间最长隔了几天（北京时间日差；<1 天时 nil）。
+    /// v6 冷知识：相邻两篇之间最长隔了几天（回顾口径日差；<1 天时 nil）。
     let longestEntryGapDays: Int?
 
     /// v6 冷知识：至少一条有数据（感叹号／最多一天／最长句／天气／最长间隔）。
@@ -458,12 +459,13 @@ struct AnnualReportData {
     let writtenFestivals: [AnnualReportFestival]
 
     init(entries: [Entry], year: Int) {
-        let calendar = BearyBeijingDay.calendar
+        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
+        reviewCalendar = calendar
         let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year, calendar: calendar)
         self.year = year
         total = yearEntries.count
 
-        // 写作天数／最长连续：北京时间日去重，与最小版年报同口径。
+        // 写作天数／最长连续：回顾口径日去重，与最小版年报同口径。
         var days = Set<Date>()
         var counts: [Date: Int] = [:]
         for entry in yearEntries {
@@ -476,14 +478,15 @@ struct AnnualReportData {
         dayCounts = counts
         longestStreak = BearyProfilePersonalLogic.longestStreak(writtenDays: days, calendar: calendar)
 
-        // 当年天数（365/366）。
+        // 当年天数（365/366）；平均每 N 天一篇今年只算已过天数。
         if let probe = calendar.date(from: DateComponents(year: year, month: 6, day: 15)),
            let range = calendar.range(of: .day, in: .year, for: probe) {
             daysInYear = range.count
         } else {
             daysInYear = 365
         }
-        averageDaysPerEntry = total > 0 ? Double(daysInYear) / Double(total) : 0
+        let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar)
+        averageDaysPerEntry = total > 0 ? Double(elapsedDays) / Double(total) : 0
 
         // 最久一次没写：相邻两个写的日子之间最大间隔（天数差 - 1）；少于 2 天不显示。
         let sortedDays = days.sorted()
@@ -498,7 +501,7 @@ struct AnnualReportData {
         }
         longestGap = gap
 
-        // 写得最多的一天：北京时间日计数；平手取最早一天。
+        // 写得最多的一天：回顾口径日计数；平手取最早一天。
         if let best = counts.max(by: { a, b in
             if a.value != b.value { return a.value < b.value }
             return a.key > b.key
@@ -508,7 +511,7 @@ struct AnnualReportData {
             mostWrittenDay = nil
         }
 
-        // 每月写的天数（北京时间月）与写得最多的月。
+        // 每月写的天数（回顾口径月）与写得最多的月。
         var monthDays = [Int](repeating: 0, count: 12)
         for day in days {
             let month = calendar.component(.month, from: day)
@@ -547,7 +550,7 @@ struct AnnualReportData {
         var chars = 0
         var withText: [(entry: Entry, count: Int, date: Date)] = []
         for entry in yearEntries {
-            let count = (entry.content ?? "").count
+            let count = BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
             chars += count
             if count > 0, let createdAt = entry.createdAt {
                 withText.append((entry, count, Date(millisecondsSince1970: createdAt)))
@@ -709,7 +712,7 @@ struct AnnualReportData {
             return (weatherFirstSeen[$0.key] ?? 0) < (weatherFirstSeen[$1.key] ?? 0)
         }
 
-        // v6 冷知识 5：相邻两篇之间最长隔了几天（北京时间日差；<1 天不显示）。
+        // v6 冷知识 5：相邻两篇之间最长隔了几天（回顾口径日差；<1 天不显示）。
         let sortedDated = dated.sorted { $0.date < $1.date }
         var maxEntryGap: Int?
         if sortedDated.count >= 2 {
@@ -2169,7 +2172,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func loadWordprint() {
         BearyProfilePersonalLogic.wordprintAsync(
             accountKey: accountKey, entries: entries, year: data.year, isOwn: true,
-            limit: 5, calendar: BearyBeijingDay.calendar
+            limit: 5, calendar: data.reviewCalendar
         ) { [weak self] wordprint in
             guard let self = self else { return }
             self.wordprint = wordprint
@@ -3002,7 +3005,7 @@ private extension BearyAnnualReportViewController {
         column.addArrangedSubview(sub)
         column.setCustomSpacing(10, after: column.arrangedSubviews[0])
         var dayOfYearCounts: [Int: Int] = [:]
-        let calendar = BearyBeijingDay.calendar
+        let calendar = data.reviewCalendar
         for (day, count) in data.dayCounts {
             if let dayOfYear = calendar.ordinality(of: .day, in: .year, for: day) {
                 dayOfYearCounts[dayOfYear] = count
@@ -3260,9 +3263,9 @@ private extension BearyAnnualReportViewController {
         return BuiltPage(view: page, emotes: [], countUps: [], animateIn: { animateBars(); animations.forEach { $0() } })
     }
 
-    /// 最长连续段（北京时间日，平手取最早段，与 longestStreak 同源）。
+    /// 最长连续段（回顾口径日，平手取最早段，与 longestStreak 同源）。
     func longestRun() -> AnnualReportFillLogic.LongestRun? {
-        AnnualReportFillLogic.longestRun(dayCounts: data.dayCounts, calendar: BearyBeijingDay.calendar)
+        AnnualReportFillLogic.longestRun(dayCounts: data.dayCounts, calendar: data.reviewCalendar)
     }
 
     /// P7 最长连续（桃底、居中、火＋暖光）。
@@ -3313,7 +3316,7 @@ private extension BearyAnnualReportViewController {
         NSLayoutConstraint.activate([note1.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: fireWrap)
         if let most = data.mostWrittenDay {
-            let note2 = noteLabel(String(format: NSLocalizedString("annual_report.streak_note2", comment: ""), monthDayString(for: most.date, timeZone: BearyBeijingDay.calendar.timeZone), most.count))
+            let note2 = noteLabel(String(format: NSLocalizedString("annual_report.streak_note2", comment: ""), monthDayString(for: most.date, timeZone: data.reviewCalendar.timeZone), most.count))
             note2.textAlignment = .center
             column.addArrangedSubview(note2)
             NSLayoutConstraint.activate([note2.widthAnchor.constraint(equalTo: column.widthAnchor)])
@@ -3330,8 +3333,8 @@ private extension BearyAnnualReportViewController {
             dateLabel.textColor = AnnualReportPalette.ink
             dateLabel.textAlignment = .center
             dateLabel.numberOfLines = 0
-            let startText = monthDayString(for: run.start, timeZone: BearyBeijingDay.calendar.timeZone)
-            let endText = monthDayString(for: run.end, timeZone: BearyBeijingDay.calendar.timeZone)
+            let startText = monthDayString(for: run.start, timeZone: data.reviewCalendar.timeZone)
+            let endText = monthDayString(for: run.end, timeZone: data.reviewCalendar.timeZone)
             dateLabel.text = String(format: NSLocalizedString("annual_report.fill_streak_range", comment: ""), startText, endText)
             stack.addArrangedSubview(dateLabel)
             stack.setCustomSpacing(8, after: stack.arrangedSubviews[0])
@@ -3344,7 +3347,7 @@ private extension BearyAnnualReportViewController {
             var previous: UIView = entriesLine
             if run.busiestCount > 0 {
                 let busyText = String(format: NSLocalizedString("annual_report.fill_streak_busiest", comment: ""),
-                                      monthDayString(for: run.busiestDay, timeZone: BearyBeijingDay.calendar.timeZone), run.busiestCount)
+                                      monthDayString(for: run.busiestDay, timeZone: data.reviewCalendar.timeZone), run.busiestCount)
                 let busyLine = fillLine(busyText, centered: true)
                 stack.addArrangedSubview(busyLine)
                 stack.setCustomSpacing(4, after: previous)
@@ -4577,8 +4580,8 @@ private extension BearyAnnualReportViewController {
         tickets.addArrangedSubview(ticketCard(entry: last.entry, date: last.date, meta: String(format: NSLocalizedString("annual_report.first_last_last_meta", comment: ""), data.total)))
         column.addArrangedSubview(tickets)
         column.setCustomSpacing(34, after: column.arrangedSubviews[0])
-        // 小数据：首末篇间隔（北京时间日差）＋期间篇数；间隔不足 1 天整条隐藏。
-        let calendar = BearyBeijingDay.calendar
+        // 小数据：首末篇间隔（回顾口径日差）＋期间篇数；间隔不足 1 天整条隐藏。
+        let calendar = data.reviewCalendar
         let interval = calendar.dateComponents([.day],
                                                from: calendar.startOfDay(for: first.date),
                                                to: calendar.startOfDay(for: last.date)).day ?? 0
@@ -4704,7 +4707,7 @@ private extension BearyAnnualReportViewController {
             stack.addArrangedSubview(dual)
             stack.setCustomSpacing(14, after: stack.arrangedSubviews[0])
             // 当年每个星期几出现次数：1 月 1 日星期序号（周一 = 0）＋全年天数。
-            let calendar = BearyBeijingDay.calendar
+            let calendar = data.reviewCalendar
             let janFirst = calendar.date(from: DateComponents(year: data.year, month: 1, day: 1))
             let janFirstIndex = janFirst.map { (calendar.component(.weekday, from: $0) + 5) % 7 } ?? 0
             let occurrences = AnnualReportFillLogic.weekdayOccurrences(firstWeekdayIndex: janFirstIndex, daysInYear: data.daysInYear)
@@ -4845,7 +4848,7 @@ private extension BearyAnnualReportViewController {
             fact.translatesAutoresizingMaskIntoConstraints = false
             fact.axis = .vertical
             fact.spacing = AnnualReportMetrics.factStackSpacing
-            fact.addArrangedSubview(factBig(parts: [(monthDayString(for: most.date, timeZone: BearyBeijingDay.calendar.timeZone), true, 34)]))
+            fact.addArrangedSubview(factBig(parts: [(monthDayString(for: most.date, timeZone: data.reviewCalendar.timeZone), true, 34)]))
             fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_most_day", comment: "") as NSString, most.count) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false

@@ -132,7 +132,7 @@ extension BearyProfileViewController {
         guard isOwnProfile, let bucket = profileCacheBucket(),
               let accountId = SessionManager.shared.currentUser?.id else { return }
         let visible = BearyProfilePersonalLogic.visibleEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        let stats = BearyProfilePersonalLogic.writingStats(entries: visible, now: Date(), calendar: Self.beijingCalendar)
+        let stats = BearyProfilePersonalLogic.writingStats(entries: visible, now: Date(), calendar: BearyProfilePersonalLogic.reviewCalendar(entries: visible))
         // 那年今日快照条目：今天按查看设备时区，各篇按各篇时区（v28 §二）。
         let history = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
         var yearCounts: [String: Int] = [:]

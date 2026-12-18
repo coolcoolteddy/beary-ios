@@ -87,8 +87,10 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 只取年月）；主线程使用，与 BearyAPI timeFormatter 同款做法。
     /// 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；时区沿用
     /// 既有行为（原来没写时区，跟设备走）；中文输出与改前一致。
-    static var photoMonthFormatter: DateFormatter {
-        BearyLocalizedDate.formatter(template: "yyyyMMMM", zhFormat: "yyyy年M月")
+    static func photoMonthFormatter(timeZone: TimeZone) -> DateFormatter {
+        let formatter = BearyLocalizedDate.formatter(template: "yyyyMMMM", zhFormat: "yyyy年M月")
+        formatter.timeZone = timeZone
+        return formatter
     }
 
     var photoSections: [PhotoMonthSection] {
@@ -96,18 +98,17 @@ final class BearyProfilePhotosViewController: UIViewController {
         var titles: [String: String] = [:]
         var order: [String] = []
         var unknown: [BearyProfilePhotoItem] = []
-        let calendar = Calendar.current
         for photo in photosValue {
             guard let ms = photo.entry.createdAt, ms > 0 else {
                 unknown.append(photo)
                 continue
             }
             let date = Date(millisecondsSince1970: ms)
-            let components = calendar.dateComponents([.year, .month], from: date)
+            let components = photo.entry.diaryCalendar.dateComponents([.year, .month], from: date)
             let key = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
             if byMonth[key] == nil {
                 order.append(key)
-                titles[key] = Self.photoMonthFormatter.string(from: date)
+                titles[key] = Self.photoMonthFormatter(timeZone: photo.entry.diaryTimeZone).string(from: date)
             }
             byMonth[key, default: []].append(photo)
         }
