@@ -334,7 +334,12 @@ extension BearyComposerViewController {
     func buildMetaRow() {
         metaRowStack.axis = .horizontal
         metaRowStack.spacing = BearySpace.sm // beary-lint: allow
-        metaRowStack.alignment = .center
+        // alignment .fill＋行高下限（2026-12-18）：此前 .center 且行
+        // 无高约束，行高与滚动区高二分欠定，solver 可把行高塌到
+        // 地址行高、chip 纵向溢出被工具栏盖住。.fill 让三项同高
+        // 撑满行高，行高由下方 ≥32 约束与地址换行高共同定。
+        metaRowStack.alignment = .fill
+        metaRowStack.distribution = .fill
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.tintColor = BearyColors.gray
@@ -418,6 +423,23 @@ extension BearyComposerViewController {
         metaRowStack.addArrangedSubview(weatherChipButton)
         metaRowStack.addArrangedSubview(tagMetaButton)
         metaRowStack.addArrangedSubview(metaRowSpacer)
+        // 行高与三项定宽硬钉（2026-12-18 Li 真机：地址在、天气/标签
+        // 仍不显示）：行只锚底边时高与滚动区二分欠定；地址容器无
+        // intrinsic，与 spacer 同为自由变量，fill 分布下地址可吃满
+        // 整行把两 chip 挤出右缘。前几轮 alpha/压缩/最小尺寸都救
+        // 不回欠定几何，这次把行高下限与三项宽全部定死：宽常量由
+        // refreshMetaRow 按实测更新，999 优先让极窄屏先压地址换行。
+        metaRowStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 最小高 32 同值）
+        metaRowStack.setContentHuggingPriority(.required, for: .vertical)
+        metaRowStack.setContentCompressionResistancePriority(.required, for: .vertical)
+        metaRowSpacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        locationMetaWidthConstraint = locationMetaButton.widthAnchor.constraint(equalToConstant: 44) // beary-lint: allow（热区下限，refresh 按文案更新）
+        weatherChipWidthConstraint = weatherChipButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
+        tagMetaWidthConstraint = tagMetaButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
+        for constraint in [locationMetaWidthConstraint, weatherChipWidthConstraint, tagMetaWidthConstraint] {
+            constraint?.priority = UILayoutPriority(999)
+            constraint?.isActive = true
+        }
         // meta 行移出滚动内容、固定在工具栏上方常显（2026-12-17 Li 真机
         // 天气/标签仍不显示，三方核定）：此前在 contentStack 末尾，正文
         // 撑满口径下 othersHeight fitting 低估几 pt 就把整行推出可视区，
@@ -425,6 +447,7 @@ extension BearyComposerViewController {
         // 左右跟滚动区同列（iPad 600 居中随 scrollView 走），底贴选择条
         // 上方，滚动区底锚改到 meta 行顶，正文高自动让出这一行。
         view.addSubview(metaRowStack)
+        view.bringSubviewToFront(metaRowStack)
         view.bringSubviewToFront(transientBarContainer)
         NSLayoutConstraint.activate([
             metaRowStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: BearySpace.lg),
@@ -584,6 +607,14 @@ extension BearyComposerViewController {
             locationMaxWidth - 16 - BearySpace.iconTextGap // beary-lint: allow（图钉 16 与 buildMetaRow 同值）
         )
         locationMetaLabel.invalidateIntrinsicContentSize()
+        // 三项定宽落常量（见 buildMetaRow）：地址宽＝图钉＋间距＋
+        // 标签实测宽，封顶 locationMaxWidth（超了标签在定宽内换行）；
+        // 两 chip 宽＝实测 intrinsic 与 76 下限取大。三项＋间距数学
+        // 上必然装得下行宽，spacer 吃剩余，不再靠 solver 猜宽。
+        let locationFittingWidth = 16 + BearySpace.iconTextGap + ceil(locationMetaLabel.intrinsicContentSize.width) // beary-lint: allow（图钉 16 同值）
+        locationMetaWidthConstraint?.constant = min(locationMaxWidth, max(44, locationFittingWidth)) // beary-lint: allow（44 热区下限）
+        weatherChipWidthConstraint?.constant = max(76, ceil(weatherChipButton.intrinsicContentSize.width)) // beary-lint: allow（四字入口下限）
+        tagMetaWidthConstraint?.constant = max(76, ceil(tagMetaButton.intrinsicContentSize.width)) // beary-lint: allow（四字入口下限）
         updatePreferredContentSize()
         updateTextViewHeight()
         _ = animated

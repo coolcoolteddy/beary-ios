@@ -1135,6 +1135,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let locationMetaIconView = UIImageView()
     let locationMetaLabel = UILabel()
     let metaRowSpacer = UIView()
+    /// meta 行三项定宽约束（2026-12-18 Li 真机天气/标签仍不显示）：
+    /// 地址容器无 intrinsic、行高与滚动区高二分欠定，fill 栈里三项
+    /// 宽度全靠 solver 猜，猜错 chip 就被挤出可视区。buildMetaRow
+    /// 建约束、refreshMetaRow 按实测文案宽更新常量，几何不再欠定。
+    var locationMetaWidthConstraint: NSLayoutConstraint?
+    var weatherChipWidthConstraint: NSLayoutConstraint?
+    var tagMetaWidthConstraint: NSLayoutConstraint?
     // C1：已选中项轻量 Chip 行（内容栈底部，定位行下方）：写给一枚，点 chip 打开对应选择条；
     // 天气已移到底部元信息行（见 buildMetaRow），只展示、不可点。
     let selectedChipsRow = UIStackView()
@@ -1378,6 +1385,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         lastLayoutWidth = w
         lastLayoutHeight = h
         updateColumnConstraints()
+        // meta 行定宽按真实行宽重算（首帧 buildMetaRow 时行宽为 0 走
+        // 回退宽，布局落位/旋转/分屏后须按实宽纠正，防地址定宽过期
+        // 把天气/标签挤出可视区）。
+        if metaRowStack.superview != nil { refreshMetaRow() }
         updateHeadlineHeight()
         // P1-18：宽变化时先同步正文区高度再算 sheet 高（updateTextViewHeight 自带
         // 0.5pt 防抖门限，高度不变不赋值，不会与布局轮次成环）。
