@@ -245,7 +245,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
         countPill.font = BearyDynamicType.captionSemiboldFont()
         countPill.adjustsFontForContentSizeCategory = true
-        countPill.numberOfLines = 0
+        countPill.numberOfLines = 1
+        countPill.lineBreakMode = .byTruncatingTail
         countPill.textColor = BearyColors.bg
         countPill.textAlignment = .center
         countPill.translatesAutoresizingMaskIntoConstraints = false
@@ -317,6 +318,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             countPillHost.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
             countPillHost.heightAnchor.constraint(greaterThanOrEqualToConstant: countPillHeight),
             countPillHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+            // 计数胶囊不压全选钮：右界让到全选钮左侧 8pt，计数文字截断。
+            countPillHost.trailingAnchor.constraint(lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -BearySpace.sm),
             cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),

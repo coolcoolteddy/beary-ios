@@ -220,6 +220,9 @@ extension BearyChromeViewController {
         // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
         login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         login.titleLabel?.adjustsFontForContentSizeCategory = true
+        login.titleLabel?.numberOfLines = 1
+        login.titleLabel?.lineBreakMode = .byTruncatingTail
+        login.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         login.setTitleColor(BearyColors.bg, for: .normal)
         login.backgroundColor = .clear
         login.layer.cornerRadius = BearyCorners.single
@@ -230,9 +233,12 @@ extension BearyChromeViewController {
         // 高度扫查：登录 pill 与同行许愿墙／搜索图标钮（makeTopIconButton，40×40）
         // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
         //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
+        // 宽下限降 defaultHigh：窄屏／大字号时胶囊可收窄、文字截断，不挤 logo 与搜索钮。
+        let loginMinWidth = login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30)
+        loginMinWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             login.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30),
+            loginMinWidth,
         ])
         loginButton = login
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
