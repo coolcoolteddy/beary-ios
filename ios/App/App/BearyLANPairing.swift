@@ -27,7 +27,9 @@ import UIKit
 //      regenerated (failure counts per code, not per peer -- an attacker can
 //      reconnect under a new peer ID).
 //   2. Failure backoff: each failed attempt delays the next one (1s, 2s, 4s,
-//      8s, capped at 16s).
+//      8s, capped at 16s), enforced at the listener: connections arriving
+//      inside the backoff (or after the code expired) are refused before
+//      any handshake and do not count as attempts.
 //   3. At most 2 concurrent uncompleted pairing handshakes; extras are
 //      refused outright.
 //   4. The code-displaying side surfaces the failure count (pairingFailureCount
@@ -616,6 +618,23 @@ final class BearyLANPairingManager {
         return true
     }
 
+    /// Whether a new pairing handshake may start right now. The display
+    /// listener checks this before accepting a connection, so the failure
+    /// backoff above is enforced on the network path too -- not only when
+    /// a hello arrives. A refused connection is not counted as a failed
+    /// attempt: an attacker hammering during the backoff must not burn
+    /// the remaining guesses, and the legitimate joiner can simply retry
+    /// once the window passes. False also covers no live code (consumed,
+    /// voided or expired): those handshakes are refused the same way.
+    func pairingHandshakeAllowed(now: Date = Date()) -> Bool {
+        guard let displayed = currentCode, !displayed.isVoid else { return false }
+        if now.timeIntervalSince(displayed.createdAt) > BearyLANPairingPolicy.codeValiditySeconds {
+            return false
+        }
+        if let gate = nextAllowedAttemptAt, now < gate { return false }
+        return true
+    }
+
     // MARK: Keys
 
     /// Derives the temporary pairing PSK from a code (HKDF-SHA256, 32 bytes).
@@ -872,6 +891,17 @@ final class BearyLANPairingSession {
             nwConnection.cancel()
             return
         }
+        // Rate limit (spike-5 item 2, enforced at the door): during the
+        // failure backoff -- or once the code is consumed, voided or
+        // expired -- refuse the connection before any TLS handshake, so
+        // guesses cannot be fired faster than the backoff allows. The
+        // refusal is not a failed attempt and does not count against
+        // the code; the listener stays up for a retry after the window.
+        guard manager.pairingHandshakeAllowed() else {
+            BearyLog.debug(tag: "LANPairing", message: "pairing handshake refused by rate limit")
+            nwConnection.cancel()
+            return
+        }
         // Concurrency cap (spike-5 item 3): refuse extras outright.
         if manager.activeHandshakeCount >= BearyLANPairingManager.maxConcurrentPairingHandshakes {
             nwConnection.cancel()
@@ -883,6 +913,9 @@ final class BearyLANPairingSession {
         // (only a voided code closes it), so hello/accounting state must not
         // live on the session.
         var didHelloForThisConnection = false
+        // One connection is one guess: the timeout path closes the
+        // connection, which then also reports failure -- count it once.
+        var didCountFailureForThisConnection = false
         let accounting = BearyLANHandshakeAccounting(manager: manager)
         connection.onMessage = { [weak self, weak manager] message in
             guard let self, let manager else { return }
@@ -897,7 +930,8 @@ final class BearyLANPairingSession {
             // here: count it against the displayed code. The listener stays
             // up for the next attempt; only a voided code ends the session.
             var codeAlive = true
-            if !didHelloForThisConnection {
+            if !didHelloForThisConnection && !didCountFailureForThisConnection {
+                didCountFailureForThisConnection = true
                 codeAlive = manager.recordFailedHandshake()
             }
             accounting.end()
@@ -915,7 +949,8 @@ final class BearyLANPairingSession {
             self.lock.lock()
             let done = self.finished || didHelloForThisConnection
             self.lock.unlock()
-            if !done {
+            if !done && !didCountFailureForThisConnection {
+                didCountFailureForThisConnection = true
                 let codeAlive = manager.recordFailedHandshake()
                 accounting.end()
                 connection.close()
