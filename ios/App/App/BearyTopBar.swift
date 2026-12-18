@@ -68,7 +68,8 @@ final class BearyTopBar: UIView {
             // 标题高+12 的内容等式只在标题撑过 60 时接管长高。
             heightConstraint.isActive = false
             let contentHeight = heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
-            contentHeight.priority = .defaultHigh
+            // 999 钉常态高（750 与标签压缩阻力同级、高度欠定会漂，同年报塌宽族）。
+            contentHeight.priority = UILayoutPriority(999)
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(greaterThanOrEqualToConstant: height),
                 contentHeight,

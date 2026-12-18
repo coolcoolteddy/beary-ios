@@ -134,7 +134,8 @@ final class BearyTagEntriesViewController: UIViewController {
         // iPad 600 列上限（Feed 同款）：宽 ≥821 时 600 居中，≤820 全宽；
         // 上限只在 ≥821 激活，开关在 viewDidLayoutSubviews。
         let tagColWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
-        tagColWidth.priority = .defaultHigh
+        // 999 钉常态列宽（750 与标签压缩阻力同级会塌宽，同年报引言页）。
+        tagColWidth.priority = UILayoutPriority(999)
         let tagColCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         tagColCapConstraint = tagColCap
         NSLayoutConstraint.activate([

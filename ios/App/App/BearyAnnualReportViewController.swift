@@ -2344,11 +2344,13 @@ private extension BearyAnnualReportViewController {
 
     /// 内容画布横向约束：窄屏左右留 side，宽屏上限 cap 居中
     /// （年报/Fancy 沉浸页内容列上限 600，与全站内容列同口径；
-    /// 背景纸色/纸纹/底带本体仍全宽）。宽度等式 750 让位上限。
+    /// 背景纸色/纸纹/底带本体仍全宽）。宽度等式 999 钉常态宽、
+    /// required 上限在宽屏仍胜出；750 与多行标签压缩阻力同级，
+    /// solver 会把列塌成一字宽、标签一字一行（148 真机引言页）。
     func constrainCanvas(_ canvas: UIView, on page: UIView, side: CGFloat, cap: CGFloat) {
         let widthEquality = canvas.widthAnchor.constraint(
             equalTo: page.widthAnchor, constant: -side * 2)
-        widthEquality.priority = UILayoutPriority(750)
+        widthEquality.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             canvas.centerXAnchor.constraint(equalTo: page.centerXAnchor),
             canvas.leadingAnchor.constraint(

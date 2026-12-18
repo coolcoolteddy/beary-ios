@@ -208,9 +208,10 @@ extension BearyEditProfileViewController {
             avatarTapButton.trailingAnchor.constraint(equalTo: avatarImageView.trailingAnchor),
             avatarTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor),
         ])
-        // L2（续）：窄屏时内容列宽 = 屏宽 - 32（750 优先级；宽 ≥821 时被 600 上限压住）。
+        // L2（续）：窄屏时内容列宽 = 屏宽 - 32（999 钉常态宽，750 与标签
+        // 压缩阻力同级会塌宽；宽 ≥821 时 required 的 600 上限仍压住）。
         let columnWidth = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32)
-        columnWidth.priority = UILayoutPriority(750)
+        columnWidth.priority = UILayoutPriority(999)
         columnWidth.isActive = true
         // P2-1：600 上限改为可开关约束（初始激活，viewDidLayoutSubviews 按实际宽度纠正）。
         contentColumnWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
