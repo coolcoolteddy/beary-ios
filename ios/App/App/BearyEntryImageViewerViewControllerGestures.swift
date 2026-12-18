@@ -132,9 +132,8 @@ extension BearyEntryImageViewerViewController {
         pendingSingleTapWorkItem?.cancel()
         pendingSingleTapWorkItem = nil
         lastDoubleTapAt = ProcessInfo.processInfo.systemUptime
-        if isNavigating == true {
-            return
-        }
+        // 翻页动画中双击：先定格交接再缩放，不吞手势。
+        finalizePendingPageTurn()
         // 双击缩放是主动操作，待挡的一次抬手误触不再生效，不留给后面的点按。
         suppressNextStageTapAfterLive = false
         hideNeighbor()
@@ -157,6 +156,9 @@ extension BearyEntryImageViewerViewController {
     }
 
     @objc func pinchChanged(_ sender: UIPinchGestureRecognizer) {
+        if sender.state == .began {
+            finalizePendingPageTurn()
+        }
         if isNavigating == true {
         // 下甩关闭拖动中不接捏合：pinchScale0 会取到跟手缩小后的 scale（<1），
         // .changed 里 max(1, …) 会把图瞬间弹回 1 倍；且 pinchActive 会冻住 panChanged。
@@ -236,7 +238,13 @@ extension BearyEntryImageViewerViewController {
     }
 
     @objc func panChanged(_ sender: UIPanGestureRecognizer) {
-        if isNavigating == true || pinchActive == true {
+        if pinchActive == true {
+            return
+        }
+        // 翻页动画中再拖：.began 即定格交接（状态已提交），随后 1:1 跟手。
+        if sender.state == .began {
+            finalizePendingPageTurn()
+        } else if isNavigating == true {
             return
         }
         let translation = sender.translation(in: view)
@@ -364,7 +372,7 @@ extension BearyEntryImageViewerViewController {
             let singlePhotoForwardRequest = imageKeys.count == 1 && direction == 1
                 && (hasMorePages || isRequestingMorePages)
             if sender.state == .ended && (imageKeys.count > 1 || singlePhotoForwardRequest) && (distancePages || flickPages) {
-                navigate(direction: direction)
+                navigate(direction: direction, velocityX: velocity.x)
             } else {
                 // 横向弹回：本分支要同步驱动相邻图，不能走 applyTransform
                 // 单图路径，动画块内仍用同一统一弹簧 0.26s／damping 0.7；
