@@ -10,9 +10,10 @@ import Foundation
 // 否则迁完的文件同步引擎解不开。所以 cipher 的 AAD 路径
 // 在此统一补 /Beary 前缀。
 //
-// 文件名原地保留（remotePath == logicalPath）：现行引擎靠
-// 按名列举做增量同步，文件名加密须等清单感知列举落地；
-// 载荷本身已是片 1 容器密文。片 1 的文件名加解密保留待用。
+// 文件名加密（2026-12-19 补）：逻辑路径经片 1 确定性密文名
+// 映射到云端（分桶保留、entries/trash 按密文名首字符分 32 个
+// 子目录防单目录列举截断）；旧明文名双读，迁移引擎逐个改名
+// 替换。相等性泄露已接受（只泄露还是同一个文件，保去重）。
 
 final class BearySyncContainerCipher: BearySyncPayloadCipher {
     private let key: BearySyncMasterKey
@@ -46,11 +47,13 @@ final class BearySyncContainerCipher: BearySyncPayloadCipher {
     }
 
     func remotePath(forLogicalPath logicalPath: String) -> String {
-        logicalPath
+        BearySyncEncryptionContainer.remotePath(
+            forLogicalPath: logicalPath, key: key)
     }
 
     func logicalPath(forRemotePath remotePath: String) -> String? {
-        remotePath
+        BearySyncEncryptionContainer.logicalPath(
+            forRemotePath: remotePath, key: key)
     }
 }
 
@@ -121,8 +124,11 @@ final class BearySyncRemoteFileMigrationStore: BearySyncMigrationStore {
     }
 
     func put(path: String, data: Data) async throws {
-        if let slash = path.lastIndex(of: "/") {
-            let dir = String(path[..<slash])
+        // 逐级建父目录：密文名子目录 entries/<首字符> 的父级
+        // 可能还没建（迁移先于同步轮次跑时），只建一级会 409。
+        var dir = ""
+        for part in path.split(separator: "/").dropLast() {
+            dir = dir.isEmpty ? String(part) : dir + "/" + part
             _ = try? await call { client.mkcol(path: remote(dir), completion: $0) }
         }
         _ = try await call {

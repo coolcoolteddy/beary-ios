@@ -91,6 +91,13 @@ protocol BearySyncEncryptionControlling: AnyObject {
     func importRecoveryCode(_ code: String) async throws
     /// 本机没钥匙且没有恢复码：清空云端密文，用本机日记重新同步。
     func clearCloudAndResync() async throws
+    /// 已开启时续跑未完成的存量迁移（含旧明文名改密文名）；
+    /// 已全部完成时引擎只读清单即返回。打开加密页时调用。
+    func resumeMigrationIfNeeded() async
+}
+
+extension BearySyncEncryptionControlling {
+    func resumeMigrationIfNeeded() async {}
 }
 
 extension Notification.Name {
@@ -230,6 +237,19 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         refreshState()
     }
 
+    func resumeMigrationIfNeeded() async {
+        guard BearySyncEncryption.isEnabled,
+              let key = BearySyncEncryption.masterKey(),
+              let engine = engine(key: key) else { return }
+        // 失败不打扰用户：状态行仍显示已开启，下次打开加密页
+        // 或导入恢复码时再续跑；新写已是密文名、旧名双读。
+        if (try? await engine.migrateRemaining(
+            progress: { [weak self] in self?.recordProgress($0) })) != nil {
+            recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
+        }
+        refreshState()
+    }
+
     func clearCloudAndResync() async throws {
         guard let store = BearySyncRemoteFileMigrationStore.makeForCurrentRoute()
         else {
@@ -242,6 +262,7 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         }
         try await store.delete(
             path: BearySyncEncryptionMigrationEngine.manifestPath)
+        try await store.delete(path: "profile-assets.json")
         BearySyncEncryption.isEnabled = false
         recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
         refreshState()
@@ -325,6 +346,7 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
             name: .bearySyncEncryptionStateDidChange, object: nil
         )
         render()
+        Task { await controller.resumeMigrationIfNeeded() }
     }
 
     deinit {

@@ -65,6 +65,10 @@ struct BearySyncEncryptionMark: Codable, Equatable {
     var version: Int = 1
     var keyID: String
     var migrationDone: Bool = false
+    /// 文件名已全部改密文名（2026-12-19 补）。旧清单没有此
+    /// 字段解为 nil，续跑迁移改名后置 true，避免每次打开
+    /// 加密页都全量扫描下载。
+    var fileNamesEncrypted: Bool?
     var startedAt: Int64
     var completedAt: Int64?
 
@@ -297,6 +301,11 @@ final class BearySyncEncryptionMigrationEngine {
         guard mark.keyID == cipher.keyID else {
             throw BearySyncEncryptionMigrationError.keyMismatch(expected: cipher.keyID, found: mark.keyID)
         }
+        // 载荷与文件名都迁完：不再全量扫描。旧版设备之后新写
+        // 的明文名靠 transport 双读 + 写后删旧名收敛，不靠这里。
+        if mark.migrationDone, mark.fileNamesEncrypted == true {
+            return BearySyncMigrationProgress(done: 0, total: 0)
+        }
         return try await migrateRemainingLocked(manifest: &manifest, progress: progress)
     }
 
@@ -310,8 +319,10 @@ final class BearySyncEncryptionMigrationEngine {
             done += 1
             progress?(BearySyncMigrationProgress(done: done, total: groups.count))
         }
-        if var mark = manifest.encryption, !mark.migrationDone {
+        if var mark = manifest.encryption,
+           !mark.migrationDone || mark.fileNamesEncrypted != true {
             mark.migrationDone = true
+            mark.fileNamesEncrypted = true
             mark.completedAt = now()
             manifest.encryption = mark
             try await saveManifest(manifest, encryptedWith: cipher)
@@ -326,18 +337,31 @@ final class BearySyncEncryptionMigrationEngine {
                               manifest: inout BearySyncEncryptionManifest) async throws {
         let logicalPath = group.logicalPath
         if let encryptedPath = group.encryptedPath, group.plainPath == nil {
-            // 已是密文：核钥匙，补清单条目即可。
+            // 已是密文载荷：核钥匙；名字还是旧明文名（文件名
+            // 加密落地前的存量）则改名替换——先传密文名、回读
+            // 校验、清单落盘，再删旧名，任一步失败旧名都在。
             guard let data = try await store.get(path: encryptedPath) else { return }
             try checkHeaderKey(data, expected: cipher.keyID)
-            if manifest.files[logicalPath]?.remotePath != encryptedPath {
-                let plain = try cipher.decrypt(data, logicalPath: logicalPath)
-                manifest.files[logicalPath] = BearySyncManifestFileEntry(
-                    remotePath: encryptedPath,
-                    plainSHA256: Self.sha256Hex(plain),
-                    size: Int64(plain.count),
-                    state: .encrypted,
-                    keyID: cipher.keyID)
-                try await saveManifest(manifest, encryptedWith: cipher)
+            let targetPath = cipher.remotePath(forLogicalPath: logicalPath)
+            if encryptedPath == targetPath, group.encryptedPaths.count == 1 {
+                if manifest.files[logicalPath]?.remotePath != encryptedPath {
+                    let plain = try cipher.decrypt(data, logicalPath: logicalPath)
+                    manifest.files[logicalPath] = BearySyncManifestFileEntry(
+                        remotePath: encryptedPath,
+                        plainSHA256: Self.sha256Hex(plain),
+                        size: Int64(plain.count),
+                        state: .encrypted,
+                        keyID: cipher.keyID)
+                    try await saveManifest(manifest, encryptedWith: cipher)
+                }
+                return
+            }
+            let plain = try cipher.decrypt(data, logicalPath: logicalPath)
+            try await putVerified(plaintext: plain, logicalPath: logicalPath,
+                                  with: cipher, manifest: &manifest,
+                                  manifestCipher: cipher)
+            for extra in group.encryptedPaths where extra != targetPath {
+                try await store.delete(path: extra)
             }
             return
         }
@@ -409,10 +433,26 @@ final class BearySyncEncryptionMigrationEngine {
                               manifest: inout BearySyncEncryptionManifest) async throws {
         let logicalPath = group.logicalPath
         guard let encryptedPath = group.encryptedPath else {
-            // 已是明文：补清单条目。
-            if let plainPath = group.plainPath,
-               manifest.files[logicalPath]?.remotePath != plainPath,
-               let data = try await store.get(path: plainPath) {
+            // 已是明文载荷：名字若还是密文名（关闭中途/旧版
+            // 混写），搬回明文名再删密文名；已是明文名补条目。
+            guard let plainPath = group.plainPath,
+                  let data = try await store.get(path: plainPath) else { return }
+            if plainPath != logicalPath {
+                try await store.put(path: logicalPath, data: data)
+                guard let readBack = try await store.get(path: logicalPath),
+                      Self.sha256Hex(readBack) == Self.sha256Hex(data) else {
+                    throw BearySyncEncryptionMigrationError.verificationFailed(
+                        logicalPath: logicalPath)
+                }
+                manifest.files[logicalPath] = BearySyncManifestFileEntry(
+                    remotePath: logicalPath,
+                    plainSHA256: Self.sha256Hex(data),
+                    size: Int64(data.count),
+                    state: .plain,
+                    keyID: nil)
+                try await saveManifest(manifest, encryptedWith: cipher)
+                try await store.delete(path: plainPath)
+            } else if manifest.files[logicalPath]?.remotePath != plainPath {
                 manifest.files[logicalPath] = BearySyncManifestFileEntry(
                     remotePath: plainPath,
                     plainSHA256: Self.sha256Hex(data),
@@ -485,6 +525,7 @@ final class BearySyncEncryptionMigrationEngine {
         }
         mark.keyID = newCipher.keyID
         mark.migrationDone = true
+        mark.fileNamesEncrypted = true
         mark.completedAt = now()
         manifest.encryption = mark
         try await saveManifest(manifest, encryptedWith: newCipher)
@@ -592,6 +633,20 @@ final class BearySyncEncryptionMigrationEngine {
     /// 写回。设备标记随旧清单丢失（重建后各设备下轮同步重写）。
     /// 异钥匙密文解不开正文：条目 plainSHA256 留空、状态照记，
     /// 不删不改，等有钥匙的设备处理。
+    /// 全部待扫对象：四桶 + 根目录 profile-assets.json
+    /// （逻辑路径即根名，密文名落 meta 桶，见容器映射）。
+    private func allObjects() async throws -> [BearySyncRemoteObject] {
+        var objects: [BearySyncRemoteObject] = []
+        for bucket in Self.buckets {
+            objects += try await store.list(prefix: bucket)
+        }
+        if let data = try await store.get(path: "profile-assets.json") {
+            objects.append(BearySyncRemoteObject(
+                path: "profile-assets.json", size: Int64(data.count)))
+        }
+        return objects
+    }
+
     func rebuildManifest() async throws -> RebuildResult {
         try beginRun()
         defer { running = false }
@@ -601,40 +656,41 @@ final class BearySyncEncryptionMigrationEngine {
         var encryptedCount = 0
         var keyIDVotes: [String: Int] = [:]
 
-        for bucket in Self.buckets {
-            for object in try await store.list(prefix: bucket) {
-                if object.path == Self.manifestPath { continue }
-                guard let data = try await store.get(path: object.path) else { continue }
-                if cipher.isEncrypted(data) {
-                    encryptedCount += 1
-                    let headerKey = cipher.headerKeyID(data) ?? "unknown"
-                    keyIDVotes[headerKey, default: 0] += 1
-                    guard let logicalPath = cipher.logicalPath(forRemotePath: object.path) else {
-                        orphans.append(object.path)
-                        continue
-                    }
-                    var plainHash = ""
-                    var plainSize = object.size
-                    if headerKey == cipher.keyID,
-                       let plain = try? cipher.decrypt(data, logicalPath: logicalPath) {
-                        plainHash = Self.sha256Hex(plain)
-                        plainSize = Int64(plain.count)
-                    }
-                    manifest.files[logicalPath] = BearySyncManifestFileEntry(
-                        remotePath: object.path,
-                        plainSHA256: plainHash,
-                        size: plainSize,
-                        state: .encrypted,
-                        keyID: headerKey)
-                } else {
-                    plainCount += 1
-                    manifest.files[object.path] = BearySyncManifestFileEntry(
-                        remotePath: object.path,
-                        plainSHA256: Self.sha256Hex(data),
-                        size: Int64(data.count),
-                        state: .plain,
-                        keyID: nil)
+        for object in try await allObjects() {
+            if object.path == Self.manifestPath { continue }
+            guard let data = try await store.get(path: object.path) else { continue }
+            if cipher.isEncrypted(data) {
+                encryptedCount += 1
+                let headerKey = cipher.headerKeyID(data) ?? "unknown"
+                keyIDVotes[headerKey, default: 0] += 1
+                guard let logicalPath = cipher.logicalPath(forRemotePath: object.path) else {
+                    orphans.append(object.path)
+                    continue
                 }
+                var plainHash = ""
+                var plainSize = object.size
+                if headerKey == cipher.keyID,
+                   let plain = try? cipher.decrypt(data, logicalPath: logicalPath) {
+                    plainHash = Self.sha256Hex(plain)
+                    plainSize = Int64(plain.count)
+                }
+                manifest.files[logicalPath] = BearySyncManifestFileEntry(
+                    remotePath: object.path,
+                    plainSHA256: plainHash,
+                    size: plainSize,
+                    state: .encrypted,
+                    keyID: headerKey)
+            } else {
+                plainCount += 1
+                // 明文载荷落在密文名下（混写）也归回逻辑路径。
+                let logicalPath = cipher.logicalPath(
+                    forRemotePath: object.path) ?? object.path
+                manifest.files[logicalPath] = BearySyncManifestFileEntry(
+                    remotePath: object.path,
+                    plainSHA256: Self.sha256Hex(data),
+                    size: Int64(data.count),
+                    state: .plain,
+                    keyID: nil)
             }
         }
 
@@ -673,21 +729,26 @@ final class BearySyncEncryptionMigrationEngine {
     /// 分块流式（片 1/2）接入时在此换 head 读取，引擎逻辑不变。
     private func scanGroups(extraCipher: BearySyncPayloadCipher? = nil) async throws -> [FileGroup] {
         var groups: [String: FileGroup] = [:]
-        for bucket in Self.buckets {
-            for object in try await store.list(prefix: bucket) {
-                if object.path == Self.manifestPath { continue }
-                guard let data = try await store.get(path: object.path) else { continue }
-                if cipher.isEncrypted(data) {
-                    guard let logicalPath = cipher.logicalPath(forRemotePath: object.path)
-                        ?? extraCipher?.logicalPath(forRemotePath: object.path) else { continue }
-                    var group = groups[logicalPath] ?? FileGroup(logicalPath: logicalPath)
-                    group.encryptedPaths.append(object.path)
-                    groups[logicalPath] = group
-                } else {
-                    var group = groups[object.path] ?? FileGroup(logicalPath: object.path)
-                    group.plainPath = object.path
-                    groups[object.path] = group
-                }
+        for object in try await allObjects() {
+            if object.path == Self.manifestPath { continue }
+            guard let data = try await store.get(path: object.path) else { continue }
+            if cipher.isEncrypted(data) {
+                // 密文名反解、旧明文名原样（待改名组）、异钥匙
+                // 密文名解不出不进组（迁移不动它）。
+                guard let logicalPath = cipher.logicalPath(forRemotePath: object.path)
+                    ?? extraCipher?.logicalPath(forRemotePath: object.path) else { continue }
+                var group = groups[logicalPath] ?? FileGroup(logicalPath: logicalPath)
+                group.encryptedPaths.append(object.path)
+                groups[logicalPath] = group
+            } else {
+                // 明文载荷：旧明文名即逻辑路径；落在密文名下
+                // （混写）反解归组，加密替换时原地覆盖密文名。
+                let logicalPath = cipher.logicalPath(forRemotePath: object.path)
+                    ?? extraCipher?.logicalPath(forRemotePath: object.path)
+                    ?? object.path
+                var group = groups[logicalPath] ?? FileGroup(logicalPath: logicalPath)
+                group.plainPath = object.path
+                groups[logicalPath] = group
             }
         }
         return groups.values.sorted { $0.logicalPath < $1.logicalPath }

@@ -65,6 +65,8 @@ final class BearySyncFakeCipher: BearySyncPayloadCipher {
 
     func logicalPath(forRemotePath remotePath: String) -> String? {
         guard let name = remotePath.split(separator: "/").last else { return nil }
+        // Mirror the real cipher: legacy plaintext names pass through.
+        if name.contains(".") { return remotePath }
         let base64 = String(name)
             .replacingOccurrences(of: "_", with: "/")
             .replacingOccurrences(of: "-", with: "+")
@@ -277,5 +279,43 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         } catch let error as BearySyncEncryptionMigrationError {
             XCTAssertEqual(error, .manifestCorrupt)
         }
+    }
+
+    func testMigrateRenamesLegacyPlainNameEncryptedPayload() async throws {
+        // Payload already encrypted, name still plaintext (stock
+        // from before filename encryption): migration renames it.
+        let plain = Data("{\"title\":\"legacy\"}".utf8)
+        store.files = [
+            "entries/2026-12/a.json": try cipher.encrypt(
+                plain, logicalPath: "entries/2026-12/a.json"),
+        ]
+        _ = try await engine.enable(minimumDeviceVersion: "0.1", thisDeviceId: "self")
+        XCTAssertNil(store.files["entries/2026-12/a.json"])
+        let remote = cipher.remotePath(forLogicalPath: "entries/2026-12/a.json")
+        let stored = try XCTUnwrap(store.files[remote])
+        XCTAssertEqual(
+            try cipher.decrypt(stored, logicalPath: "entries/2026-12/a.json"),
+            plain)
+        // Second run is a no-op once names are migrated.
+        let again = try await engine.migrateRemaining()
+        XCTAssertEqual(again, BearySyncMigrationProgress(done: 0, total: 0))
+    }
+
+    func testDisableMovesPlainPayloadAtEncryptedNameBack() async throws {
+        let plain = Data("{\"title\":\"mixed\"}".utf8)
+        let remote = cipher.remotePath(forLogicalPath: "entries/a.json")
+        store.files = [remote: plain]
+        var manifest = BearySyncEncryptionManifest()
+        manifest.encryption = BearySyncEncryptionMark(
+            keyID: cipher.keyID, migrationDone: true,
+            fileNamesEncrypted: true, startedAt: 1_700_000_000)
+        store.files[BearySyncEncryptionMigrationEngine.manifestPath] =
+            try cipher.encrypt(
+                JSONEncoder().encode(manifest),
+                logicalPath: BearySyncEncryptionMigrationEngine.manifestLogicalPath)
+        _ = try await engine.disable(
+            authorization: BearySyncEncryptionDisableAuthorization())
+        XCTAssertEqual(store.files["entries/a.json"], plain)
+        XCTAssertNil(store.files[remote])
     }
 }
