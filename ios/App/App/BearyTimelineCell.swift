@@ -823,7 +823,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 复用守卫以 currentEntry 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, let resolved = resolved, self.currentEntry?.id == entryId else { return }
+            guard let self = self, self.currentEntry?.id == entryId else { return }
+            guard let resolved = resolved else {
+                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() })
+                return
+            }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.timelineLocationLabel, locationLineRow: self.timelineLocationStack, updateVisibility: { self.updateTimelineLocationVisibility() }, animateTransition: false)
         }
     }

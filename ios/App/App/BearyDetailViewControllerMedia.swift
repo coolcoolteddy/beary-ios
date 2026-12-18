@@ -389,7 +389,11 @@ extension BearyDetailViewController {
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         let entryId = entry.id
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, let resolved = resolved, self.entry.id == entryId else { return }
+            guard let self = self, self.entry.id == entryId else { return }
+            guard let resolved = resolved else {
+                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() })
+                return
+            }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.detailLocationLabel, locationLineRow: self.detailLocationLineRow, updateVisibility: { self.updateDetailBottomRowVisibility() })
         }
     }

@@ -246,7 +246,11 @@ extension BearyDiaryCardCell {
         // 复用守卫以 cellEntryId 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, let resolved = resolved, self.cellEntryId == entryId else { return }
+            guard let self = self, self.cellEntryId == entryId else { return }
+            guard let resolved = resolved else {
+                BearyBottomRow.clearLocationPlaceholder(locationLabel: self.locationLabel, updateVisibility: { self.updateBottomRowVisibility() })
+                return
+            }
             BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() })
         }
     }
