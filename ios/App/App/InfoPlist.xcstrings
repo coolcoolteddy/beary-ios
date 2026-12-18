@@ -96,6 +96,22 @@
           }
         }
       }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary needs speech recognition to turn voice diaries into text on this device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary 需要使用语音识别，以便在手机上把语音日记转成文字。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

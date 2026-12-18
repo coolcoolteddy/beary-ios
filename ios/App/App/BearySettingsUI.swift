@@ -21,7 +21,7 @@ enum BearySwitchStyle {
 /// `makeGroupCard`／`makeLabel`／`makeSectionTitle` 在此合一；
 /// 两处内联同形的开关行也由此出（`makeSwitchRow`）。
 /// 卡片体形以主设置页为准（surface1 底、cornerRadius single、
-/// 标题 16／-8、行间 1pt line 分隔、行 wrap 内边距 14／16）；
+/// 标题 16／-8、行间 0.5pt line 分隔（左缩进 49）、行 wrap 内边距 14／16）；
 /// 子页版与之一致，只是不做覆盖按钮重钉（见 `repinCoverButtons`）。
 enum BearySettingsUI {
 
