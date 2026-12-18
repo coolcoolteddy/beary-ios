@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 // MARK: - 音效播放器（2026-10-29 音效包接入，Li 定用助理代码合成版）
-// 音频文件：App/Sounds/*.wav（11 个，Bundle.main Resources 平铺，
+// 音频文件：App/Sounds/*.wav（本枚举 8 个，另 3 个 notif_* 归本地通知，Bundle.main Resources 平铺，
 // 与 Lottie json 同款入包口径）；播放口径与 BearyHaptics 三件套同款：
 // 音效只叠加在震动之上、绝不替代震动；不拿减动效门控（减动效只管视觉，
 // 震动与音效照常给）；唯一门控是设置页“音效”开关 + 系统静音键。
@@ -11,15 +11,12 @@ import UIKit
 enum BearySound: String, CaseIterable {
     case fabPop = "fab_pop"
     case publishSuccess = "publish_success"
-    case likePop = "like_pop"
-    case unlikeSoft = "unlike_soft"
     case bookmarkTick = "bookmark_tick"
     case visibilityClick = "visibility_click"
     case emoteChirp = "emote_chirp"
     case deleteSwoosh = "delete_swoosh"
     case refuseBonk = "refuse_bonk"
     case loginChime = "login_chime"
-    case wishDing = "wish_ding"
 }
 
 enum BearySoundPlayer {
@@ -51,12 +48,12 @@ enum BearySoundPlayer {
     // 命中池当即出声；未命中不再主线程同步建播放器，改后台建好后
     // 回主线程播放，过期（见 play）则不播、只回池，绝不排队延迟播放；
     // 门控不变：设置页“音效”开关 + .ambient（跟随静音键）+ mixWithOthers。
-    /// 每音效空闲池上限：点赞连点等同音并发 burst 通常 ≤2，超出走后台建
+    /// 每音效空闲池上限：同音并发 burst 通常 ≤2，超出走后台建
     /// 播放器、就绪后符合新鲜度才播放（见 play 未命中路径），播完回池
     /// 时按上限丢弃多余。
     private static let maxPooledPerSound = 2
-    /// 审计动效组：全部 11 音在启动或闲时预热解码（旧口径只预热 3 音，
-    /// 其余 9 音首次播放走主线程文件 IO）；预热只做后台解码，不改音色、
+    /// 审计动效组：全部 8 音在启动或闲时预热解码（旧口径只预热 3 音，
+    /// 其余音首次播放走主线程文件 IO）；预热只做后台解码，不改音色、
     /// 音量与触发点，门控仍是设置页开关 + .ambient + mixWithOthers。
     private static let prewarmSounds: [BearySound] = BearySound.allCases
     /// 空闲池：只在后台队列与主线程清理闭包之间共享，一律经 poolLock 访问。
@@ -70,7 +67,7 @@ enum BearySoundPlayer {
     /// prepareToPlay）只在这里做，绝不上主线程；播放调用本身只做取池 + play()。
     private static let poolQueue = DispatchQueue(label: "com.beary.soundPool", qos: .utility)
 
-    /// 审计动效组：启动时调用（见 AppDelegate），后台解码全部 11 音；
+    /// 审计动效组：启动时调用（见 AppDelegate），后台解码全部 8 音；
     /// 与 play 内的 schedulePrewarmIfNeeded 共用一次门控，重复调用无额外开销。
     /// 第三轮审计 14：音效关闭时不排预热（门控在这里，任何调用点都安全）；
     /// 用户重新开启音效时由开关回调再调一次（一次门控尚未消耗，仍可调度）。

@@ -3,7 +3,7 @@ import UIKit
 // O-2 拆分：导航／阴影／动效／键盘／Sheet／玻璃／44pt 热区（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
 
-/// 导航栏左返回钮（地图／星图两页共用）：有图用 icon_back 图、无图用「返回」文字；
+/// 导航栏左返回钮（地图等页共用）：有图用 icon_back 图、无图用「返回」文字；
 /// 图标 fallback 口径只定这一处，两页不再各写一份 if/else。
 enum BearyNavigation {
     static func backItem(target: Any?, action: Selector) -> UIBarButtonItem {
