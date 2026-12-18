@@ -207,6 +207,9 @@ extension BearyChromeViewController {
     }
 
     func showPage(_ page: ContainerPage) {
+        // 两栏编辑器内嵌中不切页（2026-12-18）：等同 modal 编辑器
+        // 在场时底栏不可达，先关编辑器再切，防未保存内容被切页埋掉。
+        if splitComposerVC != nil && page != currentPage { return }
         // 本地免登（2026-12-07 Li 定）：时间线／我页不对未登录设门，直接进页；
         // 我页未登录不设墙：游客读本地 -1 桶语料（回顾模块照常）。
         if page == currentPage {

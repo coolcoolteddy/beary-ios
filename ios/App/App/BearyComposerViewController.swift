@@ -321,6 +321,21 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场时由容器
     /// 打开草稿箱；由容器在建编辑器时接线，交接时传给发布中心。
     var onOpenDraft: (() -> Void)?
+    /// 两栏右栏内嵌时的关闭路由（2026-12-18）：非 nil 表示本页是
+    /// 容器 child 而非 modal，全部 dismiss 改走容器摘除右栏；
+    /// modal 呈现时为 nil，dismiss 走系统原路。取消/保存流程本身
+    /// （存草稿、清临时文件）仍先走完，才经 onCancelled/onUpdated
+    /// 等回调走到 dismiss，本路由只换最后的关页动作。
+    var onCloseRequest: (() -> Void)?
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        if let onCloseRequest = onCloseRequest {
+            onCloseRequest()
+            completion?()
+        } else {
+            super.dismiss(animated: flag, completion: completion)
+        }
+    }
 
     // MARK: - 编辑模式
 

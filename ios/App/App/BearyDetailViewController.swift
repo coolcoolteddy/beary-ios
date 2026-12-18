@@ -72,6 +72,19 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onOpenTag: ((String) -> Void)?
     /// 游客态互动点按 → 容器弹登录提示。
     var onRequireLogin: (() -> Void)?
+    /// 两栏右栏内嵌时的关闭路由（2026-12-18）：非 nil 表示本页是
+    /// 容器 child 而非 modal，全部 dismiss 改走容器摘除右栏；
+    /// modal 呈现时为 nil，dismiss 走系统原路。
+    var onCloseRequest: (() -> Void)?
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        if let onCloseRequest = onCloseRequest {
+            onCloseRequest()
+            completion?()
+        } else {
+            super.dismiss(animated: flag, completion: completion)
+        }
+    }
 
     // MARK: - 状态
 

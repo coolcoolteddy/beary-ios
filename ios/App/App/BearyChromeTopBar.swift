@@ -267,9 +267,19 @@ extension BearyChromeViewController {
         // 切换行落在其下方；旧底边锚在 60 高玻璃下与此等价。
         // V7：横向锚 view 水平 safeArea（非玻璃 contentView 边），横屏刘海/圆角侧
         // safeArea 不为 0 时内容仍留 16pt 内边距；纵向锚不动。
+        // 顶栏栈右缘两态（2026-12-18 两栏）：常规贴安全区右缘；
+        // 分栏收进左栏，贴左栏右缘（左栏宽 splitListWidth）留同边距。
+        // 两条只活一条，开关随 updateDesktopLayout。
+        let topStackTrailing = topStack.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
+        let topStackSplitTrailing = topStack.trailingAnchor.constraint(
+            equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth - BearySpace.lg)
+        topStackTrailingConstraint = topStackTrailing
+        topStackSplitTrailingConstraint = topStackSplitTrailing
+        topStackTrailing.isActive = !splitActive
+        topStackSplitTrailing.isActive = splitActive
         NSLayoutConstraint.activate([
             topStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            topStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topStack.heightAnchor.constraint(equalToConstant: 60),
         ])
@@ -339,8 +349,16 @@ extension BearyChromeViewController {
         refreshBottomSegmentIcons()
         seg.alpha = 0
         seg.isUserInteractionEnabled = false
+        // 底栏居中两态（2026-12-18 两栏）：常规屏心；分栏左栏心
+        // （左栏宽 splitListWidth 的一半）。两条只活一条。
+        let segCenter = seg.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        let segSplitCenter = seg.centerXAnchor.constraint(
+            equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth / 2)
+        bottomSegCenterConstraint = segCenter
+        bottomSegSplitCenterConstraint = segSplitCenter
+        segCenter.isActive = !splitActive
+        segSplitCenter.isActive = splitActive
         NSLayoutConstraint.activate([
-            seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap),
             seg.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
             seg.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
@@ -379,10 +397,16 @@ extension BearyChromeViewController {
         // 卡片右缘，与窄屏贴边留 16 同一视觉对齐。
         let fabColumnTrailing = fab.trailingAnchor.constraint(
             equalTo: view.centerXAnchor, constant: 600 / 2 - BearySpace.lg)
+        // 分栏态右缘贴左栏右缘留同边距（2026-12-18 两栏），
+        // 优先于桌面列/贴边两态，开关随 updateDesktopLayout。
+        let fabSplitTrailing = fab.trailingAnchor.constraint(
+            equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth - BearySpace.lg)
         composeFabEdgeTrailingConstraint = fabEdgeTrailing
         composeFabColumnTrailingConstraint = fabColumnTrailing
-        fabEdgeTrailing.isActive = !desktopActive
-        fabColumnTrailing.isActive = desktopActive
+        composeFabSplitTrailingConstraint = fabSplitTrailing
+        fabEdgeTrailing.isActive = !desktopActive && !splitActive
+        fabColumnTrailing.isActive = desktopActive && !splitActive
+        fabSplitTrailing.isActive = splitActive
         NSLayoutConstraint.activate([
             fab.bottomAnchor.constraint(equalTo: seg.topAnchor, constant: -BearySpace.lg),
             fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
@@ -403,6 +427,21 @@ extension BearyChromeViewController {
         buildDevBanner()
         // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
+        // 两栏分界线（2026-12-18）：贴左栏右缘通高 hairline，
+        // 分栏时显、单栏藏；不拦截触摸，显隐随 updateDesktopLayout。
+        let divider = UIView()
+        divider.backgroundColor = BearyColors.line
+        divider.isUserInteractionEnabled = false
+        divider.isHidden = !splitActive
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(divider)
+        splitDividerView = divider
+        NSLayoutConstraint.activate([
+            divider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.topAnchor.constraint(equalTo: view.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
         // 时间线抽屉（空壳子）：装 child VC 并挂左边缘手势，见 installTimelineDrawerIfNeeded。
         installTimelineDrawerIfNeeded()
     }
