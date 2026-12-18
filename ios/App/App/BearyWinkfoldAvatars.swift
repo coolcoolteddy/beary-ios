@@ -57,12 +57,28 @@ enum BearyWinkfoldAvatars {
     }
 
     /// 已保存头像数据 -> 黄脸 slug；照片/存量其他包回 nil。
+    /// 只查 20 款黄脸表：列表行识别走这里，首次也只编码 20 图，
+    /// 不为存量其他包把 118 款全编码一遍（性能口径批 18）。
     static func doodlesSlug(forData data: Data) -> String? {
-        assetName(forData: data).flatMap { doodlesSlug(forAssetName: $0) }
+        doodlesAssetNameByDataHash[Data(SHA256.hash(data: data))]
+            .flatMap { doodlesSlug(forAssetName: $0) }
     }
+
+    private static let doodlesAssetNameByDataHash: [Data: String] = {
+        var map: [Data: String] = [:]
+        for slug in groups[0].slugs {
+            let name = assetName(packTitle: groups[0].title, slug: slug)
+            if let data = UIImage(named: name)?.pngData() {
+                map[Data(SHA256.hash(data: data))] = name
+            }
+        }
+        return map
+    }()
 
     /// 已保存的默认头像识别：选择页按 pngData 保存原字节，本地/服务端
     /// 回读时与资产图同口径编码比哈希，命中即默认头像（不套外框）。
+    /// 118 款全表只供编辑资料页判存量默认头像（非列表行路径），
+    /// 首次进该页才建，不进时间线/卡片 configure。
     private static let assetNameByDataHash: [Data: String] = {
         var map: [Data: String] = [:]
         for name in allAssetNames {
