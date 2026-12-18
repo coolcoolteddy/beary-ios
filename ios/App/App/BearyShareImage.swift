@@ -147,9 +147,12 @@ enum BearyShareImageRenderer {
             return 0
         }()
         let titleHeight = titleText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
-        let photosHeight: CGFloat = photos.reduce(0) { partial, photo in
-            partial + contentWidth * photo.size.height / max(photo.size.width, 1)
-        } + (photos.count > 1 ? CGFloat(photos.count - 1) * BearyShareImageMetrics.photoGap : 0)
+        // 照片排版跟随日记所选（2026-12-18 Li 定）：多图按全局图片排版
+        // 设置渲染——九宫格 3 列方格、轮播整页完整显示逐页竖排、默认
+        // 横列 216 高按宽高比定宽换行；单图三档同走现行满宽自然高。
+        // 帧坐标相对照片区左上（轮播页撑满画布宽，x 为负边距抵消）。
+        let photoFrames = Self.photoFrames(photos: photos, contentWidth: contentWidth)
+        let photosHeight: CGFloat = photoFrames.map { $0.rect.maxY }.max() ?? 0
         let bodyHeight = bodyText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
         let showLogo = options.showLogo && logoImage != nil
 
@@ -252,22 +255,31 @@ enum BearyShareImageRenderer {
                 }
             }
 
-            // 照片：等比满宽，圆角 12，不拉伸、不裁剪。
-            for photo in photos {
-                let photoHeight = contentWidth * photo.size.height / max(photo.size.width, 1)
-                let photoRect = CGRect(x: x, y: y, width: contentWidth, height: photoHeight)
-                let clip = UIBezierPath(roundedRect: photoRect, cornerRadius: BearyShareImageMetrics.photoCornerRadius)
+            // 照片：按所选排版的帧落笔（九宫格／横列 aspectFill 居中裁，
+            // 轮播 aspectFit 完整显示＋暖底，单图等比满宽不裁）。
+            let backdrop = BearyColors.carouselBackdrop.resolvedColor(with: traits)
+            for frame in photoFrames {
+                let rect = frame.rect.offsetBy(dx: x, dy: y)
+                let clip = UIBezierPath(roundedRect: rect, cornerRadius: frame.cornerRadius)
                 ctx.saveGState()
                 clip.addClip()
-                photo.draw(in: photoRect)
+                if frame.showsBackdrop {
+                    ctx.setFillColor(backdrop.cgColor)
+                    ctx.fill(rect)
+                }
+                let photo = frame.photo
+                if photo.size.width > 0, photo.size.height > 0 {
+                    let scale = frame.fillsFrame
+                        ? max(rect.width / photo.size.width, rect.height / photo.size.height)
+                        : min(rect.width / photo.size.width, rect.height / photo.size.height)
+                    let drawSize = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+                    photo.draw(in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height))
+                }
                 ctx.restoreGState()
-                y += photoHeight + BearyShareImageMetrics.photoGap
             }
+            y += photosHeight
             if gapAfterPhotos {
-                // 最后一张照片后多加的 photoGap 换成照片→正文间距。
-                y += BearyShareImageMetrics.photoBodyGap - BearyShareImageMetrics.photoGap
-            } else if photosHeight > 0 {
-                y -= BearyShareImageMetrics.photoGap
+                y += BearyShareImageMetrics.photoBodyGap
             }
 
             // 正文。
@@ -288,6 +300,80 @@ enum BearyShareImageRenderer {
                     height: logoHeight)
                 logo.draw(in: logoRect)
             }
+        }
+    }
+
+    /// 一张照片在分享图里的落位（相对照片区左上）。
+    private struct PhotoFrame {
+        let photo: UIImage
+        let rect: CGRect
+        /// true＝aspectFill 居中裁满帧；false＝aspectFit 完整显示。
+        let fillsFrame: Bool
+        let cornerRadius: CGFloat
+        /// 轮播页暖底（完整显示的空白处）。
+        let showsBackdrop: Bool
+    }
+
+    /// 按日记所选排版算照片帧（公式与详情／卡片同源：九宫格边长走
+    /// bearyGridSide、轮播高走 BearyImageStrip.carouselHeight、横列槽宽
+    /// 走 bearyStripWidth，间距同 App 内 BearySpace.sm）。静态图不能横滑，
+    /// 轮播逐页竖排、横列超宽换行，照片一张不丢。
+    private static func photoFrames(photos: [UIImage], contentWidth: CGFloat) -> [PhotoFrame] {
+        guard photos.count > 1 else {
+            return photos.map { photo in
+                PhotoFrame(
+                    photo: photo,
+                    rect: CGRect(x: 0, y: 0, width: contentWidth, height: contentWidth * photo.size.height / max(photo.size.width, 1)),
+                    fillsFrame: false,
+                    cornerRadius: BearyShareImageMetrics.photoCornerRadius,
+                    showsBackdrop: false)
+            }
+        }
+        let spacing = BearySpace.sm
+        switch BearyImageLayout.current {
+        case .grid:
+            let side = bearyGridSide(width: contentWidth, fallbackWidth: contentWidth, horizontalDeduction: spacing * 2)
+            return photos.enumerated().map { index, photo in
+                let column = CGFloat(index % 3)
+                let row = CGFloat(index / 3)
+                return PhotoFrame(
+                    photo: photo,
+                    rect: CGRect(x: column * (side + spacing), y: row * (side + spacing), width: side, height: side),
+                    fillsFrame: true,
+                    cornerRadius: BearyShareImageMetrics.photoCornerRadius,
+                    showsBackdrop: false)
+            }
+        case .carousel:
+            // 详情轮播撑满屏宽无圆角，分享图同口径撑满画布宽。
+            let pageWidth = BearyShareImageMetrics.canvasWidth
+            let pageHeight = BearyImageStrip.carouselHeight(pageWidth: pageWidth)
+            return photos.enumerated().map { index, photo in
+                PhotoFrame(
+                    photo: photo,
+                    rect: CGRect(x: -BearyShareImageMetrics.horizontalMargin, y: CGFloat(index) * (pageHeight + spacing), width: pageWidth, height: pageHeight),
+                    fillsFrame: false,
+                    cornerRadius: 0,
+                    showsBackdrop: true)
+            }
+        case .row:
+            var frames: [PhotoFrame] = []
+            var cursorX: CGFloat = 0
+            var cursorY: CGFloat = 0
+            for photo in photos {
+                let slotWidth = min(bearyStripWidth(forImageSize: photo.size, height: BearyImageStrip.height), contentWidth)
+                if cursorX > 0, cursorX + slotWidth > contentWidth {
+                    cursorX = 0
+                    cursorY += BearyImageStrip.height + spacing
+                }
+                frames.append(PhotoFrame(
+                    photo: photo,
+                    rect: CGRect(x: cursorX, y: cursorY, width: slotWidth, height: BearyImageStrip.height),
+                    fillsFrame: true,
+                    cornerRadius: BearyShareImageMetrics.photoCornerRadius,
+                    showsBackdrop: false))
+                cursorX += slotWidth + spacing
+            }
+            return frames
         }
     }
 
