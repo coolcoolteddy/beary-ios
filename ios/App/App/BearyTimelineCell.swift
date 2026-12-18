@@ -114,7 +114,7 @@ final class BearyTimelineCell: UITableViewCell {
     private let dividerView: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
-        v.backgroundColor = BearyColors.line
+        v.backgroundColor = BearyColors.timelineLine
         v.isUserInteractionEnabled = false
         return v
     }()
@@ -408,7 +408,8 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.translatesAutoresizingMaskIntoConstraints = false
         // 2026-10-31 对称分割线式：#254 卡片外框整组去掉——无边线、无阴影、
         // 无圆角，底色即页面底（bg），行间分隔只靠底缘的 dividerView 横线
-        // （线宽 0.5pt、线色 BearyColors.line 动态色，浅 #dbdbdb／深 #3a3a40，
+        // （线宽 1pt、线色 BearyColors.timelineLine 动态色，2026-12-18
+        // Li 定照 Threads：深底 #101010 上线约 RGB 50、浅白底约 217，
         // 深浅切换自动跟随，无需手动重刷）。
         cardView.backgroundColor = BearyColors.bg
         cardView.layer.borderWidth = 0
@@ -542,24 +543,23 @@ final class BearyTimelineCell: UITableViewCell {
         contentView.addSubview(dividerView)
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
         cardTopConstraint = cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.tightGap)
-        cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.cardInset)
+        cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.sm)
         cardTopConstraint?.isActive = true
         cardStackTopConstraint?.isActive = true
         NSLayoutConstraint.activate([
             // 对称分割线式：卡片左右贴齐（轮播出血用）＋栈左 16／右 -32，正文几何不变；
-            // 115 批：内容到底线顶留白由 20pt 改 12pt（与首页 12pt 对齐），只改栈底
-            // 14 → 6：内容到底线顶留白 = 栈底 6 + 列底 8 − 线高 1 = 13pt（线改细后 +1）；
-            // 分割线钉 cell 底缘、
-            // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -8 定）。
+            // 2026-12-18 空距收紧（Li 定）：内容到线 14 → 10（栈底 6 + 列底 4）、
+            // 线到下一行首 20 → 14（行首 6 + 栈顶 8）；分割线钉 cell 底缘、
+            // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -4 定）。
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            dividerView.heightAnchor.constraint(equalToConstant: 0.5),
+            dividerView.heightAnchor.constraint(equalToConstant: 1),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -32),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
@@ -718,9 +718,9 @@ final class BearyTimelineCell: UITableViewCell {
     func setTimelineRowPosition(isFirstInDay: Bool, isLastInDay: Bool) {
         // 2026-12-13 Li 定：日期下方纵向空隙收小——首篇卡顶 6→0、栈顶
         // 14→1（连组头下边距 8→2 共收 25pt，日期到时间行 39→14）；
-        // 非首篇恢复 6/14，同日后续篇间距不动。每路径写绝对值防复用残留。
+        // 非首篇 6/8（2026-12-18 空距收紧，线到行首 20 → 14）。每路径写绝对值防复用残留。
         cardTopConstraint?.constant = isFirstInDay ? 0 : 6
-        cardStackTopConstraint?.constant = isFirstInDay ? 1 : 14
+        cardStackTopConstraint?.constant = isFirstInDay ? 1 : BearySpace.sm
     }
 
     override func prepareForReuse() {

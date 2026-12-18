@@ -493,7 +493,8 @@ final class BearyLoadMoreFooterView: UIView {
         case failed
     }
 
-    static let height: CGFloat = 56
+    /// 2026-12-18 空距收紧 56 → 44（endMark 本高 44，脚部不再上下各留 6）。
+    static let height: CGFloat = 44
 
     var onRetry: (() -> Void)?
 
