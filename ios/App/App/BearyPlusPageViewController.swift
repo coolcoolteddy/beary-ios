@@ -242,16 +242,20 @@ final class BearyPlusPageViewController: UIViewController {
         restore.setTitleColor(BearyColors.gray, for: .normal)
         restore.titleLabel?.font = BearyDynamicType.secondaryFont()
         restore.titleLabel?.adjustsFontForContentSizeCategory = true
+        restore.titleLabel?.numberOfLines = 1
+        restore.titleLabel?.lineBreakMode = .byTruncatingTail
         restore.addTarget(self, action: #selector(restoreButtonTapped), for: .touchUpInside)
         restore.bearyAddPressFeedback()
         wrap.addSubview(close)
         wrap.addSubview(restore)
         NSLayoutConstraint.activate([
-            wrap.heightAnchor.constraint(equalToConstant: 44),
+            wrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             close.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin - 4),
             close.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 44),
             close.heightAnchor.constraint(equalToConstant: 44),
+            // 恢复钮不压关闭圆：左界让到关闭圆右侧 8pt，窄屏单行截断。
+            restore.leadingAnchor.constraint(greaterThanOrEqualTo: close.trailingAnchor, constant: BearySpace.sm),
             restore.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             restore.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             restore.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),

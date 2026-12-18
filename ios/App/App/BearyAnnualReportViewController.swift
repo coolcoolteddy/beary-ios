@@ -1891,9 +1891,14 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         topBarTitle.textAlignment = .center
         topBarTitle.text = String(format: NSLocalizedString("annual_report.topbar_title", comment: ""), data.year)
         titleRow.addSubview(topBarTitle)
+        // 标题居中但不压右侧 ×：左右各留 68，居中降 defaultHigh，长标题先截断。
+        let titleCenterX = topBarTitle.centerXAnchor.constraint(equalTo: titleRow.centerXAnchor)
+        titleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            topBarTitle.centerXAnchor.constraint(equalTo: titleRow.centerXAnchor),
+            titleCenterX,
             topBarTitle.centerYAnchor.constraint(equalTo: titleRow.centerYAnchor),
+            topBarTitle.leadingAnchor.constraint(greaterThanOrEqualTo: titleRow.leadingAnchor, constant: 68),
+            topBarTitle.trailingAnchor.constraint(lessThanOrEqualTo: titleRow.trailingAnchor, constant: -68),
         ])
         // × 不放在顶栏里（顶栏不接手势、点按要透给滚动视图翻页），而是直接挂在
         // view 上、与标题行右端对齐；封面页与顶栏一起隐藏（封面自带 ×）。

@@ -187,6 +187,8 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            // 标题不压星标钮：右界让到星标钮左侧 8pt，长标题截断。
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: starButton.leadingAnchor, constant: -8),
 
             starButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             starButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),

@@ -112,6 +112,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         selectedCountLabel.font = BearyDynamicType.numberFont()
         selectedCountLabel.textColor = BearyColors.gray
         selectedCountLabel.textAlignment = .right
+        selectedCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         selectedCountLabel.isHidden = true
         scrollContentView.addSubview(selectedCountLabel)
 
@@ -195,7 +196,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             // 顶部留白与旧抓手区等高（列表顶留白 6＋抓手高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
             titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            // 标题不压已选数：右界让到已选数左侧 8pt。
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: selectedCountLabel.leadingAnchor, constant: -8),
             selectedCountLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             selectedCountLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
