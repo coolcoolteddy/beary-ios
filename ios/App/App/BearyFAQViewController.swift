@@ -1,18 +1,17 @@
 import UIKit
 
-/// 设置页常见问题子页：8 条问答，点问题行内展开答案。
+/// 设置页常见问题子页：14 条问答，点问题行内展开答案。
 ///
 /// 入口在设置页「反馈与建议」卡（`BearySettingsViewControllerFeedback` 的
 /// `buildDataFeedbackSection`，放在「反馈与改进」之后、「开发者模式」之前）。
-/// 问答文案走 `settings.faq.*`（xcstrings），两条同步相关条目按 2026-12-10
-/// 同步新决定写：同步不要求登录 beary，服务器只同步会员状态，换设备要自己
-/// 再配一次同步方式。
+/// 问答文案走 `settings.faq.*`（xcstrings），按现行口径写（2026-12-19）：本地优先，同步 iCloud 默认／局域网／
+/// WebDAV／Dropbox，服务器不同步正文，加密默认关＋恢复码勿外发。
 final class BearyFAQViewController: BearySettingsSubpageViewController {
 
     // MARK: - 问答
 
     /// 问答条目：问题 key 与答案 key 成对，顺序即页上顺序。
-    private static let items: [(question: String, answer: String)] = (1...8).map {
+    private static let items: [(question: String, answer: String)] = (1...14).map {
         ("settings.faq.q\($0)", "settings.faq.a\($0)")
     }
 

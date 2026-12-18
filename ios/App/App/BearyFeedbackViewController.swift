@@ -772,8 +772,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 附件增减／日志包就绪或失效／回前台时刷新（见 refreshAttachUI、
     /// ensureZip、cleanupZip、viewWillAppear）。
     private func refreshSubmitHint() {
+        // 2026-12-19 FAQ 批：恢复码勿贴提示常驻提交钮下，三分支都带。
+        let noRecoveryCode = NSLocalizedString("feedback.no_recovery_code", comment: "Feedback: never paste recovery code")
         guard MFMailComposeViewController.canSendMail() else {
-            submitHintLabel.text = NSLocalizedString("feedback.hint_no_mail", comment: "")
+            submitHintLabel.text = NSLocalizedString("feedback.hint_no_mail", comment: "") + "\n" + noRecoveryCode
             return
         }
         var parts: [String] = []
@@ -784,10 +786,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             parts.append(NSLocalizedString("feedback.log_bundle_one", comment: ""))
         }
         guard !parts.isEmpty else {
-            submitHintLabel.text = NSLocalizedString("feedback.hint_send", comment: "")
+            submitHintLabel.text = NSLocalizedString("feedback.hint_send", comment: "") + "\n" + noRecoveryCode
             return
         }
-        submitHintLabel.text = String(format: NSLocalizedString("feedback.hint_send_attachments", comment: ""), parts.joined(separator: "＋"))
+        submitHintLabel.text = String(format: NSLocalizedString("feedback.hint_send_attachments", comment: ""), parts.joined(separator: "＋")) + "\n" + noRecoveryCode
     }
 
     /// 「诊断信息」折叠翻转——体显隐 + 箭头旋转 π 同在局部状态 0.18s 内
