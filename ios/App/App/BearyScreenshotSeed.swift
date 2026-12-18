@@ -28,7 +28,6 @@ enum BearyScreenshotPage: String {
     case draftbox
     case editprofile
     case userprofile
-    case onboarding
     case blindbox
     case yearreview
     case map
@@ -99,7 +98,7 @@ enum BearyScreenshotSeed {
     static var profileSnapshotTrace = "not-run"
 
     /// 种子准备（SceneDelegate.willConnectTo 里、建窗之前调；见该处注释）：
-    /// 离线＋引导已看＋种子会话，必须在容器 viewDidLoad 之前立起来——
+    /// 离线＋种子会话，必须在容器 viewDidLoad 之前立起来——
     /// 容器 viewDidLoad 里各页已做一次首载（读 currentUser／confirmedBucket
     /// 定桶），种子晚到一步，首载就按游客／旧号走了，之后 /me 成功也不重载
     /// 它们（私信列表快照只在 viewDidLoad 读一次、私信聊天 init 即定
@@ -116,8 +115,6 @@ enum BearyScreenshotSeed {
         case "error": BearyDevPreviewState.forcedTimeline = .error
         default: break
         }
-        // 首次启动引导页不再挡路（种子态默认已看过）。
-        UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
         if isSeedEnabled {
             seedAll()
             // 会话必须在建窗前立起来：容器 viewDidLoad 里各页已做一次首载

@@ -266,9 +266,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             actionRow(title: NSLocalizedString("devmode.trigger.notification_denied", comment: "")) { [weak self] in
                 self?.triggerToast(key: "local_notifications.permission_denied_toast")
             },
-            actionRow(title: NSLocalizedString("devmode.trigger.onboarding", comment: "")) { [weak self] in
-                self?.triggerOnboarding()
-            },
             actionRow(title: NSLocalizedString("devmode.trigger.banned", comment: "")) { [weak self] in
                 self?.triggerToast(key: "account.switch.banned")
             },
@@ -611,16 +608,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         entry.content = String(format: NSLocalizedString("devmode.trigger.snapshot_fake_content", comment: ""), 0)
         entry.createdAt = Date.nowMs
         BearySnapshotListViewController.show(from: self, entry: entry, onRestoreSnapshotToEditor: nil)
-    }
-
-    /// 首启引导：replay 模式呈现，三路回调只关页，
-    /// 不写已看标记、不进登录／编辑器。
-    private func triggerOnboarding() {
-        let page = BearyOnboardingViewController(mode: .replay)
-        page.onRequestLogin = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
-        page.onRequestCompose = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
-        page.onRequestBrowse = { [weak page] in page?.dismiss(animated: BearyMotion.animated(true)) }
-        presentFullScreen(page)
     }
 
     private func triggerLocationDenied() {

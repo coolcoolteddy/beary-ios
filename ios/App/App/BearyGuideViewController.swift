@@ -15,8 +15,7 @@ enum BearyGuideDestination {
 /// BearyColors.bg），无 hero／衬线／波浪线／页脚；六节一张分组卡
 /// （圆角 single 12），每节官方手绘图标 24pt 无暖圆底＋标题＋一句
 /// 说明＋右箭头，点节直达对应设置。顶栏居中标题＋左上返回圆走
-/// 子页壳。首次不自动弹，只从设置「帮助与反馈」进入；2 页新手
-/// 引导降为设置里独立的「新手引导重播」行，不再冒充使用指南。
+/// 子页壳。首次不自动弹，只从设置「帮助与反馈」进入。
 final class BearyGuideViewController: BearySettingsSubpageViewController {
 
     private struct Section {
