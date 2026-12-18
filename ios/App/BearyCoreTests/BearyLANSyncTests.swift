@@ -670,7 +670,7 @@ final class BearyLANSyncTests: XCTestCase {
             clientReq: "req-loopback-1", locationName: nil, locationDistrict: nil,
             locationLatitude: nil, locationLongitude: nil, locationCountry: nil,
             locationRegion: nil, locationCity: nil, locationStreet: nil,
-            temperature: nil, liveVideos: nil, visibility: "private", tags: ["lan"],
+            temperature: nil, liveVideos: nil, imgDims: nil, visibility: "private", tags: ["lan"],
             date: nil, timeZoneName: "Asia/Shanghai", video: nil, publishQuote: false,
             uploadProgress: nil
         ) { result in

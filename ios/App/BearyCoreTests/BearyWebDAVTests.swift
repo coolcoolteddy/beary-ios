@@ -322,7 +322,7 @@ final class BearyWebDAVTests: XCTestCase {
                 locationLatitude: nil, locationLongitude: nil,
                 locationCountry: nil, locationRegion: nil, locationCity: nil,
                 locationStreet: nil, temperature: nil,
-                liveVideos: nil, visibility: nil, tags: nil,
+                liveVideos: nil, imgDims: nil, visibility: nil, tags: nil,
                 date: nil, timeZoneName: nil, video: nil, publishQuote: false,
                 uploadProgress: nil, completion: completion
             )

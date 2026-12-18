@@ -399,6 +399,19 @@ final class BearyPublishCenter {
         for (index, image) in job.images.enumerated() {
             if let key = image.serverKey {
                 runningJob.uploadResults[index] = key
+                // 入库 dims（补修组C）：已有 key 不走上传、拿不到上传
+                // 宽高，量本地草稿文件／本机媒体文件头补上；都量不到
+                // 留空，首帧回落实测缓存／280。
+                if runningJob.uploadDims[index] == nil {
+                    let localURL = image.localFile.flatMap {
+                        BearyDraftImageStore.fileURL(for: $0, accountId: job.snapshot.accountId)
+                    }
+                    if let url = localURL ?? BearyCloudKitSync.localMediaFileURL(forKey: key),
+                       let size = BearyImagePrep.pixelSize(ofFileAt: url),
+                       size.width > 0, size.height > 0 {
+                        runningJob.uploadDims[index] = [size.width, size.height]
+                    }
+                }
                 if let liveKey = image.liveVideoKey {
                     runningJob.uploadLiveResults[index] = liveKey
                 }
@@ -512,6 +525,8 @@ final class BearyPublishCenter {
             }
             // transport 路：raw 字节流式上传（uploadMedia），不走 base64
             // dataURL。回包校验 key / liveKey 缺失即失败，再进共用的完成分支。
+            let uploadedWidth = fullWidth
+            let uploadedHeight = fullHeight
             transport.uploadMedia(data: fullData, mimeType: fullMimeType, width: fullWidth, height: fullHeight, thumbData: prepared.thumb, liveVideoData: videoData, fingerprint: nil, progress: progressHandler) { [weak self, weak runningJob] result in
                 DispatchQueue.main.async {
                     guard let self = self, let runningJob = runningJob else { return }
@@ -530,7 +545,7 @@ final class BearyPublishCenter {
                     case .failure(let error):
                         mapped = .failure(.network(error))
                     }
-                    self.handleImageUploadResult(mapped, runningJob: runningJob, index: index, image: image)
+                    self.handleImageUploadResult(mapped, runningJob: runningJob, index: index, image: image, width: uploadedWidth, height: uploadedHeight)
                 }
             }
         }
@@ -539,7 +554,7 @@ final class BearyPublishCenter {
     /// 单张上传完成分支（主线程）：成功记结果、补起下一路、全部落袋后按序组装
     /// 转 POST；失败即停整单（草稿保留，旧串行版同款）。transport 回包
     /// 先映射成同一 Failure 型（见 uploadOne）。
-    private func handleImageUploadResult(_ result: Result<BearyImageUploadAttempt.Success, BearyImageUploadAttempt.Failure>, runningJob: RunningJob, index: Int, image: BearyPublishImage) {
+    private func handleImageUploadResult(_ result: Result<BearyImageUploadAttempt.Success, BearyImageUploadAttempt.Failure>, runningJob: RunningJob, index: Int, image: BearyPublishImage, width: Int, height: Int) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !runningJob.finished else { return }
         runningJob.uploadInFlight -= 1
@@ -550,6 +565,11 @@ final class BearyPublishCenter {
             // 回包校验已在 BearyImageUploadAttempt 内完成（key 缺失／
             // 附带实况时 liveKey 缺失按失败，见 .failure 分支）。
             runningJob.uploadResults[index] = uploaded.key
+            // 入库 dims（补修组C）：上传实测宽高按下标记下，组装时
+            // 按终态 key 写进条目 imgDims。
+            if width > 0, height > 0 {
+                runningJob.uploadDims[index] = [width, height]
+            }
             if let liveKey = uploaded.liveKey {
                 runningJob.uploadLiveResults[index] = liveKey
             }
@@ -628,6 +648,13 @@ final class BearyPublishCenter {
         }
         runningJob.imageKeys = keys
         runningJob.liveVideos = liveVideos
+        var imgDims: [String: [Int]] = [:]
+        for index in keys.indices {
+            if let dims = runningJob.uploadDims[index], dims.count >= 2, dims[0] > 0, dims[1] > 0 {
+                imgDims[keys[index]] = dims
+            }
+        }
+        runningJob.imgDims = imgDims
         runPost(runningJob)
     }
 
@@ -786,6 +813,7 @@ final class BearyPublishCenter {
             locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
             locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
             liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
+            imgDims: runningJob.imgDims.isEmpty ? nil : runningJob.imgDims,
             visibility: snapshot.visibility,
             tags: snapshot.tags,
             date: snapshot.date,
@@ -1570,6 +1598,10 @@ final class BearyPublishCenter {
         var liveVideos: [String: String] = [:]
         var uploadResults: [Int: String] = [:]
         var uploadLiveResults: [Int: String] = [:]
+        /// 入库 dims（补修组C）：下标 -> [宽, 高]，上传实测／已有
+        /// key 量文件头；finishUploadsAndPost 按终态 key 组 imgDims。
+        var uploadDims: [Int: [Int]] = [:]
+        var imgDims: [String: [Int]] = [:]
         var uploadStarted = 0
         var uploadInFlight = 0
         var uploadFinished = 0
@@ -1938,6 +1970,17 @@ extension BearyPublishCenter {
         if let voiceKey { hashKeys.append(voiceKey) }
         for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
             guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
+        }
+        // 入库 dims 补齐（补修组C）：哈希 key 原样保留／原图带旧
+        // key／本地文件解不出 UIImage 等分支上面没记 dims 的，落盘
+        // 前按本机媒体文件头量一次；无本地字节的 server key 量不
+        // 到、留空（首帧回落实测缓存／280）。
+        for key in imageKeys where imgDims[key] == nil {
+            if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
+               let size = BearyImagePrep.pixelSize(ofFileAt: url),
+               size.width > 0, size.height > 0 {
+                imgDims[key] = [size.width, size.height]
+            }
         }
         let createdAt = Self.localOnlyCreatedAtMs(snapshot: snapshot)
         var dict: [String: Any] = [

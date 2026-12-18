@@ -83,7 +83,7 @@ extension BearyLANSync {
         locationLatitude: Double?, locationLongitude: Double?,
         locationCountry: String?, locationRegion: String?, locationCity: String?,
         locationStreet: String?, temperature: Int?,
-        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        liveVideos: [String: String]?, imgDims: [String: [Int]]?, visibility: String?, tags: [String]?,
         date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
         uploadProgress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
@@ -96,7 +96,7 @@ extension BearyLANSync {
             locationLongitude: locationLongitude, locationCountry: locationCountry,
             locationRegion: locationRegion, locationCity: locationCity,
             locationStreet: locationStreet, temperature: temperature,
-            liveVideos: liveVideos, visibility: visibility, tags: tags,
+            liveVideos: liveVideos, imgDims: imgDims, visibility: visibility, tags: tags,
             date: date, timeZoneName: timeZoneName, video: video, publishQuote: publishQuote
         )
         sendRequest(op: Self.opPublishEntry, payload: body) { result in
