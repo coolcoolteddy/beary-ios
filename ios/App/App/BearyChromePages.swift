@@ -341,6 +341,15 @@ extension BearyChromeViewController {
             // 在此停景深封面与节日墙纸（淡入完成回调里同款调用）。
             stopCoverMotionForLeavingPage(previousPage)
         } else if let outgoing = outgoingView, outgoing !== incomingView {
+            // 离搜索不交叉淡出（148 真机反馈）：搜索页在目标页上淡出
+            // 0.25s 会闪过一层淡淡的搜索内容残影（返回钮与左滑返回
+            // 完成同路）；搜索页立即隐藏，只淡入目标页。
+            if previousPage == .search {
+                outgoing.isHidden = true
+                outgoing.alpha = 1
+                outgoing.transform = .identity
+                stopCoverMotionForLeavingPage(previousPage)
+            }
             // alpha／位移起点只给真隐藏的入场页预置；在途反向切回的页
             // 保持当前呈现帧（动画外改 alpha／transform 会 snap），
             // 动画块内回 alpha 1／identity 即沿返回方向继续移动。
@@ -355,8 +364,10 @@ extension BearyChromeViewController {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
                 incomingView.alpha = 1
                 incomingView.transform = .identity
-                outgoing.alpha = 0
-                outgoing.transform = CGAffineTransform(translationX: -shift, y: 0)
+                if previousPage != .search {
+                    outgoing.alpha = 0
+                    outgoing.transform = CGAffineTransform(translationX: -shift, y: 0)
+                }
             }) { finished in
                 // 快速连续切页时：离场页若已被重新亮起（即当前页），不隐藏、不复位；
                 // 入场页若已不是当前页，不强制拉回 alpha=1（由它自己的离场动画收尾）。
