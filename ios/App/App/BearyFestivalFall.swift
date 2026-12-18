@@ -880,14 +880,14 @@ enum BearyChristmasHat {
 /// 圣诞积雪（2026-12-16 Li 定 v7 深／v8 浅）：节日期间日期整块、
 /// 底栏胶囊与右下「+」顶一层厚雪堆（2026-12-16 晚优化：
 /// 按 v7/v8 预览加厚多峰、上下描边、底部浅蓝阴影、两端垂边；
-/// 「+」用专用雪团 christmas_snow_fab 不拉伸），稀疏雪花飘 5 秒停。
+/// 「+」用专用雪团 christmas_snow_fab 不拉伸），雪花飘 7 秒停。
 /// 判定与圣诞帽同源（BearyChristmasHat.isChristmasPeriod，含开发者
 /// 「节日期间」开关）；过期自动恢复。积雪是正式资产
 /// christmas_snow_cap（深浅两版、中间可拉伸），雪花用官方圣诞
 /// 表情 snowflakecrystal 静帧。减动效只留静态积雪、不飘雪花。
 /// 三方合版（主代理＋DeepSeek 1214＋Gemini Argon）：积雪层不挡
 /// 触摸、回前台／跨天重算、雪花与节日飘落互斥、单次冷启动只飘
-/// 一次（开发者强制时每次进页可再飘，方便测）。
+/// 一轮，滑动／点按可收掉本轮。
 final class BearyChristmasSnowCapView: UIImageView {
     init(frame: CGRect, fab: Bool = false) {
         super.init(frame: frame)
@@ -898,7 +898,7 @@ final class BearyChristmasSnowCapView: UIImageView {
         if fab {
             image = UIImage(named: "christmas_snow_fab")
         } else {
-            let capInset: CGFloat = 44
+            let capInset: CGFloat = 28
             image = UIImage(named: "christmas_snow_cap")?
                 .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: capInset, bottom: 0, right: capInset),
                                 resizingMode: .stretch)
@@ -967,10 +967,10 @@ final class BearyChristmasSnowCapView: UIImageView {
     }
 }
 
-/// 稀疏雪花覆盖层：14 片官方雪花静帧慢落轻晃，5 秒淡出移除；
+/// 雪花覆盖层：26 片官方雪花静帧慢落轻晃，7 秒淡出移除；
 /// 不挡触摸，滑动／点按由宿主 dismiss。减动效不挂载（判定层拦）。
 final class BearyChristmasSnowOverlayView: UIView {
-    static let totalDuration: TimeInterval = 5.0
+    static let totalDuration: TimeInterval = 7.0
     private var flakeViews: [BearyEmoteView] = []
     private var cleanupWorkItem: DispatchWorkItem?
     private var didStart = false
@@ -1012,9 +1012,11 @@ final class BearyChristmasSnowOverlayView: UIView {
         }
         // 确定性布局：横向铺开、大小错落、延迟错开，不用随机源。
         let fractions: [CGFloat] = [0.08, 0.2, 0.33, 0.46, 0.58, 0.7, 0.82, 0.92,
-                                    0.14, 0.39, 0.52, 0.76, 0.27, 0.64]
+                                    0.14, 0.39, 0.52, 0.76, 0.27, 0.64,
+                                    0.05, 0.17, 0.3, 0.43, 0.55, 0.67, 0.79, 0.89,
+                                    0.11, 0.36, 0.49, 0.73]
         for (index, fraction) in fractions.enumerated() {
-            let size: CGFloat = index % 3 == 0 ? 22 : (index % 3 == 1 ? 16 : 13)
+            let size: CGFloat = index % 3 == 0 ? 26 : (index % 3 == 1 ? 19 : 15)
             let flake = BearyEmoteView(key: "snowflakecrystal", animated: false)
             flake.isUserInteractionEnabled = false
             flake.isAccessibilityElement = false
@@ -1031,7 +1033,7 @@ final class BearyChristmasSnowOverlayView: UIView {
 
     private func animateFlake(_ flake: BearyEmoteView, fraction: CGFloat, index: Int) {
         let startY = bounds.height * 0.06
-        let endY = bounds.height * (0.42 + 0.05 * CGFloat(index % 4))
+        let endY = bounds.height * (0.78 + 0.05 * CGFloat(index % 4))
         let baseX = bounds.width * fraction
         let sway: CGFloat = index % 2 == 0 ? 9 : -7
         let samples = 24
@@ -1043,9 +1045,9 @@ final class BearyChristmasSnowOverlayView: UIView {
             positions.append(NSValue(cgPoint: CGPoint(x: x, y: y)))
         }
         flake.center = CGPoint(x: baseX, y: startY)
-        let delay = Double(index % 7) * 0.28
+        let delay = Double(index % 9) * 0.32
         let begin = CACurrentMediaTime() + delay
-        // 每片时长扣掉延迟，全部在 5 秒内落完淡出，不被清理掐断。
+        // 每片时长扣掉延迟，全部在 7 秒内落完淡出，不被清理掐断。
         let flakeDuration = Self.totalDuration - delay
         let position = CAKeyframeAnimation(keyPath: "position")
         position.values = positions
@@ -1055,7 +1057,7 @@ final class BearyChristmasSnowOverlayView: UIView {
         position.isRemovedOnCompletion = false
         flake.layer.add(position, forKey: "christmasSnowPosition")
         let opacity = CAKeyframeAnimation(keyPath: "opacity")
-        opacity.values = [0, 0.6, 0.6, 0]
+        opacity.values = [0, 0.9, 0.9, 0]
         opacity.keyTimes = [0, 0.12, 0.8, 1]
         opacity.duration = flakeDuration
         opacity.beginTime = begin
@@ -1087,18 +1089,14 @@ final class BearyChristmasSnowOverlayView: UIView {
 }
 
 enum BearyChristmasSnow {
-    /// 单次冷启动只飘一次；开发者强制节日期间时不记账、每次进页
-    /// 都可飘（方便测，与节日飘落开发者口径一致）。
-    private static var hasSnowedThisSession = false
-
+    /// 每次进时间线都飘一轮（2026-12-18 Li 真机：没看到飘雪——
+    /// 原口径单次冷启动只飘一次，首轮被滑动／点按收掉或错过 5 秒
+    /// 就再也看不到）。滑动／点按仍可收掉本轮，下次进页再飘。
     @discardableResult
     static func showSnowIfNeeded(in host: UIView) -> BearyChristmasSnowOverlayView? {
         guard BearyChristmasHat.isChristmasPeriod,
               !UIAccessibility.isReduceMotionEnabled,
               host.bounds.width > 0, host.bounds.height > 0 else { return nil }
-        let devForced = BearyFestivalPeriodDevOverride.isOn
-        guard devForced || !hasSnowedThisSession else { return nil }
-        if !devForced { hasSnowedThisSession = true }
         let overlay = BearyChristmasSnowOverlayView(frame: .zero)
         overlay.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(overlay)

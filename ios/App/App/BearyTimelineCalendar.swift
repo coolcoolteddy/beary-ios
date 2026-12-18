@@ -452,6 +452,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 切换（展开/收起）；同模式切月/切周是高频翻页，新格直显，
     /// 不再每翻一页播一轮 0.03 步进封顶 0.24＋normal 的近 0.5s 错峰。
     private var lastRenderedMode: ViewMode?
+    /// 卡内顶距约束：圣诞期间加大给积雪留头顶空间（见 init 积雪段）。
+    private var outerTopConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -632,8 +634,17 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 视觉空 38→26（表头栈顶 12→4＋卡内顶 8→4），日期行到
         // 日记日期 42→26（网格后距 8→0＋卡内底 8→0），共省 28；
         // 日历内部星期/日期行与热区不动，左右 16 不动。
+        // 圣诞积雪头顶空间：本卡 layer.masksToBounds 裁剪，积雪
+        // 探出卡顶的部分会被切掉（2026-12-18 Li 真机：顶部积雪
+        // 截断）；节日期间卡内顶距加大一档，雪堆完整落在卡内，
+        // 非节日期间保持收紧口径不变。
+        let outerTop = outer.topAnchor.constraint(
+            equalTo: topAnchor,
+            constant: BearyChristmasHat.isChristmasPeriod
+                ? BearySpace.xs + BearySpace.lg : BearySpace.xs)
+        outerTopConstraint = outerTop
         NSLayoutConstraint.activate([
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
+            outerTop,
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
             outer.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -641,9 +652,19 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         ])
         // 圣诞积雪（2026-12-16 Li 定 v7/v8）：日期整块——年月标题与
         // 本月篇数顶各一层厚雪堆，节日期间显、过期藏，不挡触摸、
-        // 底边垂进标题顶 6pt 顺弧包边（同 v7/v8 预览）。判定与刷新在积雪层内。
-        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 20, overlap: 6)
-        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 16, overlap: 4)
+        // 底边垂进标题顶顺弧包边（同 v7/v8 预览）。判定与刷新在积雪层内；
+        // 雪堆探出标题顶的量靠上方 outerTop 的节日期间顶距容纳。
+        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 22, overlap: 8)
+        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 18, overlap: 6)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshSnowHeadroom),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshSnowHeadroom),
+            name: UIApplication.significantTimeChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshSnowHeadroom),
+            name: UserDefaults.didChangeNotification, object: nil)
 
         // 横滑切周/切月走跟手拖拽识别器（calendarPan，见 handleCalendarPan）：
         // 轻扫识别器是离散触发、手指离开后才换页；跟手要 1:1 全程驱动，
@@ -680,6 +701,20 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             calendarFailedRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
             calendarFailedRow.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    /// 节日期间进出时对齐卡内顶距（积雪头顶空间）；UserDefaults
+    /// 通知在写入方线程同步回调，非主线程转投主线程（同积雪层口径）。
+    @objc private func refreshSnowHeadroom() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.refreshSnowHeadroom() }
+            return
+        }
+        let target: CGFloat = BearyChristmasHat.isChristmasPeriod
+            ? BearySpace.xs + BearySpace.lg : BearySpace.xs
+        if outerTopConstraint?.constant != target {
+            outerTopConstraint?.constant = target
+        }
     }
 
     required init?(coder: NSCoder) {
