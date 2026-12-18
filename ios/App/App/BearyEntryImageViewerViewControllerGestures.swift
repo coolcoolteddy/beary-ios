@@ -243,9 +243,10 @@ extension BearyEntryImageViewerViewController {
         if pinchActive == true {
             return
         }
-        // 翻页动画中再拖：.began 即定格交接（状态已提交），随后 1:1 跟手。
+        // 翻页动画中再拖：.began 按呈现值接续交接（状态已提交），
+        // panTx0 记抓取偏移，随后 1:1 跟手，不瞬跳终位。
         if sender.state == .began {
-            finalizePendingPageTurn()
+            grabPendingPageTurn()
         } else if isNavigating == true {
             return
         }
@@ -273,14 +274,15 @@ extension BearyEntryImageViewerViewController {
                 // 上下对称，图跟手指走，进度取位移绝对值。横向分量冻在
                 // 仲裁值（≤12pt，不复位，避免仲裁瞬间横跳），松手回弹时一并归零。
                 hideNeighbor()
-                ty = translation.y
+                ty = panTy0 + translation.y
                 applyTransform(animated: false)
                 applyDismissDragProgress(abs(ty) / 320)
                 scale = dismissDragScale(forProgress: abs(ty) / 320)
             } else if panMode == 1 {
                 // 横向翻页跟手，只跟横向；相邻图同步贴在边上跟手（见 updateNeighbor）。
                 // 纵向分量冻在仲裁值（≤12pt，不复位，避免仲裁瞬间纵跳），松手回弹时一并归零。
-                tx = translation.x
+                // panTx0 为起手偏移：静止起手为 0，翻页中途抓取为呈现偏移。
+                tx = panTx0 + translation.x
                 updateNeighbor(forDragX: tx)
                 applyTransform(animated: false)
             } else {
@@ -288,8 +290,8 @@ extension BearyEntryImageViewerViewController {
                 // 翻页；定向后不再改向），但仲裁前图已按手指位移 1:1 跟手
                 // （tx/ty 即累计位移），不再静止等 12pt 再跳到手指位置；
                 // 仲裁瞬间不复位正交分量，锁定后只跟锁定轴——全程无跳变。
-                tx = translation.x
-                ty = translation.y
+                tx = panTx0 + translation.x
+                ty = panTy0 + translation.y
                 if max(abs(translation.x), abs(translation.y)) > 12 {
                     if abs(translation.y) > abs(translation.x) {
                         panMode = 2
@@ -307,6 +309,11 @@ extension BearyEntryImageViewerViewController {
                         applyTransform(animated: false)
                     }
                 } else {
+                    // 翻页中途抓取时相邻槽里是旧图且已在屏上，仲裁期
+                    // 也同步跟手，不等横向锁定才跳到贴边位置。
+                    if neighborIndex != nil {
+                        updateNeighbor(forDragX: tx)
+                    }
                     applyTransform(animated: false)
                 }
             }
@@ -361,7 +368,12 @@ extension BearyEntryImageViewerViewController {
             // 阈值，不误触；每 pan 只 navigate 一次，不串页。
             let velocity = sender.velocity(in: view)
             let flickPages = abs(velocity.x) > 700 && abs(velocity.x) > abs(velocity.y) * 1.5
-            let distancePages = abs(totalDx) > 60 && abs(totalDx) > abs(totalDy) * 1.5
+            // 翻页中途抓取后松手：当前偏移已过翻页阈值且手指朝偏移
+            // 方向推过仲裁距离，即按偏移方向翻回/续翻，不必再拖满
+            // 60pt；抓取后反向拖回中心区则落入下方回弹，目标图居中。
+            let positionPages = abs(tx) > 60 && abs(totalDx) > 12
+                && (tx > 0) == (totalDx > 0) && abs(totalDx) > abs(totalDy) * 1.5
+            let distancePages = (abs(totalDx) > 60 && abs(totalDx) > abs(totalDy) * 1.5) || positionPages
             // 取消态不翻页：只有正常松手（.ended）才进翻页判断，距离
             // （>60）与速度（>700）阈值不变；取消态落入下方 else 回弹
             // 分支，恢复当前位置、相邻图同步退回屏外再隐藏（与纵向
@@ -370,10 +382,16 @@ extension BearyEntryImageViewerViewController {
             // navigate 请求续页（navigate 内单张分支只请求、不翻页）；
             // 向后滑或确认末页时仍走下方回弹。位移达标按位移方向，
             // 快甩达标按末速度方向。
-            let direction = distancePages ? (totalDx < 0 ? 1 : -1) : (velocity.x < 0 ? 1 : -1)
+            let direction = distancePages
+                ? ((positionPages && abs(totalDx) <= 60) ? (tx < 0 ? 1 : -1) : (totalDx < 0 ? 1 : -1))
+                : (velocity.x < 0 ? 1 : -1)
+            // 抓取偏移未拖回中心区时，朝目标方向的拖动/快甩只代表
+            // 把目标图拉向中心，不许误判成再翻一页；回弹弹簧带松手
+            // 速度把目标图送居中。静止起手 panTx0 为 0，不受此限。
+            let directionAllowed = panTx0 == 0 || (direction == 1 ? tx < 60 : tx > -60)
             let singlePhotoForwardRequest = imageKeys.count == 1 && direction == 1
                 && (hasMorePages || isRequestingMorePages)
-            if sender.state == .ended && (imageKeys.count > 1 || singlePhotoForwardRequest) && (distancePages || flickPages) {
+            if sender.state == .ended && (imageKeys.count > 1 || singlePhotoForwardRequest) && (distancePages || flickPages) && directionAllowed {
                 navigate(direction: direction, velocityX: velocity.x)
             } else {
                 // 横向弹回：本分支要同步驱动相邻图，不能走 applyTransform

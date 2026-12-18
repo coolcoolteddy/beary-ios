@@ -257,6 +257,39 @@ extension BearyEntryImageViewerViewController {
         finish()
     }
 
+    /// 翻页滑入中途被手指抓取：先记下两图呈现偏移，再走交接收尾
+    /// 把目标图换到主槽，随后把主槽偏移接回目标图呈现位置、旧图
+    /// 按呈现位置贴回相邻槽。手指从抓到的那一帧继续 1:1 跟手，
+    /// 不瞬跳终位；松手判定凭 pan 基线与当前偏移（见 panChanged）。
+    /// 目标已被撤走时收尾走 abortStalePageTurn，不接回呈现偏移。
+    func grabPendingPageTurn() {
+        guard pendingPageTurnFinish != nil else { return }
+        let width = pageWidthValue()
+        let presentedImageTx = imageView.layer.presentation()?.transform.m41 ?? imageView.transform.tx
+        let presentedNeighborTx = neighborImageView.layer.presentation()?.transform.m41 ?? neighborImageView.transform.tx
+        let turnDirection = neighborDirection
+        let oldImage = imageView.image
+        let targetKey = imageKeys.indices.contains(currentIndex) ? imageKeys[currentIndex] : nil
+        finalizePendingPageTurn()
+        guard let targetKey = targetKey,
+              imageKeys.indices.contains(currentIndex),
+              imageKeys[currentIndex] == targetKey else { return }
+        scale = 1
+        tx = min(max(presentedNeighborTx, -width), width)
+        ty = 0
+        applyTransform(animated: false)
+        if imageKeys.count > 1, turnDirection != 0, let oldImage = oldImage {
+            let oldIndex = (currentIndex - turnDirection + imageKeys.count) % imageKeys.count
+            if oldIndex != currentIndex {
+                neighborIndex = oldIndex
+                neighborDirection = -turnDirection
+                neighborImageView.image = oldImage
+                neighborImageView.isHidden = false
+                neighborImageView.transform = CGAffineTransform(translationX: presentedImageTx, y: 0)
+            }
+        }
+    }
+
     func navigate(direction: Int, velocityX: CGFloat = 0) {
         // 上一页滑入未完又翻：先定格交接再起新页，不吞手势。
         finalizePendingPageTurn()
