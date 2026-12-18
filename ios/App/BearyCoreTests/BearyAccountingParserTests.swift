@@ -31,6 +31,14 @@ final class BearyAccountingParserTests: XCTestCase {
         XCTAssertEqual(summary?.hasEntries, false)
     }
 
+    func testPlaceholderUnderscoresAroundAmountCounted() {
+        // 模板占位没删干净：数字贴着下划线也计，纯占位仍不计。
+        let body = "\(open)\n- \(lunch) ¥____35\n- \u{4EA4}\u{901A} 12____\(yuan)\n- \u{8D2D}\u{7269} ¥____\n\(close)"
+        let summary = BearyAccountingParser.summarize(body)
+        XCTAssertEqual(summary?.expenseCents, 4700)
+        XCTAssertEqual(summary?.entryCount, 2)
+    }
+
     func testFullwidthVariants() {
         // 全角符号/数字/逗号/小数点/空格
         let body = "\(open)\n\u{FF0D}\u{3000}\(lunch)\u{3000}\u{FFE5}\u{FF11}\u{FF0C}\u{FF12}\u{FF13}\u{FF14}\u{FF0E}\u{FF15}\u{FF10}\n\u{FF0B} \(salary) \u{FF15}\u{FF10}\u{FF10}\u{FF10}\(yuan)\n\(close)"
@@ -79,8 +87,13 @@ final class BearyAccountingParserTests: XCTestCase {
     }
 
     func testInvalidAmountsIgnored() {
-        let body = "\(open)\n- a ¥1.234\n- b ¥-5\n- c ¥12__\n- d ¥10\n\(close)"
+        let body = "\(open)\n- a ¥1.234\n- b ¥-5\n- d ¥10\n\(close)"
         XCTAssertEqual(BearyAccountingParser.summarize(body)?.expenseCents, 1000)
+    }
+
+    func testPlaceholderUnderscoresIgnored() {
+        let body = "\(open)\n- a ¥____35\n- b 12____\u{5143}\n- c ¥____\n\(close)"
+        XCTAssertEqual(BearyAccountingParser.summarize(body)?.expenseCents, 4700)
     }
 
     func testFormatCents() {

@@ -3,7 +3,7 @@ import Foundation
 // ===== 记账算法（2026-12-17 Li 定：模板+公式一起做）=====
 // 只扫…（英文 [Accounting]…[/Accounting]）区间内
 // 行首 -（支出）/+（收入）的行，金额须带 ¥/￥ 前缀或 元 后缀；
-// 裸数字、日期、合计行、一行多金额、占位 ¥____ 一律不计。
+// 裸数字、日期、合计行、一行多金额、纯占位 ¥____ 一律不计；占位下划线贴着数字时剥掉兼容。
 // 金额全程以「分」整数算，展示再除回，浮点误差不进账。
 // 纯本地、只读正文副本（全角归一不写回）。测试 target 只编本文件，
 // 不碰 UIKit/SessionManager。
@@ -67,7 +67,8 @@ return nil
 for keyword in ["\u{5408}\u{8BA1}", "\u{603B}\u{8BA1}", "\u{7ED3}\u{4F59}", "\u{6C47}\u{603B}", "Total", "Balance"] where rest.contains(keyword) {
 return nil
 }
-let amounts = findAmounts(in: rest)
+// 模板占位下划线兼容：¥____25 / ¥25____ 都按 ¥25 计，用户填数字不用先删杠；纯占位 ¥____ 剥后无金额仍不计。
+let amounts = findAmounts(in: rest.replacingOccurrences(of: "_", with: ""))
 guard amounts.count == 1, let cents = amounts.first else { return nil}
 return (first == "+", cents)
 }
