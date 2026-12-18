@@ -17,12 +17,10 @@ extension BearyTimelineViewController {
         // 自定义下拉刷新进行中不改写（消息页同款守卫）：刷新中内边距是基线 +84，
         // 容器重发顶距会打断指示器。
         guard !isCustomPullRefreshing else { return }
-        // 同步缝线不恒占（Li 2026-12-17 点头，覆盖 12-16 恒预留）：
-        // 展示时顶距多 36 推开内容，平时 0 不留空；滚离顶部时
-        // 偏移不动、阅读位置锚定，缝线位移补偿在 chrome 侧。
-        let seamHeight = SceneDelegate.chrome?.syncSeamOccupiedHeight ?? 0
-        let top = view.safeAreaInsets.top + (visible ? 60 + seamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
-        refreshFailedBannerTopConstraint?.constant = (visible ? 60 + seamHeight : 0) + BearyDeveloperMode.shared.devBannerInset
+        // 同步缝线覆盖式浮层（Li 2026-12-18 点头，覆盖 12-17
+        // 不恒占推挤）：顶距恒为顶栏高，缝线显隐不推内容。
+        let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
@@ -982,7 +980,7 @@ extension BearyTimelineViewController {
 
     /// 下拉进度驱动同步缝线（Li 2026-12-16）：不画刷新图标/转圈，
     /// 拉动比例（手指行程/140pt 阈值）直接驱动顶栏缝线橙墨从两边
-    /// 往中间画；比例不封顶，超过 1 的部分是过拉（缝线放大＋音效，
+    /// 往中间画；比例不封顶，超过 1 的部分是过拉（缝线原地形变＋音效，
     /// 宿主侧换算）。未过阈值松手由 scrollViewDidEndDragging 回弹
     /// 恢复状态机。同步中/首屏加载中不画进度（不重复触发）。
     func updateCustomPullIndicator() {
