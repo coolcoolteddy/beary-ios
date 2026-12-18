@@ -430,19 +430,55 @@ enum BearyProfileAssetsStore {
         return generated
     }
 
+    /// 解码缓存（补修组 D）：set() 是列表行热路径——黄脸识别每行
+    /// 经 ownDoodlesSlug 问头像哈希（#3780），此前每行把整集
+    /// （头像＋表情＋评论记录）从 UserDefaults 读出再 JSON 解码一遍，
+    /// slug 缓存被解码抵消。缓存以原始字节校验：字节未变直接回
+    /// 上次解码结果（值类型 COW 拷贝），字节变了才重解码；外部
+    /// 直写/清掉该 key（测试、清数据）字节对不上自动失效，不钉死
+    /// 旧集。save 同步更新缓存，本进程写入不回读。独立锁：set()
+    /// 常在 mutationLock 内被调用，不能共用同一把非递归锁；
+    /// 锁序恒 mutationLock -> cacheLock，set() 只取 cacheLock。
+    private static var cachedSetData: Data?
+    private static var cachedSet: BearyProfileAssetsSet?
+    private static let cacheLock = NSLock()
+
     /// 该账号的记录集；无记录／损坏一律回空集（头像远古空记录），
     /// 不抛错、不覆盖——下一次 applyRemote／本地设置会重写整集。
     static func set(accountId: Int) -> BearyProfileAssetsSet {
-        guard let data = UserDefaults.standard.data(forKey: key(accountId: accountId)),
+        let data = UserDefaults.standard.data(forKey: key(accountId: accountId))
+        cacheLock.lock()
+        if data == cachedSetData, let cached = cachedSet {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        guard let data,
               let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else {
+            cacheLock.lock()
+            cachedSetData = data
+            cachedSet = .empty
+            cacheLock.unlock()
             return .empty
         }
+        cacheLock.lock()
+        // 并发下后写者胜：只缓存与本次字节对应的结果，字节已被
+        // save 换掉时下次调用校验对不上会重解码，不会读到错集。
+        if cachedSetData == nil || cachedSetData == data {
+            cachedSetData = data
+            cachedSet = decoded
+        }
+        cacheLock.unlock()
         return decoded
     }
 
     private static func save(_ set: BearyProfileAssetsSet, accountId: Int) {
         guard let data = try? JSONEncoder().encode(set) else { return }
         UserDefaults.standard.set(data, forKey: key(accountId: accountId))
+        cacheLock.lock()
+        cachedSetData = data
+        cachedSet = set
+        cacheLock.unlock()
     }
 
     private static func postChanged() {
