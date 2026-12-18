@@ -352,6 +352,11 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 不 finish 交互式过渡（页面实际并未关闭）。
     private var dismissRejected = false
 
+    /// 本次拖动的基线偏移：.began 时呈现层实际偏移（复位弹簧未跑完
+    /// 又开拖时模型值已是 0、画面还在半路）。后续 .changed/.ended 的
+    /// 有效偏移＝基线＋手指位移，抓取不跳回 0 再跟手。
+    private var dragBaselineOffset: CGFloat = 0
+
     /// R14 P2-13：提前准备好的返回目标底层画面。全屏 modal 下 presenting
     /// 方的 view 在呈现完成后已不在窗口层级里，旧代码要等正式退场
     /// （animator dismiss 分支）才 insertSubview(toView)，故拖动全程滑开
@@ -480,10 +485,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         }
         // 底层画面已在别处（正走退场转场、已被容器接管）时不动它。
         guard underlying.window == nil else { return }
-        // 新一拖取代未跑完的复位弹簧：先把视图归位再插。
-        if presented.view.transform != .identity {
-            presented.view.transform = .identity
-        }
+        // 新一拖取代未跑完的复位弹簧：presented 的呈现偏移已由
+        // captureDragBaseline 定格为基线，不归位（归位即跳变）。
         if !UIAccessibility.isReduceMotionEnabled {
             // 视差：后页带着 present 残留的 -shift；先归位再定帧，否则
             // frame 会把 -shift 吃掉（中心被顶出去，视觉上回到 0）。
@@ -537,7 +540,10 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         // 800pt/s 甩速实际要 1600pt/s）。底 sheet 同款量在 container 里。
         // 呈现容器的 superview 是不动的，取它；取不到时退回 view（旧口径）。
         let referenceView = view.superview ?? view
-        let progress = min(max(pan.translation(in: referenceView).x / width, 0), 1)
+        let translationX = pan.translation(in: referenceView).x
+        // .began 时尚无本次基线（progress 不用）；其余状态有效偏移含基线。
+        let effectiveOffset = pan.state == .began ? translationX : dragBaselineOffset + translationX
+        let progress = min(max(effectiveOffset / width, 0), 1)
         switch pan.state {
         case .began:
             if let shouldAllow = shouldAllowInteractiveDismiss, !shouldAllow() {
@@ -559,16 +565,20 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 }
                 completionMode = true
                 interaction = nil
+                captureDragBaseline(view: view, width: width)
                 // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
                 prepareUnderlyingView(for: presented)
+                syncParallaxToBaseline(width: width)
                 return
             }
             completionMode = false
             interaction = nil
+            captureDragBaseline(view: view, width: width)
             // 1:1 跟手改版：不再启动交互式过渡（弹簧曲线会让页面比手快）；
             // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
-            // .changed 直接按手指位移改视图 transform，松手过阈值再走正常 dismiss。
+            // .changed 直接按基线＋手指位移改视图 transform，松手过阈值再走正常 dismiss。
             prepareUnderlyingView(for: presented)
+            syncParallaxToBaseline(width: width)
             // 共享转场：底层画面与锚点恢复就绪后再现查源卡／详情首图，
             // 条件全满足才起飞（完成模式／被拒不飞，降级纯视差）。
             beginSharedFlightIfEligible(presented: presented, width: width)
@@ -581,7 +591,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // 1:1 跟手：视图随手指右移（只向右，不向左出屏）。完成模式与普通模式同款。
             // 位移取在不动的 referenceView 坐标系里（见 handler 顶部注释），
             // 取在被拖动的 view 自身坐标系里只有一半。
-            view.transform = CGAffineTransform(translationX: max(pan.translation(in: referenceView).x, 0), y: 0)
+            view.transform = CGAffineTransform(translationX: max(effectiveOffset, 0), y: 0)
             // 视差：后页按同一进度归位（-shift → 0）、遮罩同步淡出
             // （0.045 → 0）；前页 1:1 跟手指，后页速度约前页的九分之一。
             if !UIAccessibility.isReduceMotionEnabled, underlyingViewPrepared, let underlying = preparedUnderlyingView {
@@ -623,6 +633,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 completionMode = false
                 return
             }
+            // 松手帧与画面对齐：有效偏移（含基线）写回模型，退场／复位
+            // 弹簧从手指实际停处接管，不从旧模型值起播。
+            view.transform = CGAffineTransform(translationX: max(effectiveOffset, 0), y: 0)
             let velocity = pan.velocity(in: referenceView).x
             // 根据甩的速度判断返回（2026-12-13 Li 定，覆盖此前不看甩速）：
             // 慢拖过约三成（0.3，2026-12-07 由 0.5 改）完成；轻甩速度够快
@@ -674,6 +687,27 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         }
     }
 
+    /// .began 定格基线：停复位动画、呈现偏移写回模型，后续跟手叠加。
+    private func captureDragBaseline(view: UIView, width: CGFloat) {
+        let presentedTx = view.layer.presentation()?.transform.m41 ?? view.transform.tx
+        dragBaselineOffset = min(max(presentedTx, 0), width)
+        view.layer.removeAllAnimations()
+        view.transform = CGAffineTransform(translationX: dragBaselineOffset, y: 0)
+    }
+
+    /// 后页视差／遮罩同步到基线进度（停其复位动画，不与跟手打架）。
+    private func syncParallaxToBaseline(width: CGFloat) {
+        guard !UIAccessibility.isReduceMotionEnabled,
+              underlyingViewPrepared, let underlying = preparedUnderlyingView else { return }
+        let progress = min(max(dragBaselineOffset / width, 0), 1)
+        let shift = parallaxShift(for: width)
+        underlying.layer.removeAllAnimations()
+        underlying.transform = CGAffineTransform(translationX: -shift * (1 - progress), y: 0)
+        let dim = parallaxDimView(in: underlying).view
+        dim.layer.removeAllAnimations()
+        dim.alpha = BearyParallax.dimAlpha * (1 - progress)
+    }
+
     /// 边缘拖动开拖起飞：现查源卡（底层画面已插入、锚点已恢复）与详情
     /// 首图，任一不满足（原卡滚出屏／复用、详情不在顶部、多图、比例不
     /// 接近、减动效）即不飞，本次拖动纯视差。上一轮取消飞回未跑完又开
@@ -690,7 +724,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 }
                 element.container.layer.removeAllAnimations()
             }
-            flight.progress = 0
+            flight.apply(progress: min(max(dragBaselineOffset / width, 0), 1))
             return
         }
         guard let sources = sharedHeroSourceProvider?(), !sources.isEmpty,
@@ -704,7 +738,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         let detailOrigin = CGPoint(x: presented.view.frame.origin.x - presented.view.transform.tx, y: presented.view.frame.origin.y)
         guard let flight = bearyMakeSharedFlight(sources: sources, targets: targets, sourceRestFrames: restFrames, detailOrigin: detailOrigin, pageWidth: width) else { return }
         activeFlight = flight
-        flight.begin(in: presented.view, at: 0)
+        flight.begin(in: presented.view, at: min(max(dragBaselineOffset / width, 0), 1))
     }
 
     /// 取消／未过阈值：页／飞图／后页／压暗同一弹簧块原路飞回，跑完同帧
@@ -716,7 +750,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         let duration = max(BearyParallax.duration, BearyMotion.screen * TimeInterval(flight.progress))
         let shift = parallaxShift(for: width)
         let underlying = underlyingViewPrepared ? preparedUnderlyingView : nil
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             view.transform = .identity
             flight.apply(progress: 0)
             if let underlying = underlying {
@@ -737,7 +771,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         guard !UIAccessibility.isReduceMotionEnabled,
               underlyingViewPrepared, let underlying = preparedUnderlyingView else { return }
         let shift = parallaxShift(for: width)
-        UIView.animate(withDuration: BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
+        UIView.animate(withDuration: BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             underlying.transform = CGAffineTransform(translationX: -shift, y: 0)
             parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha
         })
@@ -749,7 +783,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 取消／失败无有效松手速度，调用方不传（默认 0）。
     private func resetCompletionFollow(view: UIView, initialSpringVelocity: CGFloat = 0) {
         guard view.transform != .identity else { return }
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             view.transform = .identity
         })
     }
