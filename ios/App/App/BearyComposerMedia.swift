@@ -642,9 +642,9 @@ extension BearyComposerViewController {
 
 
     /// 语音行：视频行之后、内容栈内（无录音时隐藏、不占位）。
-    /// 行内只有已录完的播放行（黑圆播放钮＋录音名＋进度条＋左右时长）
-    /// ＋移除；录音中的录音条不在这里，贴在工具栏下方
-    /// （见 voiceRecordingBarContainer 与 setVoiceRecordingBarVisible）。
+    /// 行内只有已录完的播放行（播放钮＋静置曲线＋左右时长）＋移除；
+    /// 录音全程在弹窗三态里（见 BearyVoiceRecordSheetViewController），
+    /// 录好了的播放卡关闭时飞进本行落定。
     func buildVoiceRow() {
         voiceRowView.axis = .horizontal
         voiceRowView.spacing = BearySpace.sm
@@ -655,10 +655,34 @@ extension BearyComposerViewController {
         // 转录入口行紧跟录音条下方（定版固定一行约 44pt）。
         transcriptRowView.onInsert = { [weak self] text in
             guard let self = self else { return false }
+            // 衔接动效：转写文字插入正文时橙底淡出标出新落的字，
+            // 不是整段突然出现；减动效直接落字。
+            let insertLocation: Int
             if let range = self.textView.selectedTextRange {
+                insertLocation = self.textView.offset(from: self.textView.beginningOfDocument, to: range.start)
                 self.textView.replace(range, withText: text)
             } else {
+                insertLocation = (self.textView.text as NSString?)?.length ?? 0
                 self.textView.text = (self.textView.text ?? "") + text
+            }
+            if !UIAccessibility.isReduceMotionEnabled, !text.isEmpty {
+                let inserted = NSRange(location: insertLocation, length: (text as NSString).length)
+                let storage = self.textView.textStorage
+                if NSMaxRange(inserted) <= storage.length {
+                    storage.addAttribute(.backgroundColor,
+                                         value: BearyColors.orange.withAlphaComponent(0.28),
+                                         range: inserted)
+                    UIView.animate(withDuration: BearyMotion.screen, delay: 0.15,
+                                   options: [.beginFromCurrentState, .curveEaseOut], animations: {
+                        storage.addAttribute(.backgroundColor,
+                                             value: BearyColors.orange.withAlphaComponent(0),
+                                             range: inserted)
+                    }, completion: { _ in
+                        if NSMaxRange(inserted) <= storage.length {
+                            storage.removeAttribute(.backgroundColor, range: inserted)
+                        }
+                    })
+                }
             }
             self.scheduleDraftSave()
             self.updatePublishState()
@@ -682,46 +706,10 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
     }
 
-    /// 录音条（工具栏下方）显隐：显示时工具栏底锚从键盘顶换到录音条顶，
-    /// 工具栏整体上移一行、录音条贴在工具栏下方（底锚键盘顶，随键盘走）；
-    /// 隐藏时换回。进出跟 BearyMotion.normal 走，不跳变。
-    func setVoiceRecordingBarVisible(_ visible: Bool, animated: Bool = true) {
-        guard voiceRecordingBarVisible != visible else { return }
-        voiceRecordingBarVisible = visible
-        if visible {
-            voiceRecordingBarContainer.alpha = 0
-            BearyMotion.setHidden(false, on: voiceRecordingBarContainer)
-            toolbarBottomToKeyboardConstraint?.isActive = false
-            toolbarBottomToSafeAreaConstraint?.isActive = false
-            toolbarBottomToRecordingConstraint?.isActive = true
-            voiceRecordingBarBottomToKeyboardConstraint?.isActive = true
-        } else {
-            toolbarBottomToRecordingConstraint?.isActive = false
-            voiceRecordingBarBottomToKeyboardConstraint?.isActive = false
-            toolbarBottomToKeyboardConstraint?.isActive = true
-            toolbarBottomToSafeAreaConstraint?.isActive = false
-        }
-        let apply = {
-            self.voiceRecordingBarContainer.alpha = visible ? 1 : 0
-            self.view.layoutIfNeeded()
-        }
-        if animated {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: apply, completion: { _ in
-                if !visible {
-                    self.voiceRecordingBarContainer.isHidden = true
-                }
-            })
-        } else {
-            apply()
-            BearyMotion.setHidden(!visible, on: voiceRecordingBarContainer)
-        }
-    }
-
-    /// 语音钮：点按先出弹窗，点「开始录音」才开始（2026-12-17 Li 定；
-    /// 不再选「录音／从文件导入」，音频文件从文件入口上传）。
-    /// 发布中不接新录音；录音中不再接第二段；已有录音时不再接
-    /// 第二段（toast 说明，不静默替换）。弹窗无底部「取消」，
-    /// 抓手下滑／遮罩点按即取消，不起录。
+    /// 语音钮：弹录音弹窗三态（Li 2026-12-18 定版曲线版），点
+    /// 「开始录音」才起录；不再选「录音／从文件导入」，音频文件
+    /// 从文件入口上传。发布中不接新录音；录音中不再接第二段；
+    /// 已有录音时不再接第二段（toast 说明，不静默替换）。
     @objc func didTapVoice() {
         if isPublishing {
             showToast(message: NSLocalizedString(isEditMode ? "composer.voice.save_in_progress" : "composer.voice.publish_in_progress", comment: ""))
@@ -735,38 +723,27 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
             return
         }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.voice.record", comment: ""), message: nil, actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.start_recording", comment: ""), style: .default) { [weak self] in
-                self?.startVoiceRecording()
-            },
-        ])
+        let sheet = BearyVoiceRecordSheetViewController()
+        sheet.onStart = { [weak self] in self?.startVoiceRecording() }
+        sheet.onStop = { [weak self] in self?.stopVoiceRecording() }
+        sheet.onCancelRecording = { [weak self] in self?.cancelVoiceRecording() }
+        sheet.onRetry = { [weak self] in self?.startVoiceRecording() }
+        sheet.onTranscribe = { [weak self] in self?.dismissVoiceSheetAndFly(transcribeAfter: true) }
+        sheet.onWillDismiss = { [weak self] in self?.voiceSheetWillDismiss() }
+        voiceRecordSheet = sheet
+        BearySystemSheet.present(sheet, from: self)
     }
 
-    /// 开始录音：先清旧录音行（失败重试也走这里重开），再起录音器；
-    /// 权限被拒／起录失败由 onFinish 统一走 error 态＋toast。
+    /// 开始录音：弹窗已切录音中、同一条线开始波动，这里只起
+    /// 录音器喂电平；权限被拒／起录失败由 onFinish 统一走
+    /// error 态（线拉平＋原因＋重试）。
     func startVoiceRecording() {
         voiceSuccessToken += 1
         voiceRecorder?.cancel()
         voiceRecorder = nil
-        voiceRecordingView?.removeFromSuperview()
-        voiceRecordingView = nil
-        let recordingView = BearyVoiceRecordingView()
-        recordingView.onDone = { [weak self] in self?.stopVoiceRecording() }
-        recordingView.onCancel = { [weak self] in self?.cancelVoiceRecording() }
-        recordingView.onRetry = { [weak self] in self?.startVoiceRecording() }
-        voiceRecordingView = recordingView
-        voiceRecordingBarContainer.addSubview(recordingView)
-        NSLayoutConstraint.activate([
-            recordingView.topAnchor.constraint(equalTo: voiceRecordingBarContainer.topAnchor),
-            recordingView.leadingAnchor.constraint(equalTo: voiceRecordingBarContainer.leadingAnchor),
-            recordingView.trailingAnchor.constraint(equalTo: voiceRecordingBarContainer.trailingAnchor),
-            recordingView.bottomAnchor.constraint(equalTo: voiceRecordingBarContainer.bottomAnchor),
-        ])
-        recordingView.setState(.recording)
-        setVoiceRecordingBarVisible(true)
         let recorder = BearyVoiceRecorder()
         recorder.onElapsed = { [weak self] elapsed, level in
-            self?.voiceRecordingView?.updateElapsed(elapsed, level: level)
+            self?.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
         recorder.onFinish = { [weak self] result in
             self?.handleVoiceRecordFinish(result)
@@ -775,50 +752,47 @@ extension BearyComposerViewController {
         recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
     }
 
-    /// 取消录音：录音器停表删文件（不回调 onFinish）、录音条收回，
-    /// 不建项；代次递增作废在途 success 换行。
+    /// 取消录音：录音器停表删文件（不回调 onFinish）、弹窗回
+    /// 未录态（线拉平），不建项；代次递增作废在途成功回调。
     func cancelVoiceRecording() {
         voiceSuccessToken += 1
         voiceRecorder?.cancel()
         voiceRecorder = nil
-        voiceRecordingView?.removeFromSuperview()
-        voiceRecordingView = nil
-        setVoiceRecordingBarVisible(false)
     }
 
-    /// 停表：录音行先切 processing（转圈），录音器停表回调后再切
-    /// success／error（见 handleVoiceRecordFinish）。
+    /// 停表：弹窗已切 processing（线收平＋转圈），录音器停表
+    /// 回调后再切录好了／error（见 handleVoiceRecordFinish）。
     func stopVoiceRecording() {
-        voiceRecordingView?.setState(.processing)
         voiceRecorder?.stop()
     }
 
-    /// 录音停表回调：成功即录音行亮对勾、0.6 秒后自动换成播放行
-    /// （换行代次守卫：期间又开新录音时旧换行作废）；失败即录音行
-    /// 切 error（红字＋重试）＋toast 说明原因，文件已由录音器清掉。
+    /// 录音停表回调：成功即建播放项、把将要进编辑器的同一个
+    /// 播放卡塞进弹窗录好了态（关闭时整卡飞进录音行）；失败即
+    /// 弹窗切 error（原因＋重试），文件已由录音器清掉，不再
+    /// 叠 toast（原因已在弹窗里摆明）。
     func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>) {
         voiceRecorder = nil
         switch result {
         case .success(let (voiceId, duration)):
-            voiceRecordingView?.setState(.success)
-            let item = createVoiceItem(voiceId: voiceId, duration: duration, fileExtension: "m4a")
-            let token = voiceSuccessToken
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let self = self, token == self.voiceSuccessToken else { return }
-                self.voiceRecordingView?.removeFromSuperview()
-                self.voiceRecordingView = nil
-                self.setVoiceRecordingBarVisible(false)
-                if let item = item {
-                    self.setVoiceItem(item)
-                    self.scheduleDraftSave()
-                } else {
-                    self.showToast(message: NSLocalizedString("composer.voice.play_failed", comment: ""))
-                    self.refreshVoiceRowVisibility()
-                }
+            guard let item = createVoiceItem(voiceId: voiceId, duration: duration, fileExtension: "m4a") else {
+                voiceRecordSheet?.showError(message: NSLocalizedString("composer.voice.play_failed", comment: ""))
+                return
+            }
+            pendingVoiceItem = item
+            if let sheet = voiceRecordSheet {
+                sheet.showRecorded(playerView: item.playerView, duration: duration)
+            } else {
+                // 弹窗已不在（极端时序）：直接装进录音行，不丢录音。
+                pendingVoiceItem = nil
+                setVoiceItem(item)
+                scheduleDraftSave()
             }
         case .failure(let failure):
-            voiceRecordingView?.setState(.error)
-            showToast(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
+            if let sheet = voiceRecordSheet {
+                sheet.showError(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
+            } else {
+                showToast(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
+            }
         }
     }
 
@@ -830,6 +804,79 @@ extension BearyComposerViewController {
         case .saveFailed: return "composer.voice.save_failed"
         case .sessionFailed, .startFailed: return "composer.voice.record_failed"
         }
+    }
+
+    /// 点「转成文字」：关弹窗、播放卡飞进录音行，落定后起转写。
+    func dismissVoiceSheetAndFly(transcribeAfter: Bool) {
+        guard let sheet = voiceRecordSheet else { return }
+        voiceTranscribeAfterFly = transcribeAfter
+        sheet.dismiss(animated: BearyMotion.animated(true))
+    }
+
+    /// 弹窗关闭接管（下滑／遮罩／程序关闭都走这里）：录好了的
+    /// 播放卡以共享元素飞到编辑器录音行落定——同一个
+    /// BearyVoicePlayerView 从弹窗位置动画到行内位置，曲线随卡
+    /// 一起压缩成行内静置曲线；不是弹窗消失＋行突然出现。
+    /// 减动效直接装行淡入。未录／error 关闭无卡可飞，直接清。
+    func voiceSheetWillDismiss() {
+        let sheet = voiceRecordSheet
+        voiceRecordSheet = nil
+        guard let item = pendingVoiceItem else {
+            voiceTranscribeAfterFly = false
+            return
+        }
+        pendingVoiceItem = nil
+        let transcribeAfter = voiceTranscribeAfterFly
+        voiceTranscribeAfterFly = false
+        let startFrame = sheet?.playerCardFrameInWindow()
+        // 先把项装进录音行量出落点，再把卡提上窗口层飞过去；
+        // 行内留同尺寸占位，飞的过程中正文不跳。
+        setVoiceItem(item)
+        scheduleDraftSave()
+        guard let startFrame = startFrame,
+              let window = view.window,
+              !UIAccessibility.isReduceMotionEnabled else {
+            if transcribeAfter { transcriptRowView.beginTranscription() }
+            return
+        }
+        view.layoutIfNeeded()
+        let targetFrame = item.playerView.convert(item.playerView.bounds, to: window)
+        guard !targetFrame.isEmpty, startFrame != targetFrame else {
+            if transcribeAfter { transcriptRowView.beginTranscription() }
+            return
+        }
+        let placeholder = UIView()
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        placeholder.widthAnchor.constraint(equalToConstant: targetFrame.width).isActive = true
+        placeholder.heightAnchor.constraint(equalToConstant: targetFrame.height).isActive = true
+        if let index = voiceRowView.arrangedSubviews.firstIndex(of: item.playerView) {
+            voiceRowView.removeArrangedSubview(item.playerView)
+            item.playerView.removeFromSuperview()
+            voiceRowView.insertArrangedSubview(placeholder, at: index)
+        }
+        item.playerView.translatesAutoresizingMaskIntoConstraints = true
+        item.playerView.frame = startFrame
+        window.addSubview(item.playerView)
+        UIView.animate(withDuration: BearyMotion.screen, delay: 0,
+                       usingSpringWithDamping: BearyMotion.springDampingCalm,
+                       initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .curveEaseOut],
+                       animations: {
+            item.playerView.frame = targetFrame
+        }, completion: { [weak self] _ in
+            guard let self = self else { return }
+            item.playerView.removeFromSuperview()
+            item.playerView.translatesAutoresizingMaskIntoConstraints = false
+            if let index = self.voiceRowView.arrangedSubviews.firstIndex(of: placeholder) {
+                self.voiceRowView.removeArrangedSubview(placeholder)
+                placeholder.removeFromSuperview()
+                self.voiceRowView.insertArrangedSubview(item.playerView, at: index)
+            } else {
+                self.voiceRowView.insertArrangedSubview(item.playerView, at: 0)
+            }
+            self.view.layoutIfNeeded()
+            if transcribeAfter { self.transcriptRowView.beginTranscription() }
+        })
     }
 
     /// 导入落库：拷进语音库（新 voiceId，跟源文件扩展名），读不到时长
@@ -926,13 +973,10 @@ extension BearyComposerViewController {
     /// 草稿录音恢复：语音库里文件在才建项（文件不在即不建项、不留空行；
     /// 录音只存本地、无服务端备份，丢了无法续传）。切篇恢复先停在途
     /// 录音（与视频恢复先取消在途上传同款）：旧录音不带进新篇，
-    /// 录音器也不再往新篇回写；录音条一并收回。
+    /// 录音器也不再往新篇回写。
     func restoreVoiceItem(from draftVoice: BearyDraftVoiceItem, accountId: Int?) {
         voiceRecorder?.cancel()
         voiceRecorder = nil
-        voiceRecordingView?.removeFromSuperview()
-        voiceRecordingView = nil
-        setVoiceRecordingBarVisible(false)
         guard let item = createVoiceItem(voiceId: draftVoice.voiceId, duration: draftVoice.duration, fileExtension: draftVoice.fileExtension) else { return }
         setVoiceItem(item)
         transcriptRowView.seedIfNeeded(transcriptText: draftVoice.transcriptText, inserted: draftVoice.transcriptInserted)

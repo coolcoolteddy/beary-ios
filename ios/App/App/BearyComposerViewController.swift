@@ -901,18 +901,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let transcriptRowView = BearyTranscriptRowView()
     /// 在途录音器（非 nil=正在录音；录音中拦截发布，见 didTapPublish）。
     var voiceRecorder: BearyVoiceRecorder?
-    /// 在途录音行（VoiceButton 五态，见 BearyVoiceRecordingView）。
-    var voiceRecordingView: BearyVoiceRecordingView?
-    /// 录音成功换播放行的代次（0.6 秒延时换行期间又开新录音时，旧换行作废）。
+    /// 在途录音弹窗（三态曲线版，见 BearyVoiceRecordSheetViewController）。
+    var voiceRecordSheet: BearyVoiceRecordSheetViewController?
+    /// 录好了待飞进录音行的播放项（弹窗关闭时接管飞卡）。
+    var pendingVoiceItem: ComposerVoiceItem?
+    /// 点「转成文字」关闭时，飞卡落定后起转写。
+    var voiceTranscribeAfterFly = false
+    /// 录音代次（取消／重开时递增，作废在途成功回调）。
     var voiceSuccessToken = 0
-    /// 录音条容器（工具栏下方，录音时才显示；见 buildLayout 与 setVoiceRecordingBarVisible）。
-    let voiceRecordingBarContainer = UIView()
-    /// 录音条是否正在显示（工具栏底锚换到录音条顶的开关）。
-    var voiceRecordingBarVisible = false
-    /// 工具栏底锚到录音条顶（录音时激活，平时不激活）。
-    var toolbarBottomToRecordingConstraint: NSLayoutConstraint?
-    /// 录音条底锚键盘顶（录音时激活，随键盘走）。
-    var voiceRecordingBarBottomToKeyboardConstraint: NSLayoutConstraint?
     /// 附件行容器（contentStack 内、视频行之后）：无附件时隐藏、不占位。
     let attachmentRowView = UIStackView()
     /// 上传画质（2026-11-29 Li 定）：一次选图（一个 picker 回调）内新选
@@ -1464,9 +1460,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         guard !toolbarReanchoredForDismiss else { return }
         guard let keyboardConstraint = toolbarBottomToKeyboardConstraint,
               let safeAreaConstraint = toolbarBottomToSafeAreaConstraint else { return }
-        // 退场时录音条先收回（工具栏底锚换回键盘顶，再由下面翻成 safeArea；
-        // 录音本身随编辑器析构停掉，不另存）。
-        setVoiceRecordingBarVisible(false, animated: false)
         toolbarReanchoredForDismiss = true
         keyboardConstraint.isActive = false
         safeAreaConstraint.isActive = true
