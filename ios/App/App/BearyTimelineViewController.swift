@@ -683,6 +683,8 @@ class BearyTimelineViewController: UIViewController {
     /// 评估见 refreshWelcomeBackCard）；点卡片进那篇，× 关掉。
     var welcomeBackCardView: BearyWelcomeBackCardView?
     var welcomeBackEntry: Entry?
+    /// 留灯卡首评是否已同步完成（布局跳动批 9：首评同步定版，见 refreshWelcomeBackCard）。
+    var welcomeBackFirstEvaluated = false
     /// 同步完成时正在滚动：挂起自动刷新，停稳后消费一次。
     var pendingSyncRefresh = false
     /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
