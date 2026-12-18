@@ -75,6 +75,16 @@ enum BearyDiaryImport {
         var archived: Bool = false
         var pinned: Bool = false
         var deviceOnly: Bool = false
+        /// 自家 JSON 往返其余字段（专家审查 19）：天气／气温／城市／
+        /// 街道／语音转写与三标记时刻，导出有、导入须读回。
+        var weather: String? = nil
+        var temperatureC: Int? = nil
+        var locationCity: String? = nil
+        var locationStreet: String? = nil
+        var transcriptText: String? = nil
+        var archivedAtMs: Int? = nil
+        var faceLockedAtMs: Int? = nil
+        var pinnedAtMs: Int? = nil
     }
 
     struct ParseResult {
@@ -1060,7 +1070,15 @@ enum BearyDiaryImport {
                 faceLocked: (item["face_locked"] as? Bool) ?? ((item["face_locked"] as? NSNumber)?.boolValue ?? false),
                 archived: (item["archived"] as? Bool) ?? ((item["archived"] as? NSNumber)?.boolValue ?? false),
                 pinned: (item["pinned"] as? Bool) ?? ((item["pinned"] as? NSNumber)?.boolValue ?? false),
-                deviceOnly: (item["device_only"] as? Bool) ?? ((item["device_only"] as? NSNumber)?.boolValue ?? false)))
+                deviceOnly: (item["device_only"] as? Bool) ?? ((item["device_only"] as? NSNumber)?.boolValue ?? false),
+                weather: item["weather"] as? String,
+                temperatureC: (item["temperature_c"] as? NSNumber)?.intValue,
+                locationCity: item["location_city"] as? String,
+                locationStreet: item["location_street"] as? String,
+                transcriptText: item["transcript_text"] as? String,
+                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
+                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
+                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) }))
         }
         return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
     }
@@ -1421,6 +1439,14 @@ enum BearyDiaryImport {
         if parsed.archived { dict["archived"] = 1 }
         if parsed.pinned { dict["pinned"] = 1 }
         if parsed.deviceOnly { dict["device_only"] = true }
+        if let value = parsed.weather { dict["weather"] = value }
+        if let value = parsed.temperatureC { dict["temperature_c"] = value }
+        if let value = parsed.locationCity { dict["location_city"] = value }
+        if let value = parsed.locationStreet { dict["location_street"] = value }
+        if let value = parsed.transcriptText, !value.isEmpty { dict["transcript_text"] = value }
+        if let value = parsed.archivedAtMs { dict["archived_at"] = value }
+        if let value = parsed.faceLockedAtMs { dict["face_locked_at"] = value }
+        if let value = parsed.pinnedAtMs { dict["pinned_at"] = value }
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
