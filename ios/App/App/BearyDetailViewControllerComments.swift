@@ -43,6 +43,12 @@ private final class BearyCommentRowView: UIStackView {
     /// 删行淡出代次：删→撤销→再删时旧 completion 不摘新淡出行。
     var deleteFadeGeneration = 0
     var deleteButton: UIButton?
+    var commentTextStack: UIStackView?
+    /// 左滑跟手状态：.began 呈现偏移基线、起手是否已露出红桶、
+    /// 拖动期锁正文宽的临时约束（红桶溢出右缘跟入，不挤正文跳版）。
+    var swipeStartOffset: CGFloat = 0
+    var swipeWasRevealed = false
+    var swipeTextWidthConstraint: NSLayoutConstraint?
     var commentImageView: UIImageView?
     var commentTimeLabel: UILabel?
 }
@@ -860,6 +866,7 @@ extension BearyDetailViewController {
         // （挂时间行，纯图评论也有时间行可达）。删除仍走确认
         // sheet＋撤销 toast，数据口径不变。
         deleteButton.isHidden = true
+        row.commentTextStack = textStack
         row.addArrangedSubview(textStack)
         row.addArrangedSubview(deleteButton)
         row.isUserInteractionEnabled = true
@@ -892,20 +899,81 @@ extension BearyDetailViewController {
         confirmDeleteComment(key: row.commentKey)
     }
 
-    /// 评论行左滑：露出红桶（右滑收回）；只认横向主导的拖动，
-    /// 纵向滚动不抢（delegate 方向判定见下）。
+    /// 评论行左滑：1:1 跟手露出红桶（右滑收回）；只认横向主导的
+    /// 拖动，纵向滚动不抢（delegate 方向判定见下）。松手按距离
+    /// （过半）或速度（快甩）判定，落位弹簧带松手初速度。
     @objc func commentRowSwiped(_ gesture: UIPanGestureRecognizer) {
         guard let row = gesture.view as? BearyCommentRowView,
-              let deleteButton = row.deleteButton else { return }
-        let translation = gesture.translation(in: row)
+              let deleteButton = row.deleteButton,
+              let textStack = row.commentTextStack else { return }
+        let revealWidth = (deleteButton.bounds.width > 0 ? deleteButton.bounds.width : 24) + row.spacing
+        let translation = gesture.translation(in: row.superview ?? row)
         switch gesture.state {
-        case .ended, .cancelled:
-            let reveal = translation.x < -40
-            if deleteButton.isHidden == reveal {
-                animateCommentBarLayout {
-                    deleteButton.isHidden = !reveal
-                    self.view.layoutIfNeeded()
-                }
+        case .began:
+            // 落位弹簧未跑完又抓：呈现偏移为基线，停动画不跳。
+            let presentedTx = row.layer.presentation()?.transform.m41 ?? row.transform.tx
+            row.layer.removeAllAnimations()
+            row.swipeStartOffset = presentedTx
+            row.swipeWasRevealed = !deleteButton.isHidden
+            row.transform = CGAffineTransform(translationX: presentedTx, y: 0)
+            if deleteButton.isHidden {
+                // 锁正文宽再亮红桶：红桶溢出右缘随行跟入，正文不跳版。
+                let widthConstraint = textStack.widthAnchor.constraint(equalToConstant: textStack.bounds.width)
+                widthConstraint.isActive = true
+                row.swipeTextWidthConstraint = widthConstraint
+                deleteButton.isHidden = false
+                deleteButton.alpha = presentedTx >= 0 ? min(max(1 - presentedTx / revealWidth, 0), 1) : min(max(-presentedTx / revealWidth, 0), 1)
+                row.layoutIfNeeded()
+            }
+        case .changed:
+            let rawOffset = row.swipeStartOffset + translation.x
+            let offset: CGFloat
+            if row.swipeStartOffset > 0 || (row.swipeWasRevealed && row.swipeStartOffset >= 0) {
+                offset = min(max(rawOffset, 0), revealWidth)
+                deleteButton.alpha = 1 - offset / revealWidth
+            } else {
+                offset = min(max(rawOffset, -revealWidth), 0)
+                deleteButton.alpha = -offset / revealWidth
+            }
+            row.transform = CGAffineTransform(translationX: offset, y: 0)
+        case .ended, .cancelled, .failed:
+            let rawOffset = row.swipeStartOffset + translation.x
+            let offset = min(max(rawOffset, -revealWidth), revealWidth)
+            let velocityX = gesture.velocity(in: row.superview ?? row).x
+            let reveal: Bool
+            if gesture.state != .ended {
+                reveal = row.swipeWasRevealed && row.swipeStartOffset >= 0
+            } else if velocityX < -500 {
+                reveal = true
+            } else if velocityX > 500 {
+                reveal = false
+            } else if offset <= -revealWidth / 2 {
+                reveal = true
+            } else if offset >= revealWidth / 2 {
+                reveal = false
+            } else {
+                reveal = row.swipeWasRevealed && row.swipeStartOffset >= 0
+            }
+            let springVelocity = BearySheetDrag.restoreSpringVelocity(velocity: velocityX, offset: offset)
+            let settle = {
+                row.swipeTextWidthConstraint?.isActive = false
+                row.swipeTextWidthConstraint = nil
+                deleteButton.isHidden = !reveal
+                deleteButton.alpha = reveal ? 1 : 0
+                row.transform = .identity
+                self.view.layoutIfNeeded()
+            }
+            if UIAccessibility.isReduceMotionEnabled || view.window == nil {
+                settle()
+                deleteButton.alpha = 1
+            } else {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               usingSpringWithDamping: BearyMotion.springDamping,
+                               initialSpringVelocity: springVelocity,
+                               options: [.beginFromCurrentState, .allowUserInteraction],
+                               animations: settle, completion: { _ in
+                    deleteButton.alpha = 1
+                })
             }
         default:
             break
