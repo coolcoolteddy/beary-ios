@@ -127,18 +127,6 @@ extension BearyComposerViewController {
             contentStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             contentStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
-        // 语音录音条容器（工具栏下方，录音时才显示）：左右跟工具栏同宽；
-        // 底锚键盘顶（随键盘走），工具栏底锚录音时换到本容器顶
-        // （见 setVoiceRecordingBarVisible），工具栏整体上移一行。
-        voiceRecordingBarContainer.translatesAutoresizingMaskIntoConstraints = false
-        voiceRecordingBarContainer.isHidden = true
-        view.addSubview(voiceRecordingBarContainer)
-        voiceRecordingBarBottomToKeyboardConstraint = voiceRecordingBarContainer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
-        toolbarBottomToRecordingConstraint = toolbarContainer.bottomAnchor.constraint(equalTo: voiceRecordingBarContainer.topAnchor)
-        NSLayoutConstraint.activate([
-            voiceRecordingBarContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
-            voiceRecordingBarContainer.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-        ])
     }
 
     /// 整页列宽：仅 iPad 且宽 ≥821 时顶栏/滚动区 600 居中、工具栏 568 居中（与全站 600 内容列同口径），

@@ -882,6 +882,12 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
 
     // MARK: - 动作
 
+    /// 录音弹窗「转成文字」胶囊的入口：飞卡落定后由编辑器调，
+    /// 与点本行同口径（未转起转、失败重试、已转展开）。
+    func beginTranscription() {
+        didTapRow()
+    }
+
     @objc private func didTapRow() {
         switch record.state {
         case .done:
