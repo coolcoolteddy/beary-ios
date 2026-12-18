@@ -820,9 +820,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// （mapping 此时只写空容器占位，发出去会冲掉云端好记录；
     /// 也绝不回落明文）。纯删除待发不受门影响，照常传播。
     private func requireEncryptionKeyForPendingSaves() throws {
-        guard BearySyncEncryption.isEnabled,
-              BearySyncEncryption.masterKeyData() == nil,
-              stateLock.withLock({ !pendingSaves.isEmpty }) else { return }
+        guard BearySyncEncryption.isEnabled else { return }
+        // 无钥匙时入队的记录只带空 encPayload 占位：钥匙后来恢复
+        // 也不能把占位发出去冲掉云端好记录，须等重新入队重建。
+        let hasPlaceholder = stateLock.withLock {
+            pendingSaves.values.contains {
+                ($0[BearyCloudKitRecord.encryptedPayloadField] as? Data)?.isEmpty == true
+            }
+        }
+        guard hasPlaceholder || (BearySyncEncryption.masterKeyData() == nil
+              && stateLock.withLock({ !pendingSaves.isEmpty })) else { return }
         throw BearySyncEncryption.apiError(
             from: BearySyncEncryption.Failure.keyMissing, logicalPath: "icloud")
     }
