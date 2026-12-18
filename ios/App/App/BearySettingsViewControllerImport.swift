@@ -111,9 +111,22 @@ extension BearySettingsViewController {
                     self.presentImportPreview(result: result, accountId: accountId)
                     return
                 }
+                // 认出榴莲库却一篇都没有：说清是库里没可导的篇，
+                // 不再落到笼统的「没有认出日记」让人以为格式不支持。
+                if let result = result, result.kind == .durian {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    self.showToast(message: NSLocalizedString("settings.import.durian_empty", comment: ""))
+                    return
+                }
                 guard let structure = structure else {
                     self.resetDiaryImportState()
-                    self.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
+                    let lower = url.lastPathComponent.lowercased()
+                    let isArchive = lower.hasSuffix(".zip") || lower.hasSuffix(".lld")
+                        || lower.hasSuffix(".db") || lower.hasSuffix(".sqlite")
+                    self.showToast(message: NSLocalizedString(
+                        isArchive ? "settings.import.unrecognized_file" : "settings.import.empty",
+                        comment: ""))
                     return
                 }
                 // AI 识别门（纯本地定版＋续查 17）：默认手动对字段；
