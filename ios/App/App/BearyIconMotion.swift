@@ -298,6 +298,56 @@ extension UIView {
         }
     }
 
+    /// 液态玻璃输入胶囊按压形变（2026-12-19 Li 报评论胶囊点按无放大）：
+    /// 官方按压／拖动形变只在 UIButton.Configuration.glass() 自带，
+    /// 输入胶囊的玻璃是独立背景层、触摸落在输入框与钮上，形变到不了
+    /// （2026-12-14 玻璃圆同类根因）。此处用只观察不识别的触摸跟踪
+    /// 手势驱动整条胶囊放大：按下 1.02（宽胶囊横向约涨 7pt、纵向约
+    /// 涨 1pt，与玻璃圆按压胀幅同档、不夸张），拖动朝手指方向微偏
+    /// （横 ±3pt／纵 ±2pt 封顶，如官方玻璃跟随），松手弹簧回位。
+    /// 跟踪手势永不 recognize、不取消不延迟触摸，打字／选字／光标／
+    /// 钮点按／键盘唤起全走原路；减动效不形变。
+    func bearyAddGlassCapsulePressFeedback() {
+        let tracker = BearyTouchTrackingGestureRecognizer { [weak self] phase, location in
+            guard let self = self else { return }
+            switch phase {
+            case .began:
+                self.bearyGlassCapsulePressChanged(offset: .zero)
+            case .changed:
+                self.bearyGlassCapsulePressChanged(offset: location)
+            case .ended:
+                self.bearyGlassCapsulePressEnded()
+            }
+        }
+        tracker.cancelsTouchesInView = false
+        tracker.delaysTouchesBegan = false
+        tracker.delaysTouchesEnded = false
+        addGestureRecognizer(tracker)
+    }
+
+    private func bearyGlassCapsulePressChanged(offset: CGPoint) {
+        guard BearyMotion.animated(true) else { return }
+        let dx = max(-3, min(3, offset.x * 0.04))
+        let dy = max(-2, min(2, offset.y * 0.04))
+        let target = CGAffineTransform(translationX: dx, y: dy).scaledBy(x: 1.02, y: 1.02)
+        UIView.animate(withDuration: BearyMotion.cardPressDown, delay: 0,
+                       options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+            self.transform = target
+        })
+    }
+
+    private func bearyGlassCapsulePressEnded() {
+        guard BearyMotion.animated(true) else {
+            transform = .identity
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.pressRelease, delay: 0,
+                       usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.transform = .identity
+        })
+    }
+
     @objc func bearyRowPressChanged(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
@@ -368,5 +418,59 @@ private final class BearyCardPressGestureRecognizer: BearyPressGestureRecognizer
             }
         }
         super.touchesBegan(touches, with: event)
+    }
+}
+
+/// 只观察不识别的触摸跟踪手势：state 恒停 .possible，永不 recognize，
+/// 因此不与输入框选字长按／滚动 pan／钮点按互斥，也不吞触摸；
+/// 回调只报阶段与相对起点的位移，供玻璃胶囊形变跟随。
+final class BearyTouchTrackingGestureRecognizer: UIGestureRecognizer {
+    enum Phase { case began, changed, ended }
+    private let handler: (Phase, CGPoint) -> Void
+    private var trackingTouch: UITouch?
+    private var startLocation: CGPoint = .zero
+
+    init(handler: @escaping (Phase, CGPoint) -> Void) {
+        self.handler = handler
+        super.init(target: nil, action: nil)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard trackingTouch == nil, let touch = touches.first else { return }
+        trackingTouch = touch
+        startLocation = touch.location(in: view)
+        handler(.began, .zero)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let trackingTouch = trackingTouch, touches.contains(trackingTouch) else { return }
+        let current = trackingTouch.location(in: view)
+        handler(.changed, CGPoint(x: current.x - startLocation.x, y: current.y - startLocation.y))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        finish(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        finish(touches)
+    }
+
+    private func finish(_ touches: Set<UITouch>) {
+        guard let trackingTouch = trackingTouch, touches.contains(trackingTouch) else { return }
+        self.trackingTouch = nil
+        handler(.ended, .zero)
+    }
+
+    override func reset() {
+        super.reset()
+        if trackingTouch != nil {
+            trackingTouch = nil
+            handler(.ended, .zero)
+        }
     }
 }
