@@ -108,6 +108,9 @@ final class BearyWebDAVClient: BearyRemoteFileClient {
 
     private func authorized(_ request: URLRequest) -> URLRequest {
         var request = request
+        // 纵深防御：非 https 不带 Basic 凭据（ATS 之外再拦一层，
+        // 上层误传 http 地址时密码不走明文）。
+        guard request.url?.scheme?.lowercased() == "https" else { return request }
         let credentials = Data("\(username):\(password)".utf8).base64EncodedString()
         request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
         return request
