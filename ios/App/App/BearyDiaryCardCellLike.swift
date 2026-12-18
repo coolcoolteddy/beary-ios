@@ -17,7 +17,7 @@ extension BearyDiaryCardCell {
         BearyIconMotion.playDenyShake(on: button, key: "bearyDenyShake")
     }
 
-    /// 2026-10-31 卡片 ⋯ 显隐（时间线风格）：本人卡或他人公开卡显，其余藏；
+    /// 卡片 ⋯ 显隐（与详情 isAuthor 同口径）：本人／本机篇显，其余藏；
     /// 头行右缩进恒 −16，⋯ 留位走标题行末 titleMoreSpacer。
     func refreshPublishRow() {
         refreshMoreRow()
@@ -36,8 +36,12 @@ extension BearyDiaryCardCell {
             titleMoreSpacer.isHidden = true
             return
         }
-        // ⋯ 常驻条件：本人卡或公开卡；私密非本人卡无菜单项，钮与垫片同藏，标题行恢复满宽。
-        let show = entry.isMine == true || entry.isPublic == true
+        // ⋯ 常驻条件：isMine、本地桶（authorId -1）或 authorId 与当前
+        // 账号相同；真他人公开篇残留不再凭 isPublic 放行（菜单全是本人
+        // 操作），无菜单项时钮与垫片同藏，标题行恢复满宽。
+        let show = entry.isMine == true
+            || entry.authorId == SessionManager.localAccountId
+            || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
         moreButton.isHidden = !show
         titleMoreSpacer.isHidden = !show
         headerStackTrailingConstraint?.constant = -16

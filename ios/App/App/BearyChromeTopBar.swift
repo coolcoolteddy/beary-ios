@@ -480,8 +480,9 @@ extension BearyChromeViewController {
         refreshSyncSeam()
     }
 
-    /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地／游客绝对
-    /// 不显示；同步中先等 2.5 秒，慢同步才浮现「同步中…」，快
+    /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地不显示
+    /// （游客同口径：仅纯本地路且无失败／待同步时藏）；同步中先
+    /// 等 2.5 秒，慢同步才浮现「同步中…」，快
     /// 同步全程不冒线、完成也不闪「已同步」；浮现过才在完成时
     /// 画满橙墨显「已同步」停 0.9 秒淡出；
     /// 待同步（已定真实同步路却还没同步成功）灰虚线常驻；
@@ -493,10 +494,10 @@ extension BearyChromeViewController {
         // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
         guard !syncSeamPullActive, let seam = syncSeamView else { return }
         let sync = BearyEntrySync.shared
-        // 身份未确认、游客（本地桶）绝对不显示（Gemini 铁律：
-        // 不借缝线催注册/开同步）；纯本地路在 usingLocal 分支藏。
-        guard let displayAccountId = sync.displayAccountId,
-              displayAccountId != SessionManager.localAccountId else {
+        // 身份未确认不显示（不冒充游客）；游客与登录态同走下面
+        // 状态机——纯本地路在 usingLocal 分支藏，已定同步路显待
+        // 同步、失败显失败，不借缝线催注册、也不吞已开的同步。
+        guard sync.displayAccountId != nil else {
             cancelSyncSeamDelay()
             clearSyncSeamWaitingNetwork()
             syncSeamShownSyncing = false
