@@ -875,7 +875,7 @@ final class BearyLivePhotoView: UIView {
             self.isLoading = false
             // 转圈淡出再停；淡出窗内换了新加载（token 变）则不误停新圈。
             if BearyMotion.animated(true), self.window != nil {
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                     self.spinner.alpha = 0
                 }, completion: { [weak self] finished in
                     guard finished, let self = self, token == self.loadToken else { return }

@@ -337,7 +337,7 @@ extension BearyDraftBoxViewController {
         let heightConstraint = cardView.heightAnchor.constraint(equalToConstant: cardView.bounds.height)
         heightConstraint.isActive = true
         view.layoutIfNeeded()
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: .curveEaseIn, animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: .curveEaseOut, animations: {
             cardView.alpha = 0
             // 拖动进删的卡片带着左移 transform 进来，收起时一并滑回原位，
             // 免得它偏着收起。

@@ -457,7 +457,7 @@ class BearyTimelineViewController: UIViewController {
             cell.transform = CGAffineTransform(translationX: 0, y: entryDirection * BearySpace.md)
         }
         UIView.animate(withDuration: BearyMotion.micro, delay: 0,
-                       options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                        animations: {
             snapshot.alpha = 0
             snapshot.transform = CGAffineTransform(translationX: 0, y: -entryDirection * BearySpace.md)

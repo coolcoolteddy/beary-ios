@@ -651,7 +651,7 @@ extension BearyDetailViewController {
                 rowView?.deleteFadeGeneration += 1
                 let fadeGeneration = rowView?.deleteFadeGeneration ?? 0
                 UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                                animations: {
                     view.alpha = 0
                     view.isHidden = true

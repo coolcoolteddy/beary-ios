@@ -911,7 +911,7 @@ extension BearyChromeViewController {
         let work = DispatchWorkItem { [weak self, weak toast] in
             guard let toast else { return }
             UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
-                           options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
                                toast.alpha = 0
                                if !UIAccessibility.isReduceMotionEnabled {

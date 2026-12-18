@@ -532,7 +532,7 @@ final class BearyArchivedViewController: UIViewController {
             rowViewsByIdentifier.removeValue(forKey: entryId)
             if BearyMotion.animated(true), rowView.window != nil {
                 rowView.isUserInteractionEnabled = false
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                     rowView.alpha = 0
                     rowView.isHidden = true
                     self.listStack.layoutIfNeeded()
