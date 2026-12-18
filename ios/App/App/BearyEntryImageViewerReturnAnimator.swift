@@ -69,7 +69,9 @@ final class BearyImageViewerReturnAnimator: NSObject, UIViewControllerAnimatedTr
         let clipView = UIView()
         clipView.frame = startRect
         clipView.clipsToBounds = true
-        clipView.layer.cornerRadius = BearyCorners.single
+        // 灯箱内图无圆角，起点 0；动画中插值到源图圆角（普通 12、
+        // 轮播／撑满 0），落地与真实源图同形。
+        clipView.layer.cornerRadius = 0
         let tempImageView = UIImageView(image: start.image)
         tempImageView.frame = clipView.bounds
         tempImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -86,6 +88,7 @@ final class BearyImageViewerReturnAnimator: NSObject, UIViewControllerAnimatedTr
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 1.0, initialSpringVelocity: 0, options: .curveEaseOut, animations: {
             fromView.alpha = 0
             clipView.frame = targetRect
+            clipView.layer.cornerRadius = viewer.originCornerRadius
         }, completion: { _ in
             clipView.removeFromSuperview()
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)

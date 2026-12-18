@@ -32,6 +32,11 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 灯箱先显缩略图：只读露出当前格已显示的图（未加载出为 nil）。
     var displayedThumbnail: UIImage? { photoImageView.image }
 
+    /// 实况覆盖层挂载点：挂 photoImageView 子视图（与其余图片槽同款），
+    /// 按压缩放 photoImageView 时覆盖层与角标同步跟随；photoImageView
+    /// 本身圆角裁剪，角标内缩不被切。
+    var livePhotoOverlayHost: UIView { photoImageView }
+
     /// 本格当前配置的照片 key（关场回格时核对，复用串格不飞错格）。
     var configuredImageKey: String? { loadingKey }
 
