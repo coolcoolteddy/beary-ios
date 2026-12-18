@@ -514,7 +514,11 @@ enum BearyOwnMediaStore {
         }
         videoDownloadsInFlight.insert(flightKey)
         lock.unlock()
-        URLSession.shared.downloadTask(with: remoteURL) { tempURL, response, _ in
+        // 私密视频与图片同口径：无 URLCache 会话＋重定向守门，
+        // 不走共享会话（共享缓存按 URL 裸键，换号后仍可能命中）。
+        let session = BearyPrivateImageSession.makeSession(maxConnectionsPerHost: 6)
+        session.downloadTask(with: remoteURL) { tempURL, response, _ in
+            session.finishTasksAndInvalidate()
             lock.lock()
             videoDownloadsInFlight.remove(flightKey)
             lock.unlock()
