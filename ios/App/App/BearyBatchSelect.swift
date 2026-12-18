@@ -55,10 +55,23 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 上一帧 layoutChecks 签名（性能口径批 20）：可见行 id/视图/
     /// 右移量/选中态无变化时早退，不逐帧重排勾选圈＋bringSubview。
     private var lastLayoutSignature: Int?
+    /// 静止暂停（补修组 D）：布局签名与行 frame 活动签名连续无
+    /// 变化满 stablePauseInterval 后 refreshLink.isPaused=true，
+    /// 不再 30fps 空转取可见行比签名。行 frame 进活动签名是为
+    /// 惯性滚动：手指离屏后行还在动、布局签名却不变，只看布局
+    /// 签名会在惯性中途误暂停、新行滚入无人补勾选圈。恢复条件
+    /// 明确：host 上 pan 观察者 began/changed（滚动起手）、host
+    /// bounds KVO（旋转/分屏）、非 displayLink 的显式 layoutChecks
+    /// 调用（点选/全选/宿主主动刷新）；activate 新建 link 本就运行。
+    private var lastActivitySignature: Int?
+    private var stableSince: CFTimeInterval?
+    private static let stablePauseInterval: CFTimeInterval = 0.4
+    private var resumePan: UIPanGestureRecognizer?
+    private var hostBoundsObservation: NSKeyValueObservation?
     /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
     private final class RefreshTarget {
         weak var owner: BearyBatchSelectController?
-        @objc func tick() { owner?.layoutChecks() }
+        @objc func tick() { owner?.layoutChecks(fromDisplayLink: true) }
     }
     private let refreshTarget = RefreshTarget()
     /// 任一多选控制器是否在多选态：时间线/九宫格实况长按凭此让位，
@@ -108,6 +121,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     deinit {
         accessibilityTimer?.invalidate()
         refreshLink?.invalidate()
+        hostBoundsObservation?.invalidate()
+    }
+
+    /// 唤醒静止暂停的 refreshLink 并重新计静止时长。
+    private func resumeRefreshLink() {
+        stableSince = nil
+        refreshLink?.isPaused = false
     }
 
     private func refreshAccessibilityEntry() {
@@ -169,6 +189,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         link.add(to: .main, forMode: .common)
         refreshLink = link
         lastLayoutSignature = nil
+        lastActivitySignature = nil
+        stableSince = nil
+        hostBoundsObservation?.invalidate()
+        hostBoundsObservation = host.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+            self?.resumeRefreshLink()
+        }
         updateChrome()
         // 多选操作条与容器底栏同占底部（Li 2026-12-13 真机：底栏挡住
         // 底部选择区域）：容器直属页（时间线/搜索）进多选先藏顶栏、
@@ -189,6 +215,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         orderedSelection.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
+        stableSince = nil
+        lastActivitySignature = nil
+        hostBoundsObservation?.invalidate()
+        hostBoundsObservation = nil
+        if let resumePan { host?.view.removeGestureRecognizer(resumePan) }
+        resumePan = nil
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         tapGesture = nil
         removeRowShift(animated: true)
@@ -441,13 +473,30 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         tap.delegate = self
         container.addGestureRecognizer(tap)
         tapGesture = tap
+        // pan 观察者只唤醒静止暂停的 refreshLink（滚动起手），
+        // 不拦触摸、不改选择：不取消/不延迟触摸、与列表滚动
+        // 同时识别（delegate 对它单独放行，见下方）。
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(resumePanChanged(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+        container.addGestureRecognizer(pan)
+        resumePan = pan
+    }
+
+    @objc private func resumePanChanged(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began || gesture.state == .changed {
+            resumeRefreshLink()
+        }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // pan 观察者与滚动同时识别（只唤醒 displayLink）；
         // 入口长按、点选都不与滚动/实况长按/卡内控件手势共存：
         // 滚动一动点按即失败，不会在滑动中误选或误取消。
-        return false
+        return gestureRecognizer === resumePan
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -460,6 +509,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
         }
         guard isActive else { return false }
+        if gestureRecognizer === resumePan {
+            return true
+        }
         if gestureRecognizer === tapGesture {
             // 顶栏与操作条区域的点按交给按钮。
             return !topBar.frame.contains(point) && !actionBar.frame.contains(point)
@@ -560,8 +612,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: - 勾选圈与计数
 
-    func layoutChecks(animatedShift: Bool = false) {
+    func layoutChecks(animatedShift: Bool = false, fromDisplayLink: Bool = false) {
         guard isActive, let host = host else { return }
+        // 非 displayLink 的显式调用（点选/全选/宿主刷新）即活动，
+        // 唤醒静止暂停的 link，后续帧继续跟随到再次停稳。
+        if !fromDisplayLink { resumeRefreshLink() }
         refreshFloatingShadows()
         // 单次取可见行（此前 applyRowShift＋本函数各取一遍，逐帧
         // 两轮 frame convert）；签名无变化早退：滚动中行 frame 的
@@ -573,9 +628,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         hasher.combine(host.view.bounds.height)
         hasher.combine(host.view.subviews.count)
         if let top = host.view.subviews.last { hasher.combine(ObjectIdentifier(top)) }
-        for (entryId, _, rowView) in rows {
+        // 活动签名另含行 frame 位置：滚动（含惯性）中布局签名
+        // 不变、活动签名逐帧变，据此不误暂停（见 stableSince）。
+        var activityHasher = Hasher()
+        for (entryId, frame, rowView) in rows {
             hasher.combine(entryId)
             hasher.combine(selected.contains(entryId))
+            activityHasher.combine(frame.minX)
+            activityHasher.combine(frame.minY)
             if let rowView {
                 hasher.combine(ObjectIdentifier(rowView))
                 hasher.combine(rowView.transform.tx)
@@ -583,7 +643,27 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             }
         }
         let signature = hasher.finalize()
-        if !animatedShift, signature == lastLayoutSignature { return }
+        let activitySignature = activityHasher.finalize()
+        if !animatedShift, signature == lastLayoutSignature {
+            if fromDisplayLink {
+                if activitySignature == lastActivitySignature {
+                    let now = CACurrentMediaTime()
+                    if let since = stableSince {
+                        if now - since >= Self.stablePauseInterval {
+                            refreshLink?.isPaused = true
+                        }
+                    } else {
+                        stableSince = now
+                    }
+                } else {
+                    stableSince = nil
+                }
+            }
+            lastActivitySignature = activitySignature
+            return
+        }
+        stableSince = nil
+        lastActivitySignature = activitySignature
         lastLayoutSignature = signature
         applyRowShift(animated: animatedShift, rows: rows)
         let visibleIds = Set(rows.map { $0.0 })
