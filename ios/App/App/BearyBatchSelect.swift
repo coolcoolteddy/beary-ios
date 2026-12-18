@@ -308,6 +308,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             // UI 审查二轮第 34 项：批量顶栏 52 改最小 60（全站顶栏统一），随字长高。
             topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
+            // 等高 999 防约束欠定被 solver 撑高（同抽屉/年度回顾头行根因）。
+            { let c = topBar.heightAnchor.constraint(equalToConstant: 60)
+              c.priority = UILayoutPriority(999); return c }(),
             countPillHost.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
             countPillHost.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             countPillHost.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),

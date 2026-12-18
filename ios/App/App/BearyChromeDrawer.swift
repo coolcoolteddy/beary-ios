@@ -68,6 +68,12 @@ extension BearyChromeViewController {
         bottomBlurPad?.transform = bottomTransform
         bottomSegmented?.transform = bottomTransform
         composeFabButton?.transform = bottomTransform
+        // 圣诞积雪锚在底栏/＋的布局锚点上，锚点不随 transform 走：
+        // 抽屉进度位移须同给积雪层，否则底栏移走积雪留原位
+        // （148 真机）。显隐 alpha 仍由 setBarsVisible 管。
+        for cap in christmasSnowCaps {
+            cap.transform = bottomTransform
+        }
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerEdgeShadowView?.alpha = drawerSlideProgress
         // 罩层随内容右移（左缘贴内容左缘，不盖抽屉）、alpha 绑进度：

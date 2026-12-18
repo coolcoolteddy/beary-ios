@@ -287,6 +287,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // （2026-12-11 新形态：关闭靠左滑／点时间线／菜单钮）。
         headerView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(headerView)
+        // 头行高只给下限时约束欠定：下方 body/scroll 是弹性区，
+        // solver 会把头行撑到半屏、滚动区挤成零高（148 真机整理页
+        // 只剩标题与设置）。等高 999 钉住常态 60，大字号时 required
+        // 的上下不等式仍能把它撑高。
+        let headerPreferredHeight = headerView.heightAnchor.constraint(
+            equalToConstant: BearyTimelineDrawerMetrics.headerHeight)
+        headerPreferredHeight.priority = UILayoutPriority(999)
+        headerPreferredHeight.isActive = true
         NSLayoutConstraint.activate([
             headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
