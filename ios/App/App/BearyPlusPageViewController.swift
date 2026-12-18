@@ -50,6 +50,8 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var priceSaveLabel: UILabel?
     private weak var priceRenewColumn: UIView?
     private weak var priceDivider: UIView?
+    private weak var priceRenewTopLabel: UILabel?
+    private weak var priceRenewBottomLabel: UILabel?
     /// 大标题（购买成功后刷新用）。
     private weak var heroTitleLabel: UILabel?
     /// 顶行 X 钮（圆角按半高算，见 viewDidLayoutSubviews）。
@@ -548,6 +550,8 @@ final class BearyPlusPageViewController: UIViewController {
         priceSaveLabel = saveLabel
         priceDivider = divider
         priceRenewColumn = renewColumn
+        priceRenewTopLabel = autoRenewLabel
+        priceRenewBottomLabel = cancelLabel
     }
 
     /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 13 灰（票根例外字）
@@ -608,21 +612,27 @@ final class BearyPlusPageViewController: UIViewController {
         BearyMotion.crossfade(priceMainLabel) { priceMainLabel.attributedText = self.planPriceAttributed(main: display, suffix: suffix) }
         updatePerDayLine()
         updateSaveLine()
-        // 右列（自动续费／可随时取消）只订阅档有；永久买断没有续费。
-        let isSubscription = selectedPlan != .lifetime
-        if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(!isSubscription, on: priceRenewColumn) }
-        if let priceDivider = priceDivider { BearyMotion.setHidden(!isSubscription, on: priceDivider) }
+        // 右列三档都有：订阅档「自动续费／可随时取消」，
+        // 永久档「无自动续费／永久有效」，虚线分隔常显。
+        if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(false, on: priceRenewColumn) }
+        if let priceDivider = priceDivider { BearyMotion.setHidden(false, on: priceDivider) }
+        if selectedPlan == .lifetime {
+            priceRenewTopLabel?.text = NSLocalizedString("plus.paywall.no_auto_renew", comment: "")
+            priceRenewBottomLabel?.text = NSLocalizedString("plus.paywall.lifetime_valid", comment: "")
+        } else {
+            priceRenewTopLabel?.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
+            priceRenewBottomLabel?.text = NSLocalizedString("plus.paywall.cancel_anytime", comment: "")
+        }
     }
 
     /// 日均行：包月按 30 天、包年按 365 天；日均不到 0.1 主币单位时
-    /// 走“不到 1 毛钱”那句（不写数字）；永久档显示“一次买断”。
+    /// 走“不到 1 毛钱”那句（不写数字）；永久档显示“一次付清 · 永久使用”。
     private func updatePerDayLine() {
         guard let pricePerDayLabel else { return }
         switch selectedPlan {
         case .lifetime:
-            // 「一次买断」只在底部续费行说一遍；日均行留占位保卡高恒定。
-            pricePerDayLabel.text = " "
-            pricePerDayLabel.isAccessibilityElement = false
+            pricePerDayLabel.text = NSLocalizedString("plus.paywall.lifetime_once", comment: "")
+            pricePerDayLabel.isAccessibilityElement = true
         case .monthly, .yearly:
             guard let value = effectivePrice(for: selectedPlan)?.value else {
                 // 价格未拉到：留一行占位保卡高恒定，不写日均金额。
@@ -647,11 +657,30 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 省钱行：只包年有（包月价 ×12 − 包年价）；省出 0 或负数时不显示文案。
+    /// 省钱行：包年显示省钱（包月价 ×12 − 包年价）；永久档显示
+    /// 约等于几年包年价（永久价 ÷ 包年常规价，一位小数，商品价动态算）。
     /// 三档切换卡高恒定（2026-12-14 对预览修）：不用时留一行占位，
     /// 不隐藏收缩，整页不跳。
     private func updateSaveLine() {
         guard let priceSaveLabel else { return }
+        if selectedPlan == .lifetime {
+            guard let lifetime = regularPrice(for: .lifetime)?.value,
+                  let yearly = regularPrice(for: .yearly)?.value, yearly > 0 else {
+                priceSaveLabel.text = " "
+                priceSaveLabel.isAccessibilityElement = false
+                return
+            }
+            let years = (lifetime as NSDecimalNumber).doubleValue / (yearly as NSDecimalNumber).doubleValue
+            let yearsText = NumberFormatter.localizedString(from: NSNumber(value: years), number: .decimal)
+            // 一位小数：localizedString 默认至多三位，手动定格式保「2.7」。
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .decimal
+            formatter.minimumFractionDigits = 1
+            formatter.maximumFractionDigits = 1
+            priceSaveLabel.isAccessibilityElement = true
+            priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.lifetime_years", comment: ""), formatter.string(from: NSNumber(value: years)) ?? yearsText)
+            return
+        }
         let savings: Decimal
         if selectedPlan == .yearly,
            let monthly = effectivePrice(for: .monthly)?.value,
@@ -1051,11 +1080,11 @@ final class BearyPlusPageViewController: UIViewController {
                 renewNoteLabel.text = NSLocalizedString("plus.plans.renew_note", comment: "")
             }
         case .lifetime:
+            // 卡内已写「一次付清 · 永久使用／无自动续费」，底部只留档位＋价不重复。
             if let display = regularPrice(for: .lifetime)?.display {
-                let price = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display
-                renewNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_one_time", comment: ""), price)
+                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display
             } else {
-                renewNoteLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
+                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "")
             }
         }
     }
