@@ -494,11 +494,19 @@ enum BearySystemSheet {
             let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
                 self?.scrimView.alpha = target
                 self?.shadowView.alpha = target
-            }, completion: { [weak self] context in
-                if context.isCancelled {
-                    self?.scrimView.alpha = 1 - target
-                    self?.shadowView.alpha = 1 - target
-                }
+            }, completion: { [weak self, weak sheet] context in
+                // alpha 按最终呈现状态定，不按 1 - target 反推：交互下滑
+                // 取消时 viewWillDisappear 先登记淡出（target 0）、
+                // viewWillAppear 又登记淡入（target 1），两条 completion
+                // 都收到 isCancelled，后登记那条按 1 - target 会把
+                // 还在台上的弹窗遮罩压成 0。取消时最终呈现的是
+                // from 侧、完成时是 to 侧，sheet 在哪侧 alpha 就定哪边。
+                guard let self = self, let sheet = sheet else { return }
+                let finalPresented = context.isCancelled
+                    ? context.viewController(forKey: .from) === sheet
+                    : context.viewController(forKey: .to) === sheet
+                self.scrimView.alpha = finalPresented ? 1 : 0
+                self.shadowView.alpha = finalPresented ? 1 : 0
             })
             if !registered {
                 scrimView.alpha = target

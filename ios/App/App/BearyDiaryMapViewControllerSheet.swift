@@ -21,8 +21,15 @@ extension BearyDiaryMapViewController {
         guard presentedViewController == nil else { return }
         guard failureStateView.isHidden else { return }
         let sheet = makeListSheetIfNeeded()
-        BearySystemSheet.present(sheet, from: self)
-        listEntryButton.isHidden = true
+        // present 被守卫吞掉（回 false）时入口钮不能跟着藏：sheet 没
+        // 弹出、onDismiss 也不会来，钮会一直没。失败恢复原显隐；
+        // 退场中补弹那条路 present 先回 false、稍后真弹出，completion
+        // 在真呈现完成时再藏钮。
+        let wasHidden = listEntryButton.isHidden
+        let didPresent = BearySystemSheet.present(sheet, from: self) { [weak self] in
+            self?.listEntryButton.isHidden = true
+        }
+        listEntryButton.isHidden = didPresent ? true : wasHidden
     }
 
     /// 收起列表 sheet（未弹出时直接走 completion，不重复 dismiss）。
