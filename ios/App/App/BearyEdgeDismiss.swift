@@ -23,8 +23,8 @@ import UIKit
 
 // ===== 卡片元素→详情共享转场（2026-12-13 Li 定全做）=====
 // 只有标题／正文／图片飞到详情对应元素；元数据（时间／天气／⋯／引用／
-// 位置／标签／圆点）位置两端不同、不参与飞行，卡片端提前淡出、详情落位
-// 后逐项淡入上移（返回反向），免得穿过正文。，与视差共用同一进度、同一动画块：飞层钉
+// 位置／标签／圆点）位置两端不同、不参与飞行，卡片端提前淡出、详情端与主体
+// 同钟淡入上移（返回反向），免得穿过正文。，与视差共用同一进度、同一动画块：飞层钉
 // 详情 view（本地 frame 在源位置换算坐标与目标 frame 间插值，详情 transform
 // 同步滑动，合成视觉轨迹即源→目标直线）。小元素用快照、标题正文用源／
 // 目标两份排版克隆，容器 frame 插值＋两份内容左上对齐交叉淡化，快照与
@@ -32,7 +32,7 @@ import UIKit
 // 不成立（滚出屏、复用、目标在折叠下方、比例不接近）只该元素随页滑入，
 // 不拖累其他元素；上锁／占位整卡不飞（源／目标提供方总闸）。置顶行详情
 // 无对应物，不硬造落点，随底页微暗。左滑返回同进度反向：拖动现算全部
-// 飞层，取消飞回，过阈值交接退场。时长 screen 档 0.38s，减动效不飞。
+// 飞层，取消飞回，过阈值交接退场。时长与纯视差同档 0.23s，减动效不飞。
 
 final class BearyWeakViewBox {
     weak var view: UIView?
@@ -239,9 +239,9 @@ func bearySharedHeroAspectClose(source: CGRect, target: CGRect) -> Bool {
 }
 
 
-/// 元数据转场（2026-12-15 三方共识方案 1 优化版）：地址／天气等元数据
-/// 两端位置不同，不参与共享飞行。进详情卡片端约 100ms 淡出，详情落位后
-/// 延迟约 150ms 逐项淡入＋上移 7pt；返回反向。减动效不走本路径（动画器
+/// 元数据转场：地址／天气等元数据两端位置不同，不参与共享飞行。
+/// 进详情卡片端约 100ms 淡出，详情端与主体同钟淡入＋上移 7pt
+/// （不再落位后延迟错峰，落位即恢复交互）；返回反向。减动效不走本路径（动画器
 /// 提前返回直达终值）。恢复幂等：取消／完成／复用都清 alpha/transform/交互。
 enum BearyMetaTransition {
     /// 出发端淡出时长（约 100ms，三方共识定版，不走 normal 档）。
@@ -280,7 +280,7 @@ enum BearyMetaTransition {
         }
     }
 
-    /// 出发端提前淡出（约 100ms，转场全程 0.38s 内先消失不穿越）。
+    /// 出发端提前淡出（约 100ms，转场全程 0.23s 内先消失不穿越）。
     static func fadeOut(_ items: [Item]) {
         for item in items {
             item.view?.isUserInteractionEnabled = false
@@ -289,7 +289,7 @@ enum BearyMetaTransition {
             })
         }
     }
-    /// 到达端预备：藏起并下移 7pt，落位后 playIn 上移淡入。
+    /// 到达端预备：藏起并下移 7pt，主体动画块内 applyIn 同钟上移淡入。
     static func prepareIn(_ items: [Item]) {
         for item in items {
             guard let view = item.view else { continue }
@@ -299,19 +299,21 @@ enum BearyMetaTransition {
             view.isUserInteractionEnabled = false
         }
     }
-    /// 落位后延迟约 150ms 逐项淡入上移（间隔 40ms，normal 档）。
-    static func playIn(_ items: [Item]) {
-        for (index, item) in items.enumerated() {
+    /// 与主体同钟淡入：调用方在主体动画块内调，元数据 alpha／上移
+    /// 随主体同一时长同一曲线插值，不再落位后延迟逐项错峰。
+    static func applyIn(_ items: [Item]) {
+        for item in items {
+            item.view?.alpha = item.alpha
+            item.view?.transform = item.transform
+        }
+    }
+    /// 落位即恢复交互（主体动画 completion 内、completeTransition 前调）。
+    static func finishIn(_ items: [Item]) {
+        for item in items where item.isStillValid() {
             guard let view = item.view else { continue }
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0.15 + TimeInterval(index) * 0.04,
-                           options: [.curveEaseOut, .beginFromCurrentState], animations: {
-                view.alpha = item.alpha
-                view.transform = item.transform
-            }, completion: { _ in
-                view.alpha = item.alpha
-                view.transform = item.transform
-                view.isUserInteractionEnabled = item.interaction
-            })
+            view.alpha = item.alpha
+            view.transform = item.transform
+            view.isUserInteractionEnabled = item.interaction
         }
     }
     /// 幂等恢复终值（源端已复用则不动新卡）。
@@ -747,7 +749,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     private func resetSharedFlight(view: UIView, width: CGFloat, initialSpringVelocity: CGFloat) {
         guard let flight = activeFlight else { return }
         let generation = flight.generation
-        let duration = max(BearyParallax.duration, BearyMotion.screen * TimeInterval(flight.progress))
+        let duration = BearyParallax.duration
         let shift = parallaxShift(for: width)
         let underlying = underlyingViewPrepared ? preparedUnderlyingView : nil
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
@@ -883,17 +885,14 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
-        // 共享模式页面与图同走 screen 档（0.38s）进出一致；手势交接按
-        // 剩余进度折算（下限 0.05s，防拖满松手时长被下限拉长爬行）。
+        // 共享模式与纯视差同走统一档（0.23s，总时长压回 0.3s 内，
+        // 元数据同钟淡入不另加错峰）；手势交接按剩余进度折算
+        //（下限 0.05s，防拖满松手时长被下限拉长爬行）。
         if let flight = handedFlight {
-            return max(BearyParallax.minGestureDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+            return max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - flight.progress))
         }
         if !isPresenting, let gesture = gestureDismiss {
-            let base = heroSourceProvider != nil ? BearyMotion.screen : BearyParallax.duration
-            return max(BearyParallax.minGestureDuration, base * TimeInterval(1 - gesture.progress))
-        }
-        if !heroCandidates.isEmpty || heroSourceProvider != nil {
-            return BearyMotion.screen
+            return max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - gesture.progress))
         }
         return BearyParallax.duration
     }
@@ -974,12 +973,12 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         }
         let targets = heroTargetProvider?() ?? []
         let flight = bearyMakeSharedFlight(sources: freshSources, targets: targets, sourceRestFrames: restFrames, detailOrigin: toView.frame.origin, pageWidth: width)
-        // 元数据不飞：卡片端提前淡出，详情端藏起待落位后逐项淡入上移。
+        // 元数据不飞：卡片端提前淡出，详情端藏起待与主体同钟淡入上移。
         let metaSourceItems = BearyMetaTransition.sourceItems(freshSources)
         let metaTargetItems = metaSourceItems.isEmpty ? [] : BearyMetaTransition.targetItems(targets)
         BearyMetaTransition.prepareIn(metaTargetItems)
         BearyMetaTransition.fadeOut(metaSourceItems)
-        let animateDuration = flight != nil ? BearyMotion.screen : BearyParallax.duration
+        let animateDuration = BearyParallax.duration
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
         dim.alpha = 0
@@ -996,9 +995,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
                 BearyMetaTransition.restore(metaSourceItems)
                 BearyMetaTransition.restore(metaTargetItems)
             } else {
-                // 卡片端在详情下方恢复终值（被盖住无跳变），详情元数据逐项入场。
+                // 卡片端在详情下方恢复终值（被盖住无跳变）；详情元数据
+                // 已同钟淡入，落位即恢复交互。
                 BearyMetaTransition.restore(metaSourceItems)
-                BearyMetaTransition.playIn(metaTargetItems)
+                BearyMetaTransition.finishIn(metaTargetItems)
             }
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
@@ -1008,6 +1008,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             fromView.transform = CGAffineTransform(translationX: -shift, y: 0)
             dim.alpha = BearyParallax.dimAlpha
             coverSnapshot?.frame = coverTargetFrame
+            BearyMetaTransition.applyIn(metaTargetItems)
             if let flight = flight {
                 flight.apply(progress: 0)
             }
@@ -1066,7 +1067,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         // 后页仍静止（transform 未恢复 startOffset）时现查源卡组装，
         // 原卡滚出屏／复用、详情不在顶部即降级纯视差。
         let flight: BearySharedHeroFlight?
-        // 元数据不飞（拖动交接同口径）：详情端淡出，卡片端藏起待落位逐项淡入。
+        // 元数据不飞（拖动交接同口径）：详情端淡出，卡片端藏起待与主体同钟淡入。
         var metaSourceItems: [BearyMetaTransition.Item] = []
         var metaTargetItems: [BearyMetaTransition.Item] = []
         if let handedFlight = handedFlight {
@@ -1089,13 +1090,11 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         BearyMetaTransition.prepareIn(metaSourceItems)
         BearyMetaTransition.fadeOut(metaTargetItems)
         // 按钮退场与进场等时长镜像曲线；手势退场弹簧带松手速度、按
-        // 剩余距离折算时长（共享 screen 档／纯视差统一档）。
+        // 剩余距离折算时长（共享与纯视差同统一档）。
         let isGesture = handedFlight != nil || gestureDismiss != nil
         let animateDuration: TimeInterval
         if let flight = flight, isGesture {
-            animateDuration = max(BearyParallax.minGestureDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
-        } else if flight != nil {
-            animateDuration = BearyMotion.screen
+            animateDuration = max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - flight.progress))
         } else if let gesture = gestureDismiss {
             animateDuration = max(BearyParallax.minGestureDuration, BearyParallax.duration * TimeInterval(1 - gesture.progress))
         } else {
@@ -1120,9 +1119,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
                 dim.alpha = BearyParallax.dimAlpha
             } else {
                 dim.removeFromSuperview()
-                // 详情已离场恢复其元数据终值防残留，卡片元数据逐项淡入上移。
+                // 详情已离场恢复其元数据终值防残留；卡片元数据已同钟
+                // 淡入，落位即恢复交互。
                 BearyMetaTransition.restore(metaTargetItems)
-                BearyMetaTransition.playIn(metaSourceItems)
+                BearyMetaTransition.finishIn(metaSourceItems)
             }
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
@@ -1133,6 +1133,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             fromView.transform = CGAffineTransform(translationX: width, y: 0)
             toView.transform = .identity
             dim.alpha = 0
+            BearyMetaTransition.applyIn(metaSourceItems)
             flight?.apply(progress: 1)
         }
         let dismissCompletion: (Bool) -> Void = { _ in
