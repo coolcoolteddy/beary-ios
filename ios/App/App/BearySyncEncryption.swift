@@ -52,9 +52,16 @@ enum BearySyncEncryption {
         if let cached = cacheLock.withLock({ cachedKey }) {
             return cached
         }
-        guard let key = try? BearySyncMasterKey.loadFromKeychain() else {
+        let key: BearySyncMasterKey?
+        do {
+            key = try BearySyncMasterKey.loadFromKeychain()
+        } catch {
+            // 读不到与没建过分开记：只记错误类型，不记密钥内容；
+            // isReadyToWrite 仍按无密钥拦写，不静默降明文。
+            BearyLog.debug(tag: "BearySyncEncryption", message: "master key load failed: \(error)")
             return nil
         }
+        guard let key else { return nil }
         cacheLock.withLock { cachedKey = key }
         return key
     }
@@ -158,8 +165,20 @@ enum BearySyncEncryption {
     static func decryptFileIfEncrypted(at source: URL, to destination: URL,
                                        logicalPath: String) throws {
         guard isEncryptedFile(at: source) else {
-            try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.copyItem(at: source, to: destination)
+            // 先拷到同目录临时文件再原子替换：中途失败不丢旧目标。
+            let staging = destination.deletingLastPathComponent()
+                .appendingPathComponent(".beary-stage-\(UUID().uuidString)")
+            do {
+                try FileManager.default.copyItem(at: source, to: staging)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: staging)
+                } else {
+                    try FileManager.default.moveItem(at: staging, to: destination)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: staging)
+                throw error
+            }
             return
         }
         do {
@@ -243,6 +262,10 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                 do {
                     try BearySyncEncryption.decryptFileIfEncrypted(
                         at: tempURL, to: plainURL, logicalPath: path)
+                    // 明文临时文件设完整文件保护，锁屏后不可读。
+                    try? FileManager.default.setAttributes(
+                        [.protectionKey: FileProtectionType.complete],
+                        ofItemAtPath: plainURL.path)
                     try? FileManager.default.removeItem(at: tempURL)
                     completion(.success(plainURL))
                 } catch {

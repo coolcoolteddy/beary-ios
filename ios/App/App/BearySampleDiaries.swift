@@ -36,8 +36,12 @@ enum BearySampleDiaries {
     static func ensureSeededIfNeeded() {
         guard SessionManager.shared.currentUser == nil else { return }
         guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
-        let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId)
-        guard existing == nil || existing?.isEmpty == true else { return }
+        let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId) ?? []
+        let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+        // 已有真日记不播；只剩部分示例（上次写一半）时补齐缺的，
+        // 不因桶非空永久缺篇。
+        guard existing.allSatisfy({ sampleIds.contains($0.id ?? "") }) else { return }
+        let existingIds = Set(existing.compactMap { $0.id })
         let now = Date()
         let calendar = Calendar.current
         let tzName = TimeZone.current.identifier
@@ -46,8 +50,8 @@ enum BearySampleDiaries {
             ("sample-2", 1, "sample.2.title", "sample.2.body", "sample.2.tags", [bundleImageKey], "sample.2.location"),
             ("sample-3", 2, "sample.3.title", "sample.3.body", "sample.3.tags", nil, nil),
         ]
-        var seeded = false
-        for spec in specs {
+        var seededCount = existingIds.count
+        for spec in specs where !existingIds.contains(spec.id) {
             guard let day = calendar.date(byAdding: .day, value: -spec.daysAgo, to: now) else { continue }
             let ms = Int(day.timeIntervalSince1970 * 1000)
             // 标签／地点／作者名同样走 catalog（i18n-guard：新增行中文一律进 xcstrings，
@@ -66,10 +70,11 @@ enum BearySampleDiaries {
                 locationName: locationName
             ) else { continue }
             if BearyEntrySyncStore.upsertEntry(accountId: guestAccountId, entry: entry) {
-                seeded = true
+                seededCount += 1
             }
         }
-        if seeded {
+        // 3 篇齐了才置位；写一半下次启动继续补。
+        if seededCount >= specs.count {
             UserDefaults.standard.set(true, forKey: seededKey)
         }
     }
