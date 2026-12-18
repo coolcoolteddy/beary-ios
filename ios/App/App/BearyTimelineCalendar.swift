@@ -448,6 +448,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private var buttonByKey: [String: BearyCalendarDayButton] = [:]
     /// 审计-时间线：上次渲染的格子签名（月份回包增量用；签名不变时 render 直接返回，不重建网格行）。
     private var lastRenderedDaysSignature: String?
+    /// 上次实际渲染的模式（补修组 D）：错峰只给首渲染与周/月模式
+    /// 切换（展开/收起）；同模式切月/切周是高频翻页，新格直显，
+    /// 不再每翻一页播一轮 0.03 步进封顶 0.24＋normal 的近 0.5s 错峰。
+    private var lastRenderedMode: ViewMode?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -782,7 +786,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
         let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
         if daysSignature == lastRenderedDaysSignature { return }
+        // 首渲染或周/月模式切换才错峰入场（见 lastRenderedMode）；
+        // 同模式切月/切周、数据增量重渲一律直显。
+        let staggerEntrance = lastRenderedMode == nil || lastRenderedMode != mode
         lastRenderedDaysSignature = daysSignature
+        lastRenderedMode = mode
         // 日历卡底色与页面背景同色：周/月视图卡填充均走 BearyColors.bg（动态色，
         // 浅色白、深色纯黑，深浅自动跟随），与页面底无色差；卡片边线与圆角不动，
         // 日记卡等其他卡片一律不动。（#410 只改了月视图，周视图仍走 surface
@@ -804,7 +812,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         for button in buttonByKey.values {
             button.layer.removeAllAnimations()
         }
-        buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true)
+        buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true, staggerEntrance: staggerEntrance)
     }
 
     /// 网格行构建（render 与跟手横滑的 incoming 共用）：按 days 建 7 列行
@@ -812,16 +820,17 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// （render 本路，钮进 buttonByKey、挂点按、复用格不重播错峰）；
     /// false 时用全新按钮（incoming 路，不进 buttonByKey、不挂点按，
     /// 不播错峰，拖拽结束即丢）。
-    private func buildGridRows(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String>, into stack: UIStackView, reuseButtons: Bool) {
+    private func buildGridRows(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String>, into stack: UIStackView, reuseButtons: Bool, staggerEntrance: Bool = false) {
         for row in stack.arrangedSubviews {
             stack.removeArrangedSubview(row)
             row.removeFromSuperview()
         }
-        let staggerEnabled = reuseButtons && !UIAccessibility.isReduceMotionEnabled
-        // 本批 4b：错峰不再只限月视图——周视图切周时新格子此前静默弹出，
-        // 现与月视图同口径（0.26s、每格 0.03s 错峰、封顶 0.24s、curveEaseOut；
-        // 复用格子仍不重播，见下方 isNewButton 分支）。
-        var staggerIndex = 0
+        let staggerEnabled = reuseButtons && staggerEntrance && !UIAccessibility.isReduceMotionEnabled
+        // 错峰收口（补修组 D，承 #3793 卡片口径）：只首渲染/展开收起
+        // 播，按行序走 BearyEntranceConfig（只前 6 行、步进递减、
+        // fast 时长、总封顶 0.25s）；同模式切月/切周 staggerEntrance
+        // 为 false，新格直显。复用格子仍不重播（isNewButton 分支）。
+        var rowIndex = 0
         var index = 0
         while index < days.count {
             let row = UIStackView()
@@ -852,12 +861,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     if reuseButtons {
                         dayButtons.append(button)
                     }
-                    if staggerEnabled && isNewButton && !weekKeys.contains(day.key) {
-                        let delay = min(Double(staggerIndex) * 0.03, 0.24)
-                        staggerIndex += 1
+                    if staggerEnabled && isNewButton && !weekKeys.contains(day.key),
+                       BearyEntranceConfig.shouldStagger(for: .firstLoad, order: rowIndex) {
                         button.alpha = 0
                         button.transform = CGAffineTransform(translationX: 0, y: 6)
-                        UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
+                        UIView.animate(withDuration: BearyEntranceConfig.duration,
+                                       delay: BearyEntranceConfig.delay(for: .firstLoad, order: rowIndex),
+                                       options: .curveEaseOut, animations: {
                             button.alpha = 1
                             button.transform = .identity
                         }, completion: nil)
@@ -869,6 +879,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                 }
             }
             stack.addArrangedSubview(row)
+            rowIndex += 1
         }
     }
 
