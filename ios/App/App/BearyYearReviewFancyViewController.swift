@@ -98,16 +98,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     // MARK: - 输入与年份
 
-    /// 北京时间日历（Asia/Shanghai）——写作天数、连续天数、最久空缺一律按
-    /// 北京时间算，与最小版年报同口径；每篇自身的月／小时按日记时区算。
-    private static var beijingCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        return calendar
-    }
-
-    private static var beijingTimeZone: TimeZone {
-        TimeZone(identifier: "Asia/Shanghai") ?? .current
+    /// 回顾口径日历：最新一篇时区（无日记用设备时区）；每篇月/小时按各篇时区。
+    private var reviewCalendar: Calendar {
+        BearyProfilePersonalLogic.reviewCalendar(entries: filteredEntries)
     }
 
     private let filteredEntries: [Entry]
@@ -250,7 +243,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     init(year: Int, allEntries: [Entry], isOwn: Bool) {
         self.filteredEntries = BearyProfilePersonalLogic.visibleEntries(allEntries, isOwn: isOwn)
         self.isOwnFlag = isOwn
-        let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: Self.beijingCalendar)
+        let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: BearyProfilePersonalLogic.reviewCalendar(entries: allEntries))
         self.availableYearValues = years
         self.selectedYear = years.contains(year) ? year : (years.first ?? year)
         super.init(nibName: nil, bundle: nil)
@@ -367,7 +360,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     @objc private func annualReportTapped() {
         guard isOwnFlag, presentedViewController == nil else { return }
         let yearEntries = BearyProfilePersonalLogic.yearEntries(
-            entries: filteredEntries, year: selectedYear, calendar: BearyBeijingDay.deviceCalendar)
+            entries: filteredEntries, year: selectedYear, calendar: reviewCalendar)
         guard !yearEntries.isEmpty else { return }
         let accountKey: String
         if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
@@ -742,7 +735,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             year: year,
             isOwn: isOwnFlag,
             limit: 15,
-            calendar: Self.beijingCalendar
+            calendar: reviewCalendar
         ) { [weak self] wordprint in
             guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
             self.mainWordprint = wordprint
@@ -760,7 +753,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 year: year,
                 isOwn: isOwnFlag,
                 limit: 1,
-                calendar: Self.beijingCalendar
+                calendar: reviewCalendar
             ) { [weak self] wordprint in
                 guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
                 self.seasonWords[season] = wordprint.items.first?.word
@@ -933,14 +926,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 本地化月份名：中文“7月”，英文“July”。
     private func monthName(_ month: Int) -> String {
-        guard let date = Self.beijingCalendar.date(from: DateComponents(year: 2024, month: month, day: 15)) else { return "\(month)" }
-        return BearyLocalizedDate.formatter(template: "MMMM", zhFormat: "M月", timeZone: Self.beijingTimeZone).string(from: date)
+        guard let date = reviewCalendar.date(from: DateComponents(year: 2024, month: month, day: 15)) else { return "\(month)" }
+        return BearyLocalizedDate.formatter(template: "MMMM", zhFormat: "M月", timeZone: reviewCalendar.timeZone).string(from: date)
     }
 
     /// 本地化小时：中文“21”，英文“9 PM”。
     private func hourLabel(_ hour: Int) -> String {
-        guard let date = Self.beijingCalendar.date(from: DateComponents(year: 2024, month: 6, day: 15, hour: hour)) else { return "\(hour)" }
-        return BearyLocalizedDate.formatter(template: "ha", zhFormat: "H", timeZone: Self.beijingTimeZone).string(from: date)
+        guard let date = reviewCalendar.date(from: DateComponents(year: 2024, month: 6, day: 15, hour: hour)) else { return "\(hour)" }
+        return BearyLocalizedDate.formatter(template: "ha", zhFormat: "H", timeZone: reviewCalendar.timeZone).string(from: date)
     }
 
     private func monthDayString(from date: Date, timeZone: TimeZone) -> String {
@@ -1013,7 +1006,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let title = sectionTitle("year_review.chart_title")
         let chartView = BearyMonthlyCharsChartView()
         chartView.translatesAutoresizingMaskIntoConstraints = false
-        chartView.configure(monthlyChars: BearyProfilePersonalLogic.monthlyChars(entries: data.yearEntries, calendar: Self.beijingCalendar))
+        chartView.configure(monthlyChars: BearyProfilePersonalLogic.monthlyChars(entries: data.yearEntries, calendar: reviewCalendar))
         let stack = UIStackView(arrangedSubviews: [title, chartView])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
@@ -1126,15 +1119,29 @@ final class BearyYearReviewFancyViewController: UIViewController {
         heatmap.configure(
             dayCounts: BearyHeatmapView.allDayCounts(from: data.yearEntries),
             earliestMs: data.yearEntries.compactMap({ $0.createdAt }).min(),
-            year: selectedYear
+            year: selectedYear,
+            timeZone: reviewCalendar.timeZone
         )
-        heatmap.isAccessibilityElement = false
+        heatmap.isAccessibilityElement = true
+        heatmap.accessibilityLabel = String(
+            format: NSLocalizedString("year_review.mini.accessibility_format", comment: ""),
+            selectedYear, data.writtenDays.count, data.bestMonthEntryCount)
+        let legendLabel = UILabel()
+        legendLabel.translatesAutoresizingMaskIntoConstraints = false
+        legendLabel.font = BearyDynamicType.secondaryFont()
+        legendLabel.adjustsFontForContentSizeCategory = true
+        legendLabel.textColor = BearyColors.gray
+        legendLabel.text = NSLocalizedString("year_review.mini.legend", comment: "")
+        let heatmapStack = UIStackView(arrangedSubviews: [heatmap, legendLabel])
+        heatmapStack.translatesAutoresizingMaskIntoConstraints = false
+        heatmapStack.axis = .vertical
+        heatmapStack.spacing = BearySpace.sm
 
         var stackItems: [UIView] = [title, row]
         if let yoy {
             stackItems.append(yoy)
         }
-        stackItems.append(heatmap)
+        stackItems.append(heatmapStack)
         let stack = UIStackView(arrangedSubviews: stackItems)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
@@ -1161,7 +1168,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if let mostDay = data.mostWrittenDay {
             let line = captionLabel(String(
                 format: NSLocalizedString("year_review.fancy.rhythm_most_day", comment: ""),
-                monthDayString(from: mostDay.date, timeZone: Self.beijingTimeZone),
+                monthDayString(from: mostDay.date, timeZone: reviewCalendar.timeZone),
                 "\(mostDay.count)"
             ))
             stack.addArrangedSubview(line)
@@ -1781,6 +1788,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let bestHour: Int?
         let averageDaysPerEntry: Double
         let mostWrittenDay: DayCount?
+        let bestMonthEntryCount: Int
         let lateNight: LateNight?
         let totalChars: Int
         let averageCharsPerEntry: Int
@@ -1795,12 +1803,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let firstEntryWithContent: Entry?
 
         init(entries: [Entry], year: Int) {
-            let calendar = BearyYearReviewFancyViewController.beijingCalendar
+            let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
             let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year, calendar: calendar)
             self.yearEntries = yearEntries
             total = yearEntries.count
 
-            // 写作天数／最长连续：北京时间日去重，与最小版年报同口径。
+            // 写作天数／最长连续：回顾口径日去重，与最小版年报同口径。
             var days = Set<Date>()
             for entry in yearEntries {
                 guard let createdAt = entry.createdAt,
@@ -1823,17 +1831,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
             hourCounts = hours
             bestHour = (hours.max() ?? 0) > 0 ? hours.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset }) : nil
 
-            // 平均每 N 天写一篇：当年天数 / 篇数。
-            let daysInYear: Int
-            if let probe = calendar.date(from: DateComponents(year: year, month: 6, day: 15)),
-               let range = calendar.range(of: .day, in: .year, for: probe) {
-                daysInYear = range.count
-            } else {
-                daysInYear = 365
-            }
-            averageDaysPerEntry = total > 0 ? Double(daysInYear) / Double(total) : 0
+            // 平均每 N 天写一篇：今年已过天数 / 篇数，往年全年 / 篇数。
+            let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar)
+            averageDaysPerEntry = total > 0 ? Double(elapsedDays) / Double(total) : 0
 
-            // 写得最多的一天：北京时间日计数；平手取最早一天。
+            // 写得最多的一天：回顾口径日计数；平手取最早一天。
             var dayCounts: [Date: Int] = [:]
             for entry in yearEntries {
                 guard let createdAt = entry.createdAt,
@@ -1848,6 +1850,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
             } else {
                 mostWrittenDay = nil
             }
+
+            var monthEntryCounts = [Int](repeating: 0, count: 12)
+            for entry in yearEntries {
+                guard let createdAt = entry.createdAt else { continue }
+                let month = entry.diaryCalendar.component(.month, from: Date(millisecondsSince1970: createdAt))
+                if (1...12).contains(month) { monthEntryCounts[month - 1] += 1 }
+            }
+            bestMonthEntryCount = monthEntryCounts.max() ?? 0
 
             // 深夜（00:00–05:00，按各篇自身时区）：最晚的一篇＋深夜写过的天数。
             var latest: (entry: Entry, date: Date, minutes: Int)?
@@ -1879,7 +1889,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var chars = 0
             var withText: [(entry: Entry, count: Int, date: Date)] = []
             for entry in yearEntries {
-                let count = (entry.content ?? "").count
+                let count = BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
                 chars += count
                 if count > 0, let createdAt = entry.createdAt {
                     withText.append((entry, count, Date(millisecondsSince1970: createdAt)))
@@ -2107,10 +2117,10 @@ private final class BearyYearReviewMiniHeatmapView: UIView {
         return Calendar.current.firstWeekday
     }
 
-    func configure(dayCounts: [String: Int], earliestMs: Int?, year: Int) {
+    func configure(dayCounts: [String: Int], earliestMs: Int?, year: Int, timeZone: TimeZone = TimeZone.current) {
         self.dayCounts = dayCounts
-        guard let today = BearyBeijingDay.todayComponents(),
-              let todayNum = BearyBeijingDay.todayNumber() else { return }
+        guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone),
+              let todayNum = BearyBeijingDay.dayNumber(year: today.year, month: today.month, day: today.day) else { return }
         todayNumber = todayNum
         let endDate: (year: Int, month: Int, day: Int)
         if year >= today.year {

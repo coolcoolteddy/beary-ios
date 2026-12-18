@@ -63,7 +63,41 @@ enum BearyProfilePersonalLogic {
         }
     }
 
-    /// 北京日（北京时间日历，Asia/Shanghai）起点的 Date，用作 streak 去重键。
+    /// 回顾口径日历：最新一篇日记的时区；无日记时用设备时区。
+    /// 热力窗口、统计本月/连续、年度回顾与年报的年/月/日归属共用此入口；
+    /// 那年今日的「今天」仍走设备时区，小时/季节/星期仍按各篇时区。
+    static func reviewCalendar(entries: [Entry]) -> Calendar {
+        let latest = entries.compactMap { entry -> (Int, Entry)? in
+            guard let createdAt = entry.createdAt else { return nil }
+            return (createdAt, entry)
+        }.max(by: { $0.0 < $1.0 })?.1
+        return latest?.diaryCalendar ?? BearyBeijingDay.deviceCalendar
+    }
+
+    /// 平均每 N 天一篇的除数：今年只算到今天已过的天数，往年算全年。
+    static func elapsedDaysInYear(year: Int, calendar: Calendar, now: Date = Date()) -> Int {
+        let fullYear: Int
+        if let probe = calendar.date(from: DateComponents(year: year, month: 6, day: 15)),
+           let range = calendar.range(of: .day, in: .year, for: probe) {
+            fullYear = range.count
+        } else {
+            fullYear = 365
+        }
+        guard calendar.component(.year, from: now) == year,
+              let janFirst = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) else {
+            return fullYear
+        }
+        let elapsed = (calendar.dateComponents([.day], from: janFirst, to: calendar.startOfDay(for: now)).day ?? 0) + 1
+        return min(fullYear, max(1, elapsed))
+    }
+
+    /// 指定日历时区下的日 key（yyyy-MM-dd），热力计数共用。
+    static func dayKey(for timestampMs: Int, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date(millisecondsSince1970: timestampMs))
+        return BearyBeijingDay.dayKey(year: parts.year ?? 0, month: parts.month ?? 0, day: parts.day ?? 0)
+    }
+
+    /// 日起点的 Date，用作 streak 去重键。
     static func startOfDay(for timestampMs: Int, calendar: Calendar) -> Date? {
         let date = Date(millisecondsSince1970: timestampMs)
         return calendar.startOfDay(for: date)
@@ -95,7 +129,7 @@ enum BearyProfilePersonalLogic {
     static func writingStats(entries: [Entry], now: Date, calendar: Calendar) -> WritingStats {
 
         let total = entries.count
-        let totalChars = entries.reduce(0) { $0 + ($1.content ?? "").count }
+        let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
         // 2 小时桶。
         var slotCounts = [Int: Int](minimumCapacity: 12)
         var moodCounts: [String: Int] = [:]
@@ -104,7 +138,7 @@ enum BearyProfilePersonalLogic {
         for entry in entries {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
-            let hour = calendar.component(.hour, from: date)
+            let hour = entry.diaryCalendar.component(.hour, from: date)
             slotCounts[(hour / 2) * 2, default: 0] += 1
             if let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
             if let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
@@ -306,16 +340,15 @@ enum BearyProfilePersonalLogic {
         }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
     }
 
-    /// 每月正文总字数（年报趋势图用）：下标 0 = 1 月；字数 = 正文 content.count，
-    /// 标题不计；输入已是当年条目（调用方传 yearEntries 结果）；胶囊功能已删、
-    /// Entry 无胶囊标记，无额外排除项；时区跟传入的 calendar（年报页走北京时间）。
+    /// 每月正文总字数（年报趋势图用）：下标 0 = 1 月；字数剔内联记号，
+    /// 标题不计；月份按各篇自身时区；calendar 参数保留签名兼容旧调用。
     static func monthlyChars(entries: [Entry], calendar: Calendar) -> [Int] {
         var monthlyChars = [Int](repeating: 0, count: 12)
         for entry in entries {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
-            if let month = calendar.dateComponents([.month], from: date).month, (1...12).contains(month) {
-                monthlyChars[month - 1] += (entry.content ?? "").count
+            if let month = entry.diaryCalendar.dateComponents([.month], from: date).month, (1...12).contains(month) {
+                monthlyChars[month - 1] += BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
             }
         }
         return monthlyChars
@@ -907,12 +940,9 @@ final class BearyMonthlyCharsChartView: UIView {
 
 final class BearyYearReviewViewController: UIViewController {
 
-    /// 北京时间日历（Asia/Shanghai）——年度回顾的年份归属、连续天数、
-    /// 词汇指纹一律按北京时间算，不跟设备时区；与个人页 beijingCalendar 同口径。
-    private static var beijingCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        return calendar
+    /// 回顾口径日历：最新一篇时区（无日记用设备时区），见 reviewCalendar。
+    private var reviewCalendar: Calendar {
+        BearyProfilePersonalLogic.reviewCalendar(entries: filteredEntries)
     }
 
     private let filteredEntries: [Entry]
@@ -1033,7 +1063,7 @@ final class BearyYearReviewViewController: UIViewController {
     init(year: Int, allEntries: [Entry], isOwn: Bool) {
         self.filteredEntries = BearyProfilePersonalLogic.visibleEntries(allEntries, isOwn: isOwn)
         self.isOwnFlag = isOwn
-        let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: Self.beijingCalendar)
+        let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: BearyProfilePersonalLogic.reviewCalendar(entries: allEntries))
         self.availableYearValues = years
         self.selectedYear = years.contains(year) ? year : (years.first ?? year)
         super.init(nibName: nil, bundle: nil)
@@ -1189,7 +1219,7 @@ final class BearyYearReviewViewController: UIViewController {
             arrangedView.removeFromSuperview()
         }
 
-        let calendar = Self.beijingCalendar
+        let calendar = reviewCalendar
         let yearEntriesValue = BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: selectedYear, calendar: calendar)
         guard !yearEntriesValue.isEmpty else {
             dynamicStack.addArrangedSubview(bearyMakeWordprintScopeBadge())

@@ -90,6 +90,9 @@ extension BearyProfileViewController {
                 // 点按轻震去掉）
                 photoButton.adjustsImageWhenHighlighted = false
                 if photoIndex < wall.count {
+                    photoButton.accessibilityLabel = String(
+                        format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), photoIndex + 1)
+                    photoButton.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
                     let imageKey = wall[photoIndex].imageKey
                     if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
                         // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
@@ -109,6 +112,9 @@ extension BearyProfileViewController {
                             } else if photoButton?.image(for: .normal) == nil {
                                 // 刷新失败只在无图时亮重试：已画出缓存图的不再
                                 // 被一次刷新失败打回重试态（取消不回调，见 load）。
+                                photoButton?.accessibilityLabel = String(
+                                    format: NSLocalizedString("profile.photo_indexed_load_failed_accessibility", comment: ""), photoIndex + 1)
+                                photoButton?.accessibilityHint = NSLocalizedString("common.retry", comment: "")
                                 photoButton?.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
                                 self?.photosWallFailedKeys.insert(imageKey)
                             }
