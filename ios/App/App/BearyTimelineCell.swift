@@ -1597,6 +1597,26 @@ final class BearyTimelineCell: UITableViewCell {
         onMoreEntry?(entry, moreButton)
     }
 
+    /// ⋯ 钮扩区认领（2026-12-19 Li 报间歇点不到）：钮帧 28×28 挂在
+    /// metaStack 行末，BearyHit44Button 的 point(inside:) 把判定扩到
+    /// 44，但 metaStack 高恰为 28、cardStack 右缘与钮右缘齐平——
+    /// hitTest 逐层下钻时先在栈 bounds 处截断，上下/右各 8pt 扩区
+    /// 根本到不了钮，实际热区只剩 28×28，手指稍偏就落空（时中时
+    /// 不中）。cell 层先认领扩区（同标签 chip 容器 claimingButton
+    /// 口径），视觉与布局不动；未 configure/未布局/隐藏时不认领，
+    /// 防复用残留帧误吞卡片点按。
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if currentEntry != nil, !moreButton.isHidden, moreButton.alpha >= 0.01,
+           moreButton.isUserInteractionEnabled, moreButton.bounds.width > 0,
+           moreButton.superview != nil {
+            let local = moreButton.convert(point, from: self)
+            if moreButton.point(inside: local, with: event) {
+                return moreButton
+            }
+        }
+        return super.hitTest(point, with: event)
+    }
+
     /// 可见性切换失败的拒绝动效：⋯ 钮摇头 + warning 震动（与卡片
     /// playDenyShake 同口径：减动效只跳视觉抖动，震动照常给；
     /// 原 globe 钮已摘除，摇头目标改为 ⋯ 菜单钮，调用点与音效/震动不变）。
