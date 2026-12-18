@@ -4886,6 +4886,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconCrayon AppIconBlueprint AppIconPixel AppIconDoodle AppIconKids AppIconSticker AppIconChristmas";
+				BEARY_DISTRIBUTION_CHANNEL = beta;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 148;
@@ -4910,6 +4911,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconCrayon AppIconBlueprint AppIconPixel AppIconDoodle AppIconKids AppIconSticker AppIconChristmas";
+				BEARY_DISTRIBUTION_CHANNEL = beta;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 148;

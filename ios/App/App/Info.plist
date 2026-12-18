@@ -56,7 +56,7 @@
 	<key>GIDServerClientID</key>
 	<string>1076835135417-gkrfs1m3i7hbqdjmef2jslsttjih3dbj.apps.googleusercontent.com</string>
 	<key>BearyDistributionChannel</key>
-	<string>beta</string>
+	<string>$(BEARY_DISTRIBUTION_CHANNEL)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>

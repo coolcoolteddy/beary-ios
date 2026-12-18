@@ -1,7 +1,10 @@
 # Codemagic 对等配置：对标 .github/workflows/ios.yml 里的 sideload job
 # 无签名 device Release 包 + 打 beary.ipa（侧载包，不走商店签名）
 # ios-appstore：App Store 分发签名包（自动签名，走 App Store Connect API key，
-# provisioning profile 类型 IOS_APP_STORE），只手动触发，不自动跑
+# provisioning profile 类型 IOS_APP_STORE），只手动触发，不自动跑。
+# 渠道自动注入+断言（2026-12-19）：pbxproj 默认 beta，本 workflow archive 时
+# 命令行注入 BEARY_DISTRIBUTION_CHANNEL=appstore，打包后断言产物渠道，
+# 不符打包失败；不要手改 Info.plist。侧载线同理断言 beta。
 workflows:
   ios-sideload:
     name: iOS sideload
@@ -27,6 +30,8 @@ workflows:
           mkdir -p Payload
           ditto build/Build/Products/Release-iphoneos/App.app Payload/App.app
           zip -r beary.ipa Payload
+      - name: Assert distribution channel is beta
+        script: python3 tools/check-distribution-channel.py --ipa beary.ipa --expect beta
     artifacts:
       - beary.ipa
   ios-appstore:
@@ -90,8 +95,13 @@ workflows:
         script: |
           set -o pipefail
           mkdir -p build/ios build/ios/ipa
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -config Release -archivePath build/ios/xcarchive/App.xcarchive archive COMPILER_INDEX_STORE_ENABLE=NO DEVELOPMENT_TEAM=935CH2UYQR CODE_SIGN_IDENTITY="Apple Distribution" CODE_SIGN_STYLE=Manual 2>&1 | tee build/ios/archive.log
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -config Release -archivePath build/ios/xcarchive/App.xcarchive archive COMPILER_INDEX_STORE_ENABLE=NO DEVELOPMENT_TEAM=935CH2UYQR CODE_SIGN_IDENTITY="Apple Distribution" CODE_SIGN_STYLE=Manual BEARY_DISTRIBUTION_CHANNEL=appstore 2>&1 | tee build/ios/archive.log
           xcodebuild -exportArchive -archivePath build/ios/xcarchive/App.xcarchive -exportPath build/ios/ipa -exportOptionsPlist "$HOME/export_options.plist" 2>&1 | tee build/ios/export.log
+      - name: Assert distribution channel is appstore
+        script: |
+          for ipa in build/ios/ipa/*.ipa; do
+            python3 tools/check-distribution-channel.py --ipa "$ipa" --expect appstore || exit 1
+          done
     artifacts:
       - build/ios/ipa/*.ipa
       - build/ios/archive.log
