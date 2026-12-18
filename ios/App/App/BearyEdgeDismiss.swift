@@ -494,12 +494,18 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         guard underlying.window == nil else { return }
         // 新一拖取代未跑完的复位弹簧：presented 的呈现偏移已由
         // captureDragBaseline 定格为基线，不归位（归位即跳变）。
-        if !UIAccessibility.isReduceMotionEnabled {
-            // 视差：后页带着 present 残留的 -shift；先归位再定帧，否则
-            // frame 会把 -shift 吃掉（中心被顶出去，视觉上回到 0）。
-            underlying.transform = .identity
-        }
-        underlying.frame = presented.view.frame
+        // 后页带着 present 残留的 -shift；先归位再定帧，否则
+        // frame 会把 -shift 吃掉（中心被顶出去，视觉上回到 0）。
+        // 减动效同样归位：残留 transform 下定帧未定义。
+        underlying.transform = .identity
+        // 定帧用 presented 的静止框：其 frame 已含基线偏移
+        // （captureDragBaseline 写回的 transform.tx），照抄会让
+        // 底层重插入时多偏一个基线（上一轮底层已被延迟清理撤掉、
+        // 复位弹簧还没停稳的窄窗口）；减掉 tx 回静止位，视差再由
+        // 下方 -shift 与 syncParallaxToBaseline 按基线进度叠加。
+        var restFrame = presented.view.frame
+        restFrame.origin.x -= presented.view.transform.tx
+        underlying.frame = restFrame
         superview.insertSubview(underlying, belowSubview: presented.view)
         if !UIAccessibility.isReduceMotionEnabled {
             // 后页静止态即 -shift（进页结束时的位置），遮罩 0.045 待命；
