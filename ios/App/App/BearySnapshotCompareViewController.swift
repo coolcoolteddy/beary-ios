@@ -231,7 +231,6 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             restoreButton.topAnchor.constraint(equalTo: noteLabel.bottomAnchor, constant: 16),
             restoreButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             restoreButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height),
             restoreButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         startDiffIfNeeded()

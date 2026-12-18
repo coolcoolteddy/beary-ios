@@ -241,7 +241,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2),
             // polish-p4-6：格高是最小高，大字号下随字长高不裁字。
             nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
-            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.ink).height),
         ])
         collectionViewHeightConstraint = collectionView.heightAnchor.constraint(equalToConstant: 0)
         collectionViewHeightConstraint?.isActive = true
@@ -937,7 +936,6 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2),
-            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.ink).height),
         ])
     }
 

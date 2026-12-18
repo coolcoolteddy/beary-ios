@@ -295,7 +295,6 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         buttonStack.addArrangedSubview(topSpacer)
         updateButton.setContentHuggingPriority(.required, for: .vertical)
         buttonStack.addArrangedSubview(updateButton)
-        updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: updateButton.style.height).isActive = true
         continueButton.translatesAutoresizingMaskIntoConstraints = false
         continueButton.setTitle(NSLocalizedString("force_update.continue_local", comment: ""), for: .normal)
         continueButton.titleLabel?.font = BearyDynamicType.secondaryFont()
@@ -453,11 +452,11 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         let updateRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.update_now", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
         updateRow.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
         updateRow.bearyAddPressFeedback()
-        card.addRow(updateRow, height: BearyButtonStyle.primaryPill(.ink).height)
+        card.addRow(updateRow)
         let laterRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.later", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
         laterRow.addTarget(self, action: #selector(laterTapped), for: .touchUpInside)
         laterRow.bearyAddPressFeedback()
-        card.addRow(laterRow, height: BearyButtonStyle.primaryPill(.ink).height)
+        card.addRow(laterRow)
         let topSpacer = UIView()
         topSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         topSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)

@@ -339,7 +339,6 @@ final class BearyWelcomeViewController: UIViewController {
             emailContent.centerYAnchor.constraint(equalTo: emailButton.centerYAnchor),
             emailContent.topAnchor.constraint(greaterThanOrEqualTo: emailButton.topAnchor, constant: BearySpace.md),
             emailContent.bottomAnchor.constraint(lessThanOrEqualTo: emailButton.bottomAnchor, constant: -BearySpace.md),
-            emailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.heroInk.height),
         ])
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)

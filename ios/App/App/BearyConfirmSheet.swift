@@ -294,17 +294,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.alpha = only.isEnabled ? 1.0 : 0.4
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
-            // 单钮不吃栈的多余高度（去拉伸，见上）：hugging 960 高于
-            // 底锚等式 900，detent 偏高先断底锚、钮高不动；不用
-            // required——与下方 >= style.height 同级冲突且 intrinsic
-            // 约 36 小于 44，required 会任意断一条。大字号 intrinsic
-            // 超 44 时 hugging 照常把钮撑到字高，不裁字。
-            button.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+            // 单钮不吃栈的多余高度（去拉伸，见上）：统一规则自带
+            // hugging 960 高于底锚等式 900，detent 偏高先断底锚、
+            // 钮高不动；最小高与内边距同由组件自带，大字号随字长高。
             buttonStack.addArrangedSubview(button)
-            // UI 审查二轮 A1：固定高改最小高＋竖向内边距，大字号随字长高不裁字；
-            // 默认字号 intrinsic（16pt 行高约 20＋上下 sm）小于 style.height，视觉不变。
-            button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
             // buttonStack.spacing（BearySpace.lg＝16 定版）；卡圆角 16、
@@ -639,9 +632,6 @@ private final class BearyCenterDialogViewController: UIViewController {
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             buttonStack.addArrangedSubview(button)
-            // 与确认底 sheet 同口径：固定高改最小高＋竖向内边距，大字号随字长高不裁字。
-            button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         }
         cardView.addSubview(buttonStack)
 
