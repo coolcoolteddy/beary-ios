@@ -69,6 +69,12 @@ enum BearyDiaryImport {
         var photos: [PhotoSource]
         /// 本篇解析时未导的媒体数（音频／视频／PDF、超 9 张的照片、超长标签、缺图）。
         var skippedMedia: Int
+        /// 自家 JSON 导出往返标记（专家审查 20）：上锁／暗格／置顶／
+        /// 仅本机。其他来源无此字段，保持默认不标记。
+        var faceLocked: Bool = false
+        var archived: Bool = false
+        var pinned: Bool = false
+        var deviceOnly: Bool = false
     }
 
     struct ParseResult {
@@ -1037,16 +1043,24 @@ enum BearyDiaryImport {
                     }
                 }
             }
-            let tzName = (["timeZone", "timezone", "tz", "tzName"].compactMap { item[$0] as? String }.first)
+            let tzName = (["timeZone", "timezone", "tz", "tzName", "tz_name"].compactMap { item[$0] as? String }.first)
                 ?? tz.identifier
             entries.append(ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName,
                 title: (item["title"] as? String ?? "").trimmingCharacters(in: .whitespaces),
                 content: body.trimmingCharacters(in: .whitespacesAndNewlines), tags: tags,
-                locationName: (["location", "placeName", "place"].compactMap { item[$0] as? String }.first),
-                locationDistrict: nil, locationRegion: nil, locationCountry: nil,
-                latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
+                locationName: (["location", "placeName", "place", "location_name"].compactMap { item[$0] as? String }.first),
+                locationDistrict: item["location_district"] as? String,
+                locationRegion: item["location_region"] as? String,
+                locationCountry: item["location_country"] as? String,
+                latitude: (item["location_latitude"] as? NSNumber)?.doubleValue,
+                longitude: (item["location_longitude"] as? NSNumber)?.doubleValue,
+                photos: [], skippedMedia: skippedMedia,
+                faceLocked: (item["face_locked"] as? Bool) ?? ((item["face_locked"] as? NSNumber)?.boolValue ?? false),
+                archived: (item["archived"] as? Bool) ?? ((item["archived"] as? NSNumber)?.boolValue ?? false),
+                pinned: (item["pinned"] as? Bool) ?? ((item["pinned"] as? NSNumber)?.boolValue ?? false),
+                deviceOnly: (item["device_only"] as? Bool) ?? ((item["device_only"] as? NSNumber)?.boolValue ?? false)))
         }
         return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
     }
@@ -1403,6 +1417,10 @@ enum BearyDiaryImport {
         if let value = parsed.locationCountry { dict["location_country"] = value }
         if let value = parsed.latitude { dict["location_latitude"] = value }
         if let value = parsed.longitude { dict["location_longitude"] = value }
+        if parsed.faceLocked { dict["face_locked"] = 1 }
+        if parsed.archived { dict["archived"] = 1 }
+        if parsed.pinned { dict["pinned"] = 1 }
+        if parsed.deviceOnly { dict["device_only"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

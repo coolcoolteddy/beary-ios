@@ -339,23 +339,45 @@ extension BearySettingsViewController {
             self.markdownExportButton.accessibilityValue = nil
             switch result {
             case .success(let report):
-                let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)
-                BearyShareSheet.present(activity, from: self, sourceView: self.view, sourceRect: CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)) { [weak self] _, _, _, _ in
-                    try? FileManager.default.removeItem(at: report.zipURL)
-                    // 分享面板收起后再报完整度，缺图/视频不静默。
-                    var parts: [String] = []
-                    if report.missingImages > 0 {
-                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_images", comment: "") as NSString, report.missingImages) as String)
+                // 完整度在分享前先说清（专家审查 20）：缺图/视频/附件时
+                // 先确认再出分享面板，不等分享完才 toast 告知不完整。
+                var parts: [String] = []
+                if report.missingImages > 0 {
+                    parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_images", comment: "") as NSString, report.missingImages) as String)
+                }
+                if report.videosNotIncluded > 0 {
+                    parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.videos_not_included", comment: "") as NSString, report.videosNotIncluded) as String)
+                }
+                if report.missingAttachments > 0 {
+                    parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_attachments", comment: "") as NSString, report.missingAttachments) as String)
+                }
+                let share: () -> Void = { [weak self] in
+                    guard let self = self else {
+                        try? FileManager.default.removeItem(at: report.zipURL)
+                        return
                     }
-                    if report.videosNotIncluded > 0 {
-                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.videos_not_included", comment: "") as NSString, report.videosNotIncluded) as String)
+                    let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)
+                    BearyShareSheet.present(activity, from: self, sourceView: self.view, sourceRect: CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)) { _, _, _, _ in
+                        try? FileManager.default.removeItem(at: report.zipURL)
                     }
-                    if report.missingAttachments > 0 {
-                        parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_attachments", comment: "") as NSString, report.missingAttachments) as String)
-                    }
-                    if !parts.isEmpty {
-                        self?.showToast(message: parts.joined(separator: ", "))
-                    }
+                }
+                if parts.isEmpty || self.presentedViewController != nil {
+                    share()
+                } else {
+                    BearyConfirmSheet.show(
+                        from: self,
+                        title: NSLocalizedString("settings.export.partial_title", comment: ""),
+                        message: parts.joined(separator: ", "),
+                        actions: [
+                            BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { share() }),
+                            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: {
+                                try? FileManager.default.removeItem(at: report.zipURL)
+                            })
+                        ],
+                        onDismissWithoutAction: {
+                            try? FileManager.default.removeItem(at: report.zipURL)
+                        }
+                    )
                 }
             case .failure(let error):
                 if let exportError = error as? BearyMarkdownExport.ExportError, exportError == .empty {
