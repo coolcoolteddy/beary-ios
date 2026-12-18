@@ -219,7 +219,17 @@ final class BearyWebDAVClient: BearyRemoteFileClient {
                     completion(.failure(.network(URLError(.badServerResponse))))
                     return
                 }
-                completion(.success(tempURL))
+                // downloadTask 的临时文件在回调返回后被系统清理：
+                // 先移到自有临时文件再交调用方，调用方用完即删。
+                let stable = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("beary-webdav-\(UUID().uuidString)")
+                do {
+                    try FileManager.default.moveItem(at: tempURL, to: stable)
+                } catch {
+                    completion(.failure(.network(error)))
+                    return
+                }
+                completion(.success(stable))
             case 401, 403:
                 completion(.failure(.unauthorized))
             case 404:

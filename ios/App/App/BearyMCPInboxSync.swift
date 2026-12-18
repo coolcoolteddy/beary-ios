@@ -555,8 +555,23 @@ final class BearyMCPCommandSync {
         return result
     }
 
+    /// 去重记录只留状态与标识：正文/标题/地点不进 UserDefaults 明文 plist。
+    /// 回传失败重发的是脱敏结果，命令不会重复执行。
+    private static func sanitizedForStorage(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, item) in dict where key != "content" && key != "title" && key != "location_name" {
+                out[key] = sanitizedForStorage(item)
+            }
+            return out
+        }
+        if let array = value as? [Any] { return array.map(sanitizedForStorage) }
+        return value
+    }
+
     private static func recordExecuted(accountId: Int, commandId: String, result: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: result),
+        let stored = sanitizedForStorage(result) as? [String: Any] ?? [:]
+        guard let data = try? JSONSerialization.data(withJSONObject: stored),
               let json = String(data: data, encoding: .utf8) else { return }
         var store = UserDefaults.standard.dictionary(forKey: executedKey(accountId: accountId)) ?? [:]
         store[commandId] = ["result": json, "ts": Date().timeIntervalSince1970]
