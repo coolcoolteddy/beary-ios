@@ -1793,25 +1793,39 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
     }
 
     /// 用现成 LottieWeather 动态版（明暗两份，卡片/详情同款播放组件），
-    /// 不再整图变换。减动效不播、静态 icon_wx_* 兜底。
+    /// 不再整图变换。只播选中格、其余静帧（费电与注意力，2026-12-18
+    /// 动效审查定）；减动效不播、静态 icon_wx_* 兜底。
     private func startIconAnimations() {
         stopIconAnimations()
         guard !UIAccessibility.isReduceMotionEnabled else { return }
-        for entry in iconViews {
+        for entry in iconViews where entry.key == selectedKey {
             var overlay: BearyEmoteView?
             BearyWeatherLottie.play(weatherKey: entry.key, iconView: entry.view, overlay: &overlay)
             lottieOverlays[entry.key] = overlay
         }
     }
 
+    /// 关闭门控：正常走系统 sheet 动画；减动效时短淡出再无动画关闭，
+    /// 不滑动、也不硬切。
+    private func dismissPicker() {
+        guard UIAccessibility.isReduceMotionEnabled else {
+            dismiss(animated: true)
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                       options: [BearyMotion.easeIn, .beginFromCurrentState],
+                       animations: { self.view.alpha = 0 },
+                       completion: { _ in self.dismiss(animated: false) })
+    }
+
     @objc private func cellTapped(_ sender: UIButton) {
         onPick(order[sender.tag])
-        dismiss(animated: true)
+        dismissPicker()
     }
 
     @objc private func clearTapped() {
         onPick(nil)
-        dismiss(animated: true)
+        dismissPicker()
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat) {

@@ -823,8 +823,11 @@ private enum BearyParallax {
     static let dismissThreshold: CGFloat = 0.3
     /// 轻甩完成／向左甩回取消的速度门槛（pt/s；2026-12-13 Li 定根据甩速判断）。
     static let flickVelocity: CGFloat = 500
-    /// 轻甩完成还须已拖出的最小进度（占屏宽比例，约 20pt，防蹭边速度尖峰误触）。
-    static let flickMinProgress: CGFloat = 0.05
+    /// 轻甩完成还须已拖出的最小进度（占屏宽比例，约 40pt，防蹭边误关）。
+    /// 判定式：committed = progress > dismissThreshold(0.3)
+    ///   || (velocity > flickVelocity(500) && progress > flickMinProgress(0.10))；
+    /// 向左甩 velocity < -500 直接取消。本值只管甩速路径，慢拖阈值不变。
+    static let flickMinProgress: CGFloat = 0.10
     /// 后页整程位移占屏宽比例（约 44pt @ 402pt 宽）。
     static let shiftRatio: CGFloat = 0.11
     /// 后页遮罩最深 alpha。

@@ -372,7 +372,7 @@ private final class BearyToastView: UIView {
         // 回调立即执行（点按即终态），条本身 micro 淡出后摘除。
         if BearyMotion.animated(true), window != nil {
             isUserInteractionEnabled = false
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [BearyMotion.easeIn, .beginFromCurrentState], animations: {
                 self.alpha = 0
             }, completion: { _ in self.removeFromSuperview() })
         } else {
