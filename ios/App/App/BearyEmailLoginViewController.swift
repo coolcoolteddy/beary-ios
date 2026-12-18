@@ -61,6 +61,9 @@ final class BearyEmailLoginViewController: UIViewController {
     private let passwordContainer: BearyInputContainer
     private let passwordField = UITextField()
     private let passwordErrorLabel = UILabel()
+    /// 错误行两行最小高约束（布局补修，见 reserveErrorRow）；字号变化时
+    /// 在 viewDidLayoutSubviews 按 caption 行高同步。
+    private var errorRowMinHeightConstraints: [UILabel: NSLayoutConstraint] = [:]
 
     private let actionButton = BearyHit44Button()
     /// E3：贴底主按钮的底部约束（预览 v3 底 44；键盘弹出时再上抬遮挡高度，收起时回 −44）。
@@ -142,6 +145,11 @@ final class BearyEmailLoginViewController: UIViewController {
             emailColumnIsWide = wide
             contentWidthCap?.isActive = wide
             actionButtonWidthCap?.isActive = wide
+        }
+        // 错误行两行预留高随 Dynamic Type 同步（同值不重设、不成布局环）。
+        let errorRowMinHeight = emailErrorLabel.font.lineHeight * 2
+        for constraint in errorRowMinHeightConstraints.values where constraint.constant != errorRowMinHeight {
+            constraint.constant = errorRowMinHeight
         }
     }
 
@@ -256,7 +264,7 @@ final class BearyEmailLoginViewController: UIViewController {
         emailErrorLabel.textColor = BearyColors.loginErrorText
         emailErrorLabel.numberOfLines = 0
         emailErrorLabel.adjustsFontForContentSizeCategory = true
-        emailErrorLabel.text = " " // 预留一行（布局跳动批 15，见 reserveErrorRow）
+        emailErrorLabel.text = " " // 空格占位＋两行最小高（布局补修，见 reserveErrorRow）
         contentStack.addArrangedSubview(emailErrorLabel)
 
         // 验证码框＋发送状态行（绿字＋重发钮）＋行内错误。
@@ -372,7 +380,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeErrorLabel.textColor = BearyColors.destructiveText
         agreeErrorLabel.numberOfLines = 0
         agreeErrorLabel.adjustsFontForContentSizeCategory = true
-        agreeErrorLabel.text = " " // 预留一行（布局跳动批 15，见 reserveErrorRow）
+        agreeErrorLabel.text = " " // 空格占位＋两行最小高（布局补修，见 reserveErrorRow）
         contentStack.addArrangedSubview(agreeErrorLabel)
 
         // 更换邮箱（第二步）与密码模式切换（底部小字）。
@@ -405,6 +413,17 @@ final class BearyEmailLoginViewController: UIViewController {
         contentStack.setCustomSpacing(BearySpace.xxl, after: codeErrorLabel)
         contentStack.setCustomSpacing(BearySpace.xxl, after: passwordErrorLabel)
         contentStack.setCustomSpacing(BearySpace.sm, after: changeEmailButton)
+        // 布局补修：四处错误行恒预留两行高——长错误（英文/大字号换行到
+        // 两行）只在预留高内换字，不顶下方行；一行错误也不塌回一行。
+        // 最小高按 caption 行高算、随字号同步（viewDidLayoutSubviews），
+        // 不写死 pt；超两行的极长错误仍长高保全文可读，不截断。
+        for label in [emailErrorLabel, codeErrorLabel, passwordErrorLabel, agreeErrorLabel] {
+            let minHeight = label.heightAnchor.constraint(greaterThanOrEqualToConstant: label.font.lineHeight * 2)
+            // 非当前步骤的错误行隐藏时最小高须停用，否则隐藏行仍占两行高
+            // （reserveErrorRow 随步骤开关同步，见下）。
+            minHeight.isActive = !label.isHidden
+            errorRowMinHeightConstraints[label] = minHeight
+        }
     }
 
     private func configureFields() {
@@ -454,10 +473,12 @@ final class BearyEmailLoginViewController: UIViewController {
 
     /// 按步骤／模式显隐各组：第一步只邮箱框；第二步验证码框＋状态行；
     /// 密码模式只邮箱框＋密码框。切模式时清旧行内文案。
-    /// 布局跳动批 15：错误行预留一行高度——当前步骤的错误 label 恒占位
-    /// （无错误时空格占位），错误文案出现只换字、不顶下方行；非当前步骤
+    /// 布局跳动批 15＋补修：错误行预留两行高度（最小高约束，见
+    /// buildLayout 末尾）——当前步骤的错误 label 恒占位（无错误时空格
+    /// 占位），长错误换行到两行只换字、不顶下方行；非当前步骤
     /// 的错误行随其输入框一并收起。空格占位对读屏不可见（无文本内容）。
     private func reserveErrorRow(_ label: UILabel, active: Bool) {
+        errorRowMinHeightConstraints[label]?.isActive = active
         if active {
             if label.text?.isEmpty ?? true { label.text = " " }
             label.isHidden = false
