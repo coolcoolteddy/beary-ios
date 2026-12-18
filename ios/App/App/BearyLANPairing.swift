@@ -949,10 +949,14 @@ final class BearyLANPairingSession {
         }
         let psk = BearyLANPairingManager.generatePSK()
         let peerDeviceName = payload["peerDeviceName"] as? String
-        _ = manager.savePairing(
+        // 保存失败不发长期密钥、不报成功，避免假配对。
+        guard manager.savePairing(
             accountId: accountId, peerDeviceId: peerDeviceId,
             peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
-        )
+        ) else {
+            finish()
+            return
+        }
         let reply = BearyLANMessage(
             id: message.id, kind: BearyLANMessage.Kind.pairKey, op: nil,
             payload: [
@@ -1017,10 +1021,14 @@ final class BearyLANPairingSession {
             // compatibility. Absent or guest reads as 0.
             let peerAccountId = payload["accountId"] as? Int ?? 0
             let peerDeviceName = payload["peerDeviceName"] as? String
-            _ = manager.savePairing(
+            guard manager.savePairing(
                 accountId: self.accountId, peerDeviceId: peerDeviceId,
                 peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
-            )
+            ) else {
+                completeOnce(.failure(.handshakeFailed))
+                self.finish()
+                return
+            }
             let result = BearyLANPairingResult(
                 peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
                 peerAccountId: peerAccountId, awaitingSyncConfirmation: true
