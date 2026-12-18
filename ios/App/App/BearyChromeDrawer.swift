@@ -59,6 +59,14 @@ extension BearyChromeViewController {
         if let bottom = bottomSegmented {
             applyDrawerContentCorner(bottom, corners: [.layerMinXMaxYCorner])
         }
+        // 底栏渐变模糊垫全宽贴底边，旧版只跟移不挂统一轮廓遮罩：
+        // 抽屉打开时垫的左下仍是方角，灰色模糊填满下弯角外侧、
+        // 左缘竖直贯穿到屏底（Li 2026-12-18 真机「下方圆角还有
+        // 问题，还有竖线」）。同挂统一遮罩（渐变遮罩取交集，见
+        // applyDrawerContentCorner），下角与页同弧。
+        if let pad = bottomBlurPad {
+            applyDrawerContentCorner(pad, corners: [.layerMinXMaxYCorner])
+        }
         if let lighten = drawerHomeLightenView {
             applyDrawerContentCorner(lighten, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
@@ -217,7 +225,7 @@ extension BearyChromeViewController {
             lighten.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerHomeLightenView = lighten
-        // 交界曲边描线：全屏尺寸随内容右移，路径只描左缘两弯角＋竖边
+        // 交界曲边描线：全屏尺寸随内容右移，路径只描左缘两弯角
         // （见 BearyDrawerEdgeStrokeView）；不挡触摸，alpha 由
         // applyChromeContentTransforms 按进度设，关着时 0。
         let stroke = BearyDrawerEdgeStrokeView()
@@ -365,9 +373,10 @@ extension BearyChromeViewController {
     }
 }
 
-/// 抽屉交界描线：沿右移后首页左缘整条轮廓描（两道弯角弧＋竖边
-/// 连成一线，Li 2026-12-16 定分界线要清晰；旧版只描弧、竖边靠
-/// 柔影，同色底下分界不清）。1pt line 色克制，alpha 绑进度。
+/// 抽屉交界描线：只描右移后首页左缘两道弯角弧，竖边不描
+/// （Li 2026-12-18 真机「还有竖线」：整条轮廓描线在竖边读作
+/// 一根硬直线；竖边分界靠交界柔影＋罩层压暗，弯角同色底下
+/// 靠弧线显形）。1pt line 色克制，alpha 绑进度。
 /// 半径与首页统一遮罩同值同圆心，描线贴遮罩边缘，内缩半线宽。
 private final class BearyDrawerEdgeStrokeView: UIView {
     private let strokeLayer = CAShapeLayer()
@@ -393,12 +402,13 @@ private final class BearyDrawerEdgeStrokeView: UIView {
             strokeLayer.path = nil
             return
         }
-        // 整条轮廓一笔：上弧→竖边→下弧，分界线连续清晰。
+        // 只描两道弯角弧，竖边留空（见类注释）：下弧起笔先 move
+        // 到弧起点，免得 addArc 自动连出竖直线段。
         let path = UIBezierPath()
         path.addArc(withCenter: CGPoint(x: radius, y: radius),
                     radius: radius - inset,
                     startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
-        path.addLine(to: CGPoint(x: inset, y: bounds.height - radius))
+        path.move(to: CGPoint(x: inset, y: bounds.height - radius))
         path.addArc(withCenter: CGPoint(x: radius, y: bounds.height - radius),
                     radius: radius - inset,
                     startAngle: .pi, endAngle: .pi / 2, clockwise: false)
