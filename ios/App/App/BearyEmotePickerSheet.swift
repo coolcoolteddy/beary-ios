@@ -496,23 +496,30 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             if delta != 0, pages.indices.contains(currentPageIndex + delta) {
                 showPage(currentPageIndex + delta, animated: true)
             } else {
-                resetCollectionFollowTransform(collection)
+                // 手势收尾带松手初速回弹（性能口径批 23）。
+                resetCollectionFollowTransform(
+                    collection,
+                    velocity: BearySheetDrag.restoreSpringVelocity(
+                        velocity: gesture.velocity(in: collection).x,
+                        offset: collection.transform.tx))
             }
         case .cancelled, .failed:
+            // 取消/失败无有效松手速度，传 0 走 calm 阻尼。
             resetCollectionFollowTransform(collection)
         default:
             break
         }
     }
 
-    /// 跟手位移回位：微弹簧归零，减动效直设。
-    private func resetCollectionFollowTransform(_ collection: UICollectionView) {
+    /// 跟手位移回位：微弹簧归零，减动效直设。velocity 为松手
+    /// 归一化初速，非 0 时手势阻尼带速回弹，为 0 时 calm 不回弹。
+    private func resetCollectionFollowTransform(_ collection: UICollectionView, velocity: CGFloat = 0) {
         guard collection.transform != .identity else { return }
         guard !UIAccessibility.isReduceMotionEnabled else {
             collection.transform = .identity
             return
         }
-        BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+        BearyMotion.springAnimate(duration: BearyMotion.micro, velocity: velocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             collection.transform = .identity
         })
     }
