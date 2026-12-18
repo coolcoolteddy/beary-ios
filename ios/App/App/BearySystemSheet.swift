@@ -389,7 +389,7 @@ enum BearySystemSheet {
         objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private final class FloatingShadowHandler: NSObject {
+    private final class FloatingShadowHandler: NSObject, UIGestureRecognizerDelegate {
         private weak var sheet: UIViewController?
         private weak var containerView: UIView?
         private let shadowView = UIView()
@@ -413,6 +413,15 @@ enum BearySystemSheet {
         /// 到；displayLink 采样宿主 presentation frame 的偏移，阴影
         /// 背板全程贴卡。只在弹窗存续期跑，remove 时停。
         private var displayLink: CADisplayLink?
+        /// 静止暂停（补修组 D）：签名连续无变化满 stablePauseInterval
+        /// 后 displayLink.isPaused=true，不再每帧空转比签名。恢复
+        /// 条件明确：显式 update()（KVO center/bounds/alpha、键盘
+        /// 升降档、install 重入）、animateScrim 转场开始、容器上
+        /// pan 观察者 began/changed（下滑拖动/拖 detent 时宿主
+        /// presentation 偏移变、sheetView 的 KVO 跟不到，靠它唤醒）。
+        private var stableSince: CFTimeInterval?
+        private static let stablePauseInterval: CFTimeInterval = 0.4
+        private var resumePan: UIPanGestureRecognizer?
         /// 自有压暗遮罩（系统 dimming 已在 configure 关掉）：全屏
         /// scrimColor，alpha 由转场 alongside 动画驱动——出现淡入、
         /// 消失淡出、交互下滑拖动同步变淡、取消回滚恢复；不监听
@@ -471,7 +480,34 @@ enum BearySystemSheet {
             let link = CADisplayLink(target: self, selector: #selector(displayLinkTick))
             link.add(to: .main, forMode: .common)
             displayLink = link
+            // pan 观察者只唤醒 displayLink，不拦触摸：不取消/不延迟
+            // 触摸、与系统拖动及内容滚动同时识别（delegate 放行）。
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(resumePanChanged(_:)))
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
+            pan.delegate = self
+            containerView.addGestureRecognizer(pan)
+            resumePan = pan
             update()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === resumePan
+        }
+
+        @objc private func resumePanChanged(_ gesture: UIPanGestureRecognizer) {
+            if gesture.state == .began || gesture.state == .changed {
+                resumeDisplayLink()
+            }
+        }
+
+        /// 唤醒静止暂停的 displayLink 并重新计静止时长；转场/拖动/
+        /// 键盘动画期签名逐帧变，不会误暂停，停稳后自动再暂停。
+        private func resumeDisplayLink() {
+            stableSince = nil
+            displayLink?.isPaused = false
         }
 
         @objc private func displayLinkTick() {
@@ -482,7 +518,19 @@ enum BearySystemSheet {
                 displayLink = nil
                 return
             }
-            update(force: false)
+            if update(force: false) {
+                // 签名无变化：连续静止满阈值即暂停，恢复见 stableSince。
+                let now = CACurrentMediaTime()
+                if let since = stableSince {
+                    if now - since >= Self.stablePauseInterval {
+                        displayLink?.isPaused = true
+                    }
+                } else {
+                    stableSince = now
+                }
+            } else {
+                stableSince = nil
+            }
         }
 
         func isInstalled(in containerView: UIView) -> Bool {
@@ -493,6 +541,8 @@ enum BearySystemSheet {
         /// alongside 跟弹窗同曲线、交互拖动同步 scrub、取消回滚
         /// 恢复；减动效／无转场直设终值，不留无遮罩弹窗或残留黑层。
         func animateScrim(to target: CGFloat, sheet: UIViewController, animated: Bool) {
+            // 转场开始（呈现/退场/交互取消回滚）唤醒跟随。
+            resumeDisplayLink()
             guard animated, let coordinator = sheet.transitionCoordinator else {
                 scrimView.alpha = target
                 shadowView.alpha = target
@@ -521,9 +571,13 @@ enum BearySystemSheet {
             }
         }
 
-        func update(force: Bool = true) {
+        /// 返回 true 表示本帧签名无变化早退（displayLink 据此计
+        /// 静止暂停）；force 的显式调用恒全量并唤醒 displayLink。
+        @discardableResult
+        func update(force: Bool = true) -> Bool {
+            if force { resumeDisplayLink() }
             guard let sheetView = sheet?.view, let containerView = containerView,
-                  sheetView.superview != nil else { return }
+                  sheetView.superview != nil else { return false }
             // 卡框一律 container 坐标：旧写法拿 sheetView.frame（宿主
             // 内坐标，原点约 0）偏移背板，漏宿主顶偏移，透明背板的
             // shadowPath 内侧透影在屏顶成一整块暗带（2026-12-14 真机
@@ -577,7 +631,7 @@ enum BearySystemSheet {
             if !force, signature == lastTickSignature,
                sheetView.backgroundColor == lastTickBackgroundColor,
                sheetView.layer.mask === contentMask {
-                return
+                return true
             }
             lastTickSignature = signature
             lastTickBackgroundColor = sheetView.backgroundColor
@@ -618,6 +672,7 @@ enum BearySystemSheet {
             }
             clearHostCornerClipping(sheetView: sheetView, containerView: containerView)
             maskSystemBackground(sheetView: sheetView, cardFrame: cardFrame)
+            return false
         }
 
         /// 清系统宿主的单值圆角裁剪：preferredCornerRadius（下角
@@ -789,6 +844,9 @@ enum BearySystemSheet {
         func remove() {
             keyboardTokens.forEach { NotificationCenter.default.removeObserver($0) }
             keyboardTokens = []
+            if let resumePan { resumePan.view?.removeGestureRecognizer(resumePan) }
+            resumePan = nil
+            stableSince = nil
             displayLink?.invalidate()
             displayLink = nil
             observations.forEach { $0.invalidate() }
