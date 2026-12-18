@@ -766,7 +766,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             } else {
                 todayButton.alpha = 0
                 todayButton.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
-                UIView.animate(withDuration: BearyMotion.screen, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0.5, options: [.beginFromCurrentState], animations: {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0.5, options: [.beginFromCurrentState], animations: {
                     self.todayButton.alpha = 1
                     self.todayButton.transform = .identity
                 }, completion: nil)
