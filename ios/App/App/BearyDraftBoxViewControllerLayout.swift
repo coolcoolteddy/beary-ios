@@ -76,6 +76,10 @@ extension BearyDraftBoxViewController {
         headerDivider.backgroundColor = BearyColors.line
         headerDivider.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(headerDivider)
+        // 等高 999 防约束欠定被 solver 撑高挤掉滚动区（同抽屉头行根因）。
+        let headerPreferredHeight = headerWrap.heightAnchor.constraint(equalToConstant: 46)
+        headerPreferredHeight.priority = UILayoutPriority(999)
+        headerPreferredHeight.isActive = true
         NSLayoutConstraint.activate([
             headerWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
             titleLabel.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),

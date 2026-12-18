@@ -294,6 +294,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func setupTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
+        // 顶栏高只给下限时约束欠定：下方滚动区是弹性区，solver 会把
+        // 顶栏撑到半屏、内容挤出屏外（148 真机年度回顾只剩标题行）。
+        // 等高 999 钉住常态 60，大字号时 required 不等式仍能撑高。
+        let topBarPreferredHeight = topBar.heightAnchor.constraint(equalToConstant: 60)
+        topBarPreferredHeight.priority = UILayoutPriority(999)
+        topBarPreferredHeight.isActive = true
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
