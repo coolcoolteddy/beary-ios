@@ -329,23 +329,55 @@ extension BearyComposerViewController {
     }
 
     /// 本次选视频是否走原图路：设置选原图即走原图（2026-12-11 Li 定
-    /// 原图人人可用，吸收 #3231；免费档 60 秒／100MB 门在保存／发布
-    /// 时弹提示，Plus 不限，见 videoFreeLimitOverage）。
+    /// 原图人人可用，吸收 #3231；免费档 60 秒／100MB 门在选视频时
+    /// 先查、超限 toast 且不加入，Plus 不限）。
     var wantsOriginalVideo: Bool {
         BearyUploadQuality.current == .original
     }
 
-    /// 接一段视频文件：原图路（设置选原图，人人可用）先直通、不重编码，
-    /// 直通失败回落 720p 压缩路并 toast；超 100MB 不在这里拦（原图直接
-    /// 进编辑器，免费档统一规则在保存/发布时检查、弹提示，2026-12-11
-    /// Li 定）；其余一律压缩到 720p H.264 mp4＋首帧封面（后台做，主线程
-    /// 只收结果）；非 HEVC/H.264／无视频轨等失败直接 toast，不静默截断
-    /// 或转码。源 tmp 文件处理完即删。
+    /// 接一段视频文件：免费档先在选视频时查时长与大小，超 60 秒或
+    /// 100MB 立即 toast 且不加入编辑器（2026-12-18 Li 定；Plus 不限，
+    /// 保存／发布时原检查保留兜底存量与恢复项）。通过后原图路先直通、
+    /// 不重编码；其余一律压缩到 720p H.264 mp4＋首帧封面（后台做，
+    /// 主线程只收结果）；非 HEVC/H.264／无视频轨等失败直接 toast，
+    /// 不静默截断或转码。源 tmp 文件处理完即删。
     func handleVideoFile(url: URL) {
         guard videoItem == nil else {
             try? FileManager.default.removeItem(at: url)
             return
         }
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            BearyVideoDiary.duration(of: url) { [weak self] result in
+                guard let self = self else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                switch result {
+                case .failure(let error):
+                    try? FileManager.default.removeItem(at: url)
+                    self.showToast(message: self.videoErrorMessage(error))
+                case .success(let duration):
+                    let overDuration = duration > BearyVideoDiary.maxDuration
+                    let overSize = fileSize > BearyVideoDiary.maxOriginalBytes
+                    guard !overDuration, !overSize else {
+                        try? FileManager.default.removeItem(at: url)
+                        let messageKey = overDuration && overSize
+                            ? "composer.video.over_free_limit_both"
+                            : (overDuration ? "composer.video.over_free_limit_duration" : "composer.video.over_free_limit")
+                        self.showToast(message: NSLocalizedString(messageKey, comment: ""))
+                        return
+                    }
+                    self.proceedPickedVideo(url: url)
+                }
+            }
+            return
+        }
+        proceedPickedVideo(url: url)
+    }
+
+    /// 选时免费档检查通过（或 Plus 不限）后，按原图／压缩设置继续接视频。
+    private func proceedPickedVideo(url: URL) {
         guard wantsOriginalVideo else {
             compressPickedVideo(url: url)
             return
@@ -368,8 +400,7 @@ extension BearyComposerViewController {
                     self.showToast(message: self.videoErrorMessage(error))
                 }
             case .success(let original):
-                // 大小不在选视频时拦：原图直接进编辑器，免费档统一规则
-                // （≤60 秒且 ≤100MB）在保存/发布时检查、弹提示（2026-12-11 Li 定）。
+                // 免费档已在选视频时查过时长与大小；此处直接落盘加入。
                 self.finishPickedOriginalVideo(original: original, sourceURL: url)
             }
         }
