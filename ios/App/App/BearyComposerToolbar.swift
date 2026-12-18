@@ -120,6 +120,12 @@ extension BearyComposerViewController {
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         draftStatusGroup.setContentHuggingPriority(.required, for: .horizontal)
         draftStatusGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 布局跳动批 11：状态位固定宽槽（对勾 15＋gap 5＋「已保存」文案位），
+        // 草稿状态变化只换槽内文案/图标，工具行间距与钮位不随状态重排；
+        // 长文案（图片未保存/失败）仍走独立行补全（applyDraftStatusToolbarFit）。
+        let draftSlot = draftStatusGroup.widthAnchor.constraint(equalToConstant: Self.draftStatusSlotWidth)
+        draftSlot.priority = UILayoutPriority(999)
+        draftSlot.isActive = true
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
         // 末钮（文件）后自定义间距 8（file→spacer），不占 toolRow.spacing 的 20。
@@ -1146,6 +1152,9 @@ extension BearyComposerViewController {
     /// （6×24 图标 + 末钮后间距 8 + 尾部草稿组）；containerWidth 是容器宽。
     /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12。
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
+    /// 草稿状态固定宽槽：对勾 15＋gap 5＋文案位 44（「已保存」约 39＋余量）。
+    static var draftStatusSlotWidth: CGFloat { 64 } // beary-lint: allow（固定宽槽定版值）
+
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
         guard available < 4 * 20 else { return 20 }
@@ -1220,7 +1229,7 @@ extension BearyComposerViewController {
         // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -1240,7 +1249,7 @@ extension BearyComposerViewController {
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
@@ -1255,14 +1264,14 @@ extension BearyComposerViewController {
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + 15, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
@@ -1270,7 +1279,7 @@ extension BearyComposerViewController {
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { BearyMotion.setHidden(true, on: draftStatusGroup) }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
         }
     }
 
