@@ -140,7 +140,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         let confirmHeight: CGFloat = 52
         confirmButton.layer.cornerRadius = confirmHeight / 2
         NSLayoutConstraint.activate([
-            confirmButton.heightAnchor.constraint(equalToConstant: confirmHeight),
+            confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: confirmHeight),
         ])
 
         view.addSubview(topBar)

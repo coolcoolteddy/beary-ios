@@ -89,7 +89,7 @@ final class BearyDropboxSyncViewController: BearySettingsSubpageViewController,
         button.addTarget(self, action: #selector(connectTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
         button.setEnabledVisual(!connecting)
-        button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [
             BearySettingsUI.makeFullWidthRow(
                 text: NSLocalizedString("settings.dropbox_sync.connect_detail", comment: "")
@@ -153,7 +153,7 @@ final class BearyDropboxSyncViewController: BearySettingsSubpageViewController,
         button.bearyAddPressFeedback()
         let isSyncing = BearyEntrySync.shared.currentSyncState == .syncing
         button.setEnabledVisual(BearyDropboxEnabled.isEnabled && !isSyncing)
-        button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         contentStack.addArrangedSubview(button)
     }
 

@@ -150,6 +150,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     deleteButton.accessibilityIdentifier = String(id)
                 }
                 deleteButton.addTarget(self, action: #selector(deleteTapped(_:)), for: .touchUpInside)
+                deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
                 let row = UIStackView(arrangedSubviews: [textStack, bearySettingsRowSpacer(), deleteButton])
                 row.translatesAutoresizingMaskIntoConstraints = false
                 row.axis = .horizontal
@@ -238,7 +239,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         pillBackground.isUserInteractionEnabled = false
         pillButton.insertSubview(pillBackground, at: 0)
         NSLayoutConstraint.activate([
-            pillButton.heightAnchor.constraint(equalToConstant: 44),
+            pillButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             pillBackground.topAnchor.constraint(equalTo: pillButton.topAnchor, constant: 8),
             pillBackground.bottomAnchor.constraint(equalTo: pillButton.bottomAnchor, constant: -8),
             pillBackground.leadingAnchor.constraint(equalTo: pillButton.leadingAnchor),

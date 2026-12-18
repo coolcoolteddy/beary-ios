@@ -361,7 +361,7 @@ final class BearyArchivedViewController: UIViewController {
         unarchiveButton.layer.cornerRadius = BearyCorners.single
         unarchiveButton.backgroundColor = BearyColors.surface2
         unarchiveButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.xs, right: BearySpace.lg)
-        unarchiveButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        unarchiveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         unarchiveButton.addTarget(self, action: #selector(unarchiveTapped(_:)), for: .touchUpInside)
         unarchiveButton.accessibilityLabel = NSLocalizedString("diary.unarchive", comment: "") + ", " + archivedRowTitle(entry: entry)
         unarchiveButton.bearyAddPressFeedback()

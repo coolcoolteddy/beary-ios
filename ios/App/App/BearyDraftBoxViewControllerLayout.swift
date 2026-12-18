@@ -67,7 +67,7 @@ extension BearyDraftBoxViewController {
         newButton.layer.cornerRadius = 999
         newButton.layer.masksToBounds = true
         // 视觉高 36（compact 档），热区由 BearyHit44Button 扩到 44。
-        newButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        newButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         newButton.accessibilityLabel = NSLocalizedString("draftbox.new_draft_accessibility", comment: "")
         newButton.addTarget(self, action: #selector(newDraftTapped), for: .touchUpInside)
         newButton.translatesAutoresizingMaskIntoConstraints = false

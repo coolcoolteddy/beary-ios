@@ -881,7 +881,7 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
             buttonRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             buttonRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
-            doneButton.heightAnchor.constraint(equalToConstant: doneButton.style.height),
+            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: doneButton.style.height),
         ])
     }
 

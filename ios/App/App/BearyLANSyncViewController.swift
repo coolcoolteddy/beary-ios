@@ -335,6 +335,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         connectButton.tag = index
         connectButton.addTarget(self, action: #selector(sameAccountConnectTapped(_:)), for: .touchUpInside)
         connectButton.bearyAddPressFeedback()
+        connectButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         connectButton.accessibilityLabel = NSLocalizedString(
             isConnecting
                 ? "settings.lan_sync.same_account_connecting"
@@ -641,7 +642,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         let isSyncing = displaySyncState == .syncing
         let canSync = BearyLANSyncEnabled.isEnabled && viewModel.isPeerOnline && !isSyncing
         syncButton.setEnabledVisual(canSync)
-        syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
+        syncButton.heightAnchor.constraint(greaterThanOrEqualToConstant: syncButton.style.height).isActive = true
         contentStack.addArrangedSubview(syncButton)
         if !canSync {
             let reasonKey: String
@@ -856,6 +857,7 @@ final class BearyLANDeviceRowView: UIView {
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.sm),
             deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
             deleteButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
 
         let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(swipedLeft))
@@ -1080,7 +1082,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.lg
         buttonStack.addArrangedSubview(actionButton)
-        actionButton.heightAnchor.constraint(equalToConstant: actionButton.style.height).isActive = true
+        actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: actionButton.style.height).isActive = true
         view.addSubview(buttonStack)
 
         // 亮码态不跟键盘；输码态的按钮组由 keyboardAvoidance 按停靠键盘顶升。

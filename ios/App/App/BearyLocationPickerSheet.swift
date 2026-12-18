@@ -270,8 +270,8 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
 
             currentClearButton.trailingAnchor.constraint(equalTo: currentCard.trailingAnchor, constant: -BearySpace.compactInset),
             currentClearButton.topAnchor.constraint(equalTo: currentCard.topAnchor, constant: BearySpace.compactInset),
-            currentClearButton.widthAnchor.constraint(equalToConstant: 24),
-            currentClearButton.heightAnchor.constraint(equalToConstant: 24),
+            currentClearButton.widthAnchor.constraint(equalToConstant: 28),
+            currentClearButton.heightAnchor.constraint(equalToConstant: 28),
 
             listTableView.topAnchor.constraint(equalTo: listAreaView.topAnchor),
             listTableView.bottomAnchor.constraint(equalTo: listAreaView.bottomAnchor),

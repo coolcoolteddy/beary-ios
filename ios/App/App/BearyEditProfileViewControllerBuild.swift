@@ -198,6 +198,7 @@ extension BearyEditProfileViewController {
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
             saveButton.widthAnchor.constraint(equalToConstant: 44),
+            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             // 输入高度由容器最小高 44 定（BearyInputMetrics.inlineRowHeight），大字号随字长高。
         ])
         // 头像点按钮后加（层级最上），换头像点按不受影响。

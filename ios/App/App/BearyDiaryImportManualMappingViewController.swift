@@ -132,7 +132,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         aiRetryButton.accessibilityLabel = NSLocalizedString("settings.import.ai_retry", comment: "")
         aiRetryButton.addTarget(self, action: #selector(aiRetryButtonTapped), for: .touchUpInside)
         aiRetryButton.bearyAddPressFeedback()
-        aiRetryButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        aiRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
         // 分组卡：行间分隔线＋统一内边距，卡高贴内容（五行紧凑排列）。
         let grouped = BearySettingsUI.makeGroupCard(
@@ -153,7 +153,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            confirmButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.orange).height),
+            confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height),
         ])
 
         view.addSubview(topBar)

@@ -59,9 +59,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private var lastMeasuredSafeAreaBottom: CGFloat = -1
     private var lastFittingHeight: CGFloat = 0
 
-    /// 行高 64：时间 17＋副行 12＋行距＋上下留白；表最多露 6 行，超出滚动。
-    private static let rowHeight: CGFloat = 64
-    private static let maxTableHeight: CGFloat = 384
+    /// 行高随字号算：上留白 11＋时间行高＋行距 3＋副行行高＋下留白 11，
+    /// 常态不低于 64；表最多露 6 行，超出滚动。
+    private static var rowHeight: CGFloat {
+        let time = BearyDynamicType.tabularDigitsFont(ofSize: 17, weight: .semibold).lineHeight
+        let caption = BearyDynamicType.captionFont().lineHeight
+        return max(64, ceil(11 + time + 3 + caption + 11))
+    }
+    private static var maxTableHeight: CGFloat { rowHeight * 6 }
     /// 空态表高：加载态即按此预留，面板打开就不以 0 高亮相；空态回包后
     /// 高度不变，有行时再按行数长（走底 sheet 同一次尺寸动画）。
     private static let emptyTableHeight: CGFloat = 116
@@ -655,6 +660,7 @@ private final class BearySnapshotRowCell: UITableViewCell {
             subtitleLabel.topAnchor.constraint(equalTo: timeLabel.bottomAnchor, constant: 3),
             subtitleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -16),
+            subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -11),
         ])
     }
 

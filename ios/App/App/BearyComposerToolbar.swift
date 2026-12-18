@@ -1689,7 +1689,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
             clear.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.lg),
             clear.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             clear.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            clear.heightAnchor.constraint(equalToConstant: 52),
+            clear.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
             clear.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
         ])
     }
