@@ -199,11 +199,21 @@ enum BearyLocationDisplay {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         for raw in (placemark.areasOfInterest ?? []) + [placemark.name].compactMap({ $0 }) {
-            let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !candidate.isEmpty else { continue }
-            if addressParts.contains(where: { candidate == $0 || candidate.contains($0) || $0.contains(candidate) }) {
-                continue
+            // AOI 常带省/市/区/街道前缀（如「宁波市鄞州区万达广场」）：
+            // 旧口径只要候选包含任一地址段就整条丢弃，场馆名被自己
+            // 的前缀误杀、落回路名。改剥前缀：逐段去掉开头的地址段，
+            // 剩下的才是场馆/小区名；剥完为空或与地址段完全相同才丢。
+            for part in addressParts.sorted(by: { $0.count > $1.count }) {
+                if candidate == part { candidate = ""; break }
+                if candidate.hasPrefix(part) {
+                    candidate = String(candidate.dropFirst(part.count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
+            guard !candidate.isEmpty,
+                  !addressParts.contains(where: { $0.contains(candidate) }) else { continue }
             return dedupedAddressName(candidate)
         }
         return nil
@@ -618,6 +628,7 @@ enum BearyCurrentPlaceResolver {
     private static let largeVenueCategories: Set<MKPointOfInterestCategory> = [
         .university, .hospital, .museum, .stadium, .hotel,
         .amusementPark, .airport, .zoo, .aquarium, .nationalPark,
+        .store, .publicTransport,
     ]
 
     /// POI 候选里挑采纳名（纯函数，距离单位米）：先大场馆、后普通 POI，
@@ -636,43 +647,57 @@ enum BearyCurrentPlaceResolver {
         }
         let deduped = Array(byName.values)
         let venues = deduped.filter { $0.isLargeVenue }.sorted { $0.distance < $1.distance }
-        // 定位误差越大、采纳半径越收：误差 50 米时只认 100 米内的大场馆。
-        let venueLimit = max(80, 150 - accuracy)
+        // 定位误差越大、采纳半径越收，但场馆钉在中心、人在场内边缘
+        // 距钉本就可达百米：半径给到 180-误差、下限 100 米（旧口径
+        // 150-误差下限 80，室内误差 65 米时只认 85 米内，人在商场里
+        // 却认不出商场）。唯一性间隔 30 米不变，防认错隔壁场馆。
+        let venueLimit = max(100, 180 - accuracy)
         if let nearest = venues.first, nearest.distance <= venueLimit,
            venues.count == 1 || venues[1].distance >= nearest.distance + 30 {
             return BearyLocationDisplay.dedupedAddressName(nearest.name)
         }
         let ranked = deduped.sorted { $0.distance < $1.distance }
-        if let nearest = ranked.first, nearest.distance <= 25,
-           ranked.count == 1 || ranked[1].distance >= nearest.distance + 15 {
+        // 普通 POI：定位够准（误差 ≤15 米）时半径放宽到 40 米、间隔
+        // 10 米（店钉常在门口/中心，25 米门槛在小区/街区里太苛刻）；
+        // 误差大时维持旧严格门槛，防挂错隔壁店。
+        let ordinaryLimit: CLLocationDistance = accuracy <= 15 ? 40 : 25
+        let ordinaryGap: CLLocationDistance = accuracy <= 15 ? 10 : 15
+        if let nearest = ranked.first, nearest.distance <= ordinaryLimit,
+           ranked.count == 1 || ranked[1].distance >= nearest.distance + ordinaryGap {
             return BearyLocationDisplay.dedupedAddressName(nearest.name)
         }
         return nil
     }
 
-    /// accuracy 为定位结算时的 horizontalAccuracy（米）：误差 >50 米
-    /// 不产出街道级地名（name/street 置空、只给区级，POI 也不采纳——
-    /// 距离印证用的同一粗坐标，印证不了），不拿粗坐标冒充街道
-    /// （2026-12-14 Li 真机报编辑器自动填街道不对）。accuracy 必传
-    /// （防漏传误放行）；负数视为无效误差，同样只给区级。
+    /// accuracy 为定位结算时的 horizontalAccuracy（米），分档降级
+    /// （2026-12-18 Li 报地点不精细）：街道门牌只认误差 ≤50 米（粗
+    /// 坐标冒充街道会写错街，2026-12-14 教训）；但大场馆 POI 在
+    /// 误差 ≤150 米时仍可采纳——室内/商场里 GPS 误差常 65–141 米，
+    /// 旧口径一刀切只给区级，人在商场里只剩「鄞州区」。普通小店
+    /// POI 仍只在街道档采纳。accuracy 必传（防漏传误放行）；负数
+    /// 视为无效误差，只给区级。
     static func resolve(latitude: Double, longitude: Double, accuracy: Double,
                         completion: @escaping (DiaryLocation?) -> Void) {
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         let reduced = CLLocationManager().accuracyAuthorization == .reducedAccuracy
         let streetLevelAllowed = !reduced && accuracy >= 0 && accuracy <= 50
+        let venueLevelAllowed = !reduced && accuracy >= 0 && accuracy <= 150
         var placemark: CLPlacemark?
         var geocodeDone = false
         var poiName: String?
-        var poiDone = !streetLevelAllowed
+        var poiDone = !venueLevelAllowed
         var finished = false
         func finishIfReady() {
             guard !finished, geocodeDone, poiDone else { return }
             finished = true
             guard let placemark else { completion(nil); return }
             let district = BearyLocationDisplay.district(from: placemark)
+            // 街道档：POI/小区/门牌全可用；场馆档（误差 50–150 米）：
+            // 只采纳大场馆 POI 名（poiName 在该档已过滤为场馆），
+            // placemark 候选与门牌不用，防粗坐标写错街。
             let name = streetLevelAllowed
                 ? (poiName ?? BearyLocationDisplay.nameForCurrentLocation(from: placemark))
-                : nil
+                : poiName
             let place = DiaryLocation(
                 name: name, district: district, latitude: latitude, longitude: longitude,
                 country: placemark.country, region: placemark.administrativeArea,
@@ -687,7 +712,7 @@ enum BearyCurrentPlaceResolver {
                 finishIfReady()
             }
         }
-        guard streetLevelAllowed else { return }
+        guard venueLevelAllowed else { return }
         // 两个 POI 请求并行：普通请求（150 米区，店名严格门槛）＋大场馆
         // 过滤请求（600 米区，只拉商场/大学/医院等大类）。只扩普通请求
         // 区域会被场内小店把返回列表截断、商场本体反而拉不回来。
@@ -698,7 +723,9 @@ enum BearyCurrentPlaceResolver {
             poiPending -= 1
             guard poiPending == 0, !poiDone else { return }
             poiDone = true
-            poiName = adoptedPOIName(candidates: poiCandidates, accuracy: accuracy)
+            poiName = adoptedPOIName(candidates: streetLevelAllowed ? poiCandidates
+                                        : poiCandidates.filter { $0.isLargeVenue },
+                                        accuracy: accuracy)
             finishIfReady()
         }
         func startPOISearch(regionMeters: CLLocationDistance, filter: MKPointOfInterestFilter?) {
@@ -720,7 +747,7 @@ enum BearyCurrentPlaceResolver {
                             // 国内 POI 类别常缺失/粗糙：商场式名字也算大场馆
                             // （标记用 unicode 转义，是匹配数据不是界面文案；
                             // 不含「广场」，城市广场/楼盘名太泛）。
-                            let mallMarkers = ["\u{8D2D}\u{7269}\u{4E2D}\u{5FC3}", "\u{5546}\u{573A}", "\u{767E}\u{8D27}"]
+                            let mallMarkers = ["\u{8D2D}\u{7269}\u{4E2D}\u{5FC3}", "\u{5546}\u{573A}", "\u{767E}\u{8D27}", "\u{5546}\u{4E1A}\u{4E2D}\u{5FC3}", "\u{8D2D}\u{7269}\u{516C}\u{56ED}", "\u{751F}\u{6D3B}\u{4E2D}\u{5FC3}", "\u{8D2D}\u{7269}\u{5E7F}\u{573A}"]
                             let isLargeVenue = (item.pointOfInterestCategory.map { largeVenueCategories.contains($0) } ?? false)
                                 || mallMarkers.contains(where: { name.contains($0) })
                             return (name, origin.distance(from: loc), isLargeVenue)
@@ -733,7 +760,9 @@ enum BearyCurrentPlaceResolver {
             guard !poiDone else { return }
             searches.forEach { $0.cancel() }
             poiDone = true
-            poiName = adoptedPOIName(candidates: poiCandidates, accuracy: accuracy)
+            poiName = adoptedPOIName(candidates: streetLevelAllowed ? poiCandidates
+                                        : poiCandidates.filter { $0.isLargeVenue },
+                                        accuracy: accuracy)
             finishIfReady()
         }
         startPOISearch(regionMeters: 300, filter: nil)
@@ -771,7 +800,7 @@ enum BearyLocationDiagnostics {
 enum BearyOneShotLocationMode {
     /// 百米级、误差 ≤200 米即结算、10 秒超时 ≤1000 米兜底（现行口径）。
     case fast
-    /// GPS 级、误差 ≤30 米即结算；最多等约 6 秒用最好位置结算，
+    /// GPS 级、误差 ≤30 米即结算；最多等约 10 秒用最好位置结算，
     /// 误差 >200 米判失败；50–200 米兜底结算只给区级地名
     /// （解析器按 accuracy 降级，不出街道，2026-12-14 修）。
     case precise
@@ -797,14 +826,17 @@ enum BearyOneShotLocationMode {
 /// desiredAccuracy = best（不用 nearestTenMeters：那是「十米够用」的提示，
 /// 系统可能停在十几米不再细化；best 让 GPS 持续收敛，30 米门槛一到即结算，
 /// 常见不比百米慢多少），误差 ≤30 米结算；未达标继续等、留最好 fix，
-/// 约 6 秒后用最好位置结算，>200 米判 .unavailable。
+/// 约 10 秒后用最好位置结算，>200 米判 .unavailable。
 /// R22 #11：授权等待与定位等待分阶段计时——等用户答权限框时不计时，授权通过
 /// 后发出定位请求时才启动 10 秒定位超时；弹窗里停留再久，同意后本次
 /// 仍走 GPS，不直接回落 IP。拒绝/受限仍立即结算 .denied。
 final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     private static var active = [BearyOneShotLocation]()
-    /// 定位阶段超时：快路 10 秒；精确约 6 秒（等 GPS 收敛，太久用户以为卡死）。
-    private var timeout: TimeInterval { mode == .precise ? 6 : 10 }
+    /// 定位阶段超时：两路均 10 秒。精确模式旧口径 6 秒，室内 GPS
+    /// 还没收敛就超时结算粗坐标、地名降级区级（2026-12-18 Li 报
+    /// 不精细）；达标 fix 本就提前结算，拉长只影响等不到准 fix 的
+    /// 场景，那时多等几秒换场馆级地名值得。
+    private var timeout: TimeInterval { 10 }
     /// 结算门槛：快路新鲜且误差 ≤200 米即够用（区级＋天气）；精确 ≤30 米
     /// 才结算（街道级地名要这个量级）。
     private var goodAccuracy: CLLocationDistance { mode == .precise ? 30 : 200 }
@@ -932,9 +964,15 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
             // 误差无效／过期缓存先跳过（旧位置可能在几公里外，不能当当前位置）。
             guard location.horizontalAccuracy >= 0,
                   -location.timestamp.timeIntervalSinceNow <= Self.maxAge else { continue }
-            // 留一份最好的，超时兜底用。
+            // 留一份最好的，超时兜底用。但只比误差不比时间会结算到
+            // 几秒前的位置（人已走出几十米）：新 fix 明显更新且误差
+            // 不差太多时以新为准。
             if let best = bestLocation {
-                if location.horizontalAccuracy < best.horizontalAccuracy { bestLocation = location }
+                let muchNewer = location.timestamp.timeIntervalSince(best.timestamp) > 2
+                if location.horizontalAccuracy < best.horizontalAccuracy
+                    || (muchNewer && location.horizontalAccuracy <= max(30, best.horizontalAccuracy * 2)) {
+                    bestLocation = location
+                }
             } else {
                 bestLocation = location
             }
