@@ -56,10 +56,6 @@ extension BearyDiaryCardCell {
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleSpacerLabel.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         titleSpacerLabel.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        crownView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        crownWrapView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 皇冠在等高容器内居中（容器底边钉基线，中心即 cap 中心）。
-        crownWrapView.addSubview(crownView)
         // 置顶图钉固定 15×15（两模式同款，不靠 stack 固有尺寸浮动；可隐藏行内
         // 固定尺寸用 999，免与 stack 的零尺寸约束冲突出警告——同 recipientIconView
         // 首页分支口径，此前漏成 required，顶着 feed 下恒藏 pinRow 的压扁）。
@@ -68,10 +64,6 @@ extension BearyDiaryCardCell {
         let pinIconHeight = pinIconView.heightAnchor.constraint(equalToConstant: 15)
         pinIconHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([pinIconWidth, pinIconHeight])
-        NSLayoutConstraint.activate([
-            crownView.centerXAnchor.constraint(equalTo: crownWrapView.centerXAnchor),
-            crownView.centerYAnchor.constraint(equalTo: crownWrapView.centerYAnchor),
-        ])
         // 天气图标在包内居中（15×15 盒固定，图标在盒内居中；盒不再与
         // timeLabel 等高，天气行高由气温标签字号定）。
         weatherWrapLabel.addSubview(weatherImageView)
@@ -106,10 +98,6 @@ extension BearyDiaryCardCell {
             // 个人主页口径（原 required 约束）。
             extraConstraints.append(recipientIconView.widthAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(recipientIconView.heightAnchor.constraint(equalToConstant: 13))
-            extraConstraints.append(crownView.widthAnchor.constraint(equalToConstant: 19))
-            extraConstraints.append(crownView.heightAnchor.constraint(equalToConstant: 19))
-            extraConstraints.append(crownWrapView.widthAnchor.constraint(equalToConstant: 19))
-            extraConstraints.append(crownWrapView.heightAnchor.constraint(equalTo: nameLabel.heightAnchor))
             extraConstraints.append(weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15))
             extraConstraints.append(weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15))
         } else {
@@ -119,20 +107,10 @@ extension BearyDiaryCardCell {
             // 零尺寸约束冲突出警告。
             let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
             recipientIconHeight.priority = UILayoutPriority(999)
-            let crownWidth = crownView.widthAnchor.constraint(equalToConstant: 19)
-            crownWidth.priority = UILayoutPriority(999)
-            let crownWrapWidth = crownWrapView.widthAnchor.constraint(equalToConstant: 19)
-            crownWrapWidth.priority = UILayoutPriority(999)
-            let crownWrapHeight = crownWrapView.heightAnchor.constraint(equalTo: nameLabel.heightAnchor)
-            crownWrapHeight.priority = UILayoutPriority(999)
-            extraConstraints.append(crownWrapWidth)
-            extraConstraints.append(crownWrapHeight)
             let weatherWidth = weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15)
             weatherWidth.priority = UILayoutPriority(999)
             extraConstraints.append(recipientIconView.widthAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(recipientIconHeight)
-            extraConstraints.append(crownWidth)
-            extraConstraints.append(crownView.heightAnchor.constraint(equalToConstant: 19))
             extraConstraints.append(weatherWidth)
             let weatherWrapHeight = weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15)
             weatherWrapHeight.priority = UILayoutPriority(999)
@@ -157,13 +135,12 @@ extension BearyDiaryCardCell {
             headerStackTrailingConstraint = headerStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16)
         }
         // 2026-12-10 昵称行清理：feed（日记本/标签列表）无头像昵称行——
-        // 头像、作者名、皇冠一次藏掉（cardMode 实例内不变，build 期一次定死即可）；
+        // 头像、作者名一次藏掉（cardMode 实例内不变，build 期一次定死即可）；
         // 头行左缘改钉内容左缘 16，正文栈随头行左缘同移；profile 一字不动。
         // 约束按既有口径做 nil 守卫（build 只在 init 走一次，防重复建）。
         if cardMode == .feed {
             avatarContainer.isHidden = true
             nameLabel.isHidden = true
-            crownWrapView.isHidden = true
         }
         if headerStackLeadingAvatarConstraint == nil {
             headerStackLeadingAvatarConstraint = headerStack.leadingAnchor.constraint(equalTo: avatarContainer.trailingAnchor, constant: 12)

@@ -27,7 +27,7 @@ extension BearyDiaryCardCell {
         }
 
         // 2026-12-10 昵称行清理：feed（日记本/标签列表）无头像昵称行——
-        // 不加载头像、不装作者点按、不写首字母；头像/名字/皇冠已在 build 期藏掉。
+        // 不加载头像、不装作者点按、不写首字母；头像/名字已在 build 期藏掉。
         // （作者点按手势 authorTapped 与 authorTapInstalled 随之停用，留作死代码不动。）
 
         // iCity @ 标签：有 mentionedName 即显“@名”（替代旧“写给 X”文案），无则隐藏。
@@ -40,8 +40,8 @@ extension BearyDiaryCardCell {
             recipientLabel.text = nil
         }
 
-        // 2026-12-10 昵称行清理：feed 无作者名/皇冠行（见 build 期隐藏），
-        // 此处不再写 nameLabel、不再调 setCrownHidden。
+        // 2026-12-10 昵称行清理：feed 无作者名行（见 build 期隐藏），
+        // 此处不再写 nameLabel。
 
         // F3：日记时间（2026-12-10 昵称行清理：feed 时间改绝对，与个人页同款
         // diaryAbsoluteTimeString，见 BearyVisibilityText）。
@@ -198,9 +198,6 @@ extension BearyDiaryCardCell {
             recipientRow.isHidden = true
             recipientLabel.text = nil
         }
-        // Plus 皇冠按 authorPlus 显示
-        // （1:1 复刻，推翻清单 14；authorPlus 为 Int，0/缺失 = 不显示）。
-        rowCrownHiddenUpdate(entry: entry)
         // 天气图标（icon_wx_<key>，取不到图时隐藏、不留空）。
         if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
             weatherImageView.image = weatherImage
@@ -418,18 +415,5 @@ extension BearyDiaryCardCell {
                 action()
             }
         }
-    }
-
-    /// 皇冠显隐唯一入口：容器与皇冠同藏同显，容器留在栈内时不留 19pt 空位。
-    func setCrownHidden(_ hidden: Bool) {
-        crownWrapView.isHidden = hidden
-        crownView.isHidden = hidden
-        if hidden { crownView.stop() } else { crownView.start() }
-    }
-
-    func rowCrownHiddenUpdate(entry: Entry) {
-        // 个人主页原口径：authorPlus==0 即隐藏；合并后补 Feed 的资产缺失守卫
-        // （资产缺失时不再留 19pt 空盒，资产在时行为一字不动）。
-        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) == 0 || !crownView.hasCrown)
     }
 }

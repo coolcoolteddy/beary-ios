@@ -13,7 +13,4 @@ enum BearyAssets {
     }
     /// 皇冠图（BearyCrownView／原图上传 sheet 共 2 处）。
     static let crown = "crown"
-    /// 皇冠深色 Lottie 文件名（BearyCrownView 深色动画；与图片资源同名、
-    /// 不同源——只改图片资源名时须同步确认该 Lottie 文件是否同改）。
-    static let crownDark = "crown_dark"
 }

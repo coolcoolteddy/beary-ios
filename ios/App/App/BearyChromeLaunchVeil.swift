@@ -164,7 +164,7 @@ extension BearyChromeViewController {
     }
 
     /// 标语 Lottie：深浅两版分别取 keep_v3_dark / keep_v3_light。
-    /// Resources 入包为平铺（与 LottieCrown / LottieEmotes 同款口径），故 forResource
+    /// Resources 入包为平铺（与 LottieEmotes 同款口径），故 forResource
     /// 不带目录名；加载失败返回 nil，调用方走帧 53 静帧兜底。
     static func sloganAnimation(dark: Bool) -> LottieAnimation? {
         let name = dark ? "keep_v3_dark" : "keep_v3_light"
