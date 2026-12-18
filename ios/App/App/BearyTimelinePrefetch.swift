@@ -206,8 +206,8 @@ enum BearyTimelinePrefetch {
             return
         }
         DispatchQueue.global(qos: .utility).async {
-            let localComplete = BearyEntrySyncStore.loadAllEntries(
-                accountId: SessionManager.localAccountId) != nil
+            let localComplete = BearyEntrySyncStore.hasCompleteLocalEntries(
+                accountId: SessionManager.localAccountId)
             DispatchQueue.main.async { completion(!localComplete) }
         }
     }

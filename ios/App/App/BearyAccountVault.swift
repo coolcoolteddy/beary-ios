@@ -385,7 +385,17 @@ enum BearyLogoutQueue {
             kSecAttrAccount as String: itemAccount,
         ]
         if list.isEmpty {
-            _ = SecItemDelete(query as CFDictionary)
+            let status = SecItemDelete(query as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                // 删不掉就覆写成空数组，旧 token 不留在钥匙串里。
+                if let empty = try? JSONEncoder().encode([BearyPendingLogout]()) {
+                    let attrs: [String: Any] = [kSecValueData as String: empty]
+                    let update = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+                    if update != errSecSuccess {
+                        BearyLog.debug(tag: "BearyLogoutQueue", message: "pending logout clear failed: \(status)/\(update)")
+                    }
+                }
+            }
             return
         }
         guard let data = try? JSONEncoder().encode(list) else { return }
@@ -396,7 +406,12 @@ enum BearyLogoutQueue {
         let addStatus = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         if addStatus == errSecSuccess { return }
         if addStatus == errSecDuplicateItem {
-            _ = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            let update = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            if update != errSecSuccess {
+                BearyLog.debug(tag: "BearyLogoutQueue", message: "pending logout save failed: \(update)")
+            }
+        } else if addStatus != errSecSuccess {
+            BearyLog.debug(tag: "BearyLogoutQueue", message: "pending logout add failed: \(addStatus)")
         }
     }
 }

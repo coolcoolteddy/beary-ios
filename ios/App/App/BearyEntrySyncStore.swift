@@ -252,6 +252,31 @@ enum BearyEntrySyncStore {
         return deduped
     }
 
+    /// 本地是否完整（loadAllEntries 非 nil 的轻量版）：只数去重后
+    /// 条数与标记比对，不合并排序、不保留全部 Entry；任一日损坏
+    /// 或总数对不上回 false。同步读盘，调用方须在后台队列调。
+    static func hasCompleteLocalEntries(accountId: Int) -> Bool {
+        guard let marker = loadCompletion(accountId: accountId),
+              let dir = accountDir(accountId: accountId) else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var seenIds = Set<String>()
+        var count = 0
+        for name in names where name.hasSuffix(".json") {
+            let dayKey = String(name.dropLast(".json".count))
+            guard isDayKey(dayKey) else { continue }
+            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { return false }
+            for entry in entries {
+                if let id = entry.id {
+                    if seenIds.insert(id).inserted { count += 1 }
+                } else {
+                    count += 1
+                }
+                if count > marker.entryCount { return false }
+            }
+        }
+        return count == marker.entryCount
+    }
+
     /// 按 id 取回日记：只读命中 id 所在的日文件（最新日优先、找齐即停），
     /// 不读全量、不排序、不去重——调用方（搜索）按 FTS 返回序取用。
     /// 任一日文件解码失败返回 nil（与 loadAllEntries 同款“不认半截盘”口径）。

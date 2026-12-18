@@ -63,7 +63,10 @@ final class BearyPlusBenefitsStore {
 
     /// Plus 页可见权益（按 order；paywall 取前 6 条做 3×2 网格）。
     var visibleBenefits: [PlusBenefit] {
+        // 本层再按 order/id 排一次：不只靠 normalize 的上游约定，
+        // paywall 取前 6 与展开分组顺序恒定。
         benefits.filter { $0.visible }
+            .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
     }
 
     /// 展开页按组分的可见权益；空组不渲染。
