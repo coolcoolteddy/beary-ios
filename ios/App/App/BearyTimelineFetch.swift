@@ -525,8 +525,8 @@ extension BearyTimelineViewController {
         // 动画用 .none、由 willDisplay 统一入场；减动效时 rowAnimation 为 .none 直达终值。
         let staggerFirstPage = UIAccessibility.isReduceMotionEnabled == false && !inserts.isEmpty
         if staggerFirstPage {
-            staggerInsertOrder = Dictionary(uniqueKeysWithValues: inserts.enumerated().map { ($0.element, $0.offset) })
-            // 审计 r16 第 10 项：首屏 diff 新增行按首屏档入场（60ms／8pt）。
+            // 只首屏前 6 行排错峰（性能口径批 24），其余行直显。
+            staggerInsertOrder = Dictionary(uniqueKeysWithValues: inserts.prefix(BearyEntranceConfig.maxStaggeredRows).enumerated().map { ($0.element, $0.offset) })
             staggerInsertFirstLoad = true
             staggerQueueGeneration = staggerGeneration
         }
@@ -887,13 +887,11 @@ extension BearyTimelineViewController {
         timelinePageRetryNotBefore = nil
         if let diff = appendedPageDiff(oldSections: oldSections),
            tableView.window != nil {
-            // 减动效时不排错峰队列，直接插行终值。
-            if UIAccessibility.isReduceMotionEnabled == false {
-                staggerInsertOrder = Dictionary(uniqueKeysWithValues: diff.stagger.enumerated().map { ($0.element, $0.offset) })
-                // 审计 r16 第 10 项：分页追加行按分页档入场（50ms／24pt）。
-                staggerInsertFirstLoad = false
-                staggerQueueGeneration = staggerGeneration
-            }
+            // 分页加载取消错峰（性能口径批 24）：不排队列、清残留，
+            // 新行插行即终值，滚动到哪显到哪。
+            staggerInsertOrder.removeAll()
+            staggerInsertFirstLoad = false
+            staggerQueueGeneration = staggerGeneration
             tableView.performBatchUpdates({
                 if !diff.sections.isEmpty { self.tableView.insertSections(diff.sections, with: .none) }
                 if !diff.rows.isEmpty { self.tableView.insertRows(at: diff.rows, with: .none) }

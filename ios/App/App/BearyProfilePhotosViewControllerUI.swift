@@ -13,22 +13,6 @@ extension BearyProfilePhotosViewController {
         collectionView.collectionViewLayout.invalidateLayout()
     }
 
-    /// 116：续拉新格错峰滑入（仅本页新增格、alpha＋y+6、0.26s、
-    /// 0.03 步进封顶 0.24s；已有格不重播；减动效直显）。
-    func staggerNewCells(from oldCount: Int) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
-        collectionView.layoutIfNeeded()
-        let newPaths = collectionView.indexPathsForVisibleItems
-            .filter { $0.section < photoSections.count && flatIndex(for: $0) >= oldCount }
-            .sorted { flatIndex(for: $0) < flatIndex(for: $1) }
-        var delay: TimeInterval = 0
-        for path in newPaths {
-            guard let cell = collectionView.cellForItem(at: path) else { continue }
-            BearyLoadingUX.staggerIn(cell, delay: delay, yOffset: 6, allowUserInteraction: false)
-            delay += 0.03
-        }
-    }
-
     /// 03：空态按状态分流渲染——照片为 0 时：
     /// 加载期（切号重拉中／仍有下一页）显 D5 的 3 列灰色缩略图占位，
     /// 不写「加载中…」文字、不套日记卡骨架；失败显“照片没加载出来”

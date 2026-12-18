@@ -137,7 +137,7 @@ extension BearyTrashViewController {
             }
             listStack.insertArrangedSubview(rowView, at: index)
             if staggerEnabled {
-                BearyLoadingUX.staggerIn(rowView, delay: Double(index) * 0.03, yOffset: 6, allowUserInteraction: false)
+                BearyLoadingUX.staggerIn(rowView, order: index, yOffset: 6, allowUserInteraction: false)
             }
         }
     }
@@ -158,17 +158,13 @@ extension BearyTrashViewController {
     }
 
     func appendListRows(_ rows: [TrashItem]) {
-        // M17：追加行错峰滑入（减动效时直设终值）。
-        let staggerEnabled = UIAccessibility.isReduceMotionEnabled == false
-        for (index, trashValue) in rows.enumerated() {
+        // 分页追加取消错峰（性能口径批 24）：新行直设终值。
+        for trashValue in rows {
             let rowView = makeRowView(trashValue: trashValue)
             if let identifier = rowIdentifier(of: trashValue) {
                 rowViewsByIdentifier[identifier] = rowView
             }
             listStack.addArrangedSubview(rowView)
-            if staggerEnabled {
-                BearyLoadingUX.staggerIn(rowView, delay: Double(index) * 0.03, yOffset: 6, allowUserInteraction: false)
-            }
         }
     }
 

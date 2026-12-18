@@ -154,7 +154,6 @@ extension BearyProfilePhotosViewController {
                             // 单一定位，同一 key 多篇引用时会串到别篇的格。
                             viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
                         }
-                        strongSelf.staggerNewCells(from: oldPhotoCount)
                         if strongSelf.photosValue.isEmpty, !appended.isEmpty {
                             strongSelf.fetchMoreWhileEmptyIfNeeded()
                         }
@@ -181,9 +180,7 @@ extension BearyProfilePhotosViewController {
                             }
                             viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
                         }
-                        // 116：续拉新格错峰滑入（已有格不重播）；放完成回调里，
-                        // 此时新格已建好，可见判断才准。
-                        strongSelf.staggerNewCells(from: oldPhotoCount)
+                        // 分页续拉取消错峰（性能口径批 24）：新格直显。
                         // 空相册续拉：本页仍无可见照片时继续取下一页；仅当本页
                         // 确实推进了游标（去重后有新增）才续拉，去重后零新增时
                         // 不续拉，避免同一游标重复取页死循环。

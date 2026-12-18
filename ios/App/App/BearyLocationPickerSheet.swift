@@ -745,11 +745,10 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         BearyIconMotion.rowPressUp(on: cell.contentView)
     }
 
-    /// 新行错峰滑入（#1606 错峰半边移植到新 sheet；复用半边已由 UITableView
-    /// 的 dequeueReusableCell 解决，不移植）：行将上屏时，未播过的 key 按
-    /// BearyEntranceConfig 分页档（0.26s、8pt 上移、步进 0.03、封顶 0.24）
-    /// 从透明＋下偏滑入，播过即记、不重播；减动效直接落终值。只动
-    /// transform/opacity，不改布局、不改行高。
+    /// 新行滑入（#1606 移植到新 sheet）：行将上屏时，未播过的 key
+    /// 按 BearyEntranceConfig 分页档（性能口径批 24：分页取消错峰，
+    /// fast 时长、8pt 上移、零延迟齐入），播过即记、不重播；
+    /// 减动效直接落终值。只动 transform/opacity，不改布局/行高。
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         guard indexPath.row < rows.count else { return }
@@ -758,7 +757,7 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
         animatedRowKeys.insert(key)
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: .pagination))
-        UIView.animate(withDuration: BearyMotion.normal, delay: BearyEntranceConfig.delay(for: .pagination, order: indexPath.row), options: [.curveEaseOut, .allowUserInteraction], animations: {
+        UIView.animate(withDuration: BearyEntranceConfig.duration, delay: BearyEntranceConfig.delay(for: .pagination, order: indexPath.row), options: [.curveEaseOut, .allowUserInteraction], animations: {
             cell.alpha = 1
             cell.transform = .identity
         }, completion: nil)
