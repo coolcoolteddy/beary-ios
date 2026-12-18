@@ -208,24 +208,30 @@ enum BearyMotion {
     /// 回顾模块入场错峰步进 40ms、墨点连线描画 0.35s（同上）。
     static let moduleStagger: TimeInterval = 0.04
     static let inkLineDraw: TimeInterval = 0.35
+    /// 手势带速回弹阻尼（有过冲感，保留）。
     static let springDamping: CGFloat = 0.7
+    /// 非手势场景阻尼（性能口径批 23）：布局/显隐类弹簧无初速时
+    /// 用 0.92 近临界，不再恒 0.7 回弹晃一下。
+    static let springDampingCalm: CGFloat = 0.92
     /// 缓动统一（2026-12-18 Li 定）：入场/显现与小元素退场/隐藏均
-    /// easeOut、弹簧阻尼 0.7；详情共享转场与页面级镜像转场的退场
+    /// easeOut、弹簧阻尼分档见上；详情共享转场与页面级镜像转场的退场
     /// easeIn 为定版例外，不走本 token。
     static let easeOut: UIView.AnimationOptions = .curveEaseOut
-    /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
-    /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
-    /// options: [], animations:)` 同形；duration／options 不同时作参数传。
-    /// 减动效内置降级（2026-12-14 批1，scan-D D-34）：开启系统减动效时
-    /// 不播弹簧，animations 直达终值、completion 同步回调 true，
-    /// 调用点不再各自门控（旧两调用点均未门控）。
-    static func springAnimate(duration: TimeInterval = normal, options: UIView.AnimationOptions = [], animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
+    /// 弹簧动画统一入口（性能口径批 23）：velocity 传手势松手归一化
+    /// 初速（见 restoreSpringVelocity），非 0 时默认手势阻尼 0.7
+    /// 带速回弹；velocity 为 0 的非手势场景默认 calm 阻尼 0.92
+    /// 不回弹。damping 显式传可覆盖默认分档。减动效内置降级
+    /// （2026-12-14 批1，scan-D D-34）：开启系统减动效时不播弹簧，
+    /// animations 直达终值、completion 同步回调 true，调用点不再
+    /// 各自门控（旧两调用点均未门控）。
+    static func springAnimate(duration: TimeInterval = normal, velocity: CGFloat = 0, damping: CGFloat? = nil, options: UIView.AnimationOptions = [], animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
         guard animated(true) else {
             animations()
             completion?(true)
             return
         }
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: springDamping, initialSpringVelocity: 0, options: options, animations: animations, completion: completion)
+        let resolvedDamping = min(max(damping ?? (velocity == 0 ? springDampingCalm : springDamping), 0), 1)
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: resolvedDamping, initialSpringVelocity: velocity, options: options, animations: animations, completion: completion)
     }
 
     /// 列表行增删/重刷动画：减动效时 .none 直达终值，其余 .fade 让位。
