@@ -173,7 +173,8 @@ enum BearyShadow {
 /// 减动效时一律返回 false，present/dismiss 即瞬时落终值。
 enum BearyMotion {
     static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }
-    /// 三档动效 token（规范 §6，第十轮定版）：micro 0.25s（2026-12-15 Li 定与 normal 合并）——图标切换、
+    /// 三档动效 token（规范 §6，第十轮定版）：micro 0.16s（性能口径批 22 独立成档，
+    /// 此前与 normal 合并 0.25s 偏慢）——图标切换、
     /// 选中态、局部状态、数字淡变、图片 crossfade、chip 出入、点赞／收藏爆点；
     /// normal 0.25s——卡片展开、页面内位移、入场错峰、通用转场／模态、Toast
     /// 淡入淡出、列表新行、日历切换、下拉刷新、拖拽收尾弹簧；screen 0.38s——
@@ -193,7 +194,9 @@ enum BearyMotion {
     /// 高频小反馈档（按压松开／勾选 pop／图标切换）：0.14s。
     /// 一般淡入淡出仍走 micro/normal，不全局加速；退场再快约 30%（见 setHidden）。
     static let fast: TimeInterval = 0.14
-    static let micro: TimeInterval = normal
+    /// micro 独立 0.16s：局部状态/图标切换/淡变不再等满 normal；
+    /// 底栏切页走 normal 0.25s 定版，不受 micro 影响（勿改回合并）。
+    static let micro: TimeInterval = 0.16
     static let normal: TimeInterval = 0.25
     static let screen: TimeInterval = 0.38
     /// 按压松开回弹走 fast 档 0.14s（按下仍 0.1s）；原松开 0.18s 收进高频档。
