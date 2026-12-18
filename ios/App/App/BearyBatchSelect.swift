@@ -52,6 +52,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var actionButtons: [UIButton] = []
     private var checkViews: [String: UIView] = [:]
     private var refreshLink: CADisplayLink?
+    /// 上一帧 layoutChecks 签名（性能口径批 20）：可见行 id/视图/
+    /// 右移量/选中态无变化时早退，不逐帧重排勾选圈＋bringSubview。
+    private var lastLayoutSignature: Int?
     /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
     private final class RefreshTarget {
         weak var owner: BearyBatchSelectController?
@@ -160,8 +163,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 滚动 tracking 中停摆，勾选圈冻结压错行、复用 cell 带旧右移
         // 漂移）；CADisplayLink .common 模式滚动中也跑，逐帧纠正右移。
         let link = CADisplayLink(target: refreshTarget, selector: #selector(RefreshTarget.tick))
+        // 勾选圈挂行内随滚动同帧移动，逐帧只需纠正新滚入/复用行；
+        // 30fps 足够且静止期签名早退（性能口径批 20）。
+        link.preferredFramesPerSecond = 30
         link.add(to: .main, forMode: .common)
         refreshLink = link
+        lastLayoutSignature = nil
         updateChrome()
         // 多选操作条与容器底栏同占底部（Li 2026-12-13 真机：底栏挡住
         // 底部选择区域）：容器直属页（时间线/搜索）进多选先藏顶栏、
@@ -504,8 +511,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 选中卡右移露勾、未选卡不动（Li 2026-12-13 纠正：长按一卡
     /// 其余没选也右移很混乱，要右滑编辑那种选中那块区域右移）。
     /// 新滚入/复用的行由 layoutChecks 逐帧补位（不动画，动画中途不打断）。
-    private func applyRowShift(animated: Bool) {
-        for (entryId, _, rowView) in config.visibleRows() {
+    private func applyRowShift(animated: Bool, rows: [(String, CGRect, UIView?)]? = nil) {
+        for (entryId, _, rowView) in rows ?? config.visibleRows() {
             guard let rowView = rowView else { continue }
             let targetTx = selected.contains(entryId) ? rowShift : 0
             if targetTx == rowShift { shiftedViews.add(rowView) }
@@ -556,8 +563,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
         refreshFloatingShadows()
-        applyRowShift(animated: animatedShift)
+        // 单次取可见行（此前 applyRowShift＋本函数各取一遍，逐帧
+        // 两轮 frame convert）；签名无变化早退：滚动中行 frame 的
+        // y 变不进签名（勾选圈在行内自动跟随），新行/复用/选中/
+        // 右移/行高/顶层子视图变化才全量重排。
         let rows = config.visibleRows()
+        var hasher = Hasher()
+        hasher.combine(host.view.bounds.width)
+        hasher.combine(host.view.bounds.height)
+        hasher.combine(host.view.subviews.count)
+        if let top = host.view.subviews.last { hasher.combine(ObjectIdentifier(top)) }
+        for (entryId, _, rowView) in rows {
+            hasher.combine(entryId)
+            hasher.combine(selected.contains(entryId))
+            if let rowView {
+                hasher.combine(ObjectIdentifier(rowView))
+                hasher.combine(rowView.transform.tx)
+                hasher.combine(rowView.bounds.height)
+            }
+        }
+        let signature = hasher.finalize()
+        if !animatedShift, signature == lastLayoutSignature { return }
+        lastLayoutSignature = signature
+        applyRowShift(animated: animatedShift, rows: rows)
         let visibleIds = Set(rows.map { $0.0 })
         for (entryId, view) in checkViews
         where !visibleIds.contains(entryId) || !selected.contains(entryId) {
@@ -587,8 +615,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 checkViews[entryId] = view
                 if isNewCheck { BearyMotion.popIn(view) }
             }
-            view.frame = CGRect(x: BearySpace.sm - rowShift,
-                                y: rowView.bounds.midY - 12, width: 24, height: 24)
+            let checkFrame = CGRect(x: BearySpace.sm - rowShift,
+                                    y: rowView.bounds.midY - 12, width: 24, height: 24)
+            if view.frame != checkFrame { view.frame = checkFrame }
         }
         host.view.bringSubviewToFront(topBar)
         host.view.bringSubviewToFront(actionBar)
