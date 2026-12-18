@@ -939,7 +939,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             _ = Self.installMediaFile(from: fileURL, expectedHash: key)
         }
         if let images = entry.images {
-            for (index, key) in images.enumerated() {
+            // 生产 schema 的 asset 槽位只有 image0–11/live0–11（2026-12-18 部署），
+            // 读侧与 attachAssets 同范围，超出的图不走 iCloud（本地原图不动）。
+            for (index, key) in images.prefix(12).enumerated() {
                 store(assetField: "image\(index)", key: key)
                 if let liveKey = entry.liveVideos?[key] {
                     store(assetField: "live\(index)", key: liveKey)
@@ -2035,6 +2037,9 @@ extension BearyCloudKitSync {
     /// 旧服务端 key 的图没有本地字节，keys 照走、显示走服务端 CDN。
     /// image<i>/live<i> 按 images 位置对齐；video0/poster0 走 video 字段。
     /// 先清旧 asset 字段：图变少时高位旧 asset 不残留。
+    /// 生产 schema 槽位只有 image0–11/live0–11：编辑器上限 9 张，但导入/
+    /// 存量篇可超 12，挂图在此截断兜底，超出的不挂 iCloud、本地原图
+    /// 不动，避免 image12+ 字段不存在整篇保存被生产拒。
     private func attachAssets(to record: CKRecord, entry: Entry) {
         for index in 0..<12 {
             record["image\(index)"] = nil
@@ -2052,10 +2057,10 @@ extension BearyCloudKitSync {
             record[field] = CKAsset(fileURL: uploadURL)
         }
         if let images = entry.images {
-            for (index, key) in images.enumerated() {
+            for (index, key) in images.prefix(12).enumerated() {
                 attach(field: "image\(index)", key: key)
             }
-            for (index, key) in images.enumerated() {
+            for (index, key) in images.prefix(12).enumerated() {
                 attach(field: "live\(index)", key: entry.liveVideos?[key])
             }
         }
