@@ -120,10 +120,12 @@ extension BearyComposerViewController {
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         draftStatusGroup.setContentHuggingPriority(.required, for: .horizontal)
         draftStatusGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 布局跳动批 11：状态位固定宽槽（对勾 15＋gap 5＋「已保存」文案位），
-        // 草稿状态变化只换槽内文案/图标，工具行间距与钮位不随状态重排；
-        // 长文案（图片未保存/失败）仍走独立行补全（applyDraftStatusToolbarFit）。
-        let draftSlot = draftStatusGroup.widthAnchor.constraint(equalToConstant: Self.draftStatusSlotWidth)
+        // 布局跳动批 11＋补修：状态位最小宽槽（对勾 15＋gap 5＋「已保存」文案位），
+        // 短文案恒占槽宽、工具行间距与钮位不随状态重排；长文案（图片未保存/
+        // 失败）在 applyDraftStatusToolbarFit 判定装得下时向左吃 spacer 展开，
+        // 不被槽宽截尾（等宽槽曾把「已保存，图片还没上传完」截成半截且独立行
+        // 因判定装得下而不出）；装不下才走独立行补全。
+        let draftSlot = draftStatusGroup.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.draftStatusSlotWidth)
         draftSlot.priority = UILayoutPriority(999)
         draftSlot.isActive = true
         toolRow.addArrangedSubview(spacer)
@@ -1183,8 +1185,10 @@ extension BearyComposerViewController {
     /// （6×24 图标 + 末钮后间距 8 + 尾部草稿组）；containerWidth 是容器宽。
     /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12。
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
-    /// 草稿状态固定宽槽：对勾 15＋gap 5＋文案位 44（「已保存」约 39＋余量）。
-    static var draftStatusSlotWidth: CGFloat { 64 } // beary-lint: allow（固定宽槽定版值）
+    /// 草稿状态最小宽槽：对勾 15＋gap 5＋文案位 44（「已保存」约 39＋余量）。
+    /// 只是下限——长文案/大字号时组宽按实测文案展开（见 applyDraftStatusToolbarFit
+    /// 间距算式取 max(槽宽, 实测宽)），槽宽不作截断上限。
+    static var draftStatusSlotWidth: CGFloat { 64 } // beary-lint: allow（最小宽槽定版值）
 
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
@@ -1280,7 +1284,10 @@ extension BearyComposerViewController {
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
+            // 间距按实际占宽算：文案装得下时组宽＝文案宽（可超槽宽，吃 spacer），
+            // 装不下文案隐藏、组只剩最小槽宽占位。
+            let occupiedWidth = labelFits ? max(Self.draftStatusSlotWidth, labelWidth) : Self.draftStatusSlotWidth
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
@@ -1295,7 +1302,10 @@ extension BearyComposerViewController {
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
+            // 大字号下「已保存」实测宽可超槽内文案位：间距按实际组宽算，
+            // 组向左吃 spacer 展开，不截尾、不溢出容器。
+            let occupiedWidth = max(Self.draftStatusSlotWidth, 15 + 5 + labelWidth)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
