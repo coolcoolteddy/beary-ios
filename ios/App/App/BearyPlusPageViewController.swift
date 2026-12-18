@@ -86,7 +86,7 @@ final class BearyPlusPageViewController: UIViewController {
     }()
 
     /// 页尾 CTA：橙底黑字（A 版，2026-12-14 Li 定，橙底与硬阴影不变）；已开通改“已开通 · 管理订阅”可点（2026-12-16 Li 定，整页版式与未开通一致）。
-    /// 标题带皇冠附件，走 attributedTitle；字号与 plain 标题同为 17 bold。
+    /// 标题纯文字（2026-12-19 Li 定去 CTA 皇冠，皇冠只留大标题与价格卡）。
     private lazy var mainButton: UIButton = {
         let buttonValue = UIButton(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
@@ -215,12 +215,11 @@ final class BearyPlusPageViewController: UIViewController {
         return line
     }
 
-    /// 文案里的 {crown} 占位换成皇冠附件。tinted 为 true 时皇冠染成
-    /// 指定色（CTA 黑字上的黑皇冠，A 版）；否则用原图（黑线＋橙宝石）。
-    private func attributedWithCrown(_ text: String, font: UIFont, color: UIColor, crownSize: CGFloat, crownTint: UIColor? = nil) -> NSAttributedString {
+    /// 文案里的 {crown} 占位换成皇冠附件（大标题用，原图黑线＋橙宝石）。
+    private func attributedWithCrown(_ text: String, font: UIFont, color: UIColor, crownSize: CGFloat) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         guard let range = text.range(of: "{crown}") else { return attributed }
-        guard let attachment = BearyCrownView.makeTextAttachment(size: crownSize, tint: crownTint) else { return attributed }
+        guard let attachment = BearyCrownView.makeTextAttachment(size: crownSize) else { return attributed }
         attributed.replaceCharacters(in: NSRange(range, in: text), with: NSAttributedString(attachment: attachment))
         return attributed
     }
@@ -1037,7 +1036,7 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// CTA 标题：戴上 👑Plus · 价／期（价格跟选中档位走；商品未拉到时
+    /// CTA 标题：开通 Plus · 价／期（价格跟选中档位走；商品未拉到时
     /// 只写开通 Plus、不带价格，点按仍会重拉商品）。
     private func updateCTA() {
         guard !isPlusValue else { return }
@@ -1047,11 +1046,8 @@ final class BearyPlusPageViewController: UIViewController {
         } else {
             text = NSLocalizedString("plus.cta.subscribe", comment: "")
         }
-        // A 版 CTA 橙底黑字，皇冠也染黑（与 onBrand 橙底前景口径一致）。
-        mainButton.setAttributedTitle(
-            attributedWithCrown(text, font: BearyDynamicType.pageTitleFont(), color: BearyColors.onBrand, crownSize: 20, crownTint: BearyColors.onBrand),
-            for: .normal
-        )
+        mainButton.setAttributedTitle(nil, for: .normal)
+        mainButton.setTitle(text, for: .normal)
     }
 
     /// 档位价格串（价＋周期后缀），如包月“¥6/月”；商品未拉到时为 nil。

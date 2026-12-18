@@ -412,26 +412,6 @@ class BearyDiaryCardCell: UITableViewCell {
         return lb
     }()
 
-    let crownView: BearyCrownView = {
-        let v = BearyCrownView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        return v
-    }()
-
-    /// 皇冠容器：卡片/详情作者行是 .firstBaseline 栈，纯 UIView 的基线就是底边，
-    /// 皇冠直接进栈时底边钉在名字基线上，中心比名字大写字母中心高约
-    /// (19 − capHeight)/2 ≈ 3.6pt，即肉眼可见的“偏上”。容器与名字等高、
-    /// 底边钉基线，皇冠在容器内居中后中心即落在 cap 中心附近（SF 度量下
-    /// label 高度中心与 cap 中心差 <0.3pt），且等高约束随动态字号自动跟随。
-    /// 隐藏时容器与皇冠同藏，不留 19pt 空位。
-    let crownWrapView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        return v
-    }()
-
     let timeLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -505,13 +485,12 @@ class BearyDiaryCardCell: UITableViewCell {
     var weatherEmoteView: BearyEmoteView?
 
     lazy var titleStack: UIStackView = {
-        // 2026-11-25 Li 定：时间贴昵称／皇冠右侧（垫片挪到时间组之后吸掉剩余
+        // 2026-11-25 Li 定：时间贴昵称右侧（垫片挪到时间组之后吸掉剩余
         // 宽度），不再钉右缘；间距仍统一 6。
-        let st = UIStackView(arrangedSubviews: [nameLabel, crownWrapView, timeLabel, titleSpacerLabel])
+        let st = UIStackView(arrangedSubviews: [nameLabel, timeLabel, titleSpacerLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        // 姓名→皇冠间距 6（2026-11-05 ChatGPT 间距跟进；徽章已下线摘掉，
-        // 皇冠直接贴名字；整行统一间距，名字→皇冠、皇冠→时间等同值）。
+        // 整行统一间距 6。
         st.spacing = 6
         // 标题行对齐（Li 2026-10-27 定：两页统一按文字基线对齐）：feed 与
         // profile 均为 .firstBaseline（网页口径 display:flex;align-items:baseline，
@@ -522,7 +501,7 @@ class BearyDiaryCardCell: UITableViewCell {
     }()
 
     /// 标题行弹性垫片：横向 hugging/compression 均为最低（1），独吞标题行全部
-    /// 剩余宽度，使名字／皇冠／时间／心情组紧贴在左、⋯ 槽位仍在右缘；空间不足时垫片先缩到 0，
+    /// 剩余宽度，使名字／时间／心情组紧贴在左、⋯ 槽位仍在右缘；空间不足时垫片先缩到 0，
     /// 再由名字（defaultLow）截断。空 UILabel 自带基线，不破坏 firstBaseline 对齐。
     let titleSpacerLabel: UILabel = {
         let lb = UILabel()
@@ -975,8 +954,6 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         onTagTapped = nil
         separatorView.isHidden = false
-        // 皇冠动效复用时停播，防串位到下一行。
-        crownView.stop()
         // 视频复用时停播并清封面，防串位到下一行。
         videoPlayerView.clear()
         onImageTapped = nil
@@ -1079,7 +1056,6 @@ class BearyDiaryCardCell: UITableViewCell {
         foldButton.isHidden = true
         quoteView.clear()
         quoteView.isHidden = true
-        setCrownHidden(true)
         stopWeatherLottie()
         weatherImageView.image = nil
         weatherImageView.isHidden = true

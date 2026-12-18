@@ -27,7 +27,6 @@ struct Quote: Codable {
     var locked: Bool?
     var authorName: String?
     var authorAvatar: String?
-    var authorPlus: Int?
     /// iCity viewer 判定用：被引篇作者 id / 是否为当前查看者本人（服务端按 viewer 下发；
     /// 缺失时调用方按 fail-closed 处理，不凭正文非空推断作者身份）。
     /// 默认 nil：本地构造引用体（如编辑器回传）可省略，解码缺失时同为 nil。
@@ -77,7 +76,6 @@ struct Entry: Codable {
     var authorName: String?
     var authorAvatar: String?
     var authorCover: String?
-    var authorPlus: Int?
     var content: String?
     /// A4-App（App 端标题，不依赖卡片渲染子项）：服务端 title 字段透传用；
     /// 卡片渲染与空标题占位均未定，本处只做模型字段，不做任何展示回退。
@@ -295,9 +293,6 @@ struct SearchUser: Codable {
     var handle: String?
     var avatarUrl: String?
     var coverUrl: String?
-    /// Plus 会员（/beary/api/search 用户出参 `plus`；服务端未下发时为 nil，
-    /// 行内皇冠只按字段存在才显，不因缺失误亮——见 G3-S1 服务端备件）。
-    var plus: Bool?
 }
 
 struct SearchResult: Decodable {

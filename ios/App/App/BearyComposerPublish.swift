@@ -1249,7 +1249,6 @@ extension BearyComposerViewController {
                 locked: nil,
                 authorName: locked.authorName,
                 authorAvatar: locked.authorAvatar,
-                authorPlus: nil,
                 authorId: locked.authorId,
                 isMine: locked.isMine,
                 authorHandle: locked.authorHandle

@@ -643,8 +643,6 @@
 		C73ABC14EF8C1B595064A827 /* usa-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = 95FB0D0AFDFEF9F5C38C947B /* usa-poster.png */; };
 		3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */ = {isa = PBXBuildFile; fileRef = C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */; };
 		4497343DBC967B83178641E1 /* agree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 37B9943EDEF2C3A792782E9E /* agree_dark.json */; };
-		7089387273580DA6004FDF8A /* crown.json in Resources */ = {isa = PBXBuildFile; fileRef = 4ED6BF206A0F34DF117D855A /* crown.json */; };
-		2D246D12E611A91D2B5942DA /* crown_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = F6FD1914898A32397E582D45 /* crown_dark.json */; };
 		CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */; };
 		D1D37120B0ABFA1D37D14D65 /* altarclothunrolls.json in Resources */ = {isa = PBXBuildFile; fileRef = 92C65765D2650E6997B9E778 /* altarclothunrolls.json */; };
 		253B820FAB0078EED0B89D4E /* angry.json in Resources */ = {isa = PBXBuildFile; fileRef = 0F94F0E398907EA72C0111A3 /* angry.json */; };
@@ -1730,8 +1728,6 @@
 		6D27C7127DA84CBEA31FF651 /* marigold-petal-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/marigold-petal-4.png; sourceTree = "<group>"; };
 		C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BearyFestivalWallpapers.json; sourceTree = "<group>"; };
 		37B9943EDEF2C3A792782E9E /* agree_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/agree_dark.json; sourceTree = "<group>"; };
-		4ED6BF206A0F34DF117D855A /* crown.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieCrown/crown.json; sourceTree = "<group>"; };
-		F6FD1914898A32397E582D45 /* crown_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieCrown/crown_dark.json; sourceTree = "<group>"; };
 		92C65765D2650E6997B9E778 /* altarclothunrolls.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/altarclothunrolls.json; sourceTree = "<group>"; };
 		7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/altarclothunrolls_dark.json; sourceTree = "<group>"; };
 		0F94F0E398907EA72C0111A3 /* angry.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/angry.json; sourceTree = "<group>"; };
@@ -2776,8 +2772,6 @@
 				1E35E2E363DA1FD3B0941CE4 /* PrivacyInfo.xcprivacy */,
 				DAE48A2C16A1E3B2821093EB /* agree.json */,
 				37B9943EDEF2C3A792782E9E /* agree_dark.json */,
-				4ED6BF206A0F34DF117D855A /* crown.json */,
-				F6FD1914898A32397E582D45 /* crown_dark.json */,
 				7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */,
 				92C65765D2650E6997B9E778 /* altarclothunrolls.json */,
 				0F94F0E398907EA72C0111A3 /* angry.json */,
@@ -3556,8 +3550,6 @@
 				93F45F628E22C5045A1EF58F /* agree.json in Resources */,
 				3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */,
 				4497343DBC967B83178641E1 /* agree_dark.json in Resources */,
-				7089387273580DA6004FDF8A /* crown.json in Resources */,
-				2D246D12E611A91D2B5942DA /* crown_dark.json in Resources */,
 				CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */,
 				D1D37120B0ABFA1D37D14D65 /* altarclothunrolls.json in Resources */,
 				253B820FAB0078EED0B89D4E /* angry.json in Resources */,

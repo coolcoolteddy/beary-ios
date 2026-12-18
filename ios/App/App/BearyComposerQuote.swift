@@ -853,7 +853,7 @@ extension BearyComposerViewController {
             // 再激活宽 19 即与系统约束互斥抛错（栈帧：直接 activate ← renderQuotePanelRows，
             // 无 UIStackView 帧，因冲突约束在 addArrangedSubview 时已激活）。
             // 皇冠按清单本就一律隐藏（零像素贡献），故直接不建该视图——资产与
-            // authorPlus 数据不动，只删这个永不显示的视图；显式尺寸 + 隐藏入栈
+            // 只删这个永不显示的视图；显式尺寸 + 隐藏入栈
             // 的组合今后也不许再出现（要藏就别入栈，要入栈就别给 required 尺寸）。
             // 22:44 订正：皇冠删后 71 包仍同栈崩，证实真因不在皇冠——是下方
             // separator 只创建未挂载（见 rowButton.addSubview(separator) 处注释）。
