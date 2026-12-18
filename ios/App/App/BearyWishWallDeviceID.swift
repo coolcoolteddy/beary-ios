@@ -9,12 +9,22 @@ enum BearyWishWallDeviceID {
     private static let service = "com.teddyhn.beary.wishwall-device-id"
     private static let account = "device-id"
 
+    /// 本次启动内缓存：钥匙串保存失败时 ID 也不在同进程内变化，
+    /// 匿名票认领稳定；下次启动再重试落盘。
+    private static var cached: String?
+    private static let lock = NSLock()
+
     static var shared: String {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
         if let existing = load(), !existing.isEmpty {
+            cached = existing
             return existing
         }
         let fresh = UUID().uuidString
         _ = save(fresh)
+        cached = fresh
         return fresh
     }
 
