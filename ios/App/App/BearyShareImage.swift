@@ -670,7 +670,6 @@ final class BearyShareImageOptionsViewController: UIViewController {
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.lg),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.lg),
             previewImageView.heightAnchor.constraint(equalToConstant: BearyShareImageMetrics.previewHeight),
-            shareButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyShareImageMetrics.shareButtonHeight),
         ])
         contentStack.setCustomSpacing(BearySpace.xs, after: titleLabel)
     }

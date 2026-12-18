@@ -102,7 +102,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private let subtitleLabel = UILabel()
     private let actionsView = UIView()
     private let actionsStack = UIStackView()
-    private let primaryButton = BearyButton(style: .heroInk)
+    private let primaryButton = BearyButton(style: .heroInk, minimumHeight: 52)
 
     // 600 居中上限（宽 ≥821 才激活，≤820 停用；口径同 BearyDetailViewController）。
     private var topCap: NSLayoutConstraint?
@@ -386,7 +386,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             actionsStack.leadingAnchor.constraint(equalTo: actionsView.leadingAnchor),
             actionsStack.trailingAnchor.constraint(equalTo: actionsView.trailingAnchor),
             actionsStack.bottomAnchor.constraint(equalTo: actionsView.bottomAnchor),
-            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
         ])
     }
 

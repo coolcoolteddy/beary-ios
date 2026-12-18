@@ -752,9 +752,6 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         contentStack.setCustomSpacing(20, after: submitHintRow)
         contentStack.setCustomSpacing(8, after: diagnosticsHeaderWrap)
         NSLayoutConstraint.activate([
-            submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.ink).height),
-            shareButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height),
-            logOnlyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height),
         ])
     }
 

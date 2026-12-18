@@ -179,7 +179,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)
-        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: confirmButton.style.height).isActive = true
         // Li 2026-11-23 定（第三批第 49 题）：底部弹窗不留最底部「取消」钮，
         // 只留确定钮；关闭走抓手／点外。
         view.addSubview(buttonStack)

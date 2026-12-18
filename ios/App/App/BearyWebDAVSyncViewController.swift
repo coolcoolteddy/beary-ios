@@ -313,7 +313,6 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         button.setTitle(NSLocalizedString(titleKey, comment: ""), for: .normal)
         button.addTarget(self, action: #selector(testTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         testButton = button

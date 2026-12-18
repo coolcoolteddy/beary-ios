@@ -153,7 +153,6 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height),
         ])
 
         view.addSubview(topBar)

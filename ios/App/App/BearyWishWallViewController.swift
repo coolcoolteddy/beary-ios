@@ -130,7 +130,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
         startButton.translatesAutoresizingMaskIntoConstraints = false
         startButton.setTitle(NSLocalizedString("wishwall.start", comment: ""), for: .normal)
-        startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height).isActive = true
         startButton.addTarget(self, action: #selector(startTapped), for: .touchUpInside)
         startButton.bearyAddPressFeedback()
 

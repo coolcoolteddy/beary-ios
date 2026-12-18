@@ -25,7 +25,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let forecastCard = UIView()
     private let sampleCard = BearySettingsUI.makeCardView()
     private let emptyStateView = BearyStateView()
-    private let confirmButton = BearyButton(style: .primaryPill(.orange))
+    private let confirmButton = BearyButton(style: .primaryPill(.orange), minimumHeight: 52)
     private var contentColumnWidth: NSLayoutConstraint?
     private var confirmColumnWidth: NSLayoutConstraint?
 
@@ -140,7 +140,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         let confirmHeight: CGFloat = 52
         confirmButton.layer.cornerRadius = confirmHeight / 2
         NSLayoutConstraint.activate([
-            confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: confirmHeight),
         ])
 
         view.addSubview(topBar)

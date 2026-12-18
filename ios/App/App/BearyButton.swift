@@ -16,9 +16,13 @@ import UIKit
 //    返回／关闭玻璃圆，32 放大到 40）、icon_close 24 + ink tint；
 //    工厂 closeButton() 返回 BearyGlassButton.navCircle（无 tint 玻璃），
 //    本档只留 height 尺寸口径；热区 44×44 由 BearyHit44Button 自动扩。
-// 使用范围：只供后续与本批内新写处使用——各页已有按钮一律不动，不为统一而全量重写。
-// 约束约定：工厂只定视觉（底色/字色/圆角/默认字号），不替调用方下尺寸约束；
-// 调用方按 style.height 下高约束（pill/outline 44 或 36；关闭钮 40×40）。
+// 统一规则（2026-12-18 Li 定）：统一的是规则不是定死同高——高度与内容
+// 各页各自、随内容和字号自适应长高；共享组件只统一最小高、热区、
+// 内边距、拉伸防护。工厂钮出生即自带：最小高 = style.height（下限，
+// 不是定高）、上下内边距 sm／左右 lg（紧凑档 md）、纵向 hugging 960
+// 防栈余高拉伸、纵向抗压 required 防压扁截字，热区由 BearyHit44Button
+// 扩到 44。调用方不再重复下高约束；确需更高下限（如空态 48、导入
+// 确认 52）传 minimumHeight 或另加更大的最小高，两者取大不冲突。
 // 默认字号（调用方可事后改 titleLabel?.font 覆盖）：pill/outline 常规 16 semibold，
 // 紧凑 14 semibold（搜索 CTA 同款；U8 起三款均走 scaledFont 不封顶，见 titleFont）；
 // 关闭钮文字兜底 15。
@@ -116,16 +120,18 @@ class BearyButton: BearyHit44Button {
     /// refreshChrome 仍走原样式边框，不受影响）。
     private var voteSelected: Bool?
 
-    init(style: BearyButtonStyle) {
+    init(style: BearyButtonStyle, minimumHeight: CGFloat? = nil) {
         self.style = style
         super.init(frame: .zero)
         self.applyStyle()
+        self.bearyApplyUnifiedButtonRules(minimumHeight: minimumHeight ?? style.height)
     }
 
     required init?(coder: NSCoder) {
         self.style = .secondaryOutline(.regular)
         super.init(coder: coder)
         self.applyStyle()
+        self.bearyApplyUnifiedButtonRules(minimumHeight: style.height)
     }
 
     /// 快捷构造：带标题的工厂钮（标题仍可事后改 setTitle 覆盖）。
@@ -190,6 +196,7 @@ class BearyButton: BearyHit44Button {
         button.titleLabel?.font = font
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.contentHorizontalAlignment = alignment
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
     }
 
     /// 审查批3-43：破坏性行内文字动作（快照列表头「清空快照」原手写：
@@ -206,6 +213,7 @@ class BearyButton: BearyHit44Button {
         button.setTitleColor(BearyColors.destructiveText, for: .normal)
         button.tintColor = BearyColors.destructiveText
         button.imageEdgeInsets = UIEdgeInsets(top: 0, left: -4, bottom: 0, right: 4) // beary-lint: allow（快照清空钮原值）
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
         button.bearyAddPressFeedback()
         return button
     }
@@ -218,6 +226,7 @@ class BearyButton: BearyHit44Button {
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.contentHorizontalAlignment = .left
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
         return button
     }
 
@@ -230,6 +239,8 @@ class BearyButton: BearyHit44Button {
         button.setTitleColor(BearyColors.bg, for: .highlighted)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.layer.cornerRadius = BearyCorners.single
+        button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyButtonStyle.heroInk.height)
         return button
     }
 
@@ -277,6 +288,7 @@ class BearyButton: BearyHit44Button {
         button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.accessibilityLabel = title
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
         return button
     }
 
@@ -307,6 +319,17 @@ class BearyButton: BearyHit44Button {
         titleLabel?.numberOfLines = 0
         titleLabel?.lineBreakMode = .byWordWrapping
         titleLabel?.textAlignment = .center
+        // 统一内边距：上下 sm 让多行标题长高时不贴边，左右 lg（紧凑 md）；
+        // 关闭圆钮是定尺寸图标钮，不吃内边距。调用方事后覆写 insets 时
+        // 纵向留 sm，不然大字号多行会贴边。
+        switch style {
+        case .secondaryOutline(.compact), .destructiveOutline(.compact):
+            contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md)
+        case .iconCircleClose:
+            contentEdgeInsets = .zero
+        default:
+            contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
+        }
         switch style {
         case .primaryPill(let tone):
             layer.borderWidth = 0
@@ -397,6 +420,21 @@ class BearyButton: BearyHit44Button {
 }
 
 
+extension UIButton {
+    /// 按钮统一规则（2026-12-18 Li 定，口径见文件头）：只统一下限与防护，
+    /// 不定死高度——最小高是地板，内容与字号把钮撑多高就多高。
+    /// 纵向 hugging 960：栈里有余高时不被拉伸（余高归 spacer／弹性区）；
+    /// 纵向抗压 required：不被压到内容以下截字。热区不在此列：
+    /// BearyHit44Button 子类自带 44 扩区，普通 UIButton 调用方自理或换子类。
+    func bearyApplyUnifiedButtonRules(minimumHeight: CGFloat) {
+        heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight).isActive = true
+        setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        titleLabel?.numberOfLines = 0
+        titleLabel?.lineBreakMode = .byWordWrapping
+    }
+}
+
 /// 审查批3-36：通用 pill/chip 配置入口。三种变体数值各保原页原样
 /// （可选中筛选／展示重试／可移除文本 chip），只收敛构造写法；
 /// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpace.chipInsets。
@@ -460,7 +498,7 @@ enum BearyNavRow {
         button.imageEdgeInsets = UIEdgeInsets.zero
         button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: 0)
         button.contentHorizontalAlignment = .left
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
         button.setTitle(title, for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.titleLabel?.font = BearyDynamicType.secondaryFont()
@@ -468,12 +506,14 @@ enum BearyNavRow {
         button.accessibilityLabel = title
         button.bearyAddPressFeedback()
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: height).isActive = true
+        // height 是最小高不是定高：大字号／长标题行自适应长高。
+        button.bearyApplyUnifiedButtonRules(minimumHeight: height)
         return button
     }
 
-    static func makeIconSubtitleRow(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> UIButton {
-        let button = UIButton(type: .system)
+    static func makeIconSubtitleRow(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
         button.translatesAutoresizingMaskIntoConstraints = false
         let iconView = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: 24))
         iconView.tintColor = BearyColors.ink
@@ -484,6 +524,8 @@ enum BearyNavRow {
         nameLabel.font = BearyDynamicType.secondaryFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.ink
+        nameLabel.numberOfLines = 0
+        nameLabel.lineBreakMode = .byWordWrapping
         nameLabel.text = title
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(nameLabel)

@@ -68,7 +68,6 @@ final class BearyWishWallCell: UITableViewCell {
         detailLabel.numberOfLines = Self.detailMaxLines
         cardView.addSubview(detailLabel)
 
-        expandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
         expandButton.bearyAddPressFeedback()
         cardView.addSubview(expandButton)
@@ -83,7 +82,6 @@ final class BearyWishWallCell: UITableViewCell {
         for button in [upButton, downButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
             button.bearyAddPressFeedback()
             cardView.addSubview(button)
         }

@@ -135,7 +135,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             let clearRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.clear", comment: ""), textColor: BearyColors.destructiveText, isSelected: false, isEnabled: true)
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
             clearRow.bearyAddPressFeedback()
-            clearCard.addRow(clearRow, height: BearyButtonStyle.primaryPill(.ink).height)
+            clearCard.addRow(clearRow)
             buttonStack.addArrangedSubview(clearCard)
         }
         let confirmButton = BearyButton.sheetPrimary()
@@ -144,7 +144,6 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)
-        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: confirmButton.style.height).isActive = true
         view.addSubview(buttonStack)
 
         // 滚动区底边贴按钮组顶边（999：横屏小屏键盘顶过低、按钮组本身已超出

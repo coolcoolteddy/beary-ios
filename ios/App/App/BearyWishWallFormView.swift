@@ -194,14 +194,12 @@ final class BearyWishWallFormView: UIView {
 
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.setTitle(NSLocalizedString("wishwall.cancel", comment: ""), for: .normal)
-        cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         cancelButton.bearyAddPressFeedback()
         buttonsRow.addArrangedSubview(cancelButton)
 
         submitButton.translatesAutoresizingMaskIntoConstraints = false
         submitButton.setTitle(NSLocalizedString("wishwall.publish", comment: ""), for: .normal)
-        submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height).isActive = true
         submitButton.addTarget(self, action: #selector(submitTapped), for: .touchUpInside)
         submitButton.bearyAddPressFeedback()
         buttonsRow.addArrangedSubview(submitButton)

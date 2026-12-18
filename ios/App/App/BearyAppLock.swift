@@ -205,7 +205,6 @@ final class BearyAppLockManager {
             logo.widthAnchor.constraint(equalToConstant: 79),
             logo.heightAnchor.constraint(equalToConstant: 28),
             button.widthAnchor.constraint(equalToConstant: 220),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height),
             scrollView.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.leadingAnchor),
