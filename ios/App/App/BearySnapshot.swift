@@ -47,21 +47,21 @@ struct BearyEntrySnapshot: Codable {
         return sentences.first(where: { $0 != previousFirst }) ?? first
     }
 
-    /// 展示时间：yyyy-MM-dd HH:mm:ss（设备本地时区）；列表首行与预览副行同款。
+    /// 展示时间：年月日＋时分（设备本地时区）；列表首行与预览副行同款。
     /// 服务端 created_at 是毫秒，相对时间（feedTimeString）不进快照展示。
     var displayDateString: String {
         guard let ms = createdAt else { return "" }
-        // 2026-12-15 日期按语言习惯：中文「2026年12月15日 18:23:45」、
-        // 非中文走系统 locale 模板，不再写死 yyyy-MM-dd 机器式；秒保留
-        // （同日多份快照靠秒区分），时区跟设备不变。本文件在测试 target
-        // 直编清单里、BearyNativeText 不在，故此处本地组装不引统一入口。
+        // 2026-12-15 日期按语言习惯；2026-12-18 Li 定不带秒，中文
+        // 「2026年12月15日 18:23」、非中文走系统 locale 模板，时区跟
+        // 设备不变。本文件在测试 target 直编清单里、BearyNativeText
+        // 不在，故此处本地组装不引统一入口。
         let formatter = DateFormatter()
         if Locale.current.languageCode == "zh" {
             formatter.locale = Locale(identifier: "zh-Hans")
-            formatter.dateFormat = "yyyy年M月d日 HH:mm:ss"
+            formatter.dateFormat = "yyyy年M月d日 HH:mm"
         } else {
             formatter.locale = Locale.current
-            formatter.setLocalizedDateFormatFromTemplate("yyyyMMMMdjmmss")
+            formatter.setLocalizedDateFormatFromTemplate("yyyyMMMMdjmm")
         }
         return formatter.string(from: Date(millisecondsSince1970: ms))
     }
