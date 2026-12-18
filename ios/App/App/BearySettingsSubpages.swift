@@ -90,11 +90,11 @@ enum BearySubpageTopBarHeight {
     static let min: CGFloat = 60
     static let max: CGFloat = 88
     static func constraints(for topBar: UIView, titleLabel: UILabel) -> [NSLayoutConstraint] {
-        // 内容等式（标题高 + 上下各 6pt，750 优先级）：常规字号栏高
+        // 内容等式（标题高 + 上下各 6pt，999 优先级钉常态高，750 与标签压缩阻力同级）：常规字号栏高
         // min，最大档跟标题长到约 63pt；区间不再自由，solver 无处
         // 可解到上界。88 上界保留作兜底（117/118 守卫原意）。
         let contentHeight = topBar.heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
-        contentHeight.priority = .defaultHigh
+        contentHeight.priority = UILayoutPriority(999)
         return [topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: min),
                 contentHeight,
                 topBar.heightAnchor.constraint(lessThanOrEqualToConstant: max)]

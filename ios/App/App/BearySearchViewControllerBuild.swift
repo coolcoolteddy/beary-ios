@@ -375,7 +375,8 @@ extension BearySearchViewController {
         contentStackFullWidth = contentStack.widthAnchor.constraint(equalTo: columnWrap.widthAnchor)
         contentStackFullWidth?.isActive = false
         let topBarFullWidth = topBar.widthAnchor.constraint(equalTo: view.widthAnchor)
-        topBarFullWidth.priority = .defaultHigh
+        // 999 钉常态宽（750 与标签压缩阻力同级会塌宽，同年报引言页）。
+        topBarFullWidth.priority = UILayoutPriority(999)
         topBarFullWidth.isActive = true
         // 输入框右缘：清空钮显示时贴清空钮、无清空钮时贴框右 16（两条约束互斥切换）。
         searchFieldToBoxTrailing = searchField.trailingAnchor.constraint(equalTo: searchBoxView.trailingAnchor, constant: -16)

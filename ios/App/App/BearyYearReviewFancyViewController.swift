@@ -387,7 +387,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         contentScrollView.addSubview(contentStack)
         // iPad 宽屏（≥821）内容列 600 居中；≤820 全宽减 64（与他页同口径）。
         let widthEquality = contentStack.widthAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.widthAnchor, constant: -64)
-        widthEquality.priority = UILayoutPriority(750)
+        // 999 钉常态列宽（750 与标签压缩阻力同级会塌宽，同年报引言页）。
+        widthEquality.priority = UILayoutPriority(999)
         contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([

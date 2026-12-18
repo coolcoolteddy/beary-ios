@@ -421,10 +421,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         contentStack.spacing = 0
         contentStack.alignment = .fill
         scrollView.addSubview(contentStack)
-        // 审计五轮第 1 项（R2）：iPad 600 居中（详情页同款，含 750 宽度等式防短内容压塌；
+        // 审计五轮第 1 项（R2）：iPad 600 居中（详情页同款，含 999 宽度等式钉常态宽防压塌，750 与标签压缩阻力同级；
         // 600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         let contentWidthEquality = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32)
-        contentWidthEquality.priority = UILayoutPriority(750)
+        contentWidthEquality.priority = UILayoutPriority(999)
         contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([

@@ -359,8 +359,9 @@ final class BearyProfilePhotosViewController: UIViewController {
         // 下移约 478pt 即此所致。给定值等式（defaultHigh）：常规字号下顶栏
         // 钉死 60；大字号时标题的 required 上下不等式把下限抬高，定值等式
         // 让位、栏随字长高，“栏随字长高”意图不动，只把常态高度定下来。
-        // 件内 heightConstraint 本是 required 等式，在此降为 defaultHigh。
-        topBarView.heightConstraint.priority = .defaultHigh
+        // 件内 heightConstraint 本是 required 等式，在此降为 999
+        //（750 与标签压缩阻力同级、高度欠定会漂，同年报塌宽族）。
+        topBarView.heightConstraint.priority = UILayoutPriority(999)
         updateTitleAndEmpty()
         // 第七轮审计 08：权限重验订阅——回前台、账号变化时都重算 own／mutual；值在打开时是新的，
         // 过期窗口只限一次打开会话内，触发频率低，不另加节流。

@@ -163,9 +163,10 @@ final class BearyEmailLoginViewController: UIViewController {
         contentStack.alignment = .fill
         contentStack.spacing = BearySpace.md
         scrollView.addSubview(contentStack)
-        // C7：iPad 432 居中（含 750 宽度等式防短内容压塌；432 上限只在宽屏激活，见 viewDidLayoutSubviews）。
+        // C7：iPad 432 居中（含 999 宽度等式钉常态宽防压塌，750 与标签
+        // 压缩阻力同级；432 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         let contentWidthEquality = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -(BearySpace.lg * 2))
-        contentWidthEquality.priority = UILayoutPriority(750)
+        contentWidthEquality.priority = UILayoutPriority(999)
         contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([
@@ -316,7 +317,7 @@ final class BearyEmailLoginViewController: UIViewController {
         actionButtonBottomConstraint = actionButtonBottom
         // iPad 宽屏主钮同走 432 居中列（与表单列对齐）；窄屏左右 26 全宽。
         let actionWidthEquality = actionButton.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -52)
-        actionWidthEquality.priority = UILayoutPriority(750)
+        actionWidthEquality.priority = UILayoutPriority(999)
         actionButtonWidthCap = actionButton.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         actionButtonWidthCap?.isActive = false
         NSLayoutConstraint.activate([
