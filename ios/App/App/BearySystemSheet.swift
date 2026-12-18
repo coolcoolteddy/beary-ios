@@ -401,6 +401,13 @@ enum BearySystemSheet {
         private let contentMask = CAShapeLayer()
         private var lastCardInRoot: CGRect?
         private var lastShadowSize: CGSize?
+        /// 上一帧全量 update 的几何签名（性能口径批 20）：displayLink
+        /// 静止期每帧只算卡框＋presentation 偏移比签名，无变化早退，
+        /// 不再每帧 convert＋扫子视图重申 mask。转场/拖动期偏移逐帧
+        /// 变、签名不等，照常全量跟随；KVO/键盘等显式 update() 恒
+        /// 全量（force），系统在 detent/布局时重设圆角/mask 仍被纠正。
+        private var lastTickSignature: [CGFloat]?
+        private var lastTickBackgroundColor: UIColor?
         /// 跟随宿主 presentation 位置：呈现/退场动画与下滑拖动动的是
         /// 系统宿主，sheetView 在宿主内的 frame 不变，KVO center 跟不
         /// 到；displayLink 采样宿主 presentation frame 的偏移，阴影
@@ -475,7 +482,7 @@ enum BearySystemSheet {
                 displayLink = nil
                 return
             }
-            update()
+            update(force: false)
         }
 
         func isInstalled(in containerView: UIView) -> Bool {
@@ -514,7 +521,7 @@ enum BearySystemSheet {
             }
         }
 
-        func update() {
+        func update(force: Bool = true) {
             guard let sheetView = sheet?.view, let containerView = containerView,
                   sheetView.superview != nil else { return }
             // 卡框一律 container 坐标：旧写法拿 sheetView.frame（宿主
@@ -555,14 +562,30 @@ enum BearySystemSheet {
             let shadowFrame = cardFrame.offsetBy(
                 dx: presentationOffset.x, dy: presentationOffset.y
             )
+            let padFrame = host.frame.offsetBy(
+                dx: presentationOffset.x, dy: presentationOffset.y
+            )
+            // 静止早退：几何签名与上一帧全量一致、mask 仍是自家
+            // contentMask 时，本帧无事可做（重活在 convert/扫底板）。
+            let signature: [CGFloat] = [
+                cardFrame.minX, cardFrame.minY, cardFrame.width, cardFrame.height,
+                shadowFrame.minX, shadowFrame.minY,
+                padFrame.minX, padFrame.minY, padFrame.width, padFrame.height,
+                sheetView.bounds.width, sheetView.bounds.height,
+                containerView.bounds.width, containerView.bounds.height,
+            ]
+            if !force, signature == lastTickSignature,
+               sheetView.backgroundColor == lastTickBackgroundColor,
+               sheetView.layer.mask === contentMask {
+                return
+            }
+            lastTickSignature = signature
+            lastTickBackgroundColor = sheetView.backgroundColor
             if shadowView.frame != shadowFrame {
                 shadowView.frame = shadowFrame
             }
             // pad 垫满宿主框（贴边放大形态），色随 sheet 底色
             // （分组弹窗 willAppear 覆盖底色也在此跟随）。
-            let padFrame = host.frame.offsetBy(
-                dx: presentationOffset.x, dy: presentationOffset.y
-            )
             if padView.frame != padFrame {
                 padView.frame = padFrame
             }
