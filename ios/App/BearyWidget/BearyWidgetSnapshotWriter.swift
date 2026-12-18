@@ -51,7 +51,9 @@ enum BearyWidgetSnapshotWriter {
     static func purgeForDeletedAccount(accountId: Int) {
         queue.async {
             let snapshot = lastWritten ?? BearyWidgetShared.readSnapshot()
-            guard let snapshot = snapshot, snapshot.accountId == accountId else { return }
+            // 快照读不出（损坏/解码失败）时磁盘残留也擦：读不出的快照
+            // 本就不可用，留着只会在删号后残留标题摘要与缩略图。
+            if let snapshot = snapshot, snapshot.accountId != accountId { return }
             BearyWidgetShared.wipeSnapshotAndThumbnails()
             lastWritten = nil
             thumbnailAttempts = []
