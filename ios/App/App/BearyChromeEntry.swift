@@ -643,7 +643,7 @@ extension BearyChromeViewController {
     /// 92 包：新建与编辑共用整页——iPhone 与 iPad 一律 .fullScreen + 系统默认上滑过渡，
     /// 不再按宽分流、不再用底 sheet 与居中卡片两套自定义转场（底 sheet 转场在 iPhone 上
     /// 有主线程卡死问题，90 包修法未生效，整页直接绕开该路径）。iPad 列居中由编辑器
-    /// 自身 updateColumnConstraints 定（宽 ≥821 时 640 居中），不在此定宽。forEdit 仅保留
+    /// 自身 updateColumnConstraints 定（宽 ≥821 时 600 居中），不在此定宽。forEdit 仅保留
     /// 参数位（两模式同路径）。底 sheet/居中卡片类本身保留，邀请弹窗仍在用，不要删。
     func configureComposerPresentation(_ composer: BearyComposerViewController, forEdit: Bool) {
         composer.modalPresentationStyle = .fullScreen

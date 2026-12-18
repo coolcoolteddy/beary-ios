@@ -160,16 +160,16 @@ extension BearyComposerViewController {
     /// 变化小于 0.5pt 不赋值，避免改 preferred → 容器重布局 → viewDidLayoutSubviews 的循环。
     func updatePreferredContentSize() {
         guard isViewLoaded else { return }
-        // 首帧前 view.bounds 可能仍为 0：按窗口宽估算呈现宽（居中卡 min(640, 窗口宽-80)、
+        // 首帧前 view.bounds 可能仍为 0：按窗口宽估算呈现宽（居中列 min(600, 窗口宽-80)、
         // 底 sheet 即窗口宽），先算出非 0 的首帧高，不以占位满高上屏；布局落定后再纠正。
         let fittingWidth: CGFloat
         if view.bounds.width > 0 {
             fittingWidth = view.bounds.width
         } else {
             // S8：本分支 view.bounds 已知为 0，故不以它作中间回退；窗口宽为准，
-            // 未挂窗时回退 trait 默认列宽。阈值 821 / 居中 640 不动。
+            // 未挂窗时回退 trait 默认列宽。阈值 821 / 居中 600 不动。
             let screenWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)
-            fittingWidth = screenWidth >= 821 ? min(640, screenWidth - 80) : screenWidth
+            fittingWidth = screenWidth >= 821 ? min(600, screenWidth - 80) : screenWidth
         }
         guard fittingWidth > 0 else { return }
         // 钉住的工具栏不在内容栈里：sheet 高须另加它（面板打开时它隐藏，计 0）。
@@ -614,7 +614,7 @@ extension BearyComposerViewController {
             width = view.bounds.width
         } else {
             let screenWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)
-            width = screenWidth >= 821 ? min(640, screenWidth - 80) : screenWidth
+            width = screenWidth >= 821 ? min(600, screenWidth - 80) : screenWidth
         }
         guard width > 0 else { return }
         let contentHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height

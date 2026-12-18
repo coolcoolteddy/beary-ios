@@ -9,13 +9,13 @@ import CoreText
 
 extension BearyComposerViewController {
 
-    // MARK: - 工具栏（C1：左 [图片][引用][定位][@][标签][表情]、右 [字数圆环]；
+    // MARK: - 工具栏（左 [模板][图片][语音][引用][文件]、右 [草稿状态组]；
 
     // 草稿 pill 已随编辑器改版（2026-10-29）移到顶栏发布钮左边，不再在此处；
     // 容器贴键盘上方、不在内容栈里，见 buildLayout；本函数只布容器内部，
     // 分隔线 + 工具行约束不变，工具行左右仍与内容栈边距同宽 16）
 
-    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），6 钮共用；
+    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），5 钮共用；
     /// 图标由调用方传入（均走 BearyIconImages）。
     func configureToolButton(button: UIButton, icon: UIImage?, label: String, action: Selector) {
         button.setImage(icon, for: .normal)
@@ -29,7 +29,7 @@ extension BearyComposerViewController {
         toolbarSeparator.backgroundColor = BearyColors.line
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
-        // 第 7 轮属实项 4：六个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
+        // 第 7 轮属实项 4：五个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
         // 工具间中心距须 ≥44 才零重叠。原间距 16 → 中心距 24+16=40、重叠 44+44−40=4pt，
         // 重叠带按 hitTest 顺序归后一个钮。现间距 20 → 中心距 24+20=44、重叠 44+44−44=0。
         // 只动本行间距：视觉仍 24、Hit44 定义不动、不改全局样式 token、不收进菜单。
@@ -40,7 +40,7 @@ extension BearyComposerViewController {
         toolRow.alignment = .center
         // P1-26：工具栏图标钮按功能命名（图标本身无文字，VoiceOver 否则无读法）。
         // D-G7：网页 .icon-btn 默认墨色（editor-tools 的 .nb 灰规则不适用这三个钮），工具钮灰改墨。
-        // 模板钮：工具栏首位（先选模板再写；其余八钮内容顺序不动、表情仍最后）。
+        // 模板钮：工具栏首位（先选模板再写）。
         configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
         configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
         // 语音日记：图片钮后第 2 位（icon_mic 在官方手绘包内已有），
@@ -50,10 +50,9 @@ extension BearyComposerViewController {
         // 文件附件：语音钮后第 3 位（icon_attachment 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
-        // 六工具常驻顺序（2026-12-14 Li 定精简+重排，与 Muse 讨论定序）：
-        // 模板 → 图片 → 表情 → 语音 → 引用 → 文件。模板落笔前锚点、图片最高频
-        // 前两位不动保肌肉记忆；表情频率第二提前到图片后；语音/引用中频居中；
-        // 文件最低频放末位。定位/标签移出工具栏进底部元信息行（地址/天气/标签
+        // 五工具常驻顺序：模板 → 图片 → 语音 → 引用 → 文件。模板落笔前
+        // 锚点、图片最高频前两位不动保肌肉记忆；语音/引用中频居中；
+        // 文件最低频放末位。定位/标签在底部元信息行（地址/天气/标签
         // 同行，回显即入口），天气自动显示在元信息行。
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -385,8 +384,8 @@ extension BearyComposerViewController {
         locationMetaButton.setContentCompressionResistancePriority(UILayoutPriority(251), for: .horizontal)
         locationMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
         // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
-        // 内边距 7/12/7/12、13 号字），移到底部元信息行后平时仅作展示；
-        // 取数失败变重试态时才可点按（点按按已选地点坐标重取，见 didTapWeatherChip）。
+        // 内边距 7/12/7/12、13 号字）；点按弹选择器手动选，取数失败
+        // 变重试态时点按按存的坐标重取（见 didTapWeatherChip）。
         BearyPillButton.configureDisplay(weatherChipButton)
         weatherChipButton.isHidden = true
         weatherChipButton.isUserInteractionEnabled = false
@@ -725,8 +724,17 @@ extension BearyComposerViewController {
         presentLocationPickerSheet()
     }
 
-    /// 点天气 chip 弹选择器手动选（识别错可改；自动识别开关在设置里）。
+    /// 点天气 chip：重试态按存的坐标真重试；其余弹选择器手动选
+    /// （识别错可改；自动识别开关在设置里）。
     @objc func didTapWeatherChip() {
+        if weatherRetryAvailable, let coordinates = weatherRetryCoordinates {
+            weatherRetryAvailable = false
+            weatherRetryCoordinates = nil
+            weatherFetchGeneration += 1
+            fetchWeatherWith(latitude: coordinates.latitude, longitude: coordinates.longitude,
+                             generation: weatherFetchGeneration)
+            return
+        }
         let sheet = BearyWeatherPickerSheetViewController(selectedKey: selectedWeather.map { BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
             guard let self = self else { return }
             // 手动选覆盖自动值；代次 +1 作废在途自动回包，气温随旧天气一并清。
@@ -953,11 +961,10 @@ extension BearyComposerViewController {
         imageUndoBar.isHidden = true
     }
 
-    /// 天气取数（GPS 链路与 IP 回落链路共用）：成功填类型与气温、回落成功提示一句；
-    /// 失败沿用旧 toast，不编假数据。
     /// 天气取数（地点坐标／GPS／IP 回落三路共用）：成功填类型与气温、刷新底部
-    /// 元信息行并保存草稿；失败静默——不再有手动选天气的入口，失败只留空、
-    /// 不 toast、不编假数据。weatherKey 为 nil 时整组不写（旧类型配新气温会存进草稿）。
+    /// 元信息行并保存草稿；失败静默（有坐标时亮重试 chip，见
+    /// noteWeatherFetchFailed），不 toast、不编假数据。weatherKey 为 nil 时
+    /// 整组不写（旧类型配新气温会存进草稿）。
     func fetchWeatherWith(latitude: Double?, longitude: Double?, generation: Int) {
         beginWeatherPlaceholder(generation: generation)
         BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude) { [weak self] result in
@@ -1212,7 +1219,7 @@ extension BearyComposerViewController {
         return 15 + 5 + draftStatusLabelTextWidth()
     }
 
-    /// U3：工具行间距与七钮横向热区联动。热区横向扩量 = 间距 / 2 时，
+    /// U3：工具行间距与五钮横向热区联动。热区横向扩量 = 间距 / 2 时，
     /// 相邻热区宽 = 24 + 间距 = 中心距，恰好相接、不互叠（间距 20 → 扩 10、
     /// 热区 44；间距 12 → 扩 6、热区 36）。只改热区 cap，不改视觉帧；间距每次变更都经本函数，
     /// cap 与间距同步（cap 赋值不触发布局，可每轮直设）。
@@ -1221,7 +1228,7 @@ extension BearyComposerViewController {
     func setToolbarToolRowSpacing(_ spacing: CGFloat, in toolRow: UIStackView) {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
-        // 热区 cap 只给除末钮外的 5 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
+        // 热区 cap 只给除末钮外的 4 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
         for button in [templateToolButton, imageToolButton, voiceToolButton, quoteToolButton] {
             button.maxSideExpansion = cap
         }
@@ -1230,15 +1237,11 @@ extension BearyComposerViewController {
     /// 109：草稿状态在工具栏里的宽度适配（只动 lvl2 文案显隐，不动图标与圆环）。
     /// D4：工具间距正常 20；仅当 20 间距下装不下容器时自适应收窄（下限 12），
     /// 字数环本身永不隐藏；窄屏仍由文案显隐兜底。
-    /// 390 宽：容器 358，8×24 图标 + 7 段工具间距 20 + 表情→圆环 8 + 圆环 18
-    /// + 状态组（对勾 15 + gap 5 + 文案约 39）= 约 417，20 间距下装不下；
-    /// 自适应收到 12 仍约 361、超 3pt，文案兜底只留对勾（fixed 233，间距约 17.8，
-    /// 完整排下「✓」）。
-    /// 320 宽：容器 288，只留对勾态 = 8×24 + 7×12 + 8 + 15 = 299 > 288，
-    /// 间距下限 12 也装不下，
-    /// 草稿状态改走工具栏上方独立行（完整文案、不带重试钮），工具行组隐藏；
-    /// 组隐藏后仍需 302 > 288——320 宽无 iOS 16 设备（SE 一代最高 iOS 15），
-    /// 真机上到不了这档，不另做分支。
+    /// 390 宽：容器 358，5×24 图标 + 4 段工具间距 20 + 末钮后间距 8
+    /// + 状态组（对勾 15 + gap 5 + 文案约 39）= 约 267，20 间距装得下。
+    /// 320 宽：容器 288，只留对勾态 = 5×24 + 4×12 + 8 + 15 = 191 < 288，
+    /// 文案再长装不下时草稿状态改走工具栏上方独立行（完整文案、
+    /// 不带重试钮），工具行组隐藏。
     /// 文案排不下时兜底只留对勾（文案隐藏），绝不留半截字加省略号；
     /// 宽回升时文案自动恢复（viewDidLayoutSubviews 每轮重算，同值不重设、不成环）。
     /// 窄屏 5 项之 3：全部状态共用本函数分流，不再只有 level 2 走适配、
@@ -1261,7 +1264,7 @@ extension BearyComposerViewController {
         guard width > 0 else { return }
         // 109-fix：CGFloat(整数算式) + CGFloat 的混合表达式曾让 CI 编译器报
         // “unable to type-check in reasonable time”——改拆成显式 CGFloat 分步算式。
-        // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
+        // 末钮后 custom 间距 8 仍在（file→spacer），算式保留 +8。
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
             setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
@@ -1274,7 +1277,7 @@ extension BearyComposerViewController {
             // 0/1 级图标隐藏（网页同款），尾部只剩文案宽；放不下时工具行只留空位。
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabelTextWidth()
-            // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情后间距 8。
+            // 5 钮口径：5×24 图标＋4 段工具间距 20＋末钮后间距 8。
             let withoutLabel: CGFloat = 5 * 24 + 4 * 20 + 8
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
@@ -1293,7 +1296,7 @@ extension BearyComposerViewController {
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
         // 间距自适应收窄兜底；只留对勾在 12 下仍装不下时，草稿状态改走独立行。
         let labelWidth = draftStatusLabelTextWidth()
-        // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情后间距 8
+        // 只留对勾态在最小间距下的定宽：5×24 图标 + 4 段工具间距 12 + 末钮后间距 8
         // + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
         let withoutLabel: CGFloat = 5 * 24 + 4 * 12 + 8 + 15
         if width >= withoutLabel + 5 + labelWidth {

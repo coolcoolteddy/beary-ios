@@ -39,7 +39,7 @@ extension BearyComposerViewController {
     /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
     /// 本被删后恢复时校验不到即回未分类；编辑模式不恢复（编辑不改归属）。
     func lastUsedBookIdKey(accountId: Int) -> String {
-        return "beary.lastUsedBookId.-1"
+        return "beary.lastUsedBookId.\(accountId)"
     }
 
     func restoreLastUsedBook() {

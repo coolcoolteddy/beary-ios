@@ -29,7 +29,23 @@ extension BearyComposerViewController {
         let cropVC = BearyMantisCrop.makeFreeCropViewController(image: cropSource)
         let handler = BearyMantisCropHandler(onCrop: { [weak self, weak item] cropped in
             guard let self = self, let item = item else { return }
-            self.applyCroppedImage(cropped, to: item)
+            // 实况图裁剪确认时先提示：裁后只剩静态帧、动效移除，
+            // 用户确认才落裁剪，取消则原图原样不动。
+            let isLive = item.liveVideoData != nil || item.liveVideoKey != nil || item.liveVideoFile != nil
+            guard isLive else {
+                self.applyCroppedImage(cropped, to: item)
+                return
+            }
+            BearyConfirmSheet.show(from: self,
+                title: NSLocalizedString("composer.crop.livephoto_title", comment: ""),
+                message: NSLocalizedString("composer.crop.livephoto_message", comment: ""),
+                actions: [
+                    BearyConfirmSheet.Action(title: NSLocalizedString("composer.crop.continue", comment: ""), style: .default) { [weak self, weak item] in
+                        guard let self = self, let item = item else { return }
+                        self.applyCroppedImage(cropped, to: item)
+                    },
+                    BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+                ])
         }, onFinished: { [weak self] in
             self?.mantisCropHandler = nil
         })
