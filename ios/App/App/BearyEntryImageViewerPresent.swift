@@ -18,6 +18,7 @@ extension UIViewController {
         localImages: [UIImage] = [],
         thumbnail: UIImage? = nil,
         originFrame: CGRect? = nil,
+        originCornerRadius: CGFloat = BearyCorners.single,
         configure: ((BearyEntryImageViewerViewController) -> Void)? = nil
     ) {
         guard !imageKeys.isEmpty || !localImages.isEmpty else { return }
@@ -30,6 +31,7 @@ extension UIViewController {
         }
         viewer.initialThumbnail = thumbnail
         viewer.originFrameInWindow = originFrame
+        viewer.originCornerRadius = originCornerRadius
         viewer.modalPresentationStyle = .fullScreen
         configure?(viewer)
         present(viewer, animated: BearyMotion.animated(true), completion: nil)

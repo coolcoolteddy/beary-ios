@@ -3597,7 +3597,9 @@ private extension BearyAnnualReportViewController {
         cell.layer.shadowOpacity = 0.14
         cell.layer.shadowRadius = 5
         cell.layer.shadowOffset = CGSize(width: 0, height: 4)
-        cell.clipsToBounds = true
+        // cell 不裁剪，阴影才能画出格外；圆角裁剪改由内层 imageView
+        // 承担（无图虚线格在下方分支恢复裁剪，行为不变）。
+        cell.clipsToBounds = false
         cell.heightAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
         cell.transform = CGAffineTransform(rotationAngle: (month % 2 == 1 ? -1.2 : 1.0) * CGFloat.pi / 180)
         if let photo = data.monthlyPhotos[month], let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: true) {
@@ -3605,12 +3607,15 @@ private extension BearyAnnualReportViewController {
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
+            // 内缩白边宽、圆角扣白边宽：图片不盖 cell 层白边，内缘
+            // 与白边内侧圆角对齐。
+            imageView.layer.cornerRadius = max(0, AnnualReportMetrics.photoRadius - AnnualReportMetrics.photoBorderWidth)
             cell.addSubview(imageView)
             NSLayoutConstraint.activate([
-                imageView.topAnchor.constraint(equalTo: cell.topAnchor),
-                imageView.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
-                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-                imageView.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+                imageView.topAnchor.constraint(equalTo: cell.topAnchor, constant: AnnualReportMetrics.photoBorderWidth),
+                imageView.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -AnnualReportMetrics.photoBorderWidth),
+                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: AnnualReportMetrics.photoBorderWidth),
+                imageView.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -AnnualReportMetrics.photoBorderWidth),
             ])
             let retry = bearyFeedRetryButton(target: self, action: #selector(photoRetryTapped(_:)))
             cell.addSubview(retry)
@@ -3625,6 +3630,8 @@ private extension BearyAnnualReportViewController {
             cell.backgroundColor = AnnualReportPalette.card
             cell.layer.borderWidth = 0
             cell.layer.shadowOpacity = 0
+            // 无图格无阴影，恢复裁剪：底色与虚线仍按圆角收边，不变。
+            cell.clipsToBounds = true
             let dashed = DashedBorderView()
             dashed.translatesAutoresizingMaskIntoConstraints = false
             dashed.strokeColor = AnnualReportPalette.emptyBorder

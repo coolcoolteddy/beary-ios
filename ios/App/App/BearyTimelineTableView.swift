@@ -129,7 +129,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
         let viewerEntry = sections[indexPath.section].entries[entryRow]
-        cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail in
+        cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail, originCornerRadius in
             guard let self = self, self.presentedViewController == nil else { return }
             // 日记上锁容器层双保险：cell 层已验，这里再核日文件最新锁态，
             // 防复用串篇／锁态刚变更时灯箱直达（揭示期内免验）。
@@ -139,24 +139,27 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     guard granted, let self = self else { return }
                     BearyDiaryLock.dissolveFoamIfVisible(entry: viewerEntry) { [weak self] in
                         self?.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
-                                                         originFrame: originFrame, thumbnail: thumbnail)
+                                                         originFrame: originFrame, thumbnail: thumbnail,
+                                                         originCornerRadius: originCornerRadius)
                     }
                 }
                 return
             }
             self.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
-                                            originFrame: originFrame, thumbnail: thumbnail)
+                                            originFrame: originFrame, thumbnail: thumbnail,
+                                            originCornerRadius: originCornerRadius)
         }
         return cell
     }
 
     /// 时间线灯箱呈现本体（上锁门通过后落点；原 onTapImages 函数体搬移）。
     private func presentTimelineImageViewer(entry viewerEntry: Entry, keys: [String], index: Int,
-                                            originFrame: CGRect?, thumbnail: UIImage?) {
+                                            originFrame: CGRect?, thumbnail: UIImage?,
+                                            originCornerRadius: CGFloat) {
         guard presentedViewController == nil else { return }
         // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
         if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
-            self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
+            self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
                 viewer.dismissOriginProvider = { [weak self] index in
                     guard let self = self else { return nil }
                     let sections = self.currentSections()
@@ -171,7 +174,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             }
             return
         }
-        self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
+        self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
             // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
             // 行已滚出视口或被复用时返回 nil、走淡出兜底。
             viewer.dismissOriginProvider = { [weak self] index in

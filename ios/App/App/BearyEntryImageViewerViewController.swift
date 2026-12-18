@@ -201,6 +201,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 矩形（未传时关场走淡出兜底，同样不闪）；全屏模态下底层表无法滚动，
     /// present 时 captured 的矩形在关场时仍然有效。
     var originFrameInWindow: CGRect?
+    /// 源图圆角：随 originFrameInWindow 一并由调用方传入（普通缩略图
+    /// BearyCorners.single，时间线轮播／详情撑满为 0）；开场从此值
+    /// 插值到 0，关场从 0 插值回此值。未传时沿用普通圆角。
+    var originCornerRadius: CGFloat = BearyCorners.single
     /// 无障碍：关闭后焦点返回的原缩略图视图（由调用方在 present 前传入；
     /// 未传入时不发焦点通知）。只传视图引用，不改关场动画与矩形逻辑。
     var focusReturnElement: UIView?

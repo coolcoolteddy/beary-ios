@@ -11,8 +11,8 @@ import ObjectiveC
 ///
 /// 交接细节：真图在缩放全程藏起、只由 container 里的临时快照做主角，
 /// toView（底色遮罩＋chrome）同步淡入，背景随缩放渐暗；结束时临时图
-/// 与真图同框同图，撤掉临时图即无缝交接，不闪。圆角 12→0 跟随缩放，
-/// 与卡片缩略图圆角对齐。
+/// 与真图同框同图，撤掉临时图即无缝交接，不闪。圆角从源图圆角
+/// （普通 12、轮播／撑满 0）插值到 0 跟随缩放，与源图对齐。
 final class BearyImageViewerZoomAnimator: NSObject, UIViewControllerAnimatedTransitioning {
     private weak var viewer: BearyEntryImageViewerViewController?
 
@@ -68,7 +68,7 @@ final class BearyImageViewerZoomAnimator: NSObject, UIViewControllerAnimatedTran
         // 裁剪自然收完，落地与真图同框。
         tempView.contentMode = .scaleAspectFill
         tempView.clipsToBounds = true
-        tempView.layer.cornerRadius = BearyCorners.single
+        tempView.layer.cornerRadius = zoom.cornerRadius
         tempView.frame = container.convert(zoom.origin, from: nil)
         container.addSubview(tempView)
         // 与关场同款临界阻尼弹簧（阻尼 1.0，不超调）：临时图单调趋近

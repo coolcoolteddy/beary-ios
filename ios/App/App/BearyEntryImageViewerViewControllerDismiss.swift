@@ -90,10 +90,10 @@ extension BearyEntryImageViewerViewController {
     /// 缩略图上屏（无缩略图时屏上无图），故读 imageView.image；
     /// 原处读 present 前调用方传入的 originFrameInWindow。任一缺失
     /// 或矩形退化时返回 nil，动画器走淡入兜底。
-    func presentZoomInfo() -> (image: UIImage, origin: CGRect)? {
+    func presentZoomInfo() -> (image: UIImage, origin: CGRect, cornerRadius: CGFloat)? {
         guard let origin = originFrameInWindow, origin.width > 0, origin.height > 0,
               let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return nil }
-        return (image, origin)
+        return (image, origin, originCornerRadius)
     }
 
     /// 回到原处／开场缩放路径共用：原图藏起，改由 container 里的临时图做主角；

@@ -117,7 +117,9 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
         }
         cell.configure(imageKey: imageKeys[indexPath.item], index: indexPath.item + 1, total: imageKeys.count)
         // 实况覆盖层：复用格先摘旧覆盖层与旧长按，再按本格实况重挂。
-        for sub in cell.contentView.subviews where sub is BearyLivePhotoView {
+        // 挂 photoImageView 子视图（livePhotoOverlayHost），按压 0.95
+        // 缩放时覆盖层与角标同步跟随，不再钉在 contentView 兄弟层。
+        for sub in cell.livePhotoOverlayHost.subviews where sub is BearyLivePhotoView {
             sub.removeFromSuperview()
         }
         for gesture in cell.gestureRecognizers ?? [] where gesture.name == "bearyGridLivePress" {
@@ -126,12 +128,12 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
         let key = imageKeys[indexPath.item]
         if let liveKey = liveVideos?[key], !liveKey.isEmpty {
             let overlay = BearyLivePhotoView(contentMode: .aspectFill)
-            cell.contentView.addSubview(overlay)
+            cell.livePhotoOverlayHost.addSubview(overlay)
             NSLayoutConstraint.activate([
-                overlay.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
-                overlay.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
-                overlay.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
-                overlay.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: cell.livePhotoOverlayHost.topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: cell.livePhotoOverlayHost.bottomAnchor),
+                overlay.leadingAnchor.constraint(equalTo: cell.livePhotoOverlayHost.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: cell.livePhotoOverlayHost.trailingAnchor),
             ])
             overlay.configure(staticKey: key, liveKey: liveKey)
             let press = UILongPressGestureRecognizer(target: self, action: #selector(gridLiveLongPressed(_:)))
@@ -151,9 +153,8 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
     /// 多选态不播，点选照常。
     @objc private func gridLiveLongPressed(_ sender: UILongPressGestureRecognizer) {
         guard !BearyBatchSelectController.isAnyActive else { return }
-        guard let cell = sender.view,
-              let overlay = cell.subviews.compactMap({ $0 as? BearyLivePhotoView }).first
-                ?? cell.subviews.flatMap({ $0.subviews }).compactMap({ $0 as? BearyLivePhotoView }).first
+        guard let cell = sender.view as? BearyProfilePhotoCell,
+              let overlay = cell.livePhotoOverlayHost.subviews.compactMap({ $0 as? BearyLivePhotoView }).first
         else { return }
         BearyLiveLongPress.handleLongPress(sender, overlay: overlay)
     }
@@ -162,8 +163,8 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
         collectionView.deselectItem(at: indexPath, animated: true)
         // 多选态点格只点选；实况长按抬手压制窗内不进灯箱。
         guard !BearyBatchSelectController.isAnyActive else { return }
-        if let cell = collectionView.cellForItem(at: indexPath),
-           let overlay = cell.contentView.subviews.compactMap({ $0 as? BearyLivePhotoView }).first,
+        if let cell = collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell,
+           let overlay = cell.livePhotoOverlayHost.subviews.compactMap({ $0 as? BearyLivePhotoView }).first,
            let until = overlay.suppressTapUntil, until > Date() {
             return
         }

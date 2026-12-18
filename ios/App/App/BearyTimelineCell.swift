@@ -357,7 +357,7 @@ final class BearyTimelineCell: UITableViewCell {
             guard index >= 0 && index < keys.count else { return }
             // 日记上锁：九宫格点格先验锁，泡沫消散后才开灯箱。
             self.guardLockAccessThen { [weak self] in
-                self?.onTapImages?(keys, index, frame, thumbnail)
+                self?.onTapImages?(keys, index, frame, thumbnail, BearyCorners.single)
             }
         }
         return view
@@ -387,7 +387,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// VC 侧复用独立文件内的 BearyEntryImageViewerViewController 全屏弹出；
     /// 另传被点缩略图已显示的 UIImage，灯箱打开先显它。
     /// 引用卡小图不走此路（点按引用卡仍走 onQuoteEntry 打开被引用日记）。
-    var onTapImages: (([String], Int, CGRect?, UIImage?) -> Void)?
+    /// 末参为源图圆角（轮播 0、其余 BearyCorners.single），随 origin
+    /// 一并传给灯箱转场插值。
+    var onTapImages: (([String], Int, CGRect?, UIImage?, CGFloat) -> Void)?
     // 时间线卡片 ⋯ 菜单钮（2026-10-29 改版）：卡片顶行右端（meta 行末），
     // 官方 icon_more 横向三点 21pt 灰色，44pt 热区由 BearyHit44Button 的 28 帧扩后保证；
     // 点开菜单：编辑内容／删除（原 meta 行末地球切换钮与右下角删除钮均已摘除，
@@ -1586,7 +1588,7 @@ final class BearyTimelineCell: UITableViewCell {
         let frame = sourceView.convert(sourceView.bounds, to: nil)
         let thumbnail = sourceView.image
         guardLockAccessThen { [weak self] in
-            self?.onTapImages?(keys, index, frame, thumbnail)
+            self?.onTapImages?(keys, index, frame, thumbnail, sourceView.layer.cornerRadius)
         }
     }
 

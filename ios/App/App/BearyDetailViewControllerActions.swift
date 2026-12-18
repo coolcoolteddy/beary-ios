@@ -308,7 +308,7 @@ extension BearyDetailViewController {
            let until = imageSlotLiveViews[index].suppressTapUntil, until > Date() {
             return
         }
-        openImageViewer(index: index, thumbnail: slot.image, originFrame: slot.convert(slot.bounds, to: nil), focusReturnElement: slot)
+        openImageViewer(index: index, thumbnail: slot.image, originFrame: slot.convert(slot.bounds, to: nil), focusReturnElement: slot, originCornerRadius: slot.layer.cornerRadius)
     }
 
     /// 内联九宫格点格：与图片条 imageTapped 同款开灯箱（只差原处来自格子）。
@@ -319,12 +319,12 @@ extension BearyDetailViewController {
     /// 点图开灯箱（图片条／内联网格共用）：下标取 imageKeys 全量；无障碍：
     /// 关闭后焦点回被点的缩略图。关场回当前图原处——九宫格档取网格格子，
     /// 横列档取图片条槽位，槽位被图片条横向滚出视口时返回 nil、走淡出兜底。
-    func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?) {
+    func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?, originCornerRadius: CGFloat = BearyCorners.single) {
         guard !imageKeys.isEmpty, index >= 0, index < imageKeys.count else { return }
         if presentedViewController != nil { return }
         // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
         if let localImage = BearySampleDiaries.bundledImage(forKey: imageKeys[index]) {
-            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
+            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
                 viewer.focusReturnElement = focusReturnElement
                 viewer.dismissOriginProvider = { [weak self] index in
                     guard let self = self else { return nil }
@@ -342,7 +342,7 @@ extension BearyDetailViewController {
             }
             return
         }
-        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
+        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
             viewer.focusReturnElement = focusReturnElement
             viewer.dismissOriginProvider = { [weak self] index in
                 guard let self = self else { return nil }

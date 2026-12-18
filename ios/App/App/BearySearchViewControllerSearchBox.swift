@@ -24,9 +24,10 @@ extension BearySearchViewController {
         } else {
             BearyShadow.applyHairline(to: searchBoxView.layer)
         }
+        // shadowPath 圆角读可见圆角本身（Build 里定 22），不另硬编码。
         searchBoxView.layer.shadowPath = UIBezierPath(
             roundedRect: bounds,
-            cornerRadius: 25 // beary-lint: allow
+            cornerRadius: searchBoxView.layer.cornerRadius
         ).cgPath
     }
 
