@@ -599,6 +599,13 @@ enum BearySystemSheet {
         /// 底板自身圆角随 preferredCornerRadius 取下角值，与卡
         /// 下角对齐；同款 mask 再裁一遍兜底。
         private func clearHostCornerClipping(sheetView: UIView, containerView: UIView) {
+            // sheetView 本身也要清：preferredCornerRadius 会落到
+            // presented view 自身 layer 上全角裁剪，只清祖先漏了它，
+            // 与内容 mask 取交集后上角被裁成下角值（2026-12-18
+            // Li 真机日记菜单四角等大约 54）。
+            if sheetView.layer.cornerRadius != 0 {
+                sheetView.layer.cornerRadius = 0
+            }
             var node = sheetView.superview
             while let ancestor = node, ancestor !== containerView {
                 if ancestor.layer.cornerRadius != 0 {
@@ -657,6 +664,11 @@ enum BearySystemSheet {
                 maskedBackgrounds.removeValue(forKey: view)
             }
             for background in candidates {
+                // 底板自身单值圆角与同款 mask 取交集同样会把上角
+                // 裁成下角值，轮廓只由 mask path 定（同上真机量测）。
+                if background.layer.cornerRadius != 0 {
+                    background.layer.cornerRadius = 0
+                }
                 let mask = maskedBackgrounds[background] ?? CAShapeLayer()
                 maskedBackgrounds[background] = mask
                 // 卡框已是 container 坐标，落到底板自身坐标系；只在
