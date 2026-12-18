@@ -415,8 +415,12 @@ extension BearyChromeViewController {
         // 圣诞积雪（2026-12-16 Li 定 v7/v8）：底栏胶囊顶一层顺弧
         // 厚雪堆、悬浮＋顶专用雪团；初始 alpha 0 随 setBarsVisible
         // 翻转，不挡触摸，节日期间判定在积雪层内。
-        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 23, overlap: 7, horizontalInset: 6)
-        let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 30, overlap: 12, fab: true, fixedWidth: 64)
+        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 26, overlap: 9, horizontalInset: 4)
+        // 雪团资产本体宽约占图宽 54/64：图宽给 74 本体才约 62，
+        // 两端垂出 56 的「+」圆外包住两侧（2026-12-18 Li 真机：
+        // 原 64 宽本体仅 54、垂边落在圆内，看着没盖住两边）；
+        // overlap 17 垂到圆高约三成，与 droop 预览一致。
+        let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 36, overlap: 17, fab: true, fixedWidth: 74)
         segSnow.alpha = 0
         fabSnow.alpha = 0
         christmasSnowCaps = [segSnow, fabSnow]
