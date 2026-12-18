@@ -147,7 +147,7 @@ final class BearyAppLockManager {
         let logo = UIImageView(image: UIImage(named: BearyAssets.logoHorizontal))
         logo.contentMode = .scaleAspectFit
         logo.translatesAutoresizingMaskIntoConstraints = false
-        logo.accessibilityLabel = "beary"
+        logo.accessibilityLabel = "Beary"
 
         let name = BearyAppLockSettings.biometryName
         let title = UILabel()
@@ -320,7 +320,7 @@ final class BearyAppLockManager {
         let logo = UIImageView(image: UIImage(named: BearyAssets.logoHorizontal))
         logo.contentMode = .scaleAspectFit
         logo.translatesAutoresizingMaskIntoConstraints = false
-        logo.accessibilityLabel = "beary"
+        logo.accessibilityLabel = "Beary"
         shield.addSubview(logo)
         NSLayoutConstraint.activate([
             logo.widthAnchor.constraint(equalToConstant: 79),

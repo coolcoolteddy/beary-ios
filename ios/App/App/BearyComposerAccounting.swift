@@ -101,7 +101,7 @@ extension BearyComposerViewController {
         }
         let length = (textView.text as NSString? ?? "").length
         textView.selectedRange = NSRange(location: min(savedSelection.location, length), length: 0)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        BearyHaptics.press()
     }
 
     private func existingSummaryLineRange(in body: String) -> NSRange? {
