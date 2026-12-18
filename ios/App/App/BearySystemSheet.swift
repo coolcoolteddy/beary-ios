@@ -656,7 +656,14 @@ enum BearySystemSheet {
                     && frame.intersects(host.frame)
                     && abs(frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
                     && frame.height >= host.frame.height - BearySheetChrome.floatingMargin * 2
-                    && frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
+                    // 键盘升档时系统底板可能一路延到容器底（键盘
+                    // 后面），高远超宿主：旧上限把它挡在候选外，
+                    // 54 单值圆角弧边露在卡上角外成双层边
+                    // （2026-12-18 Li 真机新建 key 弹窗）。顶边
+                    // 与宿主对齐的同宽层一律裁；全屏压暗层顶边
+                    // 在容器顶、对不齐，自然排除。
+                    && (frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
+                        || abs(frame.minY - host.frame.minY) <= BearySheetChrome.floatingMargin * 2)
             }
             // 已裁层里不在候选中的摘 mask（系统换底板时旧层不残留）。
             for (view, mask) in maskedBackgrounds where !candidates.contains(view) {
