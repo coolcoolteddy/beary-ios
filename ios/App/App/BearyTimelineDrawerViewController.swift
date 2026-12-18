@@ -1068,6 +1068,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互打开开始（宿主左边缘 pan .began）：记下起播进度、亮出视图。
     func beginInteractiveOpen() {
         guard !isOpen else { return }
+        // 落位中途抓取：先停落位动画并把 progress 同步到呈现进度，
+        // 起播基线即画面当前值，跟手不跳回终值。
+        interruptSettleForGrab()
         setCoverMotionSuspended(true)
         reloadContent()
         interactiveStartProgress = progress
@@ -1097,8 +1100,33 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 交互关闭开始（面板左滑／内容左滑的 .began）：记下起播进度。
     func beginInteractiveClose() {
+        // 同 beginInteractiveOpen：落位中途抓取从呈现进度接续。
+        interruptSettleForGrab()
         setCoverMotionSuspended(true)
         closePanStartProgress = progress
+    }
+
+    /// 停掉在跑的落位动画，progress 同步到呈现进度（与画面同值）：
+    /// 落位块内 progress 已写终值，不同步则抓取基线是终值、首帧跟手跳变；
+    /// 旧 animator 的 completion 凭代次失效，不误藏视图／不误报状态。
+    private func interruptSettleForGrab() {
+        settleGeneration += 1
+        stopBlurDisplayLink()
+        if let running = settleAnimator, running.isRunning {
+            running.pauseAnimation()
+            if let presented = presentedProgress(),
+               !UIAccessibility.isReduceMotionEnabled {
+                progress = min(max(presented,
+                                   BearyTimelineDrawerMetrics.progressClosed),
+                               BearyTimelineDrawerMetrics.progressOpen)
+            } else {
+                progress = settleStartProgress + (settleTargetProgress - settleStartProgress) * running.fractionComplete
+            }
+            running.stopAnimation(false)
+            running.finishAnimation(at: .current)
+        }
+        settleAnimator = nil
+        applyProgress()
     }
 
     /// 交互关闭跟手（.changed）：进度＝起播进度＋手指位移／面板宽。
@@ -1246,25 +1274,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// displayLink 逐帧对齐呈现缩放。减动效瞬时到位，点按打开
     /// 内容淡入（跟手打开 alpha 已随进度，不重播淡入）。
     private func animateProgress(to target: CGFloat, animated: Bool, velocity: CGFloat = 0, completion: (() -> Void)? = nil) {
-        settleGeneration += 1
+        // 反向落位同抓取口径：停旧动画、以呈现进度为新起播值。
+        interruptSettleForGrab()
         let generation = settleGeneration
-        stopBlurDisplayLink()
-        if let running = settleAnimator, running.isRunning {
-            running.pauseAnimation()
-            // 呈现缩放反推呈现进度（与画面同值）；读不到才按
-            // fractionComplete 线性推算兜底。
-            if let presented = presentedProgress(),
-               !UIAccessibility.isReduceMotionEnabled {
-                progress = min(max(presented,
-                                   BearyTimelineDrawerMetrics.progressClosed),
-                               BearyTimelineDrawerMetrics.progressOpen)
-            } else {
-                progress = settleStartProgress + (settleTargetProgress - settleStartProgress) * running.fractionComplete
-            }
-            running.stopAnimation(false)
-            running.finishAnimation(at: .current)
-        }
-        settleAnimator = nil
         let startProgress = progress
         let distance = abs(target - progress)
         guard animated, !UIAccessibility.isReduceMotionEnabled, distance > BearyTimelineDrawerMetrics.progressClosed else {
