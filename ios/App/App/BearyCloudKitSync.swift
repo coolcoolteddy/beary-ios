@@ -744,11 +744,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let items = BearySyncOutbox.load(accountId: accountId)
         guard !items.isEmpty else { return }
         let saveIds = Set(items.filter { $0.op == .save }.map { $0.entryId })
+        // 读失败（nil）不等于条目不存在：两边都读成功才准凭
+        // 「不在本地也不在回收站」摘表，读失败时保留登记下轮再判，
+        // 不把待推新版当残留清掉。
+        let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: saveIds)
         let localById = Dictionary(
-            (BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: saveIds) ?? [])
+            (readable ?? [])
                 .compactMap { entry in entry.id.map { ($0, entry) } },
             uniquingKeysWith: { first, _ in first })
-        let trashIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
+        let trash = BearyTrashSyncStore.loadAll(accountId: accountId)
+        let trashIds = Set((trash ?? []).map { $0.id })
         for item in items {
             switch item.op {
             case .delete:
@@ -760,7 +765,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                     // 已转只留本机（recordForPublish 拦推）或已进
                     // 回收站：意图已变删除，对端副本待删。
                     enqueueDelete(entryId: item.entryId)
-                } else {
+                } else if readable != nil, trash != nil {
                     _ = BearySyncOutbox.clear(accountId: accountId, entryIds: [item.entryId], op: .save)
                 }
             }
@@ -781,6 +786,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     private func enqueueSave(_ record: CKRecord) {
         stateLock.withLock {
+            // 与 enqueueDelete 对称：先删后恢复重存时摘掉待删，
+            // 同一 id 不让保存与删除同时待发。
+            pendingDeletes.remove(record.recordID)
             pendingSaves[record.recordID] = record
             engine?.state.add(pendingRecordZoneChanges: [.saveRecord(record.recordID)])
         }
