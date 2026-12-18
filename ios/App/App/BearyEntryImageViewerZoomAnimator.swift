@@ -62,7 +62,11 @@ final class BearyImageViewerZoomAnimator: NSObject, UIViewControllerAnimatedTran
         viewer.setDismissImageHidden(true)
         toView.alpha = 0
         let tempView = UIImageView(image: image)
-        tempView.contentMode = .scaleAspectFit
+        // aspectFill＋裁剪（与关场 ReturnAnimator 同款）：原处框是卡片
+        // 缩略图的裁剪框，aspectFit 会在框内留边、底下原缩略图透出来
+        // 成双影；fill 全程盖住原图，框插值到 aspectFit 目标框时
+        // 裁剪自然收完，落地与真图同框。
+        tempView.contentMode = .scaleAspectFill
         tempView.clipsToBounds = true
         tempView.layer.cornerRadius = BearyCorners.single
         tempView.frame = container.convert(zoom.origin, from: nil)

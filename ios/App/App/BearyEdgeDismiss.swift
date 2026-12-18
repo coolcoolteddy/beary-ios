@@ -151,6 +151,11 @@ final class BearySharedHeroFlight {
             if element.targetFly != nil {
                 element.sourceFly.alpha = fade
                 element.targetFly?.alpha = 1 - fade
+            } else {
+                // 图片单份飞图：飞图须始终补满容器。begin 时飞图框定格在
+                // 源尺寸，容器向目标尺寸插值时不跟，落地前图只占一角、
+                // 落地换真图瞬间补满跳变。
+                element.sourceFly.frame = element.container.bounds
             }
         }
     }

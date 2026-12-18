@@ -58,6 +58,16 @@ private final class BearyFadeRiseAnimator: NSObject, UIViewControllerAnimatedTra
                 transitionContext.completeTransition(false)
                 return
             }
+            // 退场先把 toView 插到 fromView 下方：全屏呈现后 toView 已
+            // 不在层级里，不插则 fromView 淡出全程露出窗口底，退场
+            // 完成系统才把 toView 放回来，闪一帧底色。
+            if let toVC = transitionContext.viewController(forKey: .to),
+               let toView = transitionContext.view(forKey: .to) {
+                toView.transform = .identity
+                toView.frame = transitionContext.finalFrame(for: toVC)
+                toView.alpha = 1
+                container.insertSubview(toView, belowSubview: fromView)
+            }
             if UIAccessibility.isReduceMotionEnabled {
                 fromView.removeFromSuperview()
                 transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
