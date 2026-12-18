@@ -1569,6 +1569,20 @@ extension BearyComposerViewController {
         for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
             guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
         }
+        // 入库 dims 补齐（补修组C）：已有 key 的存量图／省空间档
+        // 快照尺寸为 0／内联 GIF 上面没记 dims 的，落盘前先认快照
+        // 实测、再量本机媒体文件头；都量不到留空（首帧回落 280）。
+        // commitEditSave 与旧 imgDims 合并，本处实测值优先。
+        for key in images where imgDims[key] == nil {
+            if let item = snapshot.images.first(where: { $0.key == key }),
+               item.width > 0, item.height > 0 {
+                imgDims[key] = [item.width, item.height]
+            } else if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
+                      let size = BearyImagePrep.pixelSize(ofFileAt: url),
+                      size.width > 0, size.height > 0 {
+                imgDims[key] = [size.width, size.height]
+            }
+        }
         return EditMediaAssembly(
             images: images, liveVideos: liveVideos, imgDims: imgDims,
             videoKey: videoKey, videoPosterKey: videoPosterKey,

@@ -125,11 +125,26 @@ enum BearyImagePrep {
     /// 原图像素尺寸（不解码像素，只读图片头；读不到返 nil）。
     /// DNG 也走这条——IFD0 的宽高可能是预览图的尺寸，主 RAW 在
     /// SubIFD，不要手解析 TIFF 取尺寸（见 BearyRAWImage）。
+    /// 回的是显示方向尺寸：竖拍原图像素横置、orientation 5-8 须
+    /// 换位，与 UIImage.size／导入 originalPhoto 同口径——imgDims
+    /// 存显示宽高比，首帧定宽才不会把竖图按横图定宽。
     static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return pixelSize(from: source)
+    }
+
+    /// 本机媒体文件像素尺寸（只读文件头、不整文件进内存）：
+    /// 入库补 dims 时量已落盘的哈希媒体用，口径同 pixelSize(of:)。
+    static func pixelSize(ofFileAt url: URL) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return pixelSize(from: source)
+    }
+
+    private static func pixelSize(from source: CGImageSource) -> (width: Int, height: Int)? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
         guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
-        return (width, height)
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation) ? (height, width) : (width, height)
     }
 
     /// 原图剥 GPS（只删定位，保留其他元数据；无 GPS 原样返回；剥失败返 nil）。

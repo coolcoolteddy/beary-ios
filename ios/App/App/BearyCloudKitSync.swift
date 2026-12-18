@@ -1570,7 +1570,7 @@ extension BearyCloudKitSync {
         locationLatitude: Double?, locationLongitude: Double?,
         locationCountry: String?, locationRegion: String?, locationCity: String?,
         locationStreet: String?, temperature: Int?,
-        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        liveVideos: [String: String]?, imgDims: [String: [Int]]?, visibility: String?, tags: [String]?,
         date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
         uploadProgress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
@@ -1594,7 +1594,7 @@ extension BearyCloudKitSync {
                     locationLatitude: locationLatitude, locationLongitude: locationLongitude,
                     locationCountry: locationCountry, locationRegion: locationRegion,
                     locationCity: locationCity, locationStreet: locationStreet,
-                    temperature: temperature, liveVideos: liveVideos, tags: tags,
+                    temperature: temperature, liveVideos: liveVideos, imgDims: imgDims, tags: tags,
                     timeZoneName: timeZoneName, video: video, createdAt: createdAt
                 ), let record = recordForPublish(entry: entry) else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(
@@ -1879,7 +1879,7 @@ extension BearyCloudKitSync {
         locationLatitude: Double?, locationLongitude: Double?,
         locationCountry: String?, locationRegion: String?, locationCity: String?,
         locationStreet: String?, temperature: Int?,
-        liveVideos: [String: String]?, tags: [String]?,
+        liveVideos: [String: String]?, imgDims: [String: [Int]]?, tags: [String]?,
         timeZoneName: String?, video: EntryVideo?, createdAt: Int
     ) -> Entry? {
         var dict: [String: Any] = [
@@ -1902,6 +1902,12 @@ extension BearyCloudKitSync {
         if let mentionedUserId { dict["mentionedUserId"] = mentionedUserId }
         if let tags, !tags.isEmpty { dict["tags"] = tags }
         if let liveVideos, !liveVideos.isEmpty { dict["liveVideos"] = liveVideos }
+        // 入库 dims（补修组C）：只留本篇 images 内的有效尺寸，
+        // 首帧定宽凭它，不再等图到后纠宽。
+        if let imgDims {
+            let dims = imgDims.filter { images.contains($0.key) && $0.value.count >= 2 && $0.value[0] > 0 && $0.value[1] > 0 }
+            if !dims.isEmpty { dict["imgDims"] = dims }
+        }
         if let timeZoneName { dict["tzName"] = timeZoneName }
         if let video {
             dict["videoKey"] = video.key

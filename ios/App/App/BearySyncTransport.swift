@@ -532,6 +532,9 @@ protocol BearySyncTransport: AnyObject {
 
     /// Publish a diary entry. Parameter list mirrors BearyAPI.publishEntry
     /// one-for-one so a cloud adapter is a pass-through.
+    /// imgDims: image key -> [width, height] measured at ingest
+    /// (补修组C); transports store it on the entry so the image
+    /// strip can size slots on first frame. Nil/empty = unknown.
     func publishEntry(
         content: String,
         images: [String],
@@ -551,6 +554,7 @@ protocol BearySyncTransport: AnyObject {
         locationStreet: String?,
         temperature: Int?,
         liveVideos: [String: String]?,
+        imgDims: [String: [Int]]?,
         visibility: String?,
         tags: [String]?,
         date: String?,

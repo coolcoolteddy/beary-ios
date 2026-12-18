@@ -1171,6 +1171,12 @@ enum BearyDiaryImport {
                 }
                 var patched = existing
                 patched.images = existingKeys + uploaded.keys
+                // 入库 dims（补修组C）：补图实测尺寸并入 imgDims，
+                // 只留终态 images 内的 key。
+                var dims = patched.imgDims ?? [:]
+                for (key, value) in uploaded.dims { dims[key] = value }
+                let mergedDims = dims.filter { (patched.images ?? []).contains($0.key) }
+                patched.imgDims = mergedDims.isEmpty ? nil : mergedDims
                 // 补图是本地新编辑：updatedAt 抬到现在，同步 LWW 才把
                 // 补完的版本推出去，不被对端旧版盖回。
                 patched.updatedAt = max(Date.nowMs, (existing.updatedAt ?? 0) + 1)
@@ -1200,7 +1206,7 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
-            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: uploaded.keys) else {
+            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: uploaded.keys, imgDims: uploaded.dims) else {
                 outcome.failed += 1
                 reportProgress()
                 continue
@@ -1241,17 +1247,24 @@ enum BearyDiaryImport {
     /// 照片逐张读入＋进媒体缓存：已在盘上篇里的内容哈希 key 不重复
     /// 追加（补图去重），新增超过 maxNewKeys 的计 skipped。单张读入
     /// 失败／非图片／存缓存失败只计 skipped，不拖垮整篇。
-    private static func uploadPhotos(_ photos: [PhotoSource], accountId: Int, existingKeys: Set<String>, maxNewKeys: Int) -> (keys: [String], skipped: Int) {
-        guard maxNewKeys > 0 else { return ([], photos.count) }
+    private static func uploadPhotos(_ photos: [PhotoSource], accountId: Int, existingKeys: Set<String>, maxNewKeys: Int) -> (keys: [String], dims: [String: [Int]], skipped: Int) {
+        guard maxNewKeys > 0 else { return ([], [:], photos.count) }
         var keys: [String] = []
+        var dims: [String: [Int]] = [:]
         var seen = existingKeys
         var skipped = 0
         for photo in photos {
             var imageKey: String?
+            var imageDims: [Int]?
             autoreleasepool {
                 guard let photoData = photo.loadData(),
                       let original = originalPhoto(photoData) else { return }
                 imageKey = uploadPhoto(original, accountId: accountId)
+                // 入库 dims（补修组C）：originalPhoto 已量显示方向
+                // 像素尺寸，别丢，入库写 imgDims 首帧定宽。
+                if imageKey != nil {
+                    imageDims = [original.width, original.height]
+                }
             }
             guard let key = imageKey, !key.isEmpty else {
                 skipped += 1
@@ -1264,8 +1277,9 @@ enum BearyDiaryImport {
             }
             seen.insert(key)
             keys.append(key)
+            if let imageDims { dims[key] = imageDims }
         }
-        return (keys, skipped)
+        return (keys, dims, skipped)
     }
 
     /// 预览预告预演：顺序须与 runImport 实际导入顺序一致（调用方传
@@ -1315,7 +1329,8 @@ enum BearyDiaryImport {
             let placeholder = makeEntry(
                 parsed: parsed, accountId: accountId, title: title, content: content,
                 dayKey: dayKey,
-                imageKeys: Array(repeating: "", count: min(maxPhotosPerEntry, parsed.photos.count)))
+                imageKeys: Array(repeating: "", count: min(maxPhotosPerEntry, parsed.photos.count)),
+                imgDims: [:])
             if placeholder == nil {
                 forecast.otherSkipped += 1
                 continue
@@ -1365,7 +1380,7 @@ enum BearyDiaryImport {
     }
 
     /// 待导入篇 → 本地 Entry：只经 JSON 解码拼模型，不碰网络与服务端字段。
-    private static func makeEntry(parsed: ImportEntry, accountId: Int, title: String, content: String, dayKey: String, imageKeys: [String]) -> Entry? {
+    private static func makeEntry(parsed: ImportEntry, accountId: Int, title: String, content: String, dayKey: String, imageKeys: [String], imgDims: [String: [Int]]) -> Entry? {
         var dict: [String: Any] = [
             "id": entryId(dayKey: dayKey, title: title, content: content),
             "author_id": accountId,
@@ -1380,6 +1395,7 @@ enum BearyDiaryImport {
         ]
         if !title.isEmpty { dict["title"] = title }
         if !imageKeys.isEmpty { dict["images"] = imageKeys }
+        if !imgDims.isEmpty { dict["img_dims"] = imgDims }
         if !parsed.tags.isEmpty { dict["tags"] = parsed.tags }
         if let value = parsed.locationName { dict["location_name"] = value }
         if let value = parsed.locationDistrict { dict["location_district"] = value }

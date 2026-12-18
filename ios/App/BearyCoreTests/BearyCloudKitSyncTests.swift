@@ -436,7 +436,7 @@ private final class StubICloudTransport: BearySyncTransport {
         locationLatitude: Double?, locationLongitude: Double?,
         locationCountry: String?, locationRegion: String?, locationCity: String?,
         locationStreet: String?, temperature: Int?,
-        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        liveVideos: [String: String]?, imgDims: [String: [Int]]?, visibility: String?, tags: [String]?,
         date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
         uploadProgress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<BearyPublishResult, APIError>) -> Void

@@ -378,7 +378,7 @@ final class BearyLANRoutingTests: XCTestCase {
             clientReq: clientReq, locationName: nil, locationDistrict: nil,
             locationLatitude: nil, locationLongitude: nil, locationCountry: nil,
             locationRegion: nil, locationCity: nil, locationStreet: nil,
-            temperature: nil, liveVideos: nil, visibility: "private", tags: nil,
+            temperature: nil, liveVideos: nil, imgDims: nil, visibility: "private", tags: nil,
             date: nil, timeZoneName: "Asia/Shanghai", video: nil, publishQuote: false,
             uploadProgress: nil
         ) { result in

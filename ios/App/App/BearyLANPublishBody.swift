@@ -22,12 +22,18 @@ enum BearyLANPublishBody {
         locationLatitude: Double?, locationLongitude: Double?,
         locationCountry: String?, locationRegion: String?, locationCity: String?,
         locationStreet: String?, temperature: Int?,
-        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        liveVideos: [String: String]?, imgDims: [String: [Int]]?, visibility: String?, tags: [String]?,
         date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool
     ) -> [String: Any] {
         var body: [String: Any] = ["content": content, "images": images, "client_req": clientReq]
         if let tz = timeZoneName { body["tz_name"] = tz }
         if let live = liveVideos, !live.isEmpty { body["live_videos"] = live }
+        // 入库 dims（补修组C）：接收端 servePublishEntry 把 body 原样
+        // 解成 Entry，img_dims 经 convertFromSnakeCase 落 imgDims。
+        if let imgDims {
+            let dims = imgDims.filter { images.contains($0.key) && $0.value.count >= 2 && $0.value[0] > 0 && $0.value[1] > 0 }
+            if !dims.isEmpty { body["img_dims"] = dims }
+        }
         if let video {
             body["video"] = ["key": video.key, "poster_key": video.posterKey, "duration": video.duration]
         }
