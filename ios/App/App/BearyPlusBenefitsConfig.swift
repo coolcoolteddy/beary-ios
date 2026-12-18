@@ -56,6 +56,10 @@ final class BearyPlusBenefitsStore {
     static let didUpdateNotification = Notification.Name("BearyPlusBenefitsDidUpdate")
 
     private let cacheKey = "beary_plus_benefits_cache"
+    private let cacheAtKey = "beary_plus_benefits_cache_at"
+    /// 权益清单刷新节流（专家审查 15）：24 小时内不重复拉服务端，
+    /// 缓存／内置 13 项足够展示；过期才后台刷新，失败留旧值。
+    private static let refreshTTL: TimeInterval = 24 * 3600
     private let endpoint = URL(string: "https://teddyhn.com/api/account/plus-benefits")
 
     /// 当前清单（已按 order 排好，含隐藏项）；初始化时先读缓存。
@@ -88,6 +92,8 @@ final class BearyPlusBenefitsStore {
     /// 后台拉一次服务端配置；成功且有变化时写缓存并发通知；失败静默留旧值。
     func refresh() {
         guard let endpoint else { return }
+        if let at = UserDefaults.standard.object(forKey: cacheAtKey) as? Date,
+           Date().timeIntervalSince(at) < Self.refreshTTL { return }
         Task {
             do {
                 let (data, _) = try await URLSession.shared.data(from: endpoint)
@@ -96,9 +102,10 @@ final class BearyPlusBenefitsStore {
                 let list = Self.normalize(decoded.benefits)
                 guard !list.isEmpty else { return }
                 await MainActor.run {
+                    // 无变化也记刷新时刻，否则 TTL 永不过期判定、每次都拉。
+                    self.saveCache(list)
                     guard list != self.benefits else { return }
                     self.benefits = list
-                    self.saveCache(list)
                     NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
                 }
             } catch {
@@ -132,6 +139,7 @@ final class BearyPlusBenefitsStore {
     private func saveCache(_ list: [PlusBenefit]) {
         if let data = try? JSONEncoder().encode(list) {
             UserDefaults.standard.set(data, forKey: cacheKey)
+            UserDefaults.standard.set(Date(), forKey: cacheAtKey)
         }
     }
 }

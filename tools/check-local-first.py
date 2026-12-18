@@ -46,6 +46,7 @@ REGISTERED_PREFIXES = (
     "ios/App/App/BearyLegalServerText",
     "ios/App/App/BearyDiaryImportAnalyze",
     "ios/App/App/BearyNativeConnectivity",
+    "ios/App/App/BearyPlusBenefitsConfig",
 )
 ALLOWED_HOSTS = {
     "teddyhn.com", "api.teddyhn.com", "hibeary.me",
