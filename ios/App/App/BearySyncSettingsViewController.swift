@@ -41,6 +41,11 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             self, selector: #selector(syncStateChanged),
             name: BearyDropboxEnabled.didChangeNotification, object: nil
         )
+        // 加密状态／迁移进度变化刷新「加密」组行尾（片 4）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStateChanged),
+            name: .bearySyncEncryptionStateDidChange, object: nil
+        )
         refreshUnsyncedCount()
         render()
     }
@@ -253,11 +258,69 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             title: NSLocalizedString("settings.sync.devices_group", comment: ""),
             rows: [lanRow]
         ))
+        renderEncryptionGroup()
         let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         footnote.text = NSLocalizedString("settings.sync.footnote", comment: "")
         contentStack.addArrangedSubview(footnote)
         renderPreferencesCard()
         renderLogCard()
+    }
+
+    /// 加密组（片 4，预览定版）：端到端加密行看状态（未开启／已开启／
+    /// 迁移中 x/y），恢复码行已开启才出现、验证身份后查看。默认关、
+    /// 不进 Plus；行不带图标，与本页现有行一致（锁图标与上锁日记撞义）。
+    private func renderEncryptionGroup() {
+        let state = BearySyncEncryptionController.shared.state
+        let title = NSLocalizedString("settings.sync_encryption.title", comment: "")
+        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        titleLabel.text = title
+        let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: state.detailColor, lines: 0)
+        detailLabel.text = state.detailText
+        let content = UIStackView(arrangedSubviews: [
+            titleLabel, BearySettingsUI.makeRowSpacer(), detailLabel,
+            BearySettingsUI.makeRowChevron(),
+        ])
+        content.axis = .horizontal
+        content.spacing = BearySpace.md
+        content.alignment = .center
+        var rows: [UIView] = [BearySettingsUI.makeTappableRow(
+            content: content,
+            accessibilityLabel: title,
+            accessibilityValue: state.detailText,
+            target: self, action: #selector(encryptionRowTapped), pressStyle: .buttonAlpha
+        )]
+        if state.showsRecoveryCodeRow {
+            let recoveryTitle = NSLocalizedString("settings.sync_encryption.recovery_code", comment: "")
+            let recoveryDetail = NSLocalizedString("settings.sync_encryption.recovery_code_view", comment: "")
+            rows.append(BearySettingsUI.makeTappableRow(
+                content: bearySettingsNavContent(title: recoveryTitle, detail: recoveryDetail),
+                accessibilityLabel: recoveryTitle,
+                accessibilityValue: recoveryDetail,
+                target: self, action: #selector(recoveryCodeRowTapped), pressStyle: .buttonAlpha
+            ))
+        }
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.sync_encryption.group", comment: ""),
+            rows: rows
+        ))
+        // 开启确认文案（方案定版原样）作组下注脚，与预览一致。
+        let encryptionFootnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        encryptionFootnote.text = NSLocalizedString("settings.sync_encryption.enable_note", comment: "")
+        contentStack.addArrangedSubview(encryptionFootnote)
+    }
+
+    @objc private func encryptionRowTapped() {
+        subpageEdgeDismiss = bearyPresentSyncEncryptionSubpage(
+            BearySyncEncryptionViewController(), from: self
+        )
+    }
+
+    @objc private func recoveryCodeRowTapped() {
+        bearyShowSyncRecoveryCode(
+            from: self, controller: BearySyncEncryptionController.shared
+        ) { [weak self] edgeDismiss in
+            self?.subpageEdgeDismiss = edgeDismiss
+        }
     }
 
     /// 第三方行尾：开着的服务名（多路并存，两边开着都写）；
