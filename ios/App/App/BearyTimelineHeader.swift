@@ -713,8 +713,11 @@ extension BearyTimelineViewController {
     /// 回来卡片已展示过的日记 id（UserDefaults）：展示即记，写新日记前不再重复显示。
     private static let welcomeBackShownEntryIdKey = "beary.welcomeBack.shownForEntryId"
 
-    /// 评估是否显示回来卡片：后台读本地日记库，最新一篇距今天超过 7 天、
-    /// 且未对这篇展示过时显示；读盘失败保持现状（不闪现、不闪藏）。
+    /// 评估是否显示回来卡片：最新一篇距今天超过 7 天、且未对这篇展示过时
+    /// 显示；读盘失败保持现状（不闪现、不闪藏）。
+    /// 布局跳动批 9：首次评估同步读本地库定版（viewDidLoad、首帧布局前），
+    /// 卡片首帧即在终位，不异步插入表头顶走日历与日记；后续重评估（回页／
+    /// 发布后）走后台——已展示标记保证同一篇不重复插入，发布后只会收起。
     /// 入口：viewDidLoad、viewWillAppear、发布新日记落盘后（写了新日记卡即消失）。
     func refreshWelcomeBackCard() {
         // 留灯回来卡预览（开发者模式难触发）：假锚点 30 天前，
@@ -729,42 +732,54 @@ extension BearyTimelineViewController {
             return
         }
         guard let accountId = SessionManager.shared.currentUser?.id else {
+            welcomeBackFirstEvaluated = true
             hideWelcomeBackCard()
+            return
+        }
+        if !welcomeBackFirstEvaluated {
+            welcomeBackFirstEvaluated = true
+            if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+                evaluateWelcomeBack(entries: entries)
+            }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
-            // 锚点取最新一篇非暗格日记：暗格篇不做锚点、不引用（Li 2026-12-09 21:10 定；
-            // 原话引用只留 App 内回来卡片，且绝不引暗格的）。无可引用的上一篇时卡片藏起。
-            // 上锁篇同样不做锚点、不引用（2026-12-11 日记上锁）：留灯卡片不得引锁住的原话。
-            guard let latest = entries.first(where: { !$0.isArchived && !$0.isFaceLocked }),
-                  let createdAt = latest.createdAt else {
-                DispatchQueue.main.async { [weak self] in self?.hideWelcomeBackCard() }
-                return
-            }
-            let latestDate = Date(millisecondsSince1970: createdAt)
-            let calendar = latest.diaryCalendar
-            let latestDay = calendar.startOfDay(for: latestDate)
-            let today = calendar.startOfDay(for: Date())
-            let gap = calendar.dateComponents([.day], from: latestDay, to: today).day ?? 0
-            let shownId = UserDefaults.standard.string(forKey: Self.welcomeBackShownEntryIdKey)
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                guard gap > 7, let id = latest.id else {
-                    self.hideWelcomeBackCard()
-                    return
-                }
-                if id == shownId {
-                    // 已展示过：正显示着同一篇就留着不动（回页不闪藏）；
-                    // 否则（重建后回来、或已 × 关掉）不再重复显示。
-                    if self.welcomeBackEntry?.id != id {
-                        self.hideWelcomeBackCard()
-                    }
-                    return
-                }
-                self.showWelcomeBackCard(entry: latest, date: latestDate)
+                self?.evaluateWelcomeBack(entries: entries)
             }
         }
+    }
+
+    /// 留灯判定本体（同步首评与后台重评估共用，主线程调用）。
+    private func evaluateWelcomeBack(entries: [Entry]) {
+        // 锚点取最新一篇非暗格日记：暗格篇不做锚点、不引用（Li 2026-12-09 21:10 定；
+        // 原话引用只留 App 内回来卡片，且绝不引暗格的）。无可引用的上一篇时卡片藏起。
+        // 上锁篇同样不做锚点、不引用（2026-12-11 日记上锁）：留灯卡片不得引锁住的原话。
+        guard let latest = entries.first(where: { !$0.isArchived && !$0.isFaceLocked }),
+              let createdAt = latest.createdAt else {
+            hideWelcomeBackCard()
+            return
+        }
+        let latestDate = Date(millisecondsSince1970: createdAt)
+        let calendar = latest.diaryCalendar
+        let latestDay = calendar.startOfDay(for: latestDate)
+        let today = calendar.startOfDay(for: Date())
+        let gap = calendar.dateComponents([.day], from: latestDay, to: today).day ?? 0
+        let shownId = UserDefaults.standard.string(forKey: Self.welcomeBackShownEntryIdKey)
+        guard gap > 7, let id = latest.id else {
+            hideWelcomeBackCard()
+            return
+        }
+        if id == shownId {
+            // 已展示过：正显示着同一篇就留着不动（回页不闪藏）；
+            // 否则（重建后回来、或已 × 关掉）不再重复显示。
+            if welcomeBackEntry?.id != id {
+                hideWelcomeBackCard()
+            }
+            return
+        }
+        showWelcomeBackCard(entry: latest, date: latestDate)
     }
 
     @objc func handlePublishedEntryLanded() {
