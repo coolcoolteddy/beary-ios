@@ -47,6 +47,7 @@ private final class BearyCommentRowView: UIStackView {
     /// 左滑跟手状态：.began 呈现偏移基线、起手是否已露出红桶、
     /// 拖动期锁正文宽的临时约束（红桶溢出右缘跟入，不挤正文跳版）。
     var swipeStartOffset: CGFloat = 0
+    var swipeStartAlpha: CGFloat = 0
     var swipeWasRevealed = false
     var swipeTextWidthConstraint: NSLayoutConstraint?
     var commentImageView: UIImageView?
@@ -910,31 +911,65 @@ extension BearyDetailViewController {
         let translation = gesture.translation(in: row.superview ?? row)
         switch gesture.state {
         case .began:
-            // 落位弹簧未跑完又抓：呈现偏移为基线，停动画不跳。
+            // 落位弹簧未跑完又抓：整行偏移、正文宽、红桶透明度都以
+            // 呈现值为基线接续。落位动画同时驱动子视图的 frame 与
+            // 红桶 alpha，只停整行会让子视图继续朝终位跑、与新拖
+            // 打架，故抓取时递归停掉全部子视图动画，再按呈现值
+            // 锁正文宽布局，画面停在手指抓到的那一帧继续跟手。
             let presentedTx = row.layer.presentation()?.transform.m41 ?? row.transform.tx
+            let presentedTextWidth = textStack.layer.presentation()?.bounds.width ?? textStack.bounds.width
+            let presentedAlpha: CGFloat
+            let childAnimationKeys = (deleteButton.layer.animationKeys() ?? [])
+                + (textStack.layer.animationKeys() ?? [])
+            let settleInFlight = childAnimationKeys.contains {
+                $0 == "opacity" || $0.hasPrefix("position") || $0.hasPrefix("bounds")
+            }
+            if settleInFlight, let deletePresentation = deleteButton.layer.presentation() {
+                presentedAlpha = min(max(CGFloat(deletePresentation.opacity), 0), 1)
+            } else if deleteButton.isHidden {
+                presentedAlpha = presentedTx > 0
+                    ? min(max(1 - presentedTx / revealWidth, 0), 1)
+                    : min(max(-presentedTx / revealWidth, 0), 1)
+            } else {
+                presentedAlpha = presentedTx > 0
+                    ? min(max(1 - presentedTx / revealWidth, 0), 1)
+                    : 1
+            }
             row.layer.removeAllAnimations()
+            var pendingSubviews = row.subviews
+            while let subview = pendingSubviews.popLast() {
+                subview.layer.removeAllAnimations()
+                pendingSubviews.append(contentsOf: subview.subviews)
+            }
             row.swipeStartOffset = presentedTx
+            row.swipeStartAlpha = presentedAlpha
             row.swipeWasRevealed = !deleteButton.isHidden
             row.transform = CGAffineTransform(translationX: presentedTx, y: 0)
-            if deleteButton.isHidden {
-                // 锁正文宽再亮红桶：红桶溢出右缘随行跟入，正文不跳版。
-                let widthConstraint = textStack.widthAnchor.constraint(equalToConstant: textStack.bounds.width)
+            // 锁呈现正文宽再亮红桶：静止隐藏时红桶溢出右缘随行
+            // 跟入，落位中途抓取时正文停在呈现宽，两者都不跳版；
+            // 松手落位时解约束，布局弹簧从呈现宽续跑到终宽。
+            row.swipeTextWidthConstraint?.isActive = false
+            row.swipeTextWidthConstraint = nil
+            let lockWidth = presentedTextWidth > 0 ? presentedTextWidth : textStack.bounds.width
+            if lockWidth > 0 {
+                let widthConstraint = textStack.widthAnchor.constraint(equalToConstant: lockWidth)
                 widthConstraint.isActive = true
                 row.swipeTextWidthConstraint = widthConstraint
-                deleteButton.isHidden = false
-                deleteButton.alpha = presentedTx >= 0 ? min(max(1 - presentedTx / revealWidth, 0), 1) : min(max(-presentedTx / revealWidth, 0), 1)
-                row.layoutIfNeeded()
             }
+            deleteButton.isHidden = false
+            deleteButton.alpha = presentedAlpha
+            row.layoutIfNeeded()
         case .changed:
             let rawOffset = row.swipeStartOffset + translation.x
             let offset: CGFloat
             if row.swipeStartOffset > 0 || (row.swipeWasRevealed && row.swipeStartOffset >= 0) {
                 offset = min(max(rawOffset, 0), revealWidth)
-                deleteButton.alpha = 1 - offset / revealWidth
             } else {
                 offset = min(max(rawOffset, -revealWidth), 0)
-                deleteButton.alpha = -offset / revealWidth
             }
+            // alpha 从抓取呈现值起随位移增减：静止起手与旧公式
+            // 等值，落位中途抓取时首帧不跳到公式值。
+            deleteButton.alpha = min(max(row.swipeStartAlpha - (offset - row.swipeStartOffset) / revealWidth, 0), 1)
             row.transform = CGAffineTransform(translationX: offset, y: 0)
         case .ended, .cancelled, .failed:
             let rawOffset = row.swipeStartOffset + translation.x
@@ -971,8 +1006,12 @@ extension BearyDetailViewController {
                                usingSpringWithDamping: BearyMotion.springDamping,
                                initialSpringVelocity: springVelocity,
                                options: [.beginFromCurrentState, .allowUserInteraction],
-                               animations: settle, completion: { _ in
-                    deleteButton.alpha = 1
+                               animations: settle, completion: { finished in
+                    // 中途被抓停动画时 completion 以 finished=false
+                    // 回调，此时 alpha 已由新拖接管，不许写回 1 打架。
+                    if finished {
+                        deleteButton.alpha = 1
+                    }
                 })
             }
         default:
