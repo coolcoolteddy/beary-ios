@@ -259,14 +259,14 @@ final class BearyBodyTextView: UITextView {
 
 }
 
-/// U3：编辑器工具栏六钮专用热区钮（图片／定位／表情／@／引用／标签）。
-/// 根因：七钮视觉帧 24pt，父类 BearyHit44Button 对称各扩 10pt 至 44pt；
+/// U3：编辑器工具栏五钮专用热区钮（模板／图片／语音／引用／文件）。
+/// 根因：五钮视觉帧 24pt，父类 BearyHit44Button 对称各扩 10pt 至 44pt；
 /// 工具行间距 16 时中心距 24+16=40 < 44，相邻热区重叠 4pt，窄屏间距压到 8 时
 /// 中心距 32、重叠 12pt，交界处点按落到后加的右钮。
 /// 修法：横向扩量改由工具行间距实时给定（maxSideExpansion = 间距 / 2），
 /// 相邻热区宽 = 24 + 间距 = 中心距，恰好相接、不互叠；纵向仍扩满 44
 /// （工具行高 ≥44，纵向无相邻钮可叠）。视觉帧、图标、顺序、目标动作一律不动；
-/// 仅九个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
+/// 仅五个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
 /// 按压反馈仍走原 bearyAddPressFeedback（只走 transform／opacity），
 /// 本类不新增交互面，不涉及 tap 高亮与焦点描边。
 /// D6：向外（朝屏幕边缘）的扩量钳制在工具行边界内，不超出屏幕边缘；
@@ -292,14 +292,39 @@ final class BearyComposerToolButton: BearyHit44Button {
 
 final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
 
-    /// 硬件键盘 ⌘↩ 保存（iPad 键盘场景；保存钮禁用时不触发，与点按同门）。
+    /// 硬件键盘：⌘↩ 保存（保存钮禁用时不触发，与点按同门）、
+    /// Esc 关闭并存草稿（走 didTapCancel 原流程）、⌘Z 撤销。
+    /// 三条都带 discoverabilityTitle，长按 ⌘ 的快捷键提示里可发现。
     override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(saveWithKeyboardShortcut))]
+        [
+            UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(saveWithKeyboardShortcut),
+                         discoverabilityTitle: NSLocalizedString("books.save", comment: "")),
+            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelWithKeyboardShortcut),
+                         discoverabilityTitle: NSLocalizedString("composer.keyboard.close_save_draft", comment: "")),
+            UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoWithKeyboardShortcut),
+                         discoverabilityTitle: NSLocalizedString("common.undo", comment: "")),
+        ]
     }
 
     @objc private func saveWithKeyboardShortcut() {
         guard publishButton.isEnabled else { return }
         didTapPublish()
+    }
+
+    /// Esc：与点返回钮同路（新建存草稿、编辑走丢弃确认、引用面板开着只退面板）。
+    @objc private func cancelWithKeyboardShortcut() {
+        _ = didTapCancel()
+    }
+
+    /// ⌘Z：撤销当前输入框的编辑（标题/正文谁聚焦撤谁；都没聚焦撤编辑器级）。
+    @objc private func undoWithKeyboardShortcut() {
+        if headlineField.isFirstResponder {
+            headlineField.undoManager?.undo()
+        } else if textView.isFirstResponder {
+            textView.undoManager?.undo()
+        } else {
+            undoManager?.undo()
+        }
     }
 
     // MARK: - 公开接口
@@ -529,6 +554,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let index: Int
     }
     var pendingRemovedImage: PendingRemovedImage?
+    /// 删语音/文件复用图片 10 秒撤销条（单槽互斥：新删除顶掉旧缓冲先提交）。
+    /// 语音项原样保留（文件提交前不删）；文件记原位与是否原篇附件。
+    var pendingRemovedVoice: ComposerVoiceItem?
+    struct PendingRemovedAttachment {
+        let item: BearyDiaryAttachment
+        let index: Int
+        let wasOriginal: Bool
+    }
+    var pendingRemovedAttachment: PendingRemovedAttachment?
     var pendingUndoTimer: Timer?
     /// C11：撤销保留时长（秒）。到期未撤销即彻底删除：本地文件删除、key 丢弃（不调
     /// 服务端，与旧直接删除同款孤 key 口径），撤销入口随之消失。
@@ -1072,8 +1106,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var toolbarBottomToSafeAreaConstraint: NSLayoutConstraint?
     var toolbarReanchoredForDismiss = false
     /// 补缺 P2-20（天气条独立锚点）：天气条底贴工具栏顶（2026-10-31 随限时行删除，天气档约束一并清掉）。
-    /// 92 包整页列宽：窄屏贴边、宽 ≥821 时三件居中（顶栏/滚动区 640、工具栏 608，
-    /// 与旧居中卡几何一致：卡 640、工具栏卡内边距 16）。只换外层水平约束，
+    /// 92 包整页列宽：窄屏贴边、宽 ≥821 时三件居中（顶栏/滚动区 600、工具栏 568，
+    /// 与全站 600 内容列同口径、工具栏列内边距 16）。只换外层水平约束，
     /// 不碰内容栈/心情/天气/引用/草稿/键盘逻辑；状态变化时才切换，避免每轮布局重算。
     var topBarLeadingConstraint: NSLayoutConstraint?
     var topBarTrailingConstraint: NSLayoutConstraint?

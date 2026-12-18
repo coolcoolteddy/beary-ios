@@ -174,19 +174,43 @@ extension BearyComposerViewController {
         scheduleDraftSave()
     }
 
-    /// 附件行移除钮：编辑器内直接移除（图片条同款不确认）。
-    /// 原篇附件（编辑态原列里的项）不删盘——保存成功时由 commitEditAttachments
-    /// 按终态比对删（保存失败则原样保留）；其余项（草稿期／编辑态新加）的
-    /// 文件在草稿目录，当即删盘，不留孤儿。
+    /// 附件行移除钮：复用图片 10 秒撤销条（不确认、可撤销）。
+    /// 缓冲期内文件不删盘；提交时原篇附件仍不删盘——保存成功时由
+    /// commitEditAttachments 按终态比对删（保存失败则原样保留）；
+    /// 其余项（草稿期／编辑态新加）提交时删草稿目录文件，不留孤儿。
     @objc func removeAttachment(_ sender: UIButton) {
         let index = sender.tag
         guard attachmentItems.indices.contains(index) else { return }
+        commitPendingRemoval()
         let item = attachmentItems.remove(at: index)
-        if !originalAttachments.contains(where: { $0.id == item.id }) {
-            BearyDiaryAttachmentStore.deleteDraftFile(item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
-        }
+        pendingRemovedAttachment = PendingRemovedAttachment(
+            item: item, index: index,
+            wasOriginal: originalAttachments.contains(where: { $0.id == item.id }))
+        startPendingUndoTimer()
+        refreshImageUndoBar()
         refreshAttachmentRow()
         scheduleDraftSave()
+    }
+
+    /// 撤销删文件：按原位插回、重新落盘。
+    func undoRemovedAttachment() {
+        guard let pending = pendingRemovedAttachment else { return }
+        pendingUndoTimer?.invalidate()
+        pendingUndoTimer = nil
+        pendingRemovedAttachment = nil
+        attachmentItems.insert(pending.item, at: min(pending.index, attachmentItems.count))
+        refreshImageUndoBar()
+        refreshAttachmentRow()
+        scheduleDraftSave()
+    }
+
+    /// 提交删文件缓冲：非原篇附件删草稿文件；原篇附件等保存成功比对删。
+    func commitPendingAttachmentRemoval() {
+        guard let pending = pendingRemovedAttachment else { return }
+        pendingRemovedAttachment = nil
+        if !pending.wasOriginal {
+            BearyDiaryAttachmentStore.deleteDraftFile(pending.item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        }
     }
 
     /// 编辑保存成功后提交附件终态（见 BearyDiaryAttachmentStore.commitEditAttachments）：
@@ -949,21 +973,53 @@ extension BearyComposerViewController {
         refreshVoiceRowVisibility()
     }
 
-    /// 删录音：编辑态只记移除（文件等 PUT 成功后删，见 commitVoiceEdit——
-    /// 语音只存本地、无服务端备份，未保存的移除不删文件）；新建态删
-    /// 草稿期文件、行撤下、重存草稿。
+    /// 删录音：复用图片 10 秒撤销条（不确认、可撤销），缓冲期内文件不删。
+    /// 编辑态先记移除（保存成功 commitVoiceEdit 删文件，撤销时清标记——
+    /// 语音只存本地、无服务端备份，未保存的移除不删文件）；新建态提交时
+    /// 删草稿期文件与转写。行先撤下、重存草稿。
     func removeVoiceItem() {
         guard let item = voiceItem else { return }
+        commitPendingRemoval()
         if isEditMode {
             editVoiceRemoved = true
-        } else {
+        }
+        pendingRemovedVoice = item
+        startPendingUndoTimer()
+        setVoiceItem(nil)
+        refreshImageUndoBar()
+        scheduleDraftSave()
+        updatePublishState()
+    }
+
+    /// 撤销删录音：原项装回录音行（其间已录新段则不顶替，缓冲提交）。
+    func undoRemovedVoice() {
+        guard let item = pendingRemovedVoice else { return }
+        if voiceItem != nil {
+            commitPendingRemoval()
+            showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
+            return
+        }
+        pendingUndoTimer?.invalidate()
+        pendingUndoTimer = nil
+        pendingRemovedVoice = nil
+        if isEditMode {
+            editVoiceRemoved = false
+        }
+        setVoiceItem(item)
+        refreshImageUndoBar()
+        scheduleDraftSave()
+        updatePublishState()
+    }
+
+    /// 提交删录音缓冲：新建态删文件与转写；编辑态文件等保存成功删。
+    func commitPendingVoiceRemoval() {
+        guard let item = pendingRemovedVoice else { return }
+        pendingRemovedVoice = nil
+        if !isEditMode {
             let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             BearyVoiceStore.deleteVoiceId(item.voiceId, accountId: accountId)
             BearyTranscriptStore.delete(forKey: item.voiceId, accountId: accountId)
         }
-        setVoiceItem(nil)
-        scheduleDraftSave()
-        updatePublishState()
     }
 
     @objc func didTapVoiceRemove() {

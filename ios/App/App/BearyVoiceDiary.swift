@@ -826,6 +826,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     /// 录好了的播放卡容器（播放卡本体由编辑器塞进来、飞走时带走）。
     private let playerCardContainer = UIView()
     private var curveHeightConstraint: NSLayoutConstraint?
+    /// 本段已录时长（updateElapsed 每帧记）：超 10 秒取消先弹确认。
+    private var recordingElapsed: TimeInterval = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1042,6 +1044,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             titleLabel.text = NSLocalizedString("composer.voice.say_something", comment: "")
         case .recording:
             curveView.setRecording()
+            recordingElapsed = 0
             elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         case .processing:
             curveView.setIdle()
@@ -1120,6 +1123,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     /// 录音中每帧：计时＋同一条线的振幅。
     func updateElapsed(_ seconds: TimeInterval, level: Float) {
         guard state == .recording else { return }
+        recordingElapsed = seconds
         elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
         curveView.pushLevel(level)
     }
@@ -1187,8 +1191,23 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
     @objc private func didTapCancel() {
         guard state == .recording else { return }
-        onCancelRecording?()
-        applyState(.idle)
+        // 已录超 10 秒：取消先确认，防误点丢长录音；继续录音则原样接着录。
+        guard recordingElapsed > 10 else {
+            onCancelRecording?()
+            applyState(.idle)
+            return
+        }
+        BearyConfirmSheet.show(from: self,
+            title: NSLocalizedString("composer.voice.discard_title", comment: ""),
+            message: NSLocalizedString("composer.voice.discard_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.discard_action", comment: ""), style: .destructive) { [weak self] in
+                    guard let self = self, self.state == .recording else { return }
+                    self.onCancelRecording?()
+                    self.applyState(.idle)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.voice.keep_recording", comment: ""), style: .cancel),
+            ])
     }
 
     @objc private func didTapRetry() {

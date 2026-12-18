@@ -24,6 +24,16 @@ extension BearyComposerViewController {
 
 
 
+    /// 标题回车跳正文、不插换行（returnKeyType=.next 的落点）；
+    /// 正文回车照常换行。
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if textView === headlineField, text == "\n" {
+            self.textView.becomeFirstResponder()
+            return false
+        }
+        return true
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         // 审计二轮 08：组词落字后补执行被跳过的主题换色（两处 marked 都空才补；
         // refresh 内已清标记，程序化重建不触发本回调，不会重入）。
@@ -918,6 +928,15 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapUndoRemovedImage() {
+        // 删语音/文件与删图共用本钮：按当前缓冲分发。
+        if pendingRemovedVoice != nil {
+            undoRemovedVoice()
+            return
+        }
+        if pendingRemovedAttachment != nil {
+            undoRemovedAttachment()
+            return
+        }
         guard let pending = pendingRemovedImage else { return }
         // 满 9 张时不插回：撤销即确认删除，缓冲提交、toast 提示。
         if remainingImageSlots() <= 0 {
@@ -988,6 +1007,8 @@ extension BearyComposerViewController {
     func commitPendingRemoval() {
         pendingUndoTimer?.invalidate()
         pendingUndoTimer = nil
+        commitPendingVoiceRemoval()
+        commitPendingAttachmentRemoval()
         guard let pending = pendingRemovedImage else {
             refreshImageUndoBar()
             return
@@ -1002,9 +1023,24 @@ extension BearyComposerViewController {
     }
 
     func refreshImageUndoBar() {
-        let visible = pendingRemovedImage != nil
+        // 文案随缓冲类型走（图片/录音/文件），样式与 10 秒口径共用。
+        if pendingRemovedVoice != nil {
+            imageUndoLabel.text = NSLocalizedString("composer.voice_deleted", comment: "")
+        } else if pendingRemovedAttachment != nil {
+            imageUndoLabel.text = NSLocalizedString("composer.attachment_deleted", comment: "")
+        } else {
+            imageUndoLabel.text = NSLocalizedString("composer.image_deleted", comment: "")
+        }
+        let visible = pendingRemovedImage != nil || pendingRemovedVoice != nil || pendingRemovedAttachment != nil
         imageUndoBar.isHidden = !visible
         refreshTransientBarContainer()
+    }
+
+    /// 起 10 秒撤销计时（删图/语音/文件共用单槽，调用方先 commitPendingRemoval 顶掉旧缓冲）。
+    func startPendingUndoTimer() {
+        pendingUndoTimer = Timer.scheduledTimer(withTimeInterval: Self.imageUndoSeconds, repeats: false) { [weak self] _ in
+            self?.commitPendingRemoval()
+        }
     }
 
     /// 浮层容器显隐：撤销条藏起时容器藏起；出现时淡入＋上滑
