@@ -256,7 +256,7 @@ final class BearyEmailLoginViewController: UIViewController {
         emailErrorLabel.textColor = BearyColors.loginErrorText
         emailErrorLabel.numberOfLines = 0
         emailErrorLabel.adjustsFontForContentSizeCategory = true
-        emailErrorLabel.isHidden = true
+        emailErrorLabel.text = " " // 预留一行（布局跳动批 15，见 reserveErrorRow）
         contentStack.addArrangedSubview(emailErrorLabel)
 
         // 验证码框＋发送状态行（绿字＋重发钮）＋行内错误。
@@ -372,7 +372,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeErrorLabel.textColor = BearyColors.destructiveText
         agreeErrorLabel.numberOfLines = 0
         agreeErrorLabel.adjustsFontForContentSizeCategory = true
-        agreeErrorLabel.isHidden = true
+        agreeErrorLabel.text = " " // 预留一行（布局跳动批 15，见 reserveErrorRow）
         contentStack.addArrangedSubview(agreeErrorLabel)
 
         // 更换邮箱（第二步）与密码模式切换（底部小字）。
@@ -454,15 +454,28 @@ final class BearyEmailLoginViewController: UIViewController {
 
     /// 按步骤／模式显隐各组：第一步只邮箱框；第二步验证码框＋状态行；
     /// 密码模式只邮箱框＋密码框。切模式时清旧行内文案。
+    /// 布局跳动批 15：错误行预留一行高度——当前步骤的错误 label 恒占位
+    /// （无错误时空格占位），错误文案出现只换字、不顶下方行；非当前步骤
+    /// 的错误行随其输入框一并收起。空格占位对读屏不可见（无文本内容）。
+    private func reserveErrorRow(_ label: UILabel, active: Bool) {
+        if active {
+            if label.text?.isEmpty ?? true { label.text = " " }
+            label.isHidden = false
+        } else {
+            label.isHidden = true
+        }
+    }
+
     private func updateStepUI() {
         let isCodeStep = step == .code && !isPasswordMode
         emailContainer.isHidden = false
-        emailErrorLabel.isHidden = emailErrorLabel.text?.isEmpty ?? true
+        reserveErrorRow(emailErrorLabel, active: true)
         BearyMotion.setHidden(!isCodeStep, on: codeContainer)
         BearyMotion.setHidden(!isCodeStep, on: codeStatusRow)
-        codeErrorLabel.isHidden = !isCodeStep || (codeErrorLabel.text?.isEmpty ?? true)
+        reserveErrorRow(codeErrorLabel, active: isCodeStep)
         BearyMotion.setHidden(!isPasswordMode, on: passwordContainer)
-        passwordErrorLabel.isHidden = !isPasswordMode || (passwordErrorLabel.text?.isEmpty ?? true)
+        reserveErrorRow(passwordErrorLabel, active: isPasswordMode)
+        reserveErrorRow(agreeErrorLabel, active: true)
         BearyMotion.setHidden(!isCodeStep, on: changeEmailButton)
         passwordToggleButton.setTitle(
             NSLocalizedString(isPasswordMode ? "login.email.use_code" : "login.email.use_password", comment: ""),
@@ -527,18 +540,15 @@ final class BearyEmailLoginViewController: UIViewController {
         // 改哪一格清哪一格的错误（改对了旧红字不留着）；其余格错误不动。
         switch sender {
         case emailField:
-            emailErrorLabel.text = nil
-            emailErrorLabel.isHidden = true
+            emailErrorLabel.text = " "
             emailContainer.isError = false
             emailField.accessibilityHint = nil
         case codeField:
-            codeErrorLabel.text = nil
-            codeErrorLabel.isHidden = true
+            codeErrorLabel.text = " "
             codeContainer.isError = false
             codeField.accessibilityHint = nil
         case passwordField:
-            passwordErrorLabel.text = nil
-            passwordErrorLabel.isHidden = true
+            passwordErrorLabel.text = " "
             passwordContainer.isError = false
             passwordField.accessibilityHint = nil
         default:
@@ -558,8 +568,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeCheckboxBox.layer.bearyDynamicBorderColor = hasAgreedToLegal ? BearyColors.orange : BearyColors.gray
         agreeCheckboxButton.accessibilityTraits = hasAgreedToLegal ? [.button, .selected] : [.button]
         if hasAgreedToLegal {
-            agreeErrorLabel.text = nil
-            agreeErrorLabel.isHidden = true
+            agreeErrorLabel.text = " "
         }
     }
 
@@ -930,14 +939,11 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     private func clearErrors() {
-        emailErrorLabel.text = nil
-        emailErrorLabel.isHidden = true
+        emailErrorLabel.text = " "
         emailContainer.isError = false
-        codeErrorLabel.text = nil
-        codeErrorLabel.isHidden = true
+        codeErrorLabel.text = " "
         codeContainer.isError = false
-        passwordErrorLabel.text = nil
-        passwordErrorLabel.isHidden = true
+        passwordErrorLabel.text = " "
         passwordContainer.isError = false
         emailField.accessibilityHint = nil
         codeField.accessibilityHint = nil
