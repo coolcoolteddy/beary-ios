@@ -81,10 +81,16 @@ enum BearyDiaryImport {
         /// ZIP 流式解压的临时目录（照片与文本都在里面，entries 只记
         /// 路径）；导入完成／取消预览后调用方 cleanupTempFiles 删掉。
         var tempDirectory: URL? = nil
+        /// 嵌套包（zip 里套 .lld／.zip）内层解压的临时目录，与外层一并清理。
+        var extraTempDirectories: [URL] = []
 
         func cleanupTempFiles() {
-            guard let tempDirectory = tempDirectory else { return }
-            try? FileManager.default.removeItem(at: tempDirectory)
+            if let tempDirectory = tempDirectory {
+                try? FileManager.default.removeItem(at: tempDirectory)
+            }
+            for dir in extraTempDirectories {
+                try? FileManager.default.removeItem(at: dir)
+            }
         }
     }
 
@@ -223,7 +229,7 @@ enum BearyDiaryImport {
     /// ZIP 内按顺序试：榴莲日记 → Day One → Markdown → 通用猜（CSV／JSON），命中即停。
     /// 包内文件都在临时目录里：图片只记路径，文本逐个读入、用完即放，
     /// 不整包驻留内存。
-    private static func parseZipFiles(_ files: [ZipReader.FileEntry]) -> ParseResult? {
+    private static func parseZipFiles(_ files: [ZipReader.FileEntry], depth: Int = 0) -> ParseResult? {
         var imageFiles: [String: PhotoSource] = [:]
         var textFiles: [ZipReader.FileEntry] = []
         for file in files {
@@ -239,7 +245,8 @@ enum BearyDiaryImport {
         // 0. 榴莲日记：含 app_database.db（SQLite，可嵌套一层文件夹，
         // 如整包再套一层目录）＋同目录 image/ 文件夹。
         if textFiles.contains(where: {
-            ($0.name.lowercased() as NSString).lastPathComponent == "app_database.db"
+            let base = ($0.name.lowercased() as NSString).lastPathComponent
+            return base == "app_database.db" || base.hasSuffix(".db") || base.hasSuffix(".sqlite")
         }) {
             if let result = parseDurian(files: files) {
                 return result
@@ -320,6 +327,29 @@ enum BearyDiaryImport {
                let object = try? JSONSerialization.jsonObject(with: fileData),
                let result = parseGenericJSON(object) {
                 return result
+            }
+        }
+        // 4. 嵌套包：zip 里套着 .lld／.zip（榴莲导出包被再压一层是
+        // 常见转手形态），内层再走同一识别链，最多套两层防自引用包。
+        if depth < 2 {
+            for file in textFiles {
+                let lower = file.name.lowercased()
+                guard lower.hasSuffix(".lld") || lower.hasSuffix(".zip") else { continue }
+                let extraction: ZipReader.Extraction?
+                if let fileURL = file.fileURL {
+                    extraction = ZipReader.extract(url: fileURL)
+                } else if let data = file.loadData() {
+                    extraction = ZipReader.extract(data: data)
+                } else {
+                    extraction = nil
+                }
+                guard let extraction = extraction else { continue }
+                if var nested = parseZipFiles(extraction.entries, depth: depth + 1),
+                   !nested.entries.isEmpty {
+                    nested.extraTempDirectories.append(extraction.tempDirectory)
+                    return nested
+                }
+                try? FileManager.default.removeItem(at: extraction.tempDirectory)
             }
         }
         return nil
@@ -1493,9 +1523,26 @@ enum BearyDiaryImport {
         private static func extract(access: RandomAccess) -> Extraction? {
             guard access.size >= 22, let eocd = findEndOfCentralDirectory(access: access) else { return nil }
             guard let eocdData = access.read(offset: eocd, count: 22) else { return nil }
-            let totalEntries = Int(readUInt16(eocdData, at: 10))
-            guard totalEntries <= maxZipEntries else { return nil }
+            var totalEntries = Int(readUInt16(eocdData, at: 10))
             var offset = Int(readUInt32(eocdData, at: 16))
+            // ZIP64：EOCD 里条目数／中央目录偏移是哨兵值时，真值在
+            // EOCD 前的定位器指向的 ZIP64 EOCD 记录里。部分打包工具
+            // 小包也写 ZIP64，不认就整包认不出。
+            if totalEntries == 0xFFFF || offset == 0xFFFF_FFFF {
+                guard eocd >= 20,
+                      let locator = access.read(offset: eocd - 20, count: 20),
+                      readUInt32(locator, at: 0) == 0x07064B50 else { return nil }
+                let recordOffset = readUInt64(locator, at: 8)
+                guard recordOffset <= UInt64(Int.max),
+                      let record = access.read(offset: Int(recordOffset), count: 56),
+                      readUInt32(record, at: 0) == 0x06064B50 else { return nil }
+                let entries64 = readUInt64(record, at: 32)
+                let offset64 = readUInt64(record, at: 48)
+                guard entries64 <= UInt64(maxZipEntries), offset64 <= UInt64(Int.max) else { return nil }
+                totalEntries = Int(entries64)
+                offset = Int(offset64)
+            }
+            guard totalEntries <= maxZipEntries else { return nil }
             let tempDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
             guard (try? FileManager.default.createDirectory(
@@ -1514,20 +1561,58 @@ enum BearyDiaryImport {
                     return Extraction(entries: out, tempDirectory: tempDirectory)
                 }
                 let method = readUInt16(header, at: 10)
-                let compressedSize = Int(readUInt32(header, at: 20))
-                let uncompressedSize = Int(readUInt32(header, at: 24))
+                var compressedSize64 = UInt64(readUInt32(header, at: 20))
+                var uncompressedSize64 = UInt64(readUInt32(header, at: 24))
                 let nameLength = Int(readUInt16(header, at: 28))
                 let extraLength = Int(readUInt16(header, at: 30))
                 let commentLength = Int(readUInt16(header, at: 32))
-                let localHeaderOffset = Int(readUInt32(header, at: 42))
+                var localHeaderOffset64 = UInt64(readUInt32(header, at: 42))
+                // ZIP64 扩展字段（0x0001）：哨兵字段的真值按
+                // 未压缩大小／压缩大小／本地头偏移的顺序排在里面。
+                if compressedSize64 == 0xFFFF_FFFF || uncompressedSize64 == 0xFFFF_FFFF
+                    || localHeaderOffset64 == 0xFFFF_FFFF {
+                    if let extra = access.read(offset: offset + 46 + nameLength, count: extraLength) {
+                        var cursor = 0
+                        while cursor + 4 <= extra.count {
+                            let tag = readUInt16(extra, at: cursor)
+                            let size = Int(readUInt16(extra, at: cursor + 2))
+                            let body = cursor + 4
+                            if tag == 0x0001 {
+                                var field = body
+                                if uncompressedSize64 == 0xFFFF_FFFF, field + 8 <= extra.count {
+                                    uncompressedSize64 = readUInt64(extra, at: field); field += 8
+                                }
+                                if compressedSize64 == 0xFFFF_FFFF, field + 8 <= extra.count {
+                                    compressedSize64 = readUInt64(extra, at: field); field += 8
+                                }
+                                if localHeaderOffset64 == 0xFFFF_FFFF, field + 8 <= extra.count {
+                                    localHeaderOffset64 = readUInt64(extra, at: field)
+                                }
+                                break
+                            }
+                            cursor = body + size
+                        }
+                    }
+                }
+                guard compressedSize64 <= UInt64(Int.max),
+                      uncompressedSize64 <= UInt64(Int.max),
+                      localHeaderOffset64 <= UInt64(Int.max) else {
+                    offset += 46 + nameLength + extraLength + commentLength
+                    continue
+                }
+                let compressedSize = Int(compressedSize64)
+                let uncompressedSize = Int(uncompressedSize64)
+                let localHeaderOffset = Int(localHeaderOffset64)
                 guard let nameData = access.read(offset: offset + 46, count: nameLength),
-                      let name = String(data: nameData, encoding: .utf8) else {
+                      let rawName = decodeEntryName(nameData) else {
                     if out.isEmpty {
                         try? FileManager.default.removeItem(at: tempDirectory)
                         return nil
                     }
                     return Extraction(entries: out, tempDirectory: tempDirectory)
                 }
+                // 个别打包工具用反斜杠作路径分隔，统一成正斜杠再认结构。
+                let name = rawName.replacingOccurrences(of: "\\", with: "/")
                 offset += 46 + nameLength + extraLength + commentLength
                 // 单文件/总量上限在解压前拦（uncompressedSize 可伪造，
                 // 流式写出时再按实际字节复核）；超限或解压失败只跳该
@@ -1658,6 +1743,22 @@ enum BearyDiaryImport {
         private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
             guard offset + 2 <= data.count else { return 0 }
             return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+        }
+
+        /// 条目名解码：UTF-8 优先，GB18030 兜底（中文 Windows 打包工具
+        /// 常按 GBK 写名，UTF-8 解不出时旧版整包判死）。
+        private static func decodeEntryName(_ data: Data) -> String? {
+            if let text = String(data: data, encoding: .utf8) { return text }
+            return String(data: data, encoding: String.Encoding(rawValue: 0x8000_0632))
+        }
+
+        private static func readUInt64(_ data: Data, at offset: Int) -> UInt64 {
+            guard offset + 8 <= data.count else { return 0 }
+            var value: UInt64 = 0
+            for index in 0..<8 {
+                value |= UInt64(data[offset + index]) << UInt64(index * 8)
+            }
+            return value
         }
 
         private static func readUInt32(_ data: Data, at offset: Int) -> UInt32 {

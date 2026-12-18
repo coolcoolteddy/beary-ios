@@ -28,16 +28,33 @@ extension BearyDiaryImport {
     static func parseDurian(files: [ZipReader.FileEntry]) -> ParseResult? {
         // 库可嵌套在文件夹里（整包再套一层）：取层级最浅的那个，
         // 避免误拿深层备份库；照片认库同目录的 image/，根目录 image/ 兜底。
+        // 库文件名认 app_database.db 优先；新版若改名，包内任一
+        // .db／.sqlite 只要有 diary 表也认（逐个试，浅层优先）。
         let dbCandidates = files.filter {
-            ($0.name.lowercased() as NSString).lastPathComponent == "app_database.db"
+            let base = ($0.name.lowercased() as NSString).lastPathComponent
+            return base == "app_database.db" || base.hasSuffix(".db") || base.hasSuffix(".sqlite")
         }.sorted {
-            $0.name.components(separatedBy: "/").count < $1.name.components(separatedBy: "/").count
+            let a = ($0.name.lowercased() as NSString).lastPathComponent == "app_database.db" ? 0 : 1
+            let b = ($1.name.lowercased() as NSString).lastPathComponent == "app_database.db" ? 0 : 1
+            if a != b { return a < b }
+            return $0.name.components(separatedBy: "/").count < $1.name.components(separatedBy: "/").count
         }
-        guard let dbEntry = dbCandidates.first,
-              let database = DurianDatabase(entry: dbEntry) else { return nil }
+        var picked: (entry: ZipReader.FileEntry, database: DurianDatabase)?
+        for candidate in dbCandidates {
+            guard let database = DurianDatabase(entry: candidate) else { continue }
+            let hasDiary = database.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'diary'")?
+                .isEmpty == false
+            if hasDiary {
+                picked = (candidate, database)
+                break
+            }
+        }
+        guard let (dbEntry, database) = picked else { return nil }
         let dbDir = (dbEntry.name.lowercased() as NSString).deletingLastPathComponent
         let imagePrefix = dbDir.isEmpty ? "image/" : dbDir + "/image/"
         var imageFiles: [String: PhotoSource] = [:]
+        var imageByBasename: [String: PhotoSource] = [:]
         for file in files {
             let lower = file.name.lowercased()
             if lower.hasPrefix(imagePrefix) {
@@ -45,30 +62,37 @@ extension BearyDiaryImport {
             } else if lower.hasPrefix("image/"), imageFiles[lower] == nil {
                 imageFiles[lower] = file.photoSource
             }
+            // 照片目录改名（images／photos 等）时按文件名兜底找。
+            let base = (lower as NSString).lastPathComponent
+            if imageByBasename[base] == nil {
+                imageByBasename[base] = file.photoSource
+            }
         }
         var tagNames: [String: String] = [:]
         for row in database.query("SELECT id, name FROM tag") ?? [] {
-            if let id = row["id"] as? String, let name = row["name"] as? String {
+            if let id = stringValue(row["id"]), let name = row["name"] as? String {
                 tagNames[id] = name
             }
         }
         var diaryTags: [String: [String]] = [:]
         for row in database.query("SELECT diary_id, tag_id FROM relation_diary_tag") ?? [] {
-            guard let diaryId = row["diary_id"] as? String,
-                  let tagId = row["tag_id"] as? String,
+            guard let diaryId = stringValue(row["diary_id"]),
+                  let tagId = stringValue(row["tag_id"]),
                   let name = tagNames[tagId] else { continue }
             diaryTags[diaryId, default: []].append(name)
         }
         var diaryPhotos: [String: [PhotoSource]] = [:]
         var diarySkippedMedia: [String: Int] = [:]
         for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") ?? [] {
-            guard let diaryId = row["diary_id"] as? String,
+            guard let diaryId = stringValue(row["diary_id"]),
                   let name = row["name"] as? String else { continue }
             if diaryPhotos[diaryId, default: []].count >= maxPhotosPerEntry {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }
-            guard let photo = imageFiles["image/" + name.lowercased()] else {
+            let photo = imageFiles["image/" + name.lowercased()]
+                ?? imageByBasename[(name.lowercased() as NSString).lastPathComponent]
+            guard let photo = photo else {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }
@@ -78,17 +102,25 @@ extension BearyDiaryImport {
         var skippedMedia = 0
         // query 返回 nil = SQL 备不出来（缺列），空数组 = 真没行；
         // 只有缺列才退核心列，全删光时绝不把已删篇捞回来。
+        // deleted 为 NULL 的行也算未删（新版 schema 可空时旧写法整表漏掉）。
         let diaryRows = database.query(
-            "SELECT id, title, content, create_time, address, location FROM diary " +
-            "WHERE deleted = 0 ORDER BY create_time ASC")
+            "SELECT id, title, content, quill_json, create_time, address, location FROM diary " +
+            "WHERE deleted = 0 OR deleted IS NULL ORDER BY create_time ASC")
+            ?? database.query(
+                "SELECT id, title, content, create_time, address, location FROM diary " +
+                "WHERE deleted = 0 OR deleted IS NULL ORDER BY create_time ASC")
             ?? database.query(
                 "SELECT id, title, content, create_time FROM diary ORDER BY create_time ASC")
             ?? []
         for row in diaryRows {
-            guard let id = row["id"] as? String,
-                  let createdAtMs = intValue(row["create_time"]) else { continue }
+            guard let id = stringValue(row["id"]),
+                  let createdAtMs = normalizedMs(intValue(row["create_time"])) else { continue }
             let title = (row["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let content = (row["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var content = (row["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // 富文本篇正文只在 quill_json 里时，抽 insert 文本段拼回。
+            if content.isEmpty, let quill = row["quill_json"] as? String {
+                content = quillText(quill).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             var tags: [String] = []
             var entrySkipped = diarySkippedMedia[id] ?? 0
             for tag in diaryTags[id] ?? [] {
@@ -120,8 +152,38 @@ extension BearyDiaryImport {
 
     private static func intValue(_ value: Any?) -> Int64? {
         if let number = value as? Int64 { return number }
-        if let text = value as? String { return Int64(text) }
+        if let number = value as? Double { return Int64(number) }
+        if let text = value as? String { return Int64(text) ?? Double(text).map { Int64($0) } }
         return nil
+    }
+
+    /// id 列类型不一（TEXT／INTEGER 都见过）：统一成字符串再对表。
+    private static func stringValue(_ value: Any?) -> String? {
+        if let text = value as? String { return text }
+        if let number = value as? Int64 { return String(number) }
+        if let number = value as? Double { return String(Int64(number)) }
+        return nil
+    }
+
+    /// create_time 毫秒为主；量级像秒（< 10^11）时按秒放大，不猜微秒。
+    private static func normalizedMs(_ value: Int64?) -> Int64? {
+        guard let value = value, value > 0 else { return nil }
+        return value < 100_000_000_000 ? value * 1000 : value
+    }
+
+    /// Quill delta JSON 抽纯文本：ops 里 insert 为字符串的段顺序拼接。
+    private static func quillText(_ json: String) -> String {
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) else { return "" }
+        let ops: [[String: Any]]
+        if let dict = object as? [String: Any], let list = dict["ops"] as? [[String: Any]] {
+            ops = list
+        } else if let list = object as? [[String: Any]] {
+            ops = list
+        } else {
+            return ""
+        }
+        return ops.compactMap { $0["insert"] as? String }.joined()
     }
 }
 
