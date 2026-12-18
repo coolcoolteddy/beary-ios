@@ -434,10 +434,8 @@ final class BearyChromeViewController: UIViewController {
     /// 触摸/读屏/顶栏恢复时淡回；隐藏动画中途 alpha/isHidden
     /// 都不作状态判断，防隐形热区与顶栏切换复活已藏缝线。
     var syncSeamWantsVisible = false
-    /// 缝线不恒占（Li 2026-12-17 点头）：展示目标态才占 36，
-    /// 平时 0，时间线顶距随之推挤；位移补偿见 updateSyncSeamScroll。
-    var syncSeamOccupiedHeight: CGFloat { syncSeamWantsVisible ? BearyChromeMetrics.syncSeamHeight : 0 }
-    var syncSeamDeltaAdjust: CGFloat = 0
+    /// 缝线覆盖式浮层（Li 2026-12-18 点头）：不占位、不推内容，
+    /// 时间线顶距与显隐无关，无占位高／位移补偿状态。
     /// 「已同步」停留 0.8 秒的计时（可取消）：状态一变就取消，
     /// 不让旧计时藏掉后来显示的缝线。
     var syncSeamLingerWork: DispatchWorkItem?

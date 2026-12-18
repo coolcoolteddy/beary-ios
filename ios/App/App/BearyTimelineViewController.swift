@@ -707,7 +707,7 @@ class BearyTimelineViewController: UIViewController {
         // 只重拉，不改列表与滚动位置。
         refreshFailedBanner.onRetry = { [weak self] in self?.reloadTimeline(keepSelectedDay: true) }
         view.addSubview(refreshFailedBanner)
-        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 + BearyChromeMetrics.syncSeamHeight : 0) + BearyDeveloperMode.shared.devBannerInset)
+        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset)
         refreshFailedBannerTopConstraint?.isActive = true
         // 表顶恒贴 view 顶：失败条是覆盖浮层（不透明底），显隐不改表框。
         tableView.topAnchor.constraint(equalTo: view.topAnchor).isActive = true

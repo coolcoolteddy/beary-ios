@@ -6,7 +6,7 @@ enum BearyChromeMetrics {
     static let bottomBarHeight: CGFloat = 58
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
-    /// 同步缝线固定留位高（内容区最顶端，显隐只变 alpha 不推列表）。
+    /// 同步缝线覆盖浮层高（Li 2026-12-18 覆盖式：不占位、不推列表）。
     static let syncSeamHeight: CGFloat = 36
     static let topIconButtonSize: CGFloat = 40
 }
@@ -404,12 +404,15 @@ extension BearyChromeViewController {
     // MARK: - 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，
     // 2026-12-15 确认实施，替代顶栏云图标 #3526）
 
-    /// 建缝线：内容区最顶端（Li 2026-12-16 定，覆盖此前钉顶栏下
-    /// 口径）——顶边贴顶栏底边，时间线顶距恒预留 syncSeamHeight，
-    /// 日期行落在缝线下方不被压；左右各留 16pt 与内容列对齐，
-    /// 占固定留白区浮现／消失不推列表；热区高 36pt 以线为中心。
+    /// 建缝线：内容区最顶端覆盖浮层（Li 2026-12-18 定，覆盖
+    /// 12-17 不恒占推挤口径）——顶边贴顶栏底边，浮在内容上方，
+    /// 时间线顶距不为缝线预留、显隐不推列表（无布局跳动）；
+    /// 左右各留 16pt 与内容列对齐，热区高 36pt 以线为中心，
+    /// 可读性靠缝线自带 bg 渐变衬底（见 BearySyncSeamView）。
     /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
-    /// 上滑跟着内容走、滑到顶栏下被顶栏盖住，不钉在原地。
+    /// 上滑跟着内容走、滑到顶栏下被顶栏盖住；下拉过顶时位置
+    /// 锚定在内容区最顶端不跟手指走（Li 2026-12-18：同一个
+    /// 组件原地变，不变位置）。
     /// 首帧藏，状态广播／登录态确认后再按快照显隐，免冷启动闪现。
     func buildSyncSeam() {
         let seam = BearySyncSeamView()
@@ -447,17 +450,17 @@ extension BearyChromeViewController {
         refreshSyncSeam()
     }
 
-    /// 缝线随内容滚动（Li 2026-12-16 定）：delta 为列表离开
-    /// 顶部的距离（contentOffset.y + contentInset.top，顶部为 0、
-    /// 下拉为负），缝线同量上移／下移，与日记同速；滑出内容区
+    /// 缝线随内容滚动（Li 2026-12-16 定，12-18 改下拉锚定）：
+    /// delta 为列表离开顶部的距离（contentOffset.y +
+    /// contentInset.top，顶部为 0、下拉为负），上滑缝线同量上移
+    /// 与日记同速，下拉过顶缝线锚定原位只原地形变（橙墨填充／
+    /// 过拉线形），不变位置；滑出内容区
     /// 顶端（delta ≥ 缝线高）后关触摸与读屏，不留屏外热区，
     /// 滑回顶端自动恢复（只认展示目标态＋顶栏显隐）。
     func updateSyncSeamScroll(delta: CGFloat) {
         guard let seam = syncSeamView else { return }
-        // 不恒占位移补偿：滚离顶部展开/收起时顶距变 36 而偏移
-        // 不动，delta 跳 36，补偿抵消缝线不跳；回到顶部清补偿。
-        if !syncSeamPullActive, delta <= 1 { syncSeamDeltaAdjust = 0 } // beary-lint: allow
-        seam.contentScrollDelta = delta + syncSeamDeltaAdjust
+        // 覆盖式不占位：顶距不随显隐变，delta 即缝线位移，无补偿。
+        seam.contentScrollDelta = delta
         let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
         seam.isUserInteractionEnabled = syncSeamWantsVisible && headerVisible && onContentTop
         seam.accessibilityElementsHidden = !(syncSeamWantsVisible && headerVisible && onContentTop)
@@ -574,26 +577,6 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 缝线占位推挤（Li 2026-12-17 不恒占）：显隐目标态变化时
-    /// 时间线顶距 0↔36 平滑推开/收回内容；在顶部内容随推，
-    /// 滚离顶部偏移不动只记位移补偿，阅读位置不跳。
-    private func animateSyncSeamOccupancy(expanding: Bool) {
-        guard let timelineVC, timelineVC.isViewLoaded else { return }
-        if !timelineVC.isAtTop {
-            syncSeamDeltaAdjust += expanding ? -BearyChromeMetrics.syncSeamHeight : BearyChromeMetrics.syncSeamHeight
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            timelineVC.applyHeaderTopInset(visible: true)
-            return
-        }
-        UIView.animate(withDuration: 0.3, delay: 0, // beary-lint: allow
-                       usingSpringWithDamping: 0.95, initialSpringVelocity: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction]) {
-            timelineVC.applyHeaderTopInset(visible: true)
-            timelineVC.view.layoutIfNeeded()
-        }
-    }
-
     private func cancelSyncSeamDelay() {
         syncSeamDelayWork?.cancel()
         syncSeamDelayWork = nil
@@ -629,8 +612,9 @@ extension BearyChromeViewController {
 
     /// 显示缝线：显式目标态先落（syncSeamWantsVisible），触摸/
     /// 读屏只认目标态＋顶栏显隐，不认动画中途 alpha。已在展示
-    /// 且文案未变时幂等不重播；状态切换走 0.2 秒交叉淡化（规格：
-    /// syncing→fail 线字颜色 0.2 内切砖红），显隐淡入淡出 0.25
+    /// 且文案未变时幂等不重播；状态切换同一组件原地过渡
+    /// （Li 2026-12-18：不走整视图快照交叉淡化，字在组件内
+    /// 淡下换字再淡回、线色同帧切），显隐淡入淡出 0.25
     /// easeInOut。顶栏收起时目标态仍为展示、alpha 0 且不可点，
     /// 顶栏恢复时由 setHeaderVisible 按目标态淡回。
     private func showSyncSeam(_ seam: BearySyncSeamView, kind: BearySyncSeamView.Kind,
@@ -640,7 +624,6 @@ extension BearyChromeViewController {
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
         syncSeamWantsVisible = true
-        if !wasVisible { animateSyncSeamOccupancy(expanding: true) }
         if kind == .syncing, seam.currentKind != .syncing || !wasVisible {
             syncSeamSyncingVisibleSince = Date()
         }
@@ -674,11 +657,10 @@ extension BearyChromeViewController {
             return
         }
         if wasVisible, headerVisible, !UIAccessibility.isReduceMotionEnabled {
-            // 换字过渡：configure 进动画块，旧画面快照才是旧字；
-            // 线与字一起交叉淡化，alpha 本体不动（模型值已是 1）。
-            UIView.transition(with: seam, duration: 0.2, // beary-lint: allow
-                              options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction],
-                              animations: { seam.configure(kind: kind, text: text, showsDot: showsDot) })
+            // 换字过渡：同一个组件自己变——字淡下、原地换字、
+            // 淡回（morphConfigure），不生成快照视图冒充过渡；
+            // alpha 本体不动（模型值已是 1）。
+            seam.morphConfigure(kind: kind, text: text, showsDot: showsDot)
             if kind == .failed, !wasFailed { seam.shake() }
             if seam.alpha != target {
                 UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
@@ -710,9 +692,7 @@ extension BearyChromeViewController {
             // 可见缝线淡出后进 3 秒冷却（流程规格防闪烁）。
             syncSeamCooldownUntil = Date().addingTimeInterval(3)
         }
-        let wasOccupying = syncSeamWantsVisible
         syncSeamWantsVisible = false
-        if wasOccupying { animateSyncSeamOccupancy(expanding: false) }
         // 按压中途被藏：先回落高亮，免得轻缩残留到下次显示。
         if seam.isHighlighted { seam.isHighlighted = false }
         seam.isUserInteractionEnabled = false
@@ -787,9 +767,11 @@ extension BearyChromeViewController {
     /// （beginPullSyncSeam），下拉中不冒充同步中。填满过程渐强
     /// 震动 60% selection／80% light／100% medium，一轮每档至多
     /// 一次（快拉跳档只震最高档，不叠震），遵守振动开关。
-    /// 过拉（progress>1）再拉 40pt 缝线整体放大到 1.06 跟手，
-    /// 过拉满 20pt 响一声 fabPop（一轮一次，遵守音效开关），
-    /// 松手弹簧弹回（缝线侧 displayLink，与滚动位移合成）。
+    /// 过拉（progress>1）再拉 40pt 缝线原地形变跟手（Li
+    /// 2026-12-18：位置锚定不变、不整体缩放放大，同一组件
+    /// 线变粗／起伏变大／衬底延展），过拉满 20pt 响一声
+    /// fabPop（一轮一次，遵守音效开关），松手形变弹簧收回
+    /// （缝线侧 displayLink，与滚动位移互不打架）。
     /// nil＝未过阈值松手回弹，恢复状态机。用户主动下拉要给
     /// 反馈：置 syncSeamShownSyncing，完成时显「已同步」淡出，
     /// 不套快同步静默。同步中再下拉不重复触发由时间线侧守卫。
@@ -800,7 +782,7 @@ extension BearyChromeViewController {
             syncSeamPullActive = false
             syncSeamPullHapticStage = 0
             syncSeamPullSoundPlayed = false
-            seam.springBackPullScale()
+            seam.springBackPullMorph()
             if BearyEntrySync.shared.displaySyncState == .syncing {
                 syncSeamShownSyncing = true
                 refreshSyncSeam()
@@ -828,7 +810,7 @@ extension BearyChromeViewController {
             syncSeamPullSoundPlayed = true
             BearySoundPlayer.play(.fabPop)
         }
-        seam.setPullScale(1 + 0.06 * min(1, overpull / 40))
+        seam.setPullMorph(min(1, overpull / 40))
         let text = progress >= 1
             ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
             : NSLocalizedString("settings.sync_seam.pull", comment: "")
@@ -842,7 +824,7 @@ extension BearyChromeViewController {
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         syncSeamPullSoundPlayed = false
-        seam.springBackPullScale()
+        seam.springBackPullMorph()
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
         showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
@@ -856,7 +838,7 @@ extension BearyChromeViewController {
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         syncSeamPullSoundPlayed = false
-        seam.springBackPullScale()
+        seam.springBackPullMorph()
         let state = BearyEntrySync.shared.displaySyncState
         if state == .syncing {
             syncSeamShownSyncing = true
@@ -1601,9 +1583,10 @@ final class BearySyncSeamView: UIControl {
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
     private let label = UILabel()
-    /// 衬底渐变：内容滚动从缝线下方过时压暗衬底，字不叠在图片上
-    /// （Li 2026-12-16 深色截图：橙线压图、「正在同步」被盖住）。
-    /// bg 色上浓下淡，底边融进内容，不成一条实色带。
+    /// 衬底渐变：覆盖式浮在内容上方（Li 2026-12-18），字线不叠
+    /// 在图片／卡片上（Li 2026-12-16 深色截图：橙线压图、
+    /// 「正在同步」被盖住）。BearyColors.bg 上浓下淡，底边向下
+    /// 多延一个间距档融进内容，不成一条实色带。
     private let backdrop = CAGradientLayer()
     private let leftBase = CAShapeLayer()
     private let rightBase = CAShapeLayer()
@@ -1617,70 +1600,112 @@ final class BearySyncSeamView: UIControl {
         didSet { applyCombinedTransform(animated: false) }
     }
     /// 列表离开顶部的距离（宿主 updateSyncSeamScroll 驱动）：
-    /// 缝线在内容区最顶端，随日记同速上滑／下拉，与抽屉 X
-    /// 位移、按压轻缩合成同一 transform。
+    /// 缝线在内容区最顶端，随日记同速上滑；下拉过顶（负值）
+    /// 位置锚定不下移（Li 2026-12-18），只原地形变。与抽屉
+    /// X 位移、按压轻缩合成同一 transform。
     var contentScrollDelta: CGFloat = 0 {
         didSet { applyCombinedTransform(animated: false) }
     }
-    /// 下拉过拉放大倍率（Li 2026-12-16）：1…1.06 跟手，松手
-    /// displayLink 弹簧弹回 1；与抽屉位移、滚动位移、按压轻缩
-    /// 合成同一 transform，弹回期间滚动位移照常跟内容走。
-    private var pullScale: CGFloat = 1
-    private var pullScaleLink: CADisplayLink?
-    private var pullScaleVelocity: CGFloat = 0
-    private var pullScaleLastTime: CFTimeInterval = 0
+    /// 下拉过拉形变量（Li 2026-12-18）：0…1 跟手，驱动同一
+    /// 组件原地形变——线变粗、手绘起伏变大、衬底向下延展；
+    /// 位置与整体尺寸不变、不走 transform 缩放。松手
+    /// displayLink 弹簧收回 0，收回期间滚动位移照常跟内容走。
+    private var pullMorph: CGFloat = 0
+    private var pullMorphLink: CADisplayLink?
+    private var pullMorphVelocity: CGFloat = 0
+    private var pullMorphLastTime: CFTimeInterval = 0
+    /// 换字形变代次：连换字时旧 completion 不把字换回旧文案。
+    private var textMorphGeneration = 0
 
-    /// 过拉跟手放大：取消在途弹回，直接落倍率。减动效不放大。
-    func setPullScale(_ scale: CGFloat) {
-        pullScaleLink?.invalidate()
-        pullScaleLink = nil
-        pullScaleVelocity = 0
-        pullScale = UIAccessibility.isReduceMotionEnabled ? 1 : scale
-        applyCombinedTransform(animated: false)
+    /// 过拉跟手形变：取消在途收回，直接落形变量。减动效不变形。
+    func setPullMorph(_ morph: CGFloat) {
+        pullMorphLink?.invalidate()
+        pullMorphLink = nil
+        pullMorphVelocity = 0
+        pullMorph = UIAccessibility.isReduceMotionEnabled ? 0 : min(1, max(0, morph))
+        applyPullMorph()
     }
 
-    /// 松手弹回：欠阻尼弹簧约 0.3 秒回 1（轻微过冲），逐帧改
-    /// pullScale 再合成 transform，不与滚动位移打架。减动效直落。
-    func springBackPullScale() {
-        pullScaleLink?.invalidate()
-        pullScaleLink = nil
-        pullScaleVelocity = 0
-        guard pullScale != 1, !UIAccessibility.isReduceMotionEnabled else {
-            pullScale = 1
-            applyCombinedTransform(animated: false)
+    /// 松手收回：欠阻尼弹簧约 0.3 秒回 0（轻微过冲读作弹
+    /// 一下），逐帧改 pullMorph 再落线形，不与滚动位移打架。
+    /// 减动效直落。
+    func springBackPullMorph() {
+        pullMorphLink?.invalidate()
+        pullMorphLink = nil
+        pullMorphVelocity = 0
+        guard pullMorph != 0, !UIAccessibility.isReduceMotionEnabled else {
+            pullMorph = 0
+            applyPullMorph()
             return
         }
-        pullScaleLastTime = CACurrentMediaTime()
-        let link = CADisplayLink(target: self, selector: #selector(stepPullScaleSpring))
+        pullMorphLastTime = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(stepPullMorphSpring))
         link.add(to: .main, forMode: .common)
-        pullScaleLink = link
+        pullMorphLink = link
     }
 
-    @objc private func stepPullScaleSpring() {
+    @objc private func stepPullMorphSpring() {
         let now = CACurrentMediaTime()
-        let dt = min(1.0 / 30.0, max(0, now - pullScaleLastTime))
-        pullScaleLastTime = now
-        // 刚度/阻尼取约 0.3 秒收敛、过冲约一成（放大 0.06 时
-        // 过冲不足 0.01，读作弹一下不晃）。
+        let dt = min(1.0 / 30.0, max(0, now - pullMorphLastTime))
+        pullMorphLastTime = now
+        // 刚度/阻尼取约 0.3 秒收敛、过冲约一成（形变满格时
+        // 过冲不足 0.1 格，读作弹一下不晃）；过冲负值在
+        // applyPullMorph 里夹到 0，不反向变形。
         let stiffness: CGFloat = 320
         let damping: CGFloat = 22
-        let accel = -stiffness * (pullScale - 1) - damping * pullScaleVelocity
-        pullScaleVelocity += accel * CGFloat(dt)
-        pullScale += pullScaleVelocity * CGFloat(dt)
-        if abs(pullScale - 1) < 0.0005, abs(pullScaleVelocity) < 0.005 {
-            pullScale = 1
-            pullScaleVelocity = 0
-            pullScaleLink?.invalidate()
-            pullScaleLink = nil
+        let accel = -stiffness * pullMorph - damping * pullMorphVelocity
+        pullMorphVelocity += accel * CGFloat(dt)
+        pullMorph += pullMorphVelocity * CGFloat(dt)
+        if abs(pullMorph) < 0.005, abs(pullMorphVelocity) < 0.05 {
+            pullMorph = 0
+            pullMorphVelocity = 0
+            pullMorphLink?.invalidate()
+            pullMorphLink = nil
         }
-        applyCombinedTransform(animated: false)
+        applyPullMorph()
+    }
+
+    /// 形变量落到组件自身几何：底线 2.0→2.7、橙墨 2.2→3.1
+    /// 变粗，起伏与衬底延展在 layoutSubviews 按同一量算；
+    /// 帧与位置不动，字不缩放。
+    private func applyPullMorph() {
+        let m = min(1, max(0, pullMorph))
+        // 关隐式动画：线宽逐帧跟手，不被 CA 默认 0.25 秒拖尾。
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for line in [leftBase, rightBase] { line.lineWidth = 2.0 + 0.7 * m }
+        for ink in [leftInk, rightInk] { ink.lineWidth = 2.2 + 0.9 * m }
+        CATransaction.commit()
+        setNeedsLayout()
+    }
+
+    /// 同一组件换字（Li 2026-12-18）：字淡下、原地换字、
+    /// 淡回，线色/线型随 configure 同帧切；不生成快照视图。
+    /// 连换字只认最后一代，旧 completion 不回滚文案。
+    func morphConfigure(kind: Kind, text: String, showsDot: Bool = false) {
+        textMorphGeneration += 1
+        let generation = textMorphGeneration
+        UIView.animate(withDuration: 0.08, delay: 0, // beary-lint: allow
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                       animations: { self.label.alpha = 0.2 },
+                       completion: { _ in
+                           guard generation == self.textMorphGeneration else { return }
+                           self.configure(kind: kind, text: text, showsDot: showsDot)
+                           UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
+                                          options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                               self.label.alpha = 1
+                           }
+                       })
     }
 
     private func applyCombinedTransform(animated: Bool) {
         let press = isHighlighted && !UIAccessibility.isReduceMotionEnabled
             ? CGAffineTransform(scaleX: 0.99, y: 0.94) : .identity
-        let scale = press.concatenating(CGAffineTransform(scaleX: pullScale, y: pullScale))
-        let target = CGAffineTransform(translationX: drawerOffsetX, y: -contentScrollDelta).concatenating(scale)
+        // 下拉过顶位置锚定（Li 2026-12-18）：负 delta 不下移，
+        // 缝线钉在内容区最顶端原地形变；上滑照常跟内容走。
+        // 过拉形变走线形几何（applyPullMorph），不进 transform。
+        let target = CGAffineTransform(translationX: drawerOffsetX,
+                                       y: -max(0, contentScrollDelta)).concatenating(press)
         if animated {
             UIView.animate(withDuration: 0.12, delay: 0, // beary-lint: allow
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
@@ -1969,7 +1994,10 @@ final class BearySyncSeamView: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        backdrop.frame = bounds.insetBy(dx: -BearySpace.lg, dy: 0)
+        var backdropFrame = bounds.insetBy(dx: -BearySpace.lg, dy: 0)
+        // 过拉形变：衬底随形变量多延展一截，帧本身不动。
+        backdropFrame.size.height += BearySpace.md + BearySpace.sm * min(1, max(0, pullMorph))
+        backdrop.frame = backdropFrame
         refreshBackdropColors()
         // 字两侧各断开 8pt；线宽随字宽弹性等分。
         let textWidth = label.intrinsicContentSize.width
@@ -1981,19 +2009,22 @@ final class BearySyncSeamView: UIControl {
         CATransaction.setDisableActions(true)
         for line in [leftBase, leftInk] { line.frame = bounds }
         for line in [rightBase, rightInk] { line.frame = bounds }
-        leftBase.path = Self.leftPath(width: leftWidth, midY: bounds.midY).cgPath
-        leftInk.path = Self.leftPath(width: leftWidth, midY: bounds.midY).cgPath
-        rightBase.path = Self.rightBasePath(width: rightWidth, midY: bounds.midY, originX: rightX).cgPath
-        rightInk.path = Self.rightInkPath(width: rightWidth, midY: bounds.midY, originX: rightX).cgPath
+        // 过拉形变：手绘起伏随形变量放大，线在原地变活泼，
+        // 组件位置与尺寸不变。
+        let amplitude = 1 + 0.6 * min(1, max(0, pullMorph))
+        leftBase.path = Self.leftPath(width: leftWidth, midY: bounds.midY, amplitude: amplitude).cgPath
+        leftInk.path = Self.leftPath(width: leftWidth, midY: bounds.midY, amplitude: amplitude).cgPath
+        rightBase.path = Self.rightBasePath(width: rightWidth, midY: bounds.midY, originX: rightX, amplitude: amplitude).cgPath
+        rightInk.path = Self.rightInkPath(width: rightWidth, midY: bounds.midY, originX: rightX, amplitude: amplitude).cgPath
         CATransaction.commit()
     }
 
     // 原型 SVG viewBox 120×6 换算：X 按线宽等比，Y 起伏保绝对值。
-    private static func leftPath(width w: CGFloat, midY: CGFloat) -> UIBezierPath {
+    private static func leftPath(width w: CGFloat, midY: CGFloat, amplitude: CGFloat = 1) -> UIBezierPath {
         let p = UIBezierPath()
         guard w > 4 else { return p }
         let x: (CGFloat) -> CGFloat = { ($0 / 120.0) * w }
-        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) }
+        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) * amplitude }
         p.move(to: CGPoint(x: x(1), y: y(3.4)))
         p.addCurve(to: CGPoint(x: x(90), y: y(2.8)),
                    controlPoint1: CGPoint(x: x(30), y: y(2.2)),
@@ -2004,11 +2035,11 @@ final class BearySyncSeamView: UIControl {
         return p
     }
 
-    private static func rightBasePath(width w: CGFloat, midY: CGFloat, originX: CGFloat) -> UIBezierPath {
+    private static func rightBasePath(width w: CGFloat, midY: CGFloat, originX: CGFloat, amplitude: CGFloat = 1) -> UIBezierPath {
         let p = UIBezierPath()
         guard w > 4 else { return p }
         let x: (CGFloat) -> CGFloat = { originX + ($0 / 120.0) * w }
-        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) }
+        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) * amplitude }
         p.move(to: CGPoint(x: x(1), y: y(3.0)))
         p.addCurve(to: CGPoint(x: x(119), y: y(3.4)),
                    controlPoint1: CGPoint(x: x(35), y: y(4.2)),
@@ -2018,11 +2049,11 @@ final class BearySyncSeamView: UIControl {
 
     /// 右橙墨方向相反（起点右外侧、终点中间），strokeEnd 0→1
     /// 即从右往中间画；控制点与底线微错位是原型手绘质感，保留。
-    private static func rightInkPath(width w: CGFloat, midY: CGFloat, originX: CGFloat) -> UIBezierPath {
+    private static func rightInkPath(width w: CGFloat, midY: CGFloat, originX: CGFloat, amplitude: CGFloat = 1) -> UIBezierPath {
         let p = UIBezierPath()
         guard w > 4 else { return p }
         let x: (CGFloat) -> CGFloat = { originX + ($0 / 120.0) * w }
-        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) }
+        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) * amplitude }
         p.move(to: CGPoint(x: x(119), y: y(3.4)))
         p.addCurve(to: CGPoint(x: x(1), y: y(3.0)),
                    controlPoint1: CGPoint(x: x(85), y: y(2.6)),
