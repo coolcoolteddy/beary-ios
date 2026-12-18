@@ -243,7 +243,8 @@ enum BearyVoiceStore {
 }
 
 /// 录音器：AVAudioRecorder，AAC m4a，44.1kHz 单声道 64kbps
-/// （一分钟约 0.5MB；不设时长上限，Li 未定）。
+/// （一分钟约 0.5MB；上限 30 分钟，到点自动停录、已录部分
+/// 照常成稿，调用方凭 reachedMaxDuration 提示）。
 /// 录音直接落进语音库（文件名 <voiceId>.m4a），停表即成稿；
 /// 录音太短（<1 秒）或失败时文件删掉，不建项。
 final class BearyVoiceRecorder: NSObject {
@@ -261,6 +262,10 @@ final class BearyVoiceRecorder: NSObject {
     }
 
     private(set) var isRecording = false
+    /// 单段录音上限（秒）：30 分钟。
+    static let maxDuration: TimeInterval = 30 * 60
+    /// 本次是否因到上限自动停录（onFinish 前置位，调用方读它提示）。
+    private(set) var reachedMaxDuration = false
     /// 录音中每帧回一次（60fps 平滑电平）（已录时长，麦克风电平 0...1，主线程；
     /// 调用方刷弹窗计时与曲线振幅）。
     var onElapsed: ((TimeInterval, Float) -> Void)?
@@ -296,6 +301,7 @@ final class BearyVoiceRecorder: NSObject {
         guard !isRecording else { return }
         self.accountId = accountId
         finished = false
+        reachedMaxDuration = false
         let session = AVAudioSession.sharedInstance()
         switch session.recordPermission {
         case .denied:
@@ -398,7 +404,12 @@ final class BearyVoiceRecorder: NSObject {
         let tau: Float = target > smoothedLevel ? 0.025 : 0.12
         let alpha = 1 - exp(-dt / tau)
         smoothedLevel += (target - smoothedLevel) * alpha
-        onElapsed?(Date().timeIntervalSince(start), smoothedLevel)
+        let elapsed = Date().timeIntervalSince(start)
+        onElapsed?(elapsed, smoothedLevel)
+        if elapsed >= Self.maxDuration {
+            reachedMaxDuration = true
+            stop()
+        }
     }
 
     /// 停表：<1 秒即丢弃（tooShort），否则拷进语音库回 voiceId 与时长。

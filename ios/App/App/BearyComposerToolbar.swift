@@ -1506,6 +1506,18 @@ extension BearyComposerViewController {
         textView.insertText("#\(name)")
     }
 
+    /// 标签浮条回车选第一条：浮条开着且有 chip 时按第一枚 chip
+    /// 的点按路径选中，返回 true 表示回车已消费（不插换行）；
+    /// 组词中／浮条关着返回 false，回车照常。
+    func handleTagHashReturnKey() -> Bool {
+        guard textView.markedTextRange == nil, !tagHashBar.isHidden,
+              let first = tagHashStackView.arrangedSubviews.first as? UIButton else {
+            return false
+        }
+        didTapTagHashChip(first)
+        return true
+    }
+
     /// 光标当前 #查询段：从光标往回找 #，段内不许有空白/标点/附件占位，
     /// # 须在行首或空白后；查询长（# 后字数）≤20（标签上限）。
     func currentTagHashQuery() -> (range: NSRange, text: String)? {

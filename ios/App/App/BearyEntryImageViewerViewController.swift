@@ -98,6 +98,26 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     var onViewEntryAtKey: ((String?, String) -> Void)?
     /// 任一“查看日记”入口已接线时才建按钮／置灰门；下标版与标识版同口径。
     var hasViewEntry: Bool { onViewEntryAtIndex != nil || onViewEntryAtKey != nil }
+    /// 编辑器预览专用——非 nil 时底部出现「裁剪」钮，点按回传当前图
+    /// 序号（调用方关灯箱后进裁剪页）；nil 时钮不出现，旧调用方不动。
+    var onCropAtIndex: ((Int) -> Void)?
+
+    lazy var cropButton: UIButton = {
+        // 与「查看日记」钮同款：视觉高 36、Hit44 热区、半透白底。
+        let buttonValue = BearyHit44Button(type: .custom)
+        buttonValue.translatesAutoresizingMaskIntoConstraints = false
+        buttonValue.setTitle(NSLocalizedString("composer.crop", comment: ""), for: .normal)
+        buttonValue.setTitleColor(.white, for: .normal)
+        buttonValue.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
+        buttonValue.backgroundColor = UIColor(white: 1, alpha: 0.16)
+        buttonValue.layer.cornerRadius = BearyCorners.single
+        buttonValue.clipsToBounds = true
+        buttonValue.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: 18, bottom: BearySpace.xs, right: 18) // beary-lint: allow（左右 18 与查看日记钮同值）
+        buttonValue.addTarget(self, action: #selector(cropButtonTapped), for: .touchUpInside)
+        buttonValue.bearyAddPressFeedback()
+        return buttonValue
+    }()
 
     lazy var viewEntryButton: UIButton = {
         // 按钮普查：视觉高 36，热区用 Hit44 扩到 44（上下邻居为圆点指示与安全区，无互叠按钮）。
@@ -354,6 +374,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         if hasViewEntry {
             view.addSubview(viewEntryButton)
         }
+        if onCropAtIndex != nil {
+            view.addSubview(cropButton)
+        }
         // 底部圆点指示器（网页 .lb-dots 口径）：bottom safe+24、gap 8、圆点 6、非当前白 35%、当前白；仅多图显示。
         dotsStack.axis = .horizontal
         dotsStack.spacing = BearySpace.sm
@@ -451,6 +474,15 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
                 viewEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -46),
                 viewEntryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                 viewEntryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            ])
+        }
+        if onCropAtIndex != nil {
+            // 与「查看日记」钮同一锚点（底部安全区上 46、居中）；
+            // 两钮不会同现（照片页走查看日记、编辑器走裁剪）。
+            NSLayoutConstraint.activate([
+                cropButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -46),
+                cropButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                cropButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             ])
         }
         updateCounter()

@@ -24,12 +24,17 @@ extension BearyComposerViewController {
 
 
 
-    /// 标题回车跳正文、不插换行（returnKeyType=.next 的落点）；
-    /// 正文回车照常换行。
+    /// 回车落点：标题回车跳正文、不插换行；正文里标签浮条开着时
+    /// 回车选第一条（不插换行）；其余正文回车照常换行。
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        if textView === headlineField, text == "\n" {
-            self.textView.becomeFirstResponder()
-            return false
+        if text == "\n" {
+            if textView === headlineField {
+                self.textView.becomeFirstResponder()
+                return false
+            }
+            if textView === self.textView, handleTagHashReturnKey() {
+                return false
+            }
         }
         return true
     }
@@ -520,6 +525,10 @@ extension BearyComposerViewController {
         container.isUserInteractionEnabled = true
         let tap = UITapGestureRecognizer(target: self, action: #selector(didTapImageItem(_:)))
         container.addGestureRecognizer(tap)
+        // 长按拖动排序：长按抬起单项、横拖换位（见 didLongPressImageItem）。
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(didLongPressImageItem(_:)))
+        longPress.minimumPressDuration = 0.35
+        container.addGestureRecognizer(longPress)
         // 图片上传转圈改网页同款圆环（不再用下拉刷新那套 icon_refresh）。
         let spinner = BearyWebRingSpinnerView()
         // F7：上传行内进度——缩略图底边 3pt 橙条（F9 编辑资料页同款：
@@ -754,6 +763,9 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapImageItem(_ gesture: UITapGestureRecognizer) {
+        // 拖动排序抬手同帧的点按不打开预览。
+        guard draggingImageItem == nil,
+              ProcessInfo.processInfo.systemUptime - imageDragEndedAt > 0.3 else { return }
         guard let tappedView = gesture.view else { return }
         for item in imageItems where item.container === tappedView {
             activateImageItem(item)
@@ -792,10 +804,119 @@ extension BearyComposerViewController {
                     }
                     return
                 }
-                // C11：点缩略图主体直接进预览/裁剪页（左下角独立裁剪钮已删）；
-                // 上传中不进（裁剪源未落定）。
-                if item.uploading { return }
-                openCropEditorForImageItem(item)
+                // 点缩略图全屏预览（详情页灯箱组件、本地图模式）；
+                // 裁剪从预览里进。上传中也可看，裁剪等传完。
+                openImagePreview(for: item)
+    }
+
+    /// 全屏预览：优先磁盘原图（本地文件），其次条内图；灯箱里
+    /// 「裁剪」钮关预览后进裁剪页（上传中只提示、不进）。
+    func openImagePreview(for item: ComposerImageItem) {
+        if presentedViewController != nil { return }
+        let presentPreview: (UIImage) -> Void = { [weak self, weak item] image in
+            guard let self = self, let item = item,
+                  self.imageItems.contains(where: { $0 === item }),
+                  self.presentedViewController == nil else { return }
+            let origin = item.container.superview.map {
+                $0.convert(item.container.frame, to: nil)
+            }
+            self.presentImageViewer(
+                startIndex: 0,
+                localImages: [image],
+                thumbnail: item.imageView.image,
+                originFrame: origin
+            ) { viewer in
+                viewer.onCropAtIndex = { [weak self, weak item] _ in
+                    guard let self = self, let item = item else { return }
+                    self.presentedViewController?.dismiss(animated: BearyMotion.animated(true)) {
+                        if item.uploading {
+                            self.showToast(message: NSLocalizedString("composer.image_uploading", comment: ""))
+                        } else {
+                            self.openCropEditorForImageItem(item)
+                        }
+                    }
+                }
+            }
+        }
+        if let name = item.localFile {
+            let ownerAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            imagePrepQueue.async { [weak self, weak item] in
+                let diskImage = BearyDraftImageStore.image(for: name, accountId: ownerAccountId)
+                DispatchQueue.main.async {
+                    guard let item = item else { return }
+                    if let image = diskImage ?? item.imageView.image {
+                        presentPreview(image)
+                    } else {
+                        self?.showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: ""))
+                    }
+                }
+            }
+        } else if let image = item.imageView.image {
+            presentPreview(image)
+        } else {
+            showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: ""))
+        }
+    }
+
+    /// 图片长按拖动排序：长按抬起（放大＋置顶＋锁横滚），横拖过
+    /// 相邻槽位即换位（imageItems 与条内顺序同步、动画让位），
+    /// 抬手落定、存草稿。单图不拖；从 × 钮上起手不拖（× 照常删）。
+    @objc func didLongPressImageItem(_ gesture: UILongPressGestureRecognizer) {
+        guard let container = gesture.view,
+              let item = imageItems.first(where: { $0.container === container }) else { return }
+        switch gesture.state {
+        case .began:
+            guard imageItems.count > 1, draggingImageItem == nil,
+                  !item.removeButton.frame.contains(gesture.location(in: container)) else { return }
+            draggingImageItem = item
+            imageDragStartX = gesture.location(in: imageStackView).x
+            imageScrollView.isScrollEnabled = false
+            imageStackView.bringSubviewToFront(container)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                container.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
+            }
+        case .changed:
+            guard draggingImageItem === item else { return }
+            let translation = CGPoint(x: gesture.location(in: imageStackView).x - imageDragStartX, y: 0)
+            container.transform = CGAffineTransform(translationX: translation.x, y: 0)
+                .scaledBy(x: 1.06, y: 1.06)
+            // 槽位宽 = 单项 84 + 间距 8；手指中心落进哪槽就换到哪。
+            let slotWidth: CGFloat = 92
+            let centerX = container.center.x + translation.x
+            let target = min(max(Int(centerX / slotWidth), 0), imageItems.count - 1)
+            guard let current = imageItems.firstIndex(where: { $0 === item }),
+                  target != current else { return }
+            let centerBefore = container.center.x
+            var reordered = imageItems
+            reordered.remove(at: current)
+            reordered.insert(item, at: target)
+            imageItems = reordered
+            imageStackView.removeArrangedSubview(container)
+            imageStackView.insertArrangedSubview(container, at: target)
+            // 换位后槽位中心变了：平移量扣掉槽位差，图仍停在手指下；
+            // 其余项动画让位。
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.view.layoutIfNeeded()
+            }
+            let slotDelta = container.center.x - centerBefore
+            imageDragStartX += slotDelta
+            container.transform = CGAffineTransform(translationX: translation.x - slotDelta, y: 0)
+                .scaledBy(x: 1.06, y: 1.06)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .ended, .cancelled, .failed:
+            guard draggingImageItem === item else { return }
+            draggingImageItem = nil
+            imageDragEndedAt = ProcessInfo.processInfo.systemUptime
+            imageScrollView.isScrollEnabled = true
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                container.transform = .identity
+            }
+            refreshAttachmentAccessibilityLabels()
+            scheduleDraftSave()
+        default:
+            break
+        }
     }
 
     /// C11：裁剪源解析：优先本地原图，其次条内图。

@@ -328,6 +328,17 @@ enum BearyDiaryBookStore {
         // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
     }
 
+    /// 同名后缀：name 未被占用（排除 excludingId 本身）原样回；
+    /// 被占用依次试「name（2）」「name（3）」…（与旧桶合并
+    /// 同名后缀同款写法）。
+    static func uniqueBookName(_ name: String, in books: [BearyDiaryBook], excludingId: String?) -> String {
+        let taken = Set(books.filter { $0.id != excludingId }.map { $0.name })
+        guard taken.contains(name) else { return name }
+        var suffix = 2
+        while taken.contains("\(name)（\(suffix)）") { suffix += 1 }
+        return "\(name)（\(suffix)）"
+    }
+
     @discardableResult
     static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, fixedId: String? = nil, coverFont: String? = nil) -> BearyDiaryBook? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -338,7 +349,13 @@ enum BearyDiaryBookStore {
             return existing
         }
         let now = Date().timeIntervalSince1970
-        var book = BearyDiaryBook(id: fixedId ?? UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: now)
+        // 同名自动后缀（手动建本）：已有同名本时新本叫「名（2）」、
+        // 依次递增，不拦创建也不出两本同名。固定 id 播种不走后缀
+        //（默认本同名合并口径见 deduplicateDefaultBooks）。
+        let finalName = fixedId == nil
+            ? uniqueBookName(trimmed, in: state.books, excludingId: nil)
+            : trimmed
+        var book = BearyDiaryBook(id: fixedId ?? UUID().uuidString, name: finalName, coverTheme: coverTheme, createdAt: now)
         book.customCoverImageFileName = customCoverImageFileName
         book.customCoverImageKey = customCoverImageKey
         book.customCoverColorHex = customCoverColorHex
@@ -467,7 +484,9 @@ enum BearyDiaryBookStore {
         var state = loadState(accountId: accountId)
         guard let index = state.books.firstIndex(where: { $0.id == bookId }) else { return false }
         let oldFileName = state.books[index].customCoverImageFileName
-        state.books[index].name = trimmed
+        // 改名撞上别的本同名：自动后缀（排除自己，内部同名回写
+        // 如补封面 key 时名字不变）。
+        state.books[index].name = uniqueBookName(trimmed, in: state.books, excludingId: bookId)
         state.books[index].coverTheme = coverTheme
         state.books[index].customCoverImageFileName = customCoverImageFileName
         state.books[index].customCoverImageKey = customCoverImageKey
