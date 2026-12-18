@@ -808,12 +808,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         stateLock.withLock { !pendingSaves.isEmpty || !pendingDeletes.isEmpty }
     }
 
+    /// 端到端加密片2密钥门：开启但本机无密钥时绝不发出待发记录
+    /// （mapping 此时只写空容器占位，发出去会冲掉云端好记录；
+    /// 也绝不回落明文）。纯删除待发不受门影响，照常传播。
+    private func requireEncryptionKeyForPendingSaves() throws {
+        guard BearySyncEncryption.isEnabled,
+              BearySyncEncryption.masterKeyData() == nil,
+              stateLock.withLock({ !pendingSaves.isEmpty }) else { return }
+        throw BearySyncEncryption.apiError(
+            from: BearySyncEncryption.Failure.keyMissing, logicalPath: "icloud")
+    }
+
     /// 发掉待发集；发完检查本批的失败记录，有失败即抛（调用方按失败走）。
     /// 发之前未入队的改动不归本调用管。
     private func sendPending() async throws {
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { return }
         guard hasPendingChanges() else { return }
+        try requireEncryptionKeyForPendingSaves()
         // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
         stateLock.withLock { lastSendErrors = [:] }
         try await engine.sendChanges()
@@ -879,7 +891,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
            BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
            let asset = record["avatarAsset"] as? CKAsset,
            let fileURL = asset.fileURL,
-           let data = try? Data(contentsOf: fileURL) {
+           let raw = try? Data(contentsOf: fileURL),
+           let data = try? BearySyncEncryption.decryptIfEncrypted(
+               raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
             _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
         }
         cacheProfileAssetList(record: record, hashesField: "emojiHashes", assetsField: "emojiAssets")
@@ -893,7 +907,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         for (hash, asset) in zip(hashes, assets) {
             guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
                   let fileURL = asset.fileURL,
-                  let data = try? Data(contentsOf: fileURL) else { continue }
+                  let raw = try? Data(contentsOf: fileURL),
+                  let data = try? BearySyncEncryption.decryptIfEncrypted(
+                      raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") else { continue }
             _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
         }
     }
@@ -906,6 +922,18 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                   let asset = record[assetField] as? CKAsset,
                   let fileURL = asset.fileURL,
                   Self.localMediaFileURL(forKey: key) == nil else { return }
+            // 端到端加密片2：asset 是密文容器先解密到临时文件再装入
+            // （双读：旧明文 asset 原样装入）；解不开不落盘，下轮重试。
+            if BearySyncEncryption.isEncryptedFile(at: fileURL) {
+                let plainURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("beary-enc-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: plainURL) }
+                let logicalPath = "icloud/\(record.recordID.recordName)/\(assetField)"
+                guard (try? BearySyncEncryption.decryptFileIfEncrypted(
+                    at: fileURL, to: plainURL, logicalPath: logicalPath)) != nil else { return }
+                _ = Self.installMediaFile(from: plainURL, expectedHash: key)
+                return
+            }
             // 校验装入持久目录：asset 字节哈希对不上不落盘，
             // 本机缺字节时下轮拉取重试，不留坏文件占位。
             _ = Self.installMediaFile(from: fileURL, expectedHash: key)
@@ -1359,10 +1387,12 @@ extension BearyCloudKitSync {
     /// 没有才新建；本地不比镜像新时返回 nil（不用发）。
     private func bookmarkRecord(for bookmark: BearyBookmarkSyncRecord) -> CKRecord? {
         if let existing = stateLock.withLock({ bookmarkMirror[bookmark.entryId] }) {
-            let remoteTime = (existing["bookmarkedAt"] as? NSNumber)?.int64Value ?? 0
-            let remoteDeleted = (existing["deleted"] as? NSNumber)?.int64Value ?? 0
-            if bookmark.bookmarkedAt < remoteTime { return nil }
-            if bookmark.bookmarkedAt == remoteTime && bookmark.deleted == Int(remoteDeleted) { return nil }
+            // 经 mapping 解码比对：加密开启时 bookmarkedAt/deleted
+            // 在 encPayload 里，直读明文字段恒缺失。解不出（无密钥/
+            // 坏记录）不推覆盖，等 validatedBookmarks 整腿报错。
+            guard let remote = BearyCloudKitRecord.bookmark(from: existing) else { return nil }
+            if bookmark.bookmarkedAt < remote.bookmarkedAt { return nil }
+            if bookmark.bookmarkedAt == remote.bookmarkedAt && bookmark.deleted == remote.deleted { return nil }
             BearyCloudKitRecord.update(existing, with: bookmark)
             return existing
         }
@@ -1512,8 +1542,11 @@ extension BearyCloudKitSync {
     private func attachProfileAssetsAssets(to record: CKRecord, set: BearyProfileAssetsSet) {
         if let hash = set.avatar.hash {
             if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: hash)
-                ?? Self.localMediaFileURL(forKey: hash) {
-                record["avatarAsset"] = CKAsset(fileURL: fileURL)
+                ?? Self.localMediaFileURL(forKey: hash),
+               let uploadURL = assetUploadURL(
+                   plaintextAt: fileURL,
+                   logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
+                record["avatarAsset"] = CKAsset(fileURL: uploadURL)
             } else {
                 record["avatarAsset"] = nil
             }
@@ -1541,9 +1574,12 @@ extension BearyCloudKitSync {
         var keptAssets: [CKAsset] = []
         for hash in hashes {
             if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: hash)
-                ?? Self.localMediaFileURL(forKey: hash) {
+                ?? Self.localMediaFileURL(forKey: hash),
+               let uploadURL = assetUploadURL(
+                   plaintextAt: fileURL,
+                   logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") {
                 keptHashes.append(hash)
-                keptAssets.append(CKAsset(fileURL: fileURL))
+                keptAssets.append(CKAsset(fileURL: uploadURL))
             } else if let existing = assetByHash[hash] {
                 keptHashes.append(hash)
                 keptAssets.append(existing)
@@ -1974,6 +2010,27 @@ extension BearyCloudKitSync {
         return record
     }
 
+    /// 端到端加密片2：asset 上传文件。未开启原样回明文文件；
+    /// 开启时流式加密到 icloud-enc-assets 持久临时目录再挂
+    /// CKAsset（文件须活到发送完成，不用系统临时目录）；加密
+    /// 失败回 nil 不挂——绝不回落明文 asset，缺字节等下轮补挂。
+    private func assetUploadURL(plaintextAt fileURL: URL, logicalPath: String) -> URL? {
+        guard BearySyncEncryption.isEnabled else { return fileURL }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("icloud-enc-assets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(
+            BearyCrypto.sha256Hex(logicalPath + "|" + fileURL.lastPathComponent) + ".enc")
+        do {
+            try BearySyncEncryption.encryptFile(at: fileURL, to: dest, logicalPath: logicalPath)
+            return dest
+        } catch {
+            BearyLog.debug(tag: "BearyCloudKitSync", "asset encrypt failed: %@", logicalPath)
+            return nil
+        }
+    }
+
     /// 挂 asset：只在本地有字节时挂（内容哈希 key＋缓存文件在）。
     /// 旧服务端 key 的图没有本地字节，keys 照走、显示走服务端 CDN。
     /// image<i>/live<i> 按 images 位置对齐；video0/poster0 走 video 字段。
@@ -1986,29 +2043,25 @@ extension BearyCloudKitSync {
         record["video0"] = nil
         record["poster0"] = nil
         record["voice0"] = nil
+        let recordName = record.recordID.recordName
+        func attach(field: String, key: String?) {
+            guard let key, let fileURL = Self.localMediaFileURL(forKey: key),
+                  let uploadURL = self.assetUploadURL(
+                      plaintextAt: fileURL,
+                      logicalPath: "icloud/\(recordName)/\(field)") else { return }
+            record[field] = CKAsset(fileURL: uploadURL)
+        }
         if let images = entry.images {
             for (index, key) in images.enumerated() {
-                guard let fileURL = Self.localMediaFileURL(forKey: key) else { continue }
-                record["image\(index)"] = CKAsset(fileURL: fileURL)
+                attach(field: "image\(index)", key: key)
             }
             for (index, key) in images.enumerated() {
-                guard let liveKey = entry.liveVideos?[key],
-                      let fileURL = Self.localMediaFileURL(forKey: liveKey) else { continue }
-                record["live\(index)"] = CKAsset(fileURL: fileURL)
+                attach(field: "live\(index)", key: entry.liveVideos?[key])
             }
         }
-        if let videoKey = entry.videoKey,
-           let fileURL = Self.localMediaFileURL(forKey: videoKey) {
-            record["video0"] = CKAsset(fileURL: fileURL)
-        }
-        if let posterKey = entry.videoPosterKey,
-           let fileURL = Self.localMediaFileURL(forKey: posterKey) {
-            record["poster0"] = CKAsset(fileURL: fileURL)
-        }
-        if let voiceKey = entry.voiceKey,
-           let fileURL = Self.localMediaFileURL(forKey: voiceKey) {
-            record["voice0"] = CKAsset(fileURL: fileURL)
-        }
+        attach(field: "video0", key: entry.videoKey)
+        attach(field: "poster0", key: entry.videoPosterKey)
+        attach(field: "voice0", key: entry.voiceKey)
     }
 }
 
@@ -2136,9 +2189,15 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // 只回本回调 scope 内的改动（scope 之外的会报 invalidArguments）。
         // 本引擎只管 BearySync 一个 zone，但 scope 可能被引擎收窄；
         // zoneIDs 在当前 SDK 上不在 SendChangesOptions 上，在 scope 上。
+        // 引擎自动同步也会走本回调：开启加密但无密钥时待发 save
+        // 一律不交出（占位记录不冲云端），delete 照常。
+        let savesBlocked = BearySyncEncryption.isEnabled
+            && BearySyncEncryption.masterKeyData() == nil
         let pending: [CKSyncEngine.PendingRecordZoneChange] = stateLock.withLock {
             var list: [CKSyncEngine.PendingRecordZoneChange] = []
-            for id in pendingSaves.keys { list.append(.saveRecord(id)) }
+            if !savesBlocked {
+                for id in pendingSaves.keys { list.append(.saveRecord(id)) }
+            }
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
             return list
         }
