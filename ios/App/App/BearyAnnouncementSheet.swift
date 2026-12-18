@@ -80,7 +80,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(button)
-        button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: button.style.height).isActive = true
         view.addSubview(buttonStack)
 
         // 滚动区底边贴按钮组顶边（999：容器封顶后 sheet 帧被压短时先断这条，

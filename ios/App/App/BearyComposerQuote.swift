@@ -360,7 +360,7 @@ extension BearyComposerViewController {
             quotePanelSpinnerWrap.heightAnchor.constraint(equalToConstant: 20),
             // 审计 R9 A：重试钮实高 44pt——命中区完整落在按钮自身 bounds
             // 内，不靠 point(inside:) 外扩越过面板底。
-            quotePanelRetryButton.heightAnchor.constraint(equalToConstant: 44),
+            quotePanelRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             quotePanelRows.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 0),
             quotePanelRows.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor),
             quotePanelRows.trailingAnchor.constraint(equalTo: quotePanel.trailingAnchor),

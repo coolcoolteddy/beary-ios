@@ -474,6 +474,7 @@ extension UIViewController {
 final class BearyGroupedSheetCardView: UIView {
 
     private let stackView = UIStackView()
+    private let spacerView = UIView()
     private var rowCount = 0
 
     override init(frame: CGRect) {
@@ -485,8 +486,16 @@ final class BearyGroupedSheetCardView: UIView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical
         stackView.spacing = 0
-        stackView.distribution = .fillEqually
+        // 行高各自钉常态：余高由底部弹性 spacer 吃掉，不均分拉高各行，
+        // 一行长高（副标题／大字号）也不拖高同组行。
+        stackView.distribution = .fill
+        setContentHuggingPriority(.required, for: .vertical)
         addSubview(stackView)
+        spacerView.translatesAutoresizingMaskIntoConstraints = false
+        spacerView.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacerView.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        stackView.addArrangedSubview(spacerView)
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: topAnchor),
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -513,7 +522,9 @@ final class BearyGroupedSheetCardView: UIView {
                 separator.heightAnchor.constraint(equalToConstant: 0.5),
             ])
         }
-        stackView.addArrangedSubview(row)
+        row.setContentHuggingPriority(.required, for: .vertical)
+        row.setContentCompressionResistancePriority(.required, for: .vertical)
+        stackView.insertArrangedSubview(row, at: rowCount)
         if let height {
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
         }

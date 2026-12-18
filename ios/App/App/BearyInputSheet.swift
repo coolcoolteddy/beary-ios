@@ -144,7 +144,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)
-        confirmButton.heightAnchor.constraint(equalToConstant: confirmButton.style.height).isActive = true
+        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: confirmButton.style.height).isActive = true
         view.addSubview(buttonStack)
 
         // 滚动区底边贴按钮组顶边（999：横屏小屏键盘顶过低、按钮组本身已超出

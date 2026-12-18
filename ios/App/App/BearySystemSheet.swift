@@ -926,6 +926,7 @@ final class BearySheetKeyboardAvoidance {
 final class BearySheetCardView: UIView {
 
     private let stackView = UIStackView()
+    private let spacerView = UIView()
     private var rowCount = 0
 
     override init(frame: CGRect) {
@@ -937,11 +938,16 @@ final class BearySheetCardView: UIView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical
         stackView.spacing = 0
-        // 卡内各行等高（现行各卡的行本就等高：确认卡 44pt、强制更新卡 44pt、
-        // 原图上传卡 64pt）：栈被外层拉高时多余高度由各行均分，不再全塞给
-        // 末行（2026-12-06 138 截图实测：删除行被拉到约 74pt）。
-        stackView.distribution = .fillEqually
+        // 行高各自钉常态：余高由底部弹性 spacer 吃掉，不均分拉高各行，
+        // 一行长高（副标题／大字号）也不拖高同组行。
+        stackView.distribution = .fill
+        setContentHuggingPriority(.required, for: .vertical)
         addSubview(stackView)
+        spacerView.translatesAutoresizingMaskIntoConstraints = false
+        spacerView.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacerView.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        stackView.addArrangedSubview(spacerView)
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: topAnchor),
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -972,10 +978,11 @@ final class BearySheetCardView: UIView {
                 separator.heightAnchor.constraint(equalToConstant: 0.5),
             ])
         }
-        stackView.addArrangedSubview(row)
+        row.setContentHuggingPriority(.required, for: .vertical)
+        row.setContentCompressionResistancePriority(.required, for: .vertical)
+        stackView.insertArrangedSubview(row, at: rowCount)
         if let height {
-            // polish-p3-24：行高是最小高，长标题／大字号下行自适应长高
-            // （卡内 fillEqually 使各行同步等分）；正常标题行高不变。
+            // 行高是最小高，长标题／大字号下行自适应长高；正常标题行高不变。
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
         }
         rowCount += 1

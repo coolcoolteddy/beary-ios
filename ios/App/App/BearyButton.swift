@@ -303,6 +303,10 @@ class BearyButton: BearyHit44Button {
         // 关闭钮此前已是 scaledFont，不动）；
         // 调用方事后覆写 titleLabel?.font 时须自行重配 scaledFont/cappedFont + 本开关。
         titleLabel?.adjustsFontForContentSizeCategory = true
+        // 长标题／大字号换行长高，不单行尾截（钮高走最小高口径）。
+        titleLabel?.numberOfLines = 0
+        titleLabel?.lineBreakMode = .byWordWrapping
+        titleLabel?.textAlignment = .center
         switch style {
         case .primaryPill(let tone):
             layer.borderWidth = 0
@@ -509,7 +513,14 @@ enum BearyNavRow {
                 subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.compactInset),
             ])
         } else {
-            constraints.append(nameLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor))
+            // 无副题也给上下留白下限：大字号时行随字长高，不溢出最小高。
+            nameLabel.numberOfLines = 0
+            nameLabel.lineBreakMode = .byWordWrapping
+            constraints.append(contentsOf: [
+                nameLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                nameLabel.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.compactInset),
+                nameLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.compactInset),
+            ])
         }
         NSLayoutConstraint.activate(constraints)
         return button

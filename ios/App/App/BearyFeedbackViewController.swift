@@ -568,7 +568,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             attachRow.topAnchor.constraint(equalTo: attachCard.topAnchor, constant: 8),
             attachRow.leadingAnchor.constraint(equalTo: attachCard.leadingAnchor, constant: BearySpace.cardInset),
             attachRow.trailingAnchor.constraint(equalTo: attachCard.trailingAnchor, constant: -BearySpace.cardInset),
-            attachLabelButton.heightAnchor.constraint(equalToConstant: 44),
+            attachLabelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            attachClearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         // B6：附件读取进度行（原位、附件卡内）：默认隐藏、高度 0；
         // 选择器关闭即显，读完原位淡出。

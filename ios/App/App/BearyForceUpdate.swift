@@ -289,6 +289,11 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         updateButton.setTitle(NSLocalizedString("force_update.go_update", comment: ""), for: .normal)
         updateButton.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
         updateButton.bearyAddPressFeedback()
+        let topSpacer = UIView()
+        topSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        topSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        buttonStack.addArrangedSubview(topSpacer)
+        updateButton.setContentHuggingPriority(.required, for: .vertical)
         buttonStack.addArrangedSubview(updateButton)
         updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: updateButton.style.height).isActive = true
         continueButton.translatesAutoresizingMaskIntoConstraints = false
@@ -298,6 +303,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         continueButton.setTitleColor(BearyColors.gray, for: .normal)
         continueButton.addTarget(self, action: #selector(continueTapped), for: .touchUpInside)
         continueButton.bearyAddPressFeedback()
+        continueButton.setContentHuggingPriority(.required, for: .vertical)
         buttonStack.addArrangedSubview(continueButton)
         continueButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         view.addSubview(buttonStack)
@@ -452,6 +458,11 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         laterRow.addTarget(self, action: #selector(laterTapped), for: .touchUpInside)
         laterRow.bearyAddPressFeedback()
         card.addRow(laterRow, height: BearyButtonStyle.primaryPill(.ink).height)
+        let topSpacer = UIView()
+        topSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        topSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        buttonStack.addArrangedSubview(topSpacer)
+        card.setContentHuggingPriority(.required, for: .vertical)
         buttonStack.addArrangedSubview(card)
         view.addSubview(buttonStack)
 
