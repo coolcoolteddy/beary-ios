@@ -571,8 +571,7 @@ enum KeyboardInset {
 /// - refreshMe 是否等 dismiss 完成再发：设置页／主登录路等，盲盒／许愿墙与 dismiss 并行；
 /// - 邀请绑定 toast 的落点与时机：各页自己的 view／showToast／拼串／暂存；
 /// - 后续动作（loadInitial／补投／意图消费／引导）作闭包传入。
-/// 引导页上的登录变体（presentLoginOverOnboarding）时序不同——dismiss 不播动画、
-/// 先写引导 seen、toast 暂存——不走本 helper 的成功收尾，只取消回调走 cancel(loginVC:)。
+
 enum BearyLoginFinish {
     /// 登录成功收尾。followUp 在 refreshMe 回包后主线程跑，两入参为登录页带来的
     /// 邀请绑定原文与拼好的 toast 文案（无邀请绑定时两入参均为 nil；toast 文案

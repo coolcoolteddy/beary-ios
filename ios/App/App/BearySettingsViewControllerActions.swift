@@ -1,6 +1,6 @@
 import UIKit
 
-// O-2 拆分：关闭/重试/登录/引导/退出（自 BearySettingsViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：关闭/重试/登录/退出（自 BearySettingsViewController.swift 纯搬移，零行为变化）
 
 extension BearySettingsViewController {
 
@@ -20,10 +20,6 @@ extension BearySettingsViewController {
 
 
 
-    /// C2：通用组内「使用指南」行，容器接线到教程重播页。
-    @objc func tutorialButtonTapped() {
-        onShowTutorial?()
-    }
 
     /// F8：退出登录（点按先弹确认，脚注文案入弹窗；确认后按下方乐观口径执行退出）。
     /// App 现有退出逻辑 = BearyAPI.logout + 清本地 cookie + 本地退出）。

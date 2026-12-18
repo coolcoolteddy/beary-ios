@@ -66,8 +66,6 @@ final class BearySettingsViewController: UIViewController {
     /// （编辑页、退出后关闭本页），容器后续接线后走容器路径。
     var onEditProfile: (() -> Void)?
     var onLoggedOut: (() -> Void)?
-    /// C2：「新手引导重播」行的容器回调；容器接线到教程重播页。
-    var onShowTutorial: (() -> Void)?
     /// 使用指南六节中设置页外的落点（写一笔／暗格／回顾）：设置页
     /// 先自行 dismiss，再经本回调交容器直达（见 openGuidePage）。
     var onGuideDestination: ((BearyGuideDestination) -> Void)?

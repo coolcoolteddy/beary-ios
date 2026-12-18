@@ -127,8 +127,6 @@ extension BearyChromeViewController {
                 self?.showPage(.timeline)
             }
         }
-        // C2：设置页「新手引导重播」行 → 教程重播页（原齿轮菜单项迁移）。
-        vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
         // 使用指南六节的页外落点：设置页已先 dismiss，容器直达
         // 编辑器／暗格（Face ID 门在 presentArchived 内）／回顾页。
         vc.onGuideDestination = { [weak self] destination in
@@ -175,100 +173,4 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 引导页弹出（v3 三页版）：引导 UI 在 BearyOnboardingViewController.swift
-    /// 内定义；容器只负责全屏模态弹出与三个回调的接线。seen 标记归属（审计登录
-    /// 杂项复核结论，2026-11-02）：闭包已设置时 VC 不写 seen、不 dismiss，全部由
-    /// 容器负责——下方三个回调（compose / browse / login）与
-    /// presentLoginOverOnboarding 的成功分支均已逐项核实写 seenKey，
-    /// 不存在“回调只跳转不写 key”的分支；跳过由 VC 自己写 seen＋dismiss，
-    /// 不经过这里。旧版预加载与旧版回调均已随 v3 删除，不再引用。
-    /// 退出一律短暂淡出：crossDissolve 使弹出与所有退出（含 VC 自行 dismiss 的
-    /// 跳过与兜底走完）均为淡入淡出，无需改 VC 文件；减动效时 animated:false
-    /// 仍为瞬时切换。不闪白、不重播启动页、不加额外倒计时；数据未加载完用
-    /// 现有加载态，不伪造进度、不加假加载步骤。
-    func presentOnboarding(mode: BearyOnboardingViewController.Mode) {
-        let vc = BearyOnboardingViewController(mode: mode)
-        vc.modalPresentationStyle = .fullScreen
-        vc.modalTransitionStyle = .crossDissolve
-        // 登录：盖在引导页之上弹（见 presentLoginOverOnboarding）；取消只关登录页
-        // 即露出引导页，不写 seen——用户仍在引导中，下次冷启动应再次出现。
-        vc.onRequestLogin = { [weak self, weak vc] in
-            guard let self = self, let vc = vc else { return }
-            self.presentLoginOverOnboarding(vc, mode: mode)
-        }
-        // 写第一篇：写 seen，淡出引导层后再开编辑器（dismiss 完成回调里开，避免
-        // 编辑器以引导页为 presenting 方、关闭层级错乱）。
-        vc.onRequestCompose = { [weak self, weak vc] in
-            guard let self = self, let vc = vc else { return }
-            UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
-            vc.dismiss(animated: BearyMotion.animated(true)) { [weak self] in self?.presentComposer() }
-        }
-        // 先逛逛：写 seen，淡出引导层；已在时间线时不重复 showPage（showPage(.timeline)
-        // 在已在时间线且在顶部时会触发刷新，首启不得多一次拉取），仅不在时间线时切过去
-        // （重播场景：从设置页回时间线）。
-        vc.onRequestBrowse = { [weak self, weak vc] in
-            guard let self = self, let vc = vc else { return }
-            UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
-            vc.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                guard let self = self, self.currentPage != .timeline else { return }
-                self.showPage(.timeline)
-            }
-        }
-        // 117 终态偏离兜底：引导重播页同样走全屏 modal，呈现完成时帧偏离就复位。
-        topmostViewController().present(vc, animated: BearyMotion.animated(true)) { [weak vc] in
-            guard let vc = vc, let window = vc.view.window else { return }
-            let bounds = window.bounds
-            if vc.view.frame != bounds || !vc.view.transform.isIdentity {
-                vc.view.transform = .identity
-                vc.view.frame = bounds
-                vc.view.setNeedsLayout()
-                vc.view.layoutIfNeeded()
-            }
-        }
-    }
-
-    /// 引导页内的登录：与 presentLogin 同款登录底 sheet，但以引导页为 presenting 方、
-    /// 盖在引导页之上弹出（不用 topmostViewController，避免登录页落到别层；
-    /// presentLogin 本体不动，其他调用点行为一字不变）。
-    /// 取消：只关登录页（presentLogin 同款），露出引导页，不写 seen。
-    /// 成功：写 seen，连关登录页＋引导页；firstLaunch 在 /me 确认登录后开编辑器
-    /// （原目标操作＝开始记录），replay 仅回设置页（关引导层即露出）。
-    /// 时序注意：登录页只发 onLoggedIn、不直接立 currentUser（容器随后 refreshMe
-    /// 才立），故编辑器必须等 refreshMe 回包确认已登录再开，否则 presentComposer
-    /// 的未登录守卫会把用户弹回登录页；/me 网络失败未证实登录时不开编辑器，
-    /// 只落主页（onNetworkUnstable 已 toast，不伪造进度）。
-    func presentLoginOverOnboarding(_ onboarding: BearyOnboardingViewController, mode: BearyOnboardingViewController.Mode) {
-        guard !(onboarding.presentedViewController is BearyWelcomeViewController) else { return }
-        let vc = BearyLoginSheet.make()
-        vc.onCancelled = { [weak vc] in
-            // 取消登录：只关登录页，露出引导页。
-            BearyLoginFinish.cancel(loginVC: vc)
-        }
-        vc.onLoggedIn = { [weak self, weak vc, weak onboarding] referralText in
-            // 登录页瞬时撤掉（不播滑下，避免成功路径上引导页闪现两次动效），
-            // 随后引导层淡出；seen 写在登录成功时（与 /me 成败无关）。
-            // 引导层立即淡出（不等 /me），避免 /me 等待期间用户在引导页上
-            // 重复点登录；编辑器在 refreshMe 完成回调里按登录态决定开不开。
-            vc?.dismiss(animated: false) { [weak self] in
-                guard let self = self else { return }
-                UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
-                onboarding?.dismiss(animated: BearyMotion.animated(true))
-                // 审计登录杂项：邀请绑定反馈落点——引导层淡出、露出主页时 toast
-                // 一次基础文案（此时 refreshMe 尚未回包，Plus 到期日补全只在主
-                // 登录路径做；firstLaunch 随后开编辑器时 toast 会被全屏编辑器盖住，
-                // 属已知局限，replay 路径可完整看到）。
-                if let text = referralText, !text.isEmpty {
-                    self.showToast(message: text)
-                }
-                SessionManager.shared.refreshMe { [weak self] _ in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self = self, mode == .firstLaunch,
-                              SessionManager.shared.isLoggedIn else { return }
-                        self.presentComposer(silentDisabled: true)
-                    }
-                }
-            }
-        }
-        onboarding.present(vc, animated: BearyMotion.animated(true))
-    }
 }

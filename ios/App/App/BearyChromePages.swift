@@ -112,8 +112,6 @@ extension BearyChromeViewController {
             presentEditProfile()
         case .userprofile:
             presentUserProfile(userId: BearyScreenshotSeed.peerUserId)
-        case .onboarding:
-            presentOnboarding(mode: .replay)
         case .blindbox:
             break // 盲盒页已随本地版删除
         case .yearreview:

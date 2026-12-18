@@ -435,3 +435,12 @@ enum BearyCursorPageLoad {
         return out
     }
 }
+
+// MARK: - 约束优先级工具（原在 BearyOnboardingViewController.swift，随新手引导删除挪到共用文件）
+
+extension NSLayoutConstraint {
+    func withPriority(_ priority: UILayoutPriority) -> NSLayoutConstraint {
+        self.priority = priority
+        return self
+    }
+}

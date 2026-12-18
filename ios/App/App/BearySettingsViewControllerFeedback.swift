@@ -19,8 +19,7 @@ extension BearySettingsViewController {
     }
 
     /// 帮助与反馈（2026-12-15 五组版；2026-12-17 使用指南 v3）：
-    /// 反馈置顶；使用指南独立成页（六节直达）；2 页新手引导降为
-    /// 独立「新手引导重播」行；常见问题独立一行。诊断日志／
+    /// 反馈置顶；使用指南独立成页（六节直达）；常见问题独立一行。诊断日志／
     /// 开发者模式收进组底折叠，不再与常用行同级平铺。致谢入口在页底致谢块。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
@@ -29,14 +28,11 @@ extension BearySettingsViewController {
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
         let guideContent = makeRow(title: NSLocalizedString("settings.guide.title", comment: ""), iconName: "icon_compass", showChevron: true)
         let guideButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.title", comment: ""), target: self, action: #selector(openGuidePage))
-        let replayContent = makeRow(title: NSLocalizedString("settings.guide.replay_title", comment: ""), iconName: "icon_play", showChevron: true)
-        let replayButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.replay_title", comment: ""), target: self, action: #selector(tutorialButtonTapped))
         let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: ""), iconName: "icon_help", showChevron: true)
         let faqButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.faq.title", comment: ""), target: self, action: #selector(openFAQPage))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
             makeSettingsTappableRow(content: guideContent, button: guideButton),
-            makeSettingsTappableRow(content: replayContent, button: replayButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)

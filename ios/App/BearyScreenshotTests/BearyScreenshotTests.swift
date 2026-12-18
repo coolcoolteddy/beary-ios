@@ -197,11 +197,6 @@ final class BearyScreenshotTests: XCTestCase {
 
 
 
-    func test21Onboarding() {
-        let app = launch(page: "onboarding", seeded: true)
-        waitFor(app, textContaining(app, "在这里写日记"), name: "21-onboarding", timeout: 60)
-        capture(app, name: "21-onboarding")
-    }
 
     func test22EmailLogin() throws {
         // 模拟器跳过（2026-12-09 变基核实，run 47975039667：点「使用邮箱继续」
