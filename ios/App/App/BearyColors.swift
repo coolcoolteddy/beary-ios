@@ -10,8 +10,7 @@ enum BearyColors {
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.92, alpha: 1) : .black } }
     // 审查批2-30：Increase Contrast 开启时才加深／提亮：
     // 次级文字与图标浅色 0.40→0.25、深色 0.72→0.85。
-    // 2026-12-15 Li 定灰字提亮：深色 0.66→0.72（bg #0B0B0D 上对比
-    // 8.3:1→约 9.9:1，surface2 上仍约 8.2:1）；浅色 0.40 不动——白底
+    // 2026-12-15 Li 定灰字提亮：深色 0.66→0.72（深底现为 bg #101010，见下方 bg；旧底对比数已过期）；浅色 0.40 不动——白底
     // 5.74:1、surface1 5.15:1、分组底 4.58:1 已达 17pt 以下文字
     // 4.5:1 线，再提亮（变浅）会跌破。全 App 次要灰字（日期／地址／
     // 天气／评论时间／占位等）同走本 token，一处改全跟走。
