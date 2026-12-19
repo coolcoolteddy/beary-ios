@@ -60,15 +60,15 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。</string>
+	<string>Beary 需要使用生物识别（面容识别或触控 ID），以便解锁 App、查看暗格与上锁日记，并在导出含上锁日记时确认是你本人。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Beary 需要使用相机，以便为日记拍摄图片。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Beary 需要使用语音识别，以便在手机上把语音日记转成文字。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。</string>
+	<string>Beary 需要使用麦克风，以便录制语音日记。只有你主动选择云端精修并同意后，录音才会发送到 Beary 服务器转成文字。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Beary 需要保存图片到相册。</string>
+	<string>Beary 需要把日记保存为图片，并存入相册。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Beary 需要使用位置，以便在打开新日记时自动为日记添加地点和天气（自动获取默认开启，可在设置→隐私关闭）。坐标会发送给 Apple 解析地名；查询天气时经纬度先按 0.1°取整，再经 Beary 服务器中转发送给天气服务 Open-Meteo。日记地点会保存地名、地址与经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引。</string>
 	<key>NSLocalNetworkUsageDescription</key>

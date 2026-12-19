@@ -6,29 +6,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs biometrics (Face ID or Touch ID) to confirm it is you when the app starts."
+            "value": "Beary needs biometrics (Face ID or Touch ID) to unlock the app, view vault and locked diaries, and confirm it is you when exporting locked diaries."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要使用生物识别（面容识别或触控 ID），以便在冷启动时确认是你本人在使用。"
-          }
-        }
-      }
-    },
-    "NSCameraUsageDescription": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beary needs access to the camera to take photos for your diary."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beary 需要使用相机，以便为日记拍摄图片。"
+            "value": "Beary 需要使用生物识别（面容识别或触控 ID），以便解锁 App、查看暗格与上锁日记，并在导出含上锁日记时确认是你本人。"
           }
         }
       }
@@ -38,13 +22,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs to save photos to your photo library."
+            "value": "Beary needs to save a diary as an image to your photo library."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要保存图片到相册。"
+            "value": "Beary 需要把日记保存为图片，并存入相册。"
           }
         }
       }
@@ -70,13 +54,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs access to the microphone to record voice diaries and videos with sound."
+            "value": "Beary needs access to the microphone to record voice diaries. A recording is sent to Beary servers for transcription only if you choose cloud refinement and agree to it."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要使用麦克风，以便录制语音日记和拍摄有声视频。"
+            "value": "Beary 需要使用麦克风，以便录制语音日记。只有你主动选择云端精修并同意后，录音才会发送到 Beary 服务器转成文字。"
           }
         }
       }
@@ -109,6 +93,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Beary 需要使用语音识别，以便在手机上把语音日记转成文字。"
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary needs access to the camera to take photos for your diary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary 需要使用相机，以便为日记拍摄图片。"
           }
         }
       }
