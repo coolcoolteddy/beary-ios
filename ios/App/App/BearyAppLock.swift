@@ -2,7 +2,9 @@ import UIKit
 import LocalAuthentication
 
 // ===== 冷启动生物识别锁 + 隐私遮罩（2026-10-31 Li 定，均仅 App）=====
-// 锁：只冷启动锁一次（回前台不锁）。走系统 LAContext 生物识别——iPhone 面容、
+// 锁：冷启动必锁；回前台按免验时长（2026-12-19 Li 定只两档：15 分钟默认／
+// 立即验证），切后台超过免验时长回来重锁，划掉后台（进程被杀）即冷启动必锁。
+// 走系统 LAContext 生物识别——iPhone 面容、
 // iPad Air 5 触控指纹同一套代码，绝不写死 Face ID；失败走设备密码兜底
 // （.deviceOwnerAuthentication：生物识别或设备密码均可）；取消/失败未通过时
 // 一直停在锁屏，没有“跳过”按钮。锁屏与遮罩都是窗口级覆盖层，盖在一切内容
@@ -10,7 +12,7 @@ import LocalAuthentication
 // 不含任何用户内容（无头像、无数字、无标题、无日记）。
 // 遮罩：独立于锁开关（锁关了遮罩照样生效），但另有独立开关（默认开；
 // 关了切后台不显示遮罩）。切后台时立即显示、回到 active 时
-// 无验证直接撤掉——只防切换器快照偷看，不改变“回前台不锁”的口径。
+// 无验证直接撤掉——只防切换器快照偷看；回前台重锁由免验时长判定单独走。
 // 开关默认关：用户在设置页“隐私与安全”手动开启后，下一次冷启动才锁；
 // 开启/关闭操作本身都要先验一次生物识别（防已解锁手机被他人随手关掉）。
 // 后端、网页端一字不动；生物识别数据不出设备（系统自己管）。
@@ -18,9 +20,38 @@ import LocalAuthentication
 enum BearyAppLockSettings {
     static let defaultsKey = "beary_biometric_lock_enabled"
 
-    /// 冷启动锁说明（dsh II-4）：锁屏与设置页详情共用同一句，旧句 35 字，
-    /// 现 25 字——“冷启动时验证一次；切到别的 App 再回来不重复。”
-    static let coldStartNote = NSLocalizedString("app_lock.cold_start_note", comment: "")
+    /// 回前台免验时长（2026-12-19 Li 定只留两档）：15 分钟（默认）／立即验证。
+    enum Grace: Int {
+        case immediate = 0
+        case fifteenMinutes = 900
+
+        var title: String {
+            switch self {
+            case .immediate: return NSLocalizedString("settings.applock.grace_immediate", comment: "")
+            case .fifteenMinutes: return NSLocalizedString("settings.applock.grace_fifteen", comment: "")
+            }
+        }
+    }
+
+    static let graceDefaultsKey = "beary_biometric_lock_grace_seconds"
+
+    /// 免验档（默认 15 分钟；存量无值即默认档）。
+    static var grace: Grace {
+        let raw = UserDefaults.standard.object(forKey: graceDefaultsKey) as? Int
+        return raw.flatMap(Grace.init(rawValue:)) ?? .fifteenMinutes
+    }
+
+    static func setGrace(_ grace: Grace) {
+        UserDefaults.standard.set(grace.rawValue, forKey: graceDefaultsKey)
+    }
+
+    /// 锁屏说明句：随免验档走，锁屏与设置页口径一致。
+    static var graceNote: String {
+        switch grace {
+        case .immediate: return NSLocalizedString("app_lock.grace_note_immediate", comment: "")
+        case .fifteenMinutes: return NSLocalizedString("app_lock.grace_note_fifteen", comment: "")
+        }
+    }
 
     /// 开关值（默认关）。只读走 UserDefaults，写走 setEnabled（设置页已验身份后才调）。
     static var isEnabled: Bool {
@@ -89,8 +120,13 @@ enum BearyAppLockSettings {
 final class BearyAppLockManager {
     static let shared = BearyAppLockManager()
 
-    /// 本次进程是否正处冷启动锁中（解锁成功后即 false，本进程内不再重锁）。
+    /// 本次进程是否正处冷启动锁中（解锁成功后即 false；回前台重锁不置此位，
+    /// veil 起播只认冷启动）。
     private(set) var isColdLocked = false
+    /// 最近一次真进后台的时刻（sceneDidEnterBackground 记；下拉通知中心等
+    /// 只 resignActive 不进后台不记，免验计时不被打断误触发）。单调时钟
+    /// （ContinuousClock 含休眠时长）：改系统时间回拨绕不过免验计时。
+    private var backgroundedAt: ContinuousClock.Instant?
     /// 冷启动解锁完成后的回调（容器接：补跑被推迟的 veil 起播）。
     var onUnlocked: (() -> Void)?
 
@@ -110,13 +146,36 @@ final class BearyAppLockManager {
     /// 冷启动时调用（SceneDelegate willConnect，建窗后立即调）：开关开着才挂锁屏，
     /// 锁屏在同 runloop 内盖上窗口，首帧渲染前已盖住内容；随后立即发起验证。
     func installColdLockIfNeeded(on window: UIWindow) {
+        installLockIfNeeded(on: window, isColdStart: true)
+    }
+
+    /// 真进后台时记时刻（SceneDelegate sceneDidEnterBackground 调）。
+    /// 已在锁屏中不记：锁屏下切后台回来仍是同一把锁，不叠加计时。
+    func noteEnteredBackground() {
+        guard BearyAppLockSettings.isEnabled, lockOverlay == nil else { return }
+        backgroundedAt = ContinuousClock().now
+    }
+
+    /// 回前台重锁判定（SceneDelegate sceneWillEnterForeground 调）：
+    /// 后台停留达到免验时长即挂锁屏验证；立即验证档停留任意时长都验；
+    /// 15 分钟档未超时免验。进程被杀走冷启动锁，不经此处。
+    func relockIfNeeded(on window: UIWindow) {
+        guard BearyAppLockSettings.isEnabled, lockOverlay == nil,
+              let backgroundedAt = backgroundedAt else { return }
+        self.backgroundedAt = nil
+        let elapsed = backgroundedAt.duration(to: ContinuousClock().now)
+        guard elapsed >= .seconds(BearyAppLockSettings.grace.rawValue) else { return }
+        installLockIfNeeded(on: window, isColdStart: false)
+    }
+
+    private func installLockIfNeeded(on window: UIWindow, isColdStart: Bool) {
         guard BearyAppLockSettings.isEnabled, lockOverlay == nil else { return }
         // 锁屏出现前先记焦点：覆盖层加进层级后当前焦点即被锁屏夺走，此时再记就晚了
         //（与通知弹层 show 时记 previousFocusedElement 同款做法）。
         if #available(iOS 17.0, *) {
             lockPreviousFocusedElement = UIAccessibility.focusedElement(using: nil) as? AnyObject
         }
-        isColdLocked = true
+        isColdLocked = isColdStart
         let overlay = makeLockOverlay()
         overlay.frame = window.bounds
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -166,7 +225,7 @@ final class BearyAppLockManager {
         status.textColor = BearyColors.gray
         status.textAlignment = .center
         status.numberOfLines = 0
-        status.text = BearyAppLockSettings.coldStartNote
+        status.text = BearyAppLockSettings.graceNote
         lockStatusLabel = status
 
         let button = BearyButton(style: .secondaryOutline(.regular))
@@ -335,7 +394,7 @@ final class BearyAppLockManager {
         shieldOverlay = shield
     }
 
-    /// 回前台时无验证直接撤掉（回前台不锁的口径不变；遮罩只防切换器偷看）。
+    /// 回前台时无验证直接撤掉（遮罩只防切换器偷看；重锁判定走 relockIfNeeded）。
     /// 撤掉挂在两个点：sceneWillEnterForeground（真进后台再回来）与
     /// sceneDidBecomeActive（下拉通知中心/控制中心、切换器点回本卡等只走
     /// resignActive → becomeActive、根本不进后台的路）；后者缺了就会卡遮罩。

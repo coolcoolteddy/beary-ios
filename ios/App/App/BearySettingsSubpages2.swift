@@ -578,14 +578,24 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         let lockDetailText = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
         let lockRow = BearySettingsUI.makeSwitchRow(
             title: lockTitleText,
-            detail: lockAvailability.available ? nil : lockDetailText,
+            detail: lockAvailability.available ? (BearyAppLockSettings.isEnabled ? BearyAppLockSettings.graceNote : nil) : lockDetailText,
             isOn: BearyAppLockSettings.isEnabled,
             isEnabled: lockAvailability.available || BearyAppLockSettings.isEnabled,
             titleLines: 1,
             target: self,
             action: #selector(lockSwitchChanged(_:))
         ).row
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: isLoggedIn ? [deviceRow, lockRow] : [lockRow]))
+        var firstRows: [UIView] = isLoggedIn ? [deviceRow, lockRow] : [lockRow]
+        // 回前台免验时长（2026-12-19 Li 定只两档：15 分钟默认／立即验证）：
+        // 紧贴解锁开关下方，锁关时整行隐藏。
+        if BearyAppLockSettings.isEnabled {
+            let graceTitle = NSLocalizedString("settings.applock.grace_title", comment: "")
+            let graceValue = BearyAppLockSettings.grace.title
+            let graceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: graceTitle, accessibilityValue: graceValue, target: self, action: #selector(lockGraceRowTapped))
+            let graceRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: graceTitle, detail: graceValue), button: graceButton)
+            firstRows.append(graceRow)
+        }
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: firstRows))
         guard isLoggedIn else { return }
 
         // Passkey：添加行＋已绑列表（2026-12-01 Li 定，设置页“添加 Passkey”）。
@@ -686,11 +696,25 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 if !desired && !BearyAppLockSettings.availability.available {
                     sender.isEnabled = false
                 }
+                // 免验时长行随锁开关显隐，重渲染整页。
+                self.render()
             } else {
                 sender.setOn(!desired, animated: BearyMotion.animated(true))
                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.applock.verify_failed", comment: ""))
             }
         }
+    }
+
+    /// 免验时长选择（底部选择框，主题/语言同款，选中橙勾）：只两档。
+    @objc private func lockGraceRowTapped() {
+        let current = BearyAppLockSettings.grace
+        let options: [BearyAppLockSettings.Grace] = [.fifteenMinutes, .immediate]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.applock.grace_title", comment: ""), message: nil, actions: options.map { option in
+            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
+                BearyAppLockSettings.setGrace(option)
+                self?.render()
+            }, isSelected: current == option)
+        })
     }
 
     // MARK: - Passkey 添加／删除
