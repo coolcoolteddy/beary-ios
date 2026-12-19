@@ -73,7 +73,29 @@ extension BearySettingsViewController {
         showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
     }
 
+    /// JSON 整库导出门（2026-12-19 Li 定）：明文全量含上锁日记
+    /// （暗格不含），导出前先生物识别验证，验证不过不出文件。
+    /// 走 App 锁同款 evaluate（deviceOwnerAuthentication）：无
+    /// Face ID／识别失败时系统自动回退设备密码。验证期间置
+    /// isExporting 防重复点按；通过后才进原导出链，敏感提示
+    /// 与含上锁不含暗格口径不变。
     @objc func exportButtonTapped() {
+        guard !isExporting else { return }
+        isExporting = true
+        exportRowButton.isEnabled = false
+        BearyAppLockSettings.evaluate(
+            reason: NSLocalizedString("settings.export.verify_reason", comment: "")) { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                guard granted else { return }
+                self.beginJSONExport()
+            }
+        }
+    }
+
+    private func beginJSONExport() {
         guard !isExporting else { return }
         // 账号隔离改造：导出全程固定导出账号与凭据。旧流程开头用共享
         // cookie 的 /me 拿 user，之后分页全走共享 cookie——中途切号
