@@ -650,12 +650,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             outer.bottomAnchor.constraint(equalTo: bottomAnchor),
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
-        // 圣诞积雪（2026-12-16 Li 定 v7/v8）：日期整块——年月标题与
-        // 本月篇数顶各一层厚雪堆，节日期间显、过期藏，不挡触摸、
-        // 底边垂进标题顶顺弧包边（同 v7/v8 预览）。判定与刷新在积雪层内；
-        // 雪堆探出标题顶的量靠上方 outerTop 的节日期间顶距容纳。
-        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 22, overlap: 8)
-        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 18, overlap: 6)
+        // 圣诞积雪（2026-12-16 Li 定，2026-12-19 改实时计算）：
+        // 日期整块——年月标题与本月篇数顶各一层薄雪（两套固定
+        // 种子脊线），节日期间显、过期藏，不挡触摸、底边贴标题
+        // 顶线两端垂边。判定与刷新在积雪层内；雪探出标题顶的量
+        // 靠上方 outerTop 的节日期间顶距容纳。
+        BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 22, overlap: 8, style: .title)
+        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 18, overlap: 6, style: .stats)
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshSnowHeadroom),
             name: UIApplication.willEnterForegroundNotification, object: nil)
