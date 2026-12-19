@@ -419,9 +419,6 @@ final class BearyChromeViewController: UIViewController {
     /// 由同步中字接管，2 秒内没切走再恢复待同步字。
     var syncSeamShowsWaitingNetwork = false
     var syncSeamWaitingWork: DispatchWorkItem?
-    /// 同步中点线 Toast（Gemini 规格：底 96、1.8 秒、重复点重置计时）。
-    var syncSeamToastView: UIView?
-    var syncSeamToastWork: DispatchWorkItem?
     /// 流程规格防闪烁：同步中浮现时刻（最短显示 800ms）与可见
     /// 同步淡出后 3 秒冷却（冷却内新同步静默阈值 2.5→5 秒）。
     var syncSeamSyncingVisibleSince: Date?
