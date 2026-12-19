@@ -602,22 +602,6 @@ extension BearyProfileViewController {
             section.addArrangedSubview(deletedNote)
             return section
         }
-        // 原篇翻回私密：作者仍看全文，但带「仅你可见」提示（他人永远看不到本卡）。
-        if visibility == .privateNote {
-            let privateRow = UIStackView()
-            privateRow.translatesAutoresizingMaskIntoConstraints = false
-            privateRow.axis = .horizontal
-            privateRow.spacing = BearySpace.sm
-            privateRow.alignment = .center
-            let eyeView = UIImageView(image: BearyIconImages.image(named: "icon_eye_off", pointSize: 16))
-            eyeView.translatesAutoresizingMaskIntoConstraints = false
-            eyeView.tintColor = BearyColors.gray
-            privateRow.addArrangedSubview(eyeView)
-            let privateLabel = pastSelfMetaLabel()
-            privateLabel.text = NSLocalizedString("pastself.origin_private", comment: "")
-            privateRow.addArrangedSubview(privateLabel)
-            section.addArrangedSubview(privateRow)
-        }
         // 并排对照：左边去年原篇、右边今年留话。
         let sideRow = UIStackView()
         sideRow.translatesAutoresizingMaskIntoConstraints = false
@@ -694,12 +678,12 @@ extension BearyProfileViewController {
             let submitButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("pastself.reply_button", comment: ""))
             submitButton.translatesAutoresizingMaskIntoConstraints = false
             submitButton.accessibilityIdentifier = chainId
-            submitButton.addTarget(self, action: #selector(pastSelfReplySubmitTapped(_:)), for: .touchUpInside)
+            submitButton.addAction(UIAction { [weak self, weak submitButton] _ in guard let submitButton else { return }; self?.pastSelfReplySubmit(chainId: chainId, sender: submitButton) }, for: .touchUpInside)
             submitButton.bearyAddPressFeedback()
             let cancelButton = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("common.cancel", comment: ""))
             cancelButton.translatesAutoresizingMaskIntoConstraints = false
             cancelButton.accessibilityIdentifier = chainId
-            cancelButton.addTarget(self, action: #selector(pastSelfReplyCancelTapped(_:)), for: .touchUpInside)
+            cancelButton.addAction(UIAction { [weak self] _ in self?.pastSelfReplyCancel(chainId: chainId) }, for: .touchUpInside)
             cancelButton.bearyAddPressFeedback()
             buttonsRow.addArrangedSubview(submitButton)
             buttonsRow.addArrangedSubview(cancelButton)
@@ -714,7 +698,7 @@ extension BearyProfileViewController {
             let replyButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("pastself.reply_button", comment: ""))
             replyButton.translatesAutoresizingMaskIntoConstraints = false
             replyButton.accessibilityIdentifier = chainId
-            replyButton.addTarget(self, action: #selector(pastSelfReplyTapped(_:)), for: .touchUpInside)
+            replyButton.addAction(UIAction { [weak self] _ in self?.pastSelfReplyTapped(chainId: chainId) }, for: .touchUpInside)
             replyButton.bearyAddPressFeedback()
             section.addArrangedSubview(replyButton)
             replyButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
@@ -724,15 +708,23 @@ extension BearyProfileViewController {
         return section
     }
 
-    @objc func pastSelfReplyTapped(_ sender: UIButton) {
-        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty else { return }
+    func pastSelfReplyTapped(chainId: String) {
+        guard !chainId.isEmpty else { return }
         pastSelfReplyingChainId = chainId
         renderPastSelf(visible: pastSelfVisibleEntries())
+        // 点按后把输入框滚进视口并聚焦：卡在滚动层里，输入框长高后
+        // 可能落在折叠线下，不滚不聚焦会像按钮点不了。
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let compose = self.pastSelfReplyComposeViews[chainId], compose.window != nil else { return }
+            let rect = compose.convert(compose.bounds, to: self.moduleScrollView)
+            self.moduleScrollView.scrollRectToVisible(rect.insetBy(dx: 0, dy: -BearySpace.lg), animated: true)
+            compose.textView.becomeFirstResponder()
+        }
     }
 
-    @objc func pastSelfReplyCancelTapped(_ sender: UIButton) {
+    func pastSelfReplyCancel(chainId: String) {
         // r25-46：同留话输入取消——无内容直接收起，有内容先确认再清草稿。
-        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty else {
+        guard !chainId.isEmpty else {
             pastSelfReplyingChainId = nil
             renderPastSelf(visible: pastSelfVisibleEntries())
             return
@@ -755,8 +747,8 @@ extension BearyProfileViewController {
         ])
     }
 
-    @objc func pastSelfReplySubmitTapped(_ sender: UIButton) {
-        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty,
+    func pastSelfReplySubmit(chainId: String, sender: UIView) {
+        guard !chainId.isEmpty,
               let store = pastSelfStore() else { return }
         // 开发者模式模拟送达卡：假串的回复不写库（假留话只在内存里）。
         if BearyDevPreviewState.pastSelfDeliveryPreview,
