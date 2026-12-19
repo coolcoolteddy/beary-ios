@@ -19,12 +19,12 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(syncStateChanged),
-            name: .bearySyncStateDidChange, object: nil
-        )
-        // 游客轮次不发 bearySyncStateDidChange（发布 guard 只给登录账号），
-        // 组合态发布广播带账号，游客态变迁靠它刷新本页。
+        // 只订组合态发布广播一条：publishCombinedSyncState 每轮连发
+        // DidPublish＋DidChange 两条，两条都订会让整页一轮重刷两遍
+        // （2026-12-19 真机整页闪）。DidPublish 在 currentUser 守卫
+        // 之前发、带账号，游客轮次也靠它；登录账号的展示快照在同
+        // 一主线程块内随后更新，syncStateChanged 合并到下一 runloop
+        // 再读，读到的已是新快照。
         NotificationCenter.default.addObserver(
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidPublish, object: nil
@@ -79,7 +79,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             if BearyEntrySync.shared.displaySyncState != .syncing {
                 self.elapsedTimer?.invalidate()
                 self.elapsedTimer = nil
-                self.render()
+                self.renderSyncStateDirect()
                 return
             }
             self.syncElapsedLabel?.text = self.syncingDetailText()
@@ -97,9 +97,60 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         )
     }
 
+    /// 同步状态广播合并：同一 runloop 内连到的多条只处理一次，
+    /// 且等发布块把展示快照写完再读（DidPublish 先于快照更新发）。
+    private var syncStateRefreshScheduled = false
+    /// 上次已渲染的同步页签名：签名没变不重刷整页。
+    private var lastRenderedSignature: String?
+
     @objc private func syncStateChanged() {
-        render()
-        if isViewLoaded, view.window != nil { startElapsedTimerIfNeeded() }
+        guard !syncStateRefreshScheduled else { return }
+        syncStateRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.syncStateRefreshScheduled = false
+            self.renderSyncStateDirect()
+            if self.isViewLoaded, self.view.window != nil {
+                self.startElapsedTimerIfNeeded()
+            }
+        }
+    }
+
+    /// 同步页内容签名：状态／腿标题／失败文案及
+    /// 本页其他动态行（路、第三方、局域网、加密、冲突、日志），
+    /// 任一变了才值得整页重建；已用秒数不进签名（定时器只改
+    /// 那一行文字）。
+    private func syncPageSignature() -> String {
+        let sync = BearyEntrySync.shared
+        let encryption = BearySyncEncryptionController.shared.state
+        let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(
+            accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        ).snapshots.count
+        let logSignature = BearySyncLog.entries().prefix(10)
+            .map { "\($0.at)-\($0.road)-\($0.succeeded)" }.joined(separator: ",")
+        return [
+            sync.displaySyncState.rawValue,
+            sync.displaySyncingLegTitles.joined(separator: ","),
+            sync.displaySyncFailureText ?? "",
+            String(describing: sync.currentRoadKind),
+            thirdPartyDetailText(),
+            onOffDetail(isOn: BearyLANSyncEnabled.isEnabled),
+            String(BearyCloudKitSync.isEnabled),
+            encryption.detailText,
+            String(encryption.showsRecoveryCodeRow),
+            String(conflictCount),
+            logSignature,
+        ].joined(separator: "|")
+    }
+
+    /// 同步状态路径直设重刷：不走整页 crossfade（状态广播一轮
+    /// 多条，交叉淡化叠整页重建即整页闪）；签名没变直接跳过。
+    /// 本地开关操作仍走 render() 的原动效。
+    private func renderSyncStateDirect() {
+        let signature = syncPageSignature()
+        guard signature != lastRenderedSignature else { return }
+        lastRenderedSignature = signature
+        renderContent()
     }
 
     private func onOffDetail(isOn: Bool) -> String {
@@ -110,7 +161,9 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     }
 
     private func render() {
-        // 状态行整段重刷交叉淡化（数字/可用态不硬切）；首渲未进窗口直设。
+        // 本地操作（开关等）整段重刷交叉淡化（数字/可用态不硬切）；
+        // 同步状态广播走 renderSyncStateDirect 直设，不闪整页。
+        lastRenderedSignature = syncPageSignature()
         BearyMotion.crossfade(contentStack) { self.renderContent() }
     }
 

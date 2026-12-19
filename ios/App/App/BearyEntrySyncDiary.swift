@@ -227,9 +227,6 @@ extension BearyEntrySync {
                     for entryId in fetchedIds {
                         BearyTombstoneStore.clear(.restore, entryId: entryId, accountId: run.accountId)
                     }
-                    self.diaryFailedAccountId = nil
-                    self.diaryFailureReasonText = nil
-                    self.syncedAccountIdThisLaunch = run.accountId
                     // outbox 成功摘表（本地化批2支5）：本轮拉回集合
                     // 里的 save 项已确认在对端，摘掉；delete 项只摘
                     // 已不在回收站的（回收站里还有的删除传播归
@@ -243,6 +240,41 @@ extension BearyEntrySync {
                     if BearySyncOutbox.clear(accountId: run.accountId, entryIds: settledDeletes, op: .delete) {
                         self.outboxRetryWorkItems[run.accountId]?.cancel()
                         self.outboxRetryWorkItems[run.accountId] = nil
+                    }
+                    // 剩余 save 项处置（2026-12-19 真机假成功）：此前
+                    // 剩余项静默留表、状态却记 synced，用户只看到
+                    // 「几篇等待同步」还在、无失败原因。已不在本地
+                    // 待推集合（localOnly 非只留本机）的残留项摘表
+                    // 自愈；仍在本地待推却未被拉回确认的记失败态
+                    // ＋通用原因，失败行显示、退避后自动重跑。
+                    // publish 优先级 failed 高于 synced；此处不设
+                    // syncedAccountIdThisLaunch，非手动 kick／退避
+                    // 定时器才能重跑（手动 force 本就先清该标记）。
+                    let remainingSaveIds = Set(BearySyncOutbox.load(accountId: run.accountId)
+                        .filter { $0.op == .save }.map { $0.entryId })
+                    let localPendingIds = Set(BearyEntrySyncStore.localOnlyEntries(accountId: run.accountId)
+                        .filter { !$0.isDeviceOnly }.compactMap { $0.id })
+                    let disposition = BearySyncOutbox.remainingSaveDisposition(
+                        remainingSaveIds: remainingSaveIds, localPendingIds: localPendingIds)
+                    if !disposition.stale.isEmpty {
+                        _ = BearySyncOutbox.clear(
+                            accountId: run.accountId, entryIds: disposition.stale, op: .save)
+                    }
+                    if disposition.unconfirmed.isEmpty {
+                        self.diaryFailedAccountId = nil
+                        self.diaryFailureReasonText = nil
+                        self.syncedAccountIdThisLaunch = run.accountId
+                    } else {
+                        self.diaryFailedAccountId = run.accountId
+                        self.diaryFailureReasonText = NSLocalizedString(
+                            "settings.sync.failure_reason_generic", comment: "")
+                        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                        if let retryAtMs = BearySyncOutbox.markFailure(
+                            accountId: run.accountId, entryIds: disposition.unconfirmed,
+                            error: "diary save not confirmed by fetch",
+                            nowMs: nowMs, jitterUnit: Double.random(in: 0...1)) {
+                            self.scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                        }
                     }
                     // 发布后补拉待办：本轮全量同步已拉回的篇不再待补拉——
                     // 把已在拉到集合里的待办摘掉（“同步中”后缀随之清掉，
