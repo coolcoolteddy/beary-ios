@@ -318,4 +318,73 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertEqual(store.files["entries/a.json"], plain)
         XCTAssertNil(store.files[remote])
     }
+
+    private func seedManifest() async throws {
+        var manifest = BearySyncEncryptionManifest()
+        manifest.encryption = BearySyncEncryptionMark(
+            keyID: cipher.keyID, migrationDone: true,
+            fileNamesEncrypted: true, startedAt: 1_700_000_000)
+        store.files[BearySyncEncryptionMigrationEngine.manifestPath] =
+            try cipher.encrypt(
+                JSONEncoder().encode(manifest),
+                logicalPath: BearySyncEncryptionMigrationEngine.manifestLogicalPath)
+    }
+
+    func testMigrateConflictingEncryptedCopiesPreserved() async throws {
+        let logical = "entries/2026-12/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        store.files = [
+            logical: try cipher.encrypt(
+                Data("{\"v\":1}".utf8), logicalPath: logical),
+            remote: try cipher.encrypt(
+                Data("{\"v\":2}".utf8), logicalPath: logical),
+        ]
+        do {
+            _ = try await engine.enable(
+                minimumDeviceVersion: "0.1", thisDeviceId: "self")
+            XCTFail("conflicting copies must throw")
+        } catch BearySyncEncryptionMigrationError.verificationFailed {
+            // Both copies preserved, neither overwritten or deleted.
+        }
+        XCTAssertNotNil(store.files[logical])
+        XCTAssertNotNil(store.files[remote])
+    }
+
+    func testDisableDoesNotOverwriteDifferentPlaintextTarget() async throws {
+        let logical = "entries/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let existing = Data("{\"v\":2}".utf8)
+        store.files = [
+            logical: existing,
+            remote: try cipher.encrypt(
+                Data("{\"v\":1}".utf8), logicalPath: logical),
+        ]
+        try await seedManifest()
+        do {
+            _ = try await engine.disable(
+                authorization: BearySyncEncryptionDisableAuthorization())
+            XCTFail("different target must throw")
+        } catch BearySyncEncryptionMigrationError.verificationFailed {
+            // Target and encrypted copy both preserved.
+        }
+        XCTAssertEqual(store.files[logical], existing)
+        XCTAssertNotNil(store.files[remote])
+    }
+
+    func testDisablePlainAtEncryptedNameDoesNotOverwriteTarget() async throws {
+        let logical = "entries/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let existing = Data("{\"v\":2}".utf8)
+        store.files = [logical: existing, remote: Data("{\"v\":1}".utf8)]
+        try await seedManifest()
+        do {
+            _ = try await engine.disable(
+                authorization: BearySyncEncryptionDisableAuthorization())
+            XCTFail("different target must throw")
+        } catch BearySyncEncryptionMigrationError.verificationFailed {
+            // Both plaintext copies preserved.
+        }
+        XCTAssertEqual(store.files[logical], existing)
+        XCTAssertNotNil(store.files[remote])
+    }
 }

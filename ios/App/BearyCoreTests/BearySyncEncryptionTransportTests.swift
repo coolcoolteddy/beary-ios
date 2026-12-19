@@ -128,12 +128,14 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
     private final class FakeFileClient: BearyRemoteFileClient {
         var store: [String: Data] = [:]
         var dirs: Set<String> = []
+        var mtimes: [String: Date] = [:]
         func propfind(path: String, completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void) {
             if let data = store[path] {
                 _ = data
                 completion(.success([BearyWebDAVResource(
                     href: path, etag: "etag",
-                    lastModified: Date(timeIntervalSince1970: 1_700_000_000),
+                    lastModified: mtimes[path]
+                        ?? Date(timeIntervalSince1970: 1_700_000_000),
                     isCollection: false)]))
                 return
             }
@@ -152,7 +154,8 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
                 } else {
                     resources.append(BearyWebDAVResource(
                         href: key, etag: "etag",
-                        lastModified: Date(timeIntervalSince1970: 1_700_000_000),
+                        lastModified: mtimes[key]
+                            ?? Date(timeIntervalSince1970: 1_700_000_000),
                         isCollection: false))
                 }
             }
@@ -357,6 +360,46 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             done.fulfill()
         }
         wait(for: [done], timeout: 5)
+    }
+
+    func testDecoratorEnabledWithoutKeyShardAndFileFailClosed() {
+        BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
+        let fake = FakeFileClient()
+        fake.dirs.insert("/Beary/entries/A")
+        fake.store["/Beary/entries/2026-12/e1.json"] = Data("{}".utf8)
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        for path in ["/Beary/entries/2026-12", "/Beary/entries/2026-12/e1.json"] {
+            let done = expectation(description: "fail closed \(path)")
+            client.propfind(path: path) { result in
+                if case .success = result { XCTFail("must fail closed: \(path)") }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+        }
+    }
+
+    func testDecoratorGetPrefersNewerLegacyCopy() {
+        BearySyncEncryption.isEnabled = true
+        let fake = FakeFileClient()
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        let path = "/Beary/entries/2026-12/e1.json"
+        let putDone = expectation(description: "put encrypted")
+        client.put(path: path, data: Data("{\"v\":1}".utf8),
+                   mimeType: "application/json", progress: nil) { _ in
+            putDone.fulfill()
+        }
+        wait(for: [putDone], timeout: 5)
+        // Older device re-pushes a newer plaintext-name copy.
+        let legacy = Data("{\"v\":2}".utf8)
+        fake.store[path] = legacy
+        fake.mtimes[path] = Date(timeIntervalSince1970: 1_800_000_000)
+        let getDone = expectation(description: "get newer legacy")
+        client.get(path: path) { result in
+            XCTAssertEqual(try? result.get(), legacy)
+            getDone.fulfill()
+        }
+        wait(for: [getDone], timeout: 5)
     }
 
     func testFileNameMappingRoundTripLegacyAndForeign() throws {

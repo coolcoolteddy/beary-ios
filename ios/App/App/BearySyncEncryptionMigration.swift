@@ -330,6 +330,27 @@ final class BearySyncEncryptionMigrationEngine {
         return BearySyncMigrationProgress(done: done, total: groups.count)
     }
 
+    /// 多份密文副本逐份解密比对：内容不一致即抛错保全全部
+    /// 副本（store 口无 mtime，分不出新旧，删任何一份都可能
+    /// 丢新内容）；一致才回明文供收敛删余。
+    private func verifiedPlaintext(
+        paths: [String], logicalPath: String,
+        decrypt: (Data) throws -> Data
+    ) async throws -> Data? {
+        var plaintext: Data?
+        for path in paths {
+            guard let data = try await store.get(path: path) else { continue }
+            let decrypted = try decrypt(data)
+            if let plaintext,
+               Self.sha256Hex(plaintext) != Self.sha256Hex(decrypted) {
+                throw BearySyncEncryptionMigrationError.verificationFailed(
+                    logicalPath: logicalPath)
+            }
+            plaintext = decrypted
+        }
+        return plaintext
+    }
+
     /// 单文件原子替换：传密文 -> 回读解密校验哈希 -> 清单落盘
     /// -> 删明文。任一步失败明文都在，续跑时两份都在则先校验
     /// 已传密文、合格直接收尾，不重传。
@@ -342,6 +363,13 @@ final class BearySyncEncryptionMigrationEngine {
             // 校验、清单落盘，再删旧名，任一步失败旧名都在。
             guard let data = try await store.get(path: encryptedPath) else { return }
             try checkHeaderKey(data, expected: cipher.keyID)
+            // 多份密文副本先比内容，不一致抛错保全，不覆盖删余。
+            guard let plain = try await verifiedPlaintext(
+                paths: group.encryptedPaths, logicalPath: logicalPath,
+                decrypt: { data in
+                    try self.checkHeaderKey(data, expected: self.cipher.keyID)
+                    return try self.cipher.decrypt(data, logicalPath: logicalPath)
+                }) else { return }
             let targetPath = cipher.remotePath(forLogicalPath: logicalPath)
             if encryptedPath == targetPath, group.encryptedPaths.count == 1 {
                 if manifest.files[logicalPath]?.remotePath != encryptedPath {
@@ -356,7 +384,6 @@ final class BearySyncEncryptionMigrationEngine {
                 }
                 return
             }
-            let plain = try cipher.decrypt(data, logicalPath: logicalPath)
             try await putVerified(plaintext: plain, logicalPath: logicalPath,
                                   with: cipher, manifest: &manifest,
                                   manifestCipher: cipher)
@@ -438,11 +465,20 @@ final class BearySyncEncryptionMigrationEngine {
             guard let plainPath = group.plainPath,
                   let data = try await store.get(path: plainPath) else { return }
             if plainPath != logicalPath {
-                try await store.put(path: logicalPath, data: data)
-                guard let readBack = try await store.get(path: logicalPath),
-                      Self.sha256Hex(readBack) == Self.sha256Hex(data) else {
-                    throw BearySyncEncryptionMigrationError.verificationFailed(
-                        logicalPath: logicalPath)
+                // 目标已有不同内容（另一份明文副本）：抛错保全
+                // 两份，不覆盖；内容相同则跳过上传直接收尾。
+                if let existing = try await store.get(path: logicalPath) {
+                    guard Self.sha256Hex(existing) == Self.sha256Hex(data) else {
+                        throw BearySyncEncryptionMigrationError.verificationFailed(
+                            logicalPath: logicalPath)
+                    }
+                } else {
+                    try await store.put(path: logicalPath, data: data)
+                    guard let readBack = try await store.get(path: logicalPath),
+                          Self.sha256Hex(readBack) == Self.sha256Hex(data) else {
+                        throw BearySyncEncryptionMigrationError.verificationFailed(
+                            logicalPath: logicalPath)
+                    }
                 }
                 manifest.files[logicalPath] = BearySyncManifestFileEntry(
                     remotePath: logicalPath,
@@ -465,14 +501,24 @@ final class BearySyncEncryptionMigrationEngine {
         }
         guard let ciphertext = try await store.get(path: encryptedPath) else { return }
         try checkHeaderKey(ciphertext, expected: cipher.keyID)
-        let plaintext = try cipher.decrypt(ciphertext, logicalPath: logicalPath)
+        // 多份密文副本先比内容，不一致抛错保全，不删余。
+        guard let plaintext = try await verifiedPlaintext(
+            paths: group.encryptedPaths, logicalPath: logicalPath,
+            decrypt: { data in
+                try self.checkHeaderKey(data, expected: self.cipher.keyID)
+                return try self.cipher.decrypt(data, logicalPath: logicalPath)
+            }) else { return }
         let plainHash = Self.sha256Hex(plaintext)
         let plainPath = logicalPath
 
         var verified = false
-        if group.plainPath == plainPath,
-           let existing = try await store.get(path: plainPath),
-           Self.sha256Hex(existing) == plainHash {
+        if let existing = try await store.get(path: plainPath) {
+            // 目标已有明文：相同是中断续跑收尾；不同是另一份
+            // 内容，抛错保全两份，不覆盖。
+            guard Self.sha256Hex(existing) == plainHash else {
+                throw BearySyncEncryptionMigrationError.verificationFailed(
+                    logicalPath: logicalPath)
+            }
             verified = true
         }
         if !verified {
@@ -550,13 +596,13 @@ final class BearySyncEncryptionMigrationEngine {
             return
         }
         // 新旧密文副本分类（中断续跑时两份并存）。
-        var newCopy: (path: String, data: Data)?
+        var newCopies: [(path: String, data: Data)] = []
         var oldCopies: [(path: String, data: Data)] = []
         for path in group.encryptedPaths {
             guard let data = try await store.get(path: path) else { continue }
             let headerKey = oldCipher.headerKeyID(data) ?? newCipher.headerKeyID(data)
             if headerKey == newCipher.keyID {
-                newCopy = (path, data)
+                newCopies.append((path, data))
             } else if headerKey == oldCipher.keyID {
                 oldCopies.append((path, data))
             } else {
@@ -564,18 +610,24 @@ final class BearySyncEncryptionMigrationEngine {
                     expected: oldCipher.keyID, found: headerKey ?? "unknown")
             }
         }
-        let plaintext: Data
-        if let newCopy {
-            plaintext = try newCipher.decrypt(newCopy.data, logicalPath: logicalPath)
-        } else if let firstOld = oldCopies.first {
-            plaintext = try oldCipher.decrypt(firstOld.data, logicalPath: logicalPath)
-        } else {
-            return
+        // 新旧副本逐份解密比对：不一致抛错保全，不覆盖删余。
+        var plaintext: Data?
+        for copy in newCopies + oldCopies {
+            let plain = try (newCopies.contains { $0.path == copy.path }
+                ? newCipher.decrypt(copy.data, logicalPath: logicalPath)
+                : oldCipher.decrypt(copy.data, logicalPath: logicalPath))
+            if let plaintext,
+               Self.sha256Hex(plaintext) != Self.sha256Hex(plain) {
+                throw BearySyncEncryptionMigrationError.verificationFailed(
+                    logicalPath: logicalPath)
+            }
+            plaintext = plain
         }
+        guard let plaintext else { return }
         let newPath = try await putVerified(plaintext: plaintext, logicalPath: logicalPath,
                                             with: newCipher, manifest: &manifest,
                                             manifestCipher: oldCipher)
-        for copy in oldCopies where copy.path != newPath {
+        for copy in oldCopies + newCopies where copy.path != newPath {
             try await store.delete(path: copy.path)
         }
         if let plainPath = group.plainPath, plainPath != newPath {
@@ -747,7 +799,11 @@ final class BearySyncEncryptionMigrationEngine {
                     ?? extraCipher?.logicalPath(forRemotePath: object.path)
                     ?? object.path
                 var group = groups[logicalPath] ?? FileGroup(logicalPath: logicalPath)
-                group.plainPath = object.path
+                // 两份明文副本并存时认明文名那份为组代表，另一
+                // 份由关闭搬回的目标存在性检查保全、不被覆盖。
+                if group.plainPath == nil || object.path == logicalPath {
+                    group.plainPath = object.path
+                }
                 groups[logicalPath] = group
             }
         }
