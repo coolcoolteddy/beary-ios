@@ -303,7 +303,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         let text = NSLocalizedString("settings.security.mcp_send_body", comment: "")
             + NSLocalizedString("settings.security.mcp_send_guide_url", comment: "")
             + "\n" + keyLine
-        UIPasteboard.general.string = text
+        BearyClipboard.copyLocalOnly(text)
         let copied = UIPasteboard.general.string == text
         if copied { BearyHaptics.selection() }
         flashSendPill(sender, success: copied)
@@ -327,20 +327,20 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     // MARK: - 接口地址／新 key 复制
 
     @objc private func endpointCopyTapped(_ sender: UIButton) {
-        UIPasteboard.general.string = NSLocalizedString("settings.security.mcp_endpoint", comment: "")
+        BearyClipboard.copyLocalOnly(NSLocalizedString("settings.security.mcp_endpoint", comment: ""))
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
 
     @objc private func freshKeyCopyTapped(_ sender: UIButton) {
         guard let freshKey = freshKey else { return }
-        UIPasteboard.general.string = freshKey
+        BearyClipboard.copyLocalOnly(freshKey)
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
 
     // MARK: - 新建／删除
 
     /// 新建 key：站内底 sheet 输入名字（默认“豆包”，留空也按默认建）
-    /// ＋选读写／只读，建好后当页展示只出现一次的完整 key。
+    /// ＋选只读（默认）／读写，建好后当页展示只出现一次的完整 key。
     @objc private func createTapped() {
         guard !isCreatingKey else { return }
         // MCP 建 key 是 Plus 权益：免费撞门直跳 Plus 页；存量 key
@@ -430,7 +430,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
 // ===== 新建 key 底 sheet（UI 审查第二轮 17：系统 alert 带输入框迁移）=====
 // 一张底 sheet 内完成：名称输入（预填默认名“豆包”，留空也按默认建）
-// ＋读写／只读两行选择，点行即按该 scope 建。无底部「取消」，
+// ＋只读（默认）／读写两行选择，点行即按该 scope 建。无底部「取消」，
 // 抓手下滑／遮罩点按即取消。结构仿 BearyInputSheet（滚动表单区＋
 // 底部固定卡、键盘顶升、进场聚焦）。
 
@@ -488,9 +488,10 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
         fieldContainer = container
         scrollContentView.addSubview(container)
 
-        // scope 选择：只读只能查、读写可改删（服务端按 scope 过滤工具）。
-        for (index, titleKey) in ["settings.security.mcp_create_write",
-                                  "settings.security.mcp_create_read"].enumerated() {
+        // scope 选择：默认只读在前（隐私优先，2026-12-19 Li 定），
+        // 读写须显式点选；只读只能查、读写可改删（服务端按 scope 过滤工具）。
+        for (index, titleKey) in ["settings.security.mcp_create_read",
+                                  "settings.security.mcp_create_write"].enumerated() {
             let row = BearySheetCardView.makeActionRow(
                 title: NSLocalizedString(titleKey, comment: ""),
                 textColor: BearyColors.ink, isSelected: false, isEnabled: true)
@@ -584,7 +585,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
     @objc private func scopeTapped(_ sender: UIButton) {
         guard !resolved else { return }
         resolved = true
-        let scope = sender.tag == 0 ? "write" : "read"
+        let scope = sender.tag == 0 ? "read" : "write"
         let name = nameField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let handler = onCreate
         dismiss(animated: BearyMotion.animated(true)) {
@@ -594,7 +595,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
 }
 
 extension BearyMCPCreateKeySheetViewController: UITextFieldDelegate {
-    /// 键盘 Return 只收键盘，建 key 仍须点读写／只读行选 scope。
+    /// 键盘 Return 只收键盘，建 key 仍须点只读／读写行选 scope。
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
         return false

@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 // O-2 拆分：震动／左滑／可见性／引用／折叠行高／游标翻页（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
@@ -88,6 +89,17 @@ enum BearyHaptics {
 
 // MARK: - 左滑删除小工厂（Messages 通知行／会话行、DM 会话行三处同形骨架收一处）
 // Notifications 变体（乐观删行＋失败回滚）与 Timeline 极简形（无震动／guard／a11y）各留，不收。
+/// App 主动复制统一走本机剪贴板（localOnly）：MCP key／恢复码／诊断
+/// 日志／反馈正文等不经通用剪贴板同步到其他设备（隐私优先，
+/// 2026-12-19 Li 定）。系统文本选择复制不在此列。
+enum BearyClipboard {
+    static func copyLocalOnly(_ text: String) {
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true])
+    }
+}
+
 enum BearySwipeActions {
     /// 左滑删除：onDelete 回 false（宿主已释放）时 done(false)、不震动；
     /// 否则震动＋删动作＋done(true)。删动作本身由调用方给：
