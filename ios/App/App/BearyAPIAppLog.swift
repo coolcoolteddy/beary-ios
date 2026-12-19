@@ -55,6 +55,26 @@ enum BearyAppLog {
         return try? Data(contentsOf: url)
     }
 
+    /// 备份排除标记本进程是否已补（仅 queue 上读写）：首写补一次
+    /// 覆盖旧版无标记文件即可，不必每写都 setResourceValues；
+    /// 新建与 trim 原子重写后仍各自补，标记不丢。
+    private static var didExcludeFromBackup = false
+
+    /// 返回是否补上：失败时调用方不置 didExcludeFromBackup，
+    /// 下次写重试，不因一次瞬时失败本进程内永久进备份。
+    @discardableResult
+    private static func excludeFromBackup(_ u: URL) -> Bool {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = u
+        do {
+            try mutable.setResourceValues(values)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// 调用方须在 queue 上（见 event）。
     private static func appendLine(_ line: String) {
         guard let data = line.data(using: .utf8) else { return }
@@ -65,13 +85,13 @@ enum BearyAppLog {
                 handle.write(data)
                 try? handle.close()
             }
+            if !didExcludeFromBackup {
+                didExcludeFromBackup = excludeFromBackup(u)
+            }
         } else {
             try? data.write(to: u, options: .atomic)
+            didExcludeFromBackup = excludeFromBackup(u)
         }
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var mutable = u
-        try? mutable.setResourceValues(values)
     }
 
     /// 调用方须在 queue 上（见 event）：超上限时保留后 512KB，从首个换行处起。
@@ -87,5 +107,7 @@ enum BearyAppLog {
         } else {
             try? Data(tail).write(to: u, options: .atomic)
         }
+        // atomic 重写会丢资源标记，重写后补回备份排除。
+        didExcludeFromBackup = excludeFromBackup(u)
     }
 }

@@ -178,7 +178,13 @@ enum BearyIconImages {
     /// （UIGraphicsImageRenderer），列表复用/重建时反复烧主线程；现按
     /// name#pointSize 缓存模板图（与卡片层既有 cache 同 key 口径）。
     /// 模板图颜色由使用方 tintColor 定，与深浅 trait 无关，缓存不跨 trait 失真。
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        // key 空间为图标名×尺寸档、本就有限；countLimit 只作后备上限，
+        // 防将来尺寸档增多时无界增长（与卡片层 cache 同口径）。
+        cache.countLimit = 300
+        return cache
+    }()
 
     static func image(named name: String, pointSize: CGFloat) -> UIImage? {
         let key = "\(name)#\(pointSize)" as NSString
