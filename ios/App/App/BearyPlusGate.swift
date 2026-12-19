@@ -102,9 +102,13 @@ enum BearyPlusGate {
     static func snapshotWithinGrace(plus: Bool?, plusUntil: Int?, plusFree: Bool?,
                                     plusSavedAtMs: Double?, nowMs: Double) -> Bool {
         // plusUntil 未过期／永久：到期时间本身就是确认，不看
-        // 快照年龄（年付／终身用户断网超 7 天不误杀）。
-        if let until = plusUntil {
-            return until >= permanentPlusUntilMs || Double(until) > nowMs
+        // 快照年龄（年付／终身用户断网超 7 天不误杀）。与
+        // plus／plusFree 是或的关系（注释口径）：plusUntil 已过期
+        // 但限免／授予仍在时不得短路成非 Plus，继续走下面的
+        // 快照年龄判定（2026-12-19 专家待定第 4 条）。
+        if let until = plusUntil,
+           until >= permanentPlusUntilMs || Double(until) > nowMs {
+            return true
         }
         guard let savedAt = plusSavedAtMs,
               nowMs - savedAt <= Double(offlineGraceDays) * 24 * 3600 * 1000,

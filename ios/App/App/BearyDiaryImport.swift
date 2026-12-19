@@ -1428,8 +1428,9 @@ enum BearyDiaryImport {
         // 去重键含正文哈希：同日同题不同文不误杀；id 索引防重导覆盖
         // 已编辑版（导入后改过标题/正文，去重键已变但 id 不变）。
         var existingByKey: [String: Entry] = [:]
+        var existingByLegacyKey: [String: Entry] = [:]
         var existingById: [String: Entry] = [:]
-        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byId: &existingById)
+        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byLegacyKey: &existingByLegacyKey, byId: &existingById)
         // 原 id → 实际落盘 id：新篇 imp_ id、去重命中已有篇 id。
         // 四类集合导完后按此映射改写 entryId 再合并。
         var sourceIdMap: [String: String] = [:]
@@ -1452,9 +1453,15 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
-            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
-            let id = entryId(dayKey: dayKey, title: title, content: content)
-            if let existing = existingById[id] ?? existingByKey[key] {
+            let fingerprint = attachmentFingerprint(parsed.photos)
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content,
+                                createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
+            let id = entryId(dayKey: dayKey, title: title, content: content,
+                             createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
+            let legacyHit = legacyDuplicate(existingById: existingById, existingByLegacyKey: existingByLegacyKey,
+                                            dayKey: dayKey, title: title, content: content,
+                                            parsed: parsed, fingerprint: fingerprint)
+            if let existing = existingById[id] ?? existingByKey[key] ?? legacyHit {
                 if let sourceEntryId = parsed.sourceEntryId,
                    let existingId = existing.id, !existingId.isEmpty {
                     sourceIdMap[sourceEntryId] = existingId
@@ -1515,7 +1522,7 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
-            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: uploaded.keys, imgDims: uploaded.dims) else {
+            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: uploaded.keys, imgDims: uploaded.dims, fingerprint: fingerprint) else {
                 outcome.failed += 1
                 reportProgress()
                 continue
@@ -1614,8 +1621,9 @@ enum BearyDiaryImport {
     static func previewForecast(entries: [ImportEntry], accountId: Int) -> PreviewForecast {
         var forecast = PreviewForecast(willImport: 0, duplicateSkipped: 0, otherSkipped: 0, photos: 0, photosNotImported: 0)
         var existingByKey: [String: Entry] = [:]
+        var existingByLegacyKey: [String: Entry] = [:]
         var existingById: [String: Entry] = [:]
-        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byId: &existingById)
+        indexExistingEntries(accountId: accountId, byKey: &existingByKey, byLegacyKey: &existingByLegacyKey, byId: &existingById)
         for parsed in entries {
             guard let dayKey = BearyBeijingDay.dayKey(ofMs: parsed.createdAtMs, tzName: parsed.tzName) else {
                 forecast.otherSkipped += 1
@@ -1627,9 +1635,15 @@ enum BearyDiaryImport {
                 forecast.otherSkipped += 1
                 continue
             }
-            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
-            let id = entryId(dayKey: dayKey, title: title, content: content)
-            if let existing = existingById[id] ?? existingByKey[key] {
+            let fingerprint = attachmentFingerprint(parsed.photos)
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content,
+                                createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
+            let id = entryId(dayKey: dayKey, title: title, content: content,
+                             createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
+            let legacyHit = legacyDuplicate(existingById: existingById, existingByLegacyKey: existingByLegacyKey,
+                                            dayKey: dayKey, title: title, content: content,
+                                            parsed: parsed, fingerprint: fingerprint)
+            if let existing = existingById[id] ?? existingByKey[key] ?? legacyHit {
                 let existingPhotoCount = (existing.images ?? []).count
                 let targetPhotoCount = min(maxPhotosPerEntry, parsed.photos.count)
                 guard targetPhotoCount > existingPhotoCount else {
@@ -1653,7 +1667,7 @@ enum BearyDiaryImport {
                 parsed: parsed, accountId: accountId, title: title, content: content,
                 dayKey: dayKey,
                 imageKeys: Array(repeating: "", count: min(maxPhotosPerEntry, parsed.photos.count)),
-                imgDims: [:])
+                imgDims: [:], fingerprint: fingerprint)
             if placeholder == nil {
                 forecast.otherSkipped += 1
                 continue
@@ -1668,8 +1682,11 @@ enum BearyDiaryImport {
     }
 
     /// 本机已有日记按去重键与 id 建索引（runImport／previewForecast
-    /// 同口径）；同键多篇时保留先到的一篇作补图目标。
-    private static func indexExistingEntries(accountId: Int, byKey: inout [String: Entry], byId: inout [String: Entry]) {
+    /// 同口径）；同键多篇时保留先到的一篇作补图目标。新键含时刻与
+    /// 附件指纹（2026-12-19 专家待定第 4 条：同日同题同文、不同
+    /// 时间／附件的多篇不再误合并）；旧键索引只作老导入篇的补图／
+    /// 跳过回落（见 legacyDuplicate 的守卫）。
+    private static func indexExistingEntries(accountId: Int, byKey: inout [String: Entry], byLegacyKey: inout [String: Entry], byId: inout [String: Entry]) {
         let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
         for entry in existing {
@@ -1680,22 +1697,70 @@ enum BearyDiaryImport {
                   let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
             let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
+            let fingerprint = (entry.images ?? []).sorted().joined(separator: ",")
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content,
+                                createdAtMs: createdAt, fingerprint: fingerprint)
             if byKey[key] == nil {
                 byKey[key] = entry
+            }
+            let legacyKey = legacyDedupeKey(dayKey: dayKey, title: title, content: content)
+            if byLegacyKey[legacyKey] == nil {
+                byLegacyKey[legacyKey] = entry
             }
         }
     }
 
-    private static func dedupeKey(dayKey: String, title: String, content: String) -> String {
+    /// 旧口径（日键＋标题＋正文哈希）命中回落：只认同一时刻的篇，
+    /// 且已有篇无图（补图场景）、本篇无图、本篇附件已全在已有篇
+    /// 里、或已有篇附件是本篇子集（部分图补齐）时才算同一篇；同刻不同附件且已有篇有图的是另一篇，不合并。
+    private static func legacyDuplicate(existingById: [String: Entry], existingByLegacyKey: [String: Entry],
+                                        dayKey: String, title: String, content: String,
+                                        parsed: ImportEntry, fingerprint: String) -> Entry? {
+        let legacyId = legacyEntryId(dayKey: dayKey, title: title, content: content)
+        let legacyKey = legacyDedupeKey(dayKey: dayKey, title: title, content: content)
+        guard let existing = existingById[legacyId] ?? existingByLegacyKey[legacyKey],
+              existing.createdAt == parsed.createdAtMs else { return nil }
+        let existingImages = Set(existing.images ?? [])
+        if existingImages.isEmpty || parsed.photos.isEmpty { return existing }
+        let parsedKeys = Set(fingerprint.split(separator: ",").map(String.init))
+        return parsedKeys.isSubset(of: existingImages) || existingImages.isSubset(of: parsedKeys) ? existing : nil
+    }
+
+    /// 附件指纹：各照片字节 SHA-256 hex（与媒体缓存内容哈希 key
+    /// 同口径）排序拼接；读不到的照片以 unreadable 占位（重导补图
+    /// 靠 legacyDuplicate 回落，不靠指纹命中）。
+    private static func attachmentFingerprint(_ photos: [PhotoSource]) -> String {
+        photos.map { photo in
+            guard let data = photo.loadData() else { return "unreadable" }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }.sorted().joined(separator: ",")
+    }
+
+    private static func dedupeKey(dayKey: String, title: String, content: String,
+                                  createdAtMs: Int, fingerprint: String) -> String {
+        let digest = SHA256.hash(data: Data(content.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return dayKey + "\n" + title + "\n" + hex + "\n" + String(createdAtMs) + "\n" + fingerprint
+    }
+
+    private static func legacyDedupeKey(dayKey: String, title: String, content: String) -> String {
         let digest = SHA256.hash(data: Data(content.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         return dayKey + "\n" + title + "\n" + hex
     }
 
-    /// 导入 id：imp_ + SHA-256（日键｜标题｜正文）前 24 位 hex——
-    /// 同一文件重导得同一 id，upsert 覆盖不重复。
-    private static func entryId(dayKey: String, title: String, content: String) -> String {
+    /// 导入 id：imp_ + SHA-256（日键｜标题｜正文｜时刻｜附件指纹）
+    /// 前 24 位 hex——同一文件重导得同一 id，upsert 覆盖不重复；
+    /// 同日同题同文不同时刻／附件的篇 id 不同，不互相覆盖。
+    private static func entryId(dayKey: String, title: String, content: String,
+                                createdAtMs: Int, fingerprint: String) -> String {
+        let raw = dayKey + "|" + title + "|" + content + "|" + String(createdAtMs) + "|" + fingerprint
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "imp_" + String(hex.prefix(24))
+    }
+
+    private static func legacyEntryId(dayKey: String, title: String, content: String) -> String {
         let raw = dayKey + "|" + title + "|" + content
         let digest = SHA256.hash(data: Data(raw.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
@@ -1703,9 +1768,9 @@ enum BearyDiaryImport {
     }
 
     /// 待导入篇 → 本地 Entry：只经 JSON 解码拼模型，不碰网络与服务端字段。
-    private static func makeEntry(parsed: ImportEntry, accountId: Int, title: String, content: String, dayKey: String, imageKeys: [String], imgDims: [String: [Int]]) -> Entry? {
+    private static func makeEntry(parsed: ImportEntry, accountId: Int, title: String, content: String, dayKey: String, imageKeys: [String], imgDims: [String: [Int]], fingerprint: String) -> Entry? {
         var dict: [String: Any] = [
-            "id": entryId(dayKey: dayKey, title: title, content: content),
+            "id": entryId(dayKey: dayKey, title: title, content: content, createdAtMs: parsed.createdAtMs, fingerprint: fingerprint),
             "author_id": accountId,
             "content": content,
             "created_at": parsed.createdAtMs,
