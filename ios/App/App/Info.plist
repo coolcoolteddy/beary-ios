@@ -54,7 +54,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Beary 需要使用生物识别（面容识别或触控 ID），以便解锁 App、查看暗格与上锁日记，并在导出含上锁日记时确认是你本人。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Beary 需要使用相机，以便为日记拍摄图片。</string>
+	<string>Beary 需要使用相机，以便为日记拍摄图片和扫描配对码。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Beary 需要使用语音识别，以便在手机上把语音日记转成文字。</string>
 	<key>NSMicrophoneUsageDescription</key>
