@@ -280,7 +280,7 @@ extension BearySettingsViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard locked > 0 else {
-                    self.startMarkdownExport(accountId: accountId, lockedVerified: false)
+                    self.presentMarkdownPhotoChoice(accountId: accountId, lockedVerified: false)
                     return
                 }
                 // 已有弹窗在途时 ConfirmSheet 会静默跳过、回调永不触发，
@@ -301,7 +301,7 @@ extension BearySettingsViewController {
                                 DispatchQueue.main.async {
                                     guard let self = self else { return }
                                     if granted {
-                                        self.startMarkdownExport(accountId: accountId, lockedVerified: true)
+                                        self.presentMarkdownPhotoChoice(accountId: accountId, lockedVerified: true)
                                     } else {
                                         self.finishMarkdownExportGate()
                                     }
@@ -328,10 +328,38 @@ extension BearySettingsViewController {
         markdownExportButton.accessibilityValue = nil
     }
 
-    private func startMarkdownExport(accountId: Int, lockedVerified: Bool) {
+    /// 照片定位选择（2026-12-19 Li 定）：默认剥定位 EXIF 在前，
+    /// 原图导出（保留定位）须显式点选；取消不导出。
+    private func presentMarkdownPhotoChoice(accountId: Int, lockedVerified: Bool) {
+        guard presentedViewController == nil else {
+            finishMarkdownExportGate()
+            return
+        }
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("settings.markdown_export.photo_choice_title", comment: ""),
+            message: NSLocalizedString("settings.markdown_export.photo_choice_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.photo_strip_gps", comment: ""), style: .default, handler: { [weak self] in
+                    self?.startMarkdownExport(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: false)
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.photo_keep_original", comment: ""), style: .default, handler: { [weak self] in
+                    self?.startMarkdownExport(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: true)
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
+                    self?.finishMarkdownExportGate()
+                }),
+            ],
+            onDismissWithoutAction: { [weak self] in
+                self?.finishMarkdownExportGate()
+            }
+        )
+    }
+
+    private func startMarkdownExport(accountId: Int, lockedVerified: Bool, keepOriginalPhotos: Bool) {
         importExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
         markdownExportButton.accessibilityValue = importExportDetailLabel.text
-        BearyMarkdownExport.exportAll(accountId: accountId, lockedVerified: lockedVerified) { [weak self] result in
+        BearyMarkdownExport.exportAll(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: keepOriginalPhotos) { [weak self] result in
             guard let self = self else { return }
             self.isMarkdownExporting = false
             self.markdownExportButton.isEnabled = true
