@@ -877,32 +877,89 @@ enum BearyChristmasHat {
     }
 }
 
-/// 圣诞积雪（2026-12-16 Li 定 v7 深／v8 浅）：节日期间日期整块、
-/// 底栏胶囊与右下「+」顶一层厚雪堆（2026-12-16 晚优化：
-/// 按 v7/v8 预览加厚多峰、上下描边、底部浅蓝阴影、两端垂边；
-/// 「+」用专用雪团 christmas_snow_fab 不拉伸），雪花飘 7 秒停。
-/// 判定与圣诞帽同源（BearyChristmasHat.isChristmasPeriod，含开发者
-/// 「节日期间」开关）；过期自动恢复。积雪是正式资产
-/// christmas_snow_cap（深浅两版、中间可拉伸），雪花用官方圣诞
-/// 表情 snowflakecrystal 静帧。减动效只留静态积雪、不飘雪花。
-/// 三方合版（主代理＋DeepSeek 1214＋Gemini Argon）：积雪层不挡
-/// 触摸、回前台／跨天重算、雪花与节日飘落互斥、单次冷启动只飘
-/// 一轮，滑动／点按可收掉本轮。
-final class BearyChristmasSnowCapView: UIImageView {
-    init(frame: CGRect, fab: Bool = false) {
+/// 圣诞积雪（2026-12-16 Li 定，2026-12-19 改实时计算）：节日期间
+/// 日期标题块、本月篇数、底栏胶囊与右下「+」顶一层薄雪，雪花飘
+/// 7 秒停。判定与圣诞帽同源（BearyChristmasHat.isChristmasPeriod，
+/// 含开发者「节日期间」开关）；过期自动恢复。雪不再用资产图贴：
+/// 静态图底边波浪与目标轮廓无关会悬空，贴上会形变的玻璃「+」钮
+/// 还会盖住按钮。改 UIView＋三层 CAShapeLayer（雪面填充、底部
+/// 浅蓝影带、描边）按当前 bounds 现算——顶边脊线 7 个归一化控制
+/// 点 Catmull-Rom 采样（四处各一套固定种子、峰位偏置、两端收尖，
+/// 不对称、不用随机），底边贴目标轮廓（「+」贴圆顶弧、横条贴顶
+/// 边线且两端垂边包端头），几何上不悬空、不盖钮。雪色取自原批准
+/// 资产取样（浅：白面／#D3E8F6 影带／#83B3D5 描边；深：#EEF6FC
+/// 面／#B9D4EA 影带），深浅色按 trait 现取。减动效只留静态贴合
+/// 积雪、不飘雪花、也不演形变。积雪层不挡触摸、回前台／跨天重算。
+enum BearySnowCapStyle {
+    case title
+    case stats
+    case capsule
+    case fab
+
+    /// 脊线控制点（横向位置、雪厚占比，均归一化）：单脊缓起伏、
+    /// 峰位偏置、两端收尖垂边；四套固定种子互不对称。
+    var controlPoints: [(x: CGFloat, thickness: CGFloat)] {
+        switch self {
+        case .title:
+            return [(0, 0.12), (0.18, 0.62), (0.36, 1.0), (0.55, 0.88),
+                    (0.72, 0.78), (0.88, 0.46), (1, 0.10)]
+        case .stats:
+            return [(0, 0.10), (0.15, 0.42), (0.32, 0.66), (0.50, 0.78),
+                    (0.68, 1.0), (0.86, 0.56), (1, 0.12)]
+        case .capsule:
+            return [(0, 0.12), (0.17, 0.58), (0.35, 0.95), (0.52, 0.86),
+                    (0.70, 0.76), (0.87, 0.44), (1, 0.10)]
+        case .fab:
+            return [(0, 0.16), (0.16, 0.55), (0.34, 0.82), (0.52, 0.92),
+                    (0.68, 1.0), (0.85, 0.62), (1, 0.18)]
+        }
+    }
+}
+
+final class BearyChristmasSnowCapView: UIView {
+    private let style: BearySnowCapStyle
+    /// 底边压进目标的量：横条为顶边线下垂边深度，「+」为圆顶
+    /// 埋进本视图底边的量，几何由此反推目标轮廓位置。
+    private let overlap: CGFloat
+    /// 「+」圆直径（仅 fab 样式用），圆顶弧半径取其一半。
+    private let targetDiameter: CGFloat
+
+    private let fillLayer = CAShapeLayer()
+    private let shadowBandLayer = CAShapeLayer()
+    private let strokeLayer = CAShapeLayer()
+    private var lastLayoutSize: CGSize = .zero
+
+    // 「+」形变状态：squash 按下 0→0.3（峰压矮、雪随玻璃胀宽），
+    // lag 为拖动时峰位滞后偏移（±3pt 内）；松手弹簧回 0、阻尼
+    // 0.7，雪全程贴住圆面、不滞空（2026-12-19 Li 定版）。
+    private var squash: CGFloat = 0
+    private var squashVelocity: CGFloat = 0
+    private var squashTarget: CGFloat = 0
+    private var lag: CGFloat = 0
+    private var lagVelocity: CGFloat = 0
+    private var lagTarget: CGFloat = 0
+    private var displayLink: CADisplayLink?
+    private var lastTickTime: CFTimeInterval = 0
+
+    init(frame: CGRect, style: BearySnowCapStyle, overlap: CGFloat,
+         targetDiameter: CGFloat = 0) {
+        self.style = style
+        self.overlap = overlap
+        self.targetDiameter = targetDiameter
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        contentMode = .scaleToFill
-        if fab {
-            image = UIImage(named: "christmas_snow_fab")
-        } else {
-            let capInset: CGFloat = 28
-            image = UIImage(named: "christmas_snow_cap")?
-                .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: capInset, bottom: 0, right: capInset),
-                                resizingMode: .stretch)
+        backgroundColor = .clear
+        clipsToBounds = false
+        for shapeLayer in [fillLayer, shadowBandLayer, strokeLayer] {
+            shapeLayer.lineJoin = .round
+            shapeLayer.lineCap = .round
+            layer.addSublayer(shapeLayer)
         }
+        strokeLayer.fillColor = UIColor.clear.cgColor
+        strokeLayer.lineWidth = 1
+        applyColors()
         refresh()
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh),
@@ -921,6 +978,7 @@ final class BearyChristmasSnowCapView: UIImageView {
     }
 
     deinit {
+        displayLink?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -934,17 +992,45 @@ final class BearyChristmasSnowCapView: UIImageView {
             return
         }
         isHidden = !BearyChristmasHat.isChristmasPeriod
+        if isHidden { resetDeformation() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 静止零重绘：只在 bounds 真变时重算路径（形变帧另走
+        // CADisplayLink，且只在形变约 0.35s 内逐帧）。
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
+        rebuildPaths()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
+            applyColors()
+        }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { resetDeformation() }
     }
 
     /// 贴到目标顶边：左右与目标对齐（可内缩），底边压进目标
-    /// overlap pt 顺弧垂边；宿主须是目标的祖先且不裁剪顶边。
+    /// overlap pt 顺轮廓垂边；宿主须是目标的祖先且不裁剪顶边。
+    /// fab 样式另挂目标的 touchDown／drag／up 自己演形变——玻璃
+    /// interactive 形变在钮内部、bounds 不变，雪只能靠触摸事件
+    /// 同步跟随，挂法不拦截钮自身 target。
     @discardableResult
     static func install(on target: UIView, in host: UIView,
                         height: CGFloat, overlap: CGFloat,
                         horizontalInset: CGFloat = 0,
-                        fab: Bool = false,
-                        fixedWidth: CGFloat? = nil) -> BearyChristmasSnowCapView {
-        let cap = BearyChristmasSnowCapView(frame: .zero, fab: fab)
+                        style: BearySnowCapStyle,
+                        fixedWidth: CGFloat? = nil,
+                        targetDiameter: CGFloat = 0) -> BearyChristmasSnowCapView {
+        let cap = BearyChristmasSnowCapView(frame: .zero, style: style,
+                                            overlap: overlap,
+                                            targetDiameter: targetDiameter)
         cap.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(cap)
         var constraints = [
@@ -963,7 +1049,255 @@ final class BearyChristmasSnowCapView: UIImageView {
             ]
         }
         NSLayoutConstraint.activate(constraints)
+        if style == .fab, let control = target as? UIControl {
+            control.addTarget(cap, action: #selector(fabTouchDown(_:event:)),
+                              for: .touchDown)
+            control.addTarget(cap, action: #selector(fabTouchDrag(_:event:)),
+                              for: [.touchDragInside, .touchDragOutside])
+            control.addTarget(cap, action: #selector(fabTouchEnd(_:event:)),
+                              for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        }
         return cap
+    }
+
+    // MARK: - 颜色（深浅色按 trait 现取）
+
+    private func applyColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        fillLayer.fillColor = (dark
+            ? UIColor(red: 238 / 255, green: 246 / 255, blue: 252 / 255, alpha: 1)
+            : UIColor.white).cgColor
+        shadowBandLayer.fillColor = (dark
+            ? UIColor(red: 185 / 255, green: 212 / 255, blue: 234 / 255, alpha: 1)
+            : UIColor(red: 211 / 255, green: 232 / 255, blue: 246 / 255, alpha: 1)).cgColor
+        strokeLayer.strokeColor = UIColor(red: 131 / 255, green: 179 / 255,
+                                          blue: 213 / 255, alpha: 1).cgColor
+    }
+
+    // MARK: - 几何（脊线采样＋底边贴轮廓）
+
+    /// 7 控制点 Catmull-Rom 采样出脊线雪厚剖面（归一化）。
+    private func ridgeSamples() -> [(x: CGFloat, thickness: CGFloat)] {
+        let points = style.controlPoints
+        let subdivisions = 10
+        var samples: [(x: CGFloat, thickness: CGFloat)] = []
+        for index in 0..<(points.count - 1) {
+            let p0 = points[max(index - 1, 0)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(index + 2, points.count - 1)]
+            for step in 0..<subdivisions {
+                let t = CGFloat(step) / CGFloat(subdivisions)
+                let t2 = t * t
+                let t3 = t2 * t
+                func catmullRom(_ a: CGFloat, _ b: CGFloat,
+                                _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                    0.5 * (2 * b + (-a + c) * t
+                           + (2 * a - 5 * b + 4 * c - d) * t2
+                           + (-a + 3 * b - 3 * c + d) * t3)
+                }
+                samples.append((x: catmullRom(p0.x, p1.x, p2.x, p3.x),
+                                thickness: max(catmullRom(p0.thickness, p1.thickness,
+                                                          p2.thickness, p3.thickness), 0.02)))
+            }
+        }
+        if let last = points.last { samples.append(last) }
+        return samples
+    }
+
+    private func rebuildPaths() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+        for shapeLayer in [fillLayer, shadowBandLayer, strokeLayer] {
+            shapeLayer.frame = bounds
+            shapeLayer.contentsScale = scale
+        }
+        if style == .fab {
+            rebuildFabPaths()
+        } else {
+            rebuildBarPaths()
+        }
+    }
+
+    /// 横条（标题块／篇数／底栏胶囊）：底边贴目标顶边线，两端
+    /// 垂边下探包住端头，脊线在底边之上按雪厚剖面隆起。
+    private func rebuildBarPaths() {
+        let width = bounds.width
+        let baseY = bounds.height - overlap
+        let maxThickness = max(baseY - 2.5, 6)
+        let droopMax = max(overlap - 1, 0)
+        var ridge: [CGPoint] = []
+        var bottom: [CGPoint] = []
+        var bandTop: [CGPoint] = []
+        for sample in ridgeSamples() {
+            let x = sample.x * width
+            // 两端 10% 区间内底边平滑下探垂边，中段严贴顶边线。
+            let edgeDistance = min(sample.x, 1 - sample.x)
+            let edgeFactor = max(0, (0.10 - edgeDistance) / 0.10)
+            let bottomY = baseY + droopMax * edgeFactor * edgeFactor
+            let thickness = sample.thickness * maxThickness
+            ridge.append(CGPoint(x: x, y: bottomY - thickness))
+            bottom.append(CGPoint(x: x, y: bottomY))
+            bandTop.append(CGPoint(x: x, y: bottomY - min(thickness * 0.38, 5)))
+        }
+        applyPaths(ridge: ridge, bottom: bottom, bandTop: bandTop)
+    }
+
+    /// 「+」：底边贴圆顶弧（半径＝钮半径，覆盖 ±84°，两端垂在
+    /// 圆两侧）；按下时弧随玻璃胀宽（横 +10%／纵 +6%，胀幅须
+    /// 真机对）、雪厚被 squash 压矮，峰位带 lag 滞后，底边始终
+    /// 贴在形变后的轮廓上，不悬空、不盖住「+」。
+    private func rebuildFabPaths() {
+        let radius = targetDiameter / 2
+        guard radius > 0 else { return }
+        let center = CGPoint(x: bounds.width / 2,
+                             y: bounds.height - overlap + radius)
+        let maxThickness = max(bounds.height - overlap - 4, 6)
+        let radiusX = radius * (1 + squash * 0.33)
+        let radiusY = radius * (1 + squash * 0.20)
+        let halfSweep: CGFloat = 84 * .pi / 180
+        var ridge: [CGPoint] = []
+        var bottom: [CGPoint] = []
+        var bandTop: [CGPoint] = []
+        for sample in ridgeSamples() {
+            let angle = (sample.x * 2 - 1) * halfSweep
+            let thickness = sample.thickness * maxThickness * (1 - squash)
+            let band = min(thickness * 0.38, 5)
+            // 峰位滞后：脊线横向偏移在中段最大、两端归零，底边不偏。
+            let lagShift = lag * sin(sample.x * .pi)
+            bottom.append(CGPoint(x: center.x + radiusX * sin(angle),
+                                  y: center.y - radiusY * cos(angle)))
+            bandTop.append(CGPoint(x: center.x + (radiusX + band) * sin(angle),
+                                   y: center.y - (radiusY + band) * cos(angle)))
+            ridge.append(CGPoint(x: center.x + (radiusX + thickness) * sin(angle) + lagShift,
+                                 y: center.y - (radiusY + thickness) * cos(angle)))
+        }
+        applyPaths(ridge: ridge, bottom: bottom, bandTop: bandTop)
+    }
+
+    private func applyPaths(ridge: [CGPoint], bottom: [CGPoint], bandTop: [CGPoint]) {
+        let outline = UIBezierPath()
+        outline.move(to: ridge[0])
+        for point in ridge.dropFirst() { outline.addLine(to: point) }
+        for point in bottom.reversed() { outline.addLine(to: point) }
+        outline.close()
+        fillLayer.path = outline.cgPath
+        strokeLayer.path = outline.cgPath
+
+        let band = UIBezierPath()
+        band.move(to: bottom[0])
+        for point in bottom.dropFirst() { band.addLine(to: point) }
+        for point in bandTop.reversed() { band.addLine(to: point) }
+        band.close()
+        shadowBandLayer.path = band.cgPath
+    }
+
+    // MARK: - 「+」形变（触摸驱动＋弹簧积分）
+
+    @objc private func fabTouchDown(_ sender: UIControl, event: UIEvent) {
+        guard !isHidden, !UIAccessibility.isReduceMotionEnabled else { return }
+        squashTarget = 0.3
+        updateLagTarget(sender, event: event)
+        startDisplayLink()
+    }
+
+    @objc private func fabTouchDrag(_ sender: UIControl, event: UIEvent) {
+        guard !isHidden, !UIAccessibility.isReduceMotionEnabled else { return }
+        updateLagTarget(sender, event: event)
+        startDisplayLink()
+    }
+
+    @objc private func fabTouchEnd(_ sender: UIControl, event: UIEvent) {
+        squashTarget = 0
+        lagTarget = 0
+        if !UIAccessibility.isReduceMotionEnabled { startDisplayLink() }
+    }
+
+    /// 手指偏离钮心越远峰位滞后越多（反向、±3pt 封顶），像雪
+    /// 被拖着走慢半拍；松手 lag 随弹簧回 0。
+    private func updateLagTarget(_ sender: UIControl, event: UIEvent) {
+        guard let touch = event.touches(for: sender)?.first else { return }
+        let location = touch.location(in: sender)
+        let offset = (location.x - sender.bounds.midX) / max(sender.bounds.width / 2, 1)
+        lagTarget = -min(max(offset, -1), 1) * 3
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        lastTickTime = 0
+        let link = CADisplayLink(target: SnowCapDisplayLinkProxy(cap: self),
+                                 selector: #selector(SnowCapDisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    private func resetDeformation() {
+        stopDisplayLink()
+        squash = 0
+        squashVelocity = 0
+        squashTarget = 0
+        lag = 0
+        lagVelocity = 0
+        lagTarget = 0
+        if bounds.width > 0 { rebuildPaths() }
+    }
+
+    fileprivate func displayLinkTick(_ link: CADisplayLink) {
+        if UIAccessibility.isReduceMotionEnabled {
+            resetDeformation()
+            return
+        }
+        let dt: CGFloat
+        if lastTickTime > 0 {
+            dt = min(CGFloat(link.timestamp - lastTickTime), 1.0 / 30.0)
+        } else {
+            dt = 1.0 / 60.0
+        }
+        lastTickTime = link.timestamp
+        // 半隐式欧拉弹簧积分：squash 角频 16、lag 角频 12（滞后
+        // 更软），阻尼比同为 0.7，形变约 0.35s 收稳后停表。
+        func spring(value: inout CGFloat, velocity: inout CGFloat,
+                    target: CGFloat, omega: CGFloat) {
+            let acceleration = omega * omega * (target - value)
+                - 2 * 0.7 * omega * velocity
+            velocity += acceleration * dt
+            value += velocity * dt
+        }
+        spring(value: &squash, velocity: &squashVelocity, target: squashTarget, omega: 16)
+        spring(value: &lag, velocity: &lagVelocity, target: lagTarget, omega: 12)
+        squash = min(max(squash, -0.05), 0.38)
+        lag = min(max(lag, -3.5), 3.5)
+        rebuildPaths()
+        let settled = abs(squash - squashTarget) < 0.001 && abs(squashVelocity) < 0.01
+            && abs(lag - lagTarget) < 0.01 && abs(lagVelocity) < 0.05
+        if settled {
+            squash = squashTarget
+            lag = lagTarget
+            squashVelocity = 0
+            lagVelocity = 0
+            rebuildPaths()
+            stopDisplayLink()
+        }
+    }
+}
+
+/// CADisplayLink 强引用 target：经弱引用代理转发，积雪层可正常
+/// 释放、不成环。
+private final class SnowCapDisplayLinkProxy: NSObject {
+    private weak var cap: BearyChristmasSnowCapView?
+
+    init(cap: BearyChristmasSnowCapView) {
+        self.cap = cap
+        super.init()
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        cap?.displayLinkTick(link)
     }
 }
 
