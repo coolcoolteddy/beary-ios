@@ -1598,3 +1598,36 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
     }
 
 }
+
+
+final class BearyDiaryImportDesensitizeTests: XCTestCase {
+    func testMaskedLinesKeepOnlyStructure() {
+        let result = BearyDiaryImportDesensitize.desensitize(lines: [
+            "2026/12/9",
+            "时间：21:33",
+            "心情：开心",
+            "地点：宁波",
+            "#旅行",
+            "### 看海",
+            "> 引用原文",
+            "今天去了海边",
+            "",
+        ])
+        XCTAssertEqual(result.desensitizedLines, [
+            "2026/12/9",
+            "时间：21:33",
+            "心情：[正文]",
+            "地点：[正文]",
+            "#[正文]",
+            "### [正文]",
+            "> [正文]",
+            "[正文]",
+            "",
+        ])
+        XCTAssertEqual(result.lineCount, 9)
+        let joined = result.sentLines.joined(separator: "\n")
+        for leaked in ["开心", "宁波", "旅行", "看海", "引用原文", "海边"] {
+            XCTAssertFalse(joined.contains(leaked), "脱敏后不应含原文：\(leaked)")
+        }
+    }
+}

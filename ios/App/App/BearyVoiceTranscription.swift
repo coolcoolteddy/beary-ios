@@ -967,6 +967,15 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     private func startTranscription(mode: BearyTranscriptService.Mode = .onDevice) {
+        // 云端统一门：自动续跑（configure／pollBusy）也走这里，撤销同意后
+        // 不再上传录音段；用户再点精修会重新弹同意框。
+        if mode == .cloud, !BearyTranscriptConsent.hasConsented(accountId: accountId) {
+            record.state = .failed
+            record.failureCode = "other"
+            persist()
+            refresh()
+            return
+        }
         guard let key = key, let audioURL = audioURL else {
             // 录音项已撤但行还挂着：说清，不许点按静默无反应。
             record.state = .failed
