@@ -54,6 +54,8 @@ enum BearyProfilePersonalLogic {
             guard entry.placeholder != true else { return false }
             guard !entry.isArchived else { return false }
             guard !entry.isFaceLocked else { return false }
+            // 示例篇不进统计/回顾（与 BearySampleDiaries 注释口径一致）。
+            guard !["sample-1", "sample-2", "sample-3"].contains(id) else { return false }
             if isOwn { return true }
             // 他人态只认公开篇。
             // 当前调用链（个人模块语料仅本人页拉取、他人页模块不拉语料；作者
@@ -368,6 +370,16 @@ enum BearyProfilePersonalLogic {
         "首先", "其次", "最后", "总共", "其实", "特别", "非常", "很", "太", "更", "最",
         "一个", "这个", "那个", "这里", "那里", "这样", "那样", "怎么", "什么", "谁",
         "哪", "吗", "吧", "呢", "啊", "呀", "哦", "嗯", "哈哈",
+        // 英文高频功能词（小写形，判定前先折叠大小写）：只拦虚词，
+        // May/Will 等可作实词/人名者不拦。
+        "the", "and", "for", "with", "that", "this", "from", "have", "has",
+        "had", "was", "were", "are", "but", "not", "you", "your", "yours",
+        "she", "her", "hers", "him", "his", "they", "them", "their",
+        "what", "when", "where", "which", "who", "whom", "how", "all",
+        "any", "can", "could", "would", "should", "just", "than",
+        "then", "there", "here", "into", "over", "under", "about", "after",
+        "before", "because", "very", "too", "also", "only", "more", "most",
+        "some", "such", "own", "same", "once", "again", "out", "off",
     ]
 
     // MARK: - 词汇指纹
@@ -432,7 +444,9 @@ enum BearyProfilePersonalLogic {
             var entryCounts: [String: Int] = [:]
             tokenizer.string = content
             tokenizer.enumerateTokens(in: content.startIndex..<content.endIndex) { range, _ in
-                let token = String(content[range])
+                let rawToken = String(content[range])
+                // 纯 ASCII 词折叠大小写再计（The/the 同词）；中文不变。
+                let token = rawToken.allSatisfy({ $0.isASCII }) ? rawToken.lowercased() : rawToken
                 order += 1
                 guard isCountableWord(token) else { return true }
                 if firstSeen[token] == nil { firstSeen[token] = order }

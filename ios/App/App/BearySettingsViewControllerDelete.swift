@@ -149,8 +149,8 @@ extension BearySettingsViewController {
     /// 单桶（-1）全部日记数据/附属/缓存/30 天旧桶备份：扫
     /// Application Support 顶层、按文件名前缀删（目录整删）。
     /// 返回删失败的条目数（0 为全清）。UserDefaults 只清日记相关
-    /// 键，账号/会员/设置键不动。共享媒体目录（内容寻址）不在
-    /// 清单内，未清——是否连带清待定，见报告。
+    /// 键，账号/会员/设置键不动。共享媒体目录（icloud-media，
+    /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     private static func clearSingleBucketLocalData() -> Int {
         var failures = 0
         let filePrefixes = [
@@ -178,6 +178,7 @@ extension BearySettingsViewController {
             "beary_detail_cache_-1",
             "beary_search_cache_-1",
             "beary_profile_cache_-1",
+            "icloud-media",
         ]
         if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {

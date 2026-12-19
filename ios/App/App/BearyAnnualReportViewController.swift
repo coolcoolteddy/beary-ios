@@ -666,14 +666,20 @@ struct AnnualReportData {
         bestWeekday = total > 0 ? weekdays.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset }) : nil
         worstWeekday = total > 0 ? weekdays.enumerated().min(by: { $0.element < $1.element }).map({ $0.offset }) : nil
 
-        // v6 冷知识 1：正文里「！」的总次数（只计全角感叹号）。
-        exclamationCount = yearEntries.reduce(0) { $0 + ($1.content ?? "").filter({ $0 == "！" }).count }
+        // v6 冷知识 1：正文里感叹号的总次数（全角「！」与半角「!」都计）。
+        exclamationCount = yearEntries.reduce(0) { $0 + ($1.content ?? "").filter({ $0 == "！" || $0 == "!" }).count }
 
-        // v6 冷知识 3：最长的一句话（去 [mood:]/[gif:] 记号后，按 。！？；… 与换行断句）。
+        // v6 冷知识 3：最长的一句话（去 [mood:]/[gif:] 记号后，按 。！？；…、
+        // 半角 !?; 与换行断句；半角句点只在后跟空白/行尾且前非数字时断，
+        // 防小数/版本号/URL 被切碎）。
         var bestSentence: SentenceInfo?
+        let halfStop = try? NSRegularExpression(pattern: "(?<!\\d)\\.(?=\\s|$)")
         for entry in yearEntries {
-            let plain = BearyText.plainTextWithoutInlineTokens(entry.content ?? "")
-            let pieces = plain.components(separatedBy: CharacterSet(charactersIn: "。！？；…\n"))
+            var plain = BearyText.plainTextWithoutInlineTokens(entry.content ?? "")
+            if let halfStop {
+                plain = halfStop.stringByReplacingMatches(in: plain, range: NSRange(plain.startIndex..., in: plain), withTemplate: "\n")
+            }
+            let pieces = plain.components(separatedBy: CharacterSet(charactersIn: "。！？；…!?;\n"))
             for piece in pieces {
                 let text = piece.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { continue }
