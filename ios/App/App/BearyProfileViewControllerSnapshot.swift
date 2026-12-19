@@ -132,11 +132,12 @@ extension BearyProfileViewController {
         guard isOwnProfile, let bucket = profileCacheBucket(),
               let accountId = SessionManager.shared.currentUser?.id else { return }
         let visible = BearyProfilePersonalLogic.visibleEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        let stats = BearyProfilePersonalLogic.writingStats(entries: visible, now: Date(), calendar: BearyProfilePersonalLogic.reviewCalendar(entries: visible))
+        let countable = BearyProfilePersonalLogic.countableEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        let stats = BearyProfilePersonalLogic.writingStats(entries: countable, now: Date(), calendar: BearyProfilePersonalLogic.reviewCalendar(entries: countable))
         // 那年今日快照条目：今天按查看设备时区，各篇按各篇时区（v28 §二）。
         let history = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
         var yearCounts: [String: Int] = [:]
-        for entry in visible {
+        for entry in countable {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             // 年份计数按各篇自身时区（与 renderYear 的 yearEntries 同口径）。
@@ -161,8 +162,8 @@ extension BearyProfileViewController {
             yearCounts: yearCounts,
             thisDayYear: history?.year,
             thisDayEntries: history?.entries ?? [],
-            dayCounts: BearyHeatmapView.allDayCounts(from: visible),
-            earliestMs: visible.compactMap({ $0.createdAt }).min()
+            dayCounts: BearyHeatmapView.allDayCounts(from: countable),
+            earliestMs: countable.compactMap({ $0.createdAt }).min()
         )
         BearyProfileStatsCache.save(bucket: bucket, snapshot: snap)
     }

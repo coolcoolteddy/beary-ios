@@ -532,12 +532,14 @@ struct AnnualReportData {
             if let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
                 lateDaySet.insert(day)
             }
-            if let current = latest {
-                if minutes > current.minutes || (minutes == current.minutes && createdAt > (current.entry.createdAt ?? 0)) {
+            if !entry.isFaceLocked {
+                if let current = latest {
+                    if minutes > current.minutes || (minutes == current.minutes && createdAt > (current.entry.createdAt ?? 0)) {
+                        latest = (entry, date, minutes)
+                    }
+                } else {
                     latest = (entry, date, minutes)
                 }
-            } else {
-                latest = (entry, date, minutes)
             }
         }
         if let latest = latest {
@@ -549,7 +551,7 @@ struct AnnualReportData {
         // 字数：正文 content.count，标题不计；最短／最长只算写了字的篇。
         var chars = 0
         var withText: [(entry: Entry, count: Int, date: Date)] = []
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             let count = BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
             chars += count
             if count > 0, let createdAt = entry.createdAt {
@@ -557,7 +559,8 @@ struct AnnualReportData {
             }
         }
         totalChars = chars
-        averageCharsPerEntry = total > 0 ? Int((Double(chars) / Double(total)).rounded()) : 0
+        let unlockedCount = yearEntries.filter { !$0.isFaceLocked }.count
+        averageCharsPerEntry = unlockedCount > 0 ? Int((Double(chars) / Double(unlockedCount)).rounded()) : 0
         shortestChars = withText.map({ $0.count }).min() ?? 0
         if let longest = withText.max(by: { a, b in
             if a.count != b.count { return a.count < b.count }
@@ -604,7 +607,7 @@ struct AnnualReportData {
         var moodCounts: [String: Int] = [:]
         var moodFirstSeen: [String: Int] = [:]
         var moodOrder = 0
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             guard let key = BearyText.firstMoodKey(in: entry.content ?? "") else { continue }
             moodOrder += 1
             if moodFirstSeen[key] == nil { moodFirstSeen[key] = moodOrder }
@@ -633,7 +636,7 @@ struct AnnualReportData {
         seasonCounts = seasons
 
         // 今年第一篇与最后一篇（按 createdAt）。
-        let dated = yearEntries.compactMap { entry -> (entry: Entry, date: Date)? in
+        let dated = yearEntries.filter { !$0.isFaceLocked }.compactMap { entry -> (entry: Entry, date: Date)? in
             guard let createdAt = entry.createdAt else { return nil }
             return (entry, Date(millisecondsSince1970: createdAt))
         }
@@ -667,14 +670,14 @@ struct AnnualReportData {
         worstWeekday = total > 0 ? weekdays.enumerated().min(by: { $0.element < $1.element }).map({ $0.offset }) : nil
 
         // v6 冷知识 1：正文里感叹号的总次数（全角「！」与半角「!」都计）。
-        exclamationCount = yearEntries.reduce(0) { $0 + ($1.content ?? "").filter({ $0 == "！" || $0 == "!" }).count }
+        exclamationCount = yearEntries.filter { !$0.isFaceLocked }.reduce(0) { $0 + ($1.content ?? "").filter({ $0 == "！" || $0 == "!" }).count }
 
         // v6 冷知识 3：最长的一句话（去 [mood:]/[gif:] 记号后，按 。！？；…、
         // 半角 !?; 与换行断句；半角句点只在后跟空白/行尾且前非数字时断，
         // 防小数/版本号/URL 被切碎）。
         var bestSentence: SentenceInfo?
         let halfStop = try? NSRegularExpression(pattern: "(?<!\\d)\\.(?=\\s|$)")
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             var plain = BearyText.plainTextWithoutInlineTokens(entry.content ?? "")
             if let halfStop {
                 plain = halfStop.stringByReplacingMatches(in: plain, range: NSRange(plain.startIndex..., in: plain), withTemplate: "\n")
@@ -692,7 +695,7 @@ struct AnnualReportData {
 
         // v6 冷知识 4：最常见的天气（按天计：每天取最早一篇的天气；当天无天气的篇不计入）。
         var dayWeather: [Date: (weather: String, createdAt: Int)] = [:]
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             guard let createdAt = entry.createdAt,
                   let weather = entry.weather, !weather.isEmpty,
                   let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) else { continue }
@@ -738,7 +741,7 @@ struct AnnualReportData {
         var tagCounts: [String: Int] = [:]
         var tagFirstSeen: [String: Int] = [:]
         var tagOrder = 0
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             var seenTags = Set<String>()
             for tag in entry.tags ?? [] where seenTags.insert(tag).inserted {
                 tagOrder += 1
@@ -755,7 +758,7 @@ struct AnnualReportData {
         var cityCounts: [String: Int] = [:]
         var cityFirstSeen: [String: Int] = [:]
         var cityOrder = 0
-        for entry in yearEntries {
+        for entry in yearEntries where !entry.isFaceLocked {
             guard let city = BearyLocationDisplay.normalizedCityName(city: entry.locationCity, name: entry.locationName) else { continue }
             cityOrder += 1
             if cityFirstSeen[city] == nil { cityFirstSeen[city] = cityOrder }
@@ -771,8 +774,8 @@ struct AnnualReportData {
         var mostPhotos: PhotoCount?
         for entry in yearEntries {
             let count = entry.images?.count ?? 0
-            photoTotal += count
-            if count > 0, let createdAt = entry.createdAt {
+            if !entry.isFaceLocked { photoTotal += count }
+            if !entry.isFaceLocked, count > 0, let createdAt = entry.createdAt {
                 let date = Date(millisecondsSince1970: createdAt)
                 if let current = mostPhotos {
                     if count > current.count || (count == current.count && createdAt > (current.entry.createdAt ?? 0)) {
@@ -792,7 +795,7 @@ struct AnnualReportData {
                 let date = Date(millisecondsSince1970: createdAt)
                 return entry.diaryCalendar.component(.month, from: date) == month
             }.sorted { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }
-            if let first = monthEntries.first(where: { ($0.images?.count ?? 0) > 0 }) {
+            if let first = monthEntries.first(where: { !$0.isFaceLocked && ($0.images?.count ?? 0) > 0 }) {
                 monthly[month] = MonthPhoto(entry: first, imageKey: first.images?.first)
             }
         }

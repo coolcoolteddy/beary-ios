@@ -241,7 +241,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private var seasonsRowsStack: UIStackView?
 
     init(year: Int, allEntries: [Entry], isOwn: Bool) {
-        self.filteredEntries = BearyProfilePersonalLogic.visibleEntries(allEntries, isOwn: isOwn)
+        // 年报篇数／日期含上锁（2026-12-19 Li 定）；内容派生在各数据层跳过上锁篇。
+        self.filteredEntries = BearyProfilePersonalLogic.countableEntries(allEntries, isOwn: isOwn)
         self.isOwnFlag = isOwn
         let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: BearyProfilePersonalLogic.reviewCalendar(entries: allEntries))
         self.availableYearValues = years
@@ -1871,11 +1872,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 if let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
                     lateDaySet.insert(day)
                 }
-                if let current = latest {
+                if !entry.isFaceLocked, let current = latest {
                     if minutes > current.minutes || (minutes == current.minutes && createdAt > (current.entry.createdAt ?? 0)) {
                         latest = (entry, date, minutes)
                     }
-                } else {
+                } else if !entry.isFaceLocked {
                     latest = (entry, date, minutes)
                 }
             }
@@ -1888,7 +1889,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             // 字数：正文 content.count，标题不计；最短／最长只算写了字的篇。
             var chars = 0
             var withText: [(entry: Entry, count: Int, date: Date)] = []
-            for entry in yearEntries {
+            for entry in yearEntries where !entry.isFaceLocked {
                 let count = BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
                 chars += count
                 if count > 0, let createdAt = entry.createdAt {
@@ -1896,7 +1897,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 }
             }
             totalChars = chars
-            averageCharsPerEntry = total > 0 ? Int((Double(chars) / Double(total)).rounded()) : 0
+            let unlockedCount = yearEntries.filter { !$0.isFaceLocked }.count
+            averageCharsPerEntry = unlockedCount > 0 ? Int((Double(chars) / Double(unlockedCount)).rounded()) : 0
             shortestChars = withText.map({ $0.count }).min() ?? 0
             if let longest = withText.max(by: { a, b in
                 if a.count != b.count { return a.count < b.count }
@@ -1911,7 +1913,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var tagCounts: [String: Int] = [:]
             var tagFirstSeen: [String: Int] = [:]
             var tagOrder = 0
-            for entry in yearEntries {
+            for entry in yearEntries where !entry.isFaceLocked {
                 var seenTags = Set<String>()
                 for tag in entry.tags ?? [] where seenTags.insert(tag).inserted {
                     tagOrder += 1
@@ -1928,7 +1930,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var cityCounts: [String: Int] = [:]
             var cityFirstSeen: [String: Int] = [:]
             var cityOrder = 0
-            for entry in yearEntries {
+            for entry in yearEntries where !entry.isFaceLocked {
                 guard let city = BearyLocationDisplay.normalizedCityName(city: entry.locationCity, name: entry.locationName) else { continue }
                 cityOrder += 1
                 if cityFirstSeen[city] == nil { cityFirstSeen[city] = cityOrder }
@@ -1944,8 +1946,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var mostPhotos: PhotoCount?
             for entry in yearEntries {
                 let count = entry.images?.count ?? 0
-                photoTotal += count
-                if count > 0, let createdAt = entry.createdAt {
+                if !entry.isFaceLocked { photoTotal += count }
+                if !entry.isFaceLocked, count > 0, let createdAt = entry.createdAt {
                     let date = Date(millisecondsSince1970: createdAt)
                     if let current = mostPhotos {
                         if count > current.count || (count == current.count && createdAt > (current.entry.createdAt ?? 0)) {
@@ -1966,7 +1968,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                     let date = Date(millisecondsSince1970: createdAt)
                     return entry.diaryCalendar.component(.month, from: date) == month
                 }.sorted { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }
-                if let first = monthEntries.first(where: { ($0.images?.count ?? 0) > 0 }) {
+                if let first = monthEntries.first(where: { !$0.isFaceLocked && ($0.images?.count ?? 0) > 0 }) {
                     monthly[month] = MonthPhoto(entry: first, imageKey: first.images?.first)
                 } else {
                     emptyMonths.append(month)
@@ -1977,7 +1979,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
             // 引用卡只取写了字的篇：今年的第一篇（最早一篇）。
             // “今年的一篇”选当年最早一篇——这一年从它开始；无已定规则，见 PR 说明。
-            let contentEntries = yearEntries.filter { !(($0.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+            let contentEntries = yearEntries.filter { !$0.isFaceLocked && !(($0.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             firstEntryWithContent = contentEntries.min(by: { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) })
         }
     }

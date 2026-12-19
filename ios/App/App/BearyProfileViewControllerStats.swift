@@ -123,7 +123,8 @@ extension BearyProfileViewController {
     /// 全图（2026-12-14 Li 定，不藏卡）。部分语料（失败态）下按已加载
     /// 部分画，重试行明示未完整，不冒充全量。
     func renderHeatmap(visible: [Entry]) {
-        heatmapView.isHidden = false
+        // 无可计篇整卡藏（整页空态接管，不留涟漪空卡＋地图行，2026-12-19 Li 定）。
+        heatmapView.isHidden = visible.isEmpty
         heatmapView.configure(entries: visible)
     }
 

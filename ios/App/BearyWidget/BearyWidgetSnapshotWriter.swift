@@ -115,8 +115,10 @@ enum BearyWidgetSnapshotWriter {
         // 统计不因同步未完成而归零。
         let corpus = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
             ?? loadLocalBucketEntries(accountId: accountId)
-        // 可见篇：暗格／上锁源头排除，统计、热力、回访、那年今日全走这一份。
-        let visible = corpus.filter { !$0.isFaceLocked && !$0.isArchived }
+        // 内容篇：暗格／上锁／示例排除，回访、那年今日走这一份；
+        // 统计篇含上锁（2026-12-19 Li 定），热力／篇数／连续走 countable。
+        let visible = corpus.filter { !$0.isFaceLocked && !$0.isArchived && !["sample-1", "sample-2", "sample-3"].contains($0.id ?? "") }
+        let countable = corpus.filter { !$0.isArchived && $0.placeholder != true && !["sample-1", "sample-2", "sample-3"].contains($0.id ?? "") }
 
         // 按日计数（年月日按各篇自身时区，与设备今天的年月日比对）。
         var dayCounts: [Int: Int] = [:]
@@ -126,7 +128,7 @@ enum BearyWidgetSnapshotWriter {
         // 本周计数按 locale 周首日（美区周日、欧区/大陆周一），不写死周一。
         let weekStartNumber: Int? = BearyBeijingDay.weekStartOf(year: year, month: month, day: day)
             .flatMap { BearyBeijingDay.dayNumber(year: $0.year, month: $0.month, day: $0.day) }
-        for entry in visible {
+        for entry in countable {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             let entryParts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
