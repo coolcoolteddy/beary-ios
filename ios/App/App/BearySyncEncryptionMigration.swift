@@ -74,7 +74,7 @@ struct BearySyncEncryptionMark: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case version = "v"
-        case keyID, migrationDone, startedAt, completedAt
+        case keyID, migrationDone, fileNamesEncrypted, startedAt, completedAt
     }
 }
 
