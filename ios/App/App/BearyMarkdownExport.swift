@@ -2,8 +2,9 @@ import Foundation
 import UIKit
 
 /// Markdown 导出：本地日记 → 每篇一个 .md 文件＋图片／视频／实况视频／
-/// 文件附件／语音 → zip → 分享。媒体一律原样字节（Li 定版：发布时什么样
-/// 导出就什么样，HDR／4K 不降），不转码不压缩。
+/// 文件附件／语音 → zip → 分享。媒体原样字节（HDR／4K 不降），但照片
+/// 默认剥定位 EXIF（2026-12-19 Li 定，隐私优先）；用户显式选「原图
+/// 导出」才保留定位。剥失败的照片不进包并计入缺图，不带定位发出。
 /// 只读本地落盘（BearyDiaryBookStore.localEntries），不走登录、不走服务端；
 /// 未登录也能导（游客读 -1 号桶）。JSON 导出（设置里“导出我的数据”）另行
 /// 补视频与附件元数据（字节只进本 zip）。编辑器不加 Markdown 功能。
@@ -28,7 +29,7 @@ enum BearyMarkdownExport {
     /// 正文里不留它的引用并计入 missingImages；图片全失败也不影响正文导出。
     /// lockedVerified：调用方本次已过 Face ID 才传 true；默认 false 时
     /// 上锁篇在入口即剔除，任一调用点忘验也不会把上锁篇打包明文。
-    static func exportAll(accountId: Int, lockedVerified: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
+    static func exportAll(accountId: Int, lockedVerified: Bool = false, keepOriginalPhotos: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
             let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
@@ -37,7 +38,7 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
             }
-            Builder(entries: entries, accountId: accountId).run { result in
+            Builder(entries: entries, accountId: accountId, keepOriginalPhotos: keepOriginalPhotos).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
         }
@@ -56,6 +57,7 @@ enum BearyMarkdownExport {
     private final class Builder {
         let entries: [Entry]
         let accountId: Int
+        let keepOriginalPhotos: Bool
         let stagingDir: URL
         let imagesDir: URL
         let videosDir: URL
@@ -69,9 +71,10 @@ enum BearyMarkdownExport {
         var videoFileByKey: [String: (relativePath: String, fileURL: URL)] = [:]
         var videoCounter = 0
 
-        init(entries: [Entry], accountId: Int) {
+        init(entries: [Entry], accountId: Int, keepOriginalPhotos: Bool) {
             self.entries = entries
             self.accountId = accountId
+            self.keepOriginalPhotos = keepOriginalPhotos
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
                 "beary-markdown-" + UUID().uuidString, isDirectory: true)
             stagingDir = dir
@@ -103,11 +106,16 @@ enum BearyMarkdownExport {
                 BearyImageLoader.shared.loadImageData(url: url) { result in
                     self.ioQueue.async {
                         if case .success(let data) = result {
-                            self.imageCounter += 1
-                            let name = String(format: "%03d.%@", self.imageCounter, Self.fileExtension(forImageData: data, key: key))
-                            let fileURL = self.imagesDir.appendingPathComponent(name)
-                            if (try? data.write(to: fileURL, options: .atomic)) != nil {
-                                self.imageFileByKey[key] = "images/" + name
+                            // 默认剥照片定位 EXIF；剥失败不进包（计缺图），
+                            // 绝不把带定位的原字节发出去。原图导出才原样。
+                            let exportData = self.keepOriginalPhotos ? data : BearyImagePrep.strippedGPSData(data)
+                            if let exportData = exportData {
+                                self.imageCounter += 1
+                                let name = String(format: "%03d.%@", self.imageCounter, Self.fileExtension(forImageData: exportData, key: key))
+                                let fileURL = self.imagesDir.appendingPathComponent(name)
+                                if (try? exportData.write(to: fileURL, options: .atomic)) != nil {
+                                    self.imageFileByKey[key] = "images/" + name
+                                }
                             }
                         }
                         group.leave()
@@ -204,7 +212,20 @@ enum BearyMarkdownExport {
                     let dest = attachmentsDir.appendingPathComponent(name)
                     do {
                         try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
-                        try FileManager.default.copyItem(at: source, to: dest)
+                        // 图片附件同照片口径：默认剥定位，剥失败计缺失不进包。
+                        // 扩展名未知/缺失时按文件头魔数认图片，防改名绕过。
+                        if !keepOriginalPhotos,
+                           ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "tiff", "tif", "avif", "jfif", "dng"].contains(ext)
+                            || Self.isImageFileHeader(source) {
+                            guard let raw = try? Data(contentsOf: source),
+                                  let stripped = BearyImagePrep.strippedGPSData(raw) else {
+                                missingAttachments += 1
+                                continue
+                            }
+                            try stripped.write(to: dest, options: .atomic)
+                        } else {
+                            try FileManager.default.copyItem(at: source, to: dest)
+                        }
                     } catch {
                         missingAttachments += 1
                         continue
@@ -395,6 +416,25 @@ enum BearyMarkdownExport {
         }
 
         /// 标题进文件名：禁掉路径分隔符与非法字符，超长截断；空标题由调用方补 id。
+    /// 文件头魔数认图片（JPEG/PNG/GIF/WEBP/TIFF/HEIC/AVIF/DNG 同 TIFF 头）。
+    private static func isImageFileHeader(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 16), head.count >= 4 else { return false }
+        let b = [UInt8](head)
+        if b[0] == 0xFF, b[1] == 0xD8 { return true }
+        if b.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return true }
+        if b.starts(with: [0x47, 0x49, 0x46, 0x38]) { return true }
+        if b.starts(with: [0x52, 0x49, 0x46, 0x46]), head.count >= 12,
+           [UInt8](head[8..<12]) == [0x57, 0x45, 0x42, 0x50] { return true }
+        if b.starts(with: [0x49, 0x49, 0x2A, 0x00]) || b.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return true }
+        if head.count >= 12, [UInt8](head[4..<8]) == [0x66, 0x74, 0x79, 0x70] {
+            let brand = String(bytes: head[8..<12], encoding: .ascii) ?? ""
+            if ["heic", "heix", "hevc", "mif1", "mif2", "avif", "avis"].contains(brand) { return true }
+        }
+        return false
+    }
+
         private static func sanitizedFileNameComponent(_ title: String) -> String {
             var result = title
             for separator in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"] {
