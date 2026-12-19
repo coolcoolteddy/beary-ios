@@ -89,7 +89,7 @@ private enum BearyTimelineDrawerMetrics {
 
 /// 时间线抽屉（压在时间线下面）：面板＋头行＋内容行，面板自身不动，
 /// 进度由宿主把内容右移来呈现。
-final class BearyTimelineDrawerViewController: UIViewController {
+final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecognizerDelegate {
 
     /// 抽屉标题（Li 定 2026-12-07：写「整理」，走 xcstrings key
     /// timeline.drawer.title；后续改标题只改 catalog 值，或由调用方
@@ -175,6 +175,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private var closePanStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressOpen
 
     private let panelView = UIView()
+    /// 失活（控制中心／通知中心／来电，未进后台）后模糊 animator
+    /// 可能已被系统丢弃内部 effect 动画：只标可疑，回 active 时
+    /// 失效重建（失活当下重建会被再次挂起）。
+    private var blurAnimatorSuspect = false
+    /// 左滑关闭手势挂全宽背景层、靠 delegate 按 x 门控在内容列内
+    /// （见 gestureRecognizer(_:shouldReceive:)）：挂缩放中的
+    /// contentView 会让开合途中命中区随 scale 收缩、边缘抓不到。
+    private var closePanRecognizer: UIPanGestureRecognizer?
     /// 内容容器（头行＋主体）：缩放／减动效淡入只作用它，面板底色
     /// 静止不缩，右缘不露缝。
     private let contentView = UIView()
@@ -218,7 +226,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             coverView.setMotionSuspended(suspended)
         }
     }
-    private var panelWidthConstraint: NSLayoutConstraint!
+    private var contentWidthConstraint: NSLayoutConstraint!
 
     // MARK: - 生命周期
 
@@ -243,16 +251,47 @@ final class BearyTimelineDrawerViewController: UIViewController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleWillEnterForeground),
             name: UIApplication.willEnterForegroundNotification, object: nil)
+        // 失活未进后台（控制中心／通知中心／来电／系统弹窗）同样
+        // 可能丢弃暂停 effect 动画，didEnterBackground 覆盖不到：
+        // 失活标可疑、回 active 重建。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleWillResignActive),
+            name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     @objc private func handleDidEnterBackground() {
+        // 进后台走 willEnterForeground 重建，可疑标记清掉防回前台
+        // 两条路各重建一次。
+        blurAnimatorSuspect = false
         invalidateBlurAnimator()
     }
 
     @objc private func handleWillEnterForeground() {
         guard !view.isHidden else { return }
-        prepareBlurAnimatorIfNeeded()
-        setBlurFraction(pendingBlurFraction)
+        // willEnterForeground 当下状态是 inactive 不是 background，
+        // 这条路允许 inactive 重建（didBecomeActive 随后不再重复）。
+        rebuildBlurAnimatorFromCurrentProgress(allowInactive: true)
+    }
+
+    @objc private func handleWillResignActive() {
+        blurAnimatorSuspect = true
+    }
+
+    @objc private func handleDidBecomeActive() {
+        // 可疑标记或 animator 已不在健康态（prepare 被 window／
+        // 状态守卫挡住时标记可能已被清）都要兜底重建。
+        guard blurAnimatorSuspect || blurAnimator == nil
+            || blurAnimator?.state != .active else { return }
+        guard !view.isHidden else {
+            // 隐藏态不重建，但失效旧 animator 不留到下次打开误判健康。
+            blurAnimatorSuspect = false
+            invalidateBlurAnimator()
+            return
+        }
+        rebuildBlurAnimatorFromCurrentProgress()
     }
 
     /// 深浅切换同理：暂停 animator 捕获的 material 可能停在旧外观，
@@ -260,10 +299,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
-        invalidateBlurAnimator()
         if isViewLoaded, !view.isHidden {
-            prepareBlurAnimatorIfNeeded()
-            setBlurFraction(pendingBlurFraction)
+            rebuildBlurAnimatorFromCurrentProgress()
+        } else {
+            invalidateBlurAnimator()
         }
     }
 
@@ -277,41 +316,48 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        panelWidthConstraint.constant = drawerWidth
+        contentWidthConstraint.constant = drawerWidth
         applyProgress()
     }
 
     // MARK: - 搭建
 
     private func buildPanel() {
-        // 面板：静止在抽屉位（左缘贴屏左、全高），自身不滑——
-        // 内容右移后露出的就是它；交界圆角在内容左缘（宿主按屏幕角裁，
-        // 见 BearyChromeDrawer.applyChromeContentTransforms）。
+        // 背景层全宽铺满首页下方（Li 2026-12-20 定根治口径）：
+        // 抽屉的底不是 320pt 面板、只有内容列是 320pt。首页圆角
+        // 切口下自然露出抽屉底与模糊，阴影落在抽屉底上，不另加
+        // 补丁垫。背景层静止不滑，进度由宿主右移首页呈现；交界
+        // 圆角在首页左缘（宿主按屏幕角裁，见 BearyChromeDrawer）。
         panelView.backgroundColor = BearyColors.bg
         panelView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panelView)
-        panelWidthConstraint = panelView.widthAnchor.constraint(equalToConstant: drawerWidth)
         NSLayoutConstraint.activate([
             panelView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            panelView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panelView.topAnchor.constraint(equalTo: view.topAnchor),
             panelView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            panelWidthConstraint,
         ])
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleClosePan(_:)))
-        panelView.addGestureRecognizer(pan)
-        // 内容容器钉满面板（缩放锚点左中，见 applyContentEffect）；
-        // 模糊层同钉满盖其上，不挡触摸（面板左滑手势照常收到）。
+        // 内容列约束在抽屉宽内（缩放锚点左中，见 applyContentEffect）；
+        // 模糊层钉满背景层全宽盖其上，不挡触摸。左滑关闭手势挂
+        // 全宽背景层、delegate 按 x 门控在内容列内：挂缩放中的
+        // contentView 会让开合途中命中区随 scale 收缩；切口区
+        // （x>=抽屉宽）不收、归宿主关闭手势，两路不重叠双驱动。
         contentView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(contentView)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleClosePan(_:)))
+        pan.delegate = self
+        closePanRecognizer = pan
+        panelView.addGestureRecognizer(pan)
         blurView.translatesAutoresizingMaskIntoConstraints = false
         blurView.isUserInteractionEnabled = false
         blurView.isHidden = true
         panelView.addSubview(blurView)
+        contentWidthConstraint = contentView.widthAnchor.constraint(equalToConstant: drawerWidth)
         NSLayoutConstraint.activate([
             contentView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
-            contentView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
             contentView.topAnchor.constraint(equalTo: panelView.topAnchor),
             contentView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            contentWidthConstraint,
             blurView.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
             blurView.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
             blurView.topAnchor.constraint(equalTo: panelView.topAnchor),
@@ -1071,7 +1117,15 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 且真到位才 selection；菜单钮点按与程序化开关不震。
     func open(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
         interactiveOpenActive = false
-        if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
+        if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen {
+            // 已全开早退也要健康校验：打开态失活／后台后 animator
+            // 已失效时，早退会把模糊永久留在画面上。
+            if (blurAnimatorSuspect || blurAnimator?.state != .active),
+               !view.isHidden {
+                rebuildBlurAnimatorFromCurrentProgress()
+            }
+            return
+        }
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
         let wasOpen = isOpen
@@ -1084,6 +1138,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
         view.layoutIfNeeded()
         if wasOpen == false, !blurAnimatorFreshForSession {
             rebuildBlurAnimatorForOpenSession()
+        } else if blurAnimatorSuspect {
+            // 交互关闭弹回打开：会话中途失活过，旧 animator 可能
+            // 已失效，只 prepare 救不回来，按当前进度重建。
+            rebuildBlurAnimatorFromCurrentProgress()
         } else {
             prepareBlurAnimatorIfNeeded()
         }
@@ -1281,8 +1339,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         contentView.alpha = BearyTimelineDrawerMetrics.progressOpen
         let scale = BearyTimelineDrawerMetrics.contentScaleClosed
             + (BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.contentScaleClosed) * p
-        let width = panelView.bounds.width > BearyTimelineDrawerMetrics.progressClosed
-            ? panelView.bounds.width : drawerWidth
+        let width = contentView.bounds.width > BearyTimelineDrawerMetrics.progressClosed
+            ? contentView.bounds.width : drawerWidth
         contentView.transform = CGAffineTransform(
             a: scale, b: BearyTimelineDrawerMetrics.progressClosed,
             c: BearyTimelineDrawerMetrics.progressClosed, d: scale,
@@ -1332,6 +1390,39 @@ final class BearyTimelineDrawerViewController: UIViewController {
         prepareBlurAnimatorIfNeeded()
     }
 
+    /// 按当前真实进度失效重建模糊 animator（回前台／回 active／
+    /// 深浅切换／弹回／早退健康校验共用）：不盲信 pending——
+    /// 落位中途进后台时 pending 可能停在目标或旧值；落位在跑时
+    /// 呈现进度与画面同值，优先它，减动效恒清晰。
+    private func rebuildBlurAnimatorFromCurrentProgress(allowInactive: Bool = false) {
+        let effective: CGFloat
+        if UIAccessibility.isReduceMotionEnabled {
+            effective = BearyTimelineDrawerMetrics.progressOpen
+        } else if settleAnimator?.isRunning == true,
+                  let presented = presentedProgress() {
+            effective = presented
+        } else {
+            effective = progress
+        }
+        pendingBlurFraction = blurFraction(forProgress: effective)
+        // 失活当下（控制中心盖着等）重建会被系统再次挂起：只失效
+        // 并保留可疑标记，等 didBecomeActive 再重建。回前台那条路
+        // 状态同为 inactive，由 allowInactive 放行。
+        if !allowInactive,
+           UIApplication.shared.applicationState == .inactive {
+            invalidateBlurAnimator()
+            blurAnimatorSuspect = true
+            return
+        }
+        invalidateBlurAnimator()
+        prepareBlurAnimatorIfNeeded()
+        setBlurFraction(pendingBlurFraction)
+        // prepare 被 window／后台守卫挡住没建成时保留可疑标记，
+        // didBecomeActive 兜底重试，不吞掉这次重建。
+        blurAnimatorSuspect = blurAnimator == nil
+            && !UIAccessibility.isReduceMotionEnabled
+    }
+
     /// 预建模糊 scrub 动画器：首帧拖动时现建会让 effect 从无到有
     /// 跳一帧，装配时先建好暂停，之后只 scrub fractionComplete。
     /// 已有 animator 非 active（被系统停掉／完成）即失效重建。
@@ -1340,7 +1431,13 @@ final class BearyTimelineDrawerViewController: UIViewController {
             BearyLog.debug(tag: "DrawerBlur", message: "animator state \(animator.state.rawValue) fraction \(animator.fractionComplete) progress \(progress), rebuilding")
             invalidateBlurAnimator()
         }
-        guard blurAnimator == nil, view.window != nil else { return }
+        // 后台只记 pending、不建 animator：后台 layout 触发的
+        // applyProgress 若在此重建，新 animator 随即被系统挂起，
+        // 回前台 prepare 见已有 animator 只写 fraction，可能写到
+        // 已失效的 animator 上。willEnterForeground 时状态为
+        // inactive 不是 background，重建不受此守卫影响。
+        guard blurAnimator == nil, view.window != nil,
+              UIApplication.shared.applicationState != .background else { return }
         blurView.effect = nil
         let animator = UIViewPropertyAnimator(
             duration: BearyTimelineDrawerMetrics.blurScrubDuration, curve: .linear) { [weak self] in
@@ -1460,6 +1557,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 面板左滑关闭（1:1 跟手；滑回超 1/3 或向左一甩即关，不够弹回打开态）。
     /// 位移取在不动的容器 view 坐标系里量（与 BearyEdgeDismiss 同口径）。
+    /// 左滑关闭只认内容列内的起手：全宽背景层右区是首页圆角
+    /// 切口，归宿主关闭手势，收了会两路双驱动。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === closePanRecognizer else { return true }
+        return touch.location(in: panelView).x < drawerWidth
+    }
+
     @objc private func handleClosePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
