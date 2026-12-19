@@ -18,6 +18,20 @@ private final class BearyComposerImageAccessibilityElement: UIAccessibilityEleme
     }
 }
 
+/// 正文空态占位 label：点按热区上下各扩 12pt（单行灰字高不足 44pt
+/// 触控下限）、左右各扩 8pt；只扩命中判定，布局与基线对齐不动。
+/// 编辑态 isUserInteractionEnabled=false，扩区不生效。
+final class BearyComposerPlaceholderLabel: UILabel {
+    /// VoiceOver 双击激活走同一填入入口（手势识别器不响应无障碍激活）。
+    var onActivate: (() -> Bool)?
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -8, dy: -12).contains(point)
+    }
+    override func accessibilityActivate() -> Bool {
+        onActivate?() ?? false
+    }
+}
+
 extension BearyComposerViewController {
 
     // MARK: - 正文与字数
@@ -347,6 +361,80 @@ extension BearyComposerViewController {
                            options: [.curveEaseOut, .beginFromCurrentState],
                            animations: { self.placeholderLabel.alpha = 1 })
         }
+    }
+
+
+    // MARK: - 正文空态随机句（2026-12-19 Li 定）
+
+    /// 占位搭建：新建且正文为空时 12 句句库随机一句作灰字占位（每次进
+    /// 编辑器随机抽、本实例内不变，删空再现还是同一句；无换一句钮）；
+    /// 点灰字整句填入正文（见 emptyPromptTapped），直接打字灰字按
+    /// updateCountLabel 现行口径淡出、不填入。编辑已有日记不出现随机句，
+    /// 保留原占位「写一点，留一点」且不可点。句库文案走 xcstrings
+    /// composer.empty_prompt_1...12（中英各 12 句，均以省略号收尾、
+    /// 第 8 句双省略号）。
+    func setupBodyPlaceholder() {
+        placeholderLabel.numberOfLines = 0
+        guard !isEditMode else {
+            placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
+            placeholderLabel.isUserInteractionEnabled = false
+            return
+        }
+        let keys = (1...12).map { "composer.empty_prompt_\($0)" }
+        guard let key = keys.randomElement() else {
+            placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
+            placeholderLabel.isUserInteractionEnabled = false
+            return
+        }
+        let prompt = NSLocalizedString(key, comment: "")
+        // 填入文本去全部省略号；光标停第一处省略号的位置——尾句即句尾，
+        // 第 8 句「此刻我坐在……，手边是……」填入「此刻我坐在，手边是」、
+        // 光标停「坐在」后第一空，用户先填地点再点句尾补手边之物，
+        // 正文里不留省略号待删。
+        if let firstEllipsis = prompt.firstIndex(of: "…") {
+            emptyPromptCursorOffset = prompt[..<firstEllipsis].utf16.count
+        } else {
+            emptyPromptCursorOffset = prompt.utf16.count
+        }
+        emptyPromptFillText = prompt.replacingOccurrences(of: "…", with: "")
+        // 灰字整句＋省略号橙点（预览定版）；橙走 deepOrangeText 过文字对比。
+        let attributed = NSMutableAttributedString(
+            string: prompt,
+            attributes: [.font: bodyFont, .foregroundColor: BearyColors.gray]
+        )
+        let nsPrompt = prompt as NSString
+        var searchRange = NSRange(location: 0, length: nsPrompt.length)
+        while searchRange.length > 0 {
+            let found = nsPrompt.range(of: "…", options: [], range: searchRange)
+            if found.location == NSNotFound { break }
+            attributed.addAttribute(.foregroundColor, value: BearyColors.deepOrangeText, range: found)
+            let next = found.location + found.length
+            searchRange = NSRange(location: next, length: nsPrompt.length - next)
+        }
+        placeholderLabel.attributedText = attributed
+        placeholderLabel.isUserInteractionEnabled = true
+        placeholderLabel.accessibilityTraits = [.button]
+        placeholderLabel.accessibilityLabel = prompt
+        placeholderLabel.accessibilityHint = NSLocalizedString("composer.empty_prompt.accessibility_hint", comment: "")
+        placeholderLabel.addGestureRecognizer(
+            UITapGestureRecognizer(target: self, action: #selector(emptyPromptTapped))
+        )
+        placeholderLabel.onActivate = { [weak self] in
+            guard let self = self, self.textView.text.isEmpty else { return false }
+            self.emptyPromptTapped()
+            return true
+        }
+    }
+
+    /// 点灰字整句填入：只在新建且正文为空时生效；insertText 走正常输入
+    /// 通道（textViewDidChange 照常刷发布态/草稿/高度），随后光标移到
+    /// 第一处省略号位置（尾句即句尾）。键盘未起时先聚焦再填入。
+    @objc func emptyPromptTapped() {
+        guard !isEditMode, textView.text.isEmpty, let fillText = emptyPromptFillText else { return }
+        textView.becomeFirstResponder()
+        textView.insertText(fillText)
+        let location = min(emptyPromptCursorOffset, (fillText as NSString).length)
+        textView.selectedRange = NSRange(location: location, length: 0)
     }
 
     func hasUploadingImage() -> Bool {
