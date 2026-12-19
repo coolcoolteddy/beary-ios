@@ -26,6 +26,17 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 引导侧由宿主直接 present。
     private let presentPage: (UIViewController) -> Void
     private var isImporting = false
+    /// 识别中页（预览 v2 第 1 步）：选完文件先弹它，解析／AI 识别期间
+    /// 一直在，认出进预览、认不出进手动、要同意／报错先收它再弹 sheet。
+    /// 强持有：延迟呈现前没人持有它，弱引用会在弹出来前就释放；
+    /// 收页时置 nil 释放（协调器本身由 active 强持有到流程结束）。
+    private var recognizingPage: BearyDiaryImportRecognizingViewController?
+    /// 流程代次：识别中页点返回取消后自增，迟到的解析／AI 回调按代次
+    /// 不符直接丢弃并清临时文件，不把已取消的导入又弹回来。
+    private var flowGeneration = 0
+    /// 是否仍在识别阶段（识别中页延迟呈现的守卫：小文件解析太快时
+    /// 识别中页还没弹出来结果就到了，不许它再盖到预览页上）。
+    private var isRecognizing = false
 
     private init(
         presenter: UIViewController,
@@ -113,14 +124,10 @@ final class BearyDiaryImportCoordinator: NSObject {
         presenter.present(picker, animated: BearyMotion.animated(true))
     }
 
-    /// 进度文案：识别中／导入进度；nil = 清空。设置页写行尾副文案，
-    /// 引导侧无行尾，识别中改 toast 一句、其余进度不打扰。
+    /// 进度文案：识别中／导入进度；nil = 清空。设置页写行尾副文案；
+    /// 引导侧无行尾，识别进度由识别中页承担，不再 toast 打扰。
     private func setDiaryImportProgress(_ text: String?) {
-        if let onProgress = onProgress {
-            onProgress(text)
-        } else if let text = text, text == NSLocalizedString("settings.import.picking", comment: "") {
-            presenter?.showToast(message: text)
-        }
+        onProgress?(text)
     }
 
     /// 在途切号守卫：选文件时钉住的账号与当前账号不一致即取消，
@@ -133,10 +140,87 @@ final class BearyDiaryImportCoordinator: NSObject {
     }
 
     private func resetDiaryImportState() {
+        // 复位即作废在途回调：解析／AI 迟到回来按代次不符丢弃，
+        // 不复活已结束的流程（取消路径已自增，这里再增无妨）。
+        flowGeneration += 1
+        isRecognizing = false
+        dismissRecognizingPage()
         isImporting = false
         onImportingChanged?(false)
         setDiaryImportProgress(nil)
         finish()
+    }
+
+    /// 弹识别中页。文件选择器／同意 sheet 的收起动画还没完时直接
+    /// present 会被系统吞掉，延迟一拍再弹；延迟期间结果已到
+    /// （isRecognizing 已关）就不弹了。
+    private func presentRecognizingPage(state: BearyDiaryImportRecognizingViewController.State) {
+        isRecognizing = true
+        if let page = recognizingPage {
+            page.update(state: state)
+            return
+        }
+        let page = BearyDiaryImportRecognizingViewController(state: state)
+        page.modalPresentationStyle = .fullScreen
+        page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        page.onCancel = { [weak self] in
+            guard let self = self else { return }
+            self.flowGeneration += 1
+            self.resetDiaryImportState()
+        }
+        recognizingPage = page
+        scheduleRecognizingPresentation(page: page, attempt: 0)
+    }
+
+    /// 延迟呈现识别中页：选择器／sheet 收起未完就隔一拍重试，
+    /// 最多约 2 秒；结果先到（isRecognizing 关）自然放弃不弹。
+    private func scheduleRecognizingPresentation(
+        page: BearyDiaryImportRecognizingViewController, attempt: Int
+    ) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak page] in
+            guard let self = self, let page = page,
+                  self.isRecognizing, self.recognizingPage === page,
+                  page.presentingViewController == nil else { return }
+            if self.presenter?.presentedViewController != nil {
+                if attempt < 5 {
+                    self.scheduleRecognizingPresentation(page: page, attempt: attempt + 1)
+                } else {
+                    // 重试耗尽放弃本页并清状态，后续 AI 阶段还能重新弹，
+                    // 不留一个永远弹不出来的 recognizingPage 占位。
+                    self.recognizingPage = nil
+                    self.isRecognizing = false
+                }
+                return
+            }
+            self.presentPage(page)
+        }
+    }
+
+    /// 收识别中页，收完再走下一步呈现（预览／手动／sheet），
+    /// 防两个全屏页叠着 present 被吞。没弹出来过就直接走。
+    private func dismissRecognizingPage(completion: (() -> Void)? = nil) {
+        isRecognizing = false
+        guard let page = recognizingPage else {
+            completion?()
+            return
+        }
+        recognizingPage = nil
+        page.suppressCancelReport = true
+        if page.isBeingPresented, let coordinator = page.transitionCoordinator {
+            // 呈现动画还没完就收页：等动画结束再 dismiss，
+            // 直接 dismiss 可能被系统忽略、completion 不来。
+            coordinator.animate(alongsideTransition: nil) { _ in
+                page.dismiss(animated: BearyMotion.animated(true)) {
+                    completion?()
+                }
+            }
+        } else if page.presentingViewController != nil {
+            page.dismiss(animated: BearyMotion.animated(true)) {
+                completion?()
+            }
+        } else {
+            completion?()
+        }
     }
 
     /// 选完文件：后台解析；认出了进预览页等用户确认（确认前不写盘）；
@@ -147,6 +231,9 @@ final class BearyDiaryImportCoordinator: NSObject {
         isImporting = true
         onImportingChanged?(true)
         setDiaryImportProgress(NSLocalizedString("settings.import.picking", comment: ""))
+        flowGeneration += 1
+        let generation = flowGeneration
+        presentRecognizingPage(state: .recognizing)
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // ZIP 流式解压到临时文件，不整包读进内存；认不出走兜底
@@ -162,9 +249,19 @@ final class BearyDiaryImportCoordinator: NSObject {
                 }
             }
             DispatchQueue.main.async {
-                guard let self = self, let presenter = self.presenter else {
+                guard let self = self, generation == self.flowGeneration else {
                     result?.cleanupTempFiles()
-                    self?.resetDiaryImportState()
+                    return
+                }
+                // 先收识别中页再分流呈现（预览／手动／sheet／toast）。
+                self.dismissRecognizingPage { [weak self] in
+                guard let self = self, generation == self.flowGeneration else {
+                    result?.cleanupTempFiles()
+                    return
+                }
+                guard let presenter = self.presenter else {
+                    result?.cleanupTempFiles()
+                    self.resetDiaryImportState()
                     return
                 }
                 guard self.diaryImportAccountStillCurrent(accountId) else {
@@ -280,6 +377,7 @@ final class BearyDiaryImportCoordinator: NSObject {
                         }
                     )
                 }
+                }
             }
         }
     }
@@ -305,7 +403,14 @@ final class BearyDiaryImportCoordinator: NSObject {
                     result.cleanupTempFiles()
                     self?.resetDiaryImportState()
                 }
-                self.presentPage(preview)
+                let generation = self.flowGeneration
+                self.dismissRecognizingPage { [weak self] in
+                    guard let self = self, generation == self.flowGeneration else {
+                        result.cleanupTempFiles()
+                        return
+                    }
+                    self.presentPage(preview)
+                }
             }
         }
     }
@@ -315,13 +420,15 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 提示回落手动。未登录（401）等其余失败静默回落手动。
     private func analyzeThenMap(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
+        let generation = flowGeneration
+        presentRecognizingPage(state: .analyzing)
         BearyDiaryImportAnalyze.analyze(
             fileKind: structure.fileKind,
             structure: structure.aiStructure,
             samples: structure.aiSamples
         ) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, generation == self.flowGeneration else { return }
                 guard self.diaryImportAccountStillCurrent(accountId) else { return }
                 switch result {
                 case .success(let mapping)
@@ -363,6 +470,8 @@ final class BearyDiaryImportCoordinator: NSObject {
             return
         }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
+        let generation = flowGeneration
+        presentRecognizingPage(state: .analyzing)
         let desensitized = BearyDiaryImportDesensitize.desensitize(lines: textLines)
         BearyDiaryImportAnalyze.segment(
             fileKind: structure.fileKind,
@@ -370,7 +479,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             samples: desensitized.samples
         ) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, generation == self.flowGeneration else { return }
                 guard self.diaryImportAccountStillCurrent(accountId) else { return }
                 switch result {
                 case .success(let segment)
@@ -436,7 +545,11 @@ final class BearyDiaryImportCoordinator: NSObject {
         manual.onCancel = { [weak self] in
             self?.resetDiaryImportState()
         }
-        presentPage(manual)
+        let generation = flowGeneration
+        dismissRecognizingPage { [weak self] in
+            guard let self = self, generation == self.flowGeneration else { return }
+            self.presentPage(manual)
+        }
     }
 
     /// 手动页确认映射后：按映射建待导入篇，0 篇仍 toast；有篇进现有预览页，
@@ -519,5 +632,193 @@ extension BearySettingsViewController {
     /// （2026-12-19 与新用户引导口径一致，来源一步去掉）。
     @objc func importDiaryButtonTapped() {
         BearyDiaryImportCoordinator.startFromSettings(self)
+    }
+}
+
+/// 识别中页（预览 v2 第 1 步「自动识别」）：选完文件先到这里，
+/// 已知格式直接认、认不出才 AI 分篇；清单只列会认的几项，
+/// 右侧圆圈是待认状态、不冒充已认完。返回即取消本轮导入。
+final class BearyDiaryImportRecognizingViewController: UIViewController {
+
+    enum State {
+        case recognizing
+        case analyzing
+    }
+
+    var onCancel: (() -> Void)?
+    /// 协调器主动收页进下一步时置位，viewDidDisappear 不误报取消；
+    /// 左边缘滑出没置位，补报取消复位协调器。
+    var suppressCancelReport = false
+    private var columnWidthConstraint: NSLayoutConstraint?
+
+    private var state: State
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private var didReportCancel = false
+
+    init(state: State) {
+        self.state = state
+        super.init(nibName: nil, bundle: nil)
+        self.title = ""
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func update(state: State) {
+        self.state = state
+        if isViewLoaded {
+            fillText()
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        buildLayout()
+        fillText()
+    }
+
+    private func fillText() {
+        switch state {
+        case .recognizing:
+            titleLabel.text = NSLocalizedString("settings.import.recognizing_title", comment: "")
+            subtitleLabel.text = NSLocalizedString("settings.import.recognizing_subtitle", comment: "")
+        case .analyzing:
+            titleLabel.text = NSLocalizedString("settings.import.ai_analyzing", comment: "")
+            subtitleLabel.text = NSLocalizedString("settings.import.recognizing_ai_subtitle", comment: "")
+        }
+        view.accessibilityLabel = titleLabel.text
+    }
+
+    private func buildLayout() {
+        let topBar = BearyTopBar(
+            title: NSLocalizedString("settings.import.title", comment: ""),
+            backLeadingInset: 0, adaptiveHeight: true
+        ) { [weak self] in self?.cancelTapped() }
+
+        let sparkle = UIImageView(image: BearyIconImages.image(named: "icon_sparkles", pointSize: 40))
+        sparkle.translatesAutoresizingMaskIntoConstraints = false
+        sparkle.tintColor = BearyColors.ink
+        sparkle.contentMode = .scaleAspectFit
+        sparkle.isAccessibilityElement = false
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.largeTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = BearyColors.gray
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
+
+        // 清单卡：日期／标题·正文／标签／地点／图片／视频·附件，
+        // 与预览页确认口径同一组（图片真导入，视频附件只计数提示）。
+        let items: [(icon: String, key: String)] = [
+            ("icon_calendar", "settings.import.manual_role_date"),
+            ("icon_diary", "settings.import.recognizing_item_title_body"),
+            ("icon_tag", "settings.import.manual_role_tags"),
+            ("icon_location", "settings.import.manual_role_location"),
+            ("icon_image", "settings.import.recognizing_item_photos"),
+            ("icon_video", "settings.import.recognizing_item_media"),
+        ]
+        let grouped = BearySettingsUI.makeGroupCard(
+            title: nil,
+            rows: items.map { makeChecklistRow(icon: $0.icon, titleKey: $0.key) },
+            repinCoverButtons: false
+        )
+
+        let stack = UIStackView(arrangedSubviews: [sparkle, titleLabel, subtitleLabel, grouped.card])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = BearySpace.lg
+        stack.setCustomSpacing(BearySpace.md, after: titleLabel)
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitleLabel)
+
+        view.addSubview(topBar)
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            sparkle.widthAnchor.constraint(equalToConstant: 40),
+            sparkle.heightAnchor.constraint(equalToConstant: 40),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: topBar.bottomAnchor, constant: BearySpace.lg),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            grouped.card.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+        columnWidthConstraint = stack.widthAnchor.constraint(equalToConstant: 0)
+        columnWidthConstraint?.isActive = true
+        // 光学中心居中让位于上下界：大字号／小屏时不压顶栏、不出屏。
+        let centerY = stack.centerYAnchor.constraint(
+            equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset)
+        centerY.priority = .defaultHigh
+        centerY.isActive = true
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 列宽与导入预览页同口径：iPad 宽屏锁 600，其余撑满。
+        let target = BearySettingsUI.columnWidth(forViewWidth: view.bounds.width)
+        if view.bounds.width > 0, columnWidthConstraint?.constant != target {
+            columnWidthConstraint?.constant = target
+        }
+    }
+
+    private func makeChecklistRow(icon: String, titleKey: String) -> UIView {
+        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.diaryBodyFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.text = NSLocalizedString(titleKey, comment: "")
+        label.numberOfLines = 0
+        let pending = UIImageView(image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
+        pending.translatesAutoresizingMaskIntoConstraints = false
+        pending.tintColor = BearyColors.gray
+        pending.contentMode = .scaleAspectFit
+        pending.isAccessibilityElement = false
+        let row = UIStackView(arrangedSubviews: [iconView, label, pending])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.md
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            pending.widthAnchor.constraint(equalToConstant: 24),
+            pending.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        return row
+    }
+
+    private func cancelTapped() {
+        // 协调器已在收页进下一步时点返回不算取消，防流程被复活/误杀。
+        guard !didReportCancel, !suppressCancelReport else { return }
+        didReportCancel = true
+        onCancel?()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed, !didReportCancel, !suppressCancelReport {
+            didReportCancel = true
+            onCancel?()
+        }
     }
 }
