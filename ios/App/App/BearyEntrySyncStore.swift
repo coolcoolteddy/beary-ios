@@ -367,6 +367,36 @@ enum BearyEntrySyncStore {
         return found
     }
 
+    /// 最近可见篇（引用选择页专用）：日文件按日倒序读，凑够 limit 篇
+    /// 可见（滤暗格/上锁/排除 id）后再多读 2 天（篇时区不同日界可差
+    /// 一天多，防漏掉旧日文件里 createdAt 更新的篇）即停，不再全量
+    /// 解码全部日文件。坏日跳过；无本地存档回空数组（调用方空态）。
+    /// 同步读盘，调用方须在后台队列调。
+    static func loadRecentVisibleEntries(accountId: Int, limit: Int, excludingId: String? = nil) -> [Entry] {
+        guard limit > 0, let dir = accountDir(accountId: accountId) else { return [] }
+        var collected: [Entry] = []
+        var seenIds = Set<String>()
+        var extraDays = 0
+        for dayKey in dayKeys(in: dir).sorted().reversed() {
+            if collected.count >= limit {
+                extraDays += 1
+                if extraDays > 2 { break }
+            }
+            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            for entry in entries where !entry.isArchived && !entry.isFaceLocked {
+                if let excludingId, entry.id == excludingId { continue }
+                // 去重纳入计数：重复篇不占 limit 名额，防凑够后去重不足。
+                if let id = entry.id, !seenIds.insert(id).inserted { continue }
+                collected.append(entry)
+            }
+        }
+        collected.sort { (a, b) in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return Array(collected.prefix(limit))
+    }
+
     /// 本地存档是否有「文件在、却读不出来」的证据（暗格/收藏失败态判定）：
     /// 完整性标记文件或任一日文件存在，但标记解码失败/账号不符、标记篇数
     /// 大于 0 却无日文件、或任一日活盘与 .bak 都解码失败，均为读盘失败；

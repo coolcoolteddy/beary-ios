@@ -42,6 +42,28 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(loaded?.first?.id, "e1")
     }
 
+    func testLoadRecentVisibleEntriesStopsAtLimitAndFilters() {
+        // 引用选择页只读最近日文件：凑够 limit 即停，暗格/上锁/自身不进，
+        // 结果按 createdAt 倒序截断；无存档回空（空态，不等服务器）。
+        XCTAssertTrue(BearyEntrySyncStore.loadRecentVisibleEntries(
+            accountId: testAccountId, limit: 2).isEmpty)
+        var archived = BearySyncTestHelpers.makeEntry(id: "arch", createdAtMs: 1735776000000)
+        archived.archived = 1
+        var locked = BearySyncTestHelpers.makeEntry(id: "lock", createdAtMs: 1735772400000)
+        locked.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-02", entries: [
+            archived, locked,
+            BearySyncTestHelpers.makeEntry(id: "new", createdAtMs: 1735768800000),
+            BearySyncTestHelpers.makeEntry(id: "self", createdAtMs: 1735765200000),
+        ]))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [
+            BearySyncTestHelpers.makeEntry(id: "old", createdAtMs: 1735689600000),
+        ]))
+        let recent = BearyEntrySyncStore.loadRecentVisibleEntries(
+            accountId: testAccountId, limit: 2, excludingId: "self")
+        XCTAssertEqual(recent.map { $0.id }, ["new", "old"])
+    }
+
     func testSaveDayFailsWhenAccountDirectoryBlocked() {
         // 账号目录位置被一个普通文件占住：建目录与写盘都失败，须报 false。
         let dir = BearyEntrySyncStore.accountDir(accountId: testAccountId)!
