@@ -534,7 +534,8 @@ extension BearyChromeViewController {
 
     /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地不显示
     /// （游客同口径：仅纯本地路且无失败／待同步时藏）；同步中先
-    /// 等 2.5 秒，慢同步才浮现「同步中…」，快
+    /// 等 2.5 秒，慢同步才浮现「同步中…」（局域网轮次除外，
+    /// 返回时间线当场显，见 .syncing 分支），快
     /// 同步全程不冒线、完成也不闪「已同步」；浮现过才在完成时
     /// 画满橙墨显「已同步」停 0.9 秒淡出；
     /// 待同步（已定真实同步路却还没同步成功）灰虚线常驻；
@@ -562,6 +563,14 @@ extension BearyChromeViewController {
             // 待同步虚线本就显示时网络恢复开同步：原地切同步中，
             // 不先藏等 2.5 秒（Gemini 状态机边界 3）。
             if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale {
+                syncSeamShownSyncing = true
+            }
+            // 局域网轮次接进同一条同步条（Li 2026-12-19）：用户在
+            // 局域网页点了同步再返回时间线，进度当场在条上看，
+            // 不等慢同步 2.5 秒阈值；字与线形仍走现行同步中态，
+            // 完成走下面已同步停留、失败走失败态，不另造组件。
+            if sync.currentRoadKind == .lan {
+                cancelSyncSeamDelay()
                 syncSeamShownSyncing = true
             }
             if syncSeamShownSyncing {
