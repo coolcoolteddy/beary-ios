@@ -205,4 +205,5 @@
 "onboarding.import.footnote":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Later in Settings › Import Diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"以后在 设置 › 导入日记"}}}},
 "onboarding.import.skip":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Look around first"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"先逛逛"}}}},
 "onboarding.import.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Import from another app"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从其他 App 导入"}}}},
-"onboarding.import.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Bring your old diaries over"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"把以前的日记带过来"}}}}},"version":"1.0"}
+"onboarding.import.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Bring your old diaries over"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"把以前的日记带过来"}}}},
+"composer.marked_text_unfinished":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Finish choosing characters for the pinyin before publishing"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"还有拼音没选字，先选好再发布"}}}}},"version":"1.0"}
