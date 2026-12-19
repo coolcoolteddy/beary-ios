@@ -878,10 +878,6 @@ final class BearyPublishCenter {
             // 本任务的 pill 已被新任务接管（或本任务无 pill）：成功不另弹
             // 反馈，onPublished 的切页即反馈；只把当前 pill 的篇数刷下来。
             refreshPillTitle()
-            if let container = terminalToastContainer(for: runningJob) {
-                // 第 25 轮 16 项：pill 已被新任务接管时，成功结果同样以 toast 留档。
-                BearyToast.show(in: container, message: NSLocalizedString("timeline.toast.published", comment: ""))
-            }
         }
         // 第 25 轮 15 项：最终成功回包再次核对发起账号——uploadNext 只在每步前
         // 校验，POST 回包前切号仍可能让旧账号结果走到新账号容器；失配时不走
@@ -1500,8 +1496,6 @@ final class BearyPublishCenter {
                 return NSLocalizedString("publish.daily_limit", comment: "")
             case "create_dup":
                 return NSLocalizedString("publish.duplicate", comment: "")
-            case "recipient_invalid", "mentioned_user_invalid":
-                return NSLocalizedString("publish.mention_unavailable", comment: "")
             default:
                 return NSLocalizedString("publish.failed_retry", comment: "")
             }

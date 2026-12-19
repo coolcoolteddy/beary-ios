@@ -378,7 +378,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 case .failure(.server(let message, _)):
                     BearyToast.show(in: self.view, message: message)
                 case .failure(.network):
-                    BearyToast.show(in: self.view, message: NSLocalizedString("login.welcome.network_error", comment: ""))
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
                 }
@@ -417,7 +417,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         case .failure(.server(let message, _)):
                             BearyToast.show(in: self.view, message: message)
                         case .failure(.network):
-                            BearyToast.show(in: self.view, message: NSLocalizedString("login.welcome.network_error", comment: ""))
+                            BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                         case .failure:
                             BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
                         }

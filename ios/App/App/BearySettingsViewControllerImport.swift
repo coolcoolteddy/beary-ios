@@ -368,7 +368,7 @@ final class BearyDiaryImportCoordinator: NSObject {
                                     self.analyzeThenMap(structure: structure, accountId: accountId)
                                 }
                             }),
-                            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_manual", comment: ""), style: .cancel, handler: { [weak self] in
+                            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.manual_title", comment: ""), style: .cancel, handler: { [weak self] in
                                 self?.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
                             }),
                         ],

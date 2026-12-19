@@ -728,7 +728,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showError(message, field: .email)
                 case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("login.email.network_error", comment: ""), field: .email)
+                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .email)
                 case .failure:
                     strongSelf.showError(NSLocalizedString("login.email.send_code_failed", comment: ""), field: .email)
                 }
@@ -755,7 +755,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showError(message, field: .code)
                 case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("login.email.network_error", comment: ""), field: .code)
+                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .code)
                 case .failure:
                     strongSelf.showError(NSLocalizedString("login.email.send_code_failed", comment: ""), field: .code)
                 }
@@ -837,7 +837,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showError(message, field: .code)
                 case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("login.email.network_error", comment: ""), field: .code)
+                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .code)
                 case .failure:
                     strongSelf.showError(NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
                 }
@@ -893,7 +893,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showError(message.isEmpty ? NSLocalizedString("login.password.incorrect", comment: "") : message, field: .password)
                 case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("login.password.network_error", comment: ""), field: .password)
+                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .password)
                 case .failure:
                     strongSelf.showError(NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
                 }

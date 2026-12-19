@@ -357,12 +357,11 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 case .success:
                     self.formView.reset()
                     self.setFormOpen(false)
-                    BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_published", comment: ""))
                     self.loadWishes()
                 case .failure(let error):
                     switch error {
                     case .rateLimited:
-                        self.formView.showError(NSLocalizedString("wishwall.error_rate_limited", comment: ""))
+                        self.formView.showError(NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
                     case .badWish:
                         self.formView.showError(NSLocalizedString("wishwall.error_length", comment: ""))
                     default:
@@ -404,7 +403,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                     self.wishes[row].downCount = prevDown
                     switch error {
                     case .rateLimited:
-                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.error_rate_limited", comment: ""))
+                        BearyToast.show(in: self.view, message: NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
                     case .wishClosed:
                         BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_wish_closed", comment: ""))
                         // 愿望已完成：重拉一次，卡片翻成已完成态（网页版只 toast，本处多做一步）。

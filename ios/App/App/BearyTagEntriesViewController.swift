@@ -715,7 +715,7 @@ final class BearyTagEntriesViewController: UIViewController {
         if loadFailed && entries.isEmpty {
             // 失败态：统一 BearyStateView（图标＋标题＋全站同一句副文案＋
             // 带图标重试钮）；空态仍走 stateLabel 一句，不进本视图。
-            tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
+            tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
             tagStateView.isHidden = false
             stateLabel.isHidden = true
         } else if entries.isEmpty {

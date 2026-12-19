@@ -534,10 +534,6 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
             vc.onDidSubmit = { [weak self] in
                 guard let self else { return }
                 render()
-                BearyToast.show(
-                    in: view,
-                    message: NSLocalizedString("settings.sync_encryption.disabled_toast", comment: "")
-                )
             }
             subpageEdgeDismiss = bearyPresentSyncEncryptionSubpage(vc, from: self)
         }

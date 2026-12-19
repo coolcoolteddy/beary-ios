@@ -647,13 +647,13 @@ final class BearyPublishPillView: UIView {
         }
     }
 
-    /// 成功：进度走满、对勾 +「已发布」，2.0s 后淡出移除。
+    /// 成功：进度走满、只留对勾（结果已在时间线可见，不再弹成功文案），2.0s 后淡出移除。
     func finishSuccess() {
         guard superview != nil, !dismissed else { return }
         progress = 1
-        label.text = NSLocalizedString("timeline.toast.published", comment: "")
+        label.isHidden = true
         checkView.isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("timeline.toast.published", comment: ""))
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("composer.voice.saved", comment: ""))
         if UIAccessibility.isReduceMotionEnabled {
             trackView.alpha = 0
             fillView.alpha = 0

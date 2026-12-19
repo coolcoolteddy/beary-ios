@@ -553,7 +553,7 @@ final class BearyWelcomeViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.finishPasskey(error: message)
                 case .failure(.network):
-                    strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.network_error", comment: ""))
+                    strongSelf.finishPasskey(error: NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.passkey_failed", comment: ""))
                 }
@@ -643,7 +643,7 @@ final class BearyWelcomeViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showGoogleError(message)
                 case .failure(.network):
-                    strongSelf.showGoogleError(NSLocalizedString("login.welcome.network_error", comment: ""))
+                    strongSelf.showGoogleError(NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
                 }
@@ -824,7 +824,7 @@ final class BearyWelcomeViewController: UIViewController {
                 case .failure(.server(let message, _)):
                     strongSelf.showAppleError(message)
                 case .failure(.network):
-                    strongSelf.showAppleError(NSLocalizedString("login.welcome.network_error", comment: ""))
+                    strongSelf.showAppleError(NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     strongSelf.showAppleError(NSLocalizedString("login.welcome.apple_failed", comment: ""))
                 }
@@ -878,7 +878,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
                     case .failure(.server(let message, _)):
                         strongSelf.finishPasskey(error: message)
                     case .failure(.network):
-                        strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.network_error", comment: ""))
+                        strongSelf.finishPasskey(error: NSLocalizedString("common.network_unstable", comment: ""))
                     case .failure:
                         strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.passkey_failed", comment: ""))
                     }
