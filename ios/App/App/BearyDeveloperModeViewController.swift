@@ -204,11 +204,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
             switchRow(title: NSLocalizedString("devmode.trigger.stale_sync", comment: ""), detail: NSLocalizedString("devmode.trigger.stale_sync_detail", comment: ""), isOn: BearyDevPreviewState.staleSyncPreview) { [weak self] isOn in
                 BearyDevPreviewState.staleSyncPreview = isOn
-                if isOn { self?.triggerStaleSyncReminder() }
-            },
-            switchRow(title: NSLocalizedString("devmode.trigger.unsynced", comment: ""), detail: NSLocalizedString("devmode.trigger.unsynced_detail", comment: ""), isOn: BearyDevPreviewState.unsyncedPreview) { [weak self] isOn in
-                BearyDevPreviewState.unsyncedPreview = isOn
-                if isOn { self?.presentFullScreen(BearySyncSettingsViewController()) }
             },
             switchRow(title: NSLocalizedString("devmode.trigger.conflict", comment: ""), isOn: BearyDevPreviewState.conflictPreview) { [weak self] isOn in
                 BearyDevPreviewState.conflictPreview = isOn
@@ -520,30 +515,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     /// 撞门落点：非 Plus 态的真实 Plus 页（与各门 fallback 同一页）。
     private func triggerPlusGate() {
         presentFullScreen(BearyPlusPageViewController(isPlus: false))
-    }
-
-    /// 久未同步提醒：真实标题／正文的本地通知 2 秒后发，
-    /// 不改提醒开关与既有排程（预览通知用独立标识）。
-    private func triggerStaleSyncReminder() {
-        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard BearyLocalNotifications.isAuthorized(settings) else {
-                    self.triggerToast(key: "local_notifications.permission_denied_toast")
-                    return
-                }
-                let content = UNMutableNotificationContent()
-                content.title = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_title", comment: "")
-                content.body = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_body", comment: "")
-                content.sound = .default
-                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
-                UNUserNotificationCenter.current().add(
-                    UNNotificationRequest(identifier: "beary.sync.staleReminder.devpreview",
-                                          content: content, trigger: trigger)
-                )
-                self.triggerToast(key: "devmode.trigger.stale_sync_toast")
-            }
-        }
     }
 
     private func presentDataStatus() {

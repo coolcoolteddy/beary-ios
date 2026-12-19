@@ -263,9 +263,7 @@ final class BearyDropboxTests: XCTestCase {
             .webdav)
     }
 
-    func testSyncLogAndPreferencesDefaults() {
-        XCTAssertTrue(BearySyncPreferences.launchSync)
-        XCTAssertTrue(BearySyncPreferences.saveSync)
+    func testSyncLogRecord() {
         BearySyncLog.record(road: .dropbox, succeeded: true)
         let entries = BearySyncLog.entries()
         XCTAssertEqual(entries.first?.road, "dropbox")

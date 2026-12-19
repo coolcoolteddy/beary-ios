@@ -15,8 +15,8 @@ extension BearyEntrySync {
     ///       BearyEntrySync.shared.kickForCurrentUser()
     ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
     /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
-    /// 自动轮次触发原因（同步设置开关按它分流；手动立即同步走
-    /// syncNow，不受启动/保存/仅 WiFi 开关限制）。
+    /// 自动轮次触发原因（启动/保存默认同步不再给关，2026-12-19
+    /// 精简；手动立即同步走 syncNow，不受仅 WiFi 开关限制）。
     enum KickReason {
         case launch
         case save
@@ -24,10 +24,6 @@ extension BearyEntrySync {
     }
 
     func kickForCurrentUser(preferLAN: Bool = false, force: Bool = false, reason: KickReason = .other) {
-        // 同步设置（榴莲式）：启动同步关了，回前台不自动跑；
-        // 保存同步关了，编辑保存后不自动跑。手动/其他触发不受限。
-        if reason == .launch, !BearySyncPreferences.launchSync { return }
-        if reason == .save, !BearySyncPreferences.saveSync { return }
         // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
         // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
@@ -133,7 +129,14 @@ extension BearyEntrySync {
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
         // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
-        if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() { return }
+        if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+            // 被仅 WiFi 拦下也要广播一次：新写的待同步靠状态
+            // 广播刷同步条，不广播待同步提示就一直不露。
+            queue.async { [weak self] in
+                self?.publishCombinedSyncState(for: userId)
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             // LAN piece 2: the road is resolved ONCE per kick and both legs
