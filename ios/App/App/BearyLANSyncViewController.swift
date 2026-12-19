@@ -45,9 +45,19 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         BearyEntrySync.shared.publishedFailedLegTitles[viewModel.effectiveAccountId] ?? []
     }
 
+    private var displaySyncingLegTitles: [String] {
+        BearyEntrySync.shared.publishedSyncingLegTitles[viewModel.effectiveAccountId] ?? []
+    }
+
+    private var displaySyncStartedAt: Date? {
+        BearyEntrySync.shared.publishedSyncStartedAt[viewModel.effectiveAccountId]
+    }
+
     private func syncDisplayKey(lastLANDate: Date?) -> String {
         let dateKey = lastLANDate.map { String($0.timeIntervalSince1970) } ?? "-"
-        return "\(viewModel.effectiveAccountId)|\(displaySyncState.rawValue)|\(displayFailedLegTitles.joined(separator: ","))|\(dateKey)"
+        let legsKey = displaySyncingLegTitles.joined(separator: ",")
+        let startedKey = displaySyncStartedAt.map { String($0.timeIntervalSince1970) } ?? "-"
+        return "\(viewModel.effectiveAccountId)|\(displaySyncState.rawValue)|\(displayFailedLegTitles.joined(separator: ","))|\(legsKey)|\(startedKey)|\(dateKey)"
     }
 
     /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
@@ -65,6 +75,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     /// 重建一次，避免全量重建在转场中途跳变高度与内容。
     private var renderDeferredForTransition = false
     private var discoveryPausedForPairingSheet = false
+    /// 同步中已用秒数标签与秒级刷新：只改这一行文字，不整页重建。
+    private weak var syncElapsedLabel: UILabel?
+    private var syncElapsedTimer: Timer?
     private var lastConfirmWasInitiator = false
 
     override func viewDidLoad() {
@@ -118,6 +131,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isPageVisible = false
+        stopSyncElapsedTimer()
         stopDiscovery()
     }
 
@@ -165,6 +179,11 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     @objc private func lanSwitchChangedElsewhere() {
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
+        if BearyLANSyncEnabled.isEnabled {
+            startDiscoveryIfNeeded()
+        } else {
+            stopDiscovery()
+        }
         render()
     }
 
@@ -193,14 +212,85 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             view.removeFromSuperview()
         }
         revealedDeviceRow = nil
+        syncElapsedLabel = nil
+        // 一步一步（Li 2026-12-19）：同设置页单页门控，不另起向导。
+        // 关只留开关；开未配对只留找设备/配对；已配对才显状态与
+        // 立即同步；同步中藏配对与立即同步，只看真实阶段进度。
+        let isEnabled = BearyLANSyncEnabled.isEnabled
+        let hasPaired = !viewModel.pairedDevices.isEmpty
+        // 门控只看同步态：对端同步中途掉线也仍藏配对与立即同步，
+        // 等轮次落到失败/待同步再露；进度行与秒表仍要求对端在线。
+        let isSyncing = displaySyncState == .syncing
+        renderStepLabel(isEnabled: isEnabled, hasPaired: hasPaired, isSyncing: isSyncing)
         renderSwitchCard()
-        renderStatusCard()
-        renderDevicesCard()
-        if accountId != nil {
-            renderSameAccountCard()
+        if isEnabled && !hasPaired {
+            if accountId != nil {
+                renderSameAccountCard()
+            }
+            renderPairCard()
+        } else if isEnabled {
+            renderStatusCard()
+            renderDevicesCard()
+            if !isSyncing {
+                if accountId != nil && !discoveryCandidates.isEmpty {
+                    renderSameAccountCard()
+                }
+                renderPairCard()
+                renderSyncNowButton()
+            }
         }
-        renderPairCard()
-        renderSyncNowButton()
+        updateSyncElapsedTimer(isSyncing: isEnabled && hasPaired && isSyncing && viewModel.isPeerOnline)
+    }
+
+    private func renderStepLabel(isEnabled: Bool, hasPaired: Bool, isSyncing: Bool) {
+        let step: Int?
+        if !isEnabled {
+            step = 1
+        } else if !hasPaired {
+            step = 2
+        } else if isSyncing {
+            step = 4
+        } else {
+            step = nil
+        }
+        guard let step else { return }
+        let label = BearySettingsUI.makeLabel(
+            font: BearyDynamicType.captionFont(), color: BearyColors.gray
+        )
+        label.text = String(
+            format: NSLocalizedString("settings.lan_sync.step_format", comment: ""),
+            step
+        )
+        contentStack.addArrangedSubview(label)
+    }
+
+    private func syncElapsedText() -> String {
+        let seconds = displaySyncStartedAt.map {
+            max(0, Int(Date().timeIntervalSince($0)))
+        } ?? 0
+        return String(
+            format: NSLocalizedString("settings.lan_sync.elapsed_format", comment: ""),
+            seconds
+        )
+    }
+
+    private func updateSyncElapsedTimer(isSyncing: Bool) {
+        guard isSyncing && isPageVisible else {
+            stopSyncElapsedTimer()
+            return
+        }
+        guard syncElapsedTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.syncElapsedLabel?.text = self.syncElapsedText()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        syncElapsedTimer = timer
+    }
+
+    private func stopSyncElapsedTimer() {
+        syncElapsedTimer?.invalidate()
+        syncElapsedTimer = nil
     }
 
     private func renderSwitchCard() {
@@ -227,11 +317,21 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             title: NSLocalizedString("settings.lan_sync.last_lan_sync", comment: ""),
             detail: lastLANText
         ).row)
-        // 同步中且对端在线：正在走局域网同步（进度未接路由片时不带百分比）。
+        // 同步中且对端在线：显真实阶段（正在腿）与已用秒数；
+        // 总量未知不编百分比/篇数，百分比接口接上后 syncingDetail 才带数。
         if displaySyncState == .syncing && viewModel.isPeerOnline {
             rows.append(BearySettingsUI.makeFullWidthRow(
                 text: BearyLANSyncStatusText.syncingDetail(progress: viewModel.lanSyncProgress)
             ))
+            let legTitle = displaySyncingLegTitles.isEmpty
+                ? NSLocalizedString("settings.lan_sync.status_title", comment: "")
+                : displaySyncingLegTitles.joined(separator: "、")
+            let elapsed = BearySettingsUI.makeStatusRow(
+                title: legTitle,
+                detail: syncElapsedText()
+            )
+            syncElapsedLabel = elapsed.detailLabel
+            rows.append(elapsed.row)
         }
         // 失败：失败腿 + 重试提示（重试即下面的立即同步，不另起入口）。
         if displaySyncState == .failed {
@@ -367,7 +467,8 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     /// keys and never advertise. An account change rebuilds the
     /// service so the old account's keys are cleared first.
     private func startDiscoveryIfNeeded() {
-        guard isPageVisible, let accountId else {
+        // 第 1 步没打开就不找设备：关着时不广播、不拉发现钥匙。
+        guard isPageVisible, BearyLANSyncEnabled.isEnabled, let accountId else {
             stopDiscovery()
             return
         }
@@ -666,6 +767,12 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     @objc private func switchChanged(_ sender: UISwitch) {
         BearyLANSyncEnabled.setEnabled(sender.isOn)
         viewModel.applyEnabledChange(isOn: sender.isOn)
+        if sender.isOn {
+            startDiscoveryIfNeeded()
+        } else {
+            stopDiscovery()
+        }
+        render()
     }
 
     @objc private func syncNowTapped() {

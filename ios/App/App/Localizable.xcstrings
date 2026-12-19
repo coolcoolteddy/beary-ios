@@ -201,4 +201,6 @@
 "plus.paywall.data_retention_note":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"After your subscription expires, your existing entries remain on this device."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"订阅到期后，已有日记仍保留在本机。"}}}},
 "composer.camera.denied_message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Allow Beary to use the camera in Settings to take photos for your diary."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在系统设置中允许 Beary 使用相机后，即可拍照加入日记。"}}}},
 "composer.camera.denied_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Camera access is off"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"相机权限未开启"}}}},
-"composer.camera.take_photo":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Take photo"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"拍照"}}}}},"version":"1.0"}
+"composer.camera.take_photo":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Take photo"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"拍照"}}}},
+"settings.lan_sync.elapsed_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d sec elapsed"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已用 %d 秒"}}}},
+"settings.lan_sync.step_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Step %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第 %d 步"}}}}},"version":"1.0"}
