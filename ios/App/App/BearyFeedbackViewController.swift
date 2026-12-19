@@ -209,6 +209,22 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         let fileName: String
     }
 
+    /// 预填（导入适配联系入口）：类型与正文开页即填好，用户补名字就能发。
+    private let prefillText: String?
+    private let prefillIsSuggestion: Bool
+
+    init(prefillText: String? = nil, isSuggestion: Bool = false) {
+        self.prefillText = prefillText
+        self.prefillIsSuggestion = isSuggestion
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        self.prefillText = nil
+        self.prefillIsSuggestion = false
+        super.init(coder: coder)
+    }
+
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     /// 116 子页空白守卫（同 BearySettingsSubpages.swift 守卫说明）。
@@ -299,6 +315,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         BearyAppLog.event("feedback open")
         buildChrome()
         buildContent()
+        if prefillIsSuggestion {
+            typeSegmented.selectedSegmentIndex = 1
+        }
+        if let prefillText = prefillText, !prefillText.isEmpty {
+            textView.text = prefillText
+            placeholderLabel.isHidden = true
+        }
         updateSubmitEnabled()
         refreshAttachUI()
         // r24-#6：首次生成统一走 ensureZip，与分享/提交按需生成共享同一

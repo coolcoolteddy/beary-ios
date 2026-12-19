@@ -334,8 +334,11 @@ extension BearyChromeViewController {
         launchVeilView = nil
         launchVeilSloganView = nil
         launchVeilSloganAnimation = nil
-        // veil 完成点（正常揭开／减动效／兜底三路汇合）：App 公告栏在此触发，
-        // 拉取每进程只发一次、重复调用走缓存。
-        BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
+        // veil 完成点（正常揭开／减动效／兜底三路汇合）：新用户导入引导
+        // 先弹，弹了本轮不查公告防叠弹；没弹才走公告栏（拉取每进程
+        // 只发一次、重复调用走缓存）。
+        if !BearyImportOnboarding.presentIfNeeded(from: self) {
+            BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
+        }
     }
 }

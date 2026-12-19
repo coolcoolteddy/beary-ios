@@ -706,6 +706,9 @@ final class BearyChromeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 新用户导入引导判定：须在示例播种（showPage 建时间线时）与
+        // 单桶迁移之前，先记下是不是全新安装、老用户当场排除。
+        BearyImportOnboarding.captureLaunchEligibility()
         // 顶栏玻璃根因修复（2026-10-25）：顶栏玻璃帧为 view.top 至安全区+60，页面内容
         // （Feed/各页顶距均为安全区+60）从玻璃下方才开始，玻璃下方本无内容可透；此前容器
         // view.backgroundColor 从未设置，玻璃透出空底色，在浅色下呈约 #D0 灰渐变（截图实测
@@ -948,8 +951,11 @@ final class BearyChromeViewController: UIViewController {
         // （已播过／兜底已清）直接触发。
         runLaunchVeilIfNeeded()
         if launchVeilView == nil {
-            // App 公告栏：veil 已去后检查；拉取失败静默。
-            BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
+            // 新用户导入引导优先于公告：弹了引导本轮不查公告，防叠弹。
+            if !BearyImportOnboarding.presentIfNeeded(from: self) {
+                // App 公告栏：veil 已去后检查；拉取失败静默。
+                BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
+            }
         }
     }
 
