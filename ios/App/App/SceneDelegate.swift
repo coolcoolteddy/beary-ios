@@ -291,6 +291,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             BearyAppLockManager.shared.relockIfNeeded(on: window)
         }
         // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
+        BearySyncPreferences.cancelLegacyStaleReminder()
         BearyEntrySync.shared.kickForCurrentUser(reason: .launch)
         // 草稿同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。
         BearyDraftSync.shared.kickForCurrentUser()

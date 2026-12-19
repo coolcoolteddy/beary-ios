@@ -609,10 +609,18 @@ extension BearyChromeViewController {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
                     }
                 }
+            } else if sync.currentRoadKind != .local, syncSeamPendingCount > 0 {
+                // 有待同步就显示（2026-12-19 精简：未同步提示
+                // 不再给关；同步成功过一次后新写的也显）。
+                showSyncSeam(seam, kind: .pending,
+                             text: String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount))
+                refreshSyncSeamPendingCount()
             } else if let stale = staleSyncSeamText() {
                 showSyncSeam(seam, kind: .stale, text: stale)
+                if sync.currentRoadKind != .local { refreshSyncSeamPendingCount() }
             } else {
                 hideSyncSeam(seam)
+                if sync.currentRoadKind != .local { refreshSyncSeamPendingCount() }
             }
         case .failed:
             clearSyncSeamWaitingNetwork()
@@ -799,6 +807,14 @@ extension BearyChromeViewController {
         if syncSeamView?.currentKind == .stale, state != .syncing {
             // 久未同步小字点按立即同步（Li 2026-12-19），
             // 不抖、不显等待网络暂态。
+            if !BearyDevPreviewState.syncFailedPreview {
+                syncSeamShownSyncing = true
+                BearyEntrySync.shared.syncNow()
+            }
+            return
+        }
+        if state == .synced, syncSeamView?.currentKind == .pending {
+            // 已同步态下露出的待同步点按立即同步，不当淡出处理。
             if !BearyDevPreviewState.syncFailedPreview {
                 syncSeamShownSyncing = true
                 BearyEntrySync.shared.syncNow()

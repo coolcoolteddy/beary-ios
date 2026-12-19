@@ -46,7 +46,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             self, selector: #selector(syncStateChanged),
             name: .bearySyncEncryptionStateDidChange, object: nil
         )
-        refreshUnsyncedCount()
         render()
     }
 
@@ -57,7 +56,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // 从子页回来即刷新行尾状态，不留进页时的旧快照。
-        refreshUnsyncedCount()
         render()
         startElapsedTimerIfNeeded()
     }
@@ -97,30 +95,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             format: NSLocalizedString("settings.sync.syncing_elapsed_format", comment: ""),
             legs, elapsed
         )
-    }
-
-    /// 未同步篇数（持久 outbox 脏表里的待推篇）：
-    /// 后台数，数完回主线程重刷动态组。
-    private var unsyncedCount = 0
-
-    private func refreshUnsyncedCount() {
-        // 未同步红点预览（开发者模式难触发）：篇数假成 3，
-        // 不读 outbox、不进真实同步队列。
-        if BearyDevPreviewState.unsyncedPreview {
-            unsyncedCount = 3
-            if isViewLoaded { render() }
-            return
-        }
-        let accountId = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let count = BearySyncOutbox.load(accountId: accountId)
-                .filter { $0.op == .save }.count
-            DispatchQueue.main.async {
-                guard let self, self.unsyncedCount != count else { return }
-                self.unsyncedCount = count
-                if self.isViewLoaded { self.render() }
-            }
-        }
     }
 
     @objc private func syncStateChanged() {
@@ -177,27 +151,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
                 content: BearySettingsUI.makeNavContent(titleView: textStack),
                 accessibilityLabel: title,
                 accessibilityValue: detail,
-                target: self, action: #selector(syncNowTapped), pressStyle: .buttonAlpha
-            ))
-        }
-        if unsyncedCount > 0,
-           BearySyncPreferences.unsyncedBadge || BearyDevPreviewState.unsyncedPreview {
-            let title = String(
-                format: NSLocalizedString("settings.sync.pending_title", comment: ""),
-                unsyncedCount
-            )
-            let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-            titleLabel.text = title
-            let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-            detailLabel.text = NSLocalizedString("settings.sync.pending_detail", comment: "")
-            let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-            textStack.axis = .vertical
-            textStack.spacing = BearySpace.xs
-            textStack.alignment = .fill
-            dynamicRows.append(BearySettingsUI.makeTappableRow(
-                content: BearySettingsUI.makeNavContent(titleView: textStack),
-                accessibilityLabel: title,
-                accessibilityValue: detailLabel.text,
                 target: self, action: #selector(syncNowTapped), pressStyle: .buttonAlpha
             ))
         }
@@ -347,8 +300,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         return names.joined(separator: " · ")
     }
 
-    /// 同步设置（榴莲式轻量版）：启动／保存／仅 WiFi／未同步提示／
-    /// 久未同步提醒，全是本机偏好，只管自动轮次。
+    /// 同步设置（2026-12-19 精简）：只留仅 WiFi，本机偏好，
+    /// 只管自动轮次。
     private func renderPreferencesCard() {
         func switchRow(titleKey: String, detailKey: String, isOn: Bool, action: Selector) -> UIStackView {
             bearySettingsSwitchContent(
@@ -358,26 +311,10 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             ).row
         }
         let rows: [UIView] = [
-            switchRow(titleKey: "settings.sync_prefs.launch_sync",
-                      detailKey: "settings.sync_prefs.launch_sync_detail",
-                      isOn: BearySyncPreferences.launchSync,
-                      action: #selector(launchSyncChanged(_:))),
-            switchRow(titleKey: "settings.sync_prefs.save_sync",
-                      detailKey: "settings.sync_prefs.save_sync_detail",
-                      isOn: BearySyncPreferences.saveSync,
-                      action: #selector(saveSyncChanged(_:))),
             switchRow(titleKey: "settings.sync_prefs.wifi_only",
                       detailKey: "settings.sync_prefs.wifi_only_detail",
                       isOn: BearySyncPreferences.wifiOnly,
                       action: #selector(wifiOnlyChanged(_:))),
-            switchRow(titleKey: "settings.sync_prefs.unsynced_badge",
-                      detailKey: "settings.sync_prefs.unsynced_badge_detail",
-                      isOn: BearySyncPreferences.unsyncedBadge,
-                      action: #selector(unsyncedBadgeChanged(_:))),
-            switchRow(titleKey: "settings.sync_prefs.stale_reminder",
-                      detailKey: "settings.sync_prefs.stale_reminder_detail",
-                      isOn: BearySyncPreferences.staleReminder,
-                      action: #selector(staleReminderChanged(_:))),
         ]
         contentStack.addArrangedSubview(makeGroupCard(
             title: NSLocalizedString("settings.sync_prefs.title", comment: ""),
@@ -385,28 +322,11 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         ))
     }
 
-    @objc private func launchSyncChanged(_ sender: UISwitch) {
-        BearySyncPreferences.launchSync = sender.isOn
-    }
-
-    @objc private func saveSyncChanged(_ sender: UISwitch) {
-        BearySyncPreferences.saveSync = sender.isOn
-    }
-
     @objc private func wifiOnlyChanged(_ sender: UISwitch) {
         BearySyncPreferences.wifiOnly = sender.isOn
         if !sender.isOn {
             BearyEntrySync.shared.kickForCurrentUser()
         }
-    }
-
-    @objc private func unsyncedBadgeChanged(_ sender: UISwitch) {
-        BearySyncPreferences.unsyncedBadge = sender.isOn
-        render()
-    }
-
-    @objc private func staleReminderChanged(_ sender: UISwitch) {
-        BearySyncPreferences.staleReminder = sender.isOn
     }
 
     /// 同步日志：最近几轮的时间／路／成败（只记这些，不记内容）。

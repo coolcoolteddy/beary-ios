@@ -2,52 +2,20 @@ import Foundation
 import Network
 import UserNotifications
 
-// ===== 同步设置（榴莲式，轻量版，Li 2026-12-14 定）=====
+// ===== 同步设置（Li 2026-12-19 精简）=====
 //
-// 启动同步／保存同步／仅 WiFi／同步日志／未同步提示／久未同步提醒。
-// 全是本机偏好（UserDefaults，不漫游）：开关只管自动轮次，手动
-// 「立即同步」不受仅 WiFi 与启动/保存开关限制。默认保持现行行为：
-// 启动开、保存开、仅 WiFi 关、未同步提示开、久未提醒关。
+// 只留「仅 WiFi」一个开关：启动同步／保存同步默认开不再给关，
+// 未同步有待同步就显示不再给关，久未同步提醒去掉。全是本机
+// 偏好（UserDefaults，不漫游）：开关只管自动轮次，手动
+// 「立即同步」不受仅 WiFi 限制。默认保持现行行为：仅 WiFi 关。
 
 enum BearySyncPreferences {
-    private static let launchKey = "beary.sync.pref.launchSync"
-    private static let saveKey = "beary.sync.pref.saveSync"
     private static let wifiOnlyKey = "beary.sync.pref.wifiOnly"
-    private static let badgeKey = "beary.sync.pref.unsyncedBadge"
-    private static let staleReminderKey = "beary.sync.pref.staleReminder"
     private static let lastSyncKey = "beary.sync.pref.lastSyncAt"
-
-    static var launchSync: Bool {
-        get { UserDefaults.standard.object(forKey: launchKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: launchKey) }
-    }
-
-    static var saveSync: Bool {
-        get { UserDefaults.standard.object(forKey: saveKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: saveKey) }
-    }
 
     static var wifiOnly: Bool {
         get { UserDefaults.standard.bool(forKey: wifiOnlyKey) }
         set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }
-    }
-
-    static var unsyncedBadge: Bool {
-        get { UserDefaults.standard.object(forKey: badgeKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: badgeKey) }
-    }
-
-    static var staleReminder: Bool {
-        get { UserDefaults.standard.bool(forKey: staleReminderKey) }
-        set {
-            UserDefaults.standard.set(newValue, forKey: staleReminderKey)
-            if newValue {
-                requestNotificationPermission()
-                scheduleStaleReminder()
-            } else {
-                cancelStaleReminder()
-            }
-        }
     }
 
     /// 最近一次真跑完的同步轮次（任一路，syncing→synced 跳变时记）。
@@ -58,7 +26,19 @@ enum BearySyncPreferences {
 
     static func noteSyncCompleted() {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncKey)
-        if staleReminder { scheduleStaleReminder() }
+        cancelLegacyStaleReminder()
+    }
+
+    /// 久未同步提醒已去掉（2026-12-19）：旧版开过提醒的用户
+    /// 还挂着一条待发通知，回前台与同步成功时无条件撤掉，
+    /// 不再新排，开关入口已删也不留无从关闭的提醒。
+    static func cancelLegacyStaleReminder() {
+        // 无宿主的测试进程主 bundle 不是 .app，没有 bundle proxy，
+        // UNUserNotificationCenter.current() 会直接抛异常；真机 App
+        // 进程恒为 .app，撤旧通知行为不变。
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        UNUserNotificationCenter.current()
+            .removePendingNotificationRequests(withIdentifiers: ["beary.sync.staleReminder"])
     }
 
     // MARK: - 仅 WiFi
@@ -82,34 +62,6 @@ enum BearySyncPreferences {
     /// 自动轮次是否被仅 WiFi 拦下（手动同步不走这里）。
     static func autoSyncBlockedByWifiOnly() -> Bool {
         wifiOnly && isOnCellular()
-    }
-
-    // MARK: - 久未同步提醒（本地通知，上次同步后 3 天）
-
-    private static let staleReminderId = "beary.sync.staleReminder"
-    static let staleReminderDays: TimeInterval = 3 * 24 * 3600
-
-    private static func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
-    static func scheduleStaleReminder() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [staleReminderId])
-        let base = lastSyncAt ?? Date()
-        let interval = base.addingTimeInterval(staleReminderDays).timeIntervalSinceNow
-        guard interval > 60 else { return }
-        let content = UNMutableNotificationContent()
-        content.title = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_title", comment: "")
-        content.body = NSLocalizedString("settings.sync_prefs.stale_reminder_notification_body", comment: "")
-        content.sound = .default
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        center.add(UNNotificationRequest(identifier: staleReminderId, content: content, trigger: trigger))
-    }
-
-    static func cancelStaleReminder() {
-        UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: [staleReminderId])
     }
 }
 
