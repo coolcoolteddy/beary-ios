@@ -21,7 +21,7 @@ final class BearyI18nCatalogTests: XCTestCase {
     private static let sampleKeys: [String: String] = [
         "app_lock.grace_note_fifteen": "切到后台超过 15 分钟，回来要验。",
         "app_lock.grace_note_immediate": "切到后台再回来，每次都要验。",
-        "app_lock.face_id": "面容识别",
+        "app_lock.face_id": "面容 ID",
         "app_lock.touch_id": "触控 ID",
         "app_lock.biometrics": "生物识别",
         "app_lock.biometry_not_enrolled": "设备未录入%@，请先在系统设置中录入",
