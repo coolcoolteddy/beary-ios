@@ -277,7 +277,7 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(wrap)
     }
 
-    // MARK: - Hero（左对齐大标题＋副标题）
+    // MARK: - Hero（左对齐大标题）
 
     private func buildHero() {
         let wrap = UIView()
@@ -289,23 +289,12 @@ final class BearyPlusPageViewController: UIViewController {
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         titleLabel.attributedText = heroTitleAttributed()
-        let subtitleLabel = UILabel()
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = BearyDynamicType.secondaryFont()
-        subtitleLabel.adjustsFontForContentSizeCategory = true
-        subtitleLabel.textColor = BearyColors.gray
-        subtitleLabel.numberOfLines = 0
-        subtitleLabel.text = NSLocalizedString("plus.paywall.hero_subtitle", comment: "")
         wrap.addSubview(titleLabel)
-        wrap.addSubview(subtitleLabel)
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
             titleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             titleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
-            subtitleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
-            subtitleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            subtitleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            titleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
         heroTitleLabel = titleLabel
         contentStack.addArrangedSubview(wrap)
@@ -382,62 +371,18 @@ final class BearyPlusPageViewController: UIViewController {
         card.backgroundColor = BearyColors.surface1
         card.layer.borderWidth = 0
         card.layer.cornerRadius = 25 // beary-lint: allow 截图一比一价格卡圆角
-        // 气泡：微明度底、无外框线、微倾、压卡片顶边，横向约在卡片 1/3 处。
-        let bubble = UIView()
-        bubble.translatesAutoresizingMaskIntoConstraints = false
-        bubble.backgroundColor = BearyColors.surface2
-        bubble.layer.borderWidth = 0
-        bubble.layer.cornerRadius = 11 // beary-lint: allow 气泡半高圆角
-        bubble.layer.masksToBounds = false
-        let bubbleLabel = UILabel()
-        bubbleLabel.translatesAutoresizingMaskIntoConstraints = false
-        bubbleLabel.text = NSLocalizedString("plus.paywall.bubble", comment: "")
-        bubbleLabel.textColor = BearyColors.ink
-        bubbleLabel.font = BearyDynamicType.plusTicketSecondarySemiboldFont()
-        bubbleLabel.adjustsFontForContentSizeCategory = true
-        bubbleLabel.numberOfLines = 0
-        bubble.addSubview(bubbleLabel)
-        NSLayoutConstraint.activate([
-            bubbleLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.sm),
-            bubbleLabel.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.sm),
-            bubbleLabel.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
-            // UI 审查二轮第 30 项：气泡最小 22 随字长（上下各留 3）。
-            bubbleLabel.topAnchor.constraint(greaterThanOrEqualTo: bubble.topAnchor, constant: 3),
-            bubbleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bubble.bottomAnchor, constant: -3),
-        ])
-        let bubbleTail = UIView()
-        bubbleTail.translatesAutoresizingMaskIntoConstraints = false
-        bubbleTail.backgroundColor = BearyColors.surface2
-        bubbleTail.layer.borderWidth = 0
-        bubbleTail.transform = CGAffineTransform(rotationAngle: .pi / 4)
-        bubbleTail.isUserInteractionEnabled = false
-        bubble.addSubview(bubbleTail)
-        NSLayoutConstraint.activate([
-            bubbleTail.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
-            bubbleTail.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: 5),
-            bubbleTail.widthAnchor.constraint(equalToConstant: 10),
-            bubbleTail.heightAnchor.constraint(equalToConstant: 10),
-        ])
-        bubble.transform = CGAffineTransform(rotationAngle: -0.06)
-        bubble.isUserInteractionEnabled = false
-        bubble.isAccessibilityElement = false
         // 小熊涂鸦：右上探头，头顶高出卡顶约 20、右耳贴卡右上角（预览量测）。
         let bear = UIImageView(image: UIImage(named: traitCollection.userInterfaceStyle == .dark ? "emote_happy_dark" : "emote_happy"))
         bear.translatesAutoresizingMaskIntoConstraints = false
         bear.contentMode = .scaleAspectFit
         bear.isAccessibilityElement = false
         wrap.addSubview(card)
-        wrap.addSubview(bubble)
         wrap.addSubview(bear)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl + 11),
             card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            bubble.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 115),
-            bubble.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -BearySpace.lg),
-            bubble.centerYAnchor.constraint(equalTo: card.topAnchor),
-            bubble.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
             bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -34),
             bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -20),
             bear.widthAnchor.constraint(equalToConstant: 55),
@@ -625,7 +570,7 @@ final class BearyPlusPageViewController: UIViewController {
         updatePerDayLine()
         updateSaveLine()
         // 右列三档都有：订阅档「自动续费／可随时取消」，
-        // 永久档「无自动续费／永久有效」，虚线分隔常显。
+        // 一次付清档「无自动续费／一次付清」，虚线分隔常显。
         if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(false, on: priceRenewColumn) }
         if let priceDivider = priceDivider { BearyMotion.setHidden(false, on: priceDivider) }
         if selectedPlan == .lifetime {
@@ -637,8 +582,8 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 日均行：包月按 30 天、包年按 365 天；日均不到 0.1 主币单位时
-    /// 走“不到 1 毛钱”那句（不写数字）；永久档显示“一次付清 · 永久使用”。
+    /// 日均行：包月按 30 天、包年按 365 天，写具体金额
+    /// （包年 ¥25 约每天 ¥0.07，按商品价动态算）；一次付清档显示“一次付清，无自动续费”。
     private func updatePerDayLine() {
         guard let pricePerDayLabel else { return }
         switch selectedPlan {
@@ -655,12 +600,7 @@ final class BearyPlusPageViewController: UIViewController {
             pricePerDayLabel.isAccessibilityElement = true
             let days: Decimal = selectedPlan == .monthly ? 30 : 365
             let daily = value / days
-            let dailyText: String
-            if (daily as NSDecimalNumber).doubleValue < 0.1 {
-                dailyText = NSLocalizedString("plus.paywall.per_day_under_dime", comment: "")
-            } else {
-                dailyText = String(format: NSLocalizedString("plus.paywall.per_day", comment: ""), formatPrice(daily, for: selectedPlan))
-            }
+            let dailyText = String(format: NSLocalizedString("plus.paywall.per_day", comment: ""), formatPrice(daily, for: selectedPlan))
             if selectedPlan == .yearly {
                 pricePerDayLabel.text = dailyText + " · " + NSLocalizedString("plus.plan.best_value", comment: "")
             } else {
