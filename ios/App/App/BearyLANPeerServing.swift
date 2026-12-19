@@ -48,6 +48,10 @@ protocol BearyLANPeerServing: AnyObject {
     /// One draft exchange: merge the caller's full set (live +
     /// tombstones) into this peer's draft store, return merged set.
     func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+
+    /// One diary-book exchange: merge the caller's full set into
+    /// this peer's book store, return the merged set.
+    func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void)
 }
 
 extension BearyLANPeerServing {
@@ -80,6 +84,12 @@ extension BearyLANPeerServing {
     /// fail loudly instead of silently dropping the set.
     func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync diary books (test fakes):
+    /// fail loudly instead of silently dropping the set.
+    func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "book sync is not supported by this peer"]))))
     }
 }
 

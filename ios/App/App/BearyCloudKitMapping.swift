@@ -52,7 +52,7 @@ enum BearyCloudKitRecord {
     private static let plaintextIdentityFields: Set<String> = [
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
-        "avatarHash", "avatarUpdatedAt", "emojiHashes", "commentHashes",
+        "avatarHash", "avatarUpdatedAt", "emojiHashes", "commentHashes", "coverHash",
     ]
 
     /// 敏感字段整包写入：开启加密编 JSON -> 容器 -> encPayload，
@@ -420,8 +420,93 @@ enum BearyCloudKitRecord {
             "sortOrder": Int64(book.sortOrder),
         ]
         if let coverFont = book.coverFont { fields["coverFont"] = coverFont }
+        if let coverImageKey = book.customCoverImageKey { fields["coverImageKey"] = coverImageKey }
+        if let coverColorHex = book.customCoverColorHex { fields["coverColorHex"] = coverColorHex }
         writeFields(fields, into: record)
         return record
+    }
+
+    /// 本同步记录 -> CKRecord（含删本墓碑；封面字节由引擎挂
+    /// coverAsset，coverHash 明文身份字段供引擎判定挂接，
+    /// 其余敏感字段经 writeFields 整包加密同正文口径）。
+    static func record(forBookRecord book: BearyBookSyncRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
+        let record = CKRecord(
+            recordType: RecordType.book,
+            recordID: CKRecord.ID(recordName: bookRecordName(bookId: book.bookId), zoneID: zoneID))
+        update(record, withBookRecord: book)
+        return record
+    }
+
+    static func update(_ record: CKRecord, withBookRecord book: BearyBookSyncRecord) {
+        guard record.recordType == RecordType.book else { return }
+        record["bookId"] = book.bookId as CKRecordValue
+        record["updatedAt"] = book.updatedAt as CKRecordValue
+        record["deleted"] = Int64(book.deleted) as CKRecordValue
+        record["coverHash"] = book.coverHash as CKRecordValue?
+        var fields: [String: Any] = [
+            "name": book.name, "coverTheme": book.coverTheme,
+            "sortOrder": Int64(book.sortOrder),
+        ]
+        if let coverFont = book.coverFont { fields["coverFont"] = coverFont }
+        if let coverImageKey = book.coverImageKey { fields["coverImageKey"] = coverImageKey }
+        if let coverColorHex = book.coverColorHex { fields["coverColorHex"] = coverColorHex }
+        if let coverHash = book.coverHash { fields["coverHash"] = coverHash }
+        writeFields(fields, into: record)
+    }
+
+    /// CKRecord -> 本同步记录（墓碑 name/coverTheme 可缺省）。
+    static func bookRecord(from record: CKRecord) -> BearyBookSyncRecord? {
+        guard record.recordType == RecordType.book,
+              let bookId = string(record, "bookId"),
+              let updatedAt = int64(record, "updatedAt") else { return nil }
+        let deleted = int64(record, "deleted").map(Int.init) ?? 0
+        guard let name = string(record, "name"),
+              let coverTheme = string(record, "coverTheme"),
+              let sortOrder = int64(record, "sortOrder") else {
+            guard deleted != 0 else { return nil }
+            return BearyBookSyncRecord(
+                bookId: bookId, name: "", coverTheme: "", sortOrder: 0,
+                updatedAt: updatedAt, deleted: deleted)
+        }
+        return BearyBookSyncRecord(
+            bookId: bookId, name: name, coverTheme: coverTheme,
+            coverImageKey: string(record, "coverImageKey"),
+            coverColorHex: string(record, "coverColorHex"),
+            coverFont: string(record, "coverFont"),
+            coverHash: string(record, "coverHash"),
+            sortOrder: Int(sortOrder), updatedAt: updatedAt, deleted: deleted)
+    }
+
+    /// 归属记录 -> CKRecord（含解绑墓碑）。
+    static func record(forAssignmentRecord assignment: BearyBookAssignmentRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
+        let record = CKRecord(
+            recordType: RecordType.assignment,
+            recordID: CKRecord.ID(recordName: assignmentRecordName(entryId: assignment.entryId), zoneID: zoneID))
+        update(record, withAssignmentRecord: assignment)
+        return record
+    }
+
+    static func update(_ record: CKRecord, withAssignmentRecord assignment: BearyBookAssignmentRecord) {
+        guard record.recordType == RecordType.assignment else { return }
+        record["entryId"] = assignment.entryId as CKRecordValue
+        record["updatedAt"] = assignment.updatedAt as CKRecordValue
+        record["deleted"] = Int64(assignment.deleted) as CKRecordValue
+        var fields: [String: Any] = ["deleted": Int64(assignment.deleted)]
+        if let bookId = assignment.bookId { fields["bookId"] = bookId }
+        writeFields(fields, into: record)
+    }
+
+    /// CKRecord -> 归属记录。
+    static func assignmentRecord(from record: CKRecord) -> BearyBookAssignmentRecord? {
+        guard record.recordType == RecordType.assignment,
+              encryptedPayloadDecodable(record),
+              let entryId = string(record, "entryId"),
+              let updatedAt = int64(record, "updatedAt") else { return nil }
+        let deleted = int64(record, "deleted").map(Int.init) ?? 0
+        return BearyBookAssignmentRecord(
+            entryId: entryId,
+            bookId: deleted != 0 ? nil : string(record, "bookId"),
+            updatedAt: updatedAt, deleted: deleted)
     }
 
     /// CKRecord -> 日记本（经 BearyBookSyncRecord 中间层，复用现成转换）。
@@ -436,7 +521,10 @@ enum BearyCloudKitRecord {
             bookId: bookId,
             name: name,
             coverTheme: coverTheme,
+            coverImageKey: string(record, "coverImageKey"),
+            coverColorHex: string(record, "coverColorHex"),
             coverFont: string(record, "coverFont"),
+            coverHash: string(record, "coverHash"),
             sortOrder: Int(sortOrder),
             updatedAt: updatedAt,
             deleted: int64(record, "deleted").map(Int.init) ?? 0)

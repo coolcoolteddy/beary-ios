@@ -656,6 +656,16 @@ protocol BearySyncTransport: AnyObject {
     /// inherits the loud-failure default.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
 
+    // MARK: - Diary books
+
+    /// One diary-book exchange: hand the transport this device's
+    /// full set (books + assignments + cover bytes by hash, delete
+    /// and unassign tombstones included) and get back the merged
+    /// set; the caller applies it with
+    /// BearyBookSync.applyExchangeResult. Per-id last-write-wins,
+    /// tombstone wins an exact tie. All four roads implement it.
+    func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -741,6 +751,12 @@ extension BearySyncTransport {
     /// road): fail loudly instead of silently dropping the set.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that do not sync diary books
+    /// (server road): fail loudly instead of dropping the set.
+    func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "book sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that propagate restore through the

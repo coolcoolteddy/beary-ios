@@ -17,13 +17,17 @@ import Foundation
 /// coverImageKey / coverColorHex 为自定义封面（图片 R2 key／纯色 #RRGGBB），
 /// coverFont 为封面字体 id；老服务端回包缺失即 nil（Decodable 可选字段
 /// 缺省），合并时 nil 不清本地已选字体（见 applySyncedBooks）。
-struct BearyBookSyncRecord: Decodable {
+struct BearyBookSyncRecord: Codable, Equatable {
     var bookId: String
     var name: String
     var coverTheme: String
     var coverImageKey: String? = nil
     var coverColorHex: String? = nil
     var coverFont: String? = nil
+    /// 自定义封面图内容哈希（sha256，四路传输按哈希搬字节；
+    /// 老记录缺失即 nil）。与 coverImageKey 并存：key 是休眠
+    /// 服务器路的 R2 指针，hash 是四路的内容寻址真相。
+    var coverHash: String? = nil
     var sortOrder: Int
     var updatedAt: Int64
     var deleted: Int
@@ -39,11 +43,21 @@ private struct BookCoverUploadResponse: Decodable {
 
 /// 服务端 beary_book_assignments 行（GET /beary/api/books 回包 assignments 元素；
 /// bookId 为 null 或缺失表示解绑墓碑，updatedAt 为毫秒）。
-struct BearyBookAssignmentRecord: Decodable {
+struct BearyBookAssignmentRecord: Codable, Equatable {
     var entryId: String
     var bookId: String?
     var updatedAt: Int64
     var deleted: Int
+}
+
+/// 日记本全集交换集（四路 transport 共用）：本记录（含删本
+/// 墓碑）+ 归属记录（含解绑墓碑）+ 封面字节（按 coverHash
+/// 索引；WebDAV 存 media/<hash>、iCloud 挂 CKAsset 时不进
+/// 文件/记录本体，LAN 内联随集走，512px JPEG 体量小）。
+struct BearyBookSyncSet: Codable, Equatable {
+    var books: [BearyBookSyncRecord] = []
+    var assignments: [BearyBookAssignmentRecord] = []
+    var coverDataByHash: [String: Data] = [:]
 }
 
 /// GET /beary/api/books 回包（hasMore 只针对 assignments 翻页；books 不翻页、上限 200 行）。
@@ -234,6 +248,138 @@ final class BearyBookSync {
         return outcome
     }
 
+    /// 全集交换合并（transport 腿用）：本与归属各自 per-id LWW
+    /// 按 updatedAt 毫秒，同毫秒墓碑胜、活记录同毫秒保留既有
+    /// 远端（现行口径）；封面字节取并集、只留合并后活本引用
+    /// 的哈希。墓碑不清理（防长期离线设备复活已删本/归属）。
+    static func mergedSet(local: BearyBookSyncSet, remote: BearyBookSyncSet) -> BearyBookSyncSet {
+        var booksById: [String: BearyBookSyncRecord] = [:]
+        for record in remote.books { booksById[record.bookId] = record }
+        for record in local.books {
+            guard let existing = booksById[record.bookId] else {
+                booksById[record.bookId] = record
+                continue
+            }
+            if record.updatedAt > existing.updatedAt
+                || (record.updatedAt == existing.updatedAt
+                    && record.deleted != 0 && existing.deleted == 0) {
+                booksById[record.bookId] = record
+            }
+        }
+        var assignmentsById: [String: BearyBookAssignmentRecord] = [:]
+        for record in remote.assignments { assignmentsById[record.entryId] = record }
+        for record in local.assignments {
+            guard let existing = assignmentsById[record.entryId] else {
+                assignmentsById[record.entryId] = record
+                continue
+            }
+            if record.updatedAt > existing.updatedAt
+                || (record.updatedAt == existing.updatedAt
+                    && record.deleted != 0 && existing.deleted == 0) {
+                assignmentsById[record.entryId] = record
+            }
+        }
+        let books = booksById.values.sorted { $0.bookId < $1.bookId }
+        let referenced = Set(books.filter { $0.deleted == 0 }.compactMap { $0.coverHash })
+        var coverData: [String: Data] = [:]
+        for (hash, data) in remote.coverDataByHash where referenced.contains(hash) {
+            coverData[hash] = data
+        }
+        for (hash, data) in local.coverDataByHash where referenced.contains(hash) {
+            coverData[hash] = data
+        }
+        return BearyBookSyncSet(
+            books: books,
+            assignments: assignmentsById.values.sorted { $0.entryId < $1.entryId },
+            coverDataByHash: coverData)
+    }
+
+    /// 本地全集快照：全部本（sortOrder 取列表下标，封面文件算
+    /// 哈希带字节）+ 待删墓碑 + 归属（只留本机篇的归属不出境，
+    /// 与旧推映射口径一致；解绑墓碑照带）。
+    func localSnapshot(accountId: Int) -> BearyBookSyncSet {
+        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+        let state = loadState(accountId: accountId)
+        var coverData: [String: Data] = [:]
+        var books: [BearyBookSyncRecord] = localState.books.enumerated().map { offset, book in
+            var coverHash: String? = nil
+            if let fileName = book.customCoverImageFileName,
+               let data = BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: fileName),
+               !data.isEmpty {
+                coverHash = BearyCrypto.sha256Hex(data)
+                coverData[coverHash ?? ""] = data
+            }
+            return BearyBookSyncRecord(
+                bookId: book.id, name: book.name, coverTheme: book.coverTheme,
+                coverImageKey: book.customCoverImageKey,
+                coverColorHex: book.customCoverColorHex, coverFont: book.coverFont,
+                coverHash: coverHash, sortOrder: offset,
+                updatedAt: Self.updatedAtMs(of: book), deleted: 0)
+        }
+        let tombstoneIds = Set(state.pendingDeletes.keys)
+        books.removeAll { tombstoneIds.contains($0.bookId) }
+        for (bookId, ms) in state.pendingDeletes {
+            books.append(BearyBookSyncRecord(
+                bookId: bookId, name: "", coverTheme: "", sortOrder: 0,
+                updatedAt: ms, deleted: 1))
+        }
+        let deviceOnlyIds = Set(BearyDiaryBookStore.localEntries(accountId: accountId)
+            .filter { $0.isDeviceOnly }.compactMap { $0.id })
+        let assignments: [BearyBookAssignmentRecord] = localState.assignmentUpdatedAt
+            .filter { !deviceOnlyIds.contains($0.key) }
+            .map { entryId, ms in
+                let bookId = localState.assignments[entryId]
+                return BearyBookAssignmentRecord(
+                    entryId: entryId, bookId: bookId, updatedAt: ms,
+                    deleted: bookId == nil ? 1 : 0)
+            }
+        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData)
+    }
+
+    /// LAN peer 日记本交换：同队列串行合并落盘，回合并集。
+    func serveExchange(remote: BearyBookSyncSet, accountId: Int) -> BearyBookSyncSet? {
+        queue.sync {
+            let merged = Self.mergedSet(local: localSnapshot(accountId: accountId), remote: remote)
+            guard applyExchangeResult(merged, accountId: accountId) else { return nil }
+            return merged
+        }
+    }
+
+    /// 交换结果落盘：经现行 merge() 合并本与归属；封面字节验
+    /// 哈希后落 cover 目录并补 fileName（applySyncedBooks 可能
+    /// 因 key 变化清掉旧文件指针，字节落盘在其后）；清已被
+    /// 合并集确认的待删，水位推到集内最大毫秒。
+    @discardableResult
+    func applyExchangeResult(_ set: BearyBookSyncSet, accountId: Int) -> Bool {
+        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+        let outcome = Self.merge(books: set.books, assignments: set.assignments, localState: localState)
+        guard BearyDiaryBookStore.applySyncedBooks(
+            bookUpserts: outcome.bookUpserts,
+            deletedBookIds: outcome.deletedBookIds,
+            assignmentChanges: outcome.assignmentChanges,
+            forAccount: accountId) else {
+            return false
+        }
+        let liveBookIds = Set(BearyDiaryBookStore.loadBooks(accountId: accountId).map { $0.id })
+        for record in set.books where record.deleted == 0 && liveBookIds.contains(record.bookId) {
+            guard let hash = record.coverHash,
+                  let data = set.coverDataByHash[hash],
+                  BearyCrypto.sha256Hex(data) == hash,
+                  let fileName = BearyDiaryBookStore.saveCoverImage(
+                    accountId: accountId, bookId: record.bookId, data: data) else { continue }
+            _ = BearyDiaryBookStore.setCoverImageFileName(
+                accountId: accountId, bookId: record.bookId, fileName: fileName)
+        }
+        var state = loadState(accountId: accountId)
+        let mergedIds = Set(set.books.map { $0.bookId })
+        state.pendingDeletes = state.pendingDeletes.filter { !mergedIds.contains($0.key) }
+        let maxMs = (set.books.map { $0.updatedAt } + set.assignments.map { $0.updatedAt }).max() ?? 0
+        state.lastPullMs = max(state.lastPullMs, maxMs)
+        state.lastPushMs = max(state.lastPushMs, maxMs)
+        saveState(state, accountId: accountId)
+        return true
+    }
+
     // MARK: - 触发
 
     func kickForCurrentUser() {
@@ -242,9 +388,11 @@ final class BearyBookSync {
     }
 
     func kickIfNeeded(userId: Int) {
-        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器推
-        // 日记本／指派；本地本照常可用，随路线同步待接 transport。
-        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
+        // 同步分片（2026-12-19）：日记本/归属/封面接四路
+        // transport——选路与正文同一口径，非本地路跑交换腿；
+        // 仅本机不跑，绝不绕路直连 Beary 服务器。
+        let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+        guard road.transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -257,7 +405,14 @@ final class BearyBookSync {
             self.syncingAccountId = userId
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
-            self.run(accountId: userId)
+            let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+            if let transport = road.transport {
+                self.runTransport(accountId: userId, transport: transport)
+            } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
+                self.run(accountId: userId)
+            } else {
+                self.finishRun(accountId: userId, synced: false)
+            }
         }
     }
 
@@ -302,6 +457,24 @@ final class BearyBookSync {
     }
 
     // MARK: - 一轮同步：先推墓碑 → 拉取合并 → 推本 → 推映射（本先行，服务端指派验本存在）
+
+    /// transport 交换一轮：本地全集交 transport 合并存回，
+    /// 合并集落盘；失败静默，下次 kick 重试。
+    private func runTransport(accountId: Int, transport: BearySyncTransport) {
+        let local = localSnapshot(accountId: accountId)
+        transport.syncBooks(local) { [weak self] result in
+            guard let self else { return }
+            self.queue.async {
+                switch result {
+                case .success(let merged):
+                    let applied = self.applyExchangeResult(merged, accountId: accountId)
+                    self.finishRun(accountId: accountId, synced: applied)
+                case .failure:
+                    self.finishRun(accountId: accountId, synced: false)
+                }
+            }
+        }
+    }
 
     private func run(accountId: Int) {
         drainPendingDeletes(accountId: accountId) { [weak self] in
