@@ -306,14 +306,8 @@ extension BearySettingsViewController {
         }
         stack.addArrangedSubview(versionLabel)
 
-        let logoView = UIImageView(image: UIImage(named: "LogoHorizontal"))
-        logoView.translatesAutoresizingMaskIntoConstraints = false
-        logoView.contentMode = .scaleAspectFit
-        logoView.alpha = 0.5
-        logoView.isAccessibilityElement = false
-        stack.addArrangedSubview(logoView)
-        stack.setCustomSpacing(BearySpace.md, after: versionLabel)
-        stack.setCustomSpacing(BearySpace.lg, after: logoView)
+        // 品牌审查 2026-12-18：撤半透明 logo 水印，署名只留 CRAFTED BY＋泡泡字。
+        stack.setCustomSpacing(BearySpace.lg, after: versionLabel)
 
         // CRAFTED BY 普通字体、无框无字距，与下方页脚文字同大小同颜色。
         let craftedByLabel = UILabel()
@@ -403,8 +397,6 @@ extension BearySettingsViewController {
             stack.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: BearySpace.lg),
             stack.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -BearySpace.lg),
             stack.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -BearySpace.sm),
-            logoView.widthAnchor.constraint(equalToConstant: 140),
-            logoView.heightAnchor.constraint(equalToConstant: 50),
             bubbleView.widthAnchor.constraint(equalToConstant: 208),
             bubbleView.heightAnchor.constraint(equalToConstant: 39),
             glowView.centerXAnchor.constraint(equalTo: bubbleView.centerXAnchor),
