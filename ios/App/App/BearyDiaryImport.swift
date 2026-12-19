@@ -99,6 +99,9 @@ enum BearyDiaryImport {
         var tempDirectory: URL? = nil
         /// 嵌套包（zip 里套 .lld／.zip）内层解压的临时目录，与外层一并清理。
         var extraTempDirectories: [URL] = []
+        /// 全局解压预算被触顶（总量／条目／嵌套层数）：有篇也须明说
+        /// 有内容因超限未导入，不静默失败（2026-12-19 Li 定）。
+        var budgetExceeded: Bool = false
 
         func cleanupTempFiles() {
             if let tempDirectory = tempDirectory {
@@ -140,6 +143,46 @@ enum BearyDiaryImport {
     static let maxZipEntries = 50000
     static let maxZipFileBytes = 256 * 1024 * 1024
     static let maxZipTotalBytes = 1024 * 1024 * 1024
+    /// 嵌套层数封顶：外层之外最多再套两层（depth 0/1/2）。
+    static let maxZipDepth = 2
+
+    /// 一次导入的全局解压预算：外层与所有嵌套内层共用同一份
+    /// 总量（1GB）与条目数（50000）额度，逐层独立上限会让嵌套包
+    /// 累计临时文件放大到约 3GB（专家第 8/19 位）。触顶置
+    /// exceeded，调用方明确提示，不静默跳过。单次解析单线程使用。
+    final class ZipBudget {
+        private(set) var remainingBytes = BearyDiaryImport.maxZipTotalBytes
+        private(set) var remainingEntries = BearyDiaryImport.maxZipEntries
+        private(set) var exceeded = false
+
+        /// 预留条目额度：整层条目数超剩余额度即触顶、整层不解。
+        func reserveEntries(_ count: Int) -> Bool {
+            guard count <= remainingEntries else { exceeded = true; return false }
+            remainingEntries -= count
+            return true
+        }
+
+        /// 单文件是否还在预算内（不扣额度，解出成功后 commit）。
+        func canFit(bytes: Int) -> Bool {
+            if bytes > remainingBytes { exceeded = true; return false }
+            return true
+        }
+
+        func commit(bytes: Int) { remainingBytes -= bytes }
+        func markExceeded() { exceeded = true }
+
+        /// 嵌套候选试解失败、临时目录已删时退还其额度：峰值口径，
+        /// 不让已清理的候选占后续候选的预算。
+        struct Snapshot { var bytes: Int; var entries: Int; var exceeded: Bool }
+        func snapshot() -> Snapshot {
+            Snapshot(bytes: remainingBytes, entries: remainingEntries, exceeded: exceeded)
+        }
+        func restore(_ snapshot: Snapshot) {
+            remainingBytes = snapshot.bytes
+            remainingEntries = snapshot.entries
+            exceeded = snapshot.exceeded
+        }
+    }
     /// 非 ZIP 单文件（.md／.json／.csv 等文本）整份读入的上限：超过
     /// 不自动识别也不进手动／AI 兜底，避免整份驻留内存；ZIP 不受此限，
     /// 走流式解压到临时文件。
@@ -222,30 +265,45 @@ enum BearyDiaryImport {
     }
 
     static func parseZip(data: Data) -> ParseResult? {
-        guard let extraction = ZipReader.extract(data: data) else { return nil }
-        return finishParseZip(extraction)
+        let budget = ZipBudget()
+        guard let extraction = ZipReader.extract(data: data, budget: budget) else {
+            return budgetExceededResult(budget)
+        }
+        return finishParseZip(extraction, budget: budget)
     }
 
     static func parseZip(url: URL) -> ParseResult? {
-        guard let extraction = ZipReader.extract(url: url) else { return nil }
-        return finishParseZip(extraction)
+        let budget = ZipBudget()
+        guard let extraction = ZipReader.extract(url: url, budget: budget) else {
+            return budgetExceededResult(budget)
+        }
+        return finishParseZip(extraction, budget: budget)
+    }
+
+    /// 超限且一篇没认出时也回一个空结果带标记，调用方据此明说
+    /// 「文件过大／嵌套太深」，不落到笼统的「没有认出日记」。
+    private static func budgetExceededResult(_ budget: ZipBudget) -> ParseResult? {
+        guard budget.exceeded else { return nil }
+        return ParseResult(kind: .generic, entries: [], skippedEntries: 0,
+                           skippedMedia: 0, budgetExceeded: true)
     }
 
     /// 解压产物收尾：认出结果带上临时目录交给调用方清理；认不出立即
-    /// 删临时目录，不留垃圾。
-    private static func finishParseZip(_ extraction: ZipReader.Extraction) -> ParseResult? {
-        guard var result = parseZipFiles(extraction.entries) else {
+    /// 删临时目录，不留垃圾（超限时回带标记的空结果明说）。
+    private static func finishParseZip(_ extraction: ZipReader.Extraction, budget: ZipBudget) -> ParseResult? {
+        guard var result = parseZipFiles(extraction.entries, budget: budget) else {
             try? FileManager.default.removeItem(at: extraction.tempDirectory)
-            return nil
+            return budgetExceededResult(budget)
         }
         result.tempDirectory = extraction.tempDirectory
+        result.budgetExceeded = budget.exceeded
         return result
     }
 
     /// ZIP 内按顺序试：榴莲日记 → Day One → Markdown → 通用猜（CSV／JSON），命中即停。
     /// 包内文件都在临时目录里：图片只记路径，文本逐个读入、用完即放，
     /// 不整包驻留内存。
-    private static func parseZipFiles(_ files: [ZipReader.FileEntry], depth: Int = 0) -> ParseResult? {
+    private static func parseZipFiles(_ files: [ZipReader.FileEntry], depth: Int = 0, budget: ZipBudget) -> ParseResult? {
         var imageFiles: [String: PhotoSource] = [:]
         var textFiles: [ZipReader.FileEntry] = []
         for file in files {
@@ -346,27 +404,39 @@ enum BearyDiaryImport {
             }
         }
         // 4. 嵌套包：zip 里套着 .lld／.zip（榴莲导出包被再压一层是
-        // 常见转手形态），内层再走同一识别链，最多套两层防自引用包。
-        if depth < 2 {
-            for file in textFiles {
-                let lower = file.name.lowercased()
-                guard lower.hasSuffix(".lld") || lower.hasSuffix(".zip") else { continue }
-                let extraction: ZipReader.Extraction?
-                if let fileURL = file.fileURL {
-                    extraction = ZipReader.extract(url: fileURL)
-                } else if let data = file.loadData() {
-                    extraction = ZipReader.extract(data: data)
-                } else {
-                    extraction = nil
-                }
-                guard let extraction = extraction else { continue }
-                if var nested = parseZipFiles(extraction.entries, depth: depth + 1),
-                   !nested.entries.isEmpty {
-                    nested.extraTempDirectories.append(extraction.tempDirectory)
-                    return nested
-                }
-                try? FileManager.default.removeItem(at: extraction.tempDirectory)
+        // 常见转手形态），内层再走同一识别链，最多套两层防自引用包；
+        // 内层与外层共用同一全局预算，累计总量／条目不放大。
+        let nestedFiles = textFiles.filter {
+            let lower = $0.name.lowercased()
+            return lower.hasSuffix(".lld") || lower.hasSuffix(".zip")
+        }
+        if depth >= maxZipDepth {
+            // 已到层数封顶还套着包：明说超限，不静默当认不出。
+            if !nestedFiles.isEmpty { budget.markExceeded() }
+            return nil
+        }
+        for file in nestedFiles {
+            let snapshot = budget.snapshot()
+            let extraction: ZipReader.Extraction?
+            if let fileURL = file.fileURL {
+                extraction = ZipReader.extract(url: fileURL, budget: budget)
+            } else if let data = file.loadData() {
+                extraction = ZipReader.extract(data: data, budget: budget)
+            } else {
+                extraction = nil
             }
+            guard let extraction = extraction else {
+                // 整层超限不退还标记：明说超限，不再试其余候选掩盖。
+                if !budget.exceeded { budget.restore(snapshot) }
+                continue
+            }
+            if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
+               !nested.entries.isEmpty {
+                nested.extraTempDirectories.append(extraction.tempDirectory)
+                return nested
+            }
+            try? FileManager.default.removeItem(at: extraction.tempDirectory)
+            if !budget.exceeded { budget.restore(snapshot) }
         }
         return nil
     }
@@ -1562,14 +1632,14 @@ enum BearyDiaryImport {
 
         private static let streamChunkBytes = 1024 * 1024
 
-        static func extract(data: Data) -> Extraction? {
+        static func extract(data: Data, budget: ZipBudget) -> Extraction? {
             let access = RandomAccess(size: data.count) { offset, count in
                 data.subdata(in: offset..<(offset + count))
             }
-            return extract(access: access)
+            return extract(access: access, budget: budget)
         }
 
-        static func extract(url: URL) -> Extraction? {
+        static func extract(url: URL, budget: ZipBudget) -> Extraction? {
             guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
             defer { try? handle.close() }
             let size = Int(handle.seekToEndOfFile())
@@ -1577,10 +1647,10 @@ enum BearyDiaryImport {
                 handle.seek(toFileOffset: UInt64(offset))
                 return handle.readData(ofLength: count)
             }
-            return extract(access: access)
+            return extract(access: access, budget: budget)
         }
 
-        private static func extract(access: RandomAccess) -> Extraction? {
+        private static func extract(access: RandomAccess, budget: ZipBudget) -> Extraction? {
             guard access.size >= 22, let eocd = findEndOfCentralDirectory(access: access) else { return nil }
             guard let eocdData = access.read(offset: eocd, count: 22) else { return nil }
             var totalEntries = Int(readUInt16(eocdData, at: 10))
@@ -1598,17 +1668,20 @@ enum BearyDiaryImport {
                       readUInt32(record, at: 0) == 0x06064B50 else { return nil }
                 let entries64 = readUInt64(record, at: 32)
                 let offset64 = readUInt64(record, at: 48)
-                guard entries64 <= UInt64(maxZipEntries), offset64 <= UInt64(Int.max) else { return nil }
+                guard entries64 <= UInt64(maxZipEntries), offset64 <= UInt64(Int.max) else {
+                    if entries64 > UInt64(maxZipEntries) { budget.markExceeded() }
+                    return nil
+                }
                 totalEntries = Int(entries64)
                 offset = Int(offset64)
             }
-            guard totalEntries <= maxZipEntries else { return nil }
+            // 条目额度全局共用：本层条目数超剩余额度整层不解并明说。
+            guard budget.reserveEntries(totalEntries) else { return nil }
             let tempDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
             guard (try? FileManager.default.createDirectory(
                 at: tempDirectory, withIntermediateDirectories: true)) != nil else { return nil }
             var out: [FileEntry] = []
-            var totalBytes = 0
             for index in 0..<totalEntries {
                 // 中央目录本身坏了无法再同步：已解出的照常返回，一份
                 // 没有才判死（临时目录一并删）。
@@ -1677,9 +1750,11 @@ enum BearyDiaryImport {
                 // 单文件/总量上限在解压前拦（uncompressedSize 可伪造，
                 // 流式写出时再按实际字节复核）；超限或解压失败只跳该
                 // 文件，不整包判死。目录条目不落文件。
-                guard !name.hasSuffix("/"),
-                      uncompressedSize <= maxZipFileBytes,
-                      totalBytes + uncompressedSize <= maxZipTotalBytes else { continue }
+                if name.hasSuffix("/") { continue }
+                // 单文件超 256MB 或全局预算不足：跳该文件并置超限标记，
+                // 调用方明确提示有内容未导入，不静默。
+                guard uncompressedSize <= maxZipFileBytes else { budget.markExceeded(); continue }
+                guard budget.canFit(bytes: uncompressedSize) else { continue }
                 // 临时文件名只用序号，不拼包内路径（防 ../ 穿越）。
                 let fileURL = tempDirectory.appendingPathComponent("entry-\(index)")
                 guard extractEntry(
@@ -1689,7 +1764,7 @@ enum BearyDiaryImport {
                     try? FileManager.default.removeItem(at: fileURL)
                     continue
                 }
-                totalBytes += uncompressedSize
+                budget.commit(bytes: uncompressedSize)
                 out.append(FileEntry(name: name, data: Data(), fileURL: fileURL))
             }
             return Extraction(entries: out, tempDirectory: tempDirectory)
@@ -1971,7 +2046,7 @@ enum BearyDiaryImport {
     static func inspectUnrecognized(data: Data, fileName: String) -> UnrecognizedStructure? {
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-            guard let extraction = ZipReader.extract(data: data) else { return nil }
+            guard let extraction = ZipReader.extract(data: data, budget: ZipBudget()) else { return nil }
             // 结构探测只取文本，临时目录用完即删（照片不进兜底路径）。
             defer { try? FileManager.default.removeItem(at: extraction.tempDirectory) }
             let files = extraction.entries

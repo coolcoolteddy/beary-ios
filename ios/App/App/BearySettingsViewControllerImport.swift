@@ -90,7 +90,7 @@ extension BearySettingsViewController {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || result?.entries.isEmpty == true {
+            if result == nil || (result?.entries.isEmpty == true && result?.budgetExceeded != true) {
                 result?.cleanupTempFiles()
                 let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -108,7 +108,41 @@ extension BearySettingsViewController {
                     return
                 }
                 if let result = result, !result.entries.isEmpty {
+                    if result.budgetExceeded {
+                        // 部分内容因全局预算超限未解出：先明说再进预览，
+                        // 不让用户以为整包都认全了。
+                        guard self.presentedViewController == nil else {
+                            result.cleanupTempFiles()
+                            self.resetDiaryImportState()
+                            return
+                        }
+                        BearyConfirmSheet.show(
+                            from: self,
+                            title: NSLocalizedString("settings.import.budget_exceeded_title", comment: ""),
+                            message: NSLocalizedString("settings.import.budget_exceeded_partial", comment: ""),
+                            actions: [
+                                BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.budget_exceeded_continue", comment: ""), style: .default, handler: { [weak self] in
+                                    self?.presentImportPreview(result: result, accountId: accountId)
+                                }),
+                                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
+                                    result.cleanupTempFiles()
+                                    self?.resetDiaryImportState()
+                                }),
+                            ],
+                            onDismissWithoutAction: { [weak self] in
+                                result.cleanupTempFiles()
+                                self?.resetDiaryImportState()
+                            }
+                        )
+                        return
+                    }
                     self.presentImportPreview(result: result, accountId: accountId)
+                    return
+                }
+                if let result = result, result.budgetExceeded {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    self.showToast(message: NSLocalizedString("settings.import.budget_exceeded", comment: ""))
                     return
                 }
                 // 认出榴莲库却一篇都没有：说清是库里没可导的篇，
