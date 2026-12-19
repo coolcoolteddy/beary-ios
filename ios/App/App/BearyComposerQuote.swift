@@ -797,7 +797,7 @@ extension BearyComposerViewController {
                 lockedLabel.text = NSLocalizedString("composer.quote.private_entry", comment: "")
                 let lockedSeparator = UIView()
                 lockedSeparator.translatesAutoresizingMaskIntoConstraints = false
-                lockedSeparator.backgroundColor = BearyColors.line
+                lockedSeparator.backgroundColor = BearyColors.divider
                 lockedButton.addSubview(lockedLabel)
                 lockedButton.addSubview(lockedSeparator)
                 NSLayoutConstraint.activate([
@@ -807,7 +807,7 @@ extension BearyComposerViewController {
                     lockedSeparator.topAnchor.constraint(equalTo: lockedLabel.bottomAnchor, constant: 16),
                     lockedSeparator.leadingAnchor.constraint(equalTo: lockedButton.leadingAnchor, constant: 16),
                     lockedSeparator.trailingAnchor.constraint(equalTo: lockedButton.trailingAnchor, constant: -16),
-                    lockedSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+                    lockedSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                     lockedSeparator.bottomAnchor.constraint(equalTo: lockedButton.bottomAnchor),
                 ])
                 quotePanelRows.addArrangedSubview(lockedButton)
@@ -917,7 +917,7 @@ extension BearyComposerViewController {
             quotePanelRowGIFOverlays[ObjectIdentifier(rowButton)] = quoteRowGIFOverlay
             let separator = UIView()
             separator.translatesAutoresizingMaskIntoConstraints = false
-            separator.backgroundColor = BearyColors.line
+            separator.backgroundColor = BearyColors.divider
             // 112：同头行 stack——普通 UIView 默认可交互，2pt 分隔线带会截留点按；
             // 行内唯一点按目标是选引用，分隔线不可交互，点按透传行钮。
             separator.isUserInteractionEnabled = false
@@ -1020,8 +1020,8 @@ extension BearyComposerViewController {
                 // 2026-10-29 第 26 项：行间分隔线按详情页口径用 2pt（原 1pt）；
                 // leading/trailing 不动。
                 // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。
-                // 2026-11-21 全站分隔线统一 0.5pt（Li 定），此行随之改 0.5。
-                separator.heightAnchor.constraint(equalToConstant: 0.5),
+                // 2026-12-19 全站分隔线统一 1pt divider（Li 定照 Threads），此行随之。
+                separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                 separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
             ])
             rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)

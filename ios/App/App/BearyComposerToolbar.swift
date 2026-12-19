@@ -26,7 +26,7 @@ extension BearyComposerViewController {
     }
 
     func buildToolbarRow() {
-        toolbarSeparator.backgroundColor = BearyColors.line
+        toolbarSeparator.backgroundColor = BearyColors.divider
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
         // 第 7 轮属实项 4：五个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
@@ -149,7 +149,7 @@ extension BearyComposerViewController {
             toolbarSeparator.topAnchor.constraint(equalTo: toolbarContainer.topAnchor),
             toolbarSeparator.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             toolbarSeparator.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-            toolbarSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+            toolbarSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             draftStatusBanner.topAnchor.constraint(equalTo: toolbarSeparator.bottomAnchor, constant: 8),
             draftStatusBanner.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             draftStatusBanner.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),

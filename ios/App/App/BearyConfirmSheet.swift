@@ -506,13 +506,13 @@ final class BearyGroupedSheetCardView: UIView {
         if rowCount > 0 {
             let separator = UIView()
             separator.translatesAutoresizingMaskIntoConstraints = false
-            separator.backgroundColor = BearyColors.line
+            separator.backgroundColor = BearyColors.divider
             row.addSubview(separator)
             NSLayoutConstraint.activate([
                 separator.topAnchor.constraint(equalTo: row.topAnchor),
                 separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
                 separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                separator.heightAnchor.constraint(equalToConstant: 0.5),
+                separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             ])
         }
         row.setContentHuggingPriority(.required, for: .vertical)

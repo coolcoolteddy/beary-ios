@@ -634,10 +634,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             if index < deviceRows.count - 1 {
                 let separator = UIView()
                 separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.backgroundColor = BearyColors.line
+                separator.backgroundColor = BearyColors.divider
                 deviceStack.addArrangedSubview(separator)
                 NSLayoutConstraint.activate([
-                    separator.heightAnchor.constraint(equalToConstant: 0.5),
+                    separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                 ])
             }
         }

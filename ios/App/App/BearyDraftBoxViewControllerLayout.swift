@@ -73,7 +73,7 @@ extension BearyDraftBoxViewController {
         newButton.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(newButton)
         let headerDivider = UIView()
-        headerDivider.backgroundColor = BearyColors.line
+        headerDivider.backgroundColor = BearyColors.divider
         headerDivider.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(headerDivider)
         // 等高 999 防约束欠定被 solver 撑高挤掉滚动区（同抽屉头行根因）。
@@ -94,7 +94,7 @@ extension BearyDraftBoxViewController {
             headerDivider.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
             headerDivider.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
             headerDivider.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor),
-            headerDivider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            headerDivider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         // 审计第 10 项（草稿箱部分）：头部固定在面板顶部——把手行与
         // 标题行移出滚动栈，钉在 view 顶部的固定容器内；

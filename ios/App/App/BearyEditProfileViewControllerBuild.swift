@@ -58,9 +58,9 @@ extension BearyEditProfileViewController {
     func makeFormSeparator() -> UIView {
         let separator = UIView()
         separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = BearyColors.line
+        separator.backgroundColor = BearyColors.divider
         NSLayoutConstraint.activate([
-            separator.heightAnchor.constraint(equalToConstant: 0.5),
+            separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         return separator
     }

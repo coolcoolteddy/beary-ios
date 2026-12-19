@@ -431,10 +431,10 @@ extension BearyChromeViewController {
         buildDevBanner()
         // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
-        // 两栏分界线（2026-12-18）：贴左栏右缘通高 hairline，
+        // 两栏分界线（2026-12-18）：贴左栏右缘通高 1pt divider，
         // 分栏时显、单栏藏；不拦截触摸，显隐随 updateDesktopLayout。
         let divider = UIView()
-        divider.backgroundColor = BearyColors.line
+        divider.backgroundColor = BearyColors.divider
         divider.isUserInteractionEnabled = false
         divider.isHidden = !splitActive
         divider.translatesAutoresizingMaskIntoConstraints = false
@@ -442,7 +442,7 @@ extension BearyChromeViewController {
         splitDividerView = divider
         NSLayoutConstraint.activate([
             divider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth),
-            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.widthAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             divider.topAnchor.constraint(equalTo: view.topAnchor),
             divider.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])

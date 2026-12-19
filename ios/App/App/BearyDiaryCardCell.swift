@@ -698,7 +698,7 @@ class BearyDiaryCardCell: UITableViewCell {
     let separatorView: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
-        v.backgroundColor = BearyColors.line
+        v.backgroundColor = BearyColors.divider
         return v
     }()
 
@@ -923,7 +923,7 @@ class BearyDiaryCardCell: UITableViewCell {
         transform = .identity
         profileFirstRow = false
         suppressBottomSeparator = false
-        separatorHeightConstraint?.constant = 0.5
+        separatorHeightConstraint?.constant = BearyColors.dividerHeight
         avatarTopConstraint?.constant = 14
         // 可见性图标恒藏（2026-12-06 本地优先收窄：可见性图标已删）。
         // 置顶标识行复位，防上一行置顶串位到下一行。

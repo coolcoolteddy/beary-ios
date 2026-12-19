@@ -114,7 +114,7 @@ final class BearyTimelineCell: UITableViewCell {
     private let dividerView: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
-        v.backgroundColor = BearyColors.timelineLine
+        v.backgroundColor = BearyColors.divider
         v.isUserInteractionEnabled = false
         return v
     }()
@@ -410,7 +410,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.translatesAutoresizingMaskIntoConstraints = false
         // 2026-10-31 对称分割线式：#254 卡片外框整组去掉——无边线、无阴影、
         // 无圆角，底色即页面底（bg），行间分隔只靠底缘的 dividerView 横线
-        // （线宽 1pt、线色 BearyColors.timelineLine 动态色，2026-12-18
+        // （线宽 1pt、线色 BearyColors.divider 动态色，2026-12-18
         // Li 定照 Threads：深底 #101010 上线约 RGB 50、浅白底约 217，
         // 深浅切换自动跟随，无需手动重刷）。
         cardView.backgroundColor = BearyColors.bg
@@ -561,7 +561,7 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            dividerView.heightAnchor.constraint(equalToConstant: 1),
+            dividerView.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -32),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
