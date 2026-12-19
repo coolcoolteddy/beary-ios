@@ -4,6 +4,7 @@ import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
+import Mantis
 
 // O-2 拆分：编辑器裁剪与上传画质（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
@@ -27,25 +28,56 @@ extension BearyComposerViewController {
             cropSource = originalImage
         }
         let cropVC = BearyMantisCrop.makeFreeCropViewController(image: cropSource)
-        let handler = BearyMantisCropHandler(onCrop: { [weak self, weak item] cropped in
+        let stillAspectRatio = cropSource.size.height > 0
+            ? cropSource.size.width / cropSource.size.height : 0
+        let handler = BearyMantisCropHandler(onCrop: { _ in },
+            onCropDetailed: { [weak self, weak item] cropped, cropInfo, transformation in
             guard let self = self, let item = item else { return }
-            // 实况图裁剪确认时先提示：裁后只剩静态帧、动效移除，
-            // 用户确认才落裁剪，取消则原图原样不动。
             let isLive = item.liveVideoData != nil || item.liveVideoKey != nil || item.liveVideoFile != nil
             guard isLive else {
                 self.applyCroppedImage(cropped, to: item)
                 return
             }
-            BearyConfirmSheet.show(from: self,
-                title: NSLocalizedString("composer.crop.livephoto_title", comment: ""),
-                message: NSLocalizedString("composer.crop.livephoto_message", comment: ""),
-                actions: [
-                    BearyConfirmSheet.Action(title: NSLocalizedString("composer.crop.continue", comment: ""), style: .default) { [weak self, weak item] in
-                        guard let self = self, let item = item else { return }
-                        self.applyCroppedImage(cropped, to: item)
-                    },
-                    BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
-                ])
+            // 实况同裁（2026-12-19 Li 定）：本地有配对视频字节且裁剪
+            // 无旋转／翻转／透视时，同一裁剪框套到视频逐帧裁、裁后
+            // 仍是实况，不再弹变静态确认。本地无字节（只有远程
+            // liveVideoKey）、变换保不住、或导出校验不过时，回落
+            // 既有口径：先弹确认，确认才变静态落裁、取消不动。
+            guard let normalizedRect = Self.normalizedCropRect(
+                    cropInfo: cropInfo, transformation: transformation) else {
+                self.presentLiveCropStaticConfirm(cropped: cropped, item: item)
+                return
+            }
+            let liveData = item.liveVideoData
+            let liveFile = item.liveVideoFile
+            let liveKey = item.liveVideoKey
+            let accountId = BearyDraftStore.currentAccountId
+            // 导出期间标忙（转圈＋上传中态）：点图裁剪入口凭
+            // uploading 拦二次裁剪，删图由下方身份守卫丢弃结果。
+            self.markUploading(item)
+            self.imagePrepQueue.async { [weak self, weak item] in
+                let sourceData = liveData
+                    ?? liveFile.flatMap {
+                        BearyDraftImageStore.videoData(for: $0, accountId: accountId)
+                    }
+                    ?? liveKey.flatMap { BearyCloudKitSync.localMediaData(forKey: $0) }
+                let croppedVideoData = sourceData.flatMap {
+                    BearyLivePhoto.croppedVideoData(
+                        $0, normalizedRect: normalizedRect,
+                        stillAspectRatio: stillAspectRatio)
+                }
+                DispatchQueue.main.async {
+                    guard let self = self, let item = item,
+                          self.imageItems.contains(where: { $0 === item }) else { return }
+                    self.markUploadIdle(item)
+                    if let croppedVideoData = croppedVideoData {
+                        self.applyCroppedImage(
+                            cropped, to: item, croppedLiveVideoData: croppedVideoData)
+                    } else {
+                        self.presentLiveCropStaticConfirm(cropped: cropped, item: item)
+                    }
+                }
+            }
         }, onFinished: { [weak self] in
             self?.mantisCropHandler = nil
         })
@@ -54,11 +86,64 @@ extension BearyComposerViewController {
         present(cropVC, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
+    /// 实况裁剪回落确认（既有口径）：裁后只剩静态帧、动效移除，
+    /// 用户确认才落裁剪，取消则原图原样不动。
+    func presentLiveCropStaticConfirm(cropped: UIImage, item: ComposerImageItem) {
+        BearyConfirmSheet.show(from: self,
+            title: NSLocalizedString("composer.crop.livephoto_title", comment: ""),
+            message: NSLocalizedString("composer.crop.livephoto_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.crop.continue", comment: ""), style: .default) { [weak self, weak item] in
+                    guard let self = self, let item = item else { return }
+                    self.applyCroppedImage(cropped, to: item)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ])
+    }
+
+    /// Mantis 裁剪框 → 显示空间归一化矩形（cropRegion 四角本就是
+    /// 0–1 归一化坐标）。有旋转／翻转／透视时四角不再是轴对齐
+    /// 矩形、同裁映射保不住，返回 nil 回落变静态确认。
+    static func normalizedCropRect(cropInfo: CropInfo,
+                                   transformation: Transformation) -> CGRect? {
+        let rotation = abs(transformation.rotation)
+            .truncatingRemainder(dividingBy: 2 * .pi)
+        let infoRotation = abs(cropInfo.rotation)
+            .truncatingRemainder(dividingBy: 2 * .pi)
+        guard rotation < 0.001 || rotation > 2 * .pi - 0.001,
+              infoRotation < 0.001 || infoRotation > 2 * .pi - 0.001,
+              !transformation.horizontallyFlipped,
+              !transformation.verticallyFlipped,
+              abs(transformation.horizontalSkewDegrees) < 0.001,
+              abs(transformation.verticalSkewDegrees) < 0.001,
+              abs(cropInfo.horizontalSkewDegrees) < 0.001,
+              abs(cropInfo.verticalSkewDegrees) < 0.001 else { return nil }
+        let region = cropInfo.cropRegion
+        let points = [region.topLeft, region.topRight,
+                      region.bottomLeft, region.bottomRight]
+        guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+        // 轴对齐校验：上边两角同高、下边两角同高、左边两角同宽。
+        guard abs(region.topLeft.y - region.topRight.y) < 0.01,
+              abs(region.bottomLeft.y - region.bottomRight.y) < 0.01,
+              abs(region.topLeft.x - region.bottomLeft.x) < 0.01,
+              abs(region.topRight.x - region.bottomRight.x) < 0.01 else { return nil }
+        let minX = points.map { $0.x }.min() ?? 0
+        let maxX = points.map { $0.x }.max() ?? 0
+        let minY = points.map { $0.y }.min() ?? 0
+        let maxY = points.map { $0.y }.max() ?? 0
+        guard maxX > minX, maxY > minY else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
     /// 确认裁剪：先在后台编一次码（失败则原图原样不动、只 toast），成功后才替换预览、
     /// 清掉旧 key（旧 key 指向未裁剪原图，不可复用；孤 key 残留与移除同款已知可接受）、
     /// 删旧本地对、落盘新图、走与选图同一份 uploadPrepared 上传；取消则全程不碰原项。
     /// 编辑模式同款：新 key 进 uploadedImageKeys，保存走 PUT，不碰草稿流。
-    func applyCroppedImage(_ cropped: UIImage, to item: ComposerImageItem) {
+    /// croppedLiveVideoData 非空即实况同裁产物：静图与视频一起
+    /// 替换、liveVideoKey 清掉待重传（旧 key 指向未裁视频），
+    /// 新 mov 与新静图同 stem 落盘；为空走既有纯静态口径。
+    func applyCroppedImage(_ cropped: UIImage, to item: ComposerImageItem,
+                           croppedLiveVideoData: Data? = nil) {
         var stillThere = false
         for existing in imageItems {
             if existing === item {
@@ -95,6 +180,18 @@ extension BearyComposerViewController {
             if cropWantsOriginal, savedOriginal == nil, let saved = saved {
                 BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
             }
+            // 同裁视频与新静图同 stem 落盘（捕获账号版）；写失败
+            // 整次裁剪按失败处理，不留静图已裁、视频还是旧帧的
+            // 对不上实况（下方 savedVideoFile 为 nil 时不替换）。
+            let savedVideoFile = croppedLiveVideoData.flatMap { videoData in
+                saved.flatMap {
+                    BearyDraftImageStore.saveVideo(
+                        data: videoData, forStill: $0, accountId: pickAccountId)
+                }
+            }
+            if croppedLiveVideoData != nil, savedVideoFile == nil, let saved = saved {
+                BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+            }
             DispatchQueue.main.async {
                 guard let self = self, let item = item else {
                     // 项已不在：本次落盘的临时文件清掉，不留孤文件。
@@ -115,7 +212,8 @@ extension BearyComposerViewController {
                     }
                     return
                 }
-                if let saved = saved, !cropWantsOriginal || savedOriginal != nil {
+                if let saved = saved, !cropWantsOriginal || savedOriginal != nil,
+                   croppedLiveVideoData == nil || savedVideoFile != nil {
                     // A6：回填只认裁剪时固定的身份——切号/切篇后不把新图引用写进别的草稿，
                     // 本次临时文件直接清理（旧图、旧 key、旧预览一律不动）。
                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
@@ -124,15 +222,19 @@ extension BearyComposerViewController {
                     }
                     // 落盘成功才替换预览、清旧 key、删旧本地对（旧 key 指向未裁剪
                     // 原图，不可复用；孤 key 残留与移除同款已知可接受）。
-                    // 裁剪同样丢实况：帧已变，旧视频不再对应新帧，继续带旧视频
-                    // 会播出与静态帧对不上的实况，故两字段同清、裁后按纯静态重传。
-                    // B1：待传视频文件随旧本地对一起删（deletePair 按同 stem
-                    // 删 mov，见 BearyDraftImageStore），字段与缺失旗标同清。
+                    // 纯静态裁剪丢实况：帧已变，旧视频不再对应新帧，
+                    // 继续带旧视频会播出与静态帧对不上的实况，故字段
+                    // 同清、裁后按纯静态重传。同裁产物则换上新视频
+                    // （内存字节＋同 stem 文件）、只清旧 liveVideoKey
+                    // 待重传，发布组装凭 liveVideoData／File 重新
+                    // 哈希引用，与新选实况同一条路（同步／导出兼容）。
+                    // B1：旧待传视频文件随旧本地对一起删（deletePair
+                    // 按同 stem 删 mov，见 BearyDraftImageStore）。
                     item.imageView.image = cropped
                     item.key = nil
-                    item.liveVideoData = nil
+                    item.liveVideoData = croppedLiveVideoData
                     item.liveVideoKey = nil
-                    item.liveVideoFile = nil
+                    item.liveVideoFile = savedVideoFile
                     item.liveVideoMissing = false
                     item.failed = false
                     item.localFile = saved

@@ -71,8 +71,14 @@ enum BearyDraftImageStore {
     /// B1：实况 mov 落盘（原子写；失败返回 nil，调用方按无视频文件降级，
     /// 不静默谎称已存）。文件名由静图名派生，与静图一一对应。
     static func saveVideo(data: Data, forStill fullName: String) -> String? {
+        saveVideo(data: data, forStill: fullName, accountId: BearyDraftStore.currentAccountId)
+    }
+
+    /// 捕获账号版（实况同裁后台落盘用）：路径只由入队时捕获的
+    /// 账号决定，不读全局当前账号，与 videoData 捕获版同口径。
+    static func saveVideo(data: Data, forStill fullName: String, accountId: Int?) -> String? {
         let name = videoFileName(for: fullName)
-        guard let url = fileURL(for: name) else { return nil }
+        guard let url = fileURL(for: name, accountId: accountId) else { return nil }
         do {
             try data.write(to: url, options: .atomic)
             return name

@@ -92,6 +92,259 @@ enum BearyLivePhoto {
         return stripped
     }
 
+    /// 实况视频同裁（2026-12-19 Li 定）：静图裁剪框（显示空间归一化
+    /// 坐标，Mantis CropInfo.cropRegion）原样套到配对视频逐帧裁，
+    /// 裁后仍是实况，不再变静态。口径：
+    /// - 全分辨率重编码（HighestQuality、renderSize 为裁后显示尺寸、
+    ///   不缩边），色彩标记（primaries／transfer／matrix）从源轨
+    ///   format description 抄到 videoComposition；导出后回读校验
+    ///   content-identifier 与源一致、色彩标记未丢、HDR 源仍是
+    ///   HEVC、源有 timed metadata 轨时导出仍有——任一不符返回
+    ///   nil，调用方回落既有「裁后变静态」确认弹窗，不静默降级、
+    ///   不把组装不成的实况留下来。
+    /// - 静图与视频显示宽高比对不上（差 1% 以上）、clean aperture
+    ///   与 naturalSize 不一致、任一轨起始时间非零、裁框过小，
+    ///   一律返回 nil 走同一回落，不猜映射。
+    /// - 音频轨全量复制；文件级元数据只删位置项（同剥离口径），
+    ///   content-identifier 原值保留，静图侧组装时凭它盖章配对。
+    /// 同步阻塞（信号量等导出），只能在后台队列调。
+    static func croppedVideoData(_ data: Data, normalizedRect: CGRect, stillAspectRatio: CGFloat) -> Data? {
+        guard normalizedRect.width > 0, normalizedRect.height > 0,
+              stillAspectRatio > 0 else { return nil }
+        let rect = normalizedRect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard rect.width > 0.02, rect.height > 0.02 else { return nil }
+        let tmpDir = FileManager.default.temporaryDirectory
+        let inputURL = tmpDir.appendingPathComponent("beary-live-crop-in-\(UUID().uuidString).mov")
+        let outputURL = tmpDir.appendingPathComponent("beary-live-crop-out-\(UUID().uuidString).mov")
+        defer {
+            try? FileManager.default.removeItem(at: inputURL)
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+        do {
+            try data.write(to: inputURL, options: .atomic)
+        } catch {
+            return nil
+        }
+        let asset = AVURLAsset(url: inputURL)
+        let loadSemaphore = DispatchSemaphore(value: 0)
+        asset.loadValuesAsynchronously(forKeys: ["duration", "tracks", "metadata"]) {
+            loadSemaphore.signal()
+        }
+        guard loadSemaphore.wait(timeout: .now() + livePhotoLoadTimeout) == .success else { return nil }
+        var loadError: NSError?
+        guard asset.statusOfValue(forKey: "tracks", error: &loadError) == .loaded,
+              asset.statusOfValue(forKey: "duration", error: &loadError) == .loaded,
+              let videoTrack = asset.tracks(withMediaType: .video).first else { return nil }
+        // 轨起始非零时相对偏移（尤其 still-image-time）保不住，回落。
+        for track in asset.tracks where CMTimeGetSeconds(track.timeRange.start) > 0.1 {
+            return nil
+        }
+        let naturalSize = videoTrack.naturalSize
+        guard naturalSize.width > 0, naturalSize.height > 0 else { return nil }
+        if let cleanAperture = cleanApertureSize(of: videoTrack),
+           abs(cleanAperture.width - naturalSize.width) > 1
+            || abs(cleanAperture.height - naturalSize.height) > 1 {
+            return nil
+        }
+        let displayRect = CGRect(origin: .zero, size: naturalSize)
+            .applying(videoTrack.preferredTransform).standardized
+        guard displayRect.width > 0, displayRect.height > 0 else { return nil }
+        let videoAspect = displayRect.width / displayRect.height
+        guard abs(videoAspect - stillAspectRatio) / stillAspectRatio < 0.01 else { return nil }
+        // 裁框落到显示像素：原点与宽高都偶对齐（4:2:0 色度），
+        // 只往内收不越界。
+        let alignedMinX = (rect.minX * displayRect.width / 2).rounded(.down) * 2
+        let alignedMinY = (rect.minY * displayRect.height / 2).rounded(.down) * 2
+        let cropOrigin = CGPoint(
+            x: displayRect.origin.x + alignedMinX,
+            y: displayRect.origin.y + alignedMinY)
+        let renderWidth = Int(((rect.maxX * displayRect.width - alignedMinX) / 2)
+            .rounded(.down)) * 2
+        let renderHeight = Int(((rect.maxY * displayRect.height - alignedMinY) / 2)
+            .rounded(.down)) * 2
+        guard renderWidth >= 16, renderHeight >= 16 else { return nil }
+        guard let sourceIdentifier = contentIdentifier(of: asset) else { return nil }
+        let sourceColor = colorTags(of: videoTrack)
+        let sourceMetadataTrackCount = asset.tracks(withMediaType: .metadata).count
+
+        let composition = AVMutableComposition()
+        guard let compositionVideoTrack = composition.addMutableTrack(
+            withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        do {
+            try compositionVideoTrack.insertTimeRange(
+                videoTrack.timeRange, of: videoTrack, at: .zero)
+            for audioTrack in asset.tracks(withMediaType: .audio) {
+                guard let compositionAudioTrack = composition.addMutableTrack(
+                    withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+                try compositionAudioTrack.insertTimeRange(
+                    audioTrack.timeRange, of: audioTrack, at: .zero)
+            }
+            // timed metadata（still-image-time）随轨复制，保配对时刻。
+            for metadataTrack in asset.tracks(withMediaType: .metadata) {
+                guard let compositionMetadataTrack = composition.addMutableTrack(
+                    withMediaType: .metadata, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+                try compositionMetadataTrack.insertTimeRange(
+                    metadataTrack.timeRange, of: metadataTrack, at: .zero)
+            }
+        } catch {
+            return nil
+        }
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.renderSize = CGSize(width: renderWidth, height: renderHeight)
+        videoComposition.renderScale = 1
+        if videoTrack.nominalFrameRate > 0 {
+            videoComposition.frameDuration = CMTime(
+                value: 1, timescale: CMTimeScale(videoTrack.nominalFrameRate.rounded()))
+        } else if videoTrack.minFrameDuration.isValid,
+                  CMTimeGetSeconds(videoTrack.minFrameDuration) > 0 {
+            videoComposition.frameDuration = videoTrack.minFrameDuration
+        } else {
+            videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        }
+        videoComposition.colorPrimaries = sourceColor.primaries
+        videoComposition.colorTransferFunction = sourceColor.transfer
+        videoComposition.colorYCbCrMatrix = sourceColor.matrix
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: videoTrack.timeRange.duration)
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(
+            assetTrack: compositionVideoTrack)
+        // 显示空间裁剪：preferredTransform 把自然坐标送到显示坐标，
+        // 再整体平移 -cropOrigin 落进 renderSize；只改 tx／ty，
+        // 旋转与镜像部分原样保留（前置镜像视频同理）。
+        var transform = videoTrack.preferredTransform
+        transform.tx -= cropOrigin.x
+        transform.ty -= cropOrigin.y
+        layerInstruction.setTransform(transform, at: .zero)
+        instruction.layerInstructions = [layerInstruction]
+        videoComposition.instructions = [instruction]
+
+        guard let session = AVAssetExportSession(
+            asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return nil }
+        session.outputURL = outputURL
+        session.outputFileType = .mov
+        session.videoComposition = videoComposition
+        if asset.statusOfValue(forKey: "metadata", error: &loadError) == .loaded {
+            session.metadata = asset.metadata.filter { !isLocationMetadataItem($0) }
+        }
+        let exportSemaphore = DispatchSemaphore(value: 0)
+        session.exportAsynchronously {
+            exportSemaphore.signal()
+        }
+        guard exportSemaphore.wait(timeout: .now() + 60) == .success,
+              session.status == .completed,
+              let cropped = try? Data(contentsOf: outputURL), !cropped.isEmpty,
+              cropped.count <= maxVideoBytes else {
+            session.cancelExport()
+            return nil
+        }
+        // 回读校验：配对标识、timed metadata、色彩／HDR 未降级。
+        let exportedAsset = AVURLAsset(url: outputURL)
+        let verifySemaphore = DispatchSemaphore(value: 0)
+        exportedAsset.loadValuesAsynchronously(forKeys: ["tracks", "metadata"]) {
+            verifySemaphore.signal()
+        }
+        guard verifySemaphore.wait(timeout: .now() + livePhotoLoadTimeout) == .success,
+              exportedAsset.statusOfValue(forKey: "tracks", error: &loadError) == .loaded,
+              let exportedTrack = exportedAsset.tracks(withMediaType: .video).first,
+              contentIdentifier(of: exportedAsset) == sourceIdentifier else { return nil }
+        if sourceMetadataTrackCount > 0,
+           exportedAsset.tracks(withMediaType: .metadata).isEmpty {
+            return nil
+        }
+        if hasStillImageTime(asset), !hasStillImageTime(exportedAsset) {
+            return nil
+        }
+        let exportedColor = colorTags(of: exportedTrack)
+        if let primaries = sourceColor.primaries, exportedColor.primaries != primaries {
+            return nil
+        }
+        if let transfer = sourceColor.transfer, exportedColor.transfer != transfer {
+            return nil
+        }
+        if let matrix = sourceColor.matrix, exportedColor.matrix != matrix {
+            return nil
+        }
+        if isHDRTransfer(sourceColor.transfer),
+           codecType(of: exportedTrack) != kCMVideoCodecType_HEVC {
+            return nil
+        }
+        return cropped
+    }
+
+    /// 视频文件里的 Live Photo content identifier（文件级与轨级都扫，
+    /// 与加载器组装时读法同口径）。
+    private static func contentIdentifier(of asset: AVAsset) -> String? {
+        let wanted = AVMetadataIdentifier.quickTimeMetadataContentIdentifier.rawValue
+        let candidates: [[AVMetadataItem]] = [asset.metadata] + asset.tracks.map { $0.metadata }
+        for items in candidates {
+            for item in items {
+                let key = item.identifier?.rawValue ?? (item.key as? String) ?? ""
+                if key == wanted, let value = item.stringValue, !value.isEmpty {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    /// timed metadata 里有没有 still-image-time（Live Photo 配对
+    /// 时刻）：扫 metadata 轨的元数据项标识。
+    private static func hasStillImageTime(_ asset: AVAsset) -> Bool {
+        for track in asset.tracks(withMediaType: .metadata) {
+            for item in track.metadata {
+                let key = item.identifier?.rawValue ?? (item.key as? String) ?? ""
+                if key.contains("still-image-time") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func codecType(of track: AVAssetTrack) -> CMVideoCodecType? {
+        for description in track.formatDescriptions {
+            return CMFormatDescriptionGetMediaSubType(description as! CMFormatDescription)
+        }
+        return nil
+    }
+
+    private static func isHDRTransfer(_ transfer: String?) -> Bool {
+        guard let transfer = transfer else { return false }
+        return transfer == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
+            || transfer == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
+    }
+
+    /// 源轨色彩标记（format description 扩展）；无标记返回全 nil，
+    /// videoComposition 不设、导出走系统默认，与源同口径。
+    private static func colorTags(of track: AVAssetTrack)
+        -> (primaries: String?, transfer: String?, matrix: String?) {
+        for description in track.formatDescriptions {
+            let desc = description as! CMFormatDescription
+            guard let extensions = CMFormatDescriptionGetExtensions(desc) as? [String: Any] else {
+                continue
+            }
+            return (
+                primaries: extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String,
+                transfer: extensions[kCMFormatDescriptionExtension_TransferFunction as String] as? String,
+                matrix: extensions[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String)
+        }
+        return (primaries: nil, transfer: nil, matrix: nil)
+    }
+
+    private static func cleanApertureSize(of track: AVAssetTrack) -> CGSize? {
+        for description in track.formatDescriptions {
+            let desc = description as! CMFormatDescription
+            guard let extensions = CMFormatDescriptionGetExtensions(desc) as? [String: Any],
+                  let aperture = extensions[kCMFormatDescriptionExtension_CleanAperture as String]
+                    as? [String: Any],
+                  let width = aperture[kCMFormatDescriptionKey_CleanApertureWidth as String] as? NSNumber,
+                  let height = aperture[kCMFormatDescriptionKey_CleanApertureHeight as String] as? NSNumber
+            else { continue }
+            return CGSize(width: width.doubleValue, height: height.doubleValue)
+        }
+        return nil
+    }
+
     /// 位置元数据判定：文件级 QuickTime 位置项（ISO6709）与通用 location
     /// 键、旧式 udta ©xyz；其余元数据（content-identifier、创建时间等）
     /// 一律保留。

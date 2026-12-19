@@ -58,17 +58,29 @@ enum BearyMantisCrop {
 final class BearyMantisCropHandler: NSObject, CropViewControllerDelegate {
 
     private let onCrop: (UIImage) -> Void
+    /// 详细回调（编辑器实况同裁用）：多带 CropInfo／Transformation，
+    /// 调用方据 cropRegion（显示空间归一化坐标）把同一裁剪框套到
+    /// 实况视频上；给了详细回调就不再走 onCrop。头像／封面不给，
+    /// 行为与从前一字不变。
+    private let onCropDetailed: ((UIImage, CropInfo, Transformation) -> Void)?
     private let onFinished: () -> Void
 
-    init(onCrop: @escaping (UIImage) -> Void, onFinished: @escaping () -> Void) {
+    init(onCrop: @escaping (UIImage) -> Void,
+         onCropDetailed: ((UIImage, CropInfo, Transformation) -> Void)? = nil,
+         onFinished: @escaping () -> Void) {
         self.onCrop = onCrop
+        self.onCropDetailed = onCropDetailed
         self.onFinished = onFinished
     }
 
     func cropViewControllerDidCrop(_ cropViewController: Mantis.CropViewController, cropped: UIImage, transformation: Transformation, cropInfo: CropInfo) {
         cropViewController.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
             guard let strongSelf = self else { return }
-            strongSelf.onCrop(cropped)
+            if let onCropDetailed = strongSelf.onCropDetailed {
+                onCropDetailed(cropped, cropInfo, transformation)
+            } else {
+                strongSelf.onCrop(cropped)
+            }
             strongSelf.onFinished()
         }
     }

@@ -96,7 +96,7 @@ final class ComposerImageItem {
     /// liveVideoKey = 服务端视频 key（上传回包 live_key，或编辑回填的原实况）。
     /// liveVideoFile = 待传 mov 的本地文件名（<uuid>.mov，静图同 stem，
     /// B1：随静图一起落盘，杀 App 后从草稿读回 liveVideoData 再续传）；
-    /// 上传成功/裁剪/删图时随静图一起清（见 deletePair）。
+    /// 上传成功/删图时随静图一起清（见 deletePair）；同裁时换新视频文件。
     /// liveVideoMissing = 草稿里有 liveVideoFile 但磁盘文件不在：静图预览
     /// 保留，不自动续传、不随发布静默降级为静态，须用户重新选择。
     var liveVideoData: Data?
