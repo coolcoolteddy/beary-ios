@@ -180,6 +180,18 @@ final class BearyScreenshotTests: XCTestCase {
         // 编辑器没有「新日记」标题（顶栏只有返回／草稿／日记本）：等空正文
         // 占位「写一点，留一点」——编辑器打开即见，旧文案等不到。
         waitFor(app, textContaining(app, "写一点，留一点"), name: "16-composer", timeout: 60)
+        // meta 行天气/标签入口常显断言（2026-12-20 Li 真机复发：
+        // 只有地址、两 chip 被挤出画面，旧测试只等占位文案照样绿）。
+        // 标签入口恒为「添加标签」；天气入口随取数状态为添加天气/
+        // 重试/天气名，三态任一都须在窗口内且宽达下限。
+        let tagChip = app.buttons["添加标签"]
+        waitForHittable(app, tagChip, name: "16-composer-tag-chip", timeout: 30)
+        XCTAssertTrue(tagChip.frame.width >= 70 && app.frame.contains(tagChip.frame),
+                      "标签 chip 须完整在窗口内，frame=\(tagChip.frame) window=\(app.frame)")
+        let weatherChip = app.buttons.matching(NSPredicate(format: "label CONTAINS '天气' OR label == '重试'")).firstMatch
+        waitForHittable(app, weatherChip, name: "16-composer-weather-chip", timeout: 30)
+        XCTAssertTrue(weatherChip.frame.width >= 70 && app.frame.contains(weatherChip.frame),
+                      "天气 chip 须完整在窗口内，frame=\(weatherChip.frame) window=\(app.frame)")
         capture(app, name: "16-composer")
     }
 

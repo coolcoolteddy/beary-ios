@@ -1205,6 +1205,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 宽度全靠 solver 猜，猜错 chip 就被挤出可视区。buildMetaRow
     /// 建约束、refreshMetaRow 按实测文案宽更新常量，几何不再欠定。
     var locationMetaWidthConstraint: NSLayoutConstraint?
+    /// 图钉 centerY 锚地址首行中心（2026-12-20 图钉偏上修）：
+    /// 常量＝标签行高一半，refreshMetaRow 随动态字号更新。
+    var locationMetaIconCenterYConstraint: NSLayoutConstraint?
     var weatherChipWidthConstraint: NSLayoutConstraint?
     var tagMetaWidthConstraint: NSLayoutConstraint?
     // C1：已选中项轻量 Chip 行（内容栈底部，定位行下方）：写给一枚，点 chip 打开对应选择条；
@@ -1396,6 +1399,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 编辑器开着时改系统字号，pill 宽度直接过期、大字号下裁标题）。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             refreshPublishButtonWidth()
+            // meta 行定宽/图钉首行中心按字号实测，字号档变了须重算，
+            // 否则 chip 宽与图钉常量过期（2026-12-20 三方复核）。
+            if metaRowStack.superview != nil { refreshMetaRow() }
             updatePreferredContentSize()
         }
         // 动态字号变化时标题字号跟随（原 UITextField 靠
