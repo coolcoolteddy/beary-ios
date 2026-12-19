@@ -355,6 +355,123 @@ enum BearySyncEncryptionContainer {
         return name
     }
 
+    // MARK: - 逻辑路径 <-> 云端密文路径
+
+    /// 保留明文的分桶名（方案定版）：服务商只看得到文件在哪个
+    /// 粗粒度桶里，看不到日记 id、年月与媒体哈希。
+    static let fileNameBuckets = ["entries", "trash", "media", "meta"]
+
+    /// 清单引导文件：名字不加密，新设备先找到它才知道云端是否
+    /// 加密、keyID 是多少（载荷本身照常加密）。
+    static let manifestRelativePath = "meta/manifest.json"
+
+    /// 逻辑相对路径 -> 云端相对路径。entries/trash 密文名再按
+    /// 首字符分 32 个子目录：全部平铺在桶根会撞单目录列举上限
+    /// （坚果云 750 条截断，截断清单会被同步引擎当成已删）。
+    /// media/meta 引擎不整桶列举，平铺。未知布局原样返回，
+    /// 不猜、不搬。确定性密文名：同名恒同密文名（相等性泄露
+    /// 已接受，保增量去重；只泄露「还是同一个文件」）。
+    /// 已识别分桶（及 profile-assets.json）但文件名加密失败
+    /// （如密文名超长）回空串哨兵 fail-closed：调用方必须
+    /// 整轮失败，绝不回落明文逻辑路径写入——那会把明文名
+    /// 落云端并绕过加密。空串不是合法云端路径，误用也只会
+    /// 指向分桶根目录而被服务端拒绝，不会写出明文名文件。
+    static func remotePath(forLogicalPath logicalPath: String,
+                           key: BearySyncMasterKey) -> String {
+        if logicalPath == manifestRelativePath { return logicalPath }
+        if logicalPath == "profile-assets.json" {
+            guard let encoded = try? encryptFileName(
+                logicalPath, bucket: "meta", key: key) else {
+                return ""
+            }
+            return "meta/" + encoded
+        }
+        let parts = logicalPath.split(separator: "/", maxSplits: 1)
+        guard parts.count == 2, fileNameBuckets.contains(String(parts[0]))
+        else { return logicalPath }
+        let bucket = String(parts[0])
+        let rest = String(parts[1])
+        // 分桶目录本身（rest 为空/以 / 结尾）不是文件，原样
+        // 返回供建目录/列举透传；文件加密失败回哨兵。
+        guard !rest.isEmpty, !rest.hasSuffix("/") else { return logicalPath }
+        guard let encoded = try? encryptFileName(rest, bucket: bucket, key: key)
+        else { return "" }
+        if bucket == "entries" || bucket == "trash" {
+            return bucket + "/" + String(encoded.prefix(1)) + "/" + encoded
+        }
+        return bucket + "/" + encoded
+    }
+
+    /// 云端相对路径 -> 逻辑相对路径。密文名反解成功回逻辑路径；
+    /// 旧明文名（迁移期/旧版设备新写）原样返回，调用方按明文名
+    /// 双读与迁移；形似密文名但解不开（异钥匙/损坏）回 nil，
+    /// 调用方保留不动、绝不当明文名处理。任一段呈密文形状
+    /// 但整体布局不符（平铺桶根、子目录对不上首字符、多出
+    /// 一段、落在未知分桶等）同样回 nil：那是被挪过位置的
+    /// 密文或异物，原样返回会被当旧明文处理、甚至被迁移/
+    /// 删除判定误伤；只有真旧明文名才原样返回。非规范路径
+    /// （空段、首尾斜杠、. / .. 段）一律回 nil：默认 split
+    /// 会吞掉空段，把 meta//密文名、meta/密文名/ 别名成合法
+    /// 密文路径进入解密分支，有覆盖/删错风险。
+    static func logicalPath(forRemotePath remotePath: String,
+                            key: BearySyncMasterKey) -> String? {
+        if remotePath == manifestRelativePath { return remotePath }
+        let parts = remotePath
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        guard !parts.contains(where: {
+            $0.isEmpty || $0 == "." || $0 == ".."
+        }) else { return nil }
+        let hasCipherShape = parts.contains {
+            isEncryptedFileNameShape($0)
+        }
+        guard let bucket = parts.first, fileNameBuckets.contains(bucket)
+        else { return hasCipherShape ? nil : remotePath }
+        let name: String
+        if bucket == "entries" || bucket == "trash" {
+            guard parts.count == 3 else {
+                return hasCipherShape ? nil : remotePath
+            }
+            // 子目录须是密文名首字符，对不上是被挪过位置/异物。
+            guard parts[1].count == 1, parts[2].hasPrefix(parts[1]),
+                  isEncryptedFileNameShape(parts[2]) else {
+                return hasCipherShape ? nil : remotePath
+            }
+            name = parts[2]
+        } else {
+            guard parts.count == 2 else {
+                return hasCipherShape ? nil : remotePath
+            }
+            guard isEncryptedFileNameShape(parts[1]) else {
+                return remotePath
+            }
+            name = parts[1]
+        }
+        guard let rest = try? decryptFileName(name, bucket: bucket, key: key),
+              !rest.isEmpty,
+              !rest.split(separator: "/", omittingEmptySubsequences: false)
+                  .contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+        else { return nil }
+        if bucket == "meta", rest == "profile-assets.json" {
+            return rest
+        }
+        return bucket + "/" + rest
+    }
+
+    /// 密文名形状：Crockford Base32 字符集、无扩展名点、够长
+    /// （最短原名加密后也超过 48 字符）。旧明文名带 .json 或
+    /// 是 64 位小写十六进制媒体哈希，都不撞形状。
+    static func isEncryptedFileNameShape(_ name: String) -> Bool {
+        guard name.count >= 48 else { return false }
+        let alphabet = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        guard name.uppercased().allSatisfy({ alphabet.contains($0) })
+        else { return false }
+        let isLowerHex64 = name.count == 64 && name.allSatisfy {
+            $0.isNumber || ("a"..."f").contains($0)
+        }
+        return !isLowerHex64
+    }
+
     private static func fileNameNonce(name: String,
                                       bucket: String,
                                       key: BearySyncMasterKey) -> AES.GCM.Nonce {

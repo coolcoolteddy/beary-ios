@@ -127,8 +127,51 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
 
     private final class FakeFileClient: BearyRemoteFileClient {
         var store: [String: Data] = [:]
+        var dirs: Set<String> = []
+        var mtimes: [String: Date] = [:]
         func propfind(path: String, completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void) {
-            completion(.success([]))
+            if let data = store[path] {
+                _ = data
+                completion(.success([BearyWebDAVResource(
+                    href: path, etag: "etag",
+                    lastModified: mtimes[path]
+                        ?? Date(timeIntervalSince1970: 1_700_000_000),
+                    isCollection: false)]))
+                return
+            }
+            let prefix = path + "/"
+            var resources: [BearyWebDAVResource] = []
+            var seenDirs: Set<String> = []
+            for key in store.keys.sorted() where key.hasPrefix(prefix) {
+                let rest = String(key.dropFirst(prefix.count))
+                if let slash = rest.firstIndex(of: "/") {
+                    let dir = path + "/" + String(rest[..<slash])
+                    if seenDirs.insert(dir).inserted {
+                        resources.append(BearyWebDAVResource(
+                            href: dir, etag: nil, lastModified: nil,
+                            isCollection: true))
+                    }
+                } else {
+                    resources.append(BearyWebDAVResource(
+                        href: key, etag: "etag",
+                        lastModified: mtimes[key]
+                            ?? Date(timeIntervalSince1970: 1_700_000_000),
+                        isCollection: false))
+                }
+            }
+            for dir in dirs.sorted() where dir.hasPrefix(prefix) {
+                let rest = String(dir.dropFirst(prefix.count))
+                if !rest.contains("/"), seenDirs.insert(dir).inserted {
+                    resources.append(BearyWebDAVResource(
+                        href: dir, etag: nil, lastModified: nil,
+                        isCollection: true))
+                }
+            }
+            if resources.isEmpty, !dirs.contains(path) {
+                completion(.failure(.notFound))
+            } else {
+                completion(.success(resources))
+            }
         }
         func get(path: String, completion: @escaping (Result<Data, APIError>) -> Void) {
             if let data = store[path] { completion(.success(data)) }
@@ -158,6 +201,7 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             completion(.success(()))
         }
         func mkcol(path: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+            dirs.insert(path)
             completion(.success(()))
         }
     }
@@ -175,8 +219,15 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             putDone.fulfill()
         }
         wait(for: [putDone], timeout: 5)
-        let stored = fake.store[path]
-        XCTAssertNotNil(stored)
+        // Filename is encrypted too: no entry id or month shard
+        // in the remote name, bucket + hash subdir only.
+        XCTAssertNil(fake.store[path])
+        XCTAssertEqual(fake.store.count, 1)
+        let remotePath = try! XCTUnwrap(fake.store.keys.first)
+        XCTAssertTrue(remotePath.hasPrefix("/Beary/entries/"))
+        XCTAssertFalse(remotePath.contains("e1"))
+        XCTAssertFalse(remotePath.contains("2026-12"))
+        let stored = fake.store[remotePath]
         XCTAssertTrue(BearySyncEncryption.isEncrypted(stored ?? Data()))
         XCTAssertNil(stored?.range(of: Data("secret body".utf8)))
 
@@ -231,7 +282,11 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             putDone.fulfill()
         }
         wait(for: [putDone], timeout: 5)
-        XCTAssertTrue(BearySyncEncryption.isEncrypted(fake.store[path] ?? Data()))
+        XCTAssertNil(fake.store[path])
+        let remotePath = try! XCTUnwrap(fake.store.keys.first)
+        XCTAssertTrue(remotePath.hasPrefix("/Beary/media/"))
+        XCTAssertFalse(remotePath.contains("0123abcd"))
+        XCTAssertTrue(BearySyncEncryption.isEncrypted(fake.store[remotePath] ?? Data()))
 
         let downloadDone = expectation(description: "download")
         client.download(path: path) { result in
@@ -245,6 +300,261 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             downloadDone.fulfill()
         }
         wait(for: [downloadDone], timeout: 5)
+    }
+
+    func testDecoratorListingSynthesizesShardAndMixedDeleteBoth() {
+        BearySyncEncryption.isEnabled = true
+        let fake = FakeFileClient()
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        let path = "/Beary/entries/2026-12/e1.json"
+        // Legacy plaintext-name copy from an older device.
+        fake.store[path] = Data("{\"id\":\"e1\",\"v\":1}".utf8)
+
+        let putDone = expectation(description: "put")
+        client.put(path: path, data: Data("{\"id\":\"e1\",\"v\":2}".utf8),
+                   mimeType: "application/json", progress: nil) { _ in
+            putDone.fulfill()
+        }
+        wait(for: [putDone], timeout: 5)
+        XCTAssertEqual(fake.store.count, 2)
+
+        let rootDone = expectation(description: "root listing")
+        client.propfind(path: "/Beary/entries") { result in
+            let resources = (try? result.get()) ?? []
+            XCTAssertTrue(resources.contains {
+                $0.isCollection && $0.href == "/Beary/entries/2026-12"
+            })
+            XCTAssertFalse(resources.contains { $0.href.contains("e1.json") && !$0.isCollection && $0.href != path })
+            rootDone.fulfill()
+        }
+        wait(for: [rootDone], timeout: 5)
+
+        let shardDone = expectation(description: "shard listing")
+        client.propfind(path: "/Beary/entries/2026-12") { result in
+            let resources = (try? result.get()) ?? []
+            // Both copies surface under the logical name; the
+            // engine dedups by id + mtime.
+            XCTAssertEqual(resources.filter { $0.href == path }.count, 2)
+            shardDone.fulfill()
+        }
+        wait(for: [shardDone], timeout: 5)
+
+        let deleteDone = expectation(description: "delete both")
+        client.delete(path: path) { result in
+            if case .failure(let error) = result { XCTFail("delete failed: \(error)") }
+            deleteDone.fulfill()
+        }
+        wait(for: [deleteDone], timeout: 5)
+        XCTAssertTrue(fake.store.isEmpty)
+    }
+
+    func testDecoratorEnabledWithoutKeyListingFailsClosed() {
+        BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
+        let fake = FakeFileClient()
+        fake.dirs.insert("/Beary/entries/A")
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        let done = expectation(description: "listing fails")
+        client.propfind(path: "/Beary/entries") { result in
+            if case .success = result { XCTFail("must fail closed") }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testDecoratorEnabledWithoutKeyShardAndFileFailClosed() {
+        BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
+        let fake = FakeFileClient()
+        fake.dirs.insert("/Beary/entries/A")
+        fake.store["/Beary/entries/2026-12/e1.json"] = Data("{}".utf8)
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        for path in ["/Beary/entries/2026-12", "/Beary/entries/2026-12/e1.json"] {
+            let done = expectation(description: "fail closed \(path)")
+            client.propfind(path: path) { result in
+                if case .success = result { XCTFail("must fail closed: \(path)") }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+        }
+    }
+
+    func testDecoratorGetAndDownloadPreferNewerCopyBothWays() {
+        BearySyncEncryption.isEnabled = true
+        let fake = FakeFileClient()
+        let client = BearyEncryptingRemoteFileClient(underlying: fake)
+        let path = "/Beary/entries/2026-12/e1.json"
+        let encryptedPlain = Data("{\"content\":\"encrypted-copy-body\"}".utf8)
+        let putDone = expectation(description: "put encrypted")
+        client.put(path: path, data: encryptedPlain,
+                   mimeType: "application/json", progress: nil) { result in
+            if case .failure(let error) = result {
+                XCTFail("put failed: \(error)")
+            }
+            putDone.fulfill()
+        }
+        wait(for: [putDone], timeout: 5)
+        // The put really landed, at an independent encrypted
+        // path: not the logical path, no id/shard in the name,
+        // ciphertext payload with no plaintext fragment. (A
+        // failed or plaintext-passthrough put must fail here,
+        // not slip through to the newer-copy reads below.)
+        XCTAssertNil(fake.store[path])
+        XCTAssertEqual(fake.store.count, 1)
+        let remotePath = try! XCTUnwrap(fake.store.keys.first)
+        XCTAssertNotEqual(remotePath, path)
+        XCTAssertTrue(remotePath.hasPrefix("/Beary/entries/"), remotePath)
+        XCTAssertFalse(remotePath.contains("e1.json"), remotePath)
+        XCTAssertFalse(remotePath.contains("2026-12"), remotePath)
+        let stored = try! XCTUnwrap(fake.store[remotePath])
+        XCTAssertTrue(BearySyncEncryption.isEncrypted(stored))
+        XCTAssertNil(stored.range(of: Data("encrypted-copy-body".utf8)))
+        // Older device re-pushes a newer plaintext-name copy:
+        // both get and download must take the legacy copy.
+        // Each read is seeded in isolation: both copies are
+        // restored (with their mtimes) and asserted coexisting
+        // immediately before the read, so a cleanup side
+        // effect of the previous read can never make the next
+        // read pass vacuously with only one copy left.
+        let legacy = Data("{\"content\":\"legacy-copy-body\"}".utf8)
+        func seedCoexistingCopies(legacyTime: TimeInterval,
+                                  remoteTime: TimeInterval) {
+            fake.store[path] = legacy
+            fake.store[remotePath] = stored
+            fake.mtimes[path] = Date(timeIntervalSince1970: legacyTime)
+            fake.mtimes[remotePath] = Date(timeIntervalSince1970: remoteTime)
+            XCTAssertEqual(fake.store[path], legacy)
+            XCTAssertEqual(fake.store[remotePath], stored)
+        }
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_700_000_000)
+        let getLegacyDone = expectation(description: "get newer legacy")
+        client.get(path: path) { result in
+            XCTAssertEqual(try? result.get(), legacy)
+            getLegacyDone.fulfill()
+        }
+        wait(for: [getLegacyDone], timeout: 5)
+        // A read cleans up neither copy: the legacy name is
+        // left to migration/dedup convergence, and the
+        // encrypted copy must survive a legacy-branch read.
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_700_000_000)
+        let downloadLegacyDone = expectation(description: "download newer legacy")
+        client.download(path: path) { result in
+            switch result {
+            case .success(let url):
+                XCTAssertEqual(try? Data(contentsOf: url), legacy)
+                try? FileManager.default.removeItem(at: url)
+            case .failure(let error):
+                XCTFail("download failed: \(error)")
+            }
+            downloadLegacyDone.fulfill()
+        }
+        wait(for: [downloadLegacyDone], timeout: 5)
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+
+        // Encrypted copy becomes the newer one: both get and
+        // download must flip to it (an always-legacy or
+        // always-encrypted implementation fails one direction).
+        // Re-seeded before each read for the same isolation
+        // reason as above: download must face a coexisting
+        // legacy copy, not whatever get left behind.
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_900_000_000)
+        let getEncryptedDone = expectation(description: "get newer encrypted")
+        client.get(path: path) { result in
+            XCTAssertEqual(try? result.get(), encryptedPlain)
+            getEncryptedDone.fulfill()
+        }
+        wait(for: [getEncryptedDone], timeout: 5)
+        // Ciphertext-branch read does not delete the legacy
+        // plaintext copy (cleanup is migration/dedup's job,
+        // per the decorator's put contract); pinning this
+        // keeps a future read-side cleanup from silently
+        // invalidating the download scenario below.
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_900_000_000)
+        let downloadEncryptedDone = expectation(description: "download newer encrypted")
+        client.download(path: path) { result in
+            switch result {
+            case .success(let url):
+                XCTAssertEqual(try? Data(contentsOf: url), encryptedPlain)
+                try? FileManager.default.removeItem(at: url)
+            case .failure(let error):
+                XCTFail("download failed: \(error)")
+            }
+            downloadEncryptedDone.fulfill()
+        }
+        wait(for: [downloadEncryptedDone], timeout: 5)
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+    }
+
+    func testFileNameMappingRoundTripLegacyAndForeign() throws {
+        let key = try XCTUnwrap(BearySyncMasterKey(data: keyData))
+        let other = try XCTUnwrap(BearySyncMasterKey(data: otherKeyData))
+        // Each logical path with the sensitive fragments that
+        // are actually in it (id, month shard, media hash,
+        // profile-assets name) and the bucket prefix the
+        // encrypted name must keep. Asserting fragments from
+        // other rows would be vacuously true and let a
+        // plaintext-passthrough mapping pass.
+        let cases: [(logical: String, bucket: String, sensitive: [String])] = [
+            ("entries/2026-12/e1.json", "entries/",
+             ["2026-12", "e1.json", ".json"]),
+            ("trash/e2.json", "trash/",
+             ["e2.json", ".json"]),
+            ("media/0123abcd", "media/",
+             ["0123abcd"]),
+            ("profile-assets.json", "meta/",
+             ["profile-assets", ".json"]),
+        ]
+        for (logical, bucket, sensitive) in cases {
+            let remote = BearySyncEncryptionContainer.remotePath(
+                forLogicalPath: logical, key: key)
+            XCTAssertEqual(
+                BearySyncEncryptionContainer.logicalPath(
+                    forRemotePath: remote, key: key),
+                logical, logical)
+            XCTAssertNotEqual(remote, logical, logical)
+            XCTAssertTrue(remote.hasPrefix(bucket), remote)
+            for fragment in sensitive {
+                XCTAssertFalse(
+                    remote.contains(fragment),
+                    "\(logical) leaks \(fragment) in \(remote)")
+            }
+        }
+        // The manifest name is the one deliberate exception
+        // (bootstrap file, payload still encrypted): it maps
+        // to itself and round-trips.
+        let manifestRemote = BearySyncEncryptionContainer.remotePath(
+            forLogicalPath: "meta/manifest.json", key: key)
+        XCTAssertEqual(manifestRemote, "meta/manifest.json")
+        XCTAssertEqual(
+            BearySyncEncryptionContainer.logicalPath(
+                forRemotePath: manifestRemote, key: key),
+            "meta/manifest.json")
+        // Deterministic: same name, same ciphertext name.
+        XCTAssertEqual(
+            BearySyncEncryptionContainer.remotePath(
+                forLogicalPath: "entries/2026-12/e1.json", key: key),
+            BearySyncEncryptionContainer.remotePath(
+                forLogicalPath: "entries/2026-12/e1.json", key: key))
+        // Legacy plaintext names pass through; foreign-key
+        // ciphertext names are rejected, never treated as legacy.
+        XCTAssertEqual(
+            BearySyncEncryptionContainer.logicalPath(
+                forRemotePath: "entries/2026-12/e1.json", key: key),
+            "entries/2026-12/e1.json")
+        let foreign = BearySyncEncryptionContainer.remotePath(
+            forLogicalPath: "entries/2026-12/e1.json", key: other)
+        XCTAssertNil(BearySyncEncryptionContainer.logicalPath(
+            forRemotePath: foreign, key: key))
     }
 
     // MARK: - CloudKit mapping
