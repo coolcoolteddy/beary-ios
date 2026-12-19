@@ -2984,7 +2984,6 @@ private extension BearyAnnualReportViewController {
             footWave.heightAnchor.constraint(equalToConstant: 8),
         ])
         column.addArrangedSubview(footWave)
-        column.setCustomSpacing(10, after: foot)
         let happy = emoteView(key: "happy", size: AnnualReportMetrics.emoteHappySize)
         page.addSubview(happy)
         NSLayoutConstraint.activate([
@@ -3063,7 +3062,6 @@ private extension BearyAnnualReportViewController {
         let grid = DotGridView(dayOfYearCounts: dayOfYearCounts, daysInYear: data.daysInYear)
         grid.translatesAutoresizingMaskIntoConstraints = false
         column.addArrangedSubview(grid)
-        column.setCustomSpacing(30, after: sub)
         var emotes: [(BearyEmoteView, TimeInterval)] = []
         if !data.writtenFestivals.isEmpty {
             let festRow = UIStackView()
