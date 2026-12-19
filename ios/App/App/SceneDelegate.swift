@@ -531,6 +531,8 @@ final class BearyChromeViewController: UIViewController {
     /// 深色下抽屉打开时盖首页的提亮层（随内容平移、alpha 绑进度；
     /// 浅色 clear 不生效，见 BearyChromeDrawer）。
     var drawerHomeLightenView: UIView?
+    /// 首页左缘淡阴影层（夹在负一屏与首页之间，见 BearyChromeDrawer）。
+    var drawerHomeShadowView: UIView?
     /// 文字启动图 veil（v3 接线，取代旧熊图 veil）：系统 LaunchScreen.storyboard
     /// 本身已是纯色空白（文件保留、无熊无字，见 Base.lproj/LaunchScreen.storyboard），
     /// 侧载覆盖安装时 iOS 常缓存旧启动图、且冷启动快时一闪而过，App 内 veil 作保底：

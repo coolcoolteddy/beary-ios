@@ -11,9 +11,21 @@ private enum BearyChromeDrawerMetrics {
     /// 推翻 12-14 卡片档 28）；右移后首页左上／左下同半径同圆心，
     /// 页／顶栏／底栏／罩层走同一条轮廓遮罩（SE 方角屏为 0）。
     static var edgeRadius: CGFloat { BearyScreenCornerRadius.current }
-    // 交界描线与柔影已删（Li 2026-12-19「没裁干净」）：描线在弧外留
-    // 浅色弧形残边、柔影把弧外抽屉底压成异色方块；弧外只露抽屉底色，
-    // 分界靠遮罩切口与罩层明暗差。
+    // 交界描线已删（Li 2026-12-19「没裁干净」）：描线在弧外留浅色
+    // 弧形残边。淡阴影按 Li 2026-12-19 17:50 定版另做（见下）：落在
+    // 负一屏上、贴首页左缘、圆角跟上、极淡渐变消失，像 Threads。
+    /// 首页左缘淡阴影：阴影层与首页同轮廓同圆心（shadowPath 即统一
+    /// 遮罩那条左缘圆角轮廓）、零偏移，模糊向外衰减；层夹在负一屏
+    /// 与首页之间，右半被首页盖住，只露左缘外由强到弱消失的那半，
+    /// 上下随圆角弧走、不做直线条。峰值按 Threads 截图量得约 0.075、
+    /// 向左约 40pt 消失（预览 v7），浅色取 0.10 抵模糊摊薄；深色底
+    /// 暗、黑影近乎看不见，取 0.40 才有一档层级。alpha 随进度乘，
+    /// 关着为 0。
+    static let homeShadowRadius: CGFloat = 20
+    static let homeShadowOpacityLight: Float = 0.10
+    static let homeShadowOpacityDark: Float = 0.40
+    /// 阴影子层名（认领自有子层、与宿主其他子层区分）。
+    static let homeShadowLayerName = "bearyDrawerHomeShadow"
     /// 抽屉全开时首页罩层 alpha（Li 2026-12-14 定 v6）：深色白层
     /// 0.05 提亮（旧 0.11 太白洗淡，底 #0B0B0D 约抬到 #171719、
     /// 卡片约 #232326，与负一屏仍差一档）；浅色黑层 0.10 压暗，
@@ -114,6 +126,45 @@ extension BearyChromeViewController {
         // 收抽屉手势仍能收到子视图上的触摸，点右侧关闭照常。
         // progress 回 0 自动关拦截，内容恢复互动。
         drawerHomeLightenView?.isUserInteractionEnabled = drawerSlideProgress > 0
+        updateDrawerHomeShadow(offsetX: dx)
+    }
+
+    /// 首页左缘淡阴影刷新：阴影视图全屏、随内容同位移，子层 shadowPath
+    /// 与统一遮罩同轮廓同圆心（宿主矩形左上／左下 edgeRadius）、零偏移
+    /// 模糊衰减。层序在 bringChromeToFront 里恒贴负一屏之上、首页之下，
+    /// 阴影落在负一屏上，右半被首页盖住。路径只随宿主尺寸／半径变，
+    /// 跟手每帧值不变时不重建（同遮罩缓存口径，防逐帧离屏重合成）。
+    private func updateDrawerHomeShadow(offsetX: CGFloat) {
+        guard let shadowView = drawerHomeShadowView else { return }
+        let host = view.bounds
+        guard host.width > 0, host.height > 0 else { return }
+        shadowView.transform = CGAffineTransform(translationX: offsetX, y: 0)
+        shadowView.alpha = drawerSlideProgress
+        let layer = shadowView.layer.sublayers?
+            .first { $0.name == BearyChromeDrawerMetrics.homeShadowLayerName }
+            ?? {
+                let created = CALayer()
+                created.name = BearyChromeDrawerMetrics.homeShadowLayerName
+                created.shadowColor = UIColor.black.cgColor
+                created.shadowOffset = .zero
+                created.shadowRadius = BearyChromeDrawerMetrics.homeShadowRadius
+                shadowView.layer.addSublayer(created)
+                return created
+            }()
+        layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark
+            ? BearyChromeDrawerMetrics.homeShadowOpacityDark
+            : BearyChromeDrawerMetrics.homeShadowOpacityLight
+        let radius = BearyChromeDrawerMetrics.edgeRadius
+        let cacheKey = "\(host.width)x\(host.height)r\(radius)"
+        if layer.frame == host,
+           layer.value(forKey: "bearyDrawerShadowKey") as? String == cacheKey {
+            return
+        }
+        layer.setValue(cacheKey, forKey: "bearyDrawerShadowKey")
+        layer.frame = host
+        layer.shadowPath = UIBezierPath(roundedRect: host,
+                                        byRoundingCorners: [.topLeft, .bottomLeft],
+                                        cornerRadii: CGSize(width: radius, height: radius)).cgPath
     }
 
     /// 首页各层统一遮罩：同一条左缘圆角轮廓（宿主全屏矩形、左上／左下
@@ -189,6 +240,22 @@ extension BearyChromeViewController {
         drawer.didMove(toParent: self)
         // 抽屉在内容下面：视图沉底（bringChromeToFront 里同样沉底，页切换不翻上来）。
         view.sendSubviewToBack(drawer.view)
+        // 首页左缘淡阴影：全屏透明层夹在负一屏与首页之间（层序恒定见
+        // bringChromeToFront），阴影落在负一屏上贴首页左缘、圆角跟上、
+        // 极淡渐隐（参数见度量注释）；不挡触摸，alpha 绑进度关着为 0。
+        let shadow = UIView()
+        shadow.translatesAutoresizingMaskIntoConstraints = false
+        shadow.isUserInteractionEnabled = false
+        shadow.backgroundColor = .clear
+        shadow.alpha = 0
+        view.insertSubview(shadow, aboveSubview: drawer.view)
+        NSLayoutConstraint.activate([
+            shadow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            shadow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            shadow.topAnchor.constraint(equalTo: view.topAnchor),
+            shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        drawerHomeShadowView = shadow
         // 首页罩层（深色提亮／浅色压暗）：全屏盖在内容（页＋顶/底栏＋FAB）之上，
         // 打开时兼作右侧拦截层挡内容触摸（见 applyChromeContentTransforms），
         // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色黑，深浅切换

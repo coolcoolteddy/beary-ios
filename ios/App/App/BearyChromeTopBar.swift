@@ -1194,7 +1194,14 @@ extension BearyChromeViewController {
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
         if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
         // 时间线抽屉在最下层（压在内容下面；关着时视图 hidden，不挡触摸）。
-        if let drawerView = timelineDrawerVC?.view { view.sendSubviewToBack(drawerView) }
+        if let drawerView = timelineDrawerVC?.view {
+            view.sendSubviewToBack(drawerView)
+            // 首页淡阴影恒贴负一屏之上、首页之下：阴影落在负一屏上，
+            // 首页盖住阴影右半，只露左缘外渐隐的那半。
+            if let shadow = drawerHomeShadowView {
+                view.insertSubview(shadow, aboveSubview: drawerView)
+            }
+        }
     }
 
     /// M21：顶栏钮登录态显隐走 alpha 动画（减动效直设终值）；状态未变时不重播。
