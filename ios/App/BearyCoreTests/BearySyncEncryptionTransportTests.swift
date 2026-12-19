@@ -3,9 +3,9 @@ import XCTest
 
 // ===== Sync E2E encryption slice 2 tests =====
 //
-// Container round-trip / dual-read plaintext / AAD binding, the
-// WebDAV+Dropbox encrypting file-client decorator, and CloudKit
-// mapping encPayload write + dual-read. Encryption state is global
+// Container round-trip / dual-read plaintext / AAD binding, and
+// CloudKit mapping encPayload write + dual-read. Encryption state
+// is global
 // (UserDefaults flag + test key), so every test restores it.
 
 final class BearySyncEncryptionTransportTests: XCTestCase {
@@ -121,130 +121,6 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
         try BearySyncEncryption.decryptFileIfEncrypted(
             at: plainURL, to: legacyURL, logicalPath: "/Beary/media/abc")
         XCTAssertEqual(try Data(contentsOf: legacyURL), plain)
-    }
-
-    // MARK: - File-client decorator (WebDAV / Dropbox)
-
-    private final class FakeFileClient: BearyRemoteFileClient {
-        var store: [String: Data] = [:]
-        func propfind(path: String, completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void) {
-            completion(.success([]))
-        }
-        func get(path: String, completion: @escaping (Result<Data, APIError>) -> Void) {
-            if let data = store[path] { completion(.success(data)) }
-            else { completion(.failure(.notFound)) }
-        }
-        func download(path: String, completion: @escaping (Result<URL, APIError>) -> Void) {
-            guard let data = store[path] else { completion(.failure(.notFound)); return }
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("beary-fake-\(UUID().uuidString)")
-            try? data.write(to: url)
-            completion(.success(url))
-        }
-        func put(path: String, data: Data, mimeType: String,
-                 progress: ((Int64, Int64) -> Void)?,
-                 completion: @escaping (Result<String?, APIError>) -> Void) {
-            store[path] = data
-            completion(.success("etag"))
-        }
-        func putFile(path: String, fileURL: URL, mimeType: String,
-                     progress: ((Int64, Int64) -> Void)?,
-                     completion: @escaping (Result<String?, APIError>) -> Void) {
-            store[path] = try? Data(contentsOf: fileURL)
-            completion(.success("etag"))
-        }
-        func delete(path: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-            store.removeValue(forKey: path)
-            completion(.success(()))
-        }
-        func mkcol(path: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-            completion(.success(()))
-        }
-    }
-
-    func testDecoratorEncryptsUploadDecryptsDownload() {
-        BearySyncEncryption.isEnabled = true
-        let fake = FakeFileClient()
-        let client = BearyEncryptingRemoteFileClient(underlying: fake)
-        let path = "/Beary/entries/2026-12/e1.json"
-        let plain = Data("{\"content\":\"secret body\"}".utf8)
-
-        let putDone = expectation(description: "put")
-        client.put(path: path, data: plain, mimeType: "application/json", progress: nil) { result in
-            if case .failure(let error) = result { XCTFail("put failed: \(error)") }
-            putDone.fulfill()
-        }
-        wait(for: [putDone], timeout: 5)
-        let stored = fake.store[path]
-        XCTAssertNotNil(stored)
-        XCTAssertTrue(BearySyncEncryption.isEncrypted(stored ?? Data()))
-        XCTAssertNil(stored?.range(of: Data("secret body".utf8)))
-
-        let getDone = expectation(description: "get")
-        client.get(path: path) { result in
-            XCTAssertEqual(try? result.get(), plain)
-            getDone.fulfill()
-        }
-        wait(for: [getDone], timeout: 5)
-    }
-
-    func testDecoratorDualReadsLegacyPlaintextAndDisabledWritesPlaintext() {
-        let fake = FakeFileClient()
-        let client = BearyEncryptingRemoteFileClient(underlying: fake)
-        let path = "/Beary/trash/2026-12/e1.json"
-        let plain = Data("{\"id\":\"e1\"}".utf8)
-        fake.store[path] = plain
-
-        // Enabled device still reads legacy plaintext (migration window).
-        BearySyncEncryption.isEnabled = true
-        let getDone = expectation(description: "get legacy")
-        client.get(path: path) { result in
-            XCTAssertEqual(try? result.get(), plain)
-            getDone.fulfill()
-        }
-        wait(for: [getDone], timeout: 5)
-
-        // Disabled device writes byte-identical plaintext (current behavior).
-        BearySyncEncryption.isEnabled = false
-        let putDone = expectation(description: "put plain")
-        client.put(path: path, data: plain, mimeType: "application/json", progress: nil) { _ in
-            putDone.fulfill()
-        }
-        wait(for: [putDone], timeout: 5)
-        XCTAssertEqual(fake.store[path], plain)
-    }
-
-    func testDecoratorPutFileDownloadRoundTrip() throws {
-        BearySyncEncryption.isEnabled = true
-        let fake = FakeFileClient()
-        let client = BearyEncryptingRemoteFileClient(underlying: fake)
-        let path = "/Beary/media/0123abcd"
-        let plain = Data(repeating: 0xCD, count: 50_000)
-        let sourceURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("beary-enc-src-\(UUID().uuidString)")
-        try plain.write(to: sourceURL)
-        defer { try? FileManager.default.removeItem(at: sourceURL) }
-
-        let putDone = expectation(description: "putFile")
-        client.putFile(path: path, fileURL: sourceURL, mimeType: "video/mp4", progress: nil) { result in
-            if case .failure(let error) = result { XCTFail("putFile failed: \(error)") }
-            putDone.fulfill()
-        }
-        wait(for: [putDone], timeout: 5)
-        XCTAssertTrue(BearySyncEncryption.isEncrypted(fake.store[path] ?? Data()))
-
-        let downloadDone = expectation(description: "download")
-        client.download(path: path) { result in
-            switch result {
-            case .success(let url):
-                XCTAssertEqual(try? Data(contentsOf: url), plain)
-                try? FileManager.default.removeItem(at: url)
-            case .failure(let error):
-                XCTFail("download failed: \(error)")
-            }
-            downloadDone.fulfill()
-        }
-        wait(for: [downloadDone], timeout: 5)
     }
 
     // MARK: - CloudKit mapping

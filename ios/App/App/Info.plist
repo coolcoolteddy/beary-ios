@@ -34,14 +34,6 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.teddyhn.beary.dropbox</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>db-t1a45fn08j30cew</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleURLName</key>
 			<string>com.teddyhn.beary.google-sign-in</string>
 			<key>CFBundleURLSchemes</key>
 			<array>

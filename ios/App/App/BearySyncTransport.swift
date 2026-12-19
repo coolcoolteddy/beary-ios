@@ -59,8 +59,6 @@ enum BearySyncTransportKind {
     case cloud
     case lan
     case iCloud
-    case webdav
-    case dropbox
     case local
 }
 

@@ -32,8 +32,6 @@ REGISTERED_PREFIXES = (
     "ios/App/App/BearyMCP",
     "ios/App/App/BearyWishWallAPI",
     "ios/App/App/BearyVoice",
-    "ios/App/App/BearyWebDAV",
-    "ios/App/App/BearyDropbox",
     "ios/App/App/BearyCloudKit",
     "ios/App/App/BearyLAN",
     "ios/App/App/BearySyncTransport",
@@ -52,8 +50,7 @@ ALLOWED_HOSTS = {
     "teddyhn.com", "api.teddyhn.com", "hibeary.me",
     "api.open-meteo.com", "open-meteo.com",
     "apple.com", "www.apple.com", "apps.apple.com",
-    "icloud.com", "dropboxapi.com", "api.dropboxapi.com",
-    "content.dropboxapi.com", "www.dropbox.com",
+    "icloud.com",
 }
 GATE_TOKENS = ("allowsBearyServerSync", "pastSelfAllowsServerSync",
                "allowsServerSync")

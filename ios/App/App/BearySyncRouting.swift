@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// 局域网同步开关（局域网同步页，总开关，默认关）。
 /// 本机偏好，不同设备各开各的：不记 BearySettingsSync、不调服务端
@@ -23,22 +24,21 @@ enum BearyLANSyncEnabled {
 //
 // One rule, decided once per sync round (never per page: switching roads
 // mid-round would scramble cursors and the generation guards):
-//   WebDAV when it is configured and switched on; else iCloud when the
-//   iCloud account is available; else LAN when a paired peer is connected
-//   AND the first full sync with that peer has been explicitly confirmed;
+//   LAN when preferLAN is set (manual LAN sync / peer just connected),
+//   a paired peer is connected AND the first full sync with that peer
+//   has been explicitly confirmed; else iCloud when the iCloud account
+//   is available; else LAN under the same pairing + confirmation gate;
 //   otherwise local-only (nothing is fetched or pushed this round).
-// WebDAV takes the iCloud slot: switching it on pauses iCloud, switching
-// it off restores iCloud (the iCloud switch itself is untouched).
 // The cloud road (BearyAPI.shared) is dormant — server sync is out
-// (Li 2026-12-08) — and is never selected; WebDAV, LAN and iCloud are
-// the only roads that go through a BearySyncTransport.
+// (Li 2026-12-08) — and is never selected; iCloud and LAN are the only
+// roads that go through a BearySyncTransport.
 //
 // First-sync gate: pairing alone never starts a full sync. The user
 // confirms once per peer (markFirstSyncConfirmed, asked by the settings
 // page; a user-tapped manual sync also counts as confirmation). The
 // confirmation is persisted in UserDefaults — it is a preference, not a
 // credential — so it survives restarts; unpairing clears it. Until it is
-// confirmed, auto rounds fall back to cloud and LAN stays silent.
+// confirmed, LAN stays silent and rounds use iCloud or stay local.
 //
 // LAN run identity: LAN rounds carry their own epoch, separate from the
 // cloud authEpoch, so a cloud 401 / logout / account switch never kills an
@@ -50,25 +50,22 @@ enum BearyLANSyncEnabled {
 // (dedup guards in BearyEntrySync make the extra kick a no-op when a round
 // is already in flight or already synced this launch). Without this, a
 // login-time kick would almost always run before the peer finishes
-// connecting and the round would silently stay on cloud.
+// connecting and the round would silently stay on iCloud.
 
 enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
-    /// The road for one round. WebDAV first when it is configured and
-    /// switched on, then iCloud when the account is available, then LAN
+    /// The road for one round. iCloud when the account is available, then LAN
     /// (needs both a connected peer and an explicitly confirmed first
     /// sync), otherwise local-only. The server road (.cloud) is dormant
     /// and never returned.
-    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool, preferLAN: Bool = false, webdavAvailable: Bool = false, dropboxAvailable: Bool = false) -> BearySyncTransportKind {
+    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool, preferLAN: Bool = false) -> BearySyncTransportKind {
         // preferLAN：局域网页手动同步、配对对端刚连上时置真。iCloud
         // 可用就恒选 iCloud 会把 LAN 整路饿死——安卓对端只能走 LAN，
         // 配对了却永远收不到一轮（流程断点 10-2）。普通自动轮次仍
-        // WebDAV／iCloud 优先（1.0 默认路）。
+        // iCloud 优先（默认路）。
         if preferLAN && lanAvailable && firstSyncConfirmed { return .lan }
-        if dropboxAvailable { return .dropbox }
-        if webdavAvailable { return .webdav }
         if iCloudAvailable { return .iCloud }
         if lanAvailable && firstSyncConfirmed { return .lan }
         return .local
@@ -76,7 +73,7 @@ enum BearySyncRouter {
 
     /// 路线门（本地化批3 A）：草稿／日记本／设置等旁路同步是否允许
     /// 直连 Beary 服务器。只有当前路线确为 Beary 云（.cloud）才放行；
-    /// iCloud／WebDAV／Dropbox／LAN／仅本机一律禁止直连——选了非云
+    /// iCloud／LAN／仅本机一律禁止直连——选了非云
     /// 路线，数据（含草稿位置坐标、封面图、设置）不得再经 Beary
     /// 服务器。现行选路永不返回 .cloud（服务器同步已停），故本门
     /// 现行恒拦；将来云路恢复时按已解析路线自动放行，不用改调用方。
@@ -139,122 +136,8 @@ enum BearySyncRouter {
         switch kind {
         case .lan: return lanEpoch
         case .iCloud: return iCloudEpoch
-        case .webdav: return webdavEpoch
-        case .dropbox: return dropboxEpoch
         default: return BearyAPI.shared.authEpoch
         }
-    }
-
-    // MARK: - WebDAV run identity
-
-    private static var _webdavEpoch = 0
-
-    /// Current WebDAV epoch. Same shape as the iCloud epoch, separate
-    /// counter: only a config change / disconnect moves it (see
-    /// invalidateWebDAVRuns). beary 登出不碰它——WebDAV 轮次不依赖
-    /// beary 登录（与 iCloud 同口径）。
-    static var webdavEpoch: Int {
-        epochLock.lock()
-        defer { epochLock.unlock() }
-        return _webdavEpoch
-    }
-
-    /// Drops every in-flight WebDAV round: call on config change,
-    /// switch-off and disconnect. The next kick captures the new epoch.
-    /// beary 登出不调——登出不杀 WebDAV 轮次。
-    static func invalidateWebDAVRuns() {
-        epochLock.lock()
-        _webdavEpoch += 1
-        epochLock.unlock()
-    }
-
-    // MARK: - WebDAV transport lifecycle (one per account)
-
-    private static var webdavTransports: [Int: BearyWebDAVSync] = [:]
-
-    /// The WebDAV transport for this account, creating it when WebDAV is
-    /// configured and switched on. Nil otherwise — no probe, no transport
-    /// to select. Unlike LAN there is no pairing and no first-sync gate:
-    /// the settings page only lets the switch on after a passed connection
-    /// test, so a created transport is usable from the first kick.
-    /// WebDAV has no listener to start and nothing to stop: dropping it
-    /// just forgets the instance.
-    static func webdavTransport(for accountId: Int) -> BearyWebDAVSync? {
-        transportLock.lock()
-        if let existing = webdavTransports[accountId] {
-            transportLock.unlock()
-            return existing
-        }
-        transportLock.unlock()
-        guard BearyWebDAVEnabled.isEnabled, BearyWebDAVSettings.load() != nil else {
-            return nil
-        }
-        let transport = BearyWebDAVSync(accountId: accountId)
-        transportLock.lock()
-        if let raced = webdavTransports[accountId] {
-            transportLock.unlock()
-            return raced
-        }
-        webdavTransports[accountId] = transport
-        transportLock.unlock()
-        return transport
-    }
-
-    /// Drops the cached WebDAV transport (config change / disconnect path).
-    /// The next kick recreates it. beary 登出不调——WebDAV 不依赖 beary 登录。
-    static func dropWebDAVTransport(for accountId: Int) {
-        transportLock.lock()
-        webdavTransports.removeValue(forKey: accountId)
-        transportLock.unlock()
-    }
-
-    // MARK: - Dropbox run identity + transport lifecycle
-
-    private static var _dropboxEpoch = 0
-
-    static var dropboxEpoch: Int {
-        epochLock.lock()
-        defer { epochLock.unlock() }
-        return _dropboxEpoch
-    }
-
-    /// Drops every in-flight Dropbox round: call on connect/disconnect
-    /// and switch-off. beary 登出不调——Dropbox 不依赖 beary 登录。
-    static func invalidateDropboxRuns() {
-        epochLock.lock()
-        _dropboxEpoch += 1
-        epochLock.unlock()
-    }
-
-    private static var dropboxTransports: [Int: BearyWebDAVSync] = [:]
-
-    /// The Dropbox transport for this account (file-sync engine with
-    /// backend=.dropbox), creating it when connected and switched on.
-    static func dropboxTransport(for accountId: Int) -> BearyWebDAVSync? {
-        transportLock.lock()
-        if let existing = dropboxTransports[accountId] {
-            transportLock.unlock()
-            return existing
-        }
-        transportLock.unlock()
-        guard BearyDropboxEnabled.isEnabled, BearyDropboxAccount.isConnected else {
-            return nil
-        }
-        let transport = BearyWebDAVSync(accountId: accountId, backend: .dropbox)
-        transportLock.lock()
-        if let raced = dropboxTransports[accountId] {
-            transportLock.unlock()
-            return raced
-        }
-        dropboxTransports[accountId] = transport
-        transportLock.unlock()
-        return transport
-    }
-
-    static func dropDropboxTransport(for accountId: Int) {
-        transportLock.lock()
-        dropboxTransports.removeValue(forKey: accountId)
-        transportLock.unlock()
     }
 
     // MARK: - LAN transport lifecycle (one per account)
@@ -462,8 +345,6 @@ enum BearyDeviceOnlyRemotePurge {
 
     enum Road: String {
         case iCloud
-        case webdav
-        case dropbox
         case lan
         case server
     }
@@ -521,8 +402,6 @@ enum BearyDeviceOnlyRemotePurge {
     private static func applicableRoads(accountId: Int, includeServer: Bool) -> [Road] {
         var roads: [Road] = []
         if FileManager.default.ubiquityIdentityToken != nil { roads.append(.iCloud) }
-        if BearyWebDAVSettings.load() != nil { roads.append(.webdav) }
-        if BearyDropboxAccount.isConnected { roads.append(.dropbox) }
         if !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty { roads.append(.lan) }
         if includeServer { roads.append(.server) }
         return roads
@@ -624,14 +503,6 @@ enum BearyDeviceOnlyRemotePurge {
         case .iCloud:
             let transport = BearySyncRouter.iCloudTransport(for: accountId)
                 ?? BearyCloudKitSync(accountId: accountId)
-            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
-        case .webdav:
-            let transport = BearySyncRouter.webdavTransport(for: accountId)
-                ?? BearyWebDAVSync(accountId: accountId)
-            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
-        case .dropbox:
-            let transport = BearySyncRouter.dropboxTransport(for: accountId)
-                ?? BearyWebDAVSync(accountId: accountId, backend: .dropbox)
             deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
         case .lan:
             // 对端没连上（或局域网开关关着）删不了：记 pending，
@@ -934,6 +805,79 @@ enum BearyTombstonePropagation {
             DispatchQueue.main.async {
                 propagatePending(accountId: accountId)
             }
+        }
+    }
+}
+
+
+// MARK: - 已删第三方同步路的旧残留清理
+
+/// WebDAV／Dropbox 已删（2026-12-19 Li 定，只留 iCloud 与局域网）。
+/// 旧版本配过两路的设备：配置、开关、账号显示名、钥匙串凭据、
+/// 加密迁移进度与只留本机待删表里的两路标记，启动时一次性清掉，
+/// 不留无入口的凭据与死任务。本地日记不动；两路远端副本不删不迁
+/// （无入口，用户自行在服务商处处理）；iCloud 开关原样保留，
+/// 此前被两路顶替的 iCloud 恢复为默认路。dav id 映射保留
+/// （BearyWebDAVIdMap，防旧 dav 副本与云端 id 重复）。
+enum BearyLegacyThirdPartySyncCleanup {
+    // v2：v1 版无条件置 done 且漏清 propfindWarning 动态键，跑过
+    // v1 的设备须整段重跑一次（各步幂等），故换键不沿用旧标记。
+    private static let doneKey = "beary.legacyThirdPartySync.cleaned.v2"
+
+    static func runOnce() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: doneKey) else { return }
+        for key in [
+            "beary.webdav.provider", "beary.webdav.address",
+            "beary.webdav.account", "beary.webdav.enabled",
+            "beary.dropbox.enabled", "beary.dropbox.accountEmail",
+            "beary.dropbox.accountName",
+            "beary.sync.e2e.progress.done", "beary.sync.e2e.progress.total",
+        ] {
+            defaults.removeObject(forKey: key)
+        }
+        // PROPFIND 条数警告是按账号存的动态键（beary.webdav.
+        // propfindWarning.<accountId>），固定键清单盖不住，按前缀清。
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix("beary.webdav.propfindWarning.") {
+            defaults.removeObject(forKey: key)
+        }
+        // 只留本机待删表：摘掉已删两路，余路照常重试。
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix("beary.deviceOnly.pendingRemotePurge.") {
+            guard var pending = defaults.dictionary(forKey: key) as? [String: [String]]
+            else { continue }
+            for entryId in Array(pending.keys) {
+                let kept = (pending[entryId] ?? []).filter {
+                    $0 != "webdav" && $0 != "dropbox"
+                }
+                if kept.isEmpty {
+                    pending.removeValue(forKey: entryId)
+                } else {
+                    pending[entryId] = kept
+                }
+            }
+            if pending.isEmpty {
+                defaults.removeObject(forKey: key)
+            } else {
+                defaults.set(pending, forKey: key)
+            }
+        }
+        // 钥匙串两项都删掉（或本就不存在）才算清完：任一项删除失败
+        // 都不置 done，下次启动整段重跑（各步幂等），不留无入口凭据。
+        var keychainCleared = true
+        for account in ["beary.webdav.password", "beary.dropbox.refresh-token"] {
+            let status = SecItemDelete([
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.teddyhn.beary.account-vault",
+                kSecAttrAccount as String: account,
+            ] as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                keychainCleared = false
+            }
+        }
+        if keychainCleared {
+            defaults.set(true, forKey: doneKey)
         }
     }
 }
