@@ -649,8 +649,8 @@ class BearyTimelineViewController: UIViewController {
     /// 节日飘落覆盖层（2026-12-15 Li 定版）：进页时按节日判定挂载，
     /// 飘完/滑动/点按淡出后清引用；nil = 没在飘。
     var festivalFallOverlay: BearyFestivalFallOverlayView?
-    /// 圣诞雪花覆盖层（2026-12-16 Li 定）：圣诞期间替代节日飘落，
-    /// 稀疏雪花飘 5 秒停，与节日飘落互斥。
+    /// 圣诞雪花覆盖层（2026-12-16 Li 定，2026-12-19 改持续全屏）：
+    /// 圣诞期间替代节日飘落，持续飘，与节日飘落互斥。
     var christmasSnowOverlay: BearyChristmasSnowOverlayView?
     var festivalFallTapRecognizer: UITapGestureRecognizer?
     var batchSelect: BearyBatchSelectController?
@@ -857,8 +857,8 @@ class BearyTimelineViewController: UIViewController {
     }
 
     @objc func festivalFallTapped() {
+        // 飘雪持续飘，点按不收（2026-12-19 Li 定）；只收节日飘落。
         festivalFallOverlay?.dismiss()
-        christmasSnowOverlay?.dismiss()
     }
 
     /// 底栏复位（时间线页从不藏栏，故任何时刻亮回都是正确态；animated:false
