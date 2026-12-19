@@ -94,9 +94,13 @@ enum DiagFile {
     }
 
     // 主线程心跳看门狗（86 包起，94 包起常驻供诊断页用）。
-    // 主线程 50ms Timer（common modes，滑动时也不停）只写时间戳、不碰 UI；
-    // 后台线程每 100ms 查一次，心跳陈旧超 500ms 即记 watchdog-main-silent
-    // （附最后心跳时间戳），同一静默段 2 秒时再补记一次。
+    // 低频口径（2026-12-19 Li 定，正式包耗电优先）：主线程 250ms Timer
+    // （common modes，滑动时也不停，tolerance 50ms 让系统合并唤醒）只写
+    // 时间戳、不碰 UI；后台线程每 250ms 查一次，心跳陈旧超 750ms 即记
+    // watchdog-main-silent（附最后心跳时间戳），同一静默段 2 秒时再补记
+    // 一次。阈值取 3 倍心跳间隔：正常心跳最陈旧约 250ms＋tolerance，
+    // 750ms 不误报；真卡顿时最迟约 1 秒记下，仍抓得住秒级卡死，
+    // 唤醒次数降为旧口径（50/100ms）的约 1/5 与 1/2.5。
     // 停止路径：开关关后 Timer 与后台循环各自查 isEnabled 自行退出，
     // watchdogStarted 复位，ensureWatchdogStarted 可重入（重开再起新一代）。
     // diagLock 只保护心跳/启动态等内存状态，不再罩文件 I/O（写全走 diagQueue）。
@@ -124,11 +128,11 @@ enum DiagFile {
         diagLock.unlock()
         guard !already else { return }
         let startTimer = {
-            heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { t in
+            heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { t in
                 diagLock.lock()
                 // 关闭路径：开关关了（或已被新一代看门狗取代），本 Timer 在主线程
                 // 自行失效——Timer 必须在安装它的线程上 invalidate，后台线程做不安全，
-                // 所以不在循环里跨线程停它，等它自己下一次 tick（≤50ms）时停。
+                // 所以不在循环里跨线程停它，等它自己下一次 tick（≤250ms）时停。
                 // 是当前代时把 watchdogStarted 复位，ensureWatchdogStarted 才能重开。
                 if !isEnabled || generation != watchdogGeneration {
                     if generation == watchdogGeneration {
@@ -144,6 +148,9 @@ enum DiagFile {
                 heartbeat = Date().timeIntervalSince1970
                 diagLock.unlock()
             }
+            // tolerance 让系统把这次唤醒与邻近定时器合并，省电；心跳
+            // 最迟晚 50ms，750ms 阈值已留足余量，不误报。
+            heartbeatTimer?.tolerance = 0.05
             if let t = heartbeatTimer { RunLoop.main.add(t, forMode: .common) }
         }
         if Thread.isMainThread {
@@ -156,14 +163,14 @@ enum DiagFile {
 
     private static func watchdogLoop(generation: Int) {
         while true {
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: 0.25)
             let now = Date().timeIntervalSince1970
             // 锁内只读/写内存状态，文件写一律入 diagQueue。
             diagLock.lock()
             // 关闭路径：开关关了（或已被新一代看门狗取代），本循环退出；
             // 是当前代时把 watchdogStarted 复位，ensureWatchdogStarted 才能重开。
-            // 触发不靠设置页回调——开关只写 UserDefaults，本循环每 100ms 自查一次，
-            // 关后 ≤100ms 内退出；Timer 侧同理自查（≤50ms），不跨线程 invalidate。
+            // 触发不靠设置页回调——开关只写 UserDefaults，本循环每 250ms 自查一次，
+            // 关后 ≤250ms 内退出；Timer 侧同理自查（≤250ms），不跨线程 invalidate。
             if !isEnabled || generation != watchdogGeneration {
                 if generation == watchdogGeneration {
                     watchdogStarted = false
@@ -176,7 +183,7 @@ enum DiagFile {
             let beat = heartbeat
             var silenceBeat: TimeInterval? = nil
             var supplement = false
-            if now - beat > 0.5 {
+            if now - beat > 0.75 {
                 if silenceStart == nil {
                     silenceStart = beat
                     silenceBeat = beat
