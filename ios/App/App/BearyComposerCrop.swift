@@ -5,6 +5,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
 import Mantis
+import AVFoundation
 
 // O-2 拆分：编辑器裁剪与上传画质（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
@@ -291,6 +292,173 @@ extension BearyComposerViewController {
         present(picker, animated: BearyMotion.animated(true))
     }
 
+    /// 相机钮（2026-12-19 Li 选 A 独立钮）：只拍照、不拍视频，调系统
+    /// 相机，拍完进本篇图片条走相册同管线；不写系统相册。9 图满
+    /// 点按先拦截（不拍完才拒绝）；无相机设备钮已隐藏，此处再守一道。
+    @objc func didTapCamera() {
+        if imageItems.count >= BearyComposerViewController.maxImages {
+            showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
+            return
+        }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            presentCamera()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if granted { self.presentCamera() } else { self.presentCameraDeniedSheet() }
+                }
+            }
+        default:
+            presentCameraDeniedSheet()
+        }
+    }
+
+    /// 权限被拒：给去设置与改选相册两条退路，不只弹一句没法办。
+    func presentCameraDeniedSheet() {
+        BearyConfirmSheet.show(from: self,
+            title: NSLocalizedString("composer.camera.denied_title", comment: ""),
+            message: NSLocalizedString("composer.camera.denied_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.go_to_settings", comment: ""), style: .default) {
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    UIApplication.shared.open(url)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] in
+                    self?.didTapAddImage()
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ])
+    }
+
+    func presentCamera() {
+        // 拍前存草稿＋记光标键盘态：系统相机全屏盖住编辑器，取消或
+        // 拍完回来恢复落点；草稿先落盘，拍照期间杀 App 不丢已写内容。
+        saveDraftNow()
+        cameraSavedSelectedRange = textView.selectedRange
+        cameraSavedWasFirstResponder = textView.isFirstResponder
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = ["public.image"]
+        picker.delegate = self
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    func restoreCameraFocus() {
+        if let range = cameraSavedSelectedRange {
+            let length = textView.attributedText?.length ?? 0
+            let location = min(range.location, length)
+            textView.selectedRange = NSRange(location: location, length: min(range.length, length - location))
+        }
+        cameraSavedSelectedRange = nil
+        if cameraSavedWasFirstResponder { textView.becomeFirstResponder() }
+        cameraSavedWasFirstResponder = false
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+            self?.restoreCameraFocus()
+        }
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        let image = info[.originalImage] as? UIImage
+        picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+            guard let self = self else { return }
+            self.restoreCameraFocus()
+            guard let image = image else { return }
+            self.ingestCameraPhoto(image)
+        }
+    }
+
+    /// 拍完进本篇：与相册静态图同管线——占位建项计入 9 张、待定批
+    /// 收尾定画质、压缩落盘＋原图落 .orig。原图字节由 UIImage 重编
+    /// JPEG（不带 EXIF）再过 strippedGPSData 双保险剥定位；压缩图
+    /// 同样重编无 EXIF。不写系统相册（全程不调 PHPhotoLibrary 保存）。
+    func ingestCameraPhoto(_ image: UIImage) {
+        if imageItems.count >= BearyComposerViewController.maxImages {
+            showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
+            return
+        }
+        let item = createImageItem(localImage: nil, key: nil, uploading: true, localFile: nil, failed: false)
+        insertImageItem(item)
+        pendingChoiceAwaiting.append(item)
+        pendingChoiceBatchItems.append(item)
+        item.imageView.image = image
+        let pickAccountId = BearyDraftStore.currentAccountId
+        let pickDraftId = currentDraftId
+        imagePrepQueue.async { [weak self, weak item] in
+            guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
+                  let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                DispatchQueue.main.async {
+                    guard let self = self, let item = item else { return }
+                    self.markFailed(item)
+                    self.saveDraftNow()
+                    self.updatePublishState()
+                    self.notePickPrepFinished(item)
+                }
+                return
+            }
+            let saved = BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+            // 原图：全尺寸重编 JPEG 后剥 GPS；编不出按取不到原图计，
+            // 与相册路同口径（原图档暂存失败、省空间档按压缩走）。
+            let originalData = image.jpegData(compressionQuality: 0.95).flatMap { BearyImagePrep.strippedGPSData($0) }
+            DispatchQueue.main.async {
+                guard let self = self, let item = item else {
+                    if let saved = saved {
+                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                    }
+                    return
+                }
+                guard self.imageItems.contains(where: { $0 === item }) else {
+                    if let saved = saved {
+                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                    }
+                    self.notePickPrepFinished(item)
+                    return
+                }
+                if item.localFile != nil {
+                    self.notePickPrepFinished(item)
+                    return
+                }
+                // markAsFailed：原图档取不到原图/落盘失败时，失败态须在批收尾
+                // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
+                // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
+                let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
+                    guard let self = self, let item = item else { return }
+                    self.markUploadIdle(item)
+                    if markAsFailed { self.markFailed(item) }
+                    self.saveDraftNow()
+                    self.updatePublishState()
+                    self.notePickPrepFinished(item)
+                }
+                if let saved = saved {
+                    if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
+                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                        item.uploadMode = BearyUploadQuality.modeForNewImage
+                        self.markUploadIdle(item)
+                        if BearyUploadQuality.current == .original { self.markFailed(item) }
+                        self.updatePublishState()
+                        self.notePickPrepFinished(item)
+                        return
+                    }
+                    item.localFile = saved
+                    if let originalData = originalData {
+                        self.applyOriginalData(originalData, for: item, stillName: saved, completion: { finishPrep(false) })
+                    } else {
+                        item.uploadMode = BearyUploadQuality.modeForNewImage
+                        finishPrep(BearyUploadQuality.current == .original)
+                    }
+                } else {
+                    item.uploadMode = BearyUploadQuality.modeForNewImage
+                    finishPrep(BearyUploadQuality.current == .original)
+                }
+            }
+        }
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: BearyMotion.animated(true))
         // 视频分流用到的本轮标记：didRouteVideo 本轮已接一段视频；两个 toast
@@ -523,7 +691,10 @@ extension BearyComposerViewController {
                                                 // 在 completion 里调同一份收尾，其余分支直接调；
                                                 // 弱引用：准备期间删图由 removeImageItem 记完成（幂等），
                                                 // 收尾不再碰已离页的项。
-                                                let finishPrep = { [weak self, weak item] in
+                                                // markAsFailed：原图档取不到原图/落盘失败时，失败态须在批收尾
+                                                // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
+                                                // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
+                                                let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
                                                     guard let self = self, let item = item else { return }
                                                     if let videoFile = videoFile {
                                                         item.liveVideoFile = videoFile
@@ -534,6 +705,7 @@ extension BearyComposerViewController {
                                                     // 上传从不起传，圈永久转。真正上传由批收尾起传
                                                     //（startUpload → markUploading）重新置态。
                                                     self.markUploadIdle(item)
+                                                    if markAsFailed { self.markFailed(item) }
                                                     self.saveDraftNow()
                                                     self.updatePublishState()
                                                     self.notePickPrepFinished(item)
@@ -549,6 +721,7 @@ extension BearyComposerViewController {
                                                         // 已定项也清占位上传态，否则批收尾跳过它、圈永久转。
                                                         self.markUploadIdle(item)
                                                         if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                                        self.updatePublishState()
                                                         self.notePickPrepFinished(item)
                                                         return
                                                     }
@@ -556,24 +729,21 @@ extension BearyComposerViewController {
                                                     // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                                     if let fetchedData = fetchedData {
-                                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
+                                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: { finishPrep(false) })
                                                     } else if fetchedOversize {
                                                         item.originalOversize = true
                                                         item.uploadMode = BearyUploadQuality.modeForNewImage
                                                         item.fellBackFromOriginal = false
-                                                        finishPrep()
-                                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                                        finishPrep(BearyUploadQuality.current == .original)
                                                     } else {
                                                         // 原图取不到：暂存失败态待重试／重选，不回落压缩。
                                                         item.uploadMode = BearyUploadQuality.modeForNewImage
-                                                        finishPrep()
-                                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                                        finishPrep(BearyUploadQuality.current == .original)
                                                     }
                                                 } else {
                                                     // 预览落盘失败：暂存失败态待重试，不重编压缩顶替。
                                                     item.uploadMode = BearyUploadQuality.modeForNewImage
-                                                    finishPrep()
-                                                    if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                                    finishPrep(BearyUploadQuality.current == .original)
                                                 }
 
                                             }
@@ -673,7 +843,10 @@ extension BearyComposerViewController {
                                 // 在 completion 里调同一份收尾，其余分支直接调；
                                 // 弱引用：准备期间删图由 removeImageItem 记完成（幂等），
                                 // 收尾不再碰已离页的项。
-                                let finishPrep = { [weak self, weak item] in
+                                // markAsFailed：原图档取不到原图/落盘失败时，失败态须在批收尾
+                                // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
+                                // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
+                                let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
                                     guard let self = self, let item = item else { return }
                                     // 准备完成即停占位转圈：建项时的 uploading=true 只是
                                     // “正在准备图片”占位、不是在途上传；已定为压缩的项
@@ -681,6 +854,7 @@ extension BearyComposerViewController {
                                     // 上传从不起传，圈永久转。真正上传由批收尾起传
                                     //（startUpload → markUploading）重新置态。
                                     self.markUploadIdle(item)
+                                    if markAsFailed { self.markFailed(item) }
                                     self.saveDraftNow()
                                     self.updatePublishState()
                                     self.notePickPrepFinished(item)
@@ -696,6 +870,7 @@ extension BearyComposerViewController {
                                         // 已定项也清占位上传态，否则批收尾跳过它、圈永久转。
                                         self.markUploadIdle(item)
                                         if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                        self.updatePublishState()
                                         self.notePickPrepFinished(item)
                                         return
                                     }
@@ -703,24 +878,21 @@ extension BearyComposerViewController {
                                     // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                     if let fetchedData = fetchedData {
-                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
+                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: { finishPrep(false) })
                                     } else if fetchedOversize {
                                         item.originalOversize = true
                                         item.uploadMode = BearyUploadQuality.modeForNewImage
                                         item.fellBackFromOriginal = false
-                                        finishPrep()
-                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                        finishPrep(BearyUploadQuality.current == .original)
                                     } else {
                                         // 原图取不到：暂存失败态待重试／重选，不回落压缩。
                                         item.uploadMode = BearyUploadQuality.modeForNewImage
-                                        finishPrep()
-                                        if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                        finishPrep(BearyUploadQuality.current == .original)
                                     }
                                 } else {
                                     // 预览落盘失败：暂存失败态待重试，不重编压缩顶替。
                                     item.uploadMode = BearyUploadQuality.modeForNewImage
-                                    finishPrep()
-                                    if BearyUploadQuality.current == .original { self.markFailed(item) }
+                                    finishPrep(BearyUploadQuality.current == .original)
                                 }
 
                             }

@@ -293,7 +293,7 @@ final class BearyComposerToolButton: BearyHit44Button {
     }
 }
 
-final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
+final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
 
     /// 硬件键盘：⌘↩ 保存（保存钮禁用时不触发，与点按同门）、
     /// Esc 关闭并存草稿（走 didTapCancel 原流程）、⌘Z 撤销。
@@ -1154,6 +1154,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 行高仍由子项固有高撑着、会把工具行顶下去；隐藏时钉 0、显示时停用。
     var draftStatusBannerHeightConstraint: NSLayoutConstraint?
     let imageToolButton = BearyComposerToolButton(type: .system)
+    /// 相机钮：图片钮右边独立钮（2026-12-19 Li 选 A 案，工具栏太空）；
+    /// 只拍照调系统相机，拍完进本篇图片条（见 didTapCamera）；无相机
+    /// 设备运行时隐藏（见 buildToolbarRow）。
+    let cameraToolButton = BearyComposerToolButton(type: .system)
+    /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
+    var cameraSavedSelectedRange: NSRange?
+    var cameraSavedWasFirstResponder = false
     /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
     /// 选择底 sheet（BearyTemplatePicker），预置 5 套＋自定义。
     let templateToolButton = BearyComposerToolButton(type: .system)
