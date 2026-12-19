@@ -351,6 +351,23 @@ final class BearySyncEncryptionMigrationEngine {
         return plaintext
     }
 
+    /// 明文多副本逐份比对：不一致抛错保全全部副本，一致回
+    /// 多余副本路径供收敛删除。
+    private func verifiedPlainExtras(
+        group: FileGroup, mainPath: String, mainData: Data
+    ) async throws -> [String] {
+        var extras: [String] = []
+        for path in group.plainPaths where path != mainPath {
+            guard let data = try await store.get(path: path) else { continue }
+            guard Self.sha256Hex(data) == Self.sha256Hex(mainData) else {
+                throw BearySyncEncryptionMigrationError.verificationFailed(
+                    logicalPath: group.logicalPath)
+            }
+            extras.append(path)
+        }
+        return extras
+    }
+
     /// 单文件原子替换：传密文 -> 回读解密校验哈希 -> 清单落盘
     /// -> 删明文。任一步失败明文都在，续跑时两份都在则先校验
     /// 已传密文、合格直接收尾，不重传。
@@ -394,6 +411,8 @@ final class BearySyncEncryptionMigrationEngine {
         }
         guard let plainPath = group.plainPath,
               let plaintext = try await store.get(path: plainPath) else { return }
+        let plainExtras = try await verifiedPlainExtras(
+            group: group, mainPath: plainPath, mainData: plaintext)
         let plainHash = Self.sha256Hex(plaintext)
         let encryptedPath = cipher.remotePath(forLogicalPath: logicalPath)
 
@@ -422,6 +441,9 @@ final class BearySyncEncryptionMigrationEngine {
         try await saveManifest(manifest, encryptedWith: cipher)
         if plainPath != encryptedPath {
             try await store.delete(path: plainPath)
+        }
+        for extra in plainExtras where extra != encryptedPath {
+            try await store.delete(path: extra)
         }
         for extra in group.encryptedPaths where extra != encryptedPath {
             try await store.delete(path: extra)
@@ -464,6 +486,8 @@ final class BearySyncEncryptionMigrationEngine {
             // 混写），搬回明文名再删密文名；已是明文名补条目。
             guard let plainPath = group.plainPath,
                   let data = try await store.get(path: plainPath) else { return }
+            let plainExtras = try await verifiedPlainExtras(
+                group: group, mainPath: plainPath, mainData: data)
             if plainPath != logicalPath {
                 // 目标已有不同内容（另一份明文副本）：抛错保全
                 // 两份，不覆盖；内容相同则跳过上传直接收尾。
@@ -496,6 +520,9 @@ final class BearySyncEncryptionMigrationEngine {
                     state: .plain,
                     keyID: nil)
                 try await saveManifest(manifest, encryptedWith: cipher)
+            }
+            for extra in plainExtras where extra != logicalPath {
+                try await store.delete(path: extra)
             }
             return
         }
@@ -587,11 +614,17 @@ final class BearySyncEncryptionMigrationEngine {
         // 换密钥期间冒出的明文（旧设备新写）一并加密到新钥匙。
         if group.encryptedPaths.isEmpty, let plainPath = group.plainPath,
            let plaintext = try await store.get(path: plainPath) {
-            try await putVerified(plaintext: plaintext, logicalPath: logicalPath,
-                                  with: newCipher, manifest: &manifest,
-                                  manifestCipher: oldCipher)
-            if plainPath != newCipher.remotePath(forLogicalPath: logicalPath) {
+            let plainExtras = try await verifiedPlainExtras(
+                group: group, mainPath: plainPath, mainData: plaintext)
+            let newPath = try await putVerified(
+                plaintext: plaintext, logicalPath: logicalPath,
+                with: newCipher, manifest: &manifest,
+                manifestCipher: oldCipher)
+            if plainPath != newPath {
                 try await store.delete(path: plainPath)
+            }
+            for extra in plainExtras where extra != newPath {
+                try await store.delete(path: extra)
             }
             return
         }
@@ -769,7 +802,12 @@ final class BearySyncEncryptionMigrationEngine {
     /// 同一逻辑文件在云端的明文/密文两份（迁移中断时并存）。
     private struct FileGroup {
         var logicalPath: String
-        var plainPath: String?
+        /// 明文副本（明文名与密文名下各一份时两份都在）。
+        var plainPaths: [String] = []
+        /// 组代表：优先明文名那份。
+        var plainPath: String? {
+            plainPaths.first { $0 == logicalPath } ?? plainPaths.first
+        }
         /// 密文副本（换密钥中断时新旧两份并存，都要收尾清理）。
         var encryptedPaths: [String] = []
         var encryptedPath: String? { encryptedPaths.first }
@@ -799,11 +837,7 @@ final class BearySyncEncryptionMigrationEngine {
                     ?? extraCipher?.logicalPath(forRemotePath: object.path)
                     ?? object.path
                 var group = groups[logicalPath] ?? FileGroup(logicalPath: logicalPath)
-                // 两份明文副本并存时认明文名那份为组代表，另一
-                // 份由关闭搬回的目标存在性检查保全、不被覆盖。
-                if group.plainPath == nil || object.path == logicalPath {
-                    group.plainPath = object.path
-                }
+                group.plainPaths.append(object.path)
                 groups[logicalPath] = group
             }
         }
