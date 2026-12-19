@@ -51,9 +51,11 @@ enum BearyImportOnboarding {
         eligibleThisLaunch = true
     }
 
-    /// veil 揭开后调用：真的弹出来才记已看过；被锁屏／已有 modal 挡下时
-    /// 不记，下次 viewDidAppear 还能再试。返回是否已呈现（调用方据此
-    /// 决定本轮还查不查公告，避免叠弹）。
+    /// veil 揭开后调用：弹出来不记已看过——误关（下滑收起）下次
+    /// 启动还能再弹，只有主动点导入／联系／先逛逛才记（见
+    /// markSeen，2026-12-19 专家待定第 4 条）；被锁屏／已有 modal
+    /// 挡下时不记，下次 viewDidAppear 还能再试。返回是否已呈现
+    /// （调用方据此决定本轮还查不查公告，避免叠弹）。
     @discardableResult
     static func presentIfNeeded(from presenter: UIViewController) -> Bool {
         guard eligibleThisLaunch,
@@ -63,9 +65,14 @@ enum BearyImportOnboarding {
         let sheet = BearyImportOnboardingSheetViewController(host: presenter)
         guard BearySystemSheet.present(sheet, from: presenter) else { return false }
         eligibleThisLaunch = false
+        return true
+    }
+
+    /// 主动关引导（导入／联系／先逛逛）才记已看过并清待弹标记；
+    /// 下滑误关不走这里，下次启动凭 pendingKey 再弹。
+    static func markSeen() {
         UserDefaults.standard.set(true, forKey: seenKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
-        return true
     }
 
     /// 联系 Beary 团队适配：走现有反馈页，类型切「建议」、正文预填
@@ -214,6 +221,7 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     }
 
     @objc private func importTapped() {
+        BearyImportOnboarding.markSeen()
         let host = self.host
         dismiss(animated: BearyMotion.animated(true)) {
             guard let host = host else { return }
@@ -222,6 +230,7 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     }
 
     @objc private func contactTapped() {
+        BearyImportOnboarding.markSeen()
         let host = self.host
         dismiss(animated: BearyMotion.animated(true)) {
             guard let host = host else { return }
@@ -230,6 +239,7 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     }
 
     @objc private func skipTapped() {
+        BearyImportOnboarding.markSeen()
         dismiss(animated: BearyMotion.animated(true))
     }
 }

@@ -33,6 +33,10 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 默认选中包年（截图版定版）。
     private var selectedPlan: BearyPlusProduct = .yearly
+    /// 首期优惠资格（StoreKit isEligibleForIntroOffer 异步查回后填）：
+    /// 未查到／不合资格都不显首期价、只显常规价，防不合资格的人
+    /// 看到首期价下单才发现按常规价扣（2026-12-19 专家待定第 4 条）。
+    private var introEligibleByPlan: [BearyPlusProduct: Bool] = [:]
     private var isPurchasing = false
     private var isRestoring = false
     private var unlockGlowView: UIView?
@@ -577,11 +581,13 @@ final class BearyPlusPageViewController: UIViewController {
         return attributed
     }
 
-    /// 档位当前售价（显示串＋数值）：有首年优惠时按首年价卖；
-    /// 商品未拉到时为 nil，界面显示占位，不编造价格。
+    /// 档位当前售价（显示串＋数值）：有首年优惠且合资格时按首年
+    /// 价卖，不合资格／资格未查到只显常规价；商品未拉到时为 nil，
+    /// 界面显示占位，不编造价格。
     private func effectivePrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
         guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
-        if let intro = product.subscription?.introductoryOffer {
+        if introEligibleByPlan[plan] == true,
+           let intro = product.subscription?.introductoryOffer {
             return (intro.displayPrice, intro.price)
         }
         return (product.displayPrice, product.price)
@@ -1215,6 +1221,26 @@ final class BearyPlusPageViewController: UIViewController {
             self?.updatePriceCard()
             self?.updateCTA()
             self?.updateRenewNote()
+            self?.refreshIntroEligibility()
+        }
+    }
+
+    /// 查三档首期优惠资格：查回前 effectivePrice 只显常规价，
+    /// 合资格的档位查回后刷成首期价；查不到按不合资格处理。
+    private func refreshIntroEligibility() {
+        for plan in BearyPlusProduct.allCases {
+            guard let subscription = BearyRevenueCat.shared.product(for: plan)?.subscription,
+                  subscription.introductoryOffer != nil else { continue }
+            Task { [weak self] in
+                let eligible = await subscription.isEligibleForIntroOffer
+                await MainActor.run {
+                    guard let self, self.introEligibleByPlan[plan] != eligible else { return }
+                    self.introEligibleByPlan[plan] = eligible
+                    self.updatePriceCard()
+                    self.updateCTA()
+                    self.updateRenewNote()
+                }
+            }
         }
     }
 
