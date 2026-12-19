@@ -1087,7 +1087,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// updateTextViewHeight + updatePreferredContentSize 的重算。注意不用换行符
     /// 计行：长段落视觉折行不产生换行符，用换行符判会漏掉折行导致编辑器不跟长。
     var lastTextViewContentHeight: CGFloat?
-    let placeholderLabel = UILabel()
+    let placeholderLabel = BearyComposerPlaceholderLabel()
+    /// 正文空态随机句的填入文本（去省略号）与光标落点（UTF-16 偏移，
+    /// 第一处省略号位置：尾句即句尾，第 8 句双空停第一空）；编辑态为 nil。
+    /// 每次进编辑器在 setupBodyPlaceholder 随机抽一句、本实例内不变。
+    var emptyPromptFillText: String?
+    var emptyPromptCursorOffset = 0
     // 图片预览（无标题、无 + 块；空时整条隐藏，添加走工具栏图片钮）
     let imageScrollView = UIScrollView()
     let imageStackView = UIStackView()
