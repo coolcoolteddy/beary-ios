@@ -577,9 +577,11 @@ extension BearyComposerViewController {
     }
 
     func loadQuotePanelTab() {
-        // 录屏批 (e)：面板已关时不启动加载指示（关闭淡出中误点重试也不起转圈，
-        // 转圈只活在打开的面板里）；缓存分支也要停转圈——旧代码缓存返回时不 stop，
-        // 上一次未缓存加载的转圈会残留到缓存行上。
+        // 纯本地（2026-12-19 Li 定）：引用候选只读本地日记，有就直接
+        // 显示、没有就空态，不转圈、不等服务器。原先本地为空时转圈
+        // 等 fetchEntries 回包（慢网/401 等满超时），本地有篇也要先
+        // 全量解码全部日文件才出首屏。现只读最近日文件凑 50 篇，
+        // 后台读、主线程渲染；服务器列表不再参与（本地桶即全集）。
         guard quotePanelOpen else {
             quotePanelSpinner.stopSpinning()
             BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
@@ -593,133 +595,25 @@ extension BearyComposerViewController {
             renderQuotePanelRows(entries: cached)
             return
         }
-        quotePanelLoading = true
+        quotePanelLoading = false
         quotePanelFailed = false
-        quotePanelSpinner.startSpinning()
-        BearyMotion.setHidden(false, on: quotePanelLoadingLabel)
-        BearyMotion.setHidden(true, on: quotePanelEmptyLabel)
+        quotePanelSpinner.stopSpinning()
+        BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
         BearyMotion.setHidden(true, on: quotePanelRetryButton)
-        for arranged in quotePanelRows.arrangedSubviews {
-            quotePanelRows.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
         refreshQuotePanelStateLayout()
         quotePanelSeq += 1
         let seq = quotePanelSeq
-        // 本地先行（批2 C）：本地可见篇（滤暗格/上锁/自身）先渲染，
-        // 服务器后台并集合并；断网/401 有本地行不进失败态。
+        let selfId = editingEntry?.id
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var local = BearyDiaryBookStore.visibleLocalEntries(accountId: SessionManager.localAccountId)
-            if let selfId = self?.editingEntry?.id, !selfId.isEmpty {
-                local = local.filter { $0.id != selfId }
-            }
-            local = Array(local.prefix(50))
+            let local = BearyEntrySyncStore.loadRecentVisibleEntries(
+                accountId: SessionManager.localAccountId, limit: 50,
+                excludingId: (selfId?.isEmpty == false) ? selfId : nil)
             DispatchQueue.main.async {
                 guard let self = self, seq == self.quotePanelSeq,
-                      self.quotePanelOpen, !local.isEmpty else { return }
+                      self.quotePanelOpen else { return }
                 self.quotePanelCachedEntries = local
                 self.quotePanelFailed = false
                 self.renderQuotePanelRows(entries: local)
-            }
-        }
-        // 静态性能修复：引用面板回包补账号代次校验（通知页／#759 同款口径，
-        // 只读 BearyAPI.shared.authEpoch／authAccountId，不动 SessionManager 私有成员）。
-        // 中央 API 路径只门控 401 通知与重试、不丢弃成功回包，切号后到达的旧回包
-        // 原先会进回调写缓存；现先校验代次与账号，失配整单丢弃、不渲染、不写缓存。
-        let requestEpoch = BearyAPI.shared.authEpoch
-        let requestAccountId = BearyAPI.shared.authAccountId
-        // 2026-12-06 本地优先收窄：面板只列本人日记（.timeline），赞过／收藏
-        // tab 已删（scope=liked／saved 仅留作本人数据导出／局域网同步口径，见 BearyAPI.Scope）。
-        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 已有新请求在途时转圈归新请求管，旧回包直接丢弃、不抢清。
-                guard seq == self.quotePanelSeq else { return }
-                // 账号代次变了、但旧请求仍占着转圈：主动作废并收起加载态，
-                // 旧账号缓存一并清掉，不渲染旧账号数据；面板回到当前账号空闲态，
-                // 由用户点重试按新账号重拉。
-                if requestEpoch != BearyAPI.shared.authEpoch ||
-                    requestAccountId != BearyAPI.shared.authAccountId {
-                    self.quotePanelSpinner.stopSpinning()
-                    BearyMotion.setHidden(true, on: self.quotePanelLoadingLabel)
-                    self.quotePanelLoading = false
-                    self.quotePanelCachedEntries = nil
-                    self.refreshQuotePanelStateLayout()
-                    return
-                }
-                self.quotePanelSpinner.stopSpinning()
-                BearyMotion.setHidden(true, on: self.quotePanelLoadingLabel)
-                self.quotePanelLoading = false
-                switch result {
-                case .success(let list):
-                    // 网页 qpLoad 同款：排除正在编的那篇自身（编辑模式）；新建模式无自身可排。
-                    var entries = list.entries ?? []
-                    if let selfId = self.editingEntry?.id, !selfId.isEmpty {
-                        entries = entries.filter { $0.id != selfId }
-                    }
-                    // 暗格篇不进引用面板（2026-12-09 暗格）：暗格内不提供引用入口。
-                    entries = entries.filter { !$0.isArchived }
-                    // 上锁篇不进引用面板（2026-12-11 日记上锁）：引用会把内容嵌进新日记。
-                    entries = entries.filter { !$0.isFaceLocked }
-                    // 并集：本地先画篇不被服务器列表覆盖消失，
-                    // 同 id 以本地版为准（本地改动更新）。
-                    if let local = self.quotePanelCachedEntries, !local.isEmpty {
-                        let localById = Dictionary(local.compactMap { entry in
-                            entry.id.map { ($0, entry) }
-                        }, uniquingKeysWith: { first, _ in first })
-                        entries = entries.map { entry in
-                            guard let localEntry = entry.id.flatMap({ localById[$0] }),
-                                  (localEntry.updatedAt ?? 0) >= (entry.updatedAt ?? 0)
-                            else { return entry }
-                            return localEntry
-                        }
-                        let serverIds = Set(entries.compactMap { $0.id })
-                        entries += local.filter { entry in
-                            guard let entryId = entry.id else { return true }
-                            return !serverIds.contains(entryId)
-                        }
-                        entries.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-                    }
-                    self.quotePanelCachedEntries = entries
-                    self.quotePanelFailed = false
-                    // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。
-                    if self.quotePanelOpen {
-                        self.renderQuotePanelRows(entries: entries)
-                    }
-                case .failure(let error):
-                    // 本地行已在屏：服务器失败不进失败态、不弹登录门。
-                    if let local = self.quotePanelCachedEntries, !local.isEmpty {
-                        self.quotePanelFailed = false
-                        if self.quotePanelOpen {
-                            self.renderQuotePanelRows(entries: local)
-                        }
-                        self.refreshQuotePanelStateLayout()
-                        return
-                    }
-                    self.quotePanelFailed = true
-                    // 引用面板 401 分流：此前失败分支不分错误，面板内既无登录
-                    // 回退、重试也只会再撞 401。401（含 /me 专用的 authFailure）
-                    // 走统一登录入口 onRequireLogin（与发布 401 同入口，不另起
-                    // 登录 UI）；登录后不自动重拉——由用户点面板重试钮重试当前面板，
-                    // 避免换号后自动把别号的列表顶进当前面板。
-                    // 普通网络/业务错误沿用面板重试钮，不弹登录。
-                    let loginExpired: Bool
-                    switch error {
-                    case .unauthorized, .authFailure:
-                        loginExpired = true
-                    default:
-                        loginExpired = false
-                    }
-                    if loginExpired {
-                        self.quotePanelEmptyLabel.text = NSLocalizedString("composer.quote.session_expired", comment: "")
-                        BearyMotion.setHidden(false, on: self.quotePanelEmptyLabel)
-                        BearyMotion.setHidden(false, on: self.quotePanelRetryButton)
-                        self.onRequireLogin?()
-                    } else {
-                        BearyMotion.setHidden(false, on: self.quotePanelRetryButton)
-                    }
-                    self.refreshQuotePanelStateLayout()
-                }
             }
         }
     }

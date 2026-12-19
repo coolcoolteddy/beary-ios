@@ -281,10 +281,13 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         // （本地化第四批），不完整才后台合并补齐旧篇标签；
         // 断网保留本地列不亮失败。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let localComplete = BearyEntrySyncStore.loadAllEntries(
-                accountId: SessionManager.localAccountId) != nil
+            // 单次全量读：原先 loadAllEntries 判完整 + visibleLocalEntries
+            // 聚合各全量解码一遍全部日文件，打开标签页白等一倍。
+            let localSnapshot = BearyDiaryBookStore.visibleLocalEntriesWithCompleteness(
+                accountId: SessionManager.localAccountId)
+            let localComplete = localSnapshot.complete
             var counts: [String: (tag: String, count: Int)] = [:]
-            for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: SessionManager.localAccountId) {
+            for entry in localSnapshot.entries {
                 for tag in entry.tags ?? [] where !tag.isEmpty {
                     let key = tag.lowercased()
                     counts[key] = (counts[key]?.tag ?? tag, (counts[key]?.count ?? 0) + 1)
