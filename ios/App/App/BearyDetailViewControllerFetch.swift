@@ -241,7 +241,7 @@ extension BearyDetailViewController {
         // G7 失败态统一：无内容可留时不再只弹 4 秒即消失的 toast，改页内
         // BearyStateView 错误态＋重试钮（与各页失败态同一套）；占位视图
         // 本就是屏中居中布局（见 buildPlaceholderState），与占位共用。
-        placeholderStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryFetchDetail() })
+        placeholderStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryFetchDetail() })
         setContentVisible(false)
         placeholderStateView.isHidden = false
     }

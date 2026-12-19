@@ -746,7 +746,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     BearyToast.show(in: self.view, message: message)
                 case .failure(.network):
                     self.isRegisteringPasskey = false
-                    BearyToast.show(in: self.view, message: NSLocalizedString("login.welcome.network_error", comment: ""))
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     self.isRegisteringPasskey = false
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
@@ -795,7 +795,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                         case .failure(.server(let message, _)):
                             BearyToast.show(in: self.view, message: message)
                         case .failure(.network):
-                            BearyToast.show(in: self.view, message: NSLocalizedString("login.welcome.network_error", comment: ""))
+                            BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                         case .failure:
                             BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_delete_failed", comment: ""))
                         }
@@ -841,7 +841,7 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate
                 case .failure(.server(let message, _)):
                     BearyToast.show(in: self.view, message: message)
                 case .failure(.network):
-                    BearyToast.show(in: self.view, message: NSLocalizedString("login.welcome.network_error", comment: ""))
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
                 }

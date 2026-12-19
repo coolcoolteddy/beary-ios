@@ -22,7 +22,7 @@ enum BearyRepeatedCopy {
     /// 请先登录。
     static let loginRequired = NSLocalizedString("repeated.login_required", comment: "")
     /// 操作失败，请重试。
-    static let operationFailedRetry = NSLocalizedString("repeated.operation_failed_retry", comment: "")
+    static let operationFailedRetry = NSLocalizedString("common.operation_failed_retry", comment: "")
     /// 操作太频繁，请稍后再试。
     static let tooFrequentRetryLater = NSLocalizedString("repeated.too_frequent_retry_later", comment: "")
     /// 登录已过期，请重新登录。

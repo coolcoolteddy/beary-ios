@@ -16,7 +16,7 @@ final class BearyProfilePhotosLoadMoreFooterCell: UICollectionViewCell {
     private lazy var retryButton: UIButton = {
         let buttonValue = UIButton(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("photowall.load_more_failed_retry", comment: ""), for: .normal)
+        buttonValue.setTitle(NSLocalizedString("photowall.load_more_failed", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true

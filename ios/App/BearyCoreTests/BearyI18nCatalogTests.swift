@@ -19,15 +19,15 @@ final class BearyI18nCatalogTests: XCTestCase {
     /// （与 BearyAppLock.swift 里的 NSLocalizedString 调用一一对应；
     /// 新增样板 key 时同步加到这里；中文文案改了只改这里的期望值，不改 key）。
     private static let sampleKeys: [String: String] = [
-        "app_lock.grace_note_fifteen": "切到后台超过 15 分钟，回来要验。",
-        "app_lock.grace_note_immediate": "切到后台再回来，每次都要验。",
+        "app_lock.grace_note_fifteen": "切到后台超过 15 分钟，返回时需要验证。",
+        "app_lock.grace_note_immediate": "切到后台再返回，每次都需要验证。",
         "app_lock.face_id": "面容 ID",
         "app_lock.touch_id": "触控 ID",
         "app_lock.biometrics": "生物识别",
         "app_lock.biometry_not_enrolled": "设备未录入%@，请先在系统设置中录入",
         "app_lock.biometry_not_available": "这台设备不支持生物识别",
         "app_lock.passcode_not_set": "设备未设置密码，请先在系统设置中设置密码",
-        "app_lock.biometry_unavailable": "这台设备现在用不了生物识别",
+        "app_lock.biometry_unavailable": "这台设备现在生物识别不可用",
         "app_lock.locked": "Beary 已锁定",
         "app_lock.unlock_with_biometry": "使用%@解锁",
         "app_lock.unlock": "解锁",
