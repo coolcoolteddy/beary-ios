@@ -178,7 +178,7 @@ extension BearyTimelineViewController {
 
     /// 展示审计 G1-12／G1-13／G1-14：副标题可选（nil 即隐藏，见 BearyStateView.configure）。
     func emptyView(title: String, subtitle: String?, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty, mood: BearyStateMood = .none) -> UIView {
-        // 空／失败／登录态统一走 BearyStateView（54 圆图标＋15 粗标题＋12.5 副文案＋常规描边动作钮）；
+        // 空／失败／登录态统一走 BearyStateView（56 圆图标＋15 semibold 标题＋13 副文案＋常规描边动作钮）；
         // 背景视图居中承载（此前 bespoke 栈顶距 40，统一后居中；动作闭包直通 onAction，不再经 emptyActionHandler 中转）。
         let container = UIView()
         container.backgroundColor = BearyColors.bg

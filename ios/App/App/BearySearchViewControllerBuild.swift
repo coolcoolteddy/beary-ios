@@ -141,7 +141,7 @@ extension BearySearchViewController {
         stateCircle.addSubview(stateRingView)
 
         stateTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateTitleLabel.font = BearyDynamicType.sheetTitleFont()
+        stateTitleLabel.font = BearyDynamicType.emptyStateTitleFont()
         stateTitleLabel.adjustsFontForContentSizeCategory = true
         stateTitleLabel.textColor = BearyColors.ink
         stateTitleLabel.textAlignment = .center

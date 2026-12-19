@@ -227,11 +227,11 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
     }
 
-    /// 语义：空态标题（BearyStateView／BearyEmptyStateView 共用）。定版值：
-    /// 18 semibold，scaled（2026-12-14 统一优化批1两套空态合一改档，
-    /// 旧 15 bold；副文走 secondaryFont 15 regular，不另立入口）。
+    /// 语义：空态标题（BearyStateView／搜索状态区共用）。定版值：
+    /// 15 semibold，scaled（2026-12-19 Li 定空态字降一档，旧 18 semibold；
+    /// 副文走 captionFont 13 regular，不另立入口）。
     static func emptyStateTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold))
+        scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
     /// 语义：常规字重按钮（编辑资料钮，与紧凑款半粗区分）。定版值：14 regular，scaled（规范第 11 节，2026-11-04 Li 定）。
