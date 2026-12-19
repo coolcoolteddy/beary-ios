@@ -21,6 +21,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 静默投递（无横幅、无声音），开发者模式的通知测试与 21:00 写日记提醒在用 App 时
         // 都看不到。SceneDelegate 随场景存活，直接作 delegate；只管展示方式，不动排程与权限。
         UNUserNotificationCenter.current().delegate = self
+        // 长按通知「写一笔」动作类别：启动即注册，杀后台后长按也认。
+        BearyLocalNotifications.registerCategories()
         // 离线 outbox（审阅 #3）：冷启动起连接监控，离线→在线自动补发排队意图。
         BearyOfflineOutbox.start()
         // 主屏幕小组件：冷启动起订阅同步完成通知，快照写盘只走这三处刷新点

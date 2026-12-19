@@ -69,6 +69,31 @@ final class BearyLocalNotifications: NSObject {
     private static let dailyReminderDays = 7
     private static let morningHour = 9
 
+    /// 长按通知的「写一笔」动作（2026-12-19 Li 定全按建议）：每晚
+    /// 21:00 提醒与早上 9:00 那年今日带此动作，直达编辑器；留话
+    /// 送达与回收站到期不带（点按进内容本身）。类别须在启动时注册，
+    /// 见 SceneDelegate；动作标题随语言，注册时取当前文案。
+    static let writeActionIdentifier = "beary.local.action.write"
+    private static let writeCategoryIdentifier = "beary.local.category.write"
+
+    static func registerCategories() {
+        let write = UNNotificationAction(
+            identifier: writeActionIdentifier,
+            title: NSLocalizedString("local_notifications.action.write", comment: ""),
+            options: [.foreground])
+        let category = UNNotificationCategory(
+            identifier: writeCategoryIdentifier, actions: [write],
+            intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+    }
+
+    private static func categoryIdentifier(for kind: Kind) -> String {
+        switch kind {
+        case .dailyReminder, .pastDay: return writeCategoryIdentifier
+        case .pastSelfDelivery, .trashExpiry: return ""
+        }
+    }
+
     private var lastRefreshAt: Date?
 
     /// 串行提交队列：通知的最终写盘（删 / 增）只在这里排队执行，提交之间不交错。
@@ -291,6 +316,10 @@ final class BearyLocalNotifications: NSObject {
             content.body = NSLocalizedString("local_notifications.trash_expiry.test_body", comment: "")
         }
         content.sound = UNNotificationSound(named: UNNotificationSoundName(kind.soundFileName))
+        // 测试通知同带类别与归属，长按「写一笔」在开发者模式可验。
+        content.categoryIdentifier = Self.categoryIdentifier(for: kind)
+        content.userInfo = ["kind": kind.rawValue,
+                            "accountId": SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId]
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
         let request = UNNotificationRequest(
             identifier: "beary.local.test-\(kind.rawValue)-\(UUID().uuidString)",
@@ -674,6 +703,7 @@ final class BearyLocalNotifications: NSObject {
                     content.body = item.body
                     content.sound = UNNotificationSound(named: UNNotificationSoundName(item.kind.soundFileName))
                     content.userInfo = item.userInfo
+                    content.categoryIdentifier = Self.categoryIdentifier(for: item.kind)
                     var comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
                     comps.calendar = calendar
                     comps.timeZone = calendar.timeZone
@@ -713,6 +743,7 @@ final class BearyLocalNotifications: NSObject {
         // 不重排的话 userInfo 里还是游客桶 -1，点按会被账号守卫挡掉。
         guard request.content.body == item.body,
               request.content.title == expectedTitle,
+              request.content.categoryIdentifier == categoryIdentifier(for: item.kind),
               (request.content.userInfo["accountId"] as? Int) == (item.userInfo["accountId"] as? Int),
               let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
         let wanted = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
@@ -784,6 +815,13 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
                 return .entry(entryId)
             }
         }()
+        // 「写一笔」动作直达编辑器（与每晚提醒点按同落点）；划掉
+        // 通知不路由，其余只认默认点按。
+        if response.actionIdentifier == Self.writeActionIdentifier {
+            DispatchQueue.main.async { Self.openTarget(.dailyReminder) }
+            return
+        }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         guard let target = target else { return }
         DispatchQueue.main.async {
             Self.openTarget(target)
