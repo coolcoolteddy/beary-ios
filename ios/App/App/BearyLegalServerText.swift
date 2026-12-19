@@ -47,6 +47,9 @@ enum BearyLegalServerText {
                 UserDefaults.standard.set(text, forKey: textKey(for: doc))
                 if let updated = resp.updatedAt {
                     UserDefaults.standard.set(updated, forKey: updatedKey(for: doc))
+                } else {
+                    // 正文已覆盖而服务器未给日期：清旧日期键，防新正文配旧日期。
+                    UserDefaults.standard.removeObject(forKey: updatedKey(for: doc))
                 }
                 DispatchQueue.main.async { completion(text) }
             case .failure:
