@@ -431,7 +431,7 @@ struct AnnualReportData {
     let seasonCounts: [Int]
     let firstEntry: EdgeEntry?
     let lastEntry: EdgeEntry?
-    /// v6：写作星期（周一起始 0–6，按各篇自身时区）、最常写的那天与最少的那天（平手取最早）。
+    /// v6：写作星期（周一起始 0–6，按各篇自身时区）、最常写的那天与最少的那天（单值仅作锚点，平手展示并列全列）。
     let weekdayCounts: [Int]
     /// 每个星期几写过的天数（各篇自身时区去重，与 weekdayCounts 同源）。
     let weekdayWrittenDays: [Int]
@@ -1416,8 +1416,16 @@ private final class LineChartView: UIView {
         // 审查批2-33：折线图读屏报结论句（最多月＋天数），不逐点读。
         isAccessibilityElement = true
         let peak = values.max() ?? 0
-        let peakMonth = (values.firstIndex(of: peak) ?? 0) + 1
-        accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label", comment: ""), peakMonth, peak)
+        let peakMonths = peak > 0 ? values.enumerated().filter { $0.element == peak }.map { $0.offset + 1 } : []
+        if peakMonths.isEmpty {
+            accessibilityLabel = NSLocalizedString("annual_report.chart_empty_label", comment: "")
+        } else if peakMonths.count > 1 {
+            let joined = peakMonths.map { String($0) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+            accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label_tied", comment: ""), joined, peak)
+        } else {
+            accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label", comment: ""), peakMonths.first ?? 1, peak)
+        }
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -2657,6 +2665,28 @@ private extension BearyAnnualReportViewController {
         return formatter.string(from: date)
     }
 
+    /// 平手并列都列（2026-12-19 Li 定）：与峰值／谷值相等的下标全取，
+    /// 文案列全部并列项，不再取最早单一宣称「之最」。
+    func tiedIndices(_ values: [Int], peak: Bool) -> [Int] {
+        // 只在写过（>0）的项里取峰／谷：没写过的星期／月不列「最少」，
+        // 全零时返回空，调用方不伪称某项之最。
+        let written = values.enumerated().filter { $0.element > 0 }
+        guard let target = peak ? written.map({ $0.element }).max() : written.map({ $0.element }).min() else { return [] }
+        return written.filter { $0.element == target }.map { $0.offset }
+    }
+
+    func tiedMonthNames(_ values: [Int]) -> String {
+        let indices = tiedIndices(values, peak: true)
+        return indices.map { monthShortName($0 + 1) }
+            .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+    }
+
+    func tiedWeekdayNames(_ values: [Int], peak: Bool) -> String {
+        let indices = tiedIndices(values, peak: peak)
+        return indices.map { weekdayName($0, short: false) }
+            .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+    }
+
     /// 每页底色（翻页过渡与分享底色共用；页面视图本身透明，颜色由根视图提供）。
     /// 只有三档：纸面（多数页）、桃底（连续页）、深色（深夜页）。
     private func pageBackgroundColor(for kind: PageKind) -> UIColor {
@@ -2976,10 +3006,11 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(6, after: chart)
         let bestMonth = data.bestMonthByDays ?? 1
         let bestCount = data.monthlyDayCounts[bestMonth - 1]
+        let daysTied = tiedIndices(data.monthlyDayCounts, peak: true).count > 1
         let note = noteLabel(parts: [
-            (String(format: NSLocalizedString("annual_report.days_note_prefix", comment: ""), monthShortName(bestMonth)), false),
+            (String(format: NSLocalizedString("annual_report.days_note_prefix", comment: ""), tiedMonthNames(data.monthlyDayCounts)), false),
             (String(format: NSLocalizedString("annual_report.days_note_count", comment: ""), bestCount), true),
-            (NSLocalizedString("annual_report.days_note_suffix", comment: ""), false),
+            (NSLocalizedString(daysTied ? "annual_report.days_note_suffix_tied" : "annual_report.days_note_suffix", comment: ""), false),
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: months)
@@ -3181,15 +3212,16 @@ private extension BearyAnnualReportViewController {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         let bestMonth = data.bestMonth ?? 1
-        column.addArrangedSubview(sectionTitle(String(format: NSLocalizedString("year_review.fancy.most_month_title", comment: ""), monthShortName(bestMonth))))
+        column.addArrangedSubview(sectionTitle(String(format: NSLocalizedString("year_review.fancy.most_month_title", comment: ""), tiedMonthNames(data.monthCounts))))
         let (barsView, animateBars) = barChartView(values: data.monthCounts, areaHeight: AnnualReportMetrics.barAreaHeight, maxBarHeight: AnnualReportMetrics.barMaxHeight, barWidth: AnnualReportMetrics.barWidth, showCountLabels: false, showStar: true)
         column.addArrangedSubview(barsView)
         column.setCustomSpacing(26, after: column.arrangedSubviews[0])
         let bestCount = data.monthCounts[bestMonth - 1]
+        let barsTied = tiedIndices(data.monthCounts, peak: true).count > 1
         let note = noteLabel(parts: [
-            (String(format: NSLocalizedString("annual_report.bars_note_prefix", comment: ""), monthShortName(bestMonth)), false),
+            (String(format: NSLocalizedString("annual_report.bars_note_prefix", comment: ""), tiedMonthNames(data.monthCounts)), false),
             (String(format: NSLocalizedString("annual_report.bars_note_count", comment: ""), bestCount), true),
-            (NSLocalizedString("annual_report.bars_note_suffix", comment: ""), false),
+            (NSLocalizedString(barsTied ? "annual_report.bars_note_suffix_tied" : "annual_report.bars_note_suffix", comment: ""), false),
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: barsView)
@@ -3250,7 +3282,7 @@ private extension BearyAnnualReportViewController {
         labelParts.append(recordedLine.attributedText?.string ?? "")
         // 趣味句：最高月相对月均，区间外隐藏。
         var funText: String?
-        if let fun = AnnualReportFillLogic.topMonthFun(bestMonthCount: bestCount, total: data.total) {
+        if !barsTied, let fun = AnnualReportFillLogic.topMonthFun(bestMonthCount: bestCount, total: data.total) {
             let key = fun == .nearlyTwoMonths ? "annual_report.fill_fun_top_month_nearly_two" : "annual_report.fill_fun_top_month_busier"
             funText = String(format: NSLocalizedString(key, comment: ""), monthShortName(bestMonth))
         }
@@ -4066,7 +4098,7 @@ private extension BearyAnnualReportViewController {
             col.axis = .vertical
             col.alignment = .center
             col.spacing = AnnualReportMetrics.hourColumnGap
-            if hour == peakHour {
+            if count == peakCount, peakCount > 0 {
                 let peakLabel = UILabel()
                 peakLabel.translatesAutoresizingMaskIntoConstraints = false
                 peakLabel.font = BearyDynamicType.annualReportPeakLabelFont()
@@ -4099,7 +4131,16 @@ private extension BearyAnnualReportViewController {
         }
         // 审查批2-33：小时柱图读屏报结论句（峰值时段＋篇数）。
         chart.isAccessibilityElement = true
-        chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label", comment: ""), peakHour, peakCount)
+        let peakHours = tiedIndices(data.hourCounts, peak: true)
+        if peakHours.isEmpty {
+            chart.accessibilityLabel = NSLocalizedString("annual_report.chart_empty_label", comment: "")
+        } else if peakHours.count > 1 {
+            let joined = peakHours.map { String($0) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+            chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label_tied", comment: ""), joined, peakCount)
+        } else {
+            chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label", comment: ""), peakHour, peakCount)
+        }
         column.addArrangedSubview(chart)
         column.setCustomSpacing(34, after: column.arrangedSubviews[2])
         let axis = UIStackView()
@@ -4126,6 +4167,11 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: axis)
+        if peakHours.count > 1 {
+            let joined = peakHours.map { String($0) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+            addSmallNote(String(format: NSLocalizedString("annual_report.hours_tied_note", comment: ""), joined, peakCount), to: column)
+        }
         // 小数据：高峰小时占比，不足 1% 隐藏。
         if let share = AnnualReportFillLogic.smallPercent(part: peakCount, total: data.total) {
             addSmallNote(String(format: NSLocalizedString("annual_report.small_hours_peak_share", comment: ""), share), to: column)
@@ -4491,17 +4537,39 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(26, after: sub2)
         // 备注：最多月／最少月（最少只算写过的月；多个最少月用「、」连接＋「各 N 篇最少」）。
         let peak = data.monthCounts.max() ?? 0
-        let bestMonth = (data.monthCounts.firstIndex(of: peak) ?? 0) + 1
+        let bestMonths = peak > 0 ? data.monthCounts.enumerated().filter { $0.element == peak }.map { $0.offset + 1 } : []
+        let bestMonth = bestMonths.first ?? 1
         let nonZero = data.monthCounts.enumerated().filter { $0.element > 0 }
         let leastCount = nonZero.map { $0.element }.min() ?? 0
         let leastMonths = nonZero.filter { $0.element == leastCount }.map { $0.offset + 1 }
         let note: UILabel
-        if leastCount == peak || leastMonths.isEmpty {
-            note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_most_only", comment: ""), bestMonth, peak))
+        if peak == 0 {
+            note = noteLabel("")
+            note.isHidden = true
+        } else if leastCount == peak || leastMonths.isEmpty {
+            // 全月同数（含全零外）或无最少月：并列全列，不单称某月最多。
+            if bestMonths.count > 1 {
+                let joinedBest = bestMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }
+                    .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+                note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_tied_only", comment: ""), joinedBest, peak))
+            } else {
+                note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_most_only", comment: ""), bestMonth, peak))
+            }
+        } else if bestMonths.count > 1 {
+            let joinedBest = bestMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+            if leastMonths.count == 1 {
+                note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_tied", comment: ""), joinedBest, peak, leastMonths[0], leastCount))
+            } else {
+                let joinedLeast = leastMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }
+                    .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+                note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_tied_multi", comment: ""), joinedBest, peak, joinedLeast, leastCount))
+            }
         } else if leastMonths.count == 1 {
             note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note", comment: ""), bestMonth, peak, leastMonths[0], leastCount))
         } else {
-            let joined = leastMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }.joined(separator: "、")
+            let joined = leastMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
             note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_multi", comment: ""), bestMonth, peak, joined, leastCount))
         }
         column.addArrangedSubview(note)
@@ -4659,8 +4727,9 @@ private extension BearyAnnualReportViewController {
         guard let best = data.bestWeekday else { return buildQuote() }
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
-        let bestName = weekdayName(best, short: false)
-        column.addArrangedSubview(kickerView(String(format: NSLocalizedString("annual_report.weekday_kicker", comment: ""), bestName)))
+        let bestName = tiedWeekdayNames(data.weekdayCounts, peak: true)
+        let weekdayTied = tiedIndices(data.weekdayCounts, peak: true).count > 1
+        column.addArrangedSubview(kickerView(String(format: NSLocalizedString(weekdayTied ? "annual_report.weekday_kicker_tied" : "annual_report.weekday_kicker", comment: ""), bestName)))
         let sub2 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.weekday_sub", comment: "") as NSString, data.total) as String)
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(14, after: column.arrangedSubviews[0])
@@ -4670,9 +4739,11 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(26, after: sub2)
         // 备注：最多那天比最少那天（多一倍还多／两倍／多 N 篇／不比较）。
         let bestCount = data.weekdayCounts[best]
-        let worst = data.worstWeekday ?? best
-        let worstCount = data.weekdayCounts[worst]
-        let worstName = weekdayName(worst, short: false)
+        // 最少只算写过的星期，篇数与并列名单同源（worstWeekday 含 0 篇日，不用）。
+        let worstIndices = tiedIndices(data.weekdayCounts, peak: false)
+        let worstCount = worstIndices.first.map { data.weekdayCounts[$0] } ?? bestCount
+        let worstName = tiedWeekdayNames(data.weekdayCounts, peak: false)
+        let worstTied = worstIndices.count > 1
         let parts: [(String, Bool)]
         if bestCount > worstCount, worstCount > 0, bestCount > worstCount * 2 {
             parts = [
@@ -4735,7 +4806,7 @@ private extension BearyAnnualReportViewController {
             var labelParts = [workText, weekendText]
             let previous: UIView = weekendLine
             if data.total > 0 {
-                let bestText = String(format: NSLocalizedString("annual_report.fill_weekday_best", comment: ""),
+                let bestText = String(format: NSLocalizedString(weekdayTied ? "annual_report.fill_weekday_best_tied" : "annual_report.fill_weekday_best", comment: ""),
                                       bestName, bestCount,
                                       AnnualReportFillLogic.percent(part: bestCount, total: data.total) ?? 0)
                 let bestLine = fillLine(bestText)
@@ -4744,7 +4815,7 @@ private extension BearyAnnualReportViewController {
                 labelParts.append(bestText)
             }
             var funText: String?
-            if let fun = AnnualReportFillLogic.weekdayFun(bestCount: bestCount, worstCount: worstCount) {
+            if !weekdayTied, !worstTied, let fun = AnnualReportFillLogic.weekdayFun(bestCount: bestCount, worstCount: worstCount) {
                 let key = fun == .moreThanDouble ? "annual_report.fill_fun_weekday_double" : "annual_report.fill_fun_weekday_clearly"
                 funText = String(format: NSLocalizedString(key, comment: ""), bestName, worstName)
             }
@@ -5311,9 +5382,14 @@ private extension BearyAnnualReportViewController {
         container.translatesAutoresizingMaskIntoConstraints = false
         // 审查批2-33：柱图整体一个读屏元素报结论句（峰值项＋篇数），柱与月名不逐个读。
         container.isAccessibilityElement = true
-        let peakIndex = values.firstIndex(of: peak) ?? 0
-        let peakLabel = labels?[peakIndex] ?? monthShortName(peakIndex + 1)
-        container.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_bar_label", comment: ""), peakLabel, peak)
+        let peakIndices = peak > 0 ? values.enumerated().filter { $0.element == peak }.map { $0.offset } : []
+        if peakIndices.isEmpty {
+            container.accessibilityLabel = NSLocalizedString("annual_report.chart_empty_label", comment: "")
+        } else {
+            let peakLabel = peakIndices.map { labels?[$0] ?? monthShortName($0 + 1) }
+                .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
+            container.accessibilityLabel = String(format: NSLocalizedString(peakIndices.count > 1 ? "annual_report.chart_bar_label_tied" : "annual_report.chart_bar_label", comment: ""), peakLabel, peak)
+        }
         NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: areaHeight)])
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
