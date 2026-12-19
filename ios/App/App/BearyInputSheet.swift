@@ -61,7 +61,6 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
-    private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let inputField = UITextField()
     /// 输入框容器：键盘顶升后把整框滚入滚动视口（只存引用，布局仍在 viewDidLoad）。
@@ -95,14 +94,12 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = sheetTitle
-        BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.numberOfLines = 0
-        scrollContentView.addSubview(titleLabel)
-
+        // 去大标题（2026-12-20）：只留说明作靠左小灰字；标题语义保留在
+        // 输入框 accessibilityLabel 与说明读屏「标题。说明」+header。
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         messageLabel.text = sheetMessage
+        messageLabel.accessibilityLabel = sheetTitle + "。" + sheetMessage
+        messageLabel.accessibilityTraits.insert(.header)
         messageLabel.font = BearyDynamicType.secondaryFont()
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = BearyColors.gray
@@ -157,11 +154,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
             // 占顶区，标题位置不动；一律不要 ×，标题右缘放回内容边 -16。
-            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
-
-            messageLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            messageLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
             messageLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             messageLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 

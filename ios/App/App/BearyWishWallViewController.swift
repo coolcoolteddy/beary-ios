@@ -24,7 +24,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let headerView = UIView()
-    private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let startButton = BearyButton(style: .primaryPill(.orange))
     private let formView = BearyWishWallFormView()
@@ -114,13 +113,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     }
 
     private func buildHeader() {
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.numberOfLines = 0
-        titleLabel.text = NSLocalizedString("wishwall.title", comment: "")
-
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
@@ -141,7 +133,10 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             self?.updatePreferredContentSize()
         }
 
-        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, startButton, formView])
+        // 去大标题：只留副标题小灰字，标题语义进副标题读屏。
+        subtitleLabel.accessibilityLabel = NSLocalizedString("wishwall.title", comment: "") + "。" + NSLocalizedString("wishwall.subtitle", comment: "")
+        subtitleLabel.accessibilityTraits.insert(.header)
+        let stack = UIStackView(arrangedSubviews: [subtitleLabel, startButton, formView])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = BearySpace.sm

@@ -38,10 +38,8 @@ extension BearyDraftBoxViewController {
         // v3 更轻版（2026-12-17）：标题左对齐＋灰色份数，右上「＋新建」小胶囊；
         // 删「共 N 份 · 仅保存在本设备」副行与整宽新建钮，B 更轻版去头部线。
         titleLabel.text = NSLocalizedString("timeline.drawer.drafts", comment: "")
-        titleLabel.font = BearyDynamicType.sheetTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .left
+        // 去大标题：草稿箱降靠左小灰字标签，份数与新建胶囊并排不变。
+        BearySheetChrome.configureTitle(titleLabel)
         // 大字号／长文案：标题最多两行换行不截断，压缩优先级最高；
         // 先压灰色份数，再动标题与新建胶囊。
         titleLabel.numberOfLines = 2

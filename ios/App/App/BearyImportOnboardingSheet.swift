@@ -96,7 +96,6 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     private weak var host: UIViewController?
 
     private let contentStack = UIStackView()
-    private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let importButton = BearyButton(style: .primaryPill(.orange))
     private let contactButton = BearyHit44Button(type: .custom)
@@ -118,15 +117,6 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
         view.layer.cornerRadius = BearySheetChrome.topCornerRadius
         view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         view.layer.masksToBounds = true
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = NSLocalizedString("onboarding.import.title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.numberOfLines = 0
-        // VoiceOver 转子标题导航能落到标题（专家 r3 第 18 位观察）。
-        titleLabel.accessibilityTraits.insert(.header)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.text = NSLocalizedString("onboarding.import.subtitle", comment: "")
@@ -185,7 +175,9 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
         contentStack.axis = .vertical
         contentStack.alignment = .fill
         contentStack.spacing = BearySpace.sm
-        contentStack.addArrangedSubview(titleLabel)
+        // 去大标题：只留副标题小灰字，标题语义进副标题读屏。
+        subtitleLabel.accessibilityLabel = NSLocalizedString("onboarding.import.title", comment: "") + "。" + NSLocalizedString("onboarding.import.subtitle", comment: "")
+        subtitleLabel.accessibilityTraits.insert(.header)
         contentStack.addArrangedSubview(subtitleLabel)
         contentStack.setCustomSpacing(BearySpace.lg, after: subtitleLabel)
         contentStack.addArrangedSubview(importButton)

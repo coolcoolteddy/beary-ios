@@ -45,7 +45,6 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
     private var starRequestInFlight = false
 
-    private let titleLabel = UILabel()
     private let starButton = UIButton(type: .system)
     private let subtitleLabel = UILabel()
     private let summaryLabel = UILabel()
@@ -92,10 +91,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = NSLocalizedString("snapshot.preview_title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel)
-        view.addSubview(titleLabel)
+        // 去大标题：只留保存日期小灰字（数据），标题语义进日期读屏。
 
         starButton.translatesAutoresizingMaskIntoConstraints = false
         starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 24), for: .normal)
@@ -111,6 +107,8 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.text = snapshot.displayDateString.isEmpty ? NSLocalizedString("snapshot.saved", comment: "") : String(format: NSLocalizedString("snapshot.saved_at", comment: ""), snapshot.displayDateString)
+        subtitleLabel.accessibilityLabel = NSLocalizedString("snapshot.preview_title", comment: "") + "。" + (subtitleLabel.text ?? "")
+        subtitleLabel.accessibilityTraits.insert(.header)
         view.addSubview(subtitleLabel)
 
         // 对比摘要＋图例：diff 算完才显（先显快照原文，算完一次渲染防闪跳）。
@@ -185,19 +183,14 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         pinnedHeightConstraint = pinnedHeight
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            // 标题不压星标钮：右界让到星标钮左侧 8pt，长标题截断。
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: starButton.leadingAnchor, constant: -8),
-
-            starButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            starButton.centerYAnchor.constraint(equalTo: subtitleLabel.centerYAnchor),
             starButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             starButton.widthAnchor.constraint(equalToConstant: 44),
             starButton.heightAnchor.constraint(equalToConstant: 44),
 
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+            subtitleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             subtitleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            subtitleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: starButton.leadingAnchor, constant: -8),
 
             summaryLabel.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 8),
             summaryLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),

@@ -261,7 +261,8 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel)
+        // 强更阻断属后果确认，保留 15 semibold 墨色小标题。
+        BearySheetChrome.configureConsequenceTitle(titleLabel)
         titleLabel.numberOfLines = 0
         view.addSubview(titleLabel)
 
