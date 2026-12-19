@@ -416,6 +416,10 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         // 只续开启方向的未完成迁移；关闭方向需恢复码授权，
         // 保持标记等用户重走关闭流程，不自动反向加密。
         guard Self.pendingMigrationKind == "enable" else { return }
+        // 清空进行中/中断待重试时禁止自动续迁移，防关闭
+        // 中断后 resume 反向补置启用。
+        guard !UserDefaults.standard.bool(forKey: Self.pendingClearKey)
+        else { return }
         // 先占 operation 再补置/清理：与确认/关闭/清空
         // 互斥，防补置开关与清空关开关竞态互相覆盖；
         // 已有操作在跑时由它收尾，不算静默卡住。
@@ -495,8 +499,9 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         // 路径清，finishPendingMigration 不清它），最后
         // 关开关、收尾刷新。
         UserDefaults.standard.removeObject(forKey: Self.pendingMigrationKey)
-        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
         BearySyncEncryption.isEnabled = false
+        // pendingClearKey 最后清：中断时仍留关闭标记可续跑。
+        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
         refreshState()
         finishPendingMigration()
         refreshState()
