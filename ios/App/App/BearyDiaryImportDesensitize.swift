@@ -110,6 +110,16 @@ enum BearyDiaryImportDesensitize {
         if lower.hasPrefix("\u{65F6}\u{95F4}：") || lower.hasPrefix("\u{65F6}\u{95F4}:") || lower.hasPrefix("time:") { return .timeLine }
         if extractTime(trimmed) != nil { return .timeLine }
         if extractDateComponents(trimmed) != nil { return .dateLine }
+        // front matter 式元数据行：date:/created_at:/日期：已在上面
+        // 被 extractDateComponents 的前缀剥离认成 date-line；标签／
+        // 地点键名行认成对应种类，手动页才有字段可选。
+        let metaKey = trimmed.split(whereSeparator: { $0 == ":" || $0 == "\u{FF1A}" })
+            .first.map { String($0).trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        if ["tags", "tag", "\u{6807}\u{7b7e}"].contains(metaKey) { return .tagLine }
+        if ["location", "address", "place", "\u{5730}\u{70b9}",
+            "\u{4f4d}\u{7f6e}", "\u{5730}\u{5740}"].contains(metaKey) {
+            return .locationLine
+        }
         return .bodyLine
     }
 
@@ -120,8 +130,34 @@ enum BearyDiaryImportDesensitize {
     /// “正文换占位”。月份 1–12、日 1–31 之外的不认（非法组合由
     /// 调用方的 parseDate 再拦一道）。
     static func extractDateComponents(_ line: String, defaultYear: Int? = nil) -> (year: Int, month: Int, day: Int)? {
-        let head = String(stripHeadingMarkers(line).prefix(16))
+        var stripped = stripHeadingMarkers(line)
+        // front matter／元数据前缀：date:／created_at:／日期：后的
+        // 日期同样是结构日期（旧版只认行首裸日期，这类包手动页
+        // 连 date-line 字段都没有，日期无从选、建篇 0 篇）。
+        for prefix in ["date", "created_at", "created", "datetime",
+                       "\u{65e5}\u{671f}", "\u{65f6}\u{95f4}"] {
+            if stripped.lowercased().hasPrefix(prefix) {
+                let rest = String(stripped.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespaces)
+                if rest.hasPrefix(":") || rest.hasPrefix("\u{FF1A}") {
+                    stripped = String(rest.dropFirst())
+                        .trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+        }
+        let head = String(stripped.prefix(16))
         if let groups = firstMatch(pattern: "^(\\d{4})[\u{5E74}/\\-](\\d{1,2})[\u{6708}/\\-](\\d{1,2})\u{65E5}?", in: head),
+           let year = Int(groups[1]), let month = Int(groups[2]), let day = Int(groups[3]),
+           (1...12).contains(month), (1...31).contains(day) {
+            return (year, month, day)
+        }
+        if let groups = firstMatch(pattern: "^(\\d{4})\\.(\\d{1,2})\\.(\\d{1,2})", in: head),
+           let year = Int(groups[1]), let month = Int(groups[2]), let day = Int(groups[3]),
+           (1...12).contains(month), (1...31).contains(day) {
+            return (year, month, day)
+        }
+        if let groups = firstMatch(pattern: "^(\\d{4})(\\d{2})(\\d{2})(?![0-9])", in: head),
            let year = Int(groups[1]), let month = Int(groups[2]), let day = Int(groups[3]),
            (1...12).contains(month), (1...31).contains(day) {
             return (year, month, day)

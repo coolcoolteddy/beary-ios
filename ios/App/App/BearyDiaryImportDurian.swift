@@ -83,7 +83,12 @@ extension BearyDiaryImport {
         }
         var diaryPhotos: [String: [PhotoSource]] = [:]
         var diarySkippedMedia: [String: Int] = [:]
-        for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") ?? [] {
+        let imageRows = database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC")
+            ?? database.query("SELECT diary_id, name FROM image")
+            ?? database.query("SELECT diary_id, file_name AS name FROM image")
+            ?? database.query("SELECT diary_id, path AS name FROM image")
+            ?? []
+        for row in imageRows {
             guard let diaryId = stringValue(row["diary_id"]),
                   let name = row["name"] as? String else { continue }
             if diaryPhotos[diaryId, default: []].count >= maxPhotosPerEntry {
@@ -100,21 +105,51 @@ extension BearyDiaryImport {
         }
         var entries: [ImportEntry] = []
         var skippedMedia = 0
-        // query 返回 nil = SQL 备不出来（缺列），空数组 = 真没行；
-        // 只有缺列才退核心列，全删光时绝不把已删篇捞回来。
-        // deleted 为 NULL 的行也算未删（新版 schema 可空时旧写法整表漏掉）。
-        let diaryRows = database.query(
-            "SELECT id, title, content, quill_json, create_time, address, location FROM diary " +
-            "WHERE deleted = 0 OR deleted IS NULL ORDER BY create_time ASC")
-            ?? database.query(
-                "SELECT id, title, content, create_time, address, location FROM diary " +
-                "WHERE deleted = 0 OR deleted IS NULL ORDER BY create_time ASC")
-            ?? database.query(
-                "SELECT id, title, content, create_time FROM diary ORDER BY create_time ASC")
-            ?? []
-        for row in diaryRows {
-            guard let id = stringValue(row["id"]),
-                  let createdAtMs = normalizedMs(intValue(row["create_time"])) else { continue }
+        var skippedEntries = 0
+        // schema 容错：先读 diary 表列名再拼 SELECT。旧写法把
+        // create_time／quill_json 等列名写死，新版改名（created_at
+        // 等）时三条查询全备不出来、entries 为空，整包掉进手动
+        // 对字段且 0 篇。列名只取 PRAGMA 回的真实列、别名映射到
+        // 统一键；缺日期或正文列才判不是榴莲库（return nil 落
+        // 其他识别），全删光则回空结果报「库里没可导的篇」。
+        let columns = Set((database.query("PRAGMA table_info(diary)") ?? [])
+            .compactMap { $0["name"] as? String })
+        func pick(_ aliases: [String]) -> String? {
+            aliases.first { columns.contains($0) }
+        }
+        guard let dateColumn = pick(
+                ["create_time", "created_at", "createTime", "createdAt",
+                 "date", "time", "timestamp"]),
+              pick(["content", "body", "text", "quill_json"]) != nil
+        else { return nil }
+        let aliasMap: [(column: String?, alias: String)] = [
+            (pick(["id", "_id", "uuid", "diary_id"]), "id"),
+            (pick(["title", "name"]), "title"),
+            (pick(["content", "body", "text"]), "content"),
+            (pick(["quill_json", "quill"]), "quill_json"),
+            (dateColumn, "create_time"),
+            (pick(["address"]), "address"),
+            (pick(["location", "place"]), "location"),
+            (pick(["deleted", "is_deleted", "isDeleted"]), "deleted"),
+        ]
+        let selectList = aliasMap.compactMap { item -> String? in
+            guard let column = item.column else { return nil }
+            return "\"" + column + "\" AS " + item.alias
+        }.joined(separator: ", ")
+        // 查询失败（锁／损坏）不是空库：回 nil 落其他识别／手动
+        // 兜底，不报「库里没可导的篇」误导。
+        guard let diaryRows = database.query(
+            "SELECT " + selectList + " FROM diary") else { return nil }
+        for (rowIndex, row) in diaryRows.enumerated() {
+            if isDeleted(row["deleted"]) { continue }
+            guard let createdAtMs = durianDateMs(row["create_time"]) else {
+                skippedEntries += 1
+                continue
+            }
+            // 无 id 的篇用行号做不撞键：不与空字符串键共用图片／
+            // 标签映射（旧逻辑无 id 直接跳过整篇，现保留篇本身）。
+            let rawId = stringValue(row["id"]) ?? ""
+            let id = rawId.isEmpty ? "\u{0}row-\(rowIndex)" : rawId
             let title = (row["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             var content = (row["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             // 富文本篇正文只在 quill_json 里时，抽 insert 文本段拼回。
@@ -147,7 +182,27 @@ extension BearyDiaryImport {
                 photos: diaryPhotos[id] ?? [], skippedMedia: entrySkipped))
             skippedMedia += entrySkipped
         }
-        return ParseResult(kind: .durian, entries: entries, skippedEntries: 0, skippedMedia: skippedMedia)
+        entries.sort { $0.createdAtMs < $1.createdAtMs }
+        return ParseResult(kind: .durian, entries: entries, skippedEntries: skippedEntries, skippedMedia: skippedMedia)
+    }
+
+    private static func isDeleted(_ value: Any?) -> Bool {
+        if let number = value as? Int64 { return number != 0 }
+        if let number = value as? Double { return number != 0 }
+        if let text = value as? String {
+            return ["1", "true", "yes"].contains(text.lowercased())
+        }
+        return false
+    }
+
+    /// create_time 可能是毫秒／秒数字，也可能是日期字符串。
+    private static func durianDateMs(_ value: Any?) -> Int64? {
+        if let ms = normalizedMs(intValue(value)) { return ms }
+        if let text = value as? String,
+           let date = parseDate(text, timeZone: TimeZone(identifier: "Asia/Shanghai") ?? .current) {
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        return nil
     }
 
     private static func intValue(_ value: Any?) -> Int64? {
