@@ -1803,7 +1803,7 @@ final class BearyWebDAVSync: BearySyncTransport {
     // MARK: - profile-assets 腿
 
     /// profile-assets 交换：GET 全集文件（404 即空集）-> 与本地合并
-    /// -> 引用字节（头像＋表情＋评论图，referencedHashes 全集）
+    /// -> 引用字节（头像＋评论图，referencedHashes 全集）
     /// 先逐个推 media/<hash>（已在云端
     /// 跳过）-> 合并集与远端不同才 PUT 全集 -> 本机缺的引用字节
     /// 逐个 GET media/<hash> 验哈希落持久目录。下载失败不拦整腿

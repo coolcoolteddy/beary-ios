@@ -639,7 +639,7 @@ extension BearyProfileViewController {
         let originGIFOverlay = pastSelfOriginGIFOverlays[chainId] ?? BearyInlineGIFOverlay()
         pastSelfOriginGIFOverlays[chainId] = originGIFOverlay
         originGIFOverlay.clear()
-        originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [], onLongPressGIF: nil)
+        originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [])
         let writtenDate = pastSelfDisplayDate(PastSelfLogic.localDateString(fromMs: latestDelivered.createdAtMs, calendar: Self.beijingCalendar))
         let deliveredParagraph = NSMutableParagraphStyle()
         deliveredParagraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple

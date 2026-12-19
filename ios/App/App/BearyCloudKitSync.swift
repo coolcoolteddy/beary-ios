@@ -924,8 +924,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
-    /// profile-assets 记录上的 asset 落盘：头像单份＋表情／评论图
-    /// 两组平行列表（hashes 与 assets 同序同长）逐份进小资产持久
+    /// profile-assets 记录上的 asset 落盘：头像单份＋评论图
+    /// 平行列表（hashes 与 assets 同序同长）逐份进小资产持久
     /// 目录（＋媒体缓存镜像），哈希对不上即丢弃该份。已有字节时
     /// 跳过（内容寻址，同哈希同字节）。
     private func cacheProfileAssetsAssets(record: CKRecord) {
@@ -938,7 +938,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
             _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
         }
-        cacheProfileAssetList(record: record, hashesField: "emojiHashes", assetsField: "emojiAssets")
         cacheProfileAssetList(record: record, hashesField: "commentHashes", assetsField: "commentAssets")
     }
 
@@ -1765,20 +1764,20 @@ extension BearyCloudKitSync {
         let needsAvatarAsset = merged.avatar.hash != nil
             && mirrorAssetHash != merged.avatar.hash
             && BearyProfileAssetsStore.hasAssetData(forHash: merged.avatar.hash ?? "")
-        // 表情／评论图同理：镜像哈希列表缺本机有字节的活条目时补推一轮。
+        // 评论图同理：镜像哈希列表缺本机有字节的活条目时补推一轮；
+        // 镜像还挂着已删自定义表情的旧字段时也推一轮清掉。
         let mirrorRecord = stateLock.withLock { profileAssetsMirror }
-        let mirrorEmojiHashes = mirrorRecord
-            .flatMap { BearyCloudKitRecord.stringArray($0, "emojiHashes") } ?? []
         let mirrorCommentHashes = mirrorRecord
             .flatMap { BearyCloudKitRecord.stringArray($0, "commentHashes") } ?? []
-        let needsEmojiAssets = merged.liveEmojis.contains { record in
-            !mirrorEmojiHashes.contains(record.hash)
-                && BearyProfileAssetsStore.hasAssetData(forHash: record.hash)
-        } || merged.liveCommentImageHashes.contains { hash in
+        let needsCommentAssets = merged.liveCommentImageHashes.contains { hash in
             !mirrorCommentHashes.contains(hash)
                 && BearyProfileAssetsStore.hasAssetData(forHash: hash)
         }
-        if merged != remote || needsAvatarAsset || needsEmojiAssets {
+        let needsLegacyEmojiCleanup = mirrorRecord.map {
+            BearyCloudKitRecord.stringArray($0, "emojiHashes")?.isEmpty == false
+                || $0["emojiAssets"] != nil
+        } ?? false
+        if merged != remote || needsAvatarAsset || needsCommentAssets || needsLegacyEmojiCleanup {
             if let existing = stateLock.withLock({ profileAssetsMirror }) {
                 BearyCloudKitRecord.update(existing, withProfileAssets: merged)
                 attachProfileAssetsAssets(to: existing, set: merged)
@@ -1795,7 +1794,7 @@ extension BearyCloudKitSync {
         return final ?? merged
     }
 
-    /// 挂 asset：头像单份＋表情／评论图两组平行列表。合并集引用
+    /// 挂 asset：头像单份＋评论图平行列表。合并集引用
     /// 的字节本机有才挂新份；本机没有字节的活条目保留镜像上已有
     /// 的 asset 对（不因本机未同步到就把云端字节冲掉）；已删／
     /// 已截断的条目不再挂。头像本机无字节时清旧 asset（防哈希与
@@ -1814,9 +1813,9 @@ extension BearyCloudKitSync {
         } else {
             record["avatarAsset"] = nil
         }
-        attachProfileAssetList(
-            to: record, hashes: set.liveEmojis.map { $0.hash }.sorted(),
-            hashesField: "emojiHashes", assetsField: "emojiAssets")
+        // 已删自定义表情的旧云端字段清掉。
+        record["emojiHashes"] = nil
+        record["emojiAssets"] = nil
         attachProfileAssetList(
             to: record, hashes: set.liveCommentImageHashes,
             hashesField: "commentHashes", assetsField: "commentAssets")

@@ -260,17 +260,14 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
             return
         }
-        // 两阶段（切片 2 表情／切片 3 评论图字节共用）：先 negotiate 算合并预览与
+        // 两阶段（评论图字节）：先 negotiate 算合并预览与
         // want/offer 清单，字节补齐（推走媒体会话、拉逐份 fetch，
-        // 都先落盘验哈希）后再 commit 正式合并。整库表情字节内联
-        // 一帧会爆 16MB 帧上限（100 份 × 1MB 级），故逐份走。
+        // 都先落盘验哈希）后再 commit 正式合并。
         // 头像字节小（256px JPEG）仍随 commit 内联。旧对端忽略
         // phase 直接合并、回包无 want/offer，按旧路收尾。
-        // present 清单字段名沿用 presentEmojiHashes（旧对端兼容：
-        // 多出的评论图哈希旧对端 want/offer 计算只认活表情、自然
-        // 忽略；新对端按表情＋评论图全集算）。
-        let present = Array(Set(
-            local.liveEmojis.map { $0.hash } + local.liveCommentImageHashes))
+        // present 清单字段名沿用 presentEmojiHashes（旧对端兼容，
+        // 内容只剩评论图哈希）。
+        let present = local.liveCommentImageHashes
             .filter { BearyProfileAssetsStore.hasAssetData(forHash: $0) }
         let negotiatePayload: [String: Any] = [
             "profileAssets": dict,

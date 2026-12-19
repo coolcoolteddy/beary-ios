@@ -565,11 +565,10 @@ extension BearyDraftBoxViewController {
             }
             undoLabel.attributedText = result
             // 附件只显首帧：覆盖层按文案里的 [gif:] 贴动画图；撤销条里
-            // 没有加表情的上下文，长按不弹。无 GIF 时 attach 是空操作。
+            // 无 GIF 时 attach 是空操作。
             undoGIFOverlay.attach(
                 to: undoLabel,
-                gifKeys: only.draft.images.compactMap { $0.serverKey },
-                onLongPressGIF: nil
+                gifKeys: only.draft.images.compactMap { $0.serverKey }
             )
         } else {
             // 多笔是纯文本：上一笔的覆盖图若还在，先摘掉，别残留在条上。

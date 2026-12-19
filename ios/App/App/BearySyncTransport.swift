@@ -623,7 +623,7 @@ protocol BearySyncTransport: AnyObject {
 
     // MARK: - Profile assets
 
-    /// One profile-assets exchange (avatar／emoji／comment sets, see
+    /// One profile-assets exchange (avatar／comment sets, see
     /// BearyProfileAssetsSync.swift): hand the transport this device's
     /// full set and get back the other side's merged full set; the
     /// caller merges it locally with BearyProfileAssetsStore.applyRemote.

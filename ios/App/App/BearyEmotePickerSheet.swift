@@ -11,6 +11,17 @@ import UIKit
 // 480 封顶、补按压高亮。两页原调用点改为本 Sheet，各自旧实现已删。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+// MARK: - 选择器网格格宽
+// 四列宽计算抽出来：列数／左右边距／列间距作参数，最小宽默认 44。
+// 行高按名称实测高、sectionInset.bottom 14（见下方 sizeForItemAt 与布局设置）。
+// 原定义在已删的 BearyMoodPickerSheet.swift，随该文件删除挪到本文件。
+enum BearyPickerGrid {
+    static func itemWidth(for availableWidth: CGFloat, columns: CGFloat, sideInset: CGFloat, interitemSpacing: CGFloat, minimumWidth: CGFloat = 44) -> CGFloat {
+        let totalSpacing = sideInset * 2 + interitemSpacing * (columns - 1)
+        return max(minimumWidth, (availableWidth - totalSpacing) / columns)
+    }
+}
+
 // MARK: - G21：回应 40 key 共享表（首页与个人主页回应 sheet 共用，改一处即两处）
 
 enum BearyEmoteKeys {

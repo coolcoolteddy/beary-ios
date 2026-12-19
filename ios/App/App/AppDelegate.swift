@@ -31,8 +31,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             BearyHistoricalMediaMigration.run(accountId: accountId)
             // 头像本地化切片 1：旧服务端头像下回本地（失败下次重试）。
             BearyAvatarMigration.run(accountId: accountId)
-            // 表情本地化切片 2：旧服务端表情库下回本地（失败下次重试）。
-            BearyGIFLibrary.migrateLegacyIfNeeded(accountId: accountId)
             // 评论本地化切片 3：旧服务端评论逐篇下回本地（失败下次重试）。
             BearyCommentMigration.run(accountId: accountId)
         }

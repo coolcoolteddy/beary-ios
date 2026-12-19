@@ -360,13 +360,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             _ = BearyProfileAssetsStore.storeAssetData(avatarData, expectedHash: hash)
         }
         _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)
-        _ = BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId)
         _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId)
         _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: Notification.Name("BearyGIFLibraryDidChange"), object: nil)
-        }
         // 回去的是合并后外发集（只留本机篇评论滤掉，与收藏腿
         // syncRecords 同口径）＋合并后头像的本机字节。
         let merged = BearyProfileAssetsStore.syncSet(accountId: accountId)
