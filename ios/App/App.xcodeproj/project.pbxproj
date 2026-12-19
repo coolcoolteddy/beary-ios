@@ -26,6 +26,7 @@
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */; };
+		66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */; };
 		BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */; };
 		EE8168E1B5225DD7E3877F3B /* BearySyncTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
@@ -96,6 +97,8 @@
 		09F5BB868E798DB5544CB706 /* BearyChromeTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */; };
 		27DA71681CB10AEC92DF9202 /* BearyMemoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BF20DEC080126240635828 /* BearyMemoryViewController.swift */; };
 		2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */; };
+		AB54E7C9C20F47ED8DD9E640 /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
+		CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
 		AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */; };
 		458FDB4C9DDB6A76E01171AB /* BearyChromePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */; };
 		062016D7D331F60BE3F6E928 /* BearyChromeLoginGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */; };
@@ -1218,6 +1221,7 @@
 		A8E41C2F9B574D01A2C3E5F7 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		AC443416658B407AACC3B8BA /* BearyCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCoreTests.swift; sourceTree = "<group>"; };
+		D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBottomTabBarTests.swift; sourceTree = "<group>"; };
 		8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncTestHelpers.swift; sourceTree = "<group>"; };
 		59B3786A24FEFF632E1621F3 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = WebKit.framework; sourceTree = SDKROOT; };
 		1184567EDCC8BB2976BDBED4 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = XCTest.framework; sourceTree = SDKROOT; };
@@ -1225,6 +1229,7 @@
 		939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeTopBar.swift; sourceTree = "<group>"; };
 		F6BF20DEC080126240635828 /* BearyMemoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMemoryViewController.swift; sourceTree = "<group>"; };
 		843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeBottomBar.swift; sourceTree = "<group>"; };
+		1C142B233372492E86F54476 /* BearyBottomTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBottomTabBar.swift; sourceTree = "<group>"; };
 		CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLaunchVeil.swift; sourceTree = "<group>"; };
 		D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromePages.swift; sourceTree = "<group>"; };
 		ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLoginGate.swift; sourceTree = "<group>"; };
@@ -2340,6 +2345,7 @@
 				939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */,
 				F6BF20DEC080126240635828 /* BearyMemoryViewController.swift */,
 				843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */,
+				1C142B233372492E86F54476 /* BearyBottomTabBar.swift */,
 				CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */,
 				D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */,
 				ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */,
@@ -3353,6 +3359,7 @@
 			isa = PBXGroup;
 			children = (
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
+				D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */,
 				14285B7D154F1074C7942236 /* BearySyncEncryptionMigrationTests.swift */,
 				0FE0A909F841D088EFA83C13 /* BearySyncEncryptionTransportTests.swift */,
 				8974385353F0483D1744DE60 /* BearySyncEncryptionTests.swift */,
@@ -4155,6 +4162,7 @@
 				09F5BB868E798DB5544CB706 /* BearyChromeTopBar.swift in Sources */,
 				27DA71681CB10AEC92DF9202 /* BearyMemoryViewController.swift in Sources */,
 				2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */,
+				CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */,
 				AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */,
 				458FDB4C9DDB6A76E01171AB /* BearyChromePages.swift in Sources */,
 				062016D7D331F60BE3F6E928 /* BearyChromeLoginGate.swift in Sources */,
@@ -4590,6 +4598,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
+				66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */,
 				1AE84359FD23108A4DDEF980 /* BearySyncEncryptionMigrationTests.swift in Sources */,
 				FEEADEB472BA8FF080C7267F /* BearySyncEncryptionTransportTests.swift in Sources */,
 				00E697F243B19A40C0587F22 /* BearySyncEncryptionTests.swift in Sources */,
@@ -4637,6 +4646,7 @@
 				9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */,
 				46A75137107D74DC8B449314 /* BearyPastSelf.swift in Sources */,
 				07DA09CFD9D0EDC00E5B975B /* BearyColors.swift in Sources */,
+				AB54E7C9C20F47ED8DD9E640 /* BearyBottomTabBar.swift in Sources */,
 				7AC34C9926F11C218DC6EA63 /* BearyCrypto.swift in Sources */,
 				B448177CB1834F02BE24580B /* BearyDynamicType.swift in Sources */,
 				B11D916B64910434D4D41429 /* BearyFormField.swift in Sources */,

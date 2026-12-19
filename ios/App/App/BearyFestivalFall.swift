@@ -1018,6 +1018,8 @@ final class BearyChristmasSnowCapView: UIView {
 
     /// 贴到目标顶边：左右与目标对齐（可内缩），底边压进目标
     /// overlap pt 顺轮廓垂边；宿主须是目标的祖先且不裁剪顶边。
+    /// topOffset 是目标顶边与实际贴合顶边的距离（如 tab bar
+    /// 框顶与系统胶囊顶之间的内缩），只移位、不改 overlap 雪形。
     /// fab 样式另挂目标的 touchDown／drag／up 自己演形变——玻璃
     /// interactive 形变在钮内部、bounds 不变，雪只能靠触摸事件
     /// 同步跟随，挂法不拦截钮自身 target。
@@ -1025,6 +1027,7 @@ final class BearyChristmasSnowCapView: UIView {
     static func install(on target: UIView, in host: UIView,
                         height: CGFloat, overlap: CGFloat,
                         horizontalInset: CGFloat = 0,
+                        topOffset: CGFloat = 0,
                         style: BearySnowCapStyle,
                         fixedWidth: CGFloat? = nil,
                         targetDiameter: CGFloat = 0) -> BearyChristmasSnowCapView {
@@ -1034,7 +1037,7 @@ final class BearyChristmasSnowCapView: UIView {
         cap.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(cap)
         var constraints = [
-            cap.bottomAnchor.constraint(equalTo: target.topAnchor, constant: overlap),
+            cap.bottomAnchor.constraint(equalTo: target.topAnchor, constant: overlap + topOffset),
             cap.heightAnchor.constraint(equalToConstant: height),
         ]
         if let fixedWidth {

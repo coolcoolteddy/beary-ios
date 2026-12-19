@@ -2,8 +2,24 @@ import UIKit
 
 // audit batch3 H: chrome geometry single source (unchanged values)
 enum BearyChromeMetrics {
-    static let bottomBarWidth: CGFloat = 192
-    static let bottomBarHeight: CGFloat = 58
+    static let bottomBarWidth: CGFloat = 252
+    /// 雪帽内缩：雪堆贴栏框（外框）顶（Li 2026-12-19 定雪在
+    /// 外面那个框上），但雪宽须收进可见胶囊顶弧内——内缩 4
+    /// 时雪宽 244、两端超出胶囊（约 200 宽）弧度悬空（Li
+    /// 2026-12-19 指两边悬空）。内缩 36 后雪宽 180，两端在
+    /// 胶囊中心 ±90，落在顶弧上段（弧半径约 29、该处弧面
+    /// 下降约 7），垂边顺弧收尾贴合，不悬空不垂出。
+    static let bottomBarSnowInset: CGFloat = 36
+    /// 系统胶囊在栏框内的上下内缩约 11（2026-12-19 模拟器像素
+    /// 量）：栏框比胶囊高 2×11，定位一律按胶囊算、框只作容器。
+    static let bottomBarCapsuleInset: CGFloat = 11
+    /// 栏框高 80：框高 58 时胶囊实测约 36 高（模拟器截图像素量
+    /// 776.7→813，2026-12-19），比分段器时代 58 矮 22、读作太扁
+    /// （Li 2026-12-19）；框高撑到 80，胶囊约 58 与现行同高。
+    /// 栏框底锚按胶囊内缩下移（Li 2026-12-19 位置有点高），
+    /// 胶囊底／顶与分段器时代一致（底距安全区 tightGap）；
+    /// ＋钮锚胶囊顶相对位置恢复现行；雪帽改锚框顶（见上）。
+    static let bottomBarHeight: CGFloat = 80
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
     /// 同步缝线覆盖浮层高（Li 2026-12-18 覆盖式：不占位、不推列表）。
@@ -102,9 +118,9 @@ extension BearyChromeViewController {
         return nil
     }
 
-    /// 底栏分段图标：与旧钮同源（资产优先、官方资源回退），统一缩到 24pt（旧钮图标尺寸），
-    /// template 模式不变；两源皆空时返回空白图以保三段不断——空白只是空位，
-    /// 不是绘制的替代图标（缺图时该段图标位留空，见 PR 残留风险）。
+    /// 底栏图标：与旧钮同源（资产优先、官方资源回退），统一缩到 24pt（旧钮图标尺寸），
+    /// template 模式不变；两源皆空时返回空白图以保两 item 不断——空白只是空位，
+    /// 不是绘制的替代图标（缺图时该 item 图标位留空，见 PR 残留风险）。
     func segmentIcon(named: String, officialFallback: String) -> UIImage {
         let src = topIconImage(named: named, officialFallback: officialFallback) ?? UIImage()
         let size = CGSize(width: 24, height: 24)
@@ -283,52 +299,20 @@ extension BearyChromeViewController {
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topStack.heightAnchor.constraint(equalToConstant: 60),
         ])
-        // ---- 底栏：官方分段选择器，只留本体（Li 2026-12-14 定 B 方案）----
-        // 玻璃衬底＋高光拉伸、水珠跟手填色覆盖层三层自绘拆除，
-        // 渐变模糊垫按 v2 收窄保留（见下方 blurPad）：iOS 26 分段器自带液态玻璃与选中 pill，低版本靠系统
-        // 自带轨道底色保可读性，不再 clear 透出衬底。BearyHit44SegmentedControl
-        // 仅扩热区至 44pt；两段等宽、纯图标 24pt；宽 192、高 58、
-        // 底距安全区 6。选中填色静态换图，见 refreshBottomSegmentIcons。
-        // 消息页（Li 2026-11-03 定）：底栏第 3 段由“好友”改叫“消息”、图标换气泡
-        //（icon_comment）。底栏顺序（第十轮审计 VI，规范第 157 行）：
-        // 时间线、首页、消息、我的。
-        // 好友列表页仍保留，由消息页顶栏用户列表钮进入。
-        let seg = BearyHit44SegmentedControl(items: tabOutlineIcons.map { segmentIcon(named: $0.0, officialFallback: $0.1) })
-        seg.apportionsSegmentWidthsByContent = false
-        // 不设 backgroundColor：系统轨道底色即底栏底（iOS 26 玻璃、
-        // 低版本系统灰轨），拆衬底后靠它保可读性。
-        // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
-        seg.tintColor = BearyColors.gray
-        // 选中格不设 selectedSegmentTintColor（Li 2026-12-16 报底栏
-        // 不是苹果官方的）：自定选中底色（浅色墨 12%／深色 bg 52%）
-        // 把 iOS 26 系统液态玻璃选中 pill 压成一块扁灰，整栏读作
-        // 自绘胶囊。留 nil 走系统原生外观，选中指示器与阴影只用
-        // 系统自带的那一层。
-        seg.selectedSegmentIndex = 0
-        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/回顾），
-        // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
-        seg.isAccessibilityElement = false
-        let segmentNames = [
-            NSLocalizedString("memory.tab.timeline", comment: ""),
-            NSLocalizedString("memory.tab.review", comment: ""),
-        ]
-        seg.accessibilityElements = segmentNames.enumerated().map { index, name in
-            let element = BottomSegmentAccessibilityElement(accessibilityContainer: seg)
-            element.segmentIndex = index
-            element.segmentName = name
-            element.segmentControl = seg
-            element.onActivate = { [weak self] tapped in self?.activateBottomSegment(tapped) }
-            return element
-        }
-        // 初始 alpha 0（栏藏起），元素同步隐藏，随 setBarsVisible 翻转。
-        seg.accessibilityElementsHidden = true
-        seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
-        // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
-        //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
-        // UITapGestureRecognizer + .touchDown 快照在真机上从不触发，见该类注释。
-        seg.onRetapCurrentSegment = { [weak self] index in self?.retapBottomSegment(index) }
+        // ---- 底栏：官方 UITabBar 原型（Li 2026-12-19 同意原型）----
+        // 独立 UITabBar（不用 UITabBarController）替换分段器：两 item
+        // 等宽、纯图标 24pt 无标题；栏框 252×80，系统胶囊约
+        // 200×58、底距安全区 tightGap，与分段器时代同位置（框底
+        // 锚按胶囊内缩下移，见 BearyChromeMetrics）。外观全走系统默认底（iOS 26
+        // 液态玻璃／低版本系统毛玻璃），选中水珠与阴影只用系统
+        // 自带的那一层，不自绘、不设选中底色（Li 2026-12-16 定
+        // 「底栏要苹果官方的」同口径）。图标双状态 template 与
+        // appearance 双色见 BearyBottomTabBar；点按／重拍／选中
+        // 同步见 BearyChromeBottomBar。读屏每 item 一名（时间线／
+        // 回顾，选中态系统自带），不再需要自绘代理元素。
+        let tabBar = buildBottomTabBar()
         // 渐变模糊垫（Li 2026-12-16 定全宽：整个屏幕底部都是，
-        // + 号橙钮区域也在渐变内）：先于分段器入层级（垫在胶囊
+        // + 号橙钮区域也在渐变内）：先于底栏入层级（垫在胶囊
         // 后方、页内容上方）；左右铺满屏宽，高 padHeight 贴屏幕
         // 底边、底边最强向上渐弱；初始 alpha 0 随 setBarsVisible
         // 翻转，不拦截触摸。
@@ -343,25 +327,28 @@ extension BearyChromeViewController {
             blurPad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             blurPad.heightAnchor.constraint(equalToConstant: BearyProgressiveBlur.padHeight),
         ])
-        seg.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(seg)
-        bottomSegmented = seg
-        refreshBottomSegmentIcons()
-        seg.alpha = 0
-        seg.isUserInteractionEnabled = false
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabBar)
+        bottomTabBar = tabBar
+        // 初始 alpha 0（栏藏起），读屏元素同步隐藏，随 setBarsVisible 翻转。
+        tabBar.alpha = 0
+        tabBar.isUserInteractionEnabled = false
+        tabBar.accessibilityElementsHidden = true
         // 底栏居中两态（2026-12-18 两栏）：常规屏心；分栏左栏心
         // （左栏宽 splitListWidth 的一半）。两条只活一条。
-        let segCenter = seg.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        let segSplitCenter = seg.centerXAnchor.constraint(
+        let tabCenter = tabBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        let tabSplitCenter = tabBar.centerXAnchor.constraint(
             equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth / 2)
-        bottomSegCenterConstraint = segCenter
-        bottomSegSplitCenterConstraint = segSplitCenter
-        segCenter.isActive = !splitActive
-        segSplitCenter.isActive = splitActive
+        bottomTabCenterConstraint = tabCenter
+        bottomTabSplitCenterConstraint = tabSplitCenter
+        tabCenter.isActive = !splitActive
+        tabSplitCenter.isActive = splitActive
         NSLayoutConstraint.activate([
-            seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap),
-            seg.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
-            seg.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
+            // 框底锚下移一个胶囊内缩：胶囊底距安全区 tightGap，
+            // 与分段器时代一致（框底本身低于安全区底 5pt）。
+            tabBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap + BearyChromeMetrics.bottomBarCapsuleInset),
+            tabBar.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
+            tabBar.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])
         // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
         // 跟 X 的发帖钮一样；2026-12-14 Li 真机纠正：外层圆须是苹果官方
@@ -371,12 +358,12 @@ extension BearyChromeViewController {
         // 此前是实色橙底＋L1 三层影（深色另带 0.5pt 白边），读作套了一层
         // 玻璃壳——玻璃钮不叠多层影，L1 与白边一并去掉，分离感靠玻璃
         // 自身边缘。onBrand ＋ 不变（橙底前景走 onBrand，白字在橙底上
-        // 对比不够）；位置在底栏右上 16pt，右缘锚点贴内容列（Li
+        // 对比不够）；位置在胶囊右上、距胶囊顶 lg，右缘锚点贴内容列（Li
         // 2026-12-17 定）：窄屏贴安全区右缘留 16 与内容边距对齐（不变），
         // 桌面式内容列 600 居中时贴列右缘留 16，不贴屏幕边；两条约束
         // 只活一条、随 updateDesktopLayout 开关，初始态对齐 desktopActive，
         // 首帧布局即纠正到当前宽窄。初始 alpha 0＋不可点，
-        // 随 setBarsVisible 翻转（与分段器同口径）。
+        // 随 setBarsVisible 翻转（与底栏同口径）。
         let fab = BearyGlassButton(type: .custom)
         fab.glassTint = BearyColors.orange
         fab.glassInteractive = true
@@ -408,21 +395,27 @@ extension BearyChromeViewController {
         fabColumnTrailing.isActive = desktopActive && !splitActive
         fabSplitTrailing.isActive = splitActive
         NSLayoutConstraint.activate([
-            fab.bottomAnchor.constraint(equalTo: seg.topAnchor, constant: -BearySpace.lg),
+            // 锚胶囊顶（框顶＋内缩）上方 lg，与分段器时代一致。
+            fab.bottomAnchor.constraint(equalTo: tabBar.topAnchor, constant: BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg),
             fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
             fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
         ])
         // 圣诞积雪（2026-12-16 Li 定，2026-12-19 改实时计算）：
-        // 底栏胶囊顶一层薄雪、悬浮＋顶雪贴圆顶弧；初始 alpha 0
-        // 随 setBarsVisible 翻转，不挡触摸，节日期间判定在积雪层内。
-        let segSnow = BearyChristmasSnowCapView.install(on: seg, in: view, height: 26, overlap: 9, horizontalInset: 4, style: .capsule)
+        // 雪堆贴底栏外框顶一层薄雪（Li 2026-12-19 定在外面那个
+        // 框上）、悬浮＋顶雪贴圆顶弧；初始 alpha 0 随
+        // setBarsVisible 翻转，不挡触摸，节日期间判定在积雪层
+        // 内。overlap 21：雪图底边中段在图高约 2/3 处（距雪底
+        // 约 9），压入 21 后雪底中段沉进胶囊顶约 1、两端垂边
+        // 沉进顶弧约 3 顺弧收尾，不再整条悬在胶囊上方（旧
+        // overlap 9 时雪底中段离胶囊顶约 11）。
+        let tabSnow = BearyChristmasSnowCapView.install(on: tabBar, in: view, height: 26, overlap: 21, horizontalInset: BearyChromeMetrics.bottomBarSnowInset, style: .capsule)
         // 雪宽 74 宽于 56 的「+」圆，底边弧覆盖 ±84° 两端垂在
         // 圆两侧包住；overlap 17 定圆顶埋入量，弧形由钮径现算。
         // 按下形变由积雪层挂 fab 触摸事件自己演（玻璃胀幅真机对）。
         let fabSnow = BearyChristmasSnowCapView.install(on: fab, in: view, height: 36, overlap: 17, style: .fab, fixedWidth: 74, targetDiameter: BearyChromeMetrics.fabSize)
-        segSnow.alpha = 0
+        tabSnow.alpha = 0
         fabSnow.alpha = 0
-        christmasSnowCaps = [segSnow, fabSnow]
+        christmasSnowCaps = [tabSnow, fabSnow]
         // 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版）：顶栏下方
         // 手绘横线嵌状态字，慢同步／待同步／失败才浮现，见 buildSyncSeam。
         buildSyncSeam()
@@ -1188,14 +1181,14 @@ extension BearyChromeViewController {
 
 
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
-    /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏分段器 < FAB < 提亮层。
+    /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏 < FAB < 提亮层。
     func bringChromeToFront() {
         // 缝线在裁剪容器内：提容器且恒在顶栏之下、页面之上。
         if let clip = syncSeamView?.superview { view.bringSubviewToFront(clip) }
         if let top = topGlass { view.bringSubviewToFront(top) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
-        if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
+        if let tabBar = bottomTabBar { view.bringSubviewToFront(tabBar) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         for cap in christmasSnowCaps { view.bringSubviewToFront(cap) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
@@ -1295,7 +1288,7 @@ extension BearyChromeViewController {
         return CGAffineTransform(translationX: drawerSlideOffsetX, y: headerVisible ? 0 : -hideOffset)
     }
 
-    /// 底栏组（分段器＋悬浮 +）最终 transform：抽屉
+    /// 底栏组（tab bar＋悬浮 +）最终 transform：抽屉
     /// 滑出的 X 位移（与首页同进度同位移，Li 2026-12-13 定：负一屏打开
     /// 时底栏跟首页一起移动，不留在原地）＋收起的 Y 下移，两者叠加；
     /// setBarsVisible 与抽屉进度都走这里拼，免得各自直写互相盖掉。
@@ -1386,7 +1379,7 @@ extension BearyChromeViewController {
     func setBarsVisible(_ visible: Bool, animated: Bool) {
         barsVisible = visible
         // 52 批：header 高度走 setHeaderVisible——时间线才显示、他页恒收起（各页 setChromeHidden(false)
-        // 强制显示调用至此即按新规则收敛：他页只恢复底栏分段器，不恢复 header；
+        // 强制显示调用至此即按新规则收敛：他页只恢复底栏，不恢复 header；
         // A1-1（搜索回首页不打断顶栏动画）：若再以 animated:false 调 setHeaderVisible，
         // 会立即 layoutIfNeeded 把 showPage 刚启动的 0.26s 顶栏动画首帧硬切到终态；
         // 目标与当前 headerVisible 一致时跳过（动画继续走完），底栏恢复仍按原口径走。
@@ -1395,15 +1388,15 @@ extension BearyChromeViewController {
             setHeaderVisible(headerTarget, animated: animated)
         }
         let applyBars = {
-            if let seg = self.bottomSegmented {
-                seg.alpha = visible ? 1 : 0
-                seg.accessibilityElementsHidden = !visible
-                seg.transform = self.chromeBottomBarTransform()
+            if let tabBar = self.bottomTabBar {
+                tabBar.alpha = visible ? 1 : 0
+                tabBar.accessibilityElementsHidden = !visible
+                tabBar.transform = self.chromeBottomBarTransform()
             }
-            // 渐变模糊垫随栏同显隐、同位移（与分段器同口径）。
+            // 渐变模糊垫随栏同显隐、同位移（与底栏同口径）。
             self.bottomBlurPad?.alpha = visible ? 1 : 0
             self.bottomBlurPad?.transform = self.chromeBottomBarTransform()
-            // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
+            // 悬浮写日记钮随栏同显隐、同位移（与底栏同口径）。
             self.composeFabButton?.alpha = visible ? 1 : 0
             self.composeFabButton?.transform = self.chromeBottomBarTransform()
             // 圣诞积雪随栏同显隐、同位移（节日期间判定走 isHidden）。
@@ -1417,13 +1410,13 @@ extension BearyChromeViewController {
         } else {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: applyBars)
         }
-        bottomSegmented?.isUserInteractionEnabled = visible
+        bottomTabBar?.isUserInteractionEnabled = visible
         composeFabButton?.isUserInteractionEnabled = visible
     }
 
 
     /// 栏显隐容器 API（清单第 2 项容器侧）：时间线／个人主页的滚动回调调此方法；
-    /// 52 批：hidden=false 时底栏分段器恢复，header 只在时间线恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
+    /// 52 批：hidden=false 时底栏恢复，header 只在时间线恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
     /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
@@ -1452,51 +1445,6 @@ extension BearyChromeViewController {
     @objc func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
         presentComposer()
-    }
-
-    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；两段都是页
-    ///（时间线／回顾，Li 2026-12-13 定去掉记忆页），沿用旧钮的导航调用。
-    @objc func bottomSegmentChanged() {
-        let selected = bottomSegmented.selectedSegmentIndex
-        // 切段 selection（Li 2026-12-13 22:26 振动再多来点）：只在真切换
-        // 时触发；重拍已选段走 retapBottomSegment 的 press，不叠震。
-        if selected == 0 || selected == 1 { BearyHaptics.selection() }
-        refreshBottomSegmentIcons()
-        switch selected {
-        case 0: didTapTimeline()
-        case 1: didTapMe()
-        default: break
-        }
-    }
-
-
-    /// 底栏读屏代理点按：与点分段器同路——切段走 valueChanged，点已选段走重拍。
-    func activateBottomSegment(_ index: Int) {
-        guard let seg = bottomSegmented else { return }
-        if seg.selectedSegmentIndex == index {
-            switch index {
-            case 0: didTapTimeline()
-            case 1: didTapMe()
-            default: break
-            }
-        } else {
-            seg.selectedSegmentIndex = index
-            bottomSegmentChanged()
-        }
-    }
-
-    /// 底栏重拍：点已选段（valueChanged 不发）回顶／刷新，入口见
-    /// BearyHit44SegmentedControl.onRetapCurrentSegment；切段时不触发，
-    /// 切换只由 valueChanged 处理一次。重拍路径与旧钮完全一致
-    ///（didTap* → showPage/goTab 的重拍分支：回顶再刷新）。
-    func retapBottomSegment(_ index: Int) {
-        // W6：重拍（点已选段）补 .light；切段时本分支不触发，不与上条重叠。
-        BearyHaptics.press()
-        switch index {
-        case 0: didTapTimeline()
-        case 1: didTapMe()
-        default: break
-        }
     }
 
     // F4 深链入口（SceneDelegate 调用）：BearyRoute.parse 命中则 navigator.open，

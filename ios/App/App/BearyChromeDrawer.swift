@@ -50,7 +50,7 @@ extension BearyChromeViewController {
         if let top = topGlass {
             applyDrawerContentCorner(top, corners: [.layerMinXMinYCorner])
         }
-        if let bottom = bottomSegmented {
+        if let bottom = bottomTabBar {
             applyDrawerContentCorner(bottom, corners: [.layerMinXMaxYCorner])
         }
         // 悬浮＋与积雪层此前只跟位移不挂统一轮廓遮罩：抽屉开合中途
@@ -77,7 +77,7 @@ extension BearyChromeViewController {
         // chromeBottomBarTransform 里叠加。
         let bottomTransform = chromeBottomBarTransform()
         bottomBlurPad?.transform = bottomTransform
-        bottomSegmented?.transform = bottomTransform
+        bottomTabBar?.transform = bottomTransform
         composeFabButton?.transform = bottomTransform
         // 圣诞积雪锚在底栏/＋的布局锚点上，锚点不随 transform 走：
         // 抽屉进度位移须同给积雪层，否则底栏移走积雪留原位

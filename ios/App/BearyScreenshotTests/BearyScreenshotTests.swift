@@ -495,6 +495,25 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "55-timeline-ipad")
     }
 
+    /// 底栏官方 UITabBar 原型（Li 2026-12-19 同意原型）：两 item
+    /// 纯图标、读屏名时间线／回顾、选中态、点按切换与重拍已选。
+    /// 帧打印到日志作排布证据；截图供底栏特写裁图。
+    func test56BottomTabBarPrototype() {
+        let app = launch(page: "timeline", seeded: true)
+        waitFor(app, textContaining(app, "截图测试·时间线"), name: "56-bottom-tabbar", timeout: 60)
+        let timeline = app.buttons["时间线"]
+        let review = app.buttons["回顾"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10), "底栏时间线 item 不存在或无读屏名")
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "底栏回顾 item 不存在或无读屏名")
+        print("[ScreenshotTests] TABBAR_PROTO timeline frame=\(timeline.frame) selected=\(timeline.isSelected) review frame=\(review.frame) selected=\(review.isSelected)")
+        capture(app, name: "56-bottom-tabbar")
+        review.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+        print("[ScreenshotTests] TABBAR_PROTO after review tap timeline selected=\(timeline.isSelected) review selected=\(review.isSelected)")
+        capture(app, name: "56-bottom-tabbar-review")
+        XCTAssertTrue(timeline.isSelected == false && review.isSelected, "点回顾后应选中回顾")
+    }
+
     /// 失联诊断：应用已退出（state=notRunning）时，XCUIScreen 截全屏
     /// （不依赖应用进程），把退出时间＋最后一次心跳附进 xcresult。
     /// diagnose() 此时跑不了（它要查应用层级），不要调它。
