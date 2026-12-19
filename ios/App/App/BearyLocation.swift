@@ -553,6 +553,11 @@ enum BearyLocationMap {
         var districtOnlyIds = Set<String>()
         for entry in entries {
             if entry.placeholder == true { continue }
+            // 暗格／示例不进地图（隐私口径）；本人上锁篇计入（2026-12-19 Li 定），
+            // 他人上锁篇不进。
+            if entry.isArchived { continue }
+            if let id = entry.id, ["sample-1", "sample-2", "sample-3"].contains(id) { continue }
+            if !viewerIsAuthor, entry.isFaceLocked { continue }
             let location = DiaryLocation(entry: entry)
             if !location.hasLocation { continue }
             if viewerIsAuthor {

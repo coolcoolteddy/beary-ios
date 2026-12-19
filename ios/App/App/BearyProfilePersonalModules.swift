@@ -47,7 +47,8 @@ enum BearyProfilePersonalLogic {
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     /// 暗格篇一律排除（2026-12-09 暗格）：热力图、写得最久的一段、最近四周
     /// 的节奏、年度回顾、那年今日、PastSelf、随机回顾都经此处取数。
-    /// 上锁篇一律排除（2026-12-11 日记上锁）：同上各处不得露锁住的内容。
+    /// 上锁篇内容一律排除（2026-12-11 日记上锁）：正文派生处不得露锁住的内容；
+    /// 篇数／日期统计走 countableEntries（2026-12-19 Li 定上锁就应该记）。
     static func visibleEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {
         entries.filter { entry in
             guard let id = entry.id, !id.isEmpty else { return false }
@@ -61,6 +62,21 @@ enum BearyProfilePersonalLogic {
             // 当前调用链（个人模块语料仅本人页拉取、他人页模块不拉语料；作者
             // scope 服务端已滤过期篇）下此改不改变线上行为，属纵深防御：
             // 语料在过期前拉取、过期后仍在内存时，他人聚合不再把过期篇算进去。
+            return entry.isPublic == true
+        }
+    }
+
+    /// 统计口径（2026-12-19 Li 定）：本人上锁篇计入篇数／日期／连续等元数据统计，
+    /// 只计不露——正文、字数、心情、词、照片、标签等内容派生仍走 visibleEntries。
+    /// 暗格、示例、占位仍排除；他人仍只认公开未上锁篇。
+    static func countableEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {
+        entries.filter { entry in
+            guard let id = entry.id, !id.isEmpty else { return false }
+            guard entry.placeholder != true else { return false }
+            guard !entry.isArchived else { return false }
+            guard !["sample-1", "sample-2", "sample-3"].contains(id) else { return false }
+            if isOwn { return true }
+            guard !entry.isFaceLocked else { return false }
             return entry.isPublic == true
         }
     }
@@ -131,7 +147,7 @@ enum BearyProfilePersonalLogic {
     static func writingStats(entries: [Entry], now: Date, calendar: Calendar) -> WritingStats {
 
         let total = entries.count
-        let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
+        let totalChars = entries.reduce(0) { $0 + ($1.isFaceLocked ? 0 : BearyText.plainTextWithoutInlineTokens($1.content ?? "").count) }
         // 2 小时桶。
         var slotCounts = [Int: Int](minimumCapacity: 12)
         var moodCounts: [String: Int] = [:]
@@ -142,8 +158,8 @@ enum BearyProfilePersonalLogic {
             let date = Date(millisecondsSince1970: createdAt)
             let hour = entry.diaryCalendar.component(.hour, from: date)
             slotCounts[(hour / 2) * 2, default: 0] += 1
-            if let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
-            if let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
+            if !entry.isFaceLocked, let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
+            if !entry.isFaceLocked, let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
             if let dayStart = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
                 writtenDays.insert(dayStart)
             }
@@ -346,7 +362,7 @@ enum BearyProfilePersonalLogic {
     /// 标题不计；月份按各篇自身时区；calendar 参数保留签名兼容旧调用。
     static func monthlyChars(entries: [Entry], calendar: Calendar) -> [Int] {
         var monthlyChars = [Int](repeating: 0, count: 12)
-        for entry in entries {
+        for entry in entries where !entry.isFaceLocked {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
             if let month = entry.diaryCalendar.dateComponents([.month], from: date).month, (1...12).contains(month) {
@@ -404,7 +420,7 @@ enum BearyProfilePersonalLogic {
     /// 年份按各篇自身时区算（2026-11-21 v20 §二）；传入 calendar 不再用于归属。
     static func availableYears(entries: [Entry], isOwn: Bool, calendar: Calendar) -> [Int] {
         var years = Set<Int>()
-        for entry in visibleEntries(entries, isOwn: isOwn) {
+        for entry in countableEntries(entries, isOwn: isOwn) {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             years.insert(entry.diaryCalendar.component(.year, from: date))
@@ -469,7 +485,7 @@ enum BearyProfilePersonalLogic {
         }.prefix(effectiveLimit).map {
             WordprintItem(word: $0.word, docCount: $0.docCount, totalCount: $0.totalCount, monthDocCounts: $0.months)
         }
-        return Wordprint(year: year, entryCount: yearEntriesValue.count, items: items)
+        return Wordprint(year: year, entryCount: yearEntries(entries: countableEntries(entries, isOwn: isOwn), year: year, calendar: calendar).count, items: items)
     }
 
     /// 可计词：长度 ≥2 字符；全部 scalar 为字母（CJK 与拉丁字母均属字母，

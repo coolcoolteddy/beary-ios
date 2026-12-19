@@ -541,12 +541,13 @@ extension BearyProfileViewController {
                 showingCachedStats = false
                 cachedStatsSnapshot = nil
                 let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-                renderHeatmap(visible: visible)
-                renderStats(visible: visible)
+                let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+                renderHeatmap(visible: countable)
+                renderStats(visible: countable)
                 renderThisDay(visible: visible)
                 renderPastSelf(visible: visible)
                 renderRandom(visible: visible)
-                renderYear(visible: visible)
+                renderYear(visible: countable)
             }
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
@@ -590,14 +591,17 @@ extension BearyProfileViewController {
         lastBeijingDateRendered = Self.beijingDateString(from: Date())
         lastDeviceDateRendered = Self.deviceDateString(from: Date())
         let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        renderHeatmap(visible: visible)
-        renderStats(visible: visible)
+        let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        renderHeatmap(visible: countable)
+        renderStats(visible: countable)
         renderThisDay(visible: visible)
         renderPastSelf(visible: visible)
         renderRandom(visible: visible)
-        renderYear(visible: visible)
+        renderYear(visible: countable)
         let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
-        let showEmptyState = modulesCorpus.isEmpty
+        // 整页空态按真日记判定：只有示例／暗格／占位也算没有日记，整页只显空态
+        // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
+        let showEmptyState = countable.isEmpty
         modulesEmptyStateView.isHidden = !showEmptyState
         let modulesWasHidden = modulesContainer.isHidden
         BearyMotion.setHidden(showEmptyState || !anyVisible, on: modulesContainer)
