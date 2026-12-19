@@ -9,6 +9,10 @@ import UIKit
 enum BearyImportOnboarding {
 
     private static let seenKey = "beary.importOnboarding.seen"
+    /// 已判定为新用户、引导还没真弹出来（被锁屏／已有 modal 挡下，
+    /// 或进程在呈现前被杀）：持久标记，下次启动凭它继续待弹，不被
+    /// 示例播种的 seededKey 误判成老用户永失（专家 r3 第 9 位）。
+    private static let pendingKey = "beary.importOnboarding.pending"
 
     /// 本进程启动时判定为新用户、待呈现。判定必须在示例播种／单桶迁移
     /// 之前做（captureLaunchEligibility 由 chrome viewDidLoad 早段调用），
@@ -20,8 +24,16 @@ enum BearyImportOnboarding {
     /// 短路顺序：标记与会话先判，读盘只留给无标记无会话的存量空桶。
     static func captureLaunchEligibility() {
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: seenKey) else { return }
-        if defaults.bool(forKey: BearySampleDiaries.seededKey)
+        guard !defaults.bool(forKey: seenKey) else {
+            defaults.removeObject(forKey: pendingKey)
+            return
+        }
+        // 上次已判定待弹还没弹成：示例播种／登录态都不再作老用户
+        // 证据（播种正是在判定之后发生的）；只复核真日记——已经
+        // 自己写上了就不必再弹，当场收口。
+        let pending = defaults.bool(forKey: pendingKey)
+        if !pending,
+           defaults.bool(forKey: BearySampleDiaries.seededKey)
             || SessionManager.shared.hasPriorSession
             || SessionManager.shared.hasCachedSession {
             defaults.set(true, forKey: seenKey)
@@ -32,8 +44,10 @@ enum BearyImportOnboarding {
         let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
         if existing.contains(where: { !sampleIds.contains($0.id ?? "") }) {
             defaults.set(true, forKey: seenKey)
+            defaults.removeObject(forKey: pendingKey)
             return
         }
+        defaults.set(true, forKey: pendingKey)
         eligibleThisLaunch = true
     }
 
@@ -50,6 +64,7 @@ enum BearyImportOnboarding {
         guard BearySystemSheet.present(sheet, from: presenter) else { return false }
         eligibleThisLaunch = false
         UserDefaults.standard.set(true, forKey: seenKey)
+        UserDefaults.standard.removeObject(forKey: pendingKey)
         return true
     }
 
@@ -103,6 +118,8 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
+        // VoiceOver 转子标题导航能落到标题（专家 r3 第 18 位观察）。
+        titleLabel.accessibilityTraits.insert(.header)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.text = NSLocalizedString("onboarding.import.subtitle", comment: "")
