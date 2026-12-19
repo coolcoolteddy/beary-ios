@@ -325,6 +325,19 @@ extension BearyComposerViewController {
         return found
     }
 
+    /// 正文／标题还有未落字的拼音组合串（marked text）。
+    var hasMarkedText: Bool {
+        textView.markedTextRange != nil || headlineField.markedTextRange != nil
+    }
+
+    /// 把组合串按原样落字（退出存草稿前调）：草稿里留得下这段拼音，
+    /// 重进能看见再改，不静默丢（专家 r3 第 10 位）。发布不走这里，
+    /// 发布先拦截提示选字，免得把拼音串发出去。
+    func commitMarkedText() {
+        if textView.markedTextRange != nil { textView.unmarkText() }
+        if headlineField.markedTextRange != nil { headlineField.unmarkText() }
+    }
+
     /// P1-15：正文取数统一走已落字口径——trimmedContent 即 trim 后的已落字正文，
     /// 以排除 marked 的口径计；空判定、草稿落盘均以它为准。
     func trimmedContent() -> String {

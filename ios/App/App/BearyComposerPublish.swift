@@ -444,6 +444,9 @@ extension BearyComposerViewController {
         }
         // presented 守卫（选人器/裁剪/草稿箱同款）：已有弹层在上时不动作。
         if presentedViewController != nil { return false }
+        // 组词未落字先落字再走退出：新建态草稿带上这段拼音、编辑态
+        // 脏判断算得上它，不静默丢（专家 r3 第 10 位）。
+        commitMarkedText()
         // B2：到此已确定退出，立下进行中标记（编辑态同步关、新建态异步
         // 保存关，两分支都走本标记）。
         isClosing = true
@@ -638,6 +641,13 @@ extension BearyComposerViewController {
             break
         case .blockRequireLogin:
             onRequireLogin?()
+            return
+        }
+        // 组词中点发布：正文取数走已落字口径会把拼音串静默丢掉、
+        // 标题又会把拼音串带出去。先拦住提示选字，组合串原样留着
+        // 继续选，不丢字也不发拼音（专家 r3 第 10 位）。
+        if hasMarkedText {
+            showToast(message: NSLocalizedString("composer.marked_text_unfinished", comment: ""))
             return
         }
         let trimmed = trimmedContent()
