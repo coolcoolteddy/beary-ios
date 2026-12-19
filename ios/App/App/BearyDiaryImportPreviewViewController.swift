@@ -1,8 +1,10 @@
 import UIKit
 
-/// 导入预览页：认出几篇、时间跨度、导入预告（将导入／跳过重复／照片）、
-/// 抽一篇样例（标题与日期拆两行）；确认钮吸底，点「导入」开始导。
-/// 导入本身不在本页跑——确认后由设置页在后台串行执行。
+/// 导入预览页（预览 v2 第 2 步「预览确认」）：大标题认出几篇、
+/// 时间跨度、预告卡（将导入／图片／视频附件未导入）、明细行
+/// （最早一篇／带图篇数／标签地点）与抽一篇样例兜底误分；
+/// 确认钮吸底写明导入篇数。导入本身不在本页跑——确认后由
+/// 协调器在后台串行执行。
 final class BearyDiaryImportPreviewViewController: UIViewController {
 
     var onConfirm: (() -> Void)?
@@ -23,6 +25,10 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let sampleTitleLabel = UILabel()
     private let sampleDateLabel = UILabel()
     private let forecastCard = UIView()
+    private let detailEarliestValue = UILabel()
+    private let detailPhotosValue = UILabel()
+    private let detailTagsValue = UILabel()
+    private var detailCard: UIView?
     private let sampleCard = BearySettingsUI.makeCardView()
     private let emptyStateView = BearyStateView()
     private let confirmButton = BearyButton(style: .primaryPill(.orange), minimumHeight: 52)
@@ -77,7 +83,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         contentStack.alignment = .fill
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.diaryBodyFont()
+        countLabel.font = BearyDynamicType.largeTitleFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = BearyColors.ink
         countLabel.numberOfLines = 0
@@ -142,6 +148,24 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         NSLayoutConstraint.activate([
         ])
 
+        // 明细行卡：最早一篇／带图／标签·地点，与预告卡同列宽。
+        let detail = BearySettingsUI.makeGroupCard(
+            title: nil,
+            rows: [
+                makeDetailRow(icon: "icon_diary",
+                              titleKey: "settings.import.preview_detail_earliest",
+                              valueLabel: detailEarliestValue),
+                makeDetailRow(icon: "icon_image",
+                              titleKey: "settings.import.preview_detail_photos",
+                              valueLabel: detailPhotosValue),
+                makeDetailRow(icon: "icon_tag",
+                              titleKey: "settings.import.preview_detail_tags_location",
+                              valueLabel: detailTagsValue),
+            ],
+            repinCoverButtons: false
+        )
+        detailCard = detail.card
+
         view.addSubview(topBar)
         view.addSubview(scrollView)
         view.addSubview(confirmButton)
@@ -151,6 +175,9 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         contentStack.addArrangedSubview(countLabel)
         contentStack.addArrangedSubview(rangeLabel)
         contentStack.addArrangedSubview(forecastCard)
+        if let detailCard = detailCard {
+            contentStack.addArrangedSubview(detailCard)
+        }
         contentStack.addArrangedSubview(sampleCard)
         // 空态光学中心（规范 §9 上移 40），不跟内容栈顶部堆叠。
         view.addSubview(emptyStateView)
@@ -191,12 +218,46 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         updateColumnWidth()
     }
 
+    private func makeDetailRow(icon: String, titleKey: String, valueLabel: UILabel) -> UIView {
+        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        iconView.isAccessibilityElement = false
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.diaryBodyFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.text = NSLocalizedString(titleKey, comment: "")
+        label.numberOfLines = 0
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        valueLabel.font = BearyDynamicType.secondaryFont()
+        valueLabel.adjustsFontForContentSizeCategory = true
+        valueLabel.textColor = BearyColors.gray
+        valueLabel.textAlignment = .right
+        valueLabel.numberOfLines = 0
+        let row = UIStackView(arrangedSubviews: [iconView, label, valueLabel])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.md
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        return row
+    }
+
     private func fillContent() {
         countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_count", comment: "") as NSString, entries.count) as String
         guard let first = entries.first, let last = entries.last else {
             // 0 篇：显空态、藏预告/样例空卡，确认钮禁用（点了也导不了）。
             BearyMotion.setHidden(true, on: rangeLabel)
             BearyMotion.setHidden(true, on: forecastCard)
+            if let detailCard = detailCard {
+                BearyMotion.setHidden(true, on: detailCard)
+            }
             BearyMotion.setHidden(true, on: sampleCard)
             emptyStateView.configure(
                 kind: .empty,
@@ -217,15 +278,39 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         } else {
             rangeLabel.text = String(format: NSLocalizedString("settings.import.preview_range", comment: ""), startText, endText)
         }
-        // 预告两行：篇数行恒显；照片行在无照片且无未导入时不显，不报 0。
+        // 预告两行：篇数行恒显；媒体行恒显图片数，视频／附件
+        // 本就不真导入（只计数），有未导入才报数、不冒充会导。
         var forecastLines = [String(format: NSLocalizedString("settings.import.preview_forecast_entries", comment: ""), forecast.willImport, forecast.duplicateSkipped)]
         if forecast.otherSkipped > 0 {
             forecastLines[0] += " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), forecast.otherSkipped)
         }
-        if forecast.photos > 0 || forecast.photosNotImported > 0 {
-            forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_photos", comment: ""), forecast.photos, forecast.photosNotImported))
+        if forecast.photosNotImported > 0 {
+            forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_media", comment: ""), forecast.photos, forecast.photosNotImported))
+        } else {
+            forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_photos_only", comment: ""), forecast.photos))
         }
         forecastLabel.text = forecastLines.joined(separator: "\n")
+        // 明细行：最早一篇日期、带图篇数、标签／地点是否已对应。
+        detailEarliestValue.text = startText
+        let withPhotos = entries.filter { !$0.photos.isEmpty }.count
+        detailPhotosValue.text = String(format: NSLocalizedString("settings.import.preview_detail_photos_value", comment: ""), withPhotos)
+        let hasTagsOrLocation = entries.contains {
+            !$0.tags.isEmpty || $0.locationName != nil || $0.latitude != nil
+        }
+        detailTagsValue.text = NSLocalizedString(
+            hasTagsOrLocation
+                ? "settings.import.preview_detail_matched"
+                : "settings.import.preview_detail_none",
+            comment: "")
+        // 确认钮写明实际将导入篇数（重复跳过不算）；0 篇禁用，
+        // 不让用户点一个导不了的钮。
+        confirmButton.setTitle(
+            String(format: NSLocalizedString("settings.import.confirm_count", comment: ""), forecast.willImport),
+            for: .normal)
+        if forecast.willImport == 0 {
+            confirmButton.isEnabled = false
+            BearyMotion.animateAlpha(confirmButton, to: 0.4)
+        }
         // 样例抽最早一篇：标题一行（无标题时取正文前 40 字）、日期一行。
         let rawSampleTitle = !first.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? first.title : String(first.content.prefix(40))

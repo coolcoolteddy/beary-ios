@@ -1,8 +1,10 @@
 import UIKit
 
-/// 手动对字段页（PR-B）：自动识别认不出、或 AI 不可用／置信度低时，让用户
-/// 把检测到的字段／列对应到日期、标题、正文、标签、地点；确认后按该映射导入。
+/// 手动对字段页（预览 v2 第 3 步「认不出才手动」）：自动识别认不出、
+/// 或 AI 不可用／置信度低时才到这里，让用户把检测到的字段／列对应到
+/// 日期、标题、正文、标签、地点；确认后按该映射建篇进预览页再导。
 /// suggestion 非空时预填 AI 的建议（可改）；noteKey 非空时顶上显示一行提示。
+/// 日期／正文没选时确认钮上方黑胶囊明说缺哪项，不只靠钮变灰。
 final class BearyDiaryImportManualMappingViewController: UIViewController {
 
     enum Role: CaseIterable {
@@ -36,7 +38,11 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    private let headingLabel = UILabel()
     private let hintLabel = UILabel()
+    /// 缺选提示胶囊：日期／正文没选时显在确认钮上方。
+    private let missingPill = UIView()
+    private let missingLabel = UILabel()
     private let noteLabel = UILabel()
     /// AI 识别失败重试钮（仅字段映射模式 + AI 不可用/限流提示时出现；
     /// 纯文本切篇模式重试要重走脱敏切篇，不在本页盲目重跑映射）。
@@ -83,6 +89,8 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateColumnWidth()
+        // 缺选胶囊圆角走半高药丸口径，随字号缩放。
+        missingPill.layer.cornerRadius = missingPill.bounds.height / 2
     }
 
     /// 列宽与设置页同口径：仅 iPad 且宽 ≥821 锁 600，其余屏宽 −32 撑满。
@@ -108,6 +116,13 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         contentStack.axis = .vertical
         contentStack.spacing = BearySpace.xxl
         contentStack.alignment = .fill
+
+        headingLabel.translatesAutoresizingMaskIntoConstraints = false
+        headingLabel.font = BearyDynamicType.largeTitleFont()
+        headingLabel.adjustsFontForContentSizeCategory = true
+        headingLabel.textColor = BearyColors.ink
+        headingLabel.numberOfLines = 0
+        headingLabel.text = NSLocalizedString("settings.import.manual_heading", comment: "")
 
         hintLabel.translatesAutoresizingMaskIntoConstraints = false
         hintLabel.font = BearyDynamicType.secondaryFont()
@@ -166,16 +181,41 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         confirmButton.setTitle(NSLocalizedString("settings.import.manual_next", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
+
+        missingPill.translatesAutoresizingMaskIntoConstraints = false
+        missingPill.backgroundColor = BearyColors.toastBackground
+        missingPill.clipsToBounds = true
+        missingLabel.translatesAutoresizingMaskIntoConstraints = false
+        missingLabel.font = BearyDynamicType.secondaryFont()
+        missingLabel.adjustsFontForContentSizeCategory = true
+        missingLabel.textColor = BearyColors.toastText
+        missingLabel.textAlignment = .center
+        missingLabel.numberOfLines = 0
+        missingPill.addSubview(missingLabel)
         NSLayoutConstraint.activate([
+            missingLabel.topAnchor.constraint(equalTo: missingPill.topAnchor, constant: BearySpace.md),
+            missingLabel.leadingAnchor.constraint(equalTo: missingPill.leadingAnchor, constant: BearySpace.xxl),
+            missingLabel.trailingAnchor.constraint(equalTo: missingPill.trailingAnchor, constant: -BearySpace.xxl),
+            missingLabel.bottomAnchor.constraint(equalTo: missingPill.bottomAnchor, constant: -BearySpace.md),
         ])
+
+        // 底部栈：缺选胶囊（居中）＋确认钮吸底，不在滚动区内，
+        // 内容短时卡片贴内容高，不被最小高撑满整屏。
+        let bottomStack = UIStackView(arrangedSubviews: [missingPill, confirmButton])
+        bottomStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomStack.axis = .vertical
+        bottomStack.alignment = .center
+        bottomStack.spacing = BearySpace.md
+        confirmButton.widthAnchor.constraint(equalTo: bottomStack.widthAnchor).isActive = true
+        missingPill.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
         view.addSubview(topBar)
         view.addSubview(scrollView)
-        // 确认钮吸底（与导入预览页同口径）：不在滚动区内，
-        // 内容短时卡片贴内容高，不被最小高撑满整屏。
-        view.addSubview(confirmButton)
+        view.addSubview(bottomStack)
         scrollView.addSubview(contentStack)
+        contentStack.addArrangedSubview(headingLabel)
         contentStack.addArrangedSubview(hintLabel)
+        contentStack.setCustomSpacing(BearySpace.md, after: headingLabel)
         if noteKey != nil {
             contentStack.addArrangedSubview(noteLabel)
         }
@@ -193,11 +233,11 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: confirmButton.topAnchor, constant: -12),
-            confirmButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            confirmButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            confirmButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-            confirmButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            scrollView.bottomAnchor.constraint(equalTo: bottomStack.topAnchor, constant: -12),
+            bottomStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bottomStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            bottomStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            bottomStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
             // 内容栈钉 contentLayoutGuide（钉 scrollView 本体会把内容压进一屏高、滚不动）。
             // 不设最小高：旧版最小高 = 框架高 -24 把短内容撑满整屏，
             // 多余高度被字段卡吞掉、行距失控（2026-12-14 真机实证）。
@@ -209,7 +249,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         ])
         contentColumnWidth = contentStack.widthAnchor.constraint(equalToConstant: 0)
         contentColumnWidth?.isActive = true
-        confirmColumnWidth = confirmButton.widthAnchor.constraint(equalToConstant: 0)
+        confirmColumnWidth = bottomStack.widthAnchor.constraint(equalToConstant: 0)
         confirmColumnWidth?.isActive = true
         updateColumnWidth()
     }
@@ -239,6 +279,19 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             }
         }
         confirmButton.isEnabled = selections[.date] != nil && selections[.body] != nil
+        // 缺选胶囊明说缺哪项；都选了就收起（栈自动塌陷）。
+        if selections[.date] == nil && selections[.body] == nil {
+            missingLabel.text = NSLocalizedString("settings.import.manual_missing_both", comment: "")
+            missingPill.isHidden = false
+        } else if selections[.date] == nil {
+            missingLabel.text = NSLocalizedString("settings.import.manual_missing_date", comment: "")
+            missingPill.isHidden = false
+        } else if selections[.body] == nil {
+            missingLabel.text = NSLocalizedString("settings.import.manual_missing_body", comment: "")
+            missingPill.isHidden = false
+        } else {
+            missingPill.isHidden = true
+        }
     }
 
     @objc private func rowTapped(_ sender: UITapGestureRecognizer) {
