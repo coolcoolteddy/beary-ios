@@ -215,6 +215,25 @@ extension BearyLANSync {
         }
     }
 
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncDrafts local records do not encode")))))
+            return
+        }
+        sendRequest(op: Self.opSyncDrafts, payload: ["drafts": dicts]) { result in
+            switch result {
+            case .success(let reply):
+                guard let list = reply.decodePayload(BearyDraftSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncDrafts reply does not decode")))))
+                    return
+                }
+                completion(.success(list.drafts))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
         guard let dict = BearyLANJSON.dictionary(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))

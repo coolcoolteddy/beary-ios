@@ -123,6 +123,8 @@ final class BearyWebDAVSync: BearySyncTransport {
     private var profileAssetsPath: String { "\(backend.rootPath)/profile-assets.json" }
     /// 设置全集单文件（白名单键 per-key LWW，见 BearySettingsSyncMerge）。
     private var settingsPath: String { "\(backend.rootPath)/settings.json" }
+    /// 草稿全集单文件（活记录+墓碑，per-id LWW 见 BearyDraftSync.mergedSet）。
+    private var draftsPath: String { "\(backend.rootPath)/drafts.json" }
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限（原始资源数）：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -2001,6 +2003,64 @@ final class BearyWebDAVSync: BearySyncTransport {
                             return
                         }
                         client.put(path: self.settingsPath, data: data, mimeType: "application/json", progress: nil) { putResult in
+                            switch putResult {
+                            case .success:
+                                completion(.success(merged))
+                            case .failure(let error):
+                                completion(.failure(error))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 草稿腿
+
+    /// 草稿交换（WebDAV／Dropbox 共用引擎）：GET drafts.json
+    /// （404 即空集）-> mergedSet 合并 -> 有变才 PUT -> 回合并集。
+    /// 加密装饰器自动加密；GET 解不出整腿失败，不覆盖远端。
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    client.get(path: self.draftsPath) { [weak self] getResult in
+                        guard let self else { return }
+                        let remote: [BearyDraftSyncRecord]
+                        switch getResult {
+                        case .success(let data):
+                            guard let decoded = try? self.decoder.decode(BearyDraftSyncList.self, from: data) else {
+                                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                    DecodingError.Context(codingPath: [], debugDescription: "webdav drafts file does not decode")))))
+                                return
+                            }
+                            remote = decoded.drafts
+                        case .failure(.notFound):
+                            remote = []
+                        case .failure(let error):
+                            completion(.failure(error))
+                            return
+                        }
+                        let merged = BearyDraftSync.mergedSet(local: local, remote: remote)
+                        guard merged != BearyDraftSync.mergedSet(local: [], remote: remote) else {
+                            completion(.success(merged))
+                            return
+                        }
+                        guard let data = try? self.encoder.encode(BearyDraftSyncList(drafts: merged)) else {
+                            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                DecodingError.Context(codingPath: [], debugDescription: "webdav drafts set does not encode")))))
+                            return
+                        }
+                        client.put(path: self.draftsPath, data: data, mimeType: "application/json", progress: nil) { putResult in
                             switch putResult {
                             case .success:
                                 completion(.success(merged))

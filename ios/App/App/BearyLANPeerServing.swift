@@ -44,6 +44,10 @@ protocol BearyLANPeerServing: AnyObject {
     /// One settings exchange: merge the caller's whitelisted set into
     /// this peer's settings and return the merged full set.
     func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void)
+
+    /// One draft exchange: merge the caller's full set (live +
+    /// tombstones) into this peer's draft store, return merged set.
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
 }
 
 extension BearyLANPeerServing {
@@ -70,6 +74,12 @@ extension BearyLANPeerServing {
     /// fail loudly instead of silently dropping the set.
     func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync drafts (test fakes):
+    /// fail loudly instead of silently dropping the set.
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this peer"]))))
     }
 }
 
