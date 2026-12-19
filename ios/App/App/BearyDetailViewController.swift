@@ -657,32 +657,40 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 在撤销窗口后外发（work item 不持有本页）。
     }
 
-    /// 顶栏日期标题入场只播一次（灯箱／picker 回页不重播）。
-    private var didPlayTitleRise = false
+    /// 顶栏日期标题绑打开进度（2026-12-20 Li 定：B 幅度 10pt、方向
+    /// 升起配下沉）：p 为关闭进度（0 落位→1 关闭），打开程度 q=1-p，
+    /// alpha=q、translateY=10pt×p。打开从下升起渐显，右滑返回下沉
+    /// 渐隐，同一条路反向；由转场控制器在进／退场动画块内设终值、
+    /// 拖动中直写当前值（见 BearyEdgeDismissController.onApplyTitleProgress），
+    /// 不再自播定长动画。减动效直接终态。返回钮与 ••• 不同绑。
+    func applyTitleProgress(_ p: CGFloat) {
+        if UIAccessibility.isReduceMotionEnabled {
+            topCenterLabel.alpha = 1
+            topCenterLabel.transform = .identity
+            return
+        }
+        let clamped = min(max(p, 0), 1)
+        topCenterLabel.alpha = 1 - clamped
+        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: 10 * clamped)
+    }
+
+    /// 复位弹簧未跑完又开拖：先把标题呈现值（alpha／位移）冻结写回
+    /// 模型再摘动画，防跳回模型终值闪现；随后控制器按基线进度直写。
+    func freezeTitleProgress() {
+        guard let presentation = topCenterLabel.layer.presentation() else { return }
+        let alpha = presentation.opacity
+        let ty = presentation.transform.m42
+        topCenterLabel.layer.removeAllAnimations()
+        topCenterLabel.alpha = CGFloat(alpha)
+        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: ty)
+    }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 标题小幅度升起淡入（2026-12-19 Li 定全按建议：4pt／0.25s
-        // 与转场同步，减动效不做；预览为放大版，实机只动 4pt）。
-        guard animated, !didPlayTitleRise else { return }
-        didPlayTitleRise = true
-        guard !topCenterLabel.isHidden, BearyMotion.animated(true) else { return }
-        topCenterLabel.alpha = 0
-        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: 4)
-        let animateTitle = { [weak self] in
-            self?.topCenterLabel.alpha = 1
-            self?.topCenterLabel.transform = .identity
-        }
-        if let coordinator = transitionCoordinator {
-            coordinator.animate(alongsideTransition: { _ in
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseOut, .allowUserInteraction],
-                               animations: animateTitle)
-            })
-        } else {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                           options: [.curveEaseOut, .allowUserInteraction],
-                           animations: animateTitle)
+        // 无动画进页（animated:false）不走转场控制器，标题直接终态，
+        // 防同一详情实例曾被拖走后重现时残留半透明。
+        if !animated {
+            applyTitleProgress(0)
         }
     }
 
