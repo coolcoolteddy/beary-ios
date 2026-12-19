@@ -209,6 +209,19 @@ final class BearyWebDAVInMemoryPasswordStore: BearyWebDAVPasswordStore {
 
 // MARK: - 测试连接
 
+/// 测试连接卡住的阶段（设置页结果行「卡在X：原因」按它分段，
+/// Li 2026-12-19 轻版定：地址／登录／目录／写入分开说）。
+enum BearyWebDAVTestStage: Equatable {
+    /// 地址本身：格式不对、根目录不存在、连不上。
+    case address
+    /// 登录：账号密码被拒（401 / 403，或该套餐不支持 WebDAV）。
+    case login
+    /// 目录：同步目录 /Beary 建不出来或列不出来。
+    case directory
+    /// 写入：临时文件写／读回／删除任一步没过。
+    case write
+}
+
 /// 测试连接失败原因（设置页按它给具体文案，不笼统报“失败”）。
 enum BearyWebDAVTestError: Error, Equatable {
     /// 本地校验：地址格式不对（还没发请求，别报成路径不存在）。
@@ -217,14 +230,18 @@ enum BearyWebDAVTestError: Error, Equatable {
     case emptyAccount
     /// 本地校验：密码为空。
     case emptyPassword
-    /// 401 / 403：账号密码错，或该套餐不支持 WebDAV（pCloud 免费的可能情形）。
-    case authFailed
-    /// 404：地址不对（根目录不存在）。
-    case notFound
+    /// 401 / 403：登录段是账号密码错（或套餐不支持 WebDAV，
+    /// pCloud 免费的可能情形）；目录／写入段是已登录但没权限。
+    case authFailed(stage: BearyWebDAVTestStage)
+    /// 404：地址段是根目录不存在，目录段是同步目录不存在，
+    /// 写入段是临时文件写不进去。
+    case notFound(stage: BearyWebDAVTestStage)
     /// 建连失败／超时：没网或地址不可达。
-    case unreachable
+    case unreachable(stage: BearyWebDAVTestStage)
     /// 其余 HTTP 状态（429 / 507 / 5xx 等）。
-    case serverError(Int)
+    case serverError(stage: BearyWebDAVTestStage, status: Int)
+    /// 临时文件写进去了，读回内容对不上。
+    case readBackMismatch
 }
 
 extension BearyWebDAVSettings {
@@ -335,10 +352,12 @@ extension BearyWebDAVSettings {
         checkNext(0)
     }
 
-    /// 探针：PROPFIND 根目录验账号密码 -> 旧小写目录迁移（有则
-    /// MOVE 成 /Beary/）-> MKCOL /Beary/（已存在即 405，算成功）
-    /// -> PROPFIND /Beary/ 验列表。哪步都可能是 authFailed，
-    /// 按第一步的错返回。
+    /// 探针（轻版，Li 2026-12-19 定）：PROPFIND 根目录验地址与
+    /// 账号密码 -> 旧小写目录迁移（有则 MOVE 成 /Beary/）->
+    /// MKCOL /Beary/（已存在即 405，算成功）-> PROPFIND /Beary/
+    /// 验列表 -> 写入探针（随机名临时文件写进 /Beary/、读回
+    /// 核对、自动删除，不含日记）。失败按卡住的阶段返回，
+    /// 设置页结果行据此分段说话。
     static func testConnection(
         config: BearyWebDAVConfig,
         password: String,
@@ -346,7 +365,7 @@ extension BearyWebDAVSettings {
         completion: @escaping (Result<Void, BearyWebDAVTestError>) -> Void
     ) {
         guard config.isAddressValid, let baseURL = URL(string: config.address) else {
-            completion(.failure(.notFound))
+            completion(.failure(.invalidAddress))
             return
         }
         let client = BearyWebDAVClient(baseURL: baseURL, username: config.account, password: password, session: session)
@@ -362,37 +381,91 @@ extension BearyWebDAVSettings {
                                 client.propfind(path: rootPath) { listResult in
                                     switch listResult {
                                     case .success:
-                                        completion(.success(()))
+                                        Self.writeProbe(client: client, completion: completion)
                                     case .failure(let error):
-                                        completion(.failure(Self.testError(from: error)))
+                                        completion(.failure(Self.testError(from: error, stage: .directory)))
                                     }
                                 }
                             case .failure(let error):
-                                completion(.failure(Self.testError(from: error)))
+                                completion(.failure(Self.testError(from: error, stage: .directory)))
                             }
                         }
                     case .failure(let error):
-                        completion(.failure(Self.testError(from: error)))
+                        completion(.failure(Self.testError(from: error, stage: .directory)))
                     }
                 }
             case .failure(let error):
-                completion(.failure(Self.testError(from: error)))
+                // 根目录这一步：401 / 403 卡在登录，其余卡在地址。
+                completion(.failure(Self.testError(from: error, stage: .address, authStage: .login)))
             }
         }
     }
 
-    private static func testError(from error: APIError) -> BearyWebDAVTestError {
+    /// 写入探针：随机名临时文件写进 /Beary/、读回逐字核对、
+    /// 自动删除。只写这一份临时内容，不含日记；读回失败或
+    /// 内容对不上也先删掉临时文件再报卡在写入，删除本身失败
+    /// 同样如实报（临时文件可能留在了网盘里，不装作删干净了）。
+    private static func writeProbe(
+        client: BearyWebDAVClient,
+        completion: @escaping (Result<Void, BearyWebDAVTestError>) -> Void
+    ) {
+        let path = "\(rootPath)/.beary-test-\(UUID().uuidString).txt"
+        let payload = Data("beary-test-\(UUID().uuidString)".utf8)
+        client.put(path: path, data: payload, mimeType: "text/plain", progress: nil) { putResult in
+            switch putResult {
+            case .failure(let error):
+                // PUT 报错也可能已写进服务器（响应超时丢失）：
+                // 尽力删一次再报写入错，删的结果不盖掉写入错。
+                client.delete(path: path) { _ in
+                    completion(.failure(Self.testError(from: error, stage: .write)))
+                }
+            case .success:
+                client.get(path: path) { getResult in
+                    // 读回成败都先删临时文件；删除失败优先报
+                    // （临时文件可能留下了），其次才报读回的错。
+                    let readError: BearyWebDAVTestError?
+                    switch getResult {
+                    case .success(let data):
+                        readError = data == payload ? nil : .readBackMismatch
+                    case .failure(let error):
+                        readError = Self.testError(from: error, stage: .write)
+                    }
+                    client.delete(path: path) { deleteResult in
+                        if case .failure(let error) = deleteResult {
+                            completion(.failure(Self.testError(from: error, stage: .write)))
+                        } else if let readError {
+                            completion(.failure(readError))
+                        } else {
+                            completion(.success(()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func testError(
+        from error: APIError,
+        stage: BearyWebDAVTestStage,
+        authStage: BearyWebDAVTestStage? = nil
+    ) -> BearyWebDAVTestError {
         switch error {
         case .unauthorized:
-            return .authFailed
+            return .authFailed(stage: authStage ?? stage)
         case .notFound:
-            return .notFound
+            return .notFound(stage: stage)
         case .network:
-            return .unreachable
+            return .unreachable(stage: stage)
         case .http(let status, _):
-            return .serverError(status)
+            return .serverError(stage: stage, status: status)
+        case .server(_, let status):
+            // 旧小写目录冲突等本地判定也走这里：卡在该阶段，
+            // 按服务器错误说，不误报连不上。
+            return .serverError(stage: stage, status: status ?? 0)
+        case .decoding:
+            return .serverError(stage: stage, status: 0)
         default:
-            return .unreachable
+            return .unreachable(stage: stage)
         }
     }
 }

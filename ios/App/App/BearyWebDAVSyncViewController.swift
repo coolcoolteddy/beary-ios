@@ -3,9 +3,14 @@ import UIKit
 // ===== WebDAV 同步设置专页（层层递进，Li 2026-12-14 定）=====
 // 设置 → 存储与数据 → WebDAV 同步。页面只显示当前一步：
 // ① 未选服务商：只有一行，点开底部选择框选服务商；
-// ② 选完展开填账号卡（自定义才有服务器地址行），右下小胶囊
-//    「测试连接」，填完才亮，失败原地报错可改了重测；
-// ③ 测试通过才出现同步卡（开启同步开关／上次同步／立即同步／
+// ② 选完展开填账号卡（自定义才有服务器地址行），卡底整宽钮
+//    三态（Li 2026-12-19 轻版定）：「测试连接」->「正在测试…」
+//    -> 测通橙色「保存并开始同步」，失败「重新测试」；结果一行
+//    测完才出现（绿勾「能同步」／红叹号「卡在X：原因」，地址／
+//    登录／目录／写入分开），改任一字段结果消失、钮回测试连接。
+//    测试含写入探针（临时文件写／读回／自动删除，不含日记），
+//    卡下小字明说。测通不自动落盘，点保存钮才落盘并开同步。
+// ③ 保存后出现同步卡（开启同步开关／上次同步／立即同步／
 //    断开连接）。已配好后进页直接显示③，点服务商行可更换重走②；
 //    开关关着时拨开会先自动测一遍，通过才弹开启确认。
 // 只显示日记同步状态：草稿/日记本/设置同步还没落地，不建死行。
@@ -53,13 +58,17 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     }
 
     private var step: Step {
-        if editingConfig { return .fillAccount }
-        if testState == .success || hasSavedConfig { return .connected }
-        return providerChosen ? .fillAccount : .pickProvider
+        // 测通仍停在填账号卡（结果行＋保存钮），保存后才进同步卡：
+        // 保存／取消编辑时 providerChosen 与 editingConfig 一并清掉。
+        if editingConfig || providerChosen { return .fillAccount }
+        if hasSavedConfig { return .connected }
+        return .pickProvider
     }
 
-    /// 测试结果行与测试钮（render 后重指；字段一改即原地刷新，
+    /// 测试结果行与卡底钮（render 后重指；字段一改即原地刷新，
     /// 不整页重刷——重刷会丢输入框焦点）。
+    private weak var testResultRow: UIView?
+    private weak var testResultIcon: UIImageView?
     private weak var testResultLabel: UILabel?
     private weak var testButton: BearyButton?
 
@@ -169,6 +178,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             renderPickProviderCard()
         case .fillAccount:
             renderAccountCard()
+            renderTestNote()
             if editingConfig {
                 renderCancelEditRow()
             } else if hasSavedConfig {
@@ -283,56 +293,116 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             changeAction: #selector(passwordChanged(_:))
         ))
         rows.append(BearySettingsUI.makeFullWidthRow(text: NSLocalizedString("settings.webdav_sync.password_hint", comment: "")))
-        rows.append(renderTestRow())
+        rows.append(renderTestArea())
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
-    /// 测试行：左错误文案、右小胶囊钮（不再整宽大钮）。
-    private func renderTestRow() -> UIView {
+    /// 卡底测试区：结果一行（测完才出现）＋整宽钮三态。
+    /// 图标走官方资产 icon_check_circle／icon_alert_circle，
+    /// template 染色，不自画。
+    private func renderTestArea() -> UIView {
+        let icon = UIImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.contentMode = .scaleAspectFit
+        icon.isAccessibilityElement = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        testResultIcon = icon
         let resultLabel = makeLabel(
-            font: BearyDynamicType.secondaryFont(),
-            color: BearyColors.destructiveText,
+            font: BearyDynamicType.secondarySemiboldFont(),
+            color: BearyColors.deepGreenText,
             lines: 0
         )
-        if case .failed(let error) = testState {
-            resultLabel.text = testErrorText(error)
-        }
         testResultLabel = resultLabel
+        let resultRow = UIStackView(arrangedSubviews: [icon, resultLabel])
+        resultRow.translatesAutoresizingMaskIntoConstraints = false
+        resultRow.axis = .horizontal
+        resultRow.alignment = .center
+        resultRow.spacing = BearySpace.sm
+        testResultRow = resultRow
 
-        let button = BearyButton(style: .secondaryOutline(.compact))
+        let button = BearyButton(style: .primaryPill(.ink), minimumHeight: 52)
         button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(testAreaButtonTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        testButton = button
+
+        let stack = UIStackView(arrangedSubviews: [resultRow, button])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = BearySpace.lg
+        refreshTestAreaInPlace()
+        return stack
+    }
+
+    /// 按 testState 原地刷新结果行与卡底钮（render 与字段改动共用，
+    /// 不整页重刷丢焦点）：未测／测试中结果行藏起；测通绿勾
+    /// 「能同步」＋橙钮「保存并开始同步」；失败红叹号
+    /// 「卡在X：原因」＋钮「重新测试」。
+    private func refreshTestAreaInPlace() {
+        switch testState {
+        case .idle, .testing:
+            testResultRow?.isHidden = true
+        case .success:
+            testResultRow?.isHidden = false
+            testResultIcon?.image = BearyIconImages.image(named: "icon_check_circle", pointSize: 20)
+            testResultIcon?.tintColor = BearyColors.deepGreenText
+            testResultLabel?.textColor = BearyColors.deepGreenText
+            testResultLabel?.text = NSLocalizedString("settings.webdav_sync.test_can_sync", comment: "")
+        case .failed(let error):
+            testResultRow?.isHidden = false
+            testResultIcon?.image = BearyIconImages.image(named: "icon_alert_circle", pointSize: 20)
+            testResultIcon?.tintColor = BearyColors.destructiveText
+            testResultLabel?.textColor = BearyColors.destructiveText
+            testResultLabel?.text = testErrorText(error)
+        }
+        guard let button = testButton else { return }
         let titleKey: String
         switch testState {
         case .testing:
             titleKey = "settings.webdav_sync.testing"
+        case .success:
+            titleKey = "settings.webdav_sync.save_and_sync"
         case .failed:
             titleKey = "settings.webdav_sync.test_retry"
-        case .idle, .success:
+        case .idle:
             titleKey = "settings.webdav_sync.test_button"
         }
         button.setTitle(NSLocalizedString(titleKey, comment: ""), for: .normal)
-        button.addTarget(self, action: #selector(testTapped), for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        testButton = button
+        if testState == .success {
+            button.backgroundColor = BearyColors.orange
+            button.setTitleColor(BearyColors.onBrand, for: .normal)
+            button.tintColor = BearyColors.onBrand
+        } else {
+            button.backgroundColor = BearyColors.surface2
+            button.setTitleColor(BearyColors.ink, for: .normal)
+            button.tintColor = BearyColors.ink
+        }
         refreshTestButtonEnabled()
-
-        let stack = UIStackView(arrangedSubviews: [resultLabel, button])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = BearySpace.md
-        return stack
     }
 
-    /// 填完才亮：地址（自定义）／账号／密码任一为空、或测试中，置灰。
+    /// 填完才亮：地址（自定义）／账号／密码任一为空、或测试中，置灰；
+    /// 测通后的保存钮恒亮（字段一改状态即复位，不会带着旧结果保存）。
     private func refreshTestButtonEnabled() {
         guard let button = testButton else { return }
+        if testState == .success {
+            button.setEnabledVisual(true)
+            return
+        }
         let filled = !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !password.isEmpty
             && (provider != .custom || !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         button.setEnabledVisual(filled && testState != .testing)
+    }
+
+    /// 卡下小字：测试只写一个临时文件，测完自动删除，不上传日记。
+    private func renderTestNote() {
+        contentStack.addArrangedSubview(BearySettingsUI.makeFullWidthRow(
+            text: NSLocalizedString("settings.webdav_sync.test_note", comment: "")
+        ))
     }
 
     /// 一行输入：标题＋输入框（上下排布；框走共享 BearyInputContainer：
@@ -389,23 +459,61 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         return stack
     }
 
+    /// 结果行失败文案：「卡在X：大白话原因」，阶段与原因分开取词。
     private func testErrorText(_ error: BearyWebDAVTestError) -> String {
+        let stage: BearyWebDAVTestStage
+        let reasonKey: String
         switch error {
         case .invalidAddress:
-            return NSLocalizedString("settings.webdav_sync.test_invalid_address", comment: "")
+            stage = .address
+            reasonKey = "settings.webdav_sync.test_reason_invalid_address"
         case .emptyAccount:
-            return NSLocalizedString("settings.webdav_sync.test_empty_account", comment: "")
+            stage = .login
+            reasonKey = "settings.webdav_sync.test_reason_empty_account"
         case .emptyPassword:
-            return NSLocalizedString("settings.webdav_sync.test_empty_password", comment: "")
-        case .authFailed:
-            return NSLocalizedString("settings.webdav_sync.test_auth_failed", comment: "")
-        case .notFound:
-            return NSLocalizedString("settings.webdav_sync.test_not_found", comment: "")
-        case .unreachable:
-            return NSLocalizedString("settings.webdav_sync.test_unreachable", comment: "")
-        case .serverError:
-            return NSLocalizedString("settings.webdav_sync.test_server_error", comment: "")
+            stage = .login
+            reasonKey = "settings.webdav_sync.test_reason_empty_password"
+        case .authFailed(let failedStage):
+            stage = failedStage
+            reasonKey = failedStage == .login
+                ? "settings.webdav_sync.test_reason_auth_failed"
+                : "settings.webdav_sync.test_reason_no_permission"
+        case .notFound(let failedStage):
+            stage = failedStage
+            switch failedStage {
+            case .address, .login:
+                reasonKey = "settings.webdav_sync.test_reason_not_found_address"
+            case .directory:
+                reasonKey = "settings.webdav_sync.test_reason_not_found_directory"
+            case .write:
+                reasonKey = "settings.webdav_sync.test_reason_not_found_write"
+            }
+        case .unreachable(let failedStage):
+            stage = failedStage
+            reasonKey = "settings.webdav_sync.test_reason_unreachable"
+        case .serverError(let failedStage, _):
+            stage = failedStage
+            reasonKey = "settings.webdav_sync.test_reason_server_error"
+        case .readBackMismatch:
+            stage = .write
+            reasonKey = "settings.webdav_sync.test_reason_read_back"
         }
+        let stageKey: String
+        switch stage {
+        case .address:
+            stageKey = "settings.webdav_sync.test_stage_address"
+        case .login:
+            stageKey = "settings.webdav_sync.test_stage_login"
+        case .directory:
+            stageKey = "settings.webdav_sync.test_stage_directory"
+        case .write:
+            stageKey = "settings.webdav_sync.test_stage_write"
+        }
+        return String(
+            format: NSLocalizedString("settings.webdav_sync.test_failed_format", comment: ""),
+            NSLocalizedString(stageKey, comment: ""),
+            NSLocalizedString(reasonKey, comment: "")
+        )
     }
 
     private func renderCancelEditRow() {
@@ -430,11 +538,12 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         }
         password = BearyWebDAVKeychainPasswordStore().load() ?? ""
         editingConfig = false
+        providerChosen = false
         testState = .idle
         render()
     }
 
-    // MARK: 第三步：同步卡（测试通过后才出现）
+    // MARK: 第三步：同步卡（保存后才出现）
 
     private func renderConnectedCard() {
         var rows: [UIView] = [
@@ -582,14 +691,39 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         resetTestState()
     }
 
-    /// 配置一改，测试结果即作废；只清结果行文案、刷新测试钮可用态，
-    /// 不整页重刷（输入中重刷会丢焦点）。
+    /// 配置一改，测试结果即作废：结果行消失、钮回「测试连接」；
+    /// 原地刷新，不整页重刷（输入中重刷会丢焦点）。
     private func resetTestState() {
         if testState != .idle && testState != .testing {
             testState = .idle
-            testResultLabel?.text = nil
         }
-        refreshTestButtonEnabled()
+        refreshTestAreaInPlace()
+    }
+
+    /// 卡底钮：测通时是「保存并开始同步」，其余状态是测试。
+    @objc private func testAreaButtonTapped() {
+        if testState == .success {
+            saveAndStartSync()
+        } else {
+            testTapped()
+        }
+    }
+
+    /// 保存并开始同步：配置与密码落盘、开关打开（已开着则换新
+    /// 配置接管）、立刻踢一轮同步，进同步卡。
+    private func saveAndStartSync() {
+        guard testState == .success else { return }
+        BearyWebDAVSettings.save(currentConfig)
+        _ = BearyWebDAVKeychainPasswordStore().save(password)
+        hasSavedConfig = true
+        editingConfig = false
+        providerChosen = false
+        if !BearyWebDAVEnabled.isEnabled {
+            BearyWebDAVEnabled.setEnabled(true)
+        }
+        BearySyncRouter.invalidateWebDAVRuns()
+        BearyEntrySync.shared.kickForCurrentUser()
+        render()
     }
 
     @objc private func testTapped() {
@@ -631,17 +765,10 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
                 }
                 switch result {
                 case .success:
+                    // 测通停在填账号卡：结果行「能同步」＋橙钮
+                    // 「保存并开始同步」，点了才落盘（轻版定，
+                    // 不再测通即自动保存跳同步卡）。
                     self.testState = .success
-                    // 测通了即把配置与密码落盘（用户直接退出本页也不丢）；
-                    // 已开着同步时换了配置，让新配置立刻接管。
-                    BearyWebDAVSettings.save(config)
-                    _ = BearyWebDAVKeychainPasswordStore().save(testedPassword)
-                    self.hasSavedConfig = true
-                    self.editingConfig = false
-                    if BearyWebDAVEnabled.isEnabled {
-                        BearySyncRouter.invalidateWebDAVRuns()
-                        BearyEntrySync.shared.kickForCurrentUser()
-                    }
                     self.render()
                     if self.pendingEnableAfterTest {
                         self.pendingEnableAfterTest = false
