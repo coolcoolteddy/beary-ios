@@ -14,8 +14,11 @@ extension BearyChromeViewController {
         presentLogin()
     }
 
-    /// Toast 落点用：当前可见的底部 chrome（底栏）在 container
-    /// 坐标系中的顶边；底栏不可见时返回 nil。可见性判据与
+    /// Toast 落点用：当前可见的底部 chrome（底栏胶囊）在 container
+    /// 坐标系中的顶边；底栏不可见时返回 nil。定位一律按胶囊算、
+    /// 栏框只作容器（BearyChromeMetrics.bottomBarCapsuleInset）：
+    /// 框顶比胶囊顶高一个内缩，按框算 toast 会比发布 pill 高 11pt。
+    /// 可见性判据与
     /// setBarsVisible 的同步口径一致：isUserInteractionEnabled 在动画外
     /// 同步改，alpha 动画中读到的是目标态；动画中途（≤0.26s）读到的
     /// 是目标态而非飞行态，toast 至多一瞬偏高／偏低，不会被挡。
@@ -31,8 +34,26 @@ extension BearyChromeViewController {
                   chromeView.bounds.width > 0,
                   chromeView.bounds.height > 0 else { continue }
             return chromeView.convert(chromeView.bounds, to: container).minY
+                + BearyChromeMetrics.bottomBarCapsuleInset
         }
         return nil
+    }
+
+    /// Toast 右端避让右下 ＋钮用：＋钮可见时回 container 右缘到
+    /// 钮左缘再留 BearySpace.sm 的内缩（长文案右端不压钮）；
+    /// 钮不可见、或内缩不超过 toast 常规两侧留白 20（桌面列／
+    /// 分栏态钮不在屏右）时回 nil，调用方按常规 20 处理。
+    func toastFabTrailingInset(in container: UIView) -> CGFloat? {
+        guard let chromeWindow = view.window, container.window === chromeWindow,
+              let fab = composeFabButton,
+              fab.isUserInteractionEnabled, fab.alpha > 0,
+              fab.bounds.width > 0, fab.bounds.height > 0 else { return nil }
+        let fabFrame = fab.convert(fab.bounds, to: container)
+        // 钮不在 container 右半（分栏态挂 Chrome 全宽视图时钮在左栏）
+        // 不避让：居中 toast 本就不贴钮，硬避会把短文案挤去左栏。
+        guard fabFrame.minX > container.bounds.width / 2 else { return nil }
+        let inset = container.bounds.width - fabFrame.minX + BearySpace.sm
+        return inset > 20 ? inset : nil
     }
 
     /// 发布 pill 的底锚：底栏顶沿的 layout 锚点（2026-11-14 盖底栏修；FAB 已取消，

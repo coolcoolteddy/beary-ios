@@ -951,62 +951,12 @@ extension BearyChromeViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
     }
 
-    /// 同步中点线 Toast（Gemini 规格）：底距 96、#1C1C1E 92% 胶囊、
-    /// 13pt 白字、内边距 9/16、圆角 20、不接触摸；+8 升入 .25、
-    /// 停 1.8 秒降出，重复点重置计时。减动效只淡入淡出不升降。
+    /// 同步中点线轻提示：并入统一 BearyToast（surface3 底、墨字
+    /// 14pt、按内容定宽、主页面落点安全区上 76），不再自写深底
+    /// 白字小条。重复点按走 toast 同文案 3 秒去重，只出一条。
     private func showSyncSeamToast() {
-        syncSeamToastWork?.cancel()
-        let toast: UILabel
-        if let existing = syncSeamToastView as? UILabel {
-            toast = existing
-        } else {
-            toast = UILabel()
-            toast.text = NSLocalizedString("settings.sync_seam.syncing_diary", comment: "")
-            toast.font = BearyDynamicType.captionFont()
-            toast.adjustsFontForContentSizeCategory = true
-            toast.textColor = BearyColors.toastText
-            toast.textAlignment = .center
-            toast.backgroundColor = BearyColors.toastBackground
-            toast.layer.cornerRadius = 20 // beary-lint: allow 规格圆角 20
-            toast.layer.masksToBounds = true
-            toast.isUserInteractionEnabled = false
-            toast.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(toast)
-            NSLayoutConstraint.activate([
-                toast.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                toast.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -96),
-                toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 37),
-                toast.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
-            ])
-            syncSeamToastView = toast
-        }
-        view.bringSubviewToFront(toast)
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        toast.alpha = 0
-        toast.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: 8)
-        UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
-                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-            toast.alpha = 1
-            toast.transform = .identity
-        }
-        let work = DispatchWorkItem { [weak self, weak toast] in
-            guard let toast else { return }
-            UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
-                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
-                           animations: {
-                               toast.alpha = 0
-                               if !UIAccessibility.isReduceMotionEnabled {
-                                   toast.transform = CGAffineTransform(translationX: 0, y: 8)
-                               }
-                           }, completion: { _ in
-                               toast.removeFromSuperview()
-                               if self?.syncSeamToastView === toast {
-                                   self?.syncSeamToastView = nil
-                               }
-                           })
-        }
-        syncSeamToastWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+        BearyToast.show(in: view,
+                        message: NSLocalizedString("settings.sync_seam.syncing_diary", comment: ""))
     }
 
     /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
