@@ -485,9 +485,10 @@ extension BearyDynamicType {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: pointSize, weight: .semibold)))
     }
 
-    /// 年度报告冷知识引文（最长句卡片）。定版值：14 衬线常规，scaled（预览 v6 .fact-quote）。
+    /// 年度报告冷知识引文（最长句卡片）。定版值：14 系统字常规，scaled
+    /// （品牌审查 2026-12-18：小字阅读位不用衬线，年报大标题衬线保留）。
     static func annualReportFactQuoteFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 14)))
+        scaledFont(for: UIFont.systemFont(ofSize: 14))
     }
 
 
@@ -556,10 +557,16 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold))
     }
 
-    /// 语义：Plus 页「把这一年，好好留下来。」衬线行。定版值：17 衬线，scaled
-    /// （2026-12-13 按 Li 截图一比一量测）。
+    /// 语义：Plus 页「把这一年，好好留下来。」保持行。定版值：17 系统字，scaled
+    /// （品牌审查 2026-12-18：正文大小不用衬线）。
     static func plusKeepLineFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 17)))
+        scaledFont(for: UIFont.systemFont(ofSize: 17))
+    }
+
+    /// 语义：个人页词汇指纹标题。定版值：22 heavy 系统字，scaled
+    /// （品牌审查 2026-12-18：日常页标题不用衬线）。
+    static func wordprintTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 22, weight: .heavy))
     }
 
     /// 语义：Plus 页小字说明（套餐副行、卡下说明、展开卡说明）。定版值：11 regular，scaled。

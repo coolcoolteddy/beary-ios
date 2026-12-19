@@ -12,7 +12,7 @@ import CryptoKit
 /// z 序中间摞最前、两侧逐级退后，阴影方向一致，摇晃不穿帮。
 ///
 /// 顶部只留一个完整 Logo（大写 Beary 官方图）；品牌语
-/// 「把日子留在这里。」纯文字衬线加粗压正中央（柔和光晕垫底，
+/// 「把日子留在这里。」纯文字衬线加粗压正中央（信封塔垫底，
 /// 不用信封载体）。下方固定登录卡贴底（圆角 20＋阴影；现行代码
 /// 无拖拽抽屉，2026-12-11 改版已拆，本次不恢复）：邮箱
 /// 「使用邮箱继续」大按钮在上，Apple（官方小尺寸钮）／Google／
@@ -66,7 +66,7 @@ final class BearyWelcomeViewController: UIViewController {
     private let stackView = BearyEnvelopeStackView()
     /// 顶部完整 Logo（全页只此一个 Logo，不重复）。
     private let logoImageView = UIImageView()
-    /// 品牌语（纯文字正中央，衬线加粗，光晕由 stackView 同层绘制垫底）。
+    /// 品牌语（纯文字正中央，衬线加粗，信封塔垫底）。
     private let sloganLabel = UILabel()
     /// 次要登录行：Apple／Google／Passkey 三个小胶囊一排。
     private let secondaryRow = UIStackView()
@@ -220,8 +220,7 @@ final class BearyWelcomeViewController: UIViewController {
     // MARK: - 顶部 Logo 与品牌语
 
     /// 顶部完整 Logo（官方横版图，不排字冒充，全页只此一个）＋
-    /// 品牌语纯文字压屏幕正中央（衬线加粗；光晕在 stackView 里垫底，
-    /// 随入场尾声淡入，见 BearyEnvelopeStackView）。
+    /// 品牌语纯文字压屏幕正中央（衬线加粗；随入场尾声淡入，见 BearyEnvelopeStackView）。
     private func buildHeader() {
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
         logoImageView.image = UIImage(named: BearyAssets.logoHorizontal)
@@ -946,7 +945,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerPresentationConte
 /// 深色模式面色与线条随 token 调（bg #0B0B0D 上的 surface 系）。
 private final class BearyEnvelopeStackView: UIView {
 
-    /// 品牌语标签（宿主持有；入场尾声与光晕一起淡入）。
+    /// 品牌语标签（宿主持有；入场尾声淡入）。
     weak var sloganLabel: UILabel?
 
     private struct Envelope {
@@ -960,7 +959,6 @@ private final class BearyEnvelopeStackView: UIView {
     }
 
     private var envelopes: [Envelope] = []
-    private var haloLayer: CAGradientLayer?
     private var builtSize: CGSize = .zero
     private var builtDark: Bool?
     private var hasPlayedEntrance = false
@@ -970,7 +968,8 @@ private final class BearyEnvelopeStackView: UIView {
     private static let totalFractions: [CGFloat] = [384.0 / 852.0, 402.0 / 852.0, 414.0 / 852.0, 402.0 / 852.0, 384.0 / 852.0]
     private static let scales: [CGFloat] = [0.92, 0.98, 1.07, 0.98, 0.92]
     private static let centerFractions: [CGFloat] = [49.0 / 393.0, 122.0 / 393.0, 196.5 / 393.0, 271.0 / 393.0, 344.0 / 393.0]
-    private static let lineAlphas: [CGFloat] = [34.0 / 255.0, 44.0 / 255.0, 58.0 / 255.0, 44.0 / 255.0, 34.0 / 255.0]
+    // 品牌审查 2026-12-18 删垫底渐变后，中央摞线条 alpha 58→44，保品牌语可读。
+    private static let lineAlphas: [CGFloat] = [34.0 / 255.0, 44.0 / 255.0, 44.0 / 255.0, 44.0 / 255.0, 34.0 / 255.0]
     private static let drawOrder = [0, 4, 1, 3, 2]
 
     override init(frame: CGRect) {
@@ -1013,7 +1012,6 @@ private final class BearyEnvelopeStackView: UIView {
         if UIAccessibility.isReduceMotionEnabled {
             stopAnimation()
             sloganLabel?.alpha = 1
-            haloLayer?.opacity = 1
         } else if window != nil {
             startAnimationIfNeeded()
         }
@@ -1026,8 +1024,6 @@ private final class BearyEnvelopeStackView: UIView {
         builtDark = dark
         envelopes.forEach { $0.layer.removeFromSuperlayer() }
         envelopes.removeAll()
-        haloLayer?.removeFromSuperlayer()
-        haloLayer = nil
         isSwaying = false
 
         let width = bounds.width
@@ -1086,31 +1082,10 @@ private final class BearyEnvelopeStackView: UIView {
             }
         }
 
-        // 品牌语光晕：径向渐变垫在信封之上、品牌语之下，
-        // 把正中央的线条柔和压下去，文字可读又不生切。
-        let halo = CAGradientLayer()
-        halo.type = .radial
-        let haloColor = BearyColors.bg.resolvedColor(with: traitCollection)
-        halo.colors = [
-            haloColor.withAlphaComponent(0.88).cgColor,
-            haloColor.withAlphaComponent(0.55).cgColor,
-            haloColor.withAlphaComponent(0).cgColor,
-        ]
-        halo.locations = [0, 0.55, 1]
-        halo.startPoint = CGPoint(x: 0.5, y: 0.5)
-        halo.endPoint = CGPoint(x: 1, y: 1)
-        let haloWidth = min(width * 0.92, 560)
-        halo.frame = CGRect(x: (width - haloWidth) / 2, y: height / 2 - 32 - 95, width: haloWidth, height: 190)
-        halo.zPosition = 1000
-        layer.addSublayer(halo)
-        haloLayer = halo
-
         if UIAccessibility.isReduceMotionEnabled || hasPlayedEntrance {
             sloganLabel?.alpha = 1
-            halo.opacity = 1
         } else {
             sloganLabel?.alpha = 0
-            halo.opacity = 0
         }
     }
 
@@ -1200,7 +1175,6 @@ private final class BearyEnvelopeStackView: UIView {
         guard window != nil, !envelopes.isEmpty else { return }
         if UIAccessibility.isReduceMotionEnabled {
             sloganLabel?.alpha = 1
-            haloLayer?.opacity = 1
             return
         }
         let now = CACurrentMediaTime()
@@ -1224,27 +1198,16 @@ private final class BearyEnvelopeStackView: UIView {
                 fade.fillMode = .backwards
                 envelope.layer.add(fade, forKey: "dropFade")
             }
-            // 品牌语与光晕在堆叠尾声淡入。
+            // 品牌语在堆叠尾声淡入。
             let sloganDelay = 1.15
             if let sloganLabel, sloganLabel.alpha < 1 {
                 UIView.animate(withDuration: 0.6, delay: sloganDelay, options: [.curveEaseOut]) {
                     sloganLabel.alpha = 1
                 }
             }
-            if let haloLayer, haloLayer.opacity < 1 {
-                let haloFade = CABasicAnimation(keyPath: "opacity")
-                haloFade.fromValue = 0.0
-                haloFade.toValue = 1.0
-                haloFade.duration = 0.6
-                haloFade.beginTime = now + sloganDelay
-                haloFade.fillMode = .backwards
-                haloLayer.add(haloFade, forKey: "haloFade")
-                haloLayer.opacity = 1
-            }
             startSway(beginAt: now + 1.5)
         } else {
             sloganLabel?.alpha = 1
-            haloLayer?.opacity = 1
             startSway(beginAt: now)
         }
     }
@@ -1287,10 +1250,8 @@ private final class BearyEnvelopeStackView: UIView {
         for envelope in envelopes {
             envelope.layer.removeAllAnimations()
         }
-        haloLayer?.removeAllAnimations()
         sloganLabel?.layer.removeAllAnimations()
         sloganLabel?.alpha = 1
-        haloLayer?.opacity = 1
     }
 }
 
