@@ -12,6 +12,10 @@ extension BearyDraftBoxViewController {
         sheetScrollView.showsVerticalScrollIndicator = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         sheetScrollView.delaysContentTouches = false
+        // B 更轻版：底部留白只由 spacer 一份算（高度见 updateBottomSpacer，
+        // 已含安全区处置），滚动区不再叠加安全区 inset，否则单条时
+        // 安全区那份全堆成行下空白（2026-12-20 真机约 47pt）。
+        sheetScrollView.contentInsetAdjustmentBehavior = .never
         sheetScrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sheetScrollView)
 
@@ -32,9 +36,9 @@ extension BearyDraftBoxViewController {
 
         headerWrap.translatesAutoresizingMaskIntoConstraints = false
         // v3 更轻版（2026-12-17）：标题左对齐＋灰色份数，右上「＋新建」小胶囊；
-        // 删「共 N 份 · 仅保存在本设备」副行与整宽新建钮，头部下加分隔线。
+        // 删「共 N 份 · 仅保存在本设备」副行与整宽新建钮，B 更轻版去头部线。
         titleLabel.text = NSLocalizedString("timeline.drawer.drafts", comment: "")
-        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.font = BearyDynamicType.sheetTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .left
@@ -45,7 +49,7 @@ extension BearyDraftBoxViewController {
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(titleLabel)
-        countLabel.font = BearyDynamicType.secondaryFont()
+        countLabel.font = BearyDynamicType.captionFont()
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = BearyColors.gray
         countLabel.numberOfLines = 1
@@ -67,15 +71,15 @@ extension BearyDraftBoxViewController {
         newButton.layer.cornerRadius = 999
         newButton.layer.masksToBounds = true
         // 视觉高 36（compact 档），热区由 BearyHit44Button 扩到 44。
-        newButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        newButton.titleLabel?.numberOfLines = 1
+        newButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
+        // B 更轻版：胶囊宽下限钉死（预览 76 宽），不靠 intrinsic 猜宽——
+        // 真机曾整颗不可见，宽被压到零时底色与字一并消失。
+        newButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
         newButton.accessibilityLabel = NSLocalizedString("draftbox.new_draft_accessibility", comment: "")
         newButton.addTarget(self, action: #selector(newDraftTapped), for: .touchUpInside)
         newButton.translatesAutoresizingMaskIntoConstraints = false
         headerWrap.addSubview(newButton)
-        let headerDivider = UIView()
-        headerDivider.backgroundColor = BearyColors.divider
-        headerDivider.translatesAutoresizingMaskIntoConstraints = false
-        headerWrap.addSubview(headerDivider)
         // 等高 999 防约束欠定被 solver 撑高挤掉滚动区（同抽屉头行根因）。
         let headerPreferredHeight = headerWrap.heightAnchor.constraint(equalToConstant: 46)
         headerPreferredHeight.priority = UILayoutPriority(999)
@@ -91,10 +95,6 @@ extension BearyDraftBoxViewController {
             countLabel.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -BearySpace.sm),
             newButton.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
             newButton.centerYAnchor.constraint(equalTo: headerWrap.centerYAnchor),
-            headerDivider.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
-            headerDivider.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
-            headerDivider.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor),
-            headerDivider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         // 审计第 10 项（草稿箱部分）：头部固定在面板顶部——把手行与
         // 标题行移出滚动栈，钉在 view 顶部的固定容器内；
@@ -218,8 +218,9 @@ extension BearyDraftBoxViewController {
         ).height
         let fittingHeight = headerHeight + contentHeight
         guard fittingHeight > 100 else { return }
-        // v3：底部留白 16 已含在内容 spacer 里，安全区不再另加
-        // （extraBottomInset 只作协议兼容，不叠加，防双算底部空隙）。
+        // 底部留白已含在内容 spacer 里（updateBottomSpacer 按窗口安全区
+        // 算，见下），量高不再另加安全区（extraBottomInset 只作协议
+        // 兼容，不叠加，防双算底部空隙）。
         _ = extraBottomInset
         let height = min(fittingHeight, draftBoxMaxHeight)
         let preferred = CGSize(width: width, height: ceil(height))
@@ -230,8 +231,16 @@ extension BearyDraftBoxViewController {
     }
 
     func updateBottomSpacer() {
-        // v3：底部只留 16，安全区不另垫（detent 也不再加，见上）。
-        let height: CGFloat = 16
+        // 底部留白取 spacer 16 与安全区处置的较大者，不相加防虚胖：
+        // 悬浮卡底边距屏底 floatingMargin（8），窗口安全区 34 的机型
+        // 需卡内 26 才能让末行下沿落在指示区上沿之外（8+26=34），
+        // 多条滚到底末行与垃圾桶热区不压 Home Indicator 区；
+        // 无指示区/iPad 安全区为 0 时回落 16，与其他 sheet 的
+        // floatingBottomSafeArea 口径一致。单条量高含此 spacer，
+        // detent 随之贴合，不另加一份。
+        let windowSafeBottom = view.window?.safeAreaInsets.bottom ?? 0
+        let height = max(BearySystemSheet.floatingBottomSafeArea,
+                         windowSafeBottom - BearySheetChrome.floatingMargin)
         if let spacerConstraint = bottomSpacerHeight {
             if abs(spacerConstraint.constant - height) > 0.5 {
                 spacerConstraint.constant = height
