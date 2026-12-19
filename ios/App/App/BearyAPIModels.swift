@@ -181,6 +181,28 @@ struct Entry: Codable {
     var isWidgetCountable: Bool {
         !isArchived && placeholder != true && !["sample-1", "sample-2", "sample-3"].contains(id ?? "")
     }
+    /// 地图可计（2026-12-20 专家 S1 核实）：上锁计入只计篇数/日期/地点，
+    /// 暗格、占位、示例不进地图（与小组件统计同口径）。
+    var isMapCountable: Bool { isWidgetCountable }
+    /// 地图安全投影：上锁篇进地图前剥掉标题/正文/媒体/标签等内容字段，
+    /// 只留 id/日期/时区/地点/锁态——地图 VC 物理上拿不到原文，
+    /// 行渲染只显上锁占位。未上锁篇原样返回。
+    var mapSafeProjection: Entry {
+        guard isFaceLocked else { return self }
+        var copy = self
+        copy.authorName = nil; copy.authorAvatar = nil; copy.authorCover = nil
+        copy.content = nil; copy.title = nil; copy.snippet = nil
+        copy.images = nil; copy.liveVideos = nil
+        copy.videoKey = nil; copy.videoPosterKey = nil; copy.videoDuration = nil
+        copy.videoUrl = nil; copy.videoPosterUrl = nil; copy.imgDims = nil
+        copy.tags = nil; copy.weather = nil; copy.temperatureC = nil
+        copy.quoteId = nil; copy.quote = nil
+        copy.authorHandle = nil; copy.mentionedUserId = nil; copy.mentionedName = nil
+        copy.message = nil; copy.recipientId = nil; copy.recipientName = nil
+        copy.emotes = nil; copy.transcriptText = nil
+        copy.voiceKey = nil; copy.voiceDuration = nil; copy.voiceFileExtension = nil
+        return copy
+    }
     /// 只留在这台手机（2026-12-09 暗格）：纯本地标记，服务端没有这列；
     /// convertFromSnakeCase 直解（device_only），服务端回包不带即 nil。
     /// 打开后这篇不同步到其他设备；同步合并与落盘时以本地值为准，

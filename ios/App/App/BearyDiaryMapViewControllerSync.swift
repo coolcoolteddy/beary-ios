@@ -11,6 +11,11 @@ extension BearyDiaryMapViewController {
     /// 计数不动，地图视角与选中组接着用）；地点变了 → 本地重算地点组
     /// （不发网络，地理编码缓存复用、已缩过放的视角不抢）。只读返回不调本方法。
     func applyEditedEntry(_ entry: Entry) {
+        // 移入暗格即摘行重组，地图不留暗格篇（2026-12-20 专家 S1 残留）。
+        if entry.isArchived {
+            if let entryId = entry.id { _ = removeDeletedEntry(entryId: entryId) }
+            return
+        }
         guard let entryId = entry.id,
               let index = allEntries.firstIndex(where: { $0.id == entryId }) else { return }
         let old = allEntries[index]
@@ -44,7 +49,7 @@ extension BearyDiaryMapViewController {
     func restoreDeletedEntry(_ entry: Entry, removal: MapDeleteRemoval) {
         guard let entryId = entry.id, let index = removal.index,
               !allEntries.contains(where: { $0.id == entryId }) else { return }
-        allEntries.insert(entry, at: min(index, allEntries.count))
+        allEntries.insert(entry.mapSafeProjection, at: min(index, allEntries.count))
         regroupAndGeocode()
     }
 
@@ -62,6 +67,12 @@ extension BearyDiaryMapViewController {
         target.locationLongitude = updated.locationLongitude
         target.quoteId = updated.quoteId
         target.quote = updated.quote
+        target.faceLocked = updated.faceLocked
+        target.faceLockedAt = updated.faceLockedAt
+        target.archived = updated.archived
+        target.archivedAt = updated.archivedAt
+        // 刚上锁：当场剥成安全投影，已渲染行不留原文（专家 S1 残留）。
+        if target.isFaceLocked { target = target.mapSafeProjection }
         if let v = updated.publishedAt { target.publishedAt = v }
         if let v = updated.editDeadline { target.editDeadline = v }
         if let v = updated.isPublic { target.isPublic = v }

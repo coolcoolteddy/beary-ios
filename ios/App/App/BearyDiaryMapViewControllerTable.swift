@@ -76,6 +76,30 @@ extension BearyDiaryMapViewController {
             let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapCell", for: indexPath)
             let entry = selected.entries[indexPath.row]
             var config = cell.defaultContentConfiguration()
+            if entry.isFaceLocked {
+                // 上锁行只显占位＋日期地点，标题/正文不读不渲染
+                // （投影已剥，此处再守一道，2026-12-20 专家 S1）。
+                config.text = NSLocalizedString("diary.locked.quote_placeholder", comment: "")
+                config.image = BearyIconImages.image(named: "icon_lock", pointSize: 13)
+                config.imageProperties.tintColor = BearyColors.gray
+                var lockedSecondary = ""
+                if let created = entry.createdAt, created > 0 {
+                    lockedSecondary = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: created, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: created, timeZone: entry.diaryTimeZone)
+                }
+                if let line = BearyLocationDisplay.display(entry: entry) {
+                    let shown = (entry.id.flatMap { selectedEntryDisplayLines[$0] }) ?? line
+                    lockedSecondary = lockedSecondary.isEmpty ? shown : "\(lockedSecondary) · \(shown)"
+                    resolveSelectedEntryDisplayLine(for: entry)
+                }
+                config.secondaryText = lockedSecondary.isEmpty ? nil : lockedSecondary
+                cell.contentConfiguration = config
+                cell.accessibilityLabel = [NSLocalizedString("diary.locked.accessibility_label", comment: ""), lockedSecondary]
+                    .filter { !$0.isEmpty }.joined(separator: "，")
+                cell.accessoryView = nil
+                cell.accessoryType = .disclosureIndicator
+                return cell
+            }
+            cell.accessibilityLabel = nil
             let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty {
                 // 标题里的记号同样转回熊脸附件（与卡片标题同款）。

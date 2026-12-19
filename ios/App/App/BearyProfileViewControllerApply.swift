@@ -26,6 +26,10 @@ extension BearyProfileViewController {
             copy.locationLongitude = entry.locationLongitude
             copy.quoteId = entry.quoteId
             copy.quote = entry.quote
+            copy.faceLocked = entry.faceLocked
+            copy.faceLockedAt = entry.faceLockedAt
+            copy.archived = entry.archived
+            copy.archivedAt = entry.archivedAt
             if let v = entry.publishedAt { copy.publishedAt = v }
             if let v = entry.editDeadline { copy.editDeadline = v }
             if let v = entry.isPublic { copy.isPublic = v }
@@ -44,6 +48,17 @@ extension BearyProfileViewController {
         presentedPhotosVC?.applyEditedEntry(entry)
         guard isViewLoaded, inCorpus else { return }
         renderModules()
+    }
+
+    /// 上锁/暗格变化扇入地图子页（2026-12-20 专家 S1 残留）：地图开着时
+    /// 从详情上锁/移暗格，返回地图行面当场收起，不留标题摘录。
+    func applyLockVaultToMap(_ entry: Entry) {
+        guard let mapVC = presentedMapVC else { return }
+        if entry.isArchived, let entryId = entry.id {
+            _ = mapVC.removeDeletedEntry(entryId: entryId)
+        } else {
+            mapVC.applyEditedEntry(entry)
+        }
     }
 
     /// 删帖同步清模型：删帖成功后立即从模块语料摘掉本篇，不只依赖随后重拉。
