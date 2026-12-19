@@ -367,6 +367,7 @@ extension BearySettingsViewController {
             self.markdownExportButton.accessibilityValue = nil
             switch result {
             case .success(let report):
+                BearyDevLastTransfer.record(NSLocalizedString("devmode.diag.export_markdown_done", comment: ""))
                 // 完整度在分享前先说清（专家审查 20）：缺图/视频/附件时
                 // 先确认再出分享面板，不等分享完才 toast 告知不完整。
                 var parts: [String] = []
@@ -409,8 +410,10 @@ extension BearySettingsViewController {
                 }
             case .failure(let error):
                 if let exportError = error as? BearyMarkdownExport.ExportError, exportError == .empty {
+                    BearyDevLastTransfer.record(NSLocalizedString("settings.markdown_export.empty", comment: ""))
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
                 } else {
+                    BearyDevLastTransfer.record(NSLocalizedString("settings.export.failed_retry", comment: ""))
                     self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
             }
@@ -748,6 +751,7 @@ extension BearySettingsViewController {
                 self.isExporting = false
                 self.exportRowButton.isEnabled = true
                 self.setExportProgress(nil)
+                BearyDevLastTransfer.record(String(format: NSLocalizedString("devmode.diag.export_json_done_format", comment: ""), mineEntries.count))
                 let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
                 // S3：分享结束即删本次临时文件——完成、取消、失败路径都清，
                 // 不留导出 JSON 在 tmp 里；完成回调在分享面板收起后才跑，活动方已读完文件。

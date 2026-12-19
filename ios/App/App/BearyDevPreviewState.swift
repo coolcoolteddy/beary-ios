@@ -135,6 +135,10 @@ enum BearyDevPreviewState {
     /// 草稿损坏预览：草稿箱强制损坏态，清除确认不删真实草稿库。
     static var draftCorruptPreview = false
 
+    /// 积雪强制（仅内存）：nil 跟随季节，true 强制开，false 强制关。
+    /// 只管积雪层，不动圣诞帽／图标／飘雪。
+    static var snowCapForce: Bool?
+
     // MARK: - 清理
 
     /// 清掉全部内存模拟态（退出开发者模式 / 关闭总开关时调）。
@@ -162,5 +166,6 @@ enum BearyDevPreviewState {
         welcomeBackPreview = false
         locationDeniedPreview = false
         draftCorruptPreview = false
+        snowCapForce = nil
     }
 }

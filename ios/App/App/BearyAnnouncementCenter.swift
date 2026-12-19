@@ -214,6 +214,23 @@ final class BearyAnnouncementCenter {
         }
     }
 
+    /// 开发者模式重弹：清已读与构建结算基线后立即重拉重弹。
+    /// 只在开发者模式页调用；无公告时静默（与启动口径一致）。
+    func devReplay(from presenter: UIViewController) {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: shownIdsKey)
+        let current = currentBuild()
+        if current > 1 {
+            defaults.set(current - 1, forKey: lastBuildKey)
+            defaults.set(current - 1, forKey: lastRunBuildKey)
+        }
+        fetchList(forceRefresh: true) { [weak self, weak presenter] list in
+            guard let self = self, let presenter = presenter,
+                  let list = list else { return }
+            self.tryPresent(list: list, from: presenter)
+        }
+    }
+
     /// 启动时调用（chrome viewDidAppear veil 已去时、veil 揭开完成时各一处；
     /// 拉取每进程只发一次，重复调用直接用缓存再试呈现）。
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
