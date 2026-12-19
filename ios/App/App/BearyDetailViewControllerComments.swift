@@ -287,7 +287,9 @@ extension BearyDetailViewController {
     /// 文字从图标后开始；单张，选完在胶囊内左上出 56 缩略图预览（可移除），
     /// 点发送时压缩落盘拿哈希再建本地评论；GIF 钮仍不加。
     /// 输入框按搜索框口径（2026-12-06 Li 定）：capped 16、灰占位；底色
-    /// 2026-12-16 Li 定改官方液态玻璃（BearyGlass 中性 tint，不自绘实色）。
+    /// 2026-12-16 Li 定改官方液态玻璃，2026-12-20 Li 选 A 版去 tint
+    /// （中性 tint 与页面同色把胶囊压得比背景还黑）；主路径无 tint
+    /// 玻璃，回退路径（低版本/减透明度）合成系统填充色。
     /// 胶囊底色是独立一层，包住预览区＋输入行＋发送钮（2026-12-16 Li 定
     /// 图片与发送都进胶囊）：没图一行高 44、圆角半高 22；有图胶囊长高，
     /// 发送钮贴胶囊右下与输入行对齐。条本身不另画底色＋分隔线。
@@ -442,10 +444,9 @@ extension BearyDetailViewController {
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
-        // 评论胶囊按压放大形变（2026-12-19 Li 报）：玻璃是独立背景层、
-        // 触摸落在输入框／钮上，官方玻璃形变到不了，整条回复条挂
-        // 触摸跟踪驱动放大（见 bearyAddGlassCapsulePressFeedback）。
-        commentReplyBar.bearyAddGlassCapsulePressFeedback()
+        // 按压放大已删（2026-12-20 Li 选 A 版原生口径）：玻璃是独立
+        // 背景层、触摸落在输入框／钮上，interactive 形变到不了背板，
+        // 不再自写触摸跟踪放大冒充官方形变。
         BearyMotion.setHidden(true, on: commentReplyBar)
         restoreCommentDraft()
         updateCommentSendButton()
