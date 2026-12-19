@@ -78,6 +78,18 @@ enum BearySyncOutbox {
         return earliest
     }
 
+    /// 日记腿成功收尾后剩余 save 项的处置（纯函数，单测直测）：
+    /// 仍在本地待推集合（localOnly 非只留本机）里、却没被本轮
+    /// 拉回确认的 = unconfirmed（推不出去，不能假报已同步）；
+    /// 已不在本地待推集合的 = stale（条目已删／已转只留本机／
+    /// 残留登记），摘表自愈，不再让「几篇等待同步」永久挂着。
+    static func remainingSaveDisposition(
+        remainingSaveIds: Set<String>, localPendingIds: Set<String>
+    ) -> (stale: Set<String>, unconfirmed: Set<String>) {
+        (stale: remainingSaveIds.subtracting(localPendingIds),
+         unconfirmed: remainingSaveIds.intersection(localPendingIds))
+    }
+
     // MARK: - 读写（锁内读-改-写，文件小、原子写）
 
     static func load(accountId: Int) -> [Item] {

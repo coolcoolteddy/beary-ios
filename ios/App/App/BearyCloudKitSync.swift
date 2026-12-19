@@ -669,6 +669,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var pullTask: Task<Void, Error>?
     private var pullGeneration = 0
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
+    /// sendPending 串行队列：各腿并发调用时后到者排队等前一轮
+    /// 发完，再查待发集决定是否再发（不合流到在途发送——后入队
+    /// 的记录可能没被那轮带走，合流会假报已发）。
+    private let sendQueue = BearyAsyncSerialQueue()
 
     /// uploadMedia / uploadMediaFile 记下的图宽高（key -> [w, h]）：
     /// 发布流里图先传后发，publishEntry 拿到的 Entry 本身不带 imgDims，
@@ -862,17 +866,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     /// 发掉待发集；发完检查本批的失败记录，有失败即抛（调用方按失败走）。
-    /// 发之前未入队的改动不归本调用管。
+    /// 串行化（2026-12-19 真机假成功根因之一）：日记／回收站／收藏／
+    /// profile 等腿并发调用时，此前各自清 lastSendErrors 并发
+    /// engine.sendChanges()，失败集互相覆盖竞态；现经 sendQueue
+    /// 一轮一轮发，后到者在轮到自己时重查 hasPendingChanges，
+    /// 待发已被前一轮带走即直接返回、还有（含前一轮期间新入队
+    /// 的）再发一轮。lastSendErrors 只在实际发送内清。
     private func sendPending() async throws {
-        try await ensureEngine()
-        guard let engine = stateLock.withLock({ engine }) else { return }
-        guard hasPendingChanges() else { return }
-        try requireEncryptionKeyForPendingSaves()
-        // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
-        stateLock.withLock { lastSendErrors = [:] }
-        try await engine.sendChanges()
-        if let error = stateLock.withLock({ lastSendErrors.values.first }) {
-            throw error
+        try await sendQueue.run { [self] in
+            try await ensureEngine()
+            guard let engine = stateLock.withLock({ engine }) else { return }
+            guard hasPendingChanges() else { return }
+            try requireEncryptionKeyForPendingSaves()
+            // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
+            stateLock.withLock { lastSendErrors = [:] }
+            try await engine.sendChanges()
+            if let error = stateLock.withLock({ lastSendErrors.values.first }) {
+                throw error
+            }
         }
     }
 
@@ -2494,5 +2505,26 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             guard let self else { return nil }
             return stateLock.withLock { self.pendingSaves[recordID] }
         }
+    }
+}
+
+/// async 串行队列（FIFO 互斥）：后入队的操作等前一个完成
+/// （成败都算）才跑，不合流、不丢弃。纯逻辑，单测直测；
+/// 操作内部不得再入队同一队列（会等自己）。
+final class BearyAsyncSerialQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tail: Task<Void, Never>?
+
+    func run<T>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        let task: Task<T, Error> = lock.withLock {
+            let previous = tail
+            let created = Task<T, Error> {
+                if let previous { await previous.value }
+                return try await operation()
+            }
+            tail = Task { _ = try? await created.value }
+            return created
+        }
+        return try await task.value
     }
 }

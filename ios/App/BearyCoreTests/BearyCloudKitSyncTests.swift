@@ -393,6 +393,59 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertNil(sync.lastCombinedSyncDate())
         XCTAssertEqual(sync.currentRoadKind, .local)
     }
+
+    // MARK: - sendPending 串行化 + 剩余 save 处置（2026-12-19 假成功修复）
+
+    func testAsyncSerialQueueRunsFIFOWithoutOverlap() async {
+        let queue = BearyAsyncSerialQueue()
+        let recorder = SerialRecorder()
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<5 {
+                group.addTask {
+                    _ = try? await queue.run {
+                        await recorder.begin(index)
+                        try? await Task.sleep(nanoseconds: 20_000_000)
+                        await recorder.end(index)
+                    }
+                }
+            }
+        }
+        let events = await recorder.events
+        // 不重叠：每个 begin 的下一事件必是同 index 的 end。
+        XCTAssertEqual(events.count, 10)
+        for pair in stride(from: 0, to: events.count, by: 2) {
+            XCTAssertTrue(events[pair].hasPrefix("begin-"), "\(events)")
+            XCTAssertEqual(events[pair + 1],
+                           "end-" + String(events[pair].dropFirst("begin-".count)))
+        }
+    }
+
+    func testAsyncSerialQueueFailureDoesNotBlockNext() async {
+        let queue = BearyAsyncSerialQueue()
+        do {
+            _ = try await queue.run { throw NSError(domain: "test", code: 1) }
+            XCTFail("expected throw")
+        } catch {}
+        let value = try? await queue.run { 42 }
+        XCTAssertEqual(value, 42)
+    }
+
+    func testRemainingSaveDisposition() {
+        let disposition = BearySyncOutbox.remainingSaveDisposition(
+            remainingSaveIds: ["a", "b", "c"], localPendingIds: ["b", "d"])
+        XCTAssertEqual(disposition.stale, ["a", "c"])
+        XCTAssertEqual(disposition.unconfirmed, ["b"])
+        let empty = BearySyncOutbox.remainingSaveDisposition(
+            remainingSaveIds: [], localPendingIds: ["b"])
+        XCTAssertTrue(empty.stale.isEmpty && empty.unconfirmed.isEmpty)
+    }
+
+}
+
+private actor SerialRecorder {
+    private(set) var events: [String] = []
+    func begin(_ index: Int) { events.append("begin-\(index)") }
+    func end(_ index: Int) { events.append("end-\(index)") }
 }
 
 // MARK: - Stub iCloud transport (in-memory entries, no CloudKit)
