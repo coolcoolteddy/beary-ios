@@ -153,7 +153,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.budgetExceeded != true) {
+            if result == nil || (result?.entries.isEmpty == true && result?.budgetExceeded != true && result?.extractionIncomplete != true) {
                 result?.cleanupTempFiles()
                 let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -172,9 +172,10 @@ final class BearyDiaryImportCoordinator: NSObject {
                     return
                 }
                 if let result = result, !result.entries.isEmpty {
-                    if result.budgetExceeded {
-                        // 部分内容因全局预算超限未解出：先明说再进预览，
-                        // 不让用户以为整包都认全了。
+                    if result.budgetExceeded || result.extractionIncomplete {
+                        // 部分内容因超限／损坏未解出：先明说再进预览，
+                        // 不让用户以为整包都认全了。损坏口径优先于
+                        // 超限口径（两者同现时「没解开」仍属实）。
                         guard presenter.presentedViewController == nil else {
                             result.cleanupTempFiles()
                             self.resetDiaryImportState()
@@ -183,7 +184,9 @@ final class BearyDiaryImportCoordinator: NSObject {
                         BearyConfirmSheet.show(
                             from: presenter,
                             title: NSLocalizedString("settings.import.budget_exceeded_title", comment: ""),
-                            message: NSLocalizedString("settings.import.budget_exceeded_partial", comment: ""),
+                            message: NSLocalizedString(result.extractionIncomplete
+                                ? "settings.import.extraction_incomplete_partial"
+                                : "settings.import.budget_exceeded_partial", comment: ""),
                             actions: [
                                 BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.budget_exceeded_continue", comment: ""), style: .default, handler: { [weak self] in
                                     self?.presentImportPreview(result: result, accountId: accountId)
@@ -203,10 +206,12 @@ final class BearyDiaryImportCoordinator: NSObject {
                     self.presentImportPreview(result: result, accountId: accountId)
                     return
                 }
-                if let result = result, result.budgetExceeded {
+                if let result = result, result.budgetExceeded || result.extractionIncomplete {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
-                    self.presenter?.showToast(message: NSLocalizedString("settings.import.budget_exceeded", comment: ""))
+                    self.presenter?.showToast(message: NSLocalizedString(result.extractionIncomplete
+                        ? "settings.import.extraction_incomplete"
+                        : "settings.import.budget_exceeded", comment: ""))
                     return
                 }
                 // 认出榴莲库却一篇都没有：说清是库里没可导的篇，
