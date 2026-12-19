@@ -171,6 +171,16 @@ struct Entry: Codable {
     var faceLockedAt: Int?
     /// 上锁判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isArchived 同口径）。
     var isFaceLocked: Bool { faceLocked == 1 }
+    /// 小组件内容可见（回访／那年今日／摘录／缩略图）：上锁、暗格、示例
+    /// 一律不进，内容不露（2026-12-19 补回归测，口径与写盘方原过滤一致）。
+    var isWidgetContentVisible: Bool {
+        !isFaceLocked && !isArchived && !["sample-1", "sample-2", "sample-3"].contains(id ?? "")
+    }
+    /// 小组件统计可计（热力／篇数／连续）：上锁计入只计篇数日期不露正文
+    /// （2026-12-19 Li 定），暗格、占位、示例不计。
+    var isWidgetCountable: Bool {
+        !isArchived && placeholder != true && !["sample-1", "sample-2", "sample-3"].contains(id ?? "")
+    }
     /// 只留在这台手机（2026-12-09 暗格）：纯本地标记，服务端没有这列；
     /// convertFromSnakeCase 直解（device_only），服务端回包不带即 nil。
     /// 打开后这篇不同步到其他设备；同步合并与落盘时以本地值为准，
