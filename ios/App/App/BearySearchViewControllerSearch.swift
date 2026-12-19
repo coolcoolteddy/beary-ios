@@ -181,14 +181,7 @@ extension BearySearchViewController {
     }
 
     func showInitialState() {
-        // 网页 init 态：放大镜圆 + 仅登录态一句“你的私密日记只有你自己能搜到”。
-        let sub: String?
-        if SessionManager.shared.isLoggedIn {
-            sub = NSLocalizedString("search.private_only_you", comment: "")
-        } else {
-            sub = nil
-        }
-        showState(title: nil, sub: sub, showRetry: false, loading: false)
+        showState(title: nil, sub: nil, showRetry: false, loading: false)
         // Q9：初始态补最近搜索（无记录时整区隐藏）。
         renderRecentSearches()
         // 开发者模式强制态（仅内存）：初始态即按强制态渲染。
