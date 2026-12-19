@@ -216,15 +216,15 @@ extension BearyLANSync {
             let avatarData = (payload["avatarDataBase64"] as? String)
                 .flatMap { Data(base64Encoded: $0) }
             if payload["phase"] as? String == "negotiate" {
-                // 协商阶段（切片 2 表情字节、切片 3 评论图字节共用）：
-                // 只算合并预览、不落记录。wantHashes＝合并后活表情／
+                // 协商阶段（评论图字节）：
+                // 只算合并预览、不落记录。wantHashes＝合并后
                 // 活评论图里本机缺字节、对方有字节的，对方随后走
                 // 媒体会话逐份推（整库内联会爆 16MB 帧上限）；
                 // offerHashes＝本机有字节、对方缺的，对方逐份
                 // fetchProfileAsset 拉。字节都落盘验哈希后，对方再发
                 // commit 阶段正式合并——先字节、后记录。旧对端不发
-                // phase，走下面 commit 旧路；旧对端 present 清单只含
-                // 表情哈希时评论图走 offer 拉取照常补齐。
+                // phase，走下面 commit 旧路；旧对端 present 清单含
+                // 已删的表情哈希时自然忽略，评论图走 offer 拉取照常补齐。
                 // 本机集走外发过滤（只留本机篇评论不进预览与清单）。
                 let present = Set(payload["presentEmojiHashes"] as? [String] ?? [])
                 let localSet = BearyProfileAssetsStore.syncSet(accountId: accountId)
@@ -233,8 +233,7 @@ extension BearyLANSync {
                     reply(to: message, payload: nil, errorCode: "failed", on: connection)
                     return
                 }
-                let assetHashes = Array(Set(
-                    merged.liveEmojis.map { $0.hash } + merged.liveCommentImageHashes)).sorted()
+                let assetHashes = merged.liveCommentImageHashes
                 let want = assetHashes.filter {
                     present.contains($0) && !BearyProfileAssetsStore.hasAssetData(forHash: $0)
                 }

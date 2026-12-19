@@ -610,10 +610,6 @@ final class BearyInlineGIFOverlay: NSObject {
     private var lastSignature: String = ""
     private var lastWidth: CGFloat = 0
     private var visible: Bool = true
-    /// 长按 GIF 时的回调（randKey → 调用方弹“添加表情”）；读屏
-    /// “添加到我的表情”自定义操作（第 25 轮 70 项）走同一回调。
-    var onLongPressGIF: ((String) -> Void)?
-
     override init() {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
@@ -673,12 +669,11 @@ final class BearyInlineGIFOverlay: NSObject {
         }
     }
 
-    /// 绑 label + 本篇 images 里的 key + 长按回调；调后即按当前 attributedText 贴图。
+    /// 绑 label + 本篇 images 里的 key；调后即按当前 attributedText 贴图。
     /// 宽变或文本重建后重复调（同一 label + 同一批 key 时不重置签名，
     /// update 内部按文本/宽度签名短路；换篇/换 key 时重置，强制重算矩形）。
-    func attach(to label: UILabel, gifKeys: [String], onLongPressGIF: ((String) -> Void)? = nil) {
-        self.onLongPressGIF = onLongPressGIF
-        // UILabel 默认不收触摸：覆盖层上的长按手势须先开交互（label 本身无
+    func attach(to label: UILabel, gifKeys: [String]) {
+        // UILabel 默认不收触摸：覆盖层读屏入口须先开交互（label 本身无
         // 手势、不拦点按与滚动，卡片行选、详情滚动都不受影响）。
         label.isUserInteractionEnabled = true
         if self.label !== label || self.gifKeys != gifKeys {
@@ -696,8 +691,7 @@ final class BearyInlineGIFOverlay: NSObject {
     /// 同一批 key 时不重置签名，update 内部按文本／宽度签名短路）。
     /// 与 label 版不同：不改 textView 的交互（它本身收触摸），覆盖视图
     /// 不收触摸、不挂手势，点按／选区／滚动全落到 textView 本身。
-    func attach(to textView: UITextView, gifKeys: [String], onLongPressGIF: ((String) -> Void)? = nil) {
-        self.onLongPressGIF = onLongPressGIF
+    func attach(to textView: UITextView, gifKeys: [String]) {
         if self.textView !== textView || self.gifKeys != gifKeys {
             self.label = nil
             self.textView = textView
@@ -792,9 +786,6 @@ final class BearyInlineGIFOverlay: NSObject {
             view.isUserInteractionEnabled = true
             view.frame = rect
             applyOverlayImage(to: view, rand: rand)
-            let press = UILongPressGestureRecognizer(target: self, action: #selector(overlayLongPressed(_:)))
-            press.minimumPressDuration = 0.5
-            view.addGestureRecognizer(press)
             applyGIFAccessibility(to: view, rand: rand, index: offset + 1)
             label.addSubview(view)
             views[id] = view
@@ -930,26 +921,11 @@ final class BearyInlineGIFOverlay: NSObject {
         return parts.joined(separator: "#")
     }
 
-    @objc private func overlayLongPressed(_ sender: UILongPressGestureRecognizer) {
-        guard sender.state == .began, let view = sender.view else { return }
-        for (id, candidate) in views where candidate === view {
-            let rand = id.components(separatedBy: "#").first ?? ""
-            if !rand.isEmpty { onLongPressGIF?(rand) }
-            return
-        }
-    }
-
-    /// 第 25 轮 70 项：正文 GIF 附件的读屏入口——按正文顺序编号区分，
-    /// “添加到我的表情”自定义操作与长按同一路（弹确认底 sheet 再入库）。
+    /// 正文 GIF 附件的读屏入口——按正文顺序编号区分。
     private func applyGIFAccessibility(to view: UIImageView, rand: String, index: Int) {
         view.isAccessibilityElement = true
         view.accessibilityLabel = String(format: NSLocalizedString("emote_picker.gif_indexed_accessibility", comment: ""), index)
         view.accessibilityTraits = [.image]
-        view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("emote_picker.add_to_my_emotes", comment: "")) { [weak self] _ in
-            guard let self = self, !rand.isEmpty else { return false }
-            self.onLongPressGIF?(rand)
-            return true
-        }]
     }
 
     /// 用 NSLayoutManager 按 label 实际排版算 GIF 附件矩形（label 坐标系）；

@@ -52,7 +52,7 @@ enum BearyCloudKitRecord {
     private static let plaintextIdentityFields: Set<String> = [
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
-        "avatarHash", "avatarUpdatedAt", "emojiHashes", "commentHashes", "coverHash",
+        "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
 
     /// 敏感字段整包写入：开启加密编 JSON -> 容器 -> encPayload，
@@ -675,8 +675,8 @@ enum BearyCloudKitRecord {
     /// 全集 -> CKRecord：整集编 JSON 字符串进 payload（字段增减靠
     /// BearyProfileAssetsSet 的容缺解码，不逐字段建列）；avatarHash
     /// 单独存一份供引擎判定要不要挂 asset／拉回后落哪份字节；
-    /// emojiHashes/emojiAssets、commentHashes/commentAssets 两组
-    /// 平行列表（同序同长）分别载表情与评论图字节。编不出来时返回 nil。
+    /// commentHashes/commentAssets 平行列表（同序同长）载评论图字节。
+    /// 编不出来时返回 nil。
     static func record(forProfileAssets set: BearyProfileAssetsSet, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
         guard let payload = jsonString(for: set) else { return nil }
         let record = CKRecord(
@@ -685,8 +685,6 @@ enum BearyCloudKitRecord {
         writeFields(["payload": payload], into: record)
         if let hash = set.avatar.hash { record["avatarHash"] = hash as CKRecordValue }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
-        let emojiHashes = set.liveEmojis.map { $0.hash }.sorted()
-        if !emojiHashes.isEmpty { record["emojiHashes"] = emojiHashes as CKRecordValue }
         if !set.liveCommentImageHashes.isEmpty {
             record["commentHashes"] = set.liveCommentImageHashes as CKRecordValue
         }
@@ -707,8 +705,10 @@ enum BearyCloudKitRecord {
         }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
         if set.avatar.hash == nil { record["avatarAsset"] = nil }
-        // emoji/comment 两组哈希／asset 的对齐与保全由引擎 attach 时做
-        // （本机缺字节的表情要保留镜像上已有的 asset，不在这里清）。
+        // 已删自定义表情的旧云端字段就地清掉，不留残留字节。
+        record["emojiHashes"] = nil
+        record["emojiAssets"] = nil
+        // comment 哈希／asset 的对齐与保全由引擎 attach 时做。
     }
 
     /// CKRecord -> 全集。类型不对、payload 缺失／解不出时返回 nil。
