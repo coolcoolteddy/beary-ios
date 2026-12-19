@@ -428,6 +428,53 @@ enum BearyLANPairingPolicy {
     }
 }
 
+// MARK: - Pairing QR payload (pure logic, unit-tested)
+
+/// What the display side's QR code carries: the same 6-digit code shown
+/// under it, plus the display device's name so the joiner can pick the
+/// matching browsed endpoint without typing. No new secret and no
+/// protocol change -- scanning is typing by camera, and the code keeps
+/// its 5-minute life, 5-attempt cap and backoff. The name is only a
+/// selector hint (Bonjour service names are not authenticated); with
+/// several same-named endpoints the joiner must still pick by hand.
+struct BearyLANPairingQRPayload: Equatable {
+    var code: String
+    var deviceName: String?
+
+    static let scheme = "beary-pair"
+    static let host = "v1"
+
+    var encoded: String {
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = Self.host
+        var items = [URLQueryItem(name: "code", value: code)]
+        if let deviceName, !deviceName.isEmpty {
+            items.append(URLQueryItem(name: "name", value: deviceName))
+        }
+        components.queryItems = items
+        return components.string ?? ""
+    }
+
+    /// Parses a scanned string; nil for anything that is not a Beary
+    /// pairing code (other QR codes, malformed codes, future versions).
+    static func decode(_ text: String) -> BearyLANPairingQRPayload? {
+        guard let components = URLComponents(string: text),
+              components.scheme == scheme,
+              components.host == host,
+              let items = components.queryItems,
+              let code = items.first(where: { $0.name == "code" })?.value,
+              BearyLANPairingPolicy.isWellFormedCode(code) else {
+            return nil
+        }
+        let name = items.first(where: { $0.name == "name" })?.value
+        return BearyLANPairingQRPayload(
+            code: code,
+            deviceName: (name?.isEmpty == false) ? name : nil
+        )
+    }
+}
+
 // MARK: - Pairing result
 
 /// A completed pairing. awaitingSyncConfirmation is always true: pairing

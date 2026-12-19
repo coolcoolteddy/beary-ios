@@ -315,6 +315,11 @@ final class BearyLANSyncViewModel {
     private(set) var onlinePeerIDs: Set<String> = []
     private(set) var selectedJoinEndpoint: BearyLANPairingEndpoint?
 
+    /// A scanned pairing code waiting for its device to be browsed.
+    /// Cleared on cancel and once a join attempt starts, so a failed
+    /// attempt never auto-retries against the attempt cap.
+    private var pendingScannedPairing: BearyLANPairingQRPayload?
+
     /// 路由片喂的 LAN 同步进度（0…1）：未接前为 nil，状态行不带百分比。
     var lanSyncProgress: Double?
 
@@ -501,6 +506,15 @@ final class BearyLANSyncViewModel {
         pairingManager.currentCode
     }
 
+    /// 亮码页二维码载荷：现行 6 位码＋本机设备名，扫码即输码。
+    var currentDisplayQRPayload: String? {
+        guard let code = pairingManager.currentCode else { return nil }
+        return BearyLANPairingQRPayload(
+            code: code.code,
+            deviceName: pairingManager.localDeviceName
+        ).encoded
+    }
+
     // MARK: - 加入方：找设备、输码
 
     func startJoining() {
@@ -532,6 +546,7 @@ final class BearyLANSyncViewModel {
     func cancelJoining() {
         switch flow {
         case .browsingJoin, .enteringCode, .joining, .failed:
+            pendingScannedPairing = nil
             stopJoinBrowser()
             flow = .idle
             emitStateChanged()
@@ -564,6 +579,7 @@ final class BearyLANSyncViewModel {
         }
         flow = .enteringCode(endpoints: endpoints)
         emitStateChanged()
+        joinPendingScannedPairingIfMatched(endpoints: endpoints)
     }
 
     private func updateJoinEndpoints(_ endpoints: [BearyLANPairingEndpoint]) {
@@ -573,6 +589,52 @@ final class BearyLANSyncViewModel {
         }
         flow = .enteringCode(endpoints: endpoints)
         emitStateChanged()
+        joinPendingScannedPairingIfMatched(endpoints: endpoints)
+    }
+
+    /// 扫码配对：码已扫到，设备名唯一对上已浏览到的设备即选中并配对
+    /// （与输满 6 位自动提交同口径）；还没浏览到就先记下，浏览到同名
+    /// 设备时自动配对；同名多台不自动选，留给用户点选后输码/再扫。
+    /// 浏览已超时失败时先重开一轮浏览，不让扫码等死。
+    func applyScannedPairing(_ payload: BearyLANPairingQRPayload) {
+        switch flow {
+        case .browsingJoin:
+            pendingScannedPairing = payload
+        case .enteringCode(let endpoints):
+            pendingScannedPairing = payload
+            joinPendingScannedPairingIfMatched(endpoints: endpoints)
+        case .failed:
+            flow = .idle
+            startJoining()
+            pendingScannedPairing = payload
+        default:
+            break
+        }
+    }
+
+    private func joinPendingScannedPairingIfMatched(endpoints: [BearyLANPairingEndpoint]) {
+        guard let pending = pendingScannedPairing else { return }
+        let matched: BearyLANPairingEndpoint?
+        if let name = pending.deviceName {
+            let sameName = endpoints.filter { $0.deviceName == name }
+            matched = sameName.count == 1 ? sameName[0] : nil
+            if sameName.count > 1 {
+                // 同名多台：名字分不出是哪台，不自动选也不自动配对。
+                pendingScannedPairing = nil
+                return
+            }
+        } else if endpoints.count > 1 {
+            // 无设备名且多台：同样分不出是哪台，清掉待配对，
+            // 防之后只剩一台时自动配到另一台设备上。
+            pendingScannedPairing = nil
+            return
+        } else {
+            matched = endpoints.count == 1 ? endpoints[0] : nil
+        }
+        guard let matched else { return }
+        pendingScannedPairing = nil
+        selectedJoinEndpoint = matched
+        join(code: pending.code)
     }
 
     func selectJoinEndpoint(_ endpoint: BearyLANPairingEndpoint) {
@@ -600,6 +662,7 @@ final class BearyLANSyncViewModel {
             emitStateChanged()
             return
         }
+        pendingScannedPairing = nil
         stopJoinBrowser()
         flow = .joining(endpoint: endpoint)
         emitStateChanged()

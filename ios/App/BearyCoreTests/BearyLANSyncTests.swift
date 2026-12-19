@@ -215,6 +215,19 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode(""))
     }
 
+    func testQRPayloadRoundTripAndRejectsForeignCodes() {
+        let payload = BearyLANPairingQRPayload(code: "004217", deviceName: "Li's iPad & Co")
+        XCTAssertEqual(BearyLANPairingQRPayload.decode(payload.encoded), payload)
+        let noName = BearyLANPairingQRPayload(code: "123456", deviceName: nil)
+        XCTAssertEqual(BearyLANPairingQRPayload.decode(noName.encoded), noName)
+        XCTAssertNil(BearyLANPairingQRPayload.decode("https://example.com"))
+        XCTAssertNil(BearyLANPairingQRPayload.decode("beary-pair://v2?code=123456"))
+        XCTAssertNil(BearyLANPairingQRPayload.decode("beary-pair://v1?code=12345"))
+        XCTAssertNil(BearyLANPairingQRPayload.decode("beary-pair://v1?code=12345a"))
+        XCTAssertNil(BearyLANPairingQRPayload.decode("123456"))
+        XCTAssertNil(BearyLANPairingQRPayload.decode(""))
+    }
+
     func testCodeExpiresAfterFiveMinutes() {
         let manager = makeManager(peerId: "expiry-peer")
         let now = Date()

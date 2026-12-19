@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreImage
 import UIKit
 
 // ===== 局域网同步设置专页（LAN piece 3）=====
@@ -1070,12 +1072,18 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let statusLabel = UILabel()
+    private let qrContainer = UIView()
+    private let qrImageView = UIImageView()
     private let codeLabel = UILabel()
     private let failuresLabel = UILabel()
     private let endpointStack = UIStackView()
     private let codeField = UITextField()
     private var fieldContainer: BearyInputContainer?
     private let buttonStack = UIStackView()
+    private let scanButton = BearyButton.make(
+        style: .secondaryOutline(.regular),
+        title: NSLocalizedString("settings.lan_sync.scan_action", comment: "")
+    )
     private let actionButton = BearyButton.sheetPrimary()
 
     init(mode: Mode, viewModel: BearyLANSyncViewModel) {
@@ -1124,6 +1132,26 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         statusLabel.numberOfLines = 0
         contentStack.addArrangedSubview(statusLabel)
 
+        // 二维码：黑白固定色（深色下也要能扫），白底留静区；
+        // 载荷就是下方 6 位码＋设备名，扫码即输码。
+        qrImageView.translatesAutoresizingMaskIntoConstraints = false
+        qrImageView.backgroundColor = .white
+        qrImageView.layer.cornerRadius = BearyCorners.groupedCard
+        qrImageView.layer.masksToBounds = true
+        qrImageView.contentMode = .scaleAspectFit
+        qrImageView.isAccessibilityElement = true
+        qrImageView.accessibilityLabel = NSLocalizedString("settings.lan_sync.code_title", comment: "")
+        qrContainer.translatesAutoresizingMaskIntoConstraints = false
+        qrContainer.addSubview(qrImageView)
+        contentStack.addArrangedSubview(qrContainer)
+        NSLayoutConstraint.activate([
+            qrImageView.widthAnchor.constraint(equalToConstant: 180),
+            qrImageView.heightAnchor.constraint(equalTo: qrImageView.widthAnchor),
+            qrImageView.centerXAnchor.constraint(equalTo: qrContainer.centerXAnchor),
+            qrImageView.topAnchor.constraint(equalTo: qrContainer.topAnchor),
+            qrImageView.bottomAnchor.constraint(equalTo: qrContainer.bottomAnchor),
+        ])
+
         codeLabel.translatesAutoresizingMaskIntoConstraints = false
         codeLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 34, weight: .bold)
         codeLabel.adjustsFontForContentSizeCategory = true
@@ -1162,11 +1190,27 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         self.fieldContainer = fieldContainer
         contentStack.addArrangedSubview(fieldContainer)
 
+        // 扫一扫：输码的快捷路，扫到即填码选设备；扫不到仍可输码。
+        scanButton.translatesAutoresizingMaskIntoConstraints = false
+        if let scanImage = BearyIconImages.image(named: "icon_scan", pointSize: 24) {
+            scanButton.setImage(scanImage, for: .normal)
+            scanButton.tintColor = BearyColors.ink
+            scanButton.imageEdgeInsets = UIEdgeInsets(
+                top: 0, left: -BearySpace.sm, bottom: 0, right: BearySpace.sm
+            )
+        }
+        scanButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.scan_action", comment: "")
+        scanButton.addTarget(self, action: #selector(scanTapped), for: .touchUpInside)
+        scanButton.bearyAddPressFeedback()
+        contentStack.addArrangedSubview(scanButton)
+
         // 初始显隐（refresh 再按 flow 校）：亮码态藏状态行与输入框，
         // 输码态藏大码与失败次数。
         contentStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         contentStack.setCustomSpacing(BearySpace.sm, after: codeLabel)
         statusLabel.isHidden = mode == .display
+        qrContainer.isHidden = mode == .join
+        scanButton.isHidden = mode == .display
         codeLabel.isHidden = mode == .join
         failuresLabel.isHidden = true
         fieldContainer.isHidden = mode == .display
@@ -1309,6 +1353,9 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         case .codeVoided:
             dismissWithEvent(.voided)
         case .showingCode(let code, let failures):
+            qrContainer.isHidden = false
+            qrImageView.image = viewModel.currentDisplayQRPayload.flatMap(Self.qrImage(payload:))
+            scanButton.isHidden = true
             codeLabel.isHidden = false
             codeLabel.text = code
             // 读屏逐位分组朗读（3+3），防整串数字连读听错；视觉文本不变。
@@ -1328,6 +1375,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             fieldContainer?.isHidden = true
             endpointStack.isHidden = true
         case .browsingJoin:
+            qrContainer.isHidden = true
+            scanButton.isHidden = false
             rebuildEndpointRows(endpoints: [])
             codeLabel.isHidden = true
             failuresLabel.isHidden = true
@@ -1336,6 +1385,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
             actionButton.setEnabledVisual(false)
         case .enteringCode(let endpoints):
+            qrContainer.isHidden = true
+            scanButton.isHidden = false
             rebuildEndpointRows(endpoints: endpoints)
             codeLabel.isHidden = true
             failuresLabel.isHidden = true
@@ -1357,6 +1408,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
             updatePairButtonState()
         case .joining:
+            qrContainer.isHidden = true
+            scanButton.isHidden = true
             rebuildEndpointRows(endpoints: [])
             codeLabel.isHidden = true
             failuresLabel.isHidden = true
@@ -1364,6 +1417,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             statusLabel.text = NSLocalizedString("settings.lan_sync.joining", comment: "")
             actionButton.setEnabledVisual(false)
         case .failed(let failure):
+            qrContainer.isHidden = true
+            scanButton.isHidden = false
             rebuildEndpointRows(endpoints: [])
             codeLabel.isHidden = true
             failuresLabel.isHidden = true
@@ -1457,6 +1512,67 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         }
     }
 
+    // MARK: - 扫码
+
+    /// 二维码图：CIQRCodeGenerator 原生生成，放大不插值保锐边。
+    private static func qrImage(payload: String) -> UIImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(payload.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    @objc private func scanTapped() {
+        guard AVCaptureDevice.default(for: .video) != nil else {
+            BearyToast.show(
+                in: view,
+                message: NSLocalizedString("settings.lan_sync.scan_camera_denied", comment: "")
+            )
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            presentScanner()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if granted {
+                        self.presentScanner()
+                    } else {
+                        self.showCameraDenied()
+                    }
+                }
+            }
+        default:
+            showCameraDenied()
+        }
+    }
+
+    private func showCameraDenied() {
+        BearyToast.show(
+            in: view,
+            message: NSLocalizedString("settings.lan_sync.scan_camera_denied", comment: "")
+        )
+    }
+
+    private func presentScanner() {
+        codeField.resignFirstResponder()
+        let scanner = BearyLANPairingScannerViewController()
+        scanner.modalPresentationStyle = .fullScreen
+        scanner.onScanned = { [weak self] payload in
+            guard let self else { return }
+            self.codeField.text = payload.code
+            self.viewModel.applyScannedPairing(payload)
+            self.refresh()
+        }
+        present(scanner, animated: BearyMotion.animated(true))
+    }
+
     // MARK: - 亮码过期
 
     private func isDisplayCodeExpired() -> Bool {
@@ -1527,5 +1643,124 @@ extension BearyLANPairingSheetViewController: UITextFieldDelegate {
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         actionTapped()
         return false
+    }
+}
+
+
+// MARK: - 扫码页（全屏取景，扫到 Beary 配对码即回）
+
+/// 扫码页：AVFoundation 原生识别二维码，只认 Beary 配对载荷；
+/// 非配对码轻提示继续扫，取消即回输码 sheet，输码路不受影响。
+final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+
+    var onScanned: ((BearyLANPairingQRPayload) -> Void)?
+
+    private let session = AVCaptureSession()
+    /// 启停同一串行队列：快速取消时 stop 排在 start 之后，
+    /// 不会出现页面已消失会话才启动、或启停并发乱序。
+    private let sessionQueue = DispatchQueue(label: "com.beary.lan-pairing-scanner", qos: .userInitiated)
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var resolved = false
+    private let hintLabel = UILabel()
+    private let cancelButton = BearyButton.sheetPrimary()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel.font = BearyDynamicType.secondaryFont()
+        hintLabel.textColor = .white
+        hintLabel.textAlignment = .center
+        hintLabel.numberOfLines = 0
+        hintLabel.text = NSLocalizedString("settings.lan_sync.scan_hint", comment: "")
+        view.addSubview(hintLabel)
+
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        cancelButton.accessibilityLabel = NSLocalizedString("common.cancel", comment: "")
+        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        cancelButton.bearyAddPressFeedback()
+        view.addSubview(cancelButton)
+
+        NSLayoutConstraint.activate([
+            hintLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            hintLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            hintLabel.bottomAnchor.constraint(equalTo: cancelButton.topAnchor, constant: -BearySpace.lg),
+            cancelButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            cancelButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            cancelButton.bottomAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -BearySpace.lg
+            ),
+        ])
+        startSession()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        sessionQueue.async { [session] in
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
+    }
+
+    private func startSession() {
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            return
+        }
+        session.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else { return }
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: .main)
+        output.metadataObjectTypes = [.qr]
+
+        let preview = AVCaptureVideoPreviewLayer(session: session)
+        preview.videoGravity = .resizeAspectFill
+        preview.frame = view.bounds
+        view.layer.insertSublayer(preview, at: 0)
+        previewLayer = preview
+
+        sessionQueue.async { [session] in
+            session.startRunning()
+        }
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard !resolved,
+              let object = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let text = object.stringValue else {
+            return
+        }
+        guard let payload = BearyLANPairingQRPayload.decode(text) else {
+            hintLabel.text = NSLocalizedString("settings.lan_sync.scan_invalid", comment: "")
+            return
+        }
+        resolved = true
+        let handler = onScanned
+        dismiss(animated: BearyMotion.animated(true)) {
+            handler?(payload)
+        }
+    }
+
+    @objc private func cancelTapped() {
+        // 取消即终态：先封死扫码回调，dismiss 动画期间扫到的码
+        // 不再触发配对，取消与扫码成功互斥。
+        resolved = true
+        onScanned = nil
+        dismiss(animated: BearyMotion.animated(true))
     }
 }

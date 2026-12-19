@@ -153,7 +153,7 @@ def main():
                 continue  # interpolated / escaped: covered by family expansion
             if not LITERAL_RE.match(literal):
                 continue
-            # Three narrow exclusions, all verified against real code:
+            # Four narrow exclusions, all verified against real code:
             # - concatenation fragment: "icon_wx_" + weatherKey is a prefix,
             #   not a set name (a complete name is never followed by +).
             # - enum raw value: case emoteChirp = "emote_chirp" is a sound
@@ -162,11 +162,16 @@ def main():
             #   CALayer.add(_:forKey:) / removeAnimation(forKey:) is a
             #   CAAnimation key, never an image set name (BearyLoadingUX
             #   "beary-dot-bounce" / "beary-shimmer-sweep", #924).
+            # - URL scheme: a literal assigned to a `scheme` constant is a
+            #   URL scheme, never an image set name (BearyLANPairing
+            #   QR payload "beary-pair", #3934).
             if re.match(r"\s*\+", code[m.end() : m.end() + 8]):
                 continue
             if re.search(r"case\s+[A-Za-z0-9_]+\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
                 continue
             if re.search(r"forKey:\s*$", code[max(0, m.start() - 20) : m.start()]):
+                continue
+            if re.search(r"\bscheme\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
                 continue
             literal_count += 1
             required.setdefault(literal, f"literal in {path.name}")
