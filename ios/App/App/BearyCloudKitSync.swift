@@ -135,6 +135,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.mirror = [:]
             self.bookmarkMirror = [:]
             self.settingMirror = [:]
+            self.draftMirror = [:]
             self.trashMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
@@ -643,6 +644,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 设置镜像：setting key -> 最新 zone 设置记录（分片第一片），
     /// 与 mirror 同生命周期。
     private var settingMirror: [String: CKRecord] = [:]
+    /// 草稿镜像：draft id -> 最新 zone 草稿记录（含墓碑），与 mirror 同生命周期。
+    private var draftMirror: [String: CKRecord] = [:]
     /// 回收站镜像：entry id -> 最新 zone 回收站记录（批3 D）。
     private var trashMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
@@ -691,6 +694,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("setting-") else { return nil }
         return String(name.dropFirst("setting-".count))
+    }
+
+    private func draftId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("draft-") else { return nil }
+        return String(name.dropFirst("draft-".count))
     }
 
     private func trashId(from recordID: CKRecord.ID) -> String? {
@@ -1112,6 +1121,43 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return local.updatedAtMs > remote.updatedAtMs
     }
 
+    /// 草稿镜像逐条校验：同收藏腿口径（坏记录前 3 轮整腿失败、
+    /// 第 4 轮隔离保留本机记录，不静默丢弃——丢墓碑会复活已删草稿）。
+    static func validatedDrafts(records: [CKRecord],
+                                localById: [String: BearyDraftSyncRecord],
+                                accountId: Int) throws -> [BearyDraftSyncRecord] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedId(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("draft-") ? String(name.dropFirst("draft-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "draft",
+                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
+        var drafts: [BearyDraftSyncRecord] = []
+        for record in sortedRecords {
+            let id = expectedId(of: record)
+            guard let draft = BearyCloudKitRecord.draftRecord(from: record),
+                  draft.draftId == id else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "draft",
+                    id: id, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "draft", id: id)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "draft item %@ undecodable, quarantined; local copy preserved", id)
+                if let local = localById[id] {
+                    drafts.append(local)
+                }
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "draft", id: id)
+            drafts.append(draft)
+        }
+        return drafts
+    }
+
     private func mirrorRecord(for entryId: String) -> CKRecord? {
         stateLock.withLock { mirror[entryId] }
     }
@@ -1457,6 +1503,55 @@ extension BearyCloudKitSync {
                 enqueueSave(existing)
             } else {
                 enqueueSave(BearyCloudKitRecord.record(for: entry))
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
+    }
+}
+
+// MARK: - BearySyncTransport: 草稿
+
+extension BearyCloudKitSync {
+
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await pushThenPullDrafts(local)
+                let records = stateLock.withLock { Array(draftMirror.values) }
+                var localById: [String: BearyDraftSyncRecord] = [:]
+                for record in local { localById[record.draftId] = record }
+                let remote = try Self.validatedDrafts(records: records,
+                                                      localById: localById,
+                                                      accountId: accountId)
+                completion(.success(remote))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 草稿版先拉后推再拉：先拉镜像合并判定——本地比镜像新
+    /// （或同毫秒墓碑胜）才入队，镜像记录解不出不推覆盖；
+    /// 发完再拉一次拿最新态。绝不未合并先推盖远端新版。
+    private func pushThenPullDrafts(_ local: [BearyDraftSyncRecord]) async throws {
+        try await ensureEngine()
+        try await pullLatest()
+        for draft in local {
+            let existing = stateLock.withLock { draftMirror[draft.draftId] }
+            let remote = existing.flatMap { BearyCloudKitRecord.draftRecord(from: $0) }
+            if existing != nil && remote == nil { continue }
+            if let remote {
+                let localWins = draft.updatedAt > remote.updatedAt
+                    || (draft.updatedAt == remote.updatedAt
+                        && draft.deleted != 0 && remote.deleted == 0)
+                guard localWins else { continue }
+            }
+            if let existing {
+                BearyCloudKitRecord.update(existing, withDraftRecord: draft)
+                enqueueSave(existing)
+            } else {
+                enqueueSave(BearyCloudKitRecord.record(forDraftRecord: draft))
             }
         }
         try await sendPending()
@@ -2101,6 +2196,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         bookmarkMirror[bookmarkId] = modification.record
                     } else if let settingKey = settingKey(from: modification.record.recordID) {
                         settingMirror[settingKey] = modification.record
+                    } else if let draftId = draftId(from: modification.record.recordID) {
+                        draftMirror[draftId] = modification.record
                     } else if let trashId = trashId(from: modification.record.recordID) {
                         trashMirror[trashId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
@@ -2114,6 +2211,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
                     } else if let settingKey = settingKey(from: deletion.recordID) {
                         settingMirror.removeValue(forKey: settingKey)
+                    } else if let draftId = draftId(from: deletion.recordID) {
+                        draftMirror.removeValue(forKey: draftId)
                     } else if let trashId = trashId(from: deletion.recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
@@ -2137,6 +2236,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         bookmarkMirror[bookmarkId] = record
                     } else if let settingKey = settingKey(from: record.recordID) {
                         settingMirror[settingKey] = record
+                    } else if let draftId = draftId(from: record.recordID) {
+                        draftMirror[draftId] = record
                     } else if let trashId = trashId(from: record.recordID) {
                         trashMirror[trashId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
@@ -2152,6 +2253,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
                     } else if let settingKey = settingKey(from: recordID) {
                         settingMirror.removeValue(forKey: settingKey)
+                    } else if let draftId = draftId(from: recordID) {
+                        draftMirror.removeValue(forKey: draftId)
                     } else if let trashId = trashId(from: recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(recordID) {

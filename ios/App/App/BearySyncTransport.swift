@@ -645,6 +645,17 @@ protocol BearySyncTransport: AnyObject {
     /// inherits the loud-failure default.
     func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void)
 
+    // MARK: - Drafts
+
+    /// One draft exchange: hand the transport this device's full
+    /// draft set (live records + delete tombstones) and get back
+    /// the merged full set; the caller applies it with
+    /// BearyDraftSync.applyExchangeResult. Per-id last-write-wins
+    /// on updatedAt milliseconds, tombstone wins an exact tie.
+    /// All four roads implement it; the dormant server road
+    /// inherits the loud-failure default.
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -724,6 +735,12 @@ extension BearySyncTransport {
     /// road): fail loudly instead of silently dropping the snapshot.
     func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that do not sync drafts (server
+    /// road): fail loudly instead of silently dropping the set.
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that propagate restore through the

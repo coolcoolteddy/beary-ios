@@ -355,19 +355,51 @@ enum BearyCloudKitRecord {
 
     /// CKRecord -> 草稿（经 BearyDraftSyncRecord 中间层，复用现成转换）。
     static func draft(from record: CKRecord) -> BearyDraft? {
+        guard let syncRecord = draftRecord(from: record) else { return nil }
+        return BearyDraftSync.draft(from: syncRecord)
+    }
+
+    /// 草稿同步记录 -> CKRecord（含墓碑：deleted=1、content/payload
+    /// 占位空串/{}；敏感字段经 writeFields 整包加密同正文口径）。
+    static func record(forDraftRecord draft: BearyDraftSyncRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
+        let record = CKRecord(
+            recordType: RecordType.draft,
+            recordID: CKRecord.ID(recordName: draftRecordName(draftId: draft.draftId), zoneID: zoneID))
+        update(record, withDraftRecord: draft)
+        return record
+    }
+
+    /// 已有草稿记录就地更新（引擎推阶段用，带 server change token）。
+    static func update(_ record: CKRecord, withDraftRecord draft: BearyDraftSyncRecord) {
+        guard record.recordType == RecordType.draft else { return }
+        record["draftId"] = draft.draftId as CKRecordValue
+        record["updatedAt"] = draft.updatedAt as CKRecordValue
+        record["deleted"] = Int64(draft.deleted) as CKRecordValue
+        var fields: [String: Any] = ["content": draft.content, "payload": draft.payload]
+        if let title = draft.title { fields["title"] = title }
+        writeFields(fields, into: record)
+    }
+
+    /// CKRecord -> 草稿同步记录（墓碑 content/payload 可缺省）。
+    static func draftRecord(from record: CKRecord) -> BearyDraftSyncRecord? {
         guard record.recordType == RecordType.draft,
               let draftId = string(record, "draftId"),
-              let content = string(record, "content"),
-              let payload = string(record, "payload"),
               let updatedAt = int64(record, "updatedAt") else { return nil }
-        let syncRecord = BearyDraftSyncRecord(
+        let deleted = int64(record, "deleted").map(Int.init) ?? 0
+        guard let content = string(record, "content"),
+              let payload = string(record, "payload") else {
+            guard deleted != 0 else { return nil }
+            return BearyDraftSyncRecord(
+                draftId: draftId, title: nil, content: "", payload: "{}",
+                updatedAt: updatedAt, deleted: deleted)
+        }
+        return BearyDraftSyncRecord(
             draftId: draftId,
             title: string(record, "title"),
             content: content,
             payload: payload,
             updatedAt: updatedAt,
-            deleted: int64(record, "deleted").map(Int.init) ?? 0)
-        return BearyDraftSync.draft(from: syncRecord)
+            deleted: deleted)
     }
 
     // MARK: - 日记本 DiaryBook

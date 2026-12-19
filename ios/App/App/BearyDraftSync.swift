@@ -15,13 +15,18 @@ import Foundation
 // MARK: - 线路类型
 
 /// 服务端 beary_drafts 行（GET /beary/api/drafts 回包元素；updatedAt 为毫秒）。
-struct BearyDraftSyncRecord: Decodable {
+struct BearyDraftSyncRecord: Codable, Equatable {
     var draftId: String
     var title: String?
     var content: String
     var payload: String
     var updatedAt: Int64
     var deleted: Int
+}
+
+/// 草稿全集交换线形（WebDAV drafts.json 与 LAN opSyncDrafts 共用）。
+struct BearyDraftSyncList: Codable {
+    var drafts: [BearyDraftSyncRecord]
 }
 
 /// GET /beary/api/drafts 回包。
@@ -124,6 +129,9 @@ final class BearyDraftSync {
         var lastPullMs: Int64 = 0
         var lastPushMs: Int64 = 0
         var pendingDeletes: [String] = []
+        /// 待删墓碑毫秒（draftId -> 删除时刻）；老队列无此表，
+        /// 迁移时以 lastPushMs 充数（不制造假最新墓碑盖远端新改）。
+        var pendingDeleteMs: [String: Int64] = [:]
     }
 
     private static func stateFileURL(accountId: Int) -> URL? {
@@ -340,6 +348,107 @@ final class BearyDraftSync {
         return outcome
     }
 
+    /// 全集交换合并（transport 腿用）：per-id LWW 按 updatedAt
+    /// 毫秒；同毫秒墓碑胜活记录，活记录同毫秒保留既有远端
+    /// （现行同毫秒边界口径，与 merge() 一致）。返回集即
+    /// transport 存回远端／回给调用方的全集（含墓碑，不清理——
+    /// 清了长期离线设备会复活已删草稿）。
+    static func mergedSet(local: [BearyDraftSyncRecord],
+                          remote: [BearyDraftSyncRecord]) -> [BearyDraftSyncRecord] {
+        var byId: [String: BearyDraftSyncRecord] = [:]
+        for record in remote { byId[record.draftId] = record }
+        for record in local {
+            guard let existing = byId[record.draftId] else {
+                byId[record.draftId] = record
+                continue
+            }
+            if record.updatedAt > existing.updatedAt
+                || (record.updatedAt == existing.updatedAt
+                    && record.deleted != 0 && existing.deleted == 0) {
+                byId[record.draftId] = record
+            }
+        }
+        return byId.values.sorted { $0.draftId < $1.draftId }
+    }
+
+    /// 本地草稿 -> 同步记录（payload 编不出回 nil，该篇本轮不进腿）。
+    static func record(for draft: BearyDraft) -> BearyDraftSyncRecord? {
+        guard let payload = payloadJSON(for: draft) else { return nil }
+        return BearyDraftSyncRecord(
+            draftId: draft.draftId, title: draft.title, content: draft.content,
+            payload: payload, updatedAt: updatedAtMs(of: draft), deleted: 0)
+    }
+
+    /// 本地全集快照：全部草稿记录 + 待删墓碑（同 id 墓碑替代
+    /// 活记录，不双状态进腿）。本地库读不出回 nil，整轮不跑。
+    func localSnapshot(accountId: Int) -> [BearyDraftSyncRecord]? {
+        guard case .success(let drafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
+            return nil
+        }
+        let state = loadState(accountId: accountId)
+        var records = drafts.compactMap { Self.record(for: $0) }
+        let tombstoneIds = Set(state.pendingDeletes)
+        records.removeAll { tombstoneIds.contains($0.draftId) }
+        for draftId in state.pendingDeletes {
+            let ms = state.pendingDeleteMs[draftId] ?? state.lastPushMs
+            records.append(BearyDraftSyncRecord(
+                draftId: draftId, title: nil, content: "", payload: "{}",
+                updatedAt: ms, deleted: 1))
+        }
+        return records
+    }
+
+    /// LAN peer 草稿交换：对端全集与本机快照合并落盘，回合并集。
+    /// 本机库读不出／写盘失败回 nil（响亮失败，不回残缺集）。
+    func serveExchange(remote: [BearyDraftSyncRecord], accountId: Int) -> [BearyDraftSyncRecord]? {
+        // 与本机同步轮次同队列串行，状态文件/草稿库不并发写。
+        queue.sync {
+            guard let local = localSnapshot(accountId: accountId) else { return nil }
+            let merged = Self.mergedSet(local: local, remote: remote)
+            guard applyExchangeResult(merged, accountId: accountId) else { return nil }
+            return merged
+        }
+    }
+
+    /// 交换结果落盘：远端记录经现行 merge() 合并（墓碑删本地、
+    /// 远端新版覆盖并保留本机图文件）；成功后清掉已被合并集
+    /// 确认的待删（墓碑在集内、或被更新的活记录取代复活），
+    /// 水位推到集内最大毫秒。须在同步队列或 peer 服务队列调。
+    @discardableResult
+    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int) -> Bool {
+        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
+            return false
+        }
+        // 墓碑 payload 是占位 "{}"，merge() 先 draft(from:) 解
+        // payload，解不出会跳过墓碑——墓碑单独分流，不进 merge。
+        let tombstones = records.filter { $0.deleted != 0 }
+        let live = records.filter { $0.deleted == 0 }
+        let outcome = Self.merge(records: live, localDrafts: localDrafts)
+        var deletedIds = outcome.deletedIds
+        let localById = Dictionary(uniqueKeysWithValues: localDrafts.map { ($0.draftId, $0) })
+        for tombstone in tombstones {
+            if let local = localById[tombstone.draftId],
+               Self.updatedAtMs(of: local) <= tombstone.updatedAt {
+                deletedIds.append(tombstone.draftId)
+            }
+        }
+        guard BearyDraftStore.applySyncedDrafts(
+            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId) else {
+            return false
+        }
+        var state = loadState(accountId: accountId)
+        let mergedIds = Set(records.map { $0.draftId })
+        state.pendingDeletes.removeAll { mergedIds.contains($0) }
+        state.pendingDeleteMs = state.pendingDeleteMs.filter {
+            state.pendingDeletes.contains($0.key)
+        }
+        let maxMs = records.map { $0.updatedAt }.max() ?? 0
+        state.lastPullMs = max(state.lastPullMs, maxMs)
+        state.lastPushMs = max(state.lastPushMs, maxMs)
+        saveState(state, accountId: accountId)
+        return true
+    }
+
     // MARK: - 触发
 
     func kickForCurrentUser() {
@@ -348,10 +457,12 @@ final class BearyDraftSync {
     }
 
     func kickIfNeeded(userId: Int) {
-        // 路线门（本地化批3 A）：非 Beary 云路线禁止直连服务器推
-        // 草稿（含位置坐标）；本地草稿照常可用，随路线同步待接
-        // transport（CloudKitMapping 已有映射、无调用方，第二步）。
-        guard BearySyncRouter.allowsBearyServerSync(accountId: userId) else { return }
+        // 同步分片（2026-12-19）：草稿接四路 transport——选路与
+        // 正文同一口径（resolveRoad 一次定路），非本地路跑交换腿；
+        // 仅本机不跑，绝不绕路直连 Beary 服务器（服务器腿只剩
+        // 休眠 .cloud 兜底，永不选）。
+        let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+        guard road.transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -364,7 +475,16 @@ final class BearyDraftSync {
             self.syncingAccountId = userId
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
-            self.run(accountId: userId)
+            // 队列上重选路（kick 时的路可能已被切号/切路作废）：
+            // transport 在走交换腿，无 transport 且非休眠云路即收尾。
+            let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+            if let transport = road.transport {
+                self.runTransport(accountId: userId, transport: transport)
+            } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
+                self.run(accountId: userId)
+            } else {
+                self.finishRun(accountId: userId, synced: false)
+            }
         }
     }
 
@@ -393,6 +513,7 @@ final class BearyDraftSync {
             var state = self.loadState(accountId: accountId)
             if !state.pendingDeletes.contains(draftId) {
                 state.pendingDeletes.append(draftId)
+                state.pendingDeleteMs[draftId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
                 self.saveState(state, accountId: accountId)
             }
         }
@@ -411,6 +532,27 @@ final class BearyDraftSync {
     }
 
     // MARK: - 一轮同步：先推墓碑 → 拉取合并 → 推本地改动
+
+    /// transport 交换一轮：本地全集交 transport 合并存回，回来
+    /// 的合并集落盘；失败静默，下次 kick 重试（待删不清、水位不动）。
+    private func runTransport(accountId: Int, transport: BearySyncTransport) {
+        guard let local = localSnapshot(accountId: accountId) else {
+            finishRun(accountId: accountId, synced: false)
+            return
+        }
+        transport.syncDrafts(local) { [weak self] result in
+            guard let self else { return }
+            self.queue.async {
+                switch result {
+                case .success(let merged):
+                    let applied = self.applyExchangeResult(merged, accountId: accountId)
+                    self.finishRun(accountId: accountId, synced: applied)
+                case .failure:
+                    self.finishRun(accountId: accountId, synced: false)
+                }
+            }
+        }
+    }
 
     private func run(accountId: Int) {
         drainPendingDeletes(accountId: accountId) { [weak self] in

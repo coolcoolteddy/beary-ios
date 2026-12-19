@@ -310,4 +310,17 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
 
+    func testMergedSetLWWAndTombstoneTie() {
+        func rec(_ id: String, _ at: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
+            BearyDraftSyncRecord(draftId: id, title: nil, content: "c", payload: "{}",
+                                 updatedAt: at, deleted: deleted)
+        }
+        let merged = BearyDraftSync.mergedSet(
+            local: [rec("a", 300, 0), rec("b", 100, 1), rec("c", 100, 0)],
+            remote: [rec("a", 200, 0), rec("b", 100, 0), rec("c", 100, 1)])
+        XCTAssertEqual(merged.map { $0.draftId }, ["a", "b", "c"])
+        XCTAssertEqual(merged[0].updatedAt, 300)
+        XCTAssertEqual(merged[1].deleted, 1)
+        XCTAssertEqual(merged[2].deleted, 1)
+    }
 }

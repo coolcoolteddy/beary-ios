@@ -337,6 +337,14 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        guard let merged = BearyDraftSync.shared.serveExchange(remote: records, accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft store unavailable"]))))
+            return
+        }
+        completion(.success(merged))
+    }
+
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
         // 先落字节再合并记录：字节哈希与对端记录对不上即丢弃字节
         // （记录照常合并，显示走首字母占位，等下一轮补齐）。
