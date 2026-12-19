@@ -1144,8 +1144,8 @@ final class BearyChristmasSnowCapView: UIView {
     }
 
     /// 「+」：底边贴圆顶弧（半径＝钮半径，覆盖 ±84°，两端垂在
-    /// 圆两侧）；按下时弧随玻璃胀宽（横 +10%／纵 +6%，胀幅须
-    /// 真机对）、雪厚被 squash 压矮，峰位带 lag 滞后，底边始终
+    /// 圆两侧）；按下时弧随玻璃胀宽（横 +10%／纵 +12%，胀幅须
+    /// 真机对）、雪厚被 squash 轻压（只薄约 10%，随钮一起胀不被盖），峰位带 lag 滞后，底边始终
     /// 贴在形变后的轮廓上，不悬空、不盖住「+」。
     private func rebuildFabPaths() {
         let radius = targetDiameter / 2
@@ -1154,14 +1154,14 @@ final class BearyChristmasSnowCapView: UIView {
                              y: bounds.height - overlap + radius)
         let maxThickness = max(bounds.height - overlap - 4, 6)
         let radiusX = radius * (1 + squash * 0.33)
-        let radiusY = radius * (1 + squash * 0.20)
+        let radiusY = radius * (1 + squash * 0.40)
         let halfSweep: CGFloat = 84 * .pi / 180
         var ridge: [CGPoint] = []
         var bottom: [CGPoint] = []
         var bandTop: [CGPoint] = []
         for sample in ridgeSamples() {
             let angle = (sample.x * 2 - 1) * halfSweep
-            let thickness = sample.thickness * maxThickness * (1 - squash)
+            let thickness = sample.thickness * maxThickness * (1 - squash * 0.33)
             let band = min(thickness * 0.38, 5)
             // 峰位滞后：脊线横向偏移在中段最大、两端归零，底边不偏。
             let lagShift = lag * sin(sample.x * .pi)
