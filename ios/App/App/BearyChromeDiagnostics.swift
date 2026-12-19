@@ -50,9 +50,14 @@ enum DiagFile {
         }
     }
 
+    /// 备份排除标记本进程是否已补（仅 diagQueue 上读写）：旧版无标记
+    /// 文件靠首写补一次即可，不必每写都 setResourceValues 改元数据；
+    /// 新建文件与 trim 原子重写后仍各自补（见 appendLine else 与
+    /// trimIfNeeded），标记不会因省掉重复补而丢失。
+    private static var didExcludeFromBackup = false
+
     /// 文件追加（调用方须在 diagQueue 上）。
-    /// D2：唯一写入口加总闸——看门狗静默事件也走这里，关时一律不写；
-    /// 每次写后补 isExcludedFromBackup（覆盖旧版已落盘的无标记文件，幂等）。
+    /// D2：唯一写入口加总闸——看门狗静默事件也走这里，关时一律不写。
     private static func appendLine(_ line: String) {
         guard isEnabled else { return }
         guard let data = line.data(using: .utf8) else { return }
@@ -63,18 +68,29 @@ enum DiagFile {
                 handle.write(data)
                 try? handle.close()
             }
+            if !didExcludeFromBackup {
+                didExcludeFromBackup = excludeFromBackup(u)
+            }
         } else {
             try? data.write(to: u, options: .atomic)
+            didExcludeFromBackup = excludeFromBackup(u)
         }
-        excludeFromBackup(u)
     }
 
     /// D2：诊断日志不进 iCloud/设备备份（与草稿文件同款口径）。
-    private static func excludeFromBackup(_ u: URL) {
+    /// 返回是否补上：失败时调用方不置 didExcludeFromBackup，
+    /// 下次写重试，不因一次瞬时失败本进程内永久进备份。
+    @discardableResult
+    private static func excludeFromBackup(_ u: URL) -> Bool {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var mutable = u
-        try? mutable.setResourceValues(values)
+        do {
+            try mutable.setResourceValues(values)
+            return true
+        } catch {
+            return false
+        }
     }
 
     // 主线程心跳看门狗（86 包起，94 包起常驻供诊断页用）。
@@ -206,7 +222,7 @@ enum DiagFile {
         guard ls.count > maxLines + 20 else { return }
         let kept = ls.suffix(maxLines).joined(separator: "\n") + "\n"
         try? kept.write(to: url, atomically: true, encoding: .utf8)
-        excludeFromBackup(url)
+        didExcludeFromBackup = excludeFromBackup(url)
     }
 
     /// 诊断页读日志：走写入队列读，回调回主线程（与写入串行，无撕裂）。
