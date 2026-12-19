@@ -657,6 +657,35 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 在撤销窗口后外发（work item 不持有本页）。
     }
 
+    /// 顶栏日期标题入场只播一次（灯箱／picker 回页不重播）。
+    private var didPlayTitleRise = false
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 标题小幅度升起淡入（2026-12-19 Li 定全按建议：4pt／0.25s
+        // 与转场同步，减动效不做；预览为放大版，实机只动 4pt）。
+        guard animated, !didPlayTitleRise else { return }
+        didPlayTitleRise = true
+        guard !topCenterLabel.isHidden, BearyMotion.animated(true) else { return }
+        topCenterLabel.alpha = 0
+        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: 4)
+        let animateTitle = { [weak self] in
+            self?.topCenterLabel.alpha = 1
+            self?.topCenterLabel.transform = .identity
+        }
+        if let coordinator = transitionCoordinator {
+            coordinator.animate(alongsideTransition: { _ in
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .allowUserInteraction],
+                               animations: animateTitle)
+            })
+        } else {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction],
+                           animations: animateTitle)
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
