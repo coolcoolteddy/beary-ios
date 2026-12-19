@@ -207,4 +207,6 @@
 "settings.lan_sync.scan_action":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Scan"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"扫一扫"}}}},
 "settings.lan_sync.scan_camera_denied":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Camera is off. Allow Beary to use the camera in Settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"相机未开启，请在系统设置中允许 Beary 使用相机"}}}},
 "settings.lan_sync.scan_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Point at the QR code on your other device"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"对准另一台设备上的二维码"}}}},
-"settings.lan_sync.scan_invalid":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not a Beary pairing code"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不是 Beary 配对码"}}}}},"version":"1.0"}
+"settings.lan_sync.scan_invalid":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not a Beary pairing code"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不是 Beary 配对码"}}}},
+"settings.sync_seam.offline":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No connection"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"当前无网络"}}}},
+"settings.sync_seam.offline_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Check connection again"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重新检查网络"}}}}},"version":"1.0"}
