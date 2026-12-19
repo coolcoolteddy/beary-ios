@@ -127,21 +127,6 @@ extension BearyChromeViewController {
                 self?.showPage(.timeline)
             }
         }
-        // 使用指南六节的页外落点：设置页已先 dismiss，容器直达
-        // 编辑器／暗格（Face ID 门在 presentArchived 内）／回顾页。
-        vc.onGuideDestination = { [weak self] destination in
-            guard let self = self else { return }
-            switch destination {
-            case .write:
-                self.presentComposer()
-            case .vault:
-                self.presentArchived()
-            case .review:
-                self.showPage(.me)
-            case .sync, .importExport, .agent:
-                break
-            }
-        }
         vc.onAccountDeleted = { [weak self, weak vc] in
             // 注销清本机该账号数据（审计 C8-5）：须在 signOutLocally
             // 清掉 currentUser 之前拿到账号 id。

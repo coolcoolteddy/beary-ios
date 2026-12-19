@@ -18,21 +18,18 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 帮助与反馈（2026-12-15 五组版；2026-12-17 使用指南 v3）：
-    /// 反馈置顶；使用指南独立成页（六节直达）；常见问题独立一行。诊断日志／
+    /// 帮助与反馈（2026-12-15 五组版）：
+    /// 反馈置顶；常见问题独立一行。诊断日志／
     /// 开发者模式收进组底折叠，不再与常用行同级平铺。致谢入口在页底致谢块。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
-        let guideContent = makeRow(title: NSLocalizedString("settings.guide.title", comment: ""), iconName: "icon_compass", showChevron: true)
-        let guideButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.guide.title", comment: ""), target: self, action: #selector(openGuidePage))
         let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: ""), iconName: "icon_help", showChevron: true)
         let faqButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.faq.title", comment: ""), target: self, action: #selector(openFAQPage))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
-            makeSettingsTappableRow(content: guideContent, button: guideButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)
@@ -68,35 +65,6 @@ extension BearySettingsViewController {
                 developerModeSeparator?.isHidden = devRow.isHidden
             }
         }
-    }
-
-    /// 使用指南页（子页壳全屏 modal；经 presentSettingsPage 走 EdgeDismiss）。
-    /// 点节直达：同步／导入导出／MCP 走设置页内既有行动作；写一笔／
-    /// 暗格／回顾先关设置页再交容器（onGuideDestination 接线）。
-    /// MCP 行游客本就隐藏，指南里点到时游客改走登录门，不开无账号页。
-    @objc func openGuidePage() {
-        let vc = BearyGuideViewController(onDestination: { [weak self] destination in
-            guard let self = self else { return }
-            switch destination {
-            case .sync:
-                self.openSyncSettingsPage()
-            case .importExport:
-                self.openImportExportPage()
-            case .agent:
-                if SessionManager.shared.isLoggedIn {
-                    self.openMCPSettingsPage()
-                } else {
-                    self.onRequireLogin?()
-                }
-            case .write, .vault, .review:
-                self.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                    self?.onGuideDestination?(destination)
-                }
-            }
-        })
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
     }
 
     @objc func openFeedbackPage() {
