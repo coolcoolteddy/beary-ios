@@ -849,8 +849,7 @@ extension BearyChromeViewController {
     /// 一次（快拉跳档只震最高档，不叠震），遵守振动开关。
     /// 过拉（progress>1）再拉 40pt 缝线原地形变跟手（Li
     /// 2026-12-18：位置锚定不变、不整体缩放放大，同一组件
-    /// 线变粗／起伏变大／衬底延展），过拉满 20pt 响一声
-    /// fabPop（一轮一次，遵守音效开关），松手形变弹簧收回
+    /// 线变粗／起伏变大／衬底延展），松手形变弹簧收回
     /// （缝线侧 displayLink，与滚动位移互不打架）。
     /// nil＝未过阈值松手回弹，恢复状态机。用户主动下拉要给
     /// 反馈：置 syncSeamShownSyncing，完成时显「已同步」淡出，
@@ -861,7 +860,6 @@ extension BearyChromeViewController {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
             syncSeamPullHapticStage = 0
-            syncSeamPullSoundPlayed = false
             seam.springBackPullMorph()
             if BearyEntrySync.shared.displaySyncState == .syncing {
                 syncSeamShownSyncing = true
@@ -886,10 +884,6 @@ extension BearyChromeViewController {
             }
         }
         let overpull = max(0, progress - 1) * 140
-        if overpull >= 20, !syncSeamPullSoundPlayed {
-            syncSeamPullSoundPlayed = true
-            BearySoundPlayer.play(.fabPop)
-        }
         seam.setPullMorph(min(1, overpull / 40))
         let text = progress >= 1
             ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
@@ -903,7 +897,6 @@ extension BearyChromeViewController {
         guard let seam = syncSeamView else { return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
-        syncSeamPullSoundPlayed = false
         seam.springBackPullMorph()
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
@@ -917,7 +910,6 @@ extension BearyChromeViewController {
         guard let seam = syncSeamView else { return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
-        syncSeamPullSoundPlayed = false
         seam.springBackPullMorph()
         let state = BearyEntrySync.shared.displaySyncState
         if state == .syncing {
