@@ -12,8 +12,9 @@ extension BearyDraftBoxViewController {
         sheetScrollView.showsVerticalScrollIndicator = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         sheetScrollView.delaysContentTouches = false
-        // B 更轻版：底部留白只由 spacer 16 一份算，滚动区不再叠加安全区 inset，
-        // 否则单条时安全区那份全堆成行下空白（2026-12-20 真机约 47pt）。
+        // B 更轻版：底部留白只由 spacer 一份算（高度见 updateBottomSpacer，
+        // 已含安全区处置），滚动区不再叠加安全区 inset，否则单条时
+        // 安全区那份全堆成行下空白（2026-12-20 真机约 47pt）。
         sheetScrollView.contentInsetAdjustmentBehavior = .never
         sheetScrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sheetScrollView)
@@ -217,8 +218,9 @@ extension BearyDraftBoxViewController {
         ).height
         let fittingHeight = headerHeight + contentHeight
         guard fittingHeight > 100 else { return }
-        // v3：底部留白 16 已含在内容 spacer 里，安全区不再另加
-        // （extraBottomInset 只作协议兼容，不叠加，防双算底部空隙）。
+        // 底部留白已含在内容 spacer 里（updateBottomSpacer 按窗口安全区
+        // 算，见下），量高不再另加安全区（extraBottomInset 只作协议
+        // 兼容，不叠加，防双算底部空隙）。
         _ = extraBottomInset
         let height = min(fittingHeight, draftBoxMaxHeight)
         let preferred = CGSize(width: width, height: ceil(height))
@@ -229,8 +231,16 @@ extension BearyDraftBoxViewController {
     }
 
     func updateBottomSpacer() {
-        // v3：底部只留 16，安全区不另垫（detent 也不再加，见上）。
-        let height: CGFloat = 16
+        // 底部留白取 spacer 16 与安全区处置的较大者，不相加防虚胖：
+        // 悬浮卡底边距屏底 floatingMargin（8），窗口安全区 34 的机型
+        // 需卡内 26 才能让末行下沿落在指示区上沿之外（8+26=34），
+        // 多条滚到底末行与垃圾桶热区不压 Home Indicator 区；
+        // 无指示区/iPad 安全区为 0 时回落 16，与其他 sheet 的
+        // floatingBottomSafeArea 口径一致。单条量高含此 spacer，
+        // detent 随之贴合，不另加一份。
+        let windowSafeBottom = view.window?.safeAreaInsets.bottom ?? 0
+        let height = max(BearySystemSheet.floatingBottomSafeArea,
+                         windowSafeBottom - BearySheetChrome.floatingMargin)
         if let spacerConstraint = bottomSpacerHeight {
             if abs(spacerConstraint.constant - height) > 0.5 {
                 spacerConstraint.constant = height

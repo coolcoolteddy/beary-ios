@@ -335,7 +335,9 @@ extension BearyDraftBoxViewController {
         let deleteButton = BearyHit44Button(type: .system)
         deleteButton.setImage(BearyIconImages.image(named: "icon_trash", pointSize: 20), for: .normal)
         deleteButton.tintColor = BearyColors.gray
-        deleteButton.accessibilityIdentifier = "draftDeleteButton"
+        // 手势仲裁靠 tag 认垃圾桶区（见 Drag），不用 accessibilityIdentifier：
+        // 多行同名标识会让 UI 自动化命中多行。
+        deleteButton.tag = 7341
         // 读屏删除走卡片自定义动作一处，嵌套钮不单独暴露防双入口。
         deleteButton.isAccessibilityElement = false
         deleteButton.translatesAutoresizingMaskIntoConstraints = false

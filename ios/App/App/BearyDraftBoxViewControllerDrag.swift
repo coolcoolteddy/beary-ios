@@ -9,7 +9,7 @@ extension BearyDraftBoxViewController {
         // 常显垃圾桶区域不触发卡片左滑/长按，点删只走按钮一条路。
         if gestureRecognizer.name == "draftCardDrag" || gestureRecognizer.name == "draftCardLongPress",
            let card = gestureRecognizer.view,
-           let deleteButton = card.subviews.first(where: { $0.accessibilityIdentifier == "draftDeleteButton" }),
+           let deleteButton = card.subviews.first(where: { $0.tag == 7341 }),
            deleteButton.frame.contains(gestureRecognizer.location(ofTouch: 0, in: card)) {
             return false
         }
