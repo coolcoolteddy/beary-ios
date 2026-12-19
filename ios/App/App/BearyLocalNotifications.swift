@@ -541,6 +541,8 @@ final class BearyLocalNotifications: NSObject {
         if enabled[.dailyReminder] == true {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
             let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
+                // 示例篇不算已写（首晚提醒照排）。
+                if let entryId = entry.id, ["sample-1", "sample-2", "sample-3"].contains(entryId) { return nil }
                 guard let createdAt = entry.createdAt else { return nil }
                 let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))
                 guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
