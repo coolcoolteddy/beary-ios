@@ -119,11 +119,12 @@ extension BearyAPI {
     }
 
     /// MCP key 新建：POST /mcp/api/keys {name, scope}（需登录；name 可空，
-    /// 服务端默认“豆包”；scope=read 只读／write 读写，缺省读写）。
+    /// 服务端默认“豆包”；scope=read 只读／write 读写，缺省只读，
+    /// 读写须调用方显式传 write）。
     /// 完整 key 只在回包里出现一次，调用方只拿去当页展示，不记日志、不落盘。
     @discardableResult
-    func mcpKeyCreate(name: String?, scope: String = "write", completion: @escaping (Result<MCPKeyCreateResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        var body: [String: Any] = ["scope": scope == "read" ? "read" : "write"]
+    func mcpKeyCreate(name: String?, scope: String = "read", completion: @escaping (Result<MCPKeyCreateResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["scope": scope == "write" ? "write" : "read"]
         if let name = name, !name.isEmpty { body["name"] = name }
         return perform("/mcp/api/keys", method: "POST", jsonBody: body) { [weak self] data, status, error in
             guard let self = self else { return }

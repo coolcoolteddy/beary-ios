@@ -1211,7 +1211,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         guard view.window != nil, presentedViewController == nil else { return }
         guard MFMailComposeViewController.canSendMail() else {
             // 补缺 P3-34：复制 fallback 只复制描述文字，设备信息与附件不随复制发出，toast 明说。
-            UIPasteboard.general.string = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            BearyClipboard.copyLocalOnly(textView.text.trimmingCharacters(in: .whitespacesAndNewlines))
             BearyToast.show(in: view, message: NSLocalizedString("feedback.no_email_copied_text_only", comment: ""))
             BearyAppLog.event("feedback mail no account copy fallback")
             return

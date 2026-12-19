@@ -729,7 +729,7 @@ final class BearySyncRecoveryCodeViewController: BearySettingsSubpageViewControl
     }
 
     @objc private func copyTapped() {
-        UIPasteboard.general.string = code
+        BearyClipboard.copyLocalOnly(code)
         BearyToast.show(
             in: view,
             message: NSLocalizedString("common.copied", comment: "")

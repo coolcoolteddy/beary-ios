@@ -184,7 +184,7 @@ final class BearyDiagnosticsViewController: UIViewController {
             guard !lines.isEmpty else {
                 return
             }
-            UIPasteboard.general.string = lines.joined(separator: "\n")
+            BearyClipboard.copyLocalOnly(lines.joined(separator: "\n"))
             if let copyButton = self?.copyButton {
                 BearyCopyFlash.flashCopied(on: copyButton, originalTitle: NSLocalizedString("common.copy_all", comment: ""), announce: NSLocalizedString("settings.diagnostics_log_copied", comment: ""))
             }
