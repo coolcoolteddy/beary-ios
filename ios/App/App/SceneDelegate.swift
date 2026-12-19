@@ -219,6 +219,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        // App 锁免验计时：真进后台才记时刻（下拉通知中心不进后台不记）。
+        BearyAppLockManager.shared.noteEnteredBackground()
         // 遮罩幂等补位：若 resignActive 路径被系统打断未盖上，此处再盖一次。
         if let window = window {
             BearyAppLockManager.shared.installShield(on: window)
@@ -282,8 +284,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         } else {
             UIApplication.shared.applicationIconBadgeNumber = 0
         }
-        // 遮罩回前台无验证直接撤掉（回前台不锁的口径不变）。
+        // 遮罩回前台无验证直接撤掉；随后按免验时长判定是否重锁
+        // （15 分钟默认／立即验证，2026-12-19 Li 定）。
         BearyAppLockManager.shared.removeShield()
+        if let window = window {
+            BearyAppLockManager.shared.relockIfNeeded(on: window)
+        }
         // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
         BearyEntrySync.shared.kickForCurrentUser(reason: .launch)
         // 草稿同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。
