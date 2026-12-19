@@ -23,7 +23,7 @@ extension BearyChromeViewController {
     /// 的 parent 链到不了 Chrome，走 -32 回落，不读这里。
     func toastObstructionTop(in container: UIView) -> CGFloat? {
         guard let chromeWindow = view.window, container.window === chromeWindow else { return nil }
-        let candidates: [UIView?] = [bottomSegmented]
+        let candidates: [UIView?] = [bottomTabBar]
         for candidate in candidates {
             guard let chromeView = candidate,
                   chromeView.isUserInteractionEnabled,
@@ -40,7 +40,7 @@ extension BearyChromeViewController {
     /// 仍在栏将回到的位置上，pill 永远悬在栏上方 12pt。底栏未建好时返回 nil，
     /// 调用方回落旧的安全区常数。
     func publishPillObstructionTopAnchor() -> NSLayoutYAxisAnchor? {
-        return bottomSegmented?.topAnchor
+        return bottomTabBar?.topAnchor
     }
 
     func wireProfileVC(_ vc: BearyProfileViewController) {

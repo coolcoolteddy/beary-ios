@@ -332,48 +332,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 }
 
-// ===== beary 原生栏：液态玻璃顶栏 + 底栏分段器 =====
+// ===== beary 原生栏：液态玻璃顶栏 + 底栏 tab bar =====
 // 栏状态（选中 tab、登录态）由容器本地管理；未读角标在批二接通知接口前保持隐藏。
 // iOS 26+ 用官方 UIGlassEffect，低版本自动降级系统毛玻璃；部署目标不用抬。
-
-/// 底栏读屏代理：分段器本身是纯图，VoiceOver 下每段各 exposed 为一个按钮元素，
-/// 名为段名（首页/好友/时间线/我的），当前段带 .selected；框与选中态实时取自分段器，
-/// 布局变化（旋转/尺寸）不留旧帧。点按代理与点分段器同路（切段走 valueChanged，
-/// 点已选段走重拍），分段器本身的视觉、触摸、选中逻辑一字不动。
-final class BottomSegmentAccessibilityElement: UIAccessibilityElement {
-    var segmentIndex: Int = 0
-    var segmentName: String = ""
-    weak var segmentControl: UISegmentedControl?
-    var onActivate: ((Int) -> Void)?
-
-    override var accessibilityLabel: String? {
-        get { segmentName }
-        set { /* 名字由创建方定 */ }
-    }
-
-    override var accessibilityTraits: UIAccessibilityTraits {
-        get {
-            var traits: UIAccessibilityTraits = .button
-            if segmentControl?.selectedSegmentIndex == segmentIndex { traits.insert(.selected) }
-            return traits
-        }
-        set {}
-    }
-
-    override var accessibilityFrameInContainerSpace: CGRect {
-        get {
-            guard let seg = segmentControl, seg.bounds.width > 0 else { return .zero }
-            let width = seg.bounds.width / 2
-            return CGRect(x: CGFloat(segmentIndex) * width, y: 0, width: width, height: seg.bounds.height)
-        }
-        set {}
-    }
-
-    override func accessibilityActivate() -> Bool {
-        onActivate?(segmentIndex)
-        return true
-    }
-}
 
 final class BearyChromeViewController: UIViewController {
     var topGlass: UIVisualEffectView!
@@ -504,13 +465,13 @@ final class BearyChromeViewController: UIViewController {
     let topGlassTopOvershoot: CGFloat = 12
     var topTopConstraint: NSLayoutConstraint?
     var pageTopConstraints: [ContainerPage: NSLayoutConstraint] = [:]
-    /// 底栏：官方分段选择器本体（BearyHit44SegmentedControl 仅扩热区至
-    /// 44pt；Li 2026-12-14 定拆三层自绘，只留系统玻璃与选中 pill）。
-    var bottomSegmented: BearyHit44SegmentedControl!
+    /// 底栏：官方 UITabBar 原型（Li 2026-12-19 同意原型；独立
+    /// UITabBar 替换分段器，只留系统玻璃与选中水珠，见
+    /// BearyBottomTabBar／BearyChromeBottomBar）。
+    var bottomTabBar: UITabBar!
     /// 底栏渐变模糊垫（Li 2026-12-14 19:20 定 v2）：只在分段胶囊后方，
-    /// 底边最强向上渐弱；显隐/位移与分段器同口径，见 buildChrome。
+    /// 底边最强向上渐弱；显隐/位移与底栏同口径，见 buildChrome。
     var bottomBlurPad: BearyProgressiveBlurView?
-    /// 分段器后方的模糊衬底（Li 2026-10-26：分段器太透，加一层模糊）：
     /// 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
     /// 跟 X 的发帖钮一样；2026-12-14 Li 定外层圆走官方液态玻璃橙 tint，
     /// 见 buildChrome）：56 圆、onBrand ＋；点按与旧中间段同去向
@@ -530,11 +491,11 @@ final class BearyChromeViewController: UIViewController {
     var christmasSnowCaps: [BearyChristmasSnowCapView] = []
     /// 底栏两段图标名（描边版／填色版一一对应，顺序：时间线、回顾；
     /// Li 2026-12-13 定去掉记忆页，记忆页代码保留、入口移除）。
-    /// 填色版是线条本身颜色的黑色剪影 template 图（选中段静态换图、
-    /// 颜色烘进图：浅色黑、深色白，见 refreshBottomSegmentIcons），
-    /// 外轮廓与描边版一致（回顾的四格图标无单独填色版，填色复用同一图；
-    /// 时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与填色版
-    /// IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
+    /// 填色版是线条本身颜色的黑色剪影 template 图（选中 item 的
+    /// selectedImage，颜色由 appearance iconColor 染：浅色黑、
+    /// 深色白，见 BearyBottomTabBar），外轮廓与描边版一致
+    ///（时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与
+    /// 填色版 IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
         ("icon_home", "icon_home"),
         ("icon_grid_four", "icon_grid_four"),
@@ -675,7 +636,7 @@ final class BearyChromeViewController: UIViewController {
     var currentStatusBarStyle: UIStatusBarStyle = .default
     override var preferredStatusBarStyle: UIStatusBarStyle { currentStatusBarStyle }
     // 桌面式布局（宽 ≥821，与网页 @media 断点一致）：内容列 600 居中；iPhone 式（宽 ≤820）全宽列。
-    // 分栏已整体撤除，不留分栏状态；底栏分段器在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
+    // 分栏已整体撤除，不留分栏状态；底栏在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
     /// 桌面式当前状态（updateDesktopLayout 的幂等守卫：状态不变直接返回，绝不在布局回调里反复开关约束）
     var desktopActive = false
     /// iPad/Duo 两栏当前状态（2026-12-18 Li 定左 320）：宽 ≥952 且在
@@ -692,9 +653,9 @@ final class BearyChromeViewController: UIViewController {
     /// 顶栏栈右缘两态：常规贴安全区右缘；分栏贴左栏右缘留边距。
     var topStackTrailingConstraint: NSLayoutConstraint?
     var topStackSplitTrailingConstraint: NSLayoutConstraint?
-    /// 底栏分段器居中两态：常规屏心；分栏左栏心。
-    var bottomSegCenterConstraint: NSLayoutConstraint?
-    var bottomSegSplitCenterConstraint: NSLayoutConstraint?
+    /// 底栏居中两态：常规屏心；分栏左栏心。
+    var bottomTabCenterConstraint: NSLayoutConstraint?
+    var bottomTabSplitCenterConstraint: NSLayoutConstraint?
     /// 悬浮＋右缘分栏态：贴左栏右缘留边距（优先于桌面列/贴边两态）。
     var composeFabSplitTrailingConstraint: NSLayoutConstraint?
 
@@ -709,7 +670,7 @@ final class BearyChromeViewController: UIViewController {
         // view.backgroundColor 从未设置，玻璃透出空底色，在浅色下呈约 #D0 灰渐变（截图实测
         // 顶栏带全宽约 208 灰、下方页面内容为纯白）。此处补 BearyColors.bg（动态色：浅色白/
         // 深色黑，深浅切换自动跟随，无需 trait 回调），玻璃透出 bg 而非空底色；tint 仍为网页
-        // 口径 52% 不动，玻璃类型、布局尺寸均不动（底栏已改系统分段器）。
+        // 口径 52% 不动，玻璃类型、布局尺寸均不动（底栏已改系统 tab bar）。
         view.backgroundColor = BearyColors.bg
         // 外观存档兜底：建窗时 SceneDelegate 已应用过一次；此处再对已有 window 应用一次
         //（window 已就绪的路径），window 为 nil 时无操作。
@@ -958,8 +919,9 @@ final class BearyChromeViewController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             updateStatusBarFromTrait()
-            // 底栏填色图标颜色烘在图里，深浅切换重烘。
-            refreshBottomSegmentIcons()
+            // 底栏未选图标灰烘在图里，深浅切换重烘（选中墨色走
+            // appearance/tintColor 动态色，自动跟随）。
+            refreshBottomTabIcons()
         }
     }
 
@@ -1047,7 +1009,7 @@ final class BearyChromeViewController: UIViewController {
 
     /// 列表显隐或 bounds 变化时重算：桌面式 → 列表列锁 600 宽居中；iPhone 式 → 列表回全宽。
     /// 只开关约束，不拆子 VC（滚动位留在内存里）；重复调用无变化即无操作，不会布局循环。
-    /// 底栏分段器不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑；
+    /// 底栏不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑；
     /// 悬浮＋只切右缘锚点（贴内容列／贴安全区，见 composeFabButton 处），
     /// 尺寸、底距、显隐与位移口径不动。
     func updateDesktopLayout() {
@@ -1087,11 +1049,11 @@ final class BearyChromeViewController: UIViewController {
             closeSplitDetail()
         }
         splitDividerView?.isHidden = !wantSplit
-        // 顶栏栈/底栏分段器收进左栏：右缘/居中锚点分栏态与常规态互斥开关。
+        // 顶栏栈/底栏收进左栏：右缘/居中锚点分栏态与常规态互斥开关。
         topStackTrailingConstraint?.isActive = !wantSplit
         topStackSplitTrailingConstraint?.isActive = wantSplit
-        bottomSegCenterConstraint?.isActive = !wantSplit
-        bottomSegSplitCenterConstraint?.isActive = wantSplit
+        bottomTabCenterConstraint?.isActive = !wantSplit
+        bottomTabSplitCenterConstraint?.isActive = wantSplit
         // 悬浮＋右缘：分栏贴左栏右缘、桌面式贴 600 列右缘、窄屏贴
         // 安全区右缘，三态都留 BearySpace.lg；先全关再开目标锚，
         // 免一帧双锚冲突。
