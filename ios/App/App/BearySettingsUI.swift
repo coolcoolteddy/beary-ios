@@ -21,7 +21,7 @@ enum BearySwitchStyle {
 /// `makeGroupCard`／`makeLabel`／`makeSectionTitle` 在此合一；
 /// 两处内联同形的开关行也由此出（`makeSwitchRow`）。
 /// 卡片体形以主设置页为准（surface1 底、cornerRadius single、
-/// 标题 16／-8、行间 0.5pt line 分隔（左缩进 49）、行 wrap 内边距 14／16）；
+/// 标题 16／-8、行间 1pt divider 分隔（左缩进 49）、行 wrap 内边距 14／16）；
 /// 子页版与之一致，只是不做覆盖按钮重钉（见 `repinCoverButtons`）。
 enum BearySettingsUI {
 
@@ -115,7 +115,7 @@ enum BearySettingsUI {
     }
 
     /// F4：页面分组卡（网页 .group 口径）：标题在卡内、surface1 底、无边框、
-    /// 圆角 single 12（2026-12-16 Li 定以设置页为准）、行间 0.5 分隔线（分隔线左缩 49 与选项弹窗统一，行内容左右 16、上下 14）。
+    /// 圆角 single 12（2026-12-16 Li 定以设置页为准）、行间 1pt 分隔线（分隔线左缩 49 与选项弹窗统一，行内容左右 16、上下 14）。
     /// 返回卡片与每行的包容器（包容器用于显隐整行：隐藏行本身仍会留 28pt 内边距，
     /// 故 Plus「内测限免」行须改藏包容器，见 fillPlusDetail）。
     /// 一并返回行间分隔线：separators[i] 位于 wrappers[i] 与 wrappers[i + 1] 之间；
@@ -156,7 +156,7 @@ enum BearySettingsUI {
     }
 
     /// 分组卡行列搭建（makeGroupCard 与披露卡体共用，审查批3条49）：
-    /// 行间 0.5 分隔、行 wrap 内边距 14／16、覆盖钮按需重钉 wrap 四边。
+    /// 行间 1pt 分隔、行 wrap 内边距 14／16、覆盖钮按需重钉 wrap 四边。
     /// 逐行数值与原 makeGroupCard 内联实现一致，只抽共用、不改视觉。
     @discardableResult
     static func appendGroupRows(to stack: UIStackView, rows: [UIView], repinCoverButtons: Bool) -> (wrappers: [UIView], separators: [UIView]) {
@@ -166,14 +166,14 @@ enum BearySettingsUI {
             if index > 0 {
                 let separator = UIView()
                 separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.backgroundColor = BearyColors.line
+                separator.backgroundColor = BearyColors.divider
                 // 左缩 49 与选项弹窗分组卡统一：包一层容器承接缩进，
-                // 分隔线本体仍 0.5 高、右缘贴卡边；显隐按容器走。
+                // 分隔线本体 1pt 高、右缘贴卡边；显隐按容器走。
                 let separatorWrap = UIView()
                 separatorWrap.translatesAutoresizingMaskIntoConstraints = false
                 separatorWrap.addSubview(separator)
                 NSLayoutConstraint.activate([
-                    separatorWrap.heightAnchor.constraint(equalToConstant: 0.5),
+                    separatorWrap.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                     separator.topAnchor.constraint(equalTo: separatorWrap.topAnchor),
                     separator.leadingAnchor.constraint(equalTo: separatorWrap.leadingAnchor, constant: 49),
                     separator.trailingAnchor.constraint(equalTo: separatorWrap.trailingAnchor),

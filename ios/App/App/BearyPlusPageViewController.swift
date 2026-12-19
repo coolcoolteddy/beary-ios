@@ -208,9 +208,9 @@ final class BearyPlusPageViewController: UIViewController {
     private func hairline() -> UIView {
         let line = UIView()
         line.translatesAutoresizingMaskIntoConstraints = false
-        line.backgroundColor = BearyColors.line
+        line.backgroundColor = BearyColors.divider
         NSLayoutConstraint.activate([
-            line.heightAnchor.constraint(equalToConstant: 0.5),
+            line.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         return line
     }
@@ -534,7 +534,7 @@ final class BearyPlusPageViewController: UIViewController {
             leftStack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.topAnchor.constraint(equalTo: content.topAnchor),
             divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.widthAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             renewColumn.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: BearySpace.md),
             renewColumn.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             renewColumn.centerYAnchor.constraint(equalTo: content.centerYAnchor),
@@ -1370,7 +1370,7 @@ private final class DashedVerticalLineView: UIView {
         isUserInteractionEnabled = false
         backgroundColor = .clear
         lineLayer.fillColor = UIColor.clear.cgColor
-        lineLayer.strokeColor = BearyColors.line.cgColor
+        lineLayer.strokeColor = BearyColors.divider.cgColor
         lineLayer.lineWidth = 1
         lineLayer.lineDashPattern = [4, 4]
         layer.addSublayer(lineLayer)
@@ -1392,6 +1392,6 @@ private final class DashedVerticalLineView: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         // 描边色是 CGColor 快照，深浅切换须重刷（与旧层口径一致）。
-        lineLayer.strokeColor = BearyColors.line.cgColor
+        lineLayer.strokeColor = BearyColors.divider.cgColor
     }
 }

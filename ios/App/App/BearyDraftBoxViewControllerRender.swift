@@ -352,7 +352,7 @@ extension BearyDraftBoxViewController {
         ])
 
         let divider = UIView()
-        divider.backgroundColor = BearyColors.line
+        divider.backgroundColor = BearyColors.divider
         divider.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(divider)
         NSLayoutConstraint.activate([
@@ -363,7 +363,7 @@ extension BearyDraftBoxViewController {
             divider.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            divider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         // 左滑删除跟手（口径不变）：横滑接管、竖滑放行滚动。
         let drag = UIPanGestureRecognizer(target: self, action: #selector(draftCardDragged(_:)))

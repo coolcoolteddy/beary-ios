@@ -1042,7 +1042,7 @@ final class BearySheetCardView: UIView {
     }
 
     /// 往卡里加一行。首行不加分隔线，其后每行先在行顶挂一条 1px 分隔线
-    ///（line 色、左缩 49、右缘贴卡边）；分隔线是行视图的子视图——直接
+    ///（divider 色、左缩 49、右缘贴卡边）；分隔线是行视图的子视图——直接
     /// 放进 stack 会与 stack 的 cross-axis 约束冲突。左缩 49 与新分组卡统一。
     /// height 传 nil 时行高走内容自高（如开关行靠上下内边距撑开）。
     func addRow(_ row: UIView, height: CGFloat? = nil) {
@@ -1050,13 +1050,13 @@ final class BearySheetCardView: UIView {
         if rowCount > 0 {
             let separator = UIView()
             separator.translatesAutoresizingMaskIntoConstraints = false
-            separator.backgroundColor = BearyColors.line
+            separator.backgroundColor = BearyColors.divider
             row.addSubview(separator)
             NSLayoutConstraint.activate([
                 separator.topAnchor.constraint(equalTo: row.topAnchor),
                 separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
                 separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                separator.heightAnchor.constraint(equalToConstant: 0.5),
+                separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             ])
         }
         row.setContentHuggingPriority(.required, for: .vertical)

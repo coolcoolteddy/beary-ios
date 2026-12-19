@@ -215,7 +215,7 @@ extension BearyComposerViewController {
         restoreLastUsedBook()
         // 玻璃批：顶栏实色 surface 底会盖住 view 的玻璃背板，改 clear 让玻璃透出来；分隔线不动。
         topBar.backgroundColor = UIColor.clear
-        topSeparator.backgroundColor = BearyColors.line
+        topSeparator.backgroundColor = BearyColors.divider
         // 分隔线纯装饰、不吞点：顶栏钮均为 44 高居中于 60 高顶栏，
         // 本线在钮之后加入，不关交互会截掉贴线那条命中带。
         topSeparator.isUserInteractionEnabled = false
@@ -321,8 +321,8 @@ extension BearyComposerViewController {
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             topSeparator.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
-            // 全站分隔线统一 0.5pt（2026-11-21 Li 定），顶栏线与行间线同档。
-            topSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+            // 全站分隔线统一 1pt divider（2026-12-19 Li 定照 Threads），顶栏线与行间线同档。
+            topSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         // 清单第 15 项：发布钮显式宽度约束（初值由 refreshPublishButtonWidth 按当前标题算出，
         // 此后标题/图标/边距每次变化都经 refreshPublishBusyState 重算，见该函数末尾）。
@@ -426,7 +426,7 @@ extension BearyComposerViewController {
         headlineClearButton.tintColor = BearyColors.gray
         headlineClearButton.isHidden = true
         headlineClearButton.addTarget(self, action: #selector(clearHeadline), for: .touchUpInside)
-        headlineRule.backgroundColor = BearyColors.line
+        headlineRule.backgroundColor = BearyColors.divider
         headlineWrap.addSubview(headlineField)
         headlineWrap.addSubview(headlinePlaceholderLabel)
         headlineWrap.addSubview(headlineClearButton)
@@ -448,7 +448,7 @@ extension BearyComposerViewController {
             headlineRule.topAnchor.constraint(equalTo: headlineField.bottomAnchor, constant: BearySpace.tightGap),
             headlineRule.leadingAnchor.constraint(equalTo: headlineWrap.leadingAnchor),
             headlineRule.trailingAnchor.constraint(equalTo: headlineWrap.trailingAnchor),
-            headlineRule.heightAnchor.constraint(equalToConstant: 0.5),
+            headlineRule.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             headlineRule.bottomAnchor.constraint(equalTo: headlineWrap.bottomAnchor),
         ])
         // 审计三轮第 2 项：命中钮不进 headlineWrap（44 高以标题行为中心会伸出 wrap

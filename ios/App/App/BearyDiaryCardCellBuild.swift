@@ -161,7 +161,7 @@ extension BearyDiaryCardCell {
         bodyTopPin.priority = UILayoutPriority(999)
         bodyStackTopPinConstraint = bodyTopPin
         if separatorHeightConstraint == nil {
-            separatorHeightConstraint = separatorView.heightAnchor.constraint(equalToConstant: 0.5)
+            separatorHeightConstraint = separatorView.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight)
         }
         NSLayoutConstraint.activate([
             avatarTop,

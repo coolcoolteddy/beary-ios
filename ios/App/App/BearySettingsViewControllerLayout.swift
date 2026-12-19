@@ -96,9 +96,9 @@ extension BearySettingsViewController {
         bodyStack.isHidden = true
         let headerSeparator = UIView()
         headerSeparator.translatesAutoresizingMaskIntoConstraints = false
-        headerSeparator.backgroundColor = BearyColors.line
+        headerSeparator.backgroundColor = BearyColors.divider
         NSLayoutConstraint.activate([
-            headerSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+            headerSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ])
         bodyStack.addArrangedSubview(headerSeparator)
         let grouped = BearySettingsUI.appendGroupRows(to: bodyStack, rows: rows, repinCoverButtons: true)

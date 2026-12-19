@@ -873,7 +873,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             // 不走系统选中灰底，按压反馈由 setHighlighted 的内容淡化承担。
             selectionStyle = .none
             backgroundColor = BearyColors.bg
-            divider.backgroundColor = BearyColors.line
+            divider.backgroundColor = BearyColors.divider
             divider.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(divider)
             dateLabel.font = BearyDynamicType.buttonRegularFont()
@@ -895,7 +895,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 divider.topAnchor.constraint(equalTo: contentView.topAnchor),
                 divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
                 divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
-                divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+                divider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                 stack.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: BearySpace.md),
                 stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
                 stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
