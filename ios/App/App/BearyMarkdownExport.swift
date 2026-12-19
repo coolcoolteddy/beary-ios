@@ -236,6 +236,7 @@ enum BearyMarkdownExport {
             dayFormatter.locale = Locale(identifier: "en_US_POSIX")
             dayFormatter.dateFormat = "yyyy-MM-dd"
             var usedNames = Set<String>()
+            var entryFiles: [BearyExportCollections.EntryFile] = []
             for entry in entries {
                 let date = Self.entryDate(entry)
                 dateTimeFormatter.timeZone = entry.diaryTimeZone
@@ -267,6 +268,26 @@ enum BearyMarkdownExport {
                     return .failure(ExportError.buildFailed)
                 }
                 files.append((name: fileName, source: .data(data)))
+                if let entryId = entry.id, !entryId.isEmpty {
+                    entryFiles.append(BearyExportCollections.EntryFile(
+                        entryId: entryId, fileName: fileName))
+                }
+            }
+            // 四类集合侧车（Li 2026-12-19 导出所有东西都含）：只收
+            // 本包已含篇目的评论／快照／收藏／指派（暗格篇已排除、
+            // 上锁篇经 Face ID 才在本包，其记录随篇走），日记本只
+            // 收被已含篇指派的本；entry_files 把 .md 文件名对回原
+            // entryId，导入据此把集合挂到实际落盘 id。侧车写不出
+            // 不拦整单（.md 本体照常出），与语音拷贝失败同口径。
+            let includedIds = Set(entries.compactMap { $0.id }.filter { !$0.isEmpty })
+            let collections = BearyExportCollections.collect(
+                accountId: accountId, entryIds: includedIds, entryFiles: entryFiles)
+            if var sidecar = BearyExportCollections.dictionary(collections) {
+                sidecar["format_version"] = 1
+                if let sidecarData = try? JSONSerialization.data(
+                    withJSONObject: sidecar, options: [.sortedKeys]) {
+                    files.append((name: "beary-collections.json", source: .data(sidecarData)))
+                }
             }
             let zipURL = Self.zipFileURL()
             guard Self.writeZip(files: files, to: zipURL) else {
@@ -481,7 +502,12 @@ enum BearyMarkdownExport {
             stampFormatter.locale = Locale(identifier: "en_US_POSIX")
             stampFormatter.dateFormat = "yyyy-MM-dd-HHmmss"
             let stamp = stampFormatter.string(from: Date()) + "-" + String(UUID().uuidString.prefix(8))
-            let name = String(format: NSLocalizedString("settings.markdown_export.file_name", comment: ""), stamp)
+            // 本地化文件名格式不带扩展名：无扩展名的临时文件经分享
+            // 保存会被系统按未知类型落成 .bin，导入选择器按 zip/md
+            // 过滤选不中（2026-12-19 Li 实报导出包无法导入）。
+            // 导出即带 .zip，分享建议名与 UTI 都认 zip。
+            let name = BearyExportCollections.markdownExportFileName(
+                base: String(format: NSLocalizedString("settings.markdown_export.file_name", comment: ""), stamp))
             return FileManager.default.temporaryDirectory.appendingPathComponent(name)
         }
 

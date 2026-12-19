@@ -558,4 +558,320 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertNil(merged.anchor)
         XCTAssertEqual(merged.content, "")
     }
+
+    // MARK: 导出集合往返（评论／快照／日记本／收藏）
+
+    func testExportFileNameAndBOMRegression() {
+        // 2026-12-19 实报：Markdown 导出无扩展名、保存落成 .bin，
+        // 导入选择器选不中。导出名必须带 .zip；JSON BOM 须可剥。
+        XCTAssertEqual(
+            BearyExportCollections.markdownExportFileName(base: "beary-export-2026"),
+            "beary-export-2026.zip")
+        XCTAssertEqual(
+            BearyExportCollections.markdownExportFileName(base: "beary-export-2026.zip"),
+            "beary-export-2026.zip")
+        let bomJSON = Data([0xEF, 0xBB, 0xBF]) + Data("{\"diaries\":[]}".utf8)
+        XCTAssertEqual(
+            String(decoding: BearyExportCollections.stripUTF8BOM(bomJSON), as: UTF8.self),
+            "{\"diaries\":[]}")
+    }
+
+    func testExportCollectionsRoundTripWithIdRemap() throws {
+        let accountId = 987_002
+        let defaults = UserDefaults.standard
+        let profileKey = BearyProfileAssetsStore.key(accountId: accountId)
+        let bookmarkKey = BearyBookmarkSyncStore.key(accountId: accountId)
+        let bookmarkRemovedKey = BearyBookmarkSyncStore.removedKey(accountId: accountId)
+        let savedProfile = defaults.data(forKey: profileKey)
+        let savedBookmarks = defaults.dictionary(forKey: bookmarkKey)
+        let savedBookmarkRemoved = defaults.dictionary(forKey: bookmarkRemovedKey)
+        let booksURL = BearyDiaryBookStore.fileURL(accountId: accountId)
+        let savedBooks = booksURL.flatMap { try? Data(contentsOf: $0) }
+        defer {
+            if let savedProfile { defaults.set(savedProfile, forKey: profileKey) }
+            else { defaults.removeObject(forKey: profileKey) }
+            if let savedBookmarks { defaults.set(savedBookmarks, forKey: bookmarkKey) }
+            else { defaults.removeObject(forKey: bookmarkKey) }
+            if let savedBookmarkRemoved { defaults.set(savedBookmarkRemoved, forKey: bookmarkRemovedKey) }
+            else { defaults.removeObject(forKey: bookmarkRemovedKey) }
+            if let booksURL {
+                if let savedBooks { try? savedBooks.write(to: booksURL, options: .atomic) }
+                else { try? FileManager.default.removeItem(at: booksURL) }
+            }
+            // 快照测试文件与封面文件清理（单桶目录，entryId 用测试专名）。
+            if let base = FileManager.default.urls(
+                for: .applicationSupportDirectory, in: .userDomainMask).first {
+                try? FileManager.default.removeItem(
+                    at: base.appendingPathComponent("beary_snapshot_cache_-1_imp-export-test-1.json"))
+            }
+            BearyDiaryBookStore.deleteCoverImage(
+                accountId: accountId, fileName: "export-test-book.jpg")
+        }
+        defaults.removeObject(forKey: profileKey)
+        defaults.removeObject(forKey: bookmarkKey)
+        defaults.removeObject(forKey: bookmarkRemovedKey)
+        if let booksURL { try? FileManager.default.removeItem(at: booksURL) }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let imageData = Data("comment-image-bytes".utf8)
+        let imageHash = BearyCrypto.sha256Hex(imageData)
+        let coverData = Data("cover-image-bytes".utf8)
+        var payload = BearyExportCollections.Payload()
+        let anchor = BearyAnnotationAnchor(
+            paragraphFingerprint: "fp1", paragraphIndex: 0, startOffset: 2,
+            selectedText: "hello", prefix: "say ", suffix: " world")
+        payload.comments = [
+            BearyCommentSyncRecord(
+                uuid: "export-test-c1", entryId: "orig-export-1",
+                content: "note", imageHash: imageHash,
+                createdAt: nowMs, deleted: false, anchor: anchor),
+            BearyCommentSyncRecord(
+                uuid: "export-test-c2", entryId: "orig-export-1",
+                content: "", imageHash: nil,
+                createdAt: nowMs, deleted: true),
+        ]
+        payload.commentImageData = [imageHash: imageData.base64EncodedString()]
+        var snapshot = BearyEntrySnapshot()
+        snapshot.id = -123456789
+        snapshot.entryId = "orig-export-1"
+        snapshot.content = "old version"
+        let snapshotTitle = "title"
+        snapshot.title = snapshotTitle
+        snapshot.createdAt = Int(nowMs)
+        snapshot.starred = 1
+        payload.snapshots = [BearyExportCollections.SnapshotGroup(
+            entryId: "orig-export-1", snapshots: [snapshot],
+            pendingStarred: nil, pendingClear: nil)]
+        payload.books = [BearyDiaryBook(
+            id: "export-test-book", name: "Travel", coverTheme: "china",
+            customCoverImageFileName: "cover.jpg", customCoverImageKey: nil,
+            customCoverColorHex: "#112233", coverFont: "songti",
+            createdAt: 1000, updatedAt: 2000, sortOrder: 0)]
+        payload.bookCoverImageData = [
+            "export-test-book": coverData.base64EncodedString()]
+        payload.bookAssignments = [
+            BearyExportCollections.BookAssignment(
+                entryId: "orig-export-1", bookId: "export-test-book",
+                updatedAt: nowMs),
+            BearyExportCollections.BookAssignment(
+                entryId: "orig-export-2", bookId: nil, updatedAt: nowMs),
+        ]
+        payload.defaultsSeeded = true
+        payload.bookmarks = [
+            BearyBookmarkSyncRecord(
+                entryId: "orig-export-1", bookmarkedAt: nowMs, deleted: 0),
+            BearyBookmarkSyncRecord(
+                entryId: "orig-export-2", bookmarkedAt: nowMs, deleted: 1),
+        ]
+
+        // 编解码往返全等（snake_case 顶层段）。
+        let encoded = try XCTUnwrap(BearyExportCollections.encode(payload))
+        XCTAssertEqual(BearyExportCollections.decode(encoded), payload)
+        let dict = try XCTUnwrap(BearyExportCollections.dictionary(payload))
+        XCTAssertEqual(
+            BearyExportCollections.payload(fromExportDictionary: dict), payload)
+
+        // 应用到清干净的 store，id 映射改写到实际落盘 id。
+        let report = BearyExportCollections.apply(
+            payload, accountId: accountId,
+            entryIdMap: ["orig-export-1": "imp-export-test-1",
+                         "orig-export-2": "imp-export-test-2"])
+        XCTAssertEqual(report.comments, 2)
+        XCTAssertEqual(report.snapshots, 1)
+        XCTAssertEqual(report.books, 1)
+        XCTAssertEqual(report.assignments, 2)
+        XCTAssertEqual(report.bookmarks, 2)
+        XCTAssertEqual(report.missingCommentImages, 0)
+
+        let live = BearyProfileAssetsStore.liveComments(
+            entryId: "imp-export-test-1", accountId: accountId)
+        XCTAssertEqual(live.map { $0.uuid }, ["export-test-c1"])
+        XCTAssertEqual(live.first?.anchor, anchor)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.assetData(forHash: imageHash), imageData)
+        XCTAssertEqual(
+            BearyProfileAssetsStore.set(accountId: accountId).comments
+                .first { $0.uuid == "export-test-c2" }?.deleted, true)
+
+        let snapshotGroups = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+            .filter { $0.entryId == "imp-export-test-1" }
+        XCTAssertEqual(snapshotGroups.first?.record.snapshots.count, 1)
+        XCTAssertEqual(snapshotGroups.first?.record.snapshots.first?.isStarred, true)
+        XCTAssertEqual(
+            snapshotGroups.first?.record.snapshots.first?.content, "old version")
+
+        let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
+        XCTAssertEqual(bookState.books.map { $0.id }, ["export-test-book"])
+        XCTAssertEqual(bookState.assignments["imp-export-test-1"], "export-test-book")
+        XCTAssertNil(bookState.assignments["imp-export-test-2"])
+        XCTAssertTrue(bookState.defaultsSeeded)
+        let coverFileName = try XCTUnwrap(bookState.books.first?.customCoverImageFileName)
+        XCTAssertEqual(
+            BearyDiaryBookStore.loadCoverImageData(
+                accountId: accountId, fileName: coverFileName), coverData)
+        XCTAssertEqual(
+            BearyBookmarkSyncStore.bookmarks(accountId: accountId)["imp-export-test-1"],
+            Int(nowMs))
+        XCTAssertEqual(
+            BearyBookmarkSyncStore.removedTable(accountId: accountId)["imp-export-test-2"],
+            Int(nowMs))
+
+        // 再收集回来：四类都在、entryId 已是映射后 id。
+        let collected = BearyExportCollections.collect(
+            accountId: accountId,
+            entryIds: ["imp-export-test-1", "imp-export-test-2"])
+        XCTAssertEqual(Set(collected.comments.map { $0.uuid }),
+                       ["export-test-c1", "export-test-c2"])
+        XCTAssertEqual(collected.commentImageData[imageHash],
+                       imageData.base64EncodedString())
+        XCTAssertEqual(collected.snapshots.first?.entryId, "imp-export-test-1")
+        XCTAssertEqual(collected.books.map { $0.id }, ["export-test-book"])
+        XCTAssertEqual(collected.bookCoverImageData["export-test-book"],
+                       coverData.base64EncodedString())
+        XCTAssertEqual(Set(collected.bookmarks.map { $0.entryId }),
+                       ["imp-export-test-1", "imp-export-test-2"])
+
+        // 重导同一包幂等：评论／快照不重复。
+        _ = BearyExportCollections.apply(
+            payload, accountId: accountId,
+            entryIdMap: ["orig-export-1": "imp-export-test-1",
+                         "orig-export-2": "imp-export-test-2"])
+        XCTAssertEqual(
+            BearyProfileAssetsStore.set(accountId: accountId).comments.count, 2)
+        XCTAssertEqual(
+            BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+                .filter { $0.entryId == "imp-export-test-1" }
+                .first?.record.snapshots.count, 1)
+
+        // 负快照 id 跨设备撞号、正文不同：改号并存不吞。
+        var colliding = BearyExportCollections.Payload()
+        var other = snapshot
+        other.content = "different version"
+        other.starred = 0
+        colliding.snapshots = [BearyExportCollections.SnapshotGroup(
+            entryId: "orig-export-1", snapshots: [other],
+            pendingStarred: nil, pendingClear: nil)]
+        _ = BearyExportCollections.apply(
+            colliding, accountId: accountId,
+            entryIdMap: ["orig-export-1": "imp-export-test-1"])
+        let contents = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+            .filter { $0.entryId == "imp-export-test-1" }
+            .first?.record.snapshots.compactMap { $0.content } ?? []
+        XCTAssertEqual(Set(contents), ["old version", "different version"])
+        // 改号后 id 唯一；重导撞号包不重复追加（幂等）。
+        let collidedIds = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+            .filter { $0.entryId == "imp-export-test-1" }
+            .first?.record.snapshots.compactMap { $0.id } ?? []
+        XCTAssertEqual(collidedIds.count, 2)
+        XCTAssertEqual(Set(collidedIds).count, 2)
+        _ = BearyExportCollections.apply(
+            colliding, accountId: accountId,
+            entryIdMap: ["orig-export-1": "imp-export-test-1"])
+        XCTAssertEqual(
+            BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+                .filter { $0.entryId == "imp-export-test-1" }
+                .first?.record.snapshots.count, 2)
+    }
+    // MARK: Markdown 自动分篇（榴莲包直认回归）
+
+    /// 榴莲 Markdown 包实测结构：.md 平铺、文件名
+    /// YYYYMMDDTHHMMSS+空格+标题、无 front matter、正文图片引用
+    /// 指 image/。日期时间与标题只在文件名里，旧解析认不出整包
+    /// 掉进手动对字段且日期无字段可选。
+    func testAutoSplitDurianFileNameTimestampAndTitle() {
+        let drafts = BearyDiaryImportAutoSplit.split(
+            text: "\u{4eca}\u{5929}\u{53bb}\u{770b}\u{6d77}\u{3002}\n\n![](image/20261219_213000.jpg)\n",
+            fileName: "20261219T213000 \u{770b}\u{6d77}.md")
+        XCTAssertEqual(drafts.count, 1)
+        XCTAssertEqual(drafts.first?.dateText, "2026-12-19 21:30")
+        XCTAssertEqual(drafts.first?.title, "\u{770b}\u{6d77}")
+        XCTAssertEqual(
+            drafts.first?.bodyLines.filter { !$0.isEmpty }.count, 2)
+    }
+
+    func testAutoSplitMultiEntryDateHeadings() {
+        let text = """
+        ## 2026\u{5e74}12\u{6708}19\u{65e5} \u{661f}\u{671f}\u{516d}
+        \u{7b2c}\u{4e00}\u{7bc7}\u{6b63}\u{6587}\u{3002}
+        #\u{6d77}\u{8fb9} #\u{6563}\u{6b65}
+
+        ## 2026.12.18 20:15 \u{591c}\u{8bfb}
+        \u{7b2c}\u{4e8c}\u{7bc7}\u{6b63}\u{6587}\u{3002}
+        \u{5730}\u{70b9}\u{ff1a}\u{5b81}\u{6ce2}
+        """
+        let drafts = BearyDiaryImportAutoSplit.split(
+            text: text, fileName: "diary.md")
+        XCTAssertEqual(drafts.count, 2)
+        XCTAssertEqual(drafts[0].dateText, "2026-12-19")
+        XCTAssertEqual(drafts[0].tags.count, 2)
+        XCTAssertEqual(drafts[1].dateText, "2026-12-18 20:15")
+        XCTAssertEqual(drafts[1].title, "\u{591c}\u{8bfb}")
+        XCTAssertEqual(drafts[1].locationName, "\u{5b81}\u{6ce2}")
+    }
+
+    func testAutoSplitFrontMatterAliasesAndListTags() {
+        let text = """
+        ---
+        title: "\u{770b}\u{6d77}"
+        created_at: 2026-12-19 21:30
+        tags:
+          - \u{6d77}\u{8fb9}
+          - \u{6563}\u{6b65}
+        location: \u{5b81}\u{6ce2}
+        ---
+        \u{6b63}\u{6587}\u{3002}
+        ---
+        \u{65e5}\u{671f}: 2026-12-18
+        ---
+        \u{7b2c}\u{4e8c}\u{7bc7}\u{3002}
+        """
+        let drafts = BearyDiaryImportAutoSplit.split(
+            text: text, fileName: "export.md")
+        XCTAssertEqual(drafts.count, 2)
+        XCTAssertEqual(drafts[0].dateText, "2026-12-19 21:30")
+        XCTAssertEqual(drafts[0].title, "\u{770b}\u{6d77}")
+        XCTAssertEqual(drafts[0].tags.count, 2)
+        XCTAssertEqual(drafts[0].locationName, "\u{5b81}\u{6ce2}")
+        XCTAssertEqual(drafts[1].dateText, "2026-12-18")
+    }
+
+    func testAutoSplitFrontMatterDateBeatsTimeAndKeepsPreamble() {
+        // date 与 time 并存：取 date，不因字典顺序取到纯时间失效。
+        let frontMatter = """
+        ---
+        date: 2026-12-19
+        time: 20:00
+        ---
+        body text.
+        """
+        let drafts = BearyDiaryImportAutoSplit.split(
+            text: frontMatter, fileName: "diary.md")
+        XCTAssertEqual(drafts.count, 1)
+        XCTAssertEqual(drafts.first?.dateText, "2026-12-19")
+
+        // 标题行 + 日期行带天气：标题不丢，天气记下。
+        let titled = "# \u{770b}\u{6d77}\n2026-12-19 \u{6674}\nbody text.\n"
+        let titledDrafts = BearyDiaryImportAutoSplit.split(
+            text: titled, fileName: "diary.md")
+        XCTAssertEqual(titledDrafts.count, 1)
+        XCTAssertEqual(titledDrafts.first?.title, "\u{770b}\u{6d77}")
+        XCTAssertEqual(titledDrafts.first?.weather, "\u{6674}")
+
+        // 正文内分隔线保留；首界前内容并入首篇不丢。
+        let withRule = "intro line\n## 2026-12-19\nfirst\n---\nsecond\n"
+        let ruleDrafts = BearyDiaryImportAutoSplit.split(
+            text: withRule, fileName: "diary.md")
+        XCTAssertEqual(ruleDrafts.count, 1)
+        XCTAssertTrue(ruleDrafts.first?.bodyLines.contains("intro line") == true)
+        XCTAssertTrue(ruleDrafts.first?.bodyLines.contains("---") == true)
+    }
+
+    func testAutoSplitRejectsInvalidAndDateless() {
+        XCTAssertTrue(BearyDiaryImportAutoSplit.split(
+            text: "## 2026-02-31\n\u{6b63}\u{6587}\u{3002}",
+            fileName: "diary.md").isEmpty)
+        XCTAssertTrue(BearyDiaryImportAutoSplit.split(
+            text: "\u{6ca1}\u{6709}\u{65e5}\u{671f}\u{7684}\u{6b63}\u{6587}\u{3002}",
+            fileName: "diary.md").isEmpty)
+    }
 }

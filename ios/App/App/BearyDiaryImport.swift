@@ -85,6 +85,11 @@ enum BearyDiaryImport {
         var archivedAtMs: Int? = nil
         var faceLockedAtMs: Int? = nil
         var pinnedAtMs: Int? = nil
+        /// 自家导出包里的原 entryId（JSON 篇自带 id／Markdown 侧车
+        /// entry_files 对回）：导入落盘 id 是 imp_ 哈希或去重命中的
+        /// 已有篇 id，评论／快照／日记本指派／收藏靠原 id → 实际
+        /// id 映射挂回，不成孤儿。第三方来源无此字段。
+        var sourceEntryId: String? = nil
     }
 
     struct ParseResult {
@@ -99,6 +104,10 @@ enum BearyDiaryImport {
         var tempDirectory: URL? = nil
         /// 嵌套包（zip 里套 .lld／.zip）内层解压的临时目录，与外层一并清理。
         var extraTempDirectories: [URL] = []
+        /// 自家导出包带的四类集合（评论／快照／日记本／收藏）：
+        /// JSON 顶层段或 Markdown zip 侧车，导完日记篇后按 id
+        /// 映射合并恢复。第三方包为 nil。
+        var collections: BearyExportCollections.Payload? = nil
         /// 全局解压预算被触顶（总量／条目／嵌套层数）：有篇也须明说
         /// 有内容因超限未导入，不静默失败（2026-12-19 Li 定）。
         var budgetExceeded: Bool = false
@@ -121,6 +130,8 @@ enum BearyDiaryImport {
         var dayKeys: Set<String>
         /// 在途切号被取消：已导入的保留，未导入的不再写旧账号桶。
         var cancelledAccountSwitched: Bool = false
+        /// 恢复的四类集合记录数（评论＋快照＋日记本＋指派＋收藏）。
+        var collectionsRestored: Int = 0
     }
 
     /// 导入预览预告：按 runImport 同一去重口径预演一遍（本机已有＋本批内），
@@ -203,7 +214,10 @@ enum BearyDiaryImport {
     /// 文本解码：UTF-8 优先，UTF-16（带 BOM，中文专用导出常见）兜底。
     /// 解不出返回 nil，不猜 GBK 等无 BOM 编码，避免乱码当正文导入。
     static func decodeText(_ data: Data) -> String? {
-        if let text = String(data: data, encoding: .utf8) { return text }
+        if let text = String(data: data, encoding: .utf8) {
+            // 自家 JSON 导出带 UTF-8 BOM：剥掉首字 FEFF 再认结构。
+            return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        }
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
             return String(data: data, encoding: .utf16)
         }
@@ -248,13 +262,17 @@ enum BearyDiaryImport {
         }
         if lower.hasSuffix(".md") {
             guard let text = decodeText(data) else { return nil }
-            if let entry = parseMarkdown(text: text, fileName: fileName, imageFiles: [:]) {
-                return ParseResult(kind: .markdown, entries: [entry], skippedEntries: 0, skippedMedia: entry.skippedMedia)
+            let parsed = parseMarkdownEntries(text: text, fileName: fileName, imageFiles: [:])
+            if !parsed.entries.isEmpty {
+                return ParseResult(kind: .markdown, entries: parsed.entries,
+                                   skippedEntries: parsed.skippedDrafts,
+                                   skippedMedia: parsed.entries.reduce(0) { $0 + $1.skippedMedia })
             }
-            return ParseResult(kind: .markdown, entries: [], skippedEntries: 1, skippedMedia: 0)
+            return ParseResult(kind: .markdown, entries: [],
+                               skippedEntries: max(1, parsed.skippedDrafts), skippedMedia: 0)
         }
         if lower.hasSuffix(".json") {
-            guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            guard let object = try? JSONSerialization.jsonObject(with: BearyExportCollections.stripUTF8BOM(data)) else { return nil }
             return parseGenericJSON(object)
         }
         if lower.hasSuffix(".csv") {
@@ -338,26 +356,64 @@ enum BearyDiaryImport {
         // 2. Markdown ZIP：任一 .md 文件（A front matter 或 B Beary 导出写法）。
         let mdFiles = textFiles.filter { $0.name.lowercased().hasSuffix(".md") }.sorted { $0.name < $1.name }
         if !mdFiles.isEmpty {
+            // 自家 Markdown 导出侧车：四类集合＋.md 文件名→原 id。
+            var sidecar: BearyExportCollections.Payload?
+            var sidecarFailed = false
+            if let sidecarFile = textFiles.first(where: {
+                ($0.name.lowercased() as NSString).lastPathComponent == "beary-collections.json"
+            }) {
+                if let sidecarData = sidecarFile.loadData(),
+                   let object = try? JSONSerialization.jsonObject(
+                       with: BearyExportCollections.stripUTF8BOM(sidecarData)),
+                   let dict = object as? [String: Any] {
+                    sidecar = BearyExportCollections.payload(fromExportDictionary: dict)
+                }
+                // 有侧车却解析不出：四类集合恢复不了，计跳过明说，
+                // 不与「无侧车」混为一谈静默丢。
+                if sidecar == nil { sidecarFailed = true }
+            }
+            let sourceIdByFileName = Dictionary(
+                (sidecar?.entryFiles ?? []).map { ($0.fileName, $0.entryId) },
+                uniquingKeysWith: { first, _ in first })
             var entries: [ImportEntry] = []
-            var skipped = 0
+            var skipped = sidecarFailed ? 1 : 0
             var skippedMedia = 0
             for file in mdFiles {
-                guard let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8) else {
+                guard let fileData = file.loadData(), let text = decodeText(fileData) else {
                     skipped += 1
                     continue
                 }
-                if let entry = parseMarkdown(text: text, fileName: file.name, imageFiles: imageFiles) {
-                    entries.append(entry)
-                    skippedMedia += entry.skippedMedia
-                } else {
-                    skipped += 1
+                // 侧车 entry_files 映射的文件是一文件一篇：强制单篇
+                // 写法，不让自动分篇误切后原 id 无处挂、集合成孤儿。
+                let mapped = sourceIdByFileName[
+                    (file.name as NSString).lastPathComponent] != nil
+                let result = parseMarkdownEntries(
+                    text: text, fileName: file.name, imageFiles: imageFiles,
+                    preferSingle: mapped)
+                let parsed = result.entries
+                // 空结果只计一次：分篇全失败按失败篇数计，不再叠加。
+                skipped += parsed.isEmpty
+                    ? max(1, result.skippedDrafts) : result.skippedDrafts
+                if !parsed.isEmpty {
+                    for var entry in parsed {
+                        // 侧车 entry_files 是一文件一篇的对应；一文件多篇
+                        // 时不把同一原 id 挂到多篇上。
+                        if parsed.count == 1 {
+                            entry.sourceEntryId = sourceIdByFileName[
+                                (file.name as NSString).lastPathComponent]
+                        }
+                        entries.append(entry)
+                        skippedMedia += entry.skippedMedia
+                    }
                 }
             }
             // 一篇都认不出时不返回空结果：继续往下试 HTML／CSV／JSON，
             // 全不中返回 nil，落到 inspectUnrecognized 的手动／AI 兜底，
             // 不在此把多篇未知格式 .md 的包判死（流程断点 D11-4）。
             if !entries.isEmpty {
-                return ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+                var result = ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+                result.collections = sidecar
+                return result
             }
         }
         // 3. 通用 HTML 归档（Apple 日记 Entries/*.html 等）：去标签取正文，
@@ -538,15 +594,65 @@ enum BearyDiaryImport {
     // MARK: - Markdown（A front matter / B Beary 导出）
 
     private static func parseMarkdown(text: String, fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
+        parseMarkdownEntries(text: text, fileName: fileName, imageFiles: imageFiles).entries.first
+    }
+
+    /// 一份 .md → 0..n 篇：先试既有单篇写法（front matter date／
+    /// Beary 自家），再走本地自动分篇（榴莲文件名时间戳、日期标题
+    /// 多篇合一文件、created_at 等键名别名）。自动分篇认出多篇时
+    /// 以多篇为准，不把整份糊成一篇；单篇写法已认出且自动分篇
+    /// 只认出一篇时保留单篇写法的结果（时区等字段更全）。
+    private static func parseMarkdownEntries(
+        text: String, fileName: String, imageFiles: [String: PhotoSource],
+        preferSingle: Bool = false
+    ) -> (entries: [ImportEntry], skippedDrafts: Int) {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
+        var single: ImportEntry?
         let firstNonEmpty = lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         if let first = firstNonEmpty, lines[first].trimmingCharacters(in: .whitespaces) == "---" {
-            if let entry = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, imageFiles: imageFiles) {
-                return entry
-            }
+            single = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, imageFiles: imageFiles)
         }
-        return parseBearyMarkdown(lines: lines, fileName: fileName, imageFiles: imageFiles)
+        if single == nil {
+            single = parseBearyMarkdown(lines: lines, fileName: fileName, imageFiles: imageFiles)
+        }
+        let drafts = BearyDiaryImportAutoSplit.split(text: text, fileName: fileName)
+        if preferSingle {
+            // 侧车映射文件强制单篇：单篇写法优先；单篇认不出且
+            // 自动分篇多于一篇时不回落多篇（原 id 无处唯一挂载），
+            // 整份计跳过明说；恰好一篇时可用（id 可挂）。
+            if let single { return ([single], 0) }
+            if drafts.count > 1 { return ([], drafts.count) }
+        } else if drafts.count <= 1, let single = single {
+            return ([single], 0)
+        }
+        let tz = TimeZone.current
+        var entries: [ImportEntry] = []
+        var skippedDrafts = 0
+        for draft in drafts {
+            guard let date = parseDate(draft.dateText, timeZone: tz) else {
+                // 分篇日期认不出：计跳过明说，不静默漏篇。
+                skippedDrafts += 1
+                continue
+            }
+            let extracted = extractImages(
+                from: draft.bodyLines, fileName: fileName, imageFiles: imageFiles)
+            let content = extracted.bodyLines.joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty || !draft.title.isEmpty
+                    || !extracted.photos.isEmpty else { continue }
+            var entry = ImportEntry(
+                createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                tzName: tz.identifier, title: draft.title, content: content,
+                tags: draft.tags, locationName: draft.locationName,
+                locationDistrict: nil, locationRegion: nil,
+                locationCountry: nil, latitude: nil, longitude: nil,
+                photos: extracted.photos, skippedMedia: extracted.skippedMedia)
+            entry.weather = draft.weather
+            entries.append(entry)
+        }
+        if !entries.isEmpty { return (entries, skippedDrafts) }
+        return (single.map { [$0] } ?? [], skippedDrafts)
     }
 
     /// A 写法：--- 包起来的 front matter（date 必填）＋正文。
@@ -583,7 +689,7 @@ enum BearyDiaryImport {
             }
         }
         let bodyLines = Array(lines[(closeIndex + 1)...])
-        let extracted = extractImages(from: bodyLines, imageFiles: imageFiles)
+        let extracted = extractImages(from: bodyLines, fileName: fileName, imageFiles: imageFiles)
         skippedMedia += extracted.skippedMedia
         let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return ImportEntry(
@@ -647,7 +753,7 @@ enum BearyDiaryImport {
                 bodyLines.remove(at: lastIndex)
             }
         }
-        let extracted = extractImages(from: bodyLines, imageFiles: imageFiles)
+        let extracted = extractImages(from: bodyLines, fileName: fileName, imageFiles: imageFiles)
         skippedMedia += extracted.skippedMedia
         let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return ImportEntry(
@@ -664,42 +770,105 @@ enum BearyDiaryImport {
         return parts.allSatisfy { $0.hasPrefix("#") && $0.count > 1 }
     }
 
-    /// 正文里的图片引用：只认 images/ 下的文件，解析成 photos；引用本身
-    /// 从正文里去掉（Beary 正文不带图片引用，图走 images 数组）。
-    /// 其余引用（远端图等）同样去掉、不进图，计入 skippedMedia。
-    private static func extractImages(from lines: [String], imageFiles: [String: PhotoSource]) -> (bodyLines: [String], photos: [PhotoSource], skippedMedia: Int) {
+    /// 正文里的媒体引用：Markdown 图片 ![](path) 与 <img src> 都认，
+    /// 路径不限 images/ 前缀——榴莲包是 image/、别的包还有 photos/、
+    /// 相对 ../image/、同目录裸文件名。按 .md 所在目录拼相对路径、
+    /// 包内绝对路径、文件名唯一匹配三路找图（与 HTML 同款）。
+    /// 视频／音频／附件链接与远端图不进图，计入 skippedMedia 并在
+    /// 预览里报未导入数，不静默吞。引用本身从正文去掉。
+    private static func extractImages(from lines: [String], fileName: String, imageFiles: [String: PhotoSource]) -> (bodyLines: [String], photos: [PhotoSource], skippedMedia: Int) {
         var bodyLines: [String] = []
         var photos: [PhotoSource] = []
         var skippedMedia = 0
-        guard let regex = try? NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\(([^)]+)\\)") else {
-            return (lines, [], 0)
-        }
+        let patterns = [
+            "!\\[[^\\]]*\\]\\(([^)]+)\\)",
+            "<img\\b[^>]*?src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+        ]
         for line in lines {
             var cleaned = line
-            let matches = regex.matches(in: line, range: NSRange(line.startIndex..., in: line))
-            for match in matches.reversed() {
-                guard let pathRange = Range(match.range(at: 1), in: line),
-                      let fullRange = Range(match.range, in: line) else { continue }
-                let path = String(line[pathRange]).trimmingCharacters(in: .whitespaces)
-                let lowerPath = path.lowercased()
-                if lowerPath.hasPrefix("images/") {
-                    if photos.count >= maxPhotosPerEntry {
-                        skippedMedia += 1
-                    } else if let photo = imageFiles[lowerPath] {
-                        photos.append(photo)
+            var linePhotos: [PhotoSource] = []
+            for pattern in patterns {
+                guard let regex = try? NSRegularExpression(
+                    pattern: pattern, options: [.caseInsensitive]) else { continue }
+                let matches = regex.matches(
+                    in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
+                for match in matches.reversed() {
+                    var rawPath: String?
+                    for group in 1..<match.numberOfRanges {
+                        if let range = Range(match.range(at: group), in: cleaned) {
+                            rawPath = String(cleaned[range])
+                            break
+                        }
+                    }
+                    guard let fullRange = Range(match.range, in: cleaned)
+                    else { continue }
+                    let path = mediaPath(from: rawPath ?? "")
+                    if let photo = lookupMarkdownImage(
+                        path: path, fileName: fileName, imageFiles: imageFiles) {
+                        if photos.count + linePhotos.count >= maxPhotosPerEntry {
+                            skippedMedia += 1
+                        } else {
+                            linePhotos.append(photo)
+                        }
                     } else {
                         skippedMedia += 1
                     }
-                } else {
-                    skippedMedia += 1
+                    cleaned.replaceSubrange(fullRange, with: "")
                 }
-                cleaned.replaceSubrange(fullRange, with: "")
             }
+            // 普通链接指向媒体文件（视频／音频／附件）：不导、计数，
+            // 正文只留链接文字。
+            if let regex = try? NSRegularExpression(
+                pattern: "\\[([^\\]]*)\\]\\(([^)]+)\\)") {
+                let matches = regex.matches(
+                    in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
+                for match in matches.reversed() {
+                    guard let textRange = Range(match.range(at: 1), in: cleaned),
+                          let pathRange = Range(match.range(at: 2), in: cleaned),
+                          let fullRange = Range(match.range, in: cleaned)
+                    else { continue }
+                    let path = mediaPath(from: String(cleaned[pathRange]))
+                    let ext = (path.lowercased() as NSString).pathExtension
+                    let mediaExtensions: Set<String> = [
+                        "mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac",
+                        "pdf", "zip", "doc", "docx",
+                    ]
+                    guard mediaExtensions.contains(ext) else { continue }
+                    skippedMedia += 1
+                    cleaned.replaceSubrange(
+                        fullRange, with: String(cleaned[textRange]))
+                }
+            }
+            // 行内倒序替换收集的图倒回来，保持正文出现顺序。
+            photos.append(contentsOf: linePhotos.reversed())
             if !cleaned.trimmingCharacters(in: .whitespaces).isEmpty {
                 bodyLines.append(cleaned)
             }
         }
         return (bodyLines, photos, skippedMedia)
+    }
+
+    /// ![](<path> "title")／![](path "title") → path 本体。
+    private static func mediaPath(from raw: String) -> String {
+        var path = raw.trimmingCharacters(in: .whitespaces)
+        if path.hasPrefix("<"), let close = path.firstIndex(of: ">") {
+            path = String(path[path.index(after: path.startIndex)..<close])
+        } else if let space = path.firstIndex(of: " ") {
+            path = String(path[..<space])
+        }
+        return path.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func lookupMarkdownImage(path: String, fileName: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
+        let decoded = path.removingPercentEncoding ?? path
+        for candidate in [decoded, path] {
+            if let photo = resolveImagePath(
+                candidate, htmlFileName: fileName, imageFiles: imageFiles) {
+                return photo
+            }
+            if candidate == path { break }
+        }
+        return nil
     }
 
     /// 删掉正文里全部图片引用（Day One 的 dayone-moment:// 引用等）。
@@ -1075,9 +1244,11 @@ enum BearyDiaryImport {
 
     private static func parseGenericJSON(_ object: Any) -> ParseResult? {
         let rawItems: [[String: Any]]?
+        var collections: BearyExportCollections.Payload?
         if let array = object as? [[String: Any]] {
             rawItems = array
         } else if let dict = object as? [String: Any] {
+            collections = BearyExportCollections.payload(fromExportDictionary: dict)
             var found: [[String: Any]]?
             for key in ["entries", "diaries", "posts", "items"] {
                 if let array = dict[key] as? [[String: Any]] {
@@ -1096,9 +1267,12 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skipped = 0
         for item in items {
+            let titleText = (item["title"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: tz) }),
                   let body = bodyKeys.compactMap({ item[$0] as? String }).first,
-                  !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                  !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !titleText.isEmpty else {
                 skipped += 1
                 continue
             }
@@ -1148,9 +1322,12 @@ enum BearyDiaryImport {
                 transcriptText: item["transcript_text"] as? String,
                 archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
                 faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
-                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) }))
+                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
+                sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
         }
-        return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+        var result = ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+        result.collections = collections
+        return result
     }
 
     // MARK: - 日期
@@ -1216,10 +1393,10 @@ enum BearyDiaryImport {
     /// 缺失的内容哈希 key、不动正文标题，导入后编辑过的版本同样只补
     /// 图），补上计 imported；照片全失败的空正文空标题篇不落盘、不占
     /// 去重键，重导可重试补回。
-    static func runImport(entries: [ImportEntry], accountId: Int, shouldContinue: @escaping () -> Bool = { true }, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
+    static func runImport(entries: [ImportEntry], collections: BearyExportCollections.Payload? = nil, accountId: Int, shouldContinue: @escaping () -> Bool = { true }, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
         if Thread.isMainThread {
             DispatchQueue.global(qos: .userInitiated).async {
-                runImport(entries: entries, accountId: accountId, shouldContinue: shouldContinue, progress: progress, completion: completion)
+                runImport(entries: entries, collections: collections, accountId: accountId, shouldContinue: shouldContinue, progress: progress, completion: completion)
             }
             return
         }
@@ -1230,6 +1407,9 @@ enum BearyDiaryImport {
         var existingByKey: [String: Entry] = [:]
         var existingById: [String: Entry] = [:]
         indexExistingEntries(accountId: accountId, byKey: &existingByKey, byId: &existingById)
+        // 原 id → 实际落盘 id：新篇 imp_ id、去重命中已有篇 id。
+        // 四类集合导完后按此映射改写 entryId 再合并。
+        var sourceIdMap: [String: String] = [:]
         for (index, parsed) in entries.enumerated() {
             if !shouldContinue() {
                 outcome.cancelledAccountSwitched = true
@@ -1252,6 +1432,10 @@ enum BearyDiaryImport {
             let key = dedupeKey(dayKey: dayKey, title: title, content: content)
             let id = entryId(dayKey: dayKey, title: title, content: content)
             if let existing = existingById[id] ?? existingByKey[key] {
+                if let sourceEntryId = parsed.sourceEntryId,
+                   let existingId = existing.id, !existingId.isEmpty {
+                    sourceIdMap[sourceEntryId] = existingId
+                }
                 // 去重命中：无照片可补直接跳过；有照片尝试合并补图。
                 guard !parsed.photos.isEmpty else {
                     outcome.skipped += 1
@@ -1319,11 +1503,25 @@ enum BearyDiaryImport {
                 existingByKey[key] = entry
                 if let entryIdValue = entry.id, !entryIdValue.isEmpty {
                     existingById[entryIdValue] = entry
+                    if let sourceEntryId = parsed.sourceEntryId {
+                        sourceIdMap[sourceEntryId] = entryIdValue
+                    }
                 }
             } else {
                 outcome.failed += 1
             }
             reportProgress()
+        }
+        // 四类集合在日记篇落盘后合并恢复（映射已齐）；切号取消时
+        // 不应用，避免写进已切走的桶。缺图张数并入未导照片计数，
+        // 完整度不静默。
+        if let collections, !collections.isEmpty,
+           !outcome.cancelledAccountSwitched, shouldContinue() {
+            let report = BearyExportCollections.apply(
+                collections, accountId: accountId, entryIdMap: sourceIdMap)
+            outcome.collectionsRestored = report.total
+            outcome.photosSkipped += report.missingCommentImages
+            if report.booksSaveFailed { outcome.failed += 1 }
         }
         let finished = outcome
         DispatchQueue.main.async {
@@ -1945,7 +2143,16 @@ enum BearyDiaryImport {
             case .csv(let columns, _): return columns
             case .json(let keys, _): return keys
             case .text(let lines):
-                let present = Set(lines.compactMap { BearyDiaryImportDesensitize.classify($0) })
+                var present = Set(lines.compactMap { BearyDiaryImportDesensitize.classify($0) })
+                // 日期写在标题行里（## 2026年12月19日）时 classify
+                // 只给 heading，手动页便没有 date-line 可选、日期
+                // 永远「不选」。只要有行带得出日期就补上 date-line
+                // 字段，buildEntries 按日期行分界与之对应。
+                if lines.contains(where: {
+                    BearyDiaryImportDesensitize.extractDateComponents($0) != nil
+                }) {
+                    present.insert(.dateLine)
+                }
                 return BearyDiaryImportDesensitize.LineKind.allCases
                     .filter { present.contains($0) }
                     .map { $0.rawValue }
@@ -2070,7 +2277,17 @@ enum BearyDiaryImport {
             // 交脱敏切篇／手动对字段按标题·日期行分界（D11-4）。
             let mdFiles = sorted.filter { $0.name.lowercased().hasSuffix(".md") }
             if !mdFiles.isEmpty {
-                let texts = mdFiles.compactMap { $0.loadData().flatMap { decodeText($0) } }
+                // 文件名带时间戳的包（榴莲 Markdown：YYYYMMDDTHHMMSS
+                // 标题.md）日期只在文件名里：拼接时给每篇补一行日期，
+                // 兜底切篇／手动对字段才有日期行可认。
+                let texts = mdFiles.compactMap { file -> String? in
+                    guard let text = file.loadData().flatMap({ decodeText($0) })
+                    else { return nil }
+                    if let info = BearyDiaryImportAutoSplit.fileNameInfo(file.name) {
+                        return info.dateText + "\n" + text
+                    }
+                    return text
+                }
                 if !texts.isEmpty, let structure = textStructure(text: texts.joined(separator: "\n\n")) {
                     return structure
                 }
@@ -2118,7 +2335,7 @@ enum BearyDiaryImport {
             return csvStructure(text: text)
         }
         if lower.hasSuffix(".json") {
-            guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            guard let object = try? JSONSerialization.jsonObject(with: BearyExportCollections.stripUTF8BOM(data)) else { return nil }
             return jsonStructure(object)
         }
         if lower.hasSuffix(".md") || lower.hasSuffix(".txt") || lower.hasSuffix(".jsonl") {
@@ -2294,7 +2511,7 @@ enum BearyDiaryImport {
                    let year = BearyDiaryImportDesensitize.extractYear(line) {
                     currentYear = year
                 }
-                if kind == dateKind,
+                if kind == dateKind || dateKind == .dateLine,
                    let components = BearyDiaryImportDesensitize.extractDateComponents(line, defaultYear: currentYear) {
                     flushChunk()
                     chunkLines = [line]
@@ -2381,6 +2598,12 @@ enum BearyDiaryImport {
            let time = BearyDiaryImportDesensitize.extractTime(timeLine) {
             hour = time.hour
             minute = time.minute
+        } else if let dateLine = lines.first(where: {
+            BearyDiaryImportDesensitize.extractDateComponents($0, defaultYear: resolvedYear) != nil
+        }), let time = timeInLine(dateLine) {
+            // 日期行自带时间（2026-12-19 21:30／文件名补的日期行）。
+            hour = time.hour
+            minute = time.minute
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -2441,6 +2664,18 @@ enum BearyDiaryImport {
             locationName: locationName, locationDistrict: nil, locationRegion: nil,
             locationCountry: nil, latitude: nil, longitude: nil,
             photos: [], skippedMedia: skippedMedia)
+    }
+
+    private static func timeInLine(_ line: String) -> (hour: Int, minute: Int)? {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(\\d{1,2}):(\\d{2})"),
+              let match = regex.firstMatch(
+                  in: line, range: NSRange(line.startIndex..., in: line)),
+              let hourRange = Range(match.range(at: 1), in: line),
+              let minuteRange = Range(match.range(at: 2), in: line),
+              let hour = Int(line[hourRange]), let minute = Int(line[minuteRange]),
+              (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        return (hour, minute)
     }
 
     /// 行里的日期串 → Date；缺年时用 defaultYear 补，补不上返回 nil。

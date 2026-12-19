@@ -47,6 +47,10 @@ extension BearySettingsViewController {
             dynamicType("jsonl", conformingTo: .plainText),
             dynamicType("db", conformingTo: .data),
             dynamicType("sqlite", conformingTo: .data),
+            // 旧版 Markdown 导出无扩展名、保存后落成 .bin 的包：
+            // 放行 .bin 进选择器，解析按 PK 魔数认 zip（parse 先查
+            // 魔数不看扩展名），非 zip 的 .bin 认不出照常 toast。
+            dynamicType("bin", conformingTo: .data),
         ], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
@@ -158,6 +162,7 @@ extension BearySettingsViewController {
                     let lower = url.lastPathComponent.lowercased()
                     let isArchive = lower.hasSuffix(".zip") || lower.hasSuffix(".lld")
                         || lower.hasSuffix(".db") || lower.hasSuffix(".sqlite")
+                        || lower.hasSuffix(".bin")
                     self.showToast(message: NSLocalizedString(
                         isArchive ? "settings.import.unrecognized_file" : "settings.import.empty",
                         comment: ""))
@@ -380,7 +385,7 @@ extension BearySettingsViewController {
             result.cleanupTempFiles()
             return
         }
-        BearyDiaryImport.runImport(entries: result.entries, accountId: accountId, shouldContinue: {
+        BearyDiaryImport.runImport(entries: result.entries, collections: result.collections, accountId: accountId, shouldContinue: {
             (SessionManager.shared.currentUser?.id ?? -1) == accountId
         }, progress: { [weak self] done, total in
             self?.setDiaryImportProgress(String(format: NSLocalizedString("settings.import.importing", comment: ""), done, total))

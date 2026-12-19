@@ -7,7 +7,7 @@ import Foundation
 // Codable（不只是 Decodable）：同步冲突快照把输掉的本地版以同一模型落盘
 // （BearySyncConflictSnapshotStore），列表／对比／恢复到编辑器复用本模型，
 // 不另造一套快照形状。
-struct BearyEntrySnapshot: Codable {
+struct BearyEntrySnapshot: Codable, Equatable {
     var id: Int?
     var entryId: String?
     var content: String?
@@ -215,12 +215,15 @@ enum BearySnapshotCache {
                   let url = fileURL(accountId: accountId, entryId: entryId) else { return }
             var record = Record(savedAt: Date().timeIntervalSince1970, snapshots: [],
                                 pendingStarred: nil, pendingClear: nil)
-            if let data = try? Data(contentsOf: url) {
+            if FileManager.default.fileExists(atPath: url.path) {
+                // 文件在却读不出／解不出：不按空记录覆盖写回丢原
+                // 快照与待同步账，本次不生成。
+                guard let data = try? Data(contentsOf: url) else { return }
                 let decoder = JSONDecoder()
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
-                if let existing = try? decoder.decode(Record.self, from: data) {
-                    record = existing
-                }
+                guard let existing = try? decoder.decode(Record.self, from: data)
+                else { return }
+                record = existing
             }
             let nowMs = Int(Date().timeIntervalSince1970 * 1000)
             let sorted = record.snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
@@ -247,6 +250,143 @@ enum BearySnapshotCache {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
             enforceLimit(accountId: accountId)
+        }
+    }
+
+    /// 导出用同步读全部快照记录（后台队列调）：按文件逐个解码，
+    /// entryId 以记录内快照自带的为准（文件名经 safeEntryId 有损，
+    /// 不能反推原 id）；无快照的空记录不回。代次已变（purge 在途）
+    /// 回空，不把已清账号的正文带进导出文件。
+    static func loadAllRecordsSync(accountId: Int) -> [(entryId: String, record: Record)] {
+        let capturedGeneration = generation(for: accountId)
+        return ioQueue.sync {
+            guard capturedGeneration == generation(for: accountId),
+                  let base = baseDirectory(),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: base.path)
+            else { return [] }
+            let prefix = "\(filePrefix)-1_"
+            var result: [(entryId: String, record: Record)] = []
+            for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+                guard let data = try? Data(contentsOf: base.appendingPathComponent(name)) else { continue }
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                guard let record = try? decoder.decode(Record.self, from: data),
+                      let entryId = record.snapshots.compactMap({ $0.entryId }).first,
+                      !entryId.isEmpty else { continue }
+                result.append((entryId: entryId, record: record))
+            }
+            return result
+        }
+    }
+
+    /// 导入合并一组的快照（后台队列调）：与本地记录按快照 id 并集
+    /// （无 id 的按创建时间＋标题＋正文判重），同 id 星标取大、正文
+    /// 保留本地版；本地待同步账保留，导入的待星标只补本地没有的，
+    /// 待清空取或。合并后按 30 天口径修剪、原子写盘。回合并后
+    /// 该篇快照总数；写盘失败回 -1。
+    @discardableResult
+    static func mergeImportedSync(
+        accountId: Int, entryId: String, snapshots imported: [BearyEntrySnapshot],
+        pendingStarred importedPending: [String: Bool]?, pendingClear importedClear: Bool?
+    ) -> Int {
+        let capturedGeneration = generation(for: accountId)
+        return ioQueue.sync {
+            guard capturedGeneration == generation(for: accountId),
+                  let url = fileURL(accountId: accountId, entryId: entryId) else { return -1 }
+            var record = Record(savedAt: Date().timeIntervalSince1970, snapshots: [],
+                                pendingStarred: nil, pendingClear: nil)
+            if FileManager.default.fileExists(atPath: url.path) {
+                // 文件在却读不出／解不出：不按空记录覆盖写回丢原
+                // 数据，直接失败（调用方计未恢复）。
+                guard let data = try? Data(contentsOf: url) else { return -1 }
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                guard let existing = try? decoder.decode(Record.self, from: data)
+                else { return -1 }
+                record = existing
+            }
+            var merged = record.snapshots
+            // 改号预留本批全部 id，不占用包内后续快照的负 id；
+            // 改号映射同步给 pendingStarred 键（键是快照 id 串）。
+            var reservedIds = Set(merged.compactMap { $0.id })
+                .union(imported.compactMap { $0.id })
+            var pendingIdRemap: [String: String] = [:]
+            for var snapshot in imported {
+                snapshot.entryId = entryId
+                let matchIndex: Int?
+                if let snapshotId = snapshot.id {
+                    matchIndex = merged.firstIndex { $0.id == snapshotId }
+                } else {
+                    matchIndex = merged.firstIndex {
+                        $0.id == nil && $0.createdAt == snapshot.createdAt
+                            && ($0.title ?? "") == (snapshot.title ?? "")
+                            && ($0.content ?? "") == (snapshot.content ?? "")
+                    }
+                }
+                if let index = matchIndex {
+                    // 负 id 是本机毫秒生成，跨设备同毫秒会撞号：同 id
+                    // 但正文／标题不同是两条不同快照，改号并存不吞。
+                    // 正 id 是服务端 id，同 id 即同一条，星标取大。
+                    let existing = merged[index]
+                    if (snapshot.id ?? 0) < 0,
+                       (existing.content ?? "") != (snapshot.content ?? "")
+                        || (existing.title ?? "") != (snapshot.title ?? "") {
+                        // 重导同一包：改号版已在本地（同创建时间＋
+                        // 标题＋正文）则不重复追加，幂等。
+                        let alreadyImported = merged.first {
+                            $0.id != snapshot.id
+                                && $0.createdAt == snapshot.createdAt
+                                && ($0.title ?? "") == (snapshot.title ?? "")
+                                && ($0.content ?? "") == (snapshot.content ?? "")
+                        }
+                        if let alreadyImported {
+                            if let localId = alreadyImported.id,
+                               let snapshotId = snapshot.id {
+                                pendingIdRemap[String(snapshotId)] = String(localId)
+                            }
+                        } else {
+                            var reassigned = snapshot
+                            var newId = (snapshot.id ?? -1) - 1
+                            while reservedIds.contains(newId) { newId -= 1 }
+                            reservedIds.insert(newId)
+                            reassigned.id = newId
+                            if let snapshotId = snapshot.id {
+                                pendingIdRemap[String(snapshotId)] = String(newId)
+                            }
+                            merged.append(reassigned)
+                        }
+                    } else if snapshot.isStarred {
+                        merged[index].starred = 1
+                    }
+                } else {
+                    merged.append(snapshot)
+                }
+            }
+            var pending = record.pendingStarred ?? [:]
+            for (key, value) in importedPending ?? [:] {
+                let remappedKey = pendingIdRemap[key] ?? key
+                if pending[remappedKey] == nil {
+                    pending[remappedKey] = value
+                }
+            }
+            record.pendingStarred = pending.isEmpty ? nil : pending
+            record.pendingClear = (record.pendingClear == true || importedClear == true) ? true : nil
+            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            record.snapshots = pruned(merged, nowMs: nowMs)
+                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            record.savedAt = Date().timeIntervalSince1970
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(record) else { return -1 }
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                return -1
+            }
+            enforceLimit(accountId: accountId)
+            return record.snapshots.count
         }
     }
 

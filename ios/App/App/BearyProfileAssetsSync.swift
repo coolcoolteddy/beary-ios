@@ -984,3 +984,1023 @@ enum BearyProfileAssetsStore {
         return assetData(forHash: hash)
     }
 }
+
+
+// MARK: - 导出集合（评论／快照／日记本／收藏）
+
+/// 导出补齐四类集合（Li 2026-12-19 定：导出所有东西都含）：
+/// JSON 整库导出与 Markdown zip 侧车共用同一 Payload，导入按
+/// 原 entryId → 实际落盘 id 的映射改写后合并回各 store，往返不丢。
+/// 口径与各集合的同步语义一致：评论／收藏含墓碑（删过的导入后
+/// 不复活）、批注锚点随评论走、评论图与日记本封面图字节以
+/// base64 随包（哈希／key 单独带会成悬空引用）、快照含星标与
+/// 待同步账、日记本指派含解绑墓碑。示例篇的记录不进导出
+/// （与同步／并入口径一致）。
+/// 暗格／上锁的过滤不在本层做：JSON 整库备份不滤（与日记篇
+/// 同口径），Markdown 由调用方按已含篇目过滤后传入 entryIds，
+/// 本层只按传入集合收。
+/// 本文件双 target：只碰各 store 的双 target 符号，不碰 UIKit。
+enum BearyExportCollections {
+
+    struct SnapshotGroup: Codable, Equatable {
+        var entryId: String
+        var snapshots: [BearyEntrySnapshot]
+        var pendingStarred: [String: Bool]?
+        var pendingClear: Bool?
+    }
+
+    struct BookAssignment: Codable, Equatable {
+        var entryId: String
+        /// nil = 解绑墓碑（updatedAt 为解绑时刻）。
+        var bookId: String?
+        var updatedAt: Int64
+    }
+
+    /// Markdown zip 侧车专用：.md 文件名 → 原 entryId，导入时
+    /// 把解析出的篇与集合记录对上号。JSON 导出不带（篇自带 id）。
+    struct EntryFile: Codable, Equatable {
+        var entryId: String
+        var fileName: String
+    }
+
+    struct Payload: Codable, Equatable {
+        var comments: [BearyCommentSyncRecord] = []
+        /// 评论图字节：imageHash → base64（只含活评论引用的图）。
+        var commentImageData: [String: String] = [:]
+        var snapshots: [SnapshotGroup] = []
+        var books: [BearyDiaryBook] = []
+        /// 日记本自定义封面图字节：bookId → base64。
+        var bookCoverImageData: [String: String] = [:]
+        var bookAssignments: [BookAssignment] = []
+        var defaultsSeeded: Bool = false
+        var bookmarks: [BearyBookmarkSyncRecord] = []
+        var entryFiles: [EntryFile] = []
+
+        init() {}
+
+        private enum CodingKeys: String, CodingKey {
+            case comments, commentImageData, snapshots, books
+            case bookCoverImageData, bookAssignments, defaultsSeeded
+            case bookmarks, entryFiles
+        }
+
+        /// 容缺解码：旧包／第三方 JSON 缺哪段哪段为空，不整包失败。
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            comments = try container.decodeIfPresent(
+                [BearyCommentSyncRecord].self, forKey: .comments) ?? []
+            commentImageData = try container.decodeIfPresent(
+                [String: String].self, forKey: .commentImageData) ?? [:]
+            snapshots = try container.decodeIfPresent(
+                [SnapshotGroup].self, forKey: .snapshots) ?? []
+            books = try container.decodeIfPresent(
+                [BearyDiaryBook].self, forKey: .books) ?? []
+            bookCoverImageData = try container.decodeIfPresent(
+                [String: String].self, forKey: .bookCoverImageData) ?? [:]
+            bookAssignments = try container.decodeIfPresent(
+                [BookAssignment].self, forKey: .bookAssignments) ?? []
+            defaultsSeeded = try container.decodeIfPresent(
+                Bool.self, forKey: .defaultsSeeded) ?? false
+            bookmarks = try container.decodeIfPresent(
+                [BearyBookmarkSyncRecord].self, forKey: .bookmarks) ?? []
+            entryFiles = try container.decodeIfPresent(
+                [EntryFile].self, forKey: .entryFiles) ?? []
+        }
+
+        var isEmpty: Bool {
+            comments.isEmpty && snapshots.isEmpty && books.isEmpty
+                && bookAssignments.isEmpty && bookmarks.isEmpty
+                && !defaultsSeeded
+        }
+    }
+
+    struct Report {
+        var comments: Int = 0
+        var snapshots: Int = 0
+        var books: Int = 0
+        var assignments: Int = 0
+        var bookmarks: Int = 0
+        /// 活评论带图哈希但包内无字节、本机也没有的张数。
+        var missingCommentImages: Int = 0
+        /// 日记本状态落盘失败（书／指派未恢复，调用方计失败不静默）。
+        var booksSaveFailed: Bool = false
+
+        var total: Int { comments + snapshots + books + assignments + bookmarks }
+    }
+
+    /// Markdown 导出文件名补 .zip：本地化格式不带扩展名时分享
+    /// 保存会落成 .bin、导入选择器选不中（2026-12-19 实报）。
+    static func markdownExportFileName(base: String) -> String {
+        base.lowercased().hasSuffix(".zip") ? base : base + ".zip"
+    }
+
+    /// 剥 UTF-8 BOM（自家 JSON 导出写 BOM＋JSON）：导入解析前统一剥。
+    static func stripUTF8BOM(_ data: Data) -> Data {
+        data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
+    }
+
+    // 导入包不可信：各段条数与单图字节设上限，超限截断不整包失败
+    // （日记篇本身另有导入上限口径）。上限远高于正常个人库量级。
+    private static let maxRecordsPerSection = 20000
+    private static let maxBooks = 1000
+    private static let maxCommentImageBytes = 16 * 1024 * 1024
+    private static let maxCoverImageBytes = 4 * 1024 * 1024
+
+    // MARK: 收集（导出）
+
+    /// 收四类集合。entryIds 为 nil 收全量（JSON 整库）；非 nil 只收
+    /// 这些篇的评论／快照／收藏／指派，日记本只收被这些篇指派的
+    /// 本（Markdown：暗格篇已排除、其本名不随包泄漏，空本只进
+    /// JSON 全量）。后台队列调（读盘＋读图字节）。
+    static func collect(
+        accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = []
+    ) -> Payload {
+        let sampleIds = BearyProfileAssetsStore.sampleEntryIds
+        func included(_ entryId: String) -> Bool {
+            !sampleIds.contains(entryId)
+                && (entryIds == nil || entryIds!.contains(entryId))
+        }
+        var payload = Payload()
+        payload.entryFiles = entryFiles
+
+        let comments = BearyProfileAssetsStore.set(accountId: accountId).comments
+            .filter { included($0.entryId) }
+            .sorted { $0.uuid < $1.uuid }
+        payload.comments = comments
+        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }) {
+            if let data = BearyProfileAssetsStore.assetData(forHash: hash) {
+                payload.commentImageData[hash] = data.base64EncodedString()
+            }
+        }
+
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        payload.snapshots = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+            .filter { included($0.entryId) }
+            .compactMap { group in
+                var snapshots = BearySnapshotCache.pruned(group.record.snapshots, nowMs: nowMs)
+                // 待清空只藏服务端正 id：导出与列表同口径，只带负 id
+                // 本地新快照＋待清空账，不把已清的正文又带出去。
+                if group.record.pendingClear == true {
+                    snapshots = snapshots.filter { ($0.id ?? 0) < 0 }
+                }
+                guard !snapshots.isEmpty || group.record.pendingClear == true
+                        || group.record.pendingStarred?.isEmpty == false else { return nil }
+                return SnapshotGroup(
+                    entryId: group.entryId,
+                    snapshots: snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) },
+                    pendingStarred: group.record.pendingStarred,
+                    pendingClear: group.record.pendingClear)
+            }
+            .sorted { $0.entryId < $1.entryId }
+
+        let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
+        var assignments: [BookAssignment] = []
+        let assignedEntryIds = Set(bookState.assignments.keys)
+            .union(bookState.assignmentUpdatedAt.keys)
+        for entryId in assignedEntryIds where included(entryId) {
+            let bookId = bookState.assignments[entryId]
+            // 指向已删本的陈旧指派不带（导入侧也会丢，源头先清）。
+            if let bookId, !bookState.books.contains(where: { $0.id == bookId }) { continue }
+            assignments.append(BookAssignment(
+                entryId: entryId, bookId: bookId,
+                updatedAt: bookState.assignmentUpdatedAt[entryId] ?? 0))
+        }
+        payload.bookAssignments = assignments.sorted { $0.entryId < $1.entryId }
+        if entryIds != nil {
+            let usedBookIds = Set(assignments.compactMap { $0.bookId })
+            payload.books = bookState.books.filter { usedBookIds.contains($0.id) }
+        } else {
+            payload.books = bookState.books
+            payload.defaultsSeeded = bookState.defaultsSeeded
+        }
+        for book in payload.books {
+            if let fileName = book.customCoverImageFileName,
+               let data = BearyDiaryBookStore.loadCoverImageData(
+                   accountId: accountId, fileName: fileName) {
+                payload.bookCoverImageData[book.id] = data.base64EncodedString()
+            }
+        }
+
+        payload.bookmarks = BearyBookmarkSyncStore.allRecords(accountId: accountId)
+            .filter { included($0.entryId) }
+            .sorted { $0.entryId < $1.entryId }
+        return payload
+    }
+
+    // MARK: 编解码
+
+    static func encode(_ payload: Payload) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(payload)
+    }
+
+    static func decode(_ data: Data) -> Payload? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(Payload.self, from: data)
+    }
+
+    /// JSON 导出顶层字典形态：各段平铺在顶层键（comments／
+    /// snapshots／books／book_assignments／bookmarks 等）。
+    static func dictionary(_ payload: Payload) -> [String: Any]? {
+        guard let data = encode(payload),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else { return nil }
+        return dict
+    }
+
+    /// 从 JSON 导出顶层字典读回：逐段独立解码，某段形状不对
+    /// 只丢该段、日记篇照常导入；一段都没有回 nil（旧包／第三方）。
+    static func payload(fromExportDictionary dict: [String: Any]) -> Payload? {
+        let sectionKeys = [
+            "comments", "comment_image_data", "snapshots", "books",
+            "book_cover_image_data", "book_assignments", "defaults_seeded",
+            "bookmarks", "entry_files",
+        ]
+        var payload = Payload()
+        var foundAny = false
+        for key in sectionKeys {
+            guard let value = dict[key],
+                  let data = try? JSONSerialization.data(withJSONObject: [key: value]),
+                  let section = decode(data) else { continue }
+            foundAny = true
+            switch key {
+            case "comments": payload.comments = section.comments
+            case "comment_image_data": payload.commentImageData = section.commentImageData
+            case "snapshots": payload.snapshots = section.snapshots
+            case "books": payload.books = section.books
+            case "book_cover_image_data": payload.bookCoverImageData = section.bookCoverImageData
+            case "book_assignments": payload.bookAssignments = section.bookAssignments
+            case "defaults_seeded": payload.defaultsSeeded = section.defaultsSeeded
+            case "bookmarks": payload.bookmarks = section.bookmarks
+            case "entry_files": payload.entryFiles = section.entryFiles
+            default: break
+            }
+        }
+        return foundAny ? payload : nil
+    }
+
+    // MARK: 应用（导入）
+
+    /// 把包内四类集合合并回本机。entryIdMap 为原 id → 本次导入
+    /// 实际落盘 id（新篇 imp_ id／去重命中已有篇 id）；映射不到
+    /// 的记录按原 id 保留（与同步口径一致：篇在回收站／尚未同步
+    /// 到本机时记录先存下，篇回来即挂上），示例篇记录丢弃。
+    /// 各段合并语义与同步一致：评论墓碑恒胜、收藏 LWW、日记本
+    /// 与指派按改动时刻 LWW、快照按 id 并集。后台队列调。
+    static func apply(
+        _ payload: Payload, accountId: Int, entryIdMap: [String: String]
+    ) -> Report {
+        let sampleIds = BearyProfileAssetsStore.sampleEntryIds
+        func resolve(_ entryId: String) -> String? {
+            guard !entryId.isEmpty, !sampleIds.contains(entryId) else { return nil }
+            if let mapped = entryIdMap[entryId] { return mapped }
+            return entryId
+        }
+        var report = Report()
+
+        // 评论：图字节先落盘验哈希，再合并记录（先落盘后建记录，
+        // 与本地新增评论同口径）；字节缺失的活评论照常恢复文字，
+        // 图走未同步占位并计数，不静默当完整。
+        var comments: [BearyCommentSyncRecord] = []
+        for var record in payload.comments.prefix(maxRecordsPerSection) {
+            guard !record.uuid.isEmpty,
+                  record.content.count <= BearyProfileAssetsStore.commentMaxContentCount,
+                  let resolved = resolve(record.entryId) else { continue }
+            record.entryId = resolved
+            if !record.deleted, let hash = record.imageHash {
+                if let base64 = payload.commentImageData[hash],
+                   let data = Data(base64Encoded: base64),
+                   data.count <= maxCommentImageBytes {
+                    if !BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash) {
+                        report.missingCommentImages += 1
+                    }
+                } else if !BearyProfileAssetsStore.hasAssetData(forHash: hash) {
+                    report.missingCommentImages += 1
+                }
+            }
+            comments.append(record)
+        }
+        if !comments.isEmpty {
+            var set = BearyProfileAssetsSet.empty
+            set.comments = comments
+            _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
+            report.comments = comments.count
+        }
+
+        // 快照：逐组 remap 后与本地记录合并。
+        var snapshotTotal = 0
+        for group in payload.snapshots.prefix(maxRecordsPerSection) {
+            guard let resolved = resolve(group.entryId) else { continue }
+            snapshotTotal += group.snapshots.count
+            guard snapshotTotal <= maxRecordsPerSection else { break }
+            let merged = BearySnapshotCache.mergeImportedSync(
+                accountId: accountId, entryId: resolved,
+                snapshots: group.snapshots,
+                pendingStarred: group.pendingStarred,
+                pendingClear: group.pendingClear)
+            if merged >= 0 { report.snapshots += group.snapshots.count }
+        }
+
+        // 日记本＋指派：一次读改写。书按 updatedAt LWW（平局留
+        // 本地，封面字节可补本地缺失）；指派按 assignmentUpdatedAt
+        // LWW，解绑墓碑压旧指派、旧指派压不过新解绑。
+        let booksResult = applyBooks(payload, accountId: accountId, resolve: resolve)
+        report.books = booksResult.books
+        report.assignments = booksResult.assignments
+        report.booksSaveFailed = booksResult.saveFailed
+
+        // 收藏：remap 后走既有 LWW 合并（墓碑同毫秒胜）。
+        var bookmarks: [BearyBookmarkSyncRecord] = []
+        for var record in payload.bookmarks.prefix(maxRecordsPerSection) {
+            guard let resolved = resolve(record.entryId) else { continue }
+            record.entryId = resolved
+            bookmarks.append(record)
+        }
+        if !bookmarks.isEmpty {
+            _ = BearyBookmarkSyncStore.applyRemote(bookmarks, accountId: accountId)
+            report.bookmarks = bookmarks.count
+        }
+        return report
+    }
+
+    private static func applyBooks(
+        _ payload: Payload, accountId: Int,
+        resolve: (String) -> String?
+    ) -> (books: Int, assignments: Int, saveFailed: Bool) {
+        let importedBooks = payload.books.prefix(maxBooks).filter {
+            !$0.id.isEmpty
+                && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let importedAssignments = Array(payload.bookAssignments.prefix(maxRecordsPerSection))
+        guard !importedBooks.isEmpty || !importedAssignments.isEmpty
+                || payload.defaultsSeeded else { return (0, 0, false) }
+        var state = BearyDiaryBookStore.loadState(accountId: accountId)
+        var changed = false
+        var appliedBooks = 0
+        for imported in importedBooks {
+            let coverData = payload.bookCoverImageData[imported.id]
+                .flatMap { Data(base64Encoded: $0) }
+                .flatMap { $0.count <= maxCoverImageBytes && !$0.isEmpty ? $0 : nil }
+            if let index = state.books.firstIndex(where: { $0.id == imported.id }) {
+                let local = state.books[index]
+                if imported.updatedAt > local.updatedAt {
+                    var merged = imported
+                    if merged.coverFont == nil { merged.coverFont = local.coverFont }
+                    merged.customCoverImageFileName = nil
+                    if let coverData,
+                       let fileName = BearyDiaryBookStore.saveCoverImage(
+                           accountId: accountId, bookId: imported.id, data: coverData) {
+                        merged.customCoverImageFileName = fileName
+                    } else if local.customCoverImageKey != nil,
+                              local.customCoverImageKey == imported.customCoverImageKey {
+                        merged.customCoverImageFileName = local.customCoverImageFileName
+                    }
+                    state.books[index] = merged
+                    changed = true
+                    appliedBooks += 1
+                } else if local.customCoverImageFileName == nil, let coverData,
+                          local.customCoverImageKey == nil
+                            || local.customCoverImageKey == imported.customCoverImageKey,
+                          let fileName = BearyDiaryBookStore.saveCoverImage(
+                              accountId: accountId, bookId: imported.id, data: coverData) {
+                    state.books[index].customCoverImageFileName = fileName
+                    changed = true
+                    appliedBooks += 1
+                }
+            } else {
+                var book = imported
+                book.customCoverImageFileName = nil
+                if let coverData,
+                   let fileName = BearyDiaryBookStore.saveCoverImage(
+                       accountId: accountId, bookId: imported.id, data: coverData) {
+                    book.customCoverImageFileName = fileName
+                }
+                state.books.append(book)
+                changed = true
+                appliedBooks += 1
+            }
+        }
+        var appliedAssignments = 0
+        for assignment in importedAssignments {
+            guard let resolved = resolve(assignment.entryId) else { continue }
+            if let bookId = assignment.bookId,
+               !state.books.contains(where: { $0.id == bookId }) { continue }
+            let localAssignment = state.assignments[resolved]
+            let localUpdatedAt = state.assignmentUpdatedAt[resolved] ?? 0
+            let wins = assignment.updatedAt > localUpdatedAt
+                || (localAssignment == nil && localUpdatedAt == 0)
+            guard wins else { continue }
+            // 无变化不计应用：本地已是同一指派（或同为未指派）且
+            // 时间戳不前进时跳过，重复导入不虚报 changed。
+            if assignment.bookId == localAssignment,
+               assignment.updatedAt <= localUpdatedAt { continue }
+            if let bookId = assignment.bookId {
+                state.assignments[resolved] = bookId
+            } else {
+                state.assignments.removeValue(forKey: resolved)
+            }
+            if assignment.updatedAt > 0 {
+                state.assignmentUpdatedAt[resolved] = assignment.updatedAt
+            }
+            changed = true
+            appliedAssignments += 1
+        }
+        if payload.defaultsSeeded, !state.defaultsSeeded {
+            state.defaultsSeeded = true
+            changed = true
+        }
+        guard changed else { return (0, 0, false) }
+        state.books.sort {
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id < $1.id
+        }
+        guard BearyDiaryBookStore.saveState(accountId: accountId, state: state) else {
+            return (0, 0, true)
+        }
+        BearyBookSync.shared.noteLocalChange(accountId: accountId)
+        return (appliedBooks, appliedAssignments, false)
+    }
+}
+
+
+// MARK: - Markdown 自动分篇（导入解析层，纯函数）
+
+/// 未知 Markdown 包的本地自动分篇：不靠 AI、不让用户对字段，先按
+/// front matter（date／created_at／日期等键名别名）、日期标题行
+/// （## 2026年12月19日 星期六、2026.12.19、日期：…）、文件名日期
+/// 把一篇一篇切开，标题／标签／地点行一并认。认不出的整份回空，
+/// 调用方再落 AI 切篇／手动对字段兜底。纯 Foundation、双 target，
+/// 单测直接覆盖（BearyDiaryImport 本体只进 App target）。
+/// 中文 token 全用 \u 转义（解析 token 不是界面文案，i18n-guard）。
+enum BearyDiaryImportAutoSplit {
+
+    struct Draft: Equatable {
+        /// 归一后的日期串 yyyy-MM-dd 或 yyyy-MM-dd HH:mm。
+        var dateText: String
+        var title: String
+        var bodyLines: [String]
+        var tags: [String]
+        var locationName: String?
+        var weather: String?
+    }
+
+    private static let dateKeys: Set<String> = [
+        "date", "created", "created_at", "createdat", "create_time",
+        "datetime", "time", "timestamp",
+        "\u{65e5}\u{671f}", "\u{521b}\u{5efa}\u{65f6}\u{95f4}",
+        "\u{65f6}\u{95f4}",
+    ]
+    private static let titleKeys: Set<String> = ["title", "\u{6807}\u{9898}"]
+    private static let tagKeys: Set<String> = [
+        "tags", "tag", "\u{6807}\u{7b7e}",
+    ]
+    private static let locationKeys: Set<String> = [
+        "location", "address", "place",
+        "\u{5730}\u{70b9}", "\u{4f4d}\u{7f6e}", "\u{5730}\u{5740}",
+    ]
+    private static let weatherKeys: Set<String> = [
+        "weather", "\u{5929}\u{6c14}",
+    ]
+
+    /// 一份 Markdown 文本 → 0..n 篇草稿。fileName 只用来兜底日期
+    /// （名里任意位置的 YYYY-MM-DD／YYYY.MM.DD／YYYYMMDD）。
+    static func split(text: String, fileName: String) -> [Draft] {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+        let lines = normalized.components(separatedBy: "\n")
+        let boundaries = boundaryIndices(lines: lines)
+        if boundaries.isEmpty {
+            guard let fileInfo = fileNameInfo(fileName) else { return [] }
+            if let draft = draft(
+                lines: lines, boundaryDate: fileInfo.dateText,
+                boundaryTitle: fileInfo.title) {
+                return [draft]
+            }
+            return []
+        }
+        var drafts: [Draft] = []
+        var pendingPreamble: [String]?
+        // 首个分界前的内容不静默丢：文件名有日期则自成一篇，
+        // 否则并入首篇正文（纯标题行除外，标题已由分界认走）。
+        if let firstBoundary = boundaries.first, firstBoundary > 0 {
+            let preamble = Array(lines[0..<firstBoundary])
+            let hasContent = preamble.contains {
+                !$0.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            if hasContent {
+                let fileInfo = fileNameInfo(fileName)
+                if let fileInfo,
+                   let preambleDraft = draft(
+                       lines: preamble, boundaryDate: fileInfo.dateText,
+                       boundaryTitle: fileInfo.title) {
+                    drafts.append(preambleDraft)
+                } else if fileInfo == nil {
+                    let kept = preamble.filter {
+                        let line = $0.trimmingCharacters(in: .whitespaces)
+                        return !line.isEmpty && !line.hasPrefix("#")
+                    }
+                    if !kept.isEmpty {
+                        pendingPreamble = kept
+                    }
+                }
+            }
+        }
+        for (position, start) in boundaries.enumerated() {
+            let end = position + 1 < boundaries.count
+                ? boundaries[position + 1] : lines.count
+            let chunk = Array(lines[start..<end])
+            let head = boundaryInfo(lines: lines, at: start)
+            if var draft = draft(
+                lines: chunk, boundaryDate: head?.dateText,
+                boundaryTitle: head?.title ?? "") {
+                if let preambleLines = pendingPreamble {
+                    draft.bodyLines = preambleLines + draft.bodyLines
+                    pendingPreamble = nil
+                }
+                drafts.append(draft)
+            }
+        }
+        return drafts
+    }
+
+
+    // MARK: 分界
+
+    private struct BoundaryInfo {
+        var dateText: String
+        var title: String
+        /// 分界占的行数（front matter 整块／标题行＋日期行两行）。
+        var consumed: Int
+        var fields: [String: String]
+        var listTags: [String]
+    }
+
+    private static func boundaryIndices(lines: [String]) -> [Int] {
+        var result: [Int] = []
+        var index = 0
+        while index < lines.count {
+            if let info = boundaryInfo(lines: lines, at: index) {
+                result.append(index)
+                index += max(info.consumed, 1)
+            } else {
+                index += 1
+            }
+        }
+        return result
+    }
+
+    /// 第 index 行是不是新一篇的开头\u{FF1A}front matter 带日期键\u{3001}
+    /// 日期标题／日期行\u{3001}或标题行紧跟日期行（Beary 自家写法）。
+    private static func boundaryInfo(
+        lines: [String], at index: Int
+    ) -> BoundaryInfo? {
+        let line = lines[index].trimmingCharacters(in: .whitespaces)
+        if line == "---", let block = frontMatterBlock(lines: lines, at: index),
+           let dateText = frontMatterDateText(block.fields) {
+            return BoundaryInfo(
+                dateText: dateText,
+                title: block.fields.first(where: { titleKeys.contains($0.key) })?.value ?? "",
+                consumed: block.consumed, fields: block.fields,
+                listTags: block.listTags)
+        }
+        if let found = dateAtLineStart(line) {
+            // 正文句首带日期的长句不是分界（2026-12-19 那天我们…）\u{FF1A}
+            // 非标题\u{3001}非元数据前缀的日期行\u{FF0C}剩余文字须短（标题级）。
+            let isHeading = line.hasPrefix("#")
+            let lower = line.lowercased()
+            let isMeta = ["date", "created", "datetime",
+                          "\u{65e5}\u{671f}", "\u{65f6}\u{95f4}"]
+                .contains { lower.hasPrefix($0) }
+            if isHeading || isMeta || found.restTitle.count <= 20 {
+                return BoundaryInfo(
+                    dateText: found.dateText, title: found.restTitle,
+                    consumed: 1, fields: [:], listTags: [])
+            }
+            return nil
+        }
+        // 标题行 + 下一非空行是日期行\u{FF1A}两行一起作分界。
+        if line.hasPrefix("#"), !isTagLine(line) {
+            var next = index + 1
+            while next < lines.count,
+                  lines[next].trimmingCharacters(in: .whitespaces).isEmpty {
+                next += 1
+            }
+            if next < lines.count, next <= index + 2,
+               let found = dateAtLineStart(
+                   lines[next].trimmingCharacters(in: .whitespaces)),
+               found.restTitle.count <= 20 {
+                let title = stripMarkers(line)
+                // 日期行后跟的短文字（星期／天气）不丢：记作天气。
+                let fields = found.restTitle.isEmpty
+                    ? [:] : ["weather": found.restTitle]
+                return BoundaryInfo(
+                    dateText: found.dateText, title: title,
+                    consumed: next - index + 1, fields: fields, listTags: [])
+            }
+        }
+        return nil
+    }
+
+    /// front matter 日期键按优先级取首个可归一的值：字典顺序
+    /// 无保证，date 与 time 并存时不能取到纯时间判分界失效。
+    private static func frontMatterDateText(
+        _ fields: [String: String]
+    ) -> String? {
+        let priority = [
+            "date", "created_at", "created", "create_time", "datetime",
+            "timestamp", "createdat",
+            "\u{65e5}\u{671f}", "\u{521b}\u{5efa}\u{65f6}\u{95f4}",
+            "\u{65f6}\u{95f4}", "time",
+        ]
+        for key in priority {
+            if let raw = fields[key], let dateText = normalizedDateText(raw) {
+                return dateText
+            }
+        }
+        return nil
+    }
+
+    private static func frontMatterBlock(
+        lines: [String], at start: Int
+    ) -> (fields: [String: String], listTags: [String], consumed: Int)? {
+        guard start + 1 < lines.count else { return nil }
+        var fields: [String: String] = [:]
+        var listTags: [String] = []
+        var currentKey = ""
+        var index = start + 1
+        // front matter 不该长过 60 行\u{FF0C}超了当正文里的分隔线。
+        while index < lines.count, index <= start + 60 {
+            let raw = lines[index]
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line == "---" || line == "..." {
+                return (fields, listTags, index - start + 1)
+            }
+            if line.hasPrefix("- "), tagKeys.contains(currentKey) {
+                let tag = unquote(String(line.dropFirst(2)))
+                if !tag.isEmpty { listTags.append(tag) }
+            } else if let colon = line.firstIndex(of: ":") {
+                let key = String(line[..<colon])
+                    .trimmingCharacters(in: .whitespaces).lowercased()
+                let value = unquote(String(line[line.index(after: colon)...]))
+                if !key.isEmpty, key.count <= 32, !key.contains(" ") {
+                    fields[key] = value
+                    currentKey = key
+                }
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    // MARK: 一篇组装
+
+    private static func draft(
+        lines: [String], boundaryDate: String?, boundaryTitle: String
+    ) -> Draft? {
+        guard let first = lines.firstIndex(where: {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }) else { return nil }
+        var dateText = boundaryDate
+        var title = boundaryTitle
+        var tags: [String] = []
+        var locationName: String?
+        var weather: String?
+        var body: [String] = []
+        var index = first
+        // 分界行本身不进正文\u{FF1A}front matter 整块\u{3001}日期行\u{3001}
+        // 标题＋日期两行都按 consumed 跳过\u{FF1B}文件名兜底时不跳。
+        if boundaryDate != nil, let info = boundaryInfo(lines: lines, at: first) {
+            dateText = info.dateText
+            if title.isEmpty { title = info.title }
+            for (key, value) in info.fields {
+                if tagKeys.contains(key) { tags.append(contentsOf: splitTags(value)) }
+                if locationKeys.contains(key), locationName == nil, !value.isEmpty {
+                    locationName = value
+                }
+                if weatherKeys.contains(key), weather == nil, !value.isEmpty {
+                    weather = value
+                }
+            }
+            tags.append(contentsOf: info.listTags)
+            index = first + info.consumed
+        }
+        while index < lines.count {
+            let raw = lines[index]
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            index += 1
+            if line.isEmpty {
+                if !body.isEmpty { body.append("") }
+                continue
+            }
+            // 正文开始前的 --- 是 front matter 残留跳过；正文内的
+            // 分隔线保留，不吞 Markdown 水平线。
+            if line == "---", body.allSatisfy({ $0.isEmpty }) { continue }
+            // 元数据行（标签\u{FF1A}／地点\u{FF1A}／tags: 等）认走不进正文\u{FF1B}
+            // 只认行首键名\u{FF0C}正文句中带冒号的不误伤。
+            if let meta = metadataLine(line) {
+                switch meta.key {
+                case let key where dateKeys.contains(key):
+                    if dateText == nil { dateText = normalizedDateText(meta.value) }
+                    continue
+                case let key where titleKeys.contains(key):
+                    if title.isEmpty { title = meta.value }
+                    continue
+                case let key where tagKeys.contains(key):
+                    tags.append(contentsOf: splitTags(meta.value))
+                    continue
+                case let key where locationKeys.contains(key):
+                    if locationName == nil, !meta.value.isEmpty {
+                        locationName = meta.value
+                    }
+                    continue
+                case let key where weatherKeys.contains(key):
+                    if weather == nil, !meta.value.isEmpty { weather = meta.value }
+                    continue
+                default:
+                    break
+                }
+            }
+            if isTagLine(line) {
+                for part in line.components(separatedBy: .whitespaces)
+                where part.hasPrefix("#") && part.count > 1 {
+                    tags.append(String(part.dropFirst()))
+                }
+                continue
+            }
+            if line.hasPrefix("#"), !isTagLine(line),
+               body.allSatisfy({ $0.isEmpty }),
+               title.isEmpty || stripMarkers(line) == title {
+                if title.isEmpty { title = stripMarkers(line) }
+                continue
+            }
+            body.append(raw)
+        }
+        guard let resolvedDate = dateText else { return nil }
+        while body.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            body.removeLast()
+        }
+        var seen = Set<String>()
+        let cleanTags = tags.filter {
+            !$0.isEmpty && $0.count <= 20 && seen.insert($0).inserted
+        }
+        return Draft(
+            dateText: resolvedDate,
+            title: title.trimmingCharacters(in: .whitespaces),
+            bodyLines: body, tags: cleanTags,
+            locationName: locationName, weather: weather)
+    }
+
+    private static func metadataLine(
+        _ line: String
+    ) -> (key: String, value: String)? {
+        let stripped = stripMarkers(line)
+        guard let colon = stripped.firstIndex(where: {
+            $0 == ":" || $0 == "\u{FF1A}"
+        }) else { return nil }
+        let key = String(stripped[..<colon])
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        let known = dateKeys.union(titleKeys).union(tagKeys)
+            .union(locationKeys).union(weatherKeys)
+        guard known.contains(key) else { return nil }
+        let value = unquote(String(stripped[stripped.index(after: colon)...]))
+        return (key, value)
+    }
+
+    // MARK: 日期
+
+    /// 行首日期\u{FF1A}可带 # 标记\u{3001}日期\u{FF1A}／date: 前缀\u{FF1B}
+    /// YYYY-MM-DD／YYYY/MM/DD／YYYY.MM.DD／YYYY年M月D日／YYYYMMDD\u{FF0C}
+    /// 后可跟时间\u{3001}星期\u{3001}标题。回归一日期串与剩余标题。
+    static func dateAtLineStart(
+        _ line: String
+    ) -> (dateText: String, restTitle: String)? {
+        var text = stripMarkers(line)
+        for prefix in ["\u{65e5}\u{671f}", "\u{65f6}\u{95f4}",
+                       "date", "created_at", "created", "datetime"] {
+            let lower = text.lowercased()
+            if lower.hasPrefix(prefix) {
+                let rest = String(text.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespaces)
+                if rest.hasPrefix(":") || rest.hasPrefix("\u{FF1A}") {
+                    text = String(rest.dropFirst())
+                        .trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+        }
+        let patterns = [
+            "^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})",
+            "^(\\d{4})\\s*\u{5e74}\\s*(\\d{1,2})\\s*\u{6708}\\s*(\\d{1,2})\\s*\u{65e5}?",
+            "^(\\d{4})(\\d{2})(\\d{2})(?![0-9])",
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(
+                      in: text, range: NSRange(text.startIndex..., in: text)),
+                  let full = Range(match.range, in: text) else { continue }
+            let groups = (1...3).compactMap { index -> Int? in
+                guard let range = Range(match.range(at: index), in: text)
+                else { return nil }
+                return Int(text[range])
+            }
+            guard groups.count == 3,
+                  isValidDate(year: groups[0], month: groups[1], day: groups[2])
+            else { return nil }
+            var rest = String(text[full.upperBound...])
+                .trimmingCharacters(in: .whitespaces)
+            var timeText = ""
+            if let time = leadingTime(rest) {
+                timeText = time.text
+                rest = time.rest
+            }
+            rest = stripWeekday(rest)
+            let dateText = String(
+                format: "%04d-%02d-%02d", groups[0], groups[1], groups[2])
+                + (timeText.isEmpty ? "" : " " + timeText)
+            return (dateText, rest)
+        }
+        return nil
+    }
+
+    /// 任意日期值归一\u{FF1A}ISO／带时间／点分／中文年月日／秒毫秒时间戳。
+    static func normalizedDateText(_ raw: String) -> String? {
+        let value = unquote(raw)
+        if let found = dateAtLineStart(value), found.restTitle.isEmpty
+            || found.restTitle.hasPrefix("+") || found.restTitle.hasPrefix("-")
+            || found.restTitle.hasPrefix("Z") {
+            return found.dateText
+        }
+        if let number = Double(value), number > 1_000_000_000 {
+            let seconds = number > 1_000_000_000_000 ? number / 1000 : number
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = .current
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            return formatter.string(
+                from: Date(timeIntervalSince1970: seconds))
+        }
+        return nil
+    }
+
+    /// 榴莲 Markdown 导出文件名\u{FF1A}YYYYMMDDTHHMMSS + 空格 + 标题.md\u{FF0C}
+    /// 日期时间与标题都在文件名里\u{3001}正文无 front matter。时间与标题
+    /// 一并取回\u{FF1B}无时间戳时退回 dateInFileName 的纯日期。
+    static func fileNameInfo(
+        _ fileName: String
+    ) -> (dateText: String, title: String)? {
+        let base = (fileName as NSString).lastPathComponent
+        let stem = (base as NSString).deletingPathExtension
+        let pattern = "^(\\d{4})(\\d{2})(\\d{2})[T_ ](\\d{2})(\\d{2})(\\d{2})?"
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(
+               in: stem, range: NSRange(stem.startIndex..., in: stem)),
+           let full = Range(match.range, in: stem) {
+            let groups = (1...5).compactMap { index -> Int? in
+                guard let range = Range(match.range(at: index), in: stem)
+                else { return nil }
+                return Int(stem[range])
+            }
+            if groups.count == 5,
+               isValidDate(year: groups[0], month: groups[1], day: groups[2]),
+               (0...23).contains(groups[3]), (0...59).contains(groups[4]) {
+                let title = String(stem[full.upperBound...])
+                    .trimmingCharacters(
+                        in: CharacterSet(charactersIn: " \t-_"))
+                return (String(format: "%04d-%02d-%02d %02d:%02d",
+                               groups[0], groups[1], groups[2],
+                               groups[3], groups[4]), title)
+            }
+        }
+        guard let dateText = dateInFileName(fileName) else { return nil }
+        return (dateText, "")
+    }
+
+    static func dateInFileName(_ fileName: String) -> String? {
+        let base = (fileName as NSString).lastPathComponent
+        let patterns = [
+            "(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})",
+            "(\\d{4})(\\d{2})(\\d{2})",
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(
+                      in: base, range: NSRange(base.startIndex..., in: base))
+            else { continue }
+            let groups = (1...3).compactMap { index -> Int? in
+                guard let range = Range(match.range(at: index), in: base)
+                else { return nil }
+                return Int(base[range])
+            }
+            if groups.count == 3,
+               isValidDate(year: groups[0], month: groups[1], day: groups[2]) {
+                return String(format: "%04d-%02d-%02d",
+                              groups[0], groups[1], groups[2])
+            }
+        }
+        return nil
+    }
+
+    private static func isValidDate(year: Int, month: Int, day: Int) -> Bool {
+        guard (1900...2100).contains(year), (1...12).contains(month),
+              (1...31).contains(day) else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        guard let date = calendar.date(from: components) else { return false }
+        let back = calendar.dateComponents([.year, .month, .day], from: date)
+        return back.year == year && back.month == month && back.day == day
+    }
+
+    private static func leadingTime(
+        _ text: String
+    ) -> (text: String, rest: String)? {
+        var rest = text
+        if rest.hasPrefix("T") { rest = String(rest.dropFirst()) }
+        guard let regex = try? NSRegularExpression(
+            pattern: "^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?"),
+              let match = regex.firstMatch(
+                  in: rest, range: NSRange(rest.startIndex..., in: rest)),
+              let full = Range(match.range, in: rest),
+              let hourRange = Range(match.range(at: 1), in: rest),
+              let minuteRange = Range(match.range(at: 2), in: rest),
+              let hour = Int(rest[hourRange]),
+              let minute = Int(rest[minuteRange]),
+              (0...23).contains(hour), (0...59).contains(minute)
+        else { return nil }
+        return (String(format: "%02d:%02d", hour, minute),
+                String(rest[full.upperBound...])
+                    .trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func stripWeekday(_ text: String) -> String {
+        var rest = text.trimmingCharacters(
+            in: CharacterSet(charactersIn: " \t,\u{FF0C}\u{3001}:\u{FF1A}-"))
+        let weekdays = [
+            "\u{661f}\u{671f}\u{4e00}", "\u{661f}\u{671f}\u{4e8c}",
+            "\u{661f}\u{671f}\u{4e09}", "\u{661f}\u{671f}\u{56db}",
+            "\u{661f}\u{671f}\u{4e94}", "\u{661f}\u{671f}\u{516d}",
+            "\u{661f}\u{671f}\u{65e5}", "\u{661f}\u{671f}\u{5929}",
+            "\u{5468}\u{4e00}", "\u{5468}\u{4e8c}", "\u{5468}\u{4e09}",
+            "\u{5468}\u{56db}", "\u{5468}\u{4e94}", "\u{5468}\u{516d}",
+            "\u{5468}\u{65e5}", "\u{5468}\u{5929}",
+            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+            "Saturday", "Sunday",
+        ]
+        for weekday in weekdays where rest.hasPrefix(weekday) {
+            rest = String(rest.dropFirst(weekday.count))
+                .trimmingCharacters(
+                    in: CharacterSet(charactersIn: " \t,\u{FF0C}\u{3001}:\u{FF1A}-"))
+            break
+        }
+        return rest
+    }
+
+    // MARK: 小工具
+
+    private static func stripMarkers(_ line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        while text.hasPrefix("#") || text.hasPrefix(">") {
+            text = String(text.dropFirst())
+                .trimmingCharacters(in: .whitespaces)
+        }
+        return text
+    }
+
+    private static func isTagLine(_ line: String) -> Bool {
+        let parts = line.components(separatedBy: .whitespaces)
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { $0.hasPrefix("#") && $0.count > 1 }
+    }
+
+    private static func splitTags(_ raw: String) -> [String] {
+        var inner = raw.trimmingCharacters(in: .whitespaces)
+        if inner.hasPrefix("[") && inner.hasSuffix("]") {
+            inner = String(inner.dropFirst().dropLast())
+        }
+        return inner
+            .components(separatedBy: CharacterSet(charactersIn: ",\u{FF0C}\u{3001};\u{FF1B}"))
+            .map { unquote($0).trimmingCharacters(
+                in: CharacterSet(charactersIn: " #")) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func unquote(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespaces)
+        if text.count >= 2,
+           (text.hasPrefix("\"") && text.hasSuffix("\""))
+            || (text.hasPrefix("'") && text.hasSuffix("'")) {
+            text = String(text.dropFirst().dropLast())
+        }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+}

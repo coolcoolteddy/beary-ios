@@ -625,7 +625,9 @@ extension BearySettingsViewController {
             var data: [String: Any] = [:]
             data["exported_at"] = ISO8601DateFormatter().string(from: Date())
             // 专家审查19：导出包带格式版本，跨大版本/降级导入可识别（旧包无此键按 v0）。
-            data["format_version"] = 1
+            // v2（Li 2026-12-19 导出所有东西都含）：顶层新增评论／快照／
+            // 日记本／收藏四类集合，导入按原 id 映射恢复。
+            data["format_version"] = 2
             data["site"] = "teddyhn.com"
             data["profile"] = self.exportProfileDict(user: user)
             if pin.userId == SessionManager.localAccountId {
@@ -650,6 +652,22 @@ extension BearySettingsViewController {
                 }
             }
             data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
+            // 四类集合全量随包（评论含墓碑与图字节、快照含星标、
+            // 日记本含封面字节与指派、收藏含墓碑）：与日记篇同为
+            // 整库备份口径，暗格／上锁篇的记录不另滤（篇本身已
+            // 在包内，敏感确认已覆盖）。收集读盘在本后台队列。
+            let collections = BearyExportCollections.collect(
+                accountId: pin.userId ?? SessionManager.localAccountId)
+            if let collectionsDict = BearyExportCollections.dictionary(collections) {
+                for (key, value) in collectionsDict where key != "entry_files" {
+                    data[key] = value
+                }
+                counts["comments"] = collections.comments.filter { !$0.deleted }.count
+                counts["snapshots"] = collections.snapshots.reduce(0) { $0 + $1.snapshots.count }
+                counts["books"] = collections.books.count
+                counts["bookmarks"] = collections.bookmarks.filter { $0.deleted == 0 }.count
+                data["counts"] = counts
+            }
             guard let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
