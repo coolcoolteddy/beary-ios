@@ -367,8 +367,9 @@ final class BearyVoiceRecorder: NSObject {
         self.recorder = recorder
         startDate = Date()
         isRecording = true
-        // 60fps 电平：dB 映射（-55...-6，pow 1.4）＋非对称 EMA
-        // （攻击快 τ25ms、释放慢 τ120ms），不再 0.25 秒一跳。
+        // 60fps 电平：噪声门限 -45dB 以下归零（安静底噪不算声音），
+        // 门限...-6dB 映射 pow 1.4，门限后单层非对称 EMA
+        // （攻击 τ40ms、释放 τ180ms），不再 0.25 秒一跳。
         smoothedLevel = 0
         lastTick = 0
         let link = CADisplayLink(target: WeakTarget(self), selector: #selector(WeakTarget.tick(_:)))
@@ -397,13 +398,15 @@ final class BearyVoiceRecorder: NSObject {
         guard isRecording, let start = startDate, let recorder = recorder else { return }
         recorder.updateMeters()
         let power = recorder.averagePower(forChannel: 0)
-        let normalized = max(0, min(1, Float((power + 55) / 49)))
+        let normalized = max(0, min(1, Float((power + 45) / 39)))
         let target = pow(normalized, 1.4)
         let dt = lastTick == 0 ? Float(1.0 / 60.0) : Float(min(0.05, link.timestamp - lastTick))
         lastTick = link.timestamp
-        let tau: Float = target > smoothedLevel ? 0.025 : 0.12
+        let tau: Float = target > smoothedLevel ? 0.04 : 0.18
         let alpha = 1 - exp(-dt / tau)
         smoothedLevel += (target - smoothedLevel) * alpha
+        // 近零吸附：停顿后尾巴衰到近零直接归零，线真拉平不游走。
+        if target == 0, smoothedLevel < 0.01 { smoothedLevel = 0 }
         let elapsed = Date().timeIntervalSince(start)
         onElapsed?(elapsed, smoothedLevel)
         if elapsed >= Self.maxDuration {
@@ -489,8 +492,8 @@ final class BearyVoiceRecorder: NSObject {
 /// 录完收平落进播放卡还是这条线。始终同一视图同一条路径，只改
 /// 振幅与相位参数，不换视图、不淡出换图、无竖柱。
 /// 曲线：161 采样点，三正弦叠加＋固定手绘抖动，两端收束锚住；
-/// 振幅快起慢落（电平已在录音器平滑，这里再防抖），线下极淡
-/// 辉光随音量变强。播放态振幅走时长种子确定性包络（本地文件
+/// 录音振幅由录音器单层 EMA 平滑后直达（静音归零、线拉平），
+/// 单描边无辉光。播放态振幅走时长种子确定性包络（本地文件
 /// 不做波形分析，包络只作进度载体），已播段橙、未播段灰。
 final class BearyVoiceCurveView: UIView {
     enum Mode {
@@ -565,13 +568,15 @@ final class BearyVoiceCurveView: UIView {
     /// 录音态：同一条线开始波动，振幅由 pushLevel 喂。
     func setRecording() {
         mode = .recording
+        amplitude = 0
+        targetAmplitude = 0
         playedFraction = 0
         startLink()
         setNeedsDisplay()
     }
 
-    /// 实时电平 0...1（录音器每帧喂）：只改目标振幅，显示振幅
-    /// 在 displayLink 里快起慢落跟上，不抖。
+    /// 实时电平 0...1（录音器每帧喂，已门限＋平滑）：只改目标
+    /// 振幅，displayLink 里直达显示，不再叠第二层平滑。
     func pushLevel(_ level: Float) {
         guard mode == .recording else { return }
         targetAmplitude = CGFloat(max(0, min(1, level)))
@@ -618,22 +623,30 @@ final class BearyVoiceCurveView: UIView {
         let dt = lastTick == 0 ? 1.0 / 60.0 : min(0.05, link.timestamp - lastTick)
         lastTick = link.timestamp
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        switch mode {
-        case .idle:
+        if mode == .idle {
             // 呼吸：振幅在近乎直线与小波浪之间慢摆；减动效静止。
             targetAmplitude = reduceMotion ? 0.04 : 0.05 + 0.035 * (0.5 + 0.5 * sin(CGFloat(link.timestamp) * 1.4))
+        }
+        if mode == .recording {
+            // 电平已在录音器门限＋单层 EMA 平滑，直达显示；
+            // 静音目标为零，释放衰减后近零吸附拉平、不拖尾游走。
+            amplitude = targetAmplitude
+        } else {
+            // 未录呼吸的振幅过渡仍快起慢落，不跳变。
+            let tau: CGFloat = targetAmplitude > amplitude ? 0.03 : 0.16
+            let alpha = 1 - exp(-CGFloat(dt) / tau)
+            amplitude += (targetAmplitude - amplitude) * alpha
+        }
+        switch mode {
+        case .idle:
             phase += reduceMotion ? 0 : CGFloat(dt) * 0.6
         case .recording:
-            // 相位行进让波形流动；减动效相位不动、只剩振幅跟音量
-            // （指示功能保留，装饰流动停掉）。
-            phase += reduceMotion ? 0 : CGFloat(dt) * 7
+            // 相位随电平：有声才流动，静音冻结；减动效相位不动、
+            // 只剩振幅跟音量（指示功能保留，装饰流动停掉）。
+            phase += reduceMotion ? 0 : CGFloat(dt) * 7 * amplitude
         case .playback:
             break
         }
-        // 快起慢落：起音跟手、落音不抽搐。
-        let tau: CGFloat = targetAmplitude > amplitude ? 0.03 : 0.16
-        let alpha = 1 - exp(-CGFloat(dt) / tau)
-        amplitude += (targetAmplitude - amplitude) * alpha
         setNeedsDisplay()
     }
 
@@ -675,7 +688,9 @@ final class BearyVoiceCurveView: UIView {
                 wave = sin(t * 12.6) * 0.55 + sin(t * 25.1) * 0.3 + sin(t * 44.0) * 0.15
                 amp = playbackEnvelope(at: t)
             }
-            let jitterAmp = jitter[i] * (0.6 + amp * 1.6)
+            // 录音/idle 抖动随振幅、静音去基线拉平；播放卡保留
+            // 原手绘基线，不被录音修复误伤。
+            let jitterAmp = jitter[i] * (mode == .playback ? 0.6 + amp * 1.6 : amp * 1.6)
             let y = midY + (wave * amp * maxAmp + jitterAmp) * taper
             if i == 0 {
                 path.move(to: CGPoint(x: x, y: y))
@@ -703,12 +718,6 @@ final class BearyVoiceCurveView: UIView {
                 ctx.restoreGState()
             }
             return
-        }
-        // 辉光：同路径宽描边低透明，随音量变强；减动效不加。
-        if !UIAccessibility.isReduceMotionEnabled, amplitude > 0.03 {
-            path.lineWidth = 7
-            BearyColors.orange.withAlphaComponent(0.10 + amplitude * 0.14).setStroke()
-            path.stroke()
         }
         path.lineWidth = 2.5
         BearyColors.orange.setStroke()
