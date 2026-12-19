@@ -39,7 +39,6 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 之前拉的，回填时不许把刚改的星标盖回旧值。
     private var localStarredOverrides: [Int: Bool] = [:]
 
-    private let titleLabel = UILabel()
     private let clearButton = BearyButton.destructiveInline(title: NSLocalizedString("snapshot.clear_all", comment: ""), iconName: "icon_trash")
     private let descriptionLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -84,10 +83,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = NSLocalizedString("snapshot_list.title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel)
-        view.addSubview(titleLabel)
+        // 去大标题：只留说明小灰字，标题语义进说明读屏。
 
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         view.addSubview(clearButton)
@@ -98,6 +94,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         descriptionLabel.textColor = BearyColors.gray
         descriptionLabel.numberOfLines = 0
         descriptionLabel.text = NSLocalizedString("snapshot_list.description", comment: "")
+        descriptionLabel.accessibilityLabel = NSLocalizedString("snapshot_list.title", comment: "") + "。" + NSLocalizedString("snapshot_list.description", comment: "")
+        descriptionLabel.accessibilityTraits.insert(.header)
         view.addSubview(descriptionLabel)
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
@@ -122,18 +120,13 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         let tableHeight = tableView.heightAnchor.constraint(equalToConstant: Self.emptyTableHeight)
         tableHeightConstraint = tableHeight
         NSLayoutConstraint.activate([
-            // 标题顶距全站统一 titleTopInset（可见改动 B 组）。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-
-            clearButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            clearButton.centerYAnchor.constraint(equalTo: descriptionLabel.centerYAnchor),
             clearButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: clearButton.leadingAnchor, constant: -8),
 
-            descriptionLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            descriptionLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             descriptionLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            descriptionLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            descriptionLabel.trailingAnchor.constraint(lessThanOrEqualTo: clearButton.leadingAnchor, constant: -8),
 
             tableView.topAnchor.constraint(equalTo: descriptionLabel.bottomAnchor, constant: 8),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),

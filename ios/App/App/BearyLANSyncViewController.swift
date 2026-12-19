@@ -1115,8 +1115,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         scrollContentView.addSubview(contentStack)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.textColor = BearyColors.ink
+        // 去大标题：配对码／输入配对码降靠左小灰字标签。
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
         contentStack.addArrangedSubview(titleLabel)
 

@@ -38,7 +38,6 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
-    private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let cardView = BearySettingsUI.makeCardView()
     private let cardStack = UIStackView()
@@ -113,12 +112,9 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.spacing = BearySpace.md
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.text = NSLocalizedString(entry.isArchived ? "vault.sheet.title" : "diary.archive", comment: "")
-        BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-
+        // 去大标题：只留副标题小灰字，标题语义进副标题读屏（refresh 同步）。
         subtitleLabel.text = NSLocalizedString("vault.sheet.subtitle", comment: "")
+        subtitleLabel.accessibilityTraits.insert(.header)
         subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
@@ -156,7 +152,6 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
 
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
-        contentStack.addArrangedSubview(titleLabel)
         contentStack.addArrangedSubview(subtitleLabel)
         contentStack.addArrangedSubview(cardView)
         contentStack.addArrangedSubview(noteLabel)
@@ -182,7 +177,6 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.lg),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.lg),
         ])
-        contentStack.setCustomSpacing(BearySpace.xs, after: titleLabel)
         contentStack.setCustomSpacing(BearySpace.md, after: subtitleLabel)
     }
 
@@ -191,7 +185,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 暗格但已只留本机的篇另给关闭只留本机。忙碌（转换／落盘在途）
     /// 时整组禁用，防重复点按把状态拨叉。
     private func refreshActionRows() {
-        titleLabel.text = NSLocalizedString(entry.isArchived ? "vault.sheet.title" : "diary.archive", comment: "")
+        subtitleLabel.accessibilityLabel = NSLocalizedString(entry.isArchived ? "vault.sheet.title" : "diary.archive", comment: "") + "。" + NSLocalizedString("vault.sheet.subtitle", comment: "")
         for view in cardStack.arrangedSubviews {
             cardStack.removeArrangedSubview(view)
             view.removeFromSuperview()

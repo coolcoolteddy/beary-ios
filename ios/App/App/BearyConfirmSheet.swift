@@ -167,21 +167,33 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
 
-        // 空标题时标题行整个折叠：不建 label、不参与布局，首行直接贴顶距
-        // （个人页 ••• 菜单等无标题调用方，上面不再空一大块）；有标题时原样。
-        let hasTitle = !sheetTitle.isEmpty
+        // 去大标题（2026-12-20 Li 定）：有说明且非危险确认时标题行整个
+        // 折叠，只留说明作靠左小灰字（图片画质类）；无说明时标题降小灰字
+        // 标签；危险确认（非分组菜单含 destructive）保留 15 semibold
+        // 墨色小标题＋后果说明。分组菜单标题只是分组名，恒小灰字。
+        // 空标题照旧折叠。读屏：标题被折叠时说明读「标题。说明」+header。
+        let hasMessage = (sheetMessage?.isEmpty == false)
+        let isDangerConfirm = !forceGroupedCards && orderedActions.contains { $0.style == .destructive }
+        let hasTitle = !sheetTitle.isEmpty && (forceGroupedCards || isDangerConfirm || !hasMessage)
         if hasTitle {
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
             titleLabel.text = sheetTitle
-            BearySheetChrome.configureTitle(titleLabel)
+            if isDangerConfirm {
+                BearySheetChrome.configureConsequenceTitle(titleLabel)
+            } else {
+                BearySheetChrome.configureTitle(titleLabel)
+            }
             titleLabel.numberOfLines = 0
             scrollContentView.addSubview(titleLabel)
         }
 
-        let hasMessage = (sheetMessage?.isEmpty == false)
         if hasMessage {
             messageLabel.translatesAutoresizingMaskIntoConstraints = false
             messageLabel.text = sheetMessage
+            if !hasTitle && !sheetTitle.isEmpty {
+                messageLabel.accessibilityLabel = sheetTitle + "。" + (sheetMessage ?? "")
+                messageLabel.accessibilityTraits.insert(.header)
+            }
             messageLabel.font = BearyDynamicType.secondaryFont()
             messageLabel.adjustsFontForContentSizeCategory = true
             messageLabel.textColor = BearyColors.gray
@@ -592,18 +604,28 @@ private final class BearyCenterDialogViewController: UIViewController {
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
 
-        let hasTitle = !dialogTitle.isEmpty
+        // 去大标题同底 sheet 口径：有说明非危险折叠标题，危险保留小标题。
+        let hasMessage = dialogMessage?.isEmpty == false
+        let isDangerConfirm = dialogActions.contains { $0.style == .destructive }
+        let hasTitle = !dialogTitle.isEmpty && (isDangerConfirm || !hasMessage)
         if hasTitle {
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
             titleLabel.text = dialogTitle
-            BearySheetChrome.configureTitle(titleLabel)
+            if isDangerConfirm {
+                BearySheetChrome.configureConsequenceTitle(titleLabel)
+            } else {
+                BearySheetChrome.configureTitle(titleLabel)
+            }
             titleLabel.numberOfLines = 0
             scrollContentView.addSubview(titleLabel)
         }
-        let hasMessage = dialogMessage?.isEmpty == false
         if hasMessage {
             messageLabel.translatesAutoresizingMaskIntoConstraints = false
             messageLabel.text = dialogMessage
+            if !hasTitle && !dialogTitle.isEmpty {
+                messageLabel.accessibilityLabel = dialogTitle + "。" + (dialogMessage ?? "")
+                messageLabel.accessibilityTraits.insert(.header)
+            }
             messageLabel.font = BearyDynamicType.secondaryFont()
             messageLabel.adjustsFontForContentSizeCategory = true
             messageLabel.textColor = BearyColors.gray

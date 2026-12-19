@@ -800,13 +800,27 @@ enum BearySheetChrome {
         applyFloatingCorners(to: view)
     }
 
-    /// sheet 标题定档（可见改动 B 组，2026-12-12 与 Muse 复核修订）：
-    /// 全站一档 18 semibold（headline 曲线缩放，不小于正文 17），墨色与
-    /// 跟随系统字号统一；行数／对齐／文案仍归各页。顶距统一 titleTopInset。
+    /// sheet 小标签定档（2026-12-20 Li 定去大标题，Threads 式）：
+    /// 弹窗不再有大标题，只有靠左小灰字标签／副标题。15 regular 灰色
+    /// 左对齐，读屏保留 header 语义；行数／文案仍归各页。顶距 titleTopInset。
+    /// 有副标题的页去标题行、只留副标题（各页处置）；危险确认走
+    /// configureConsequenceTitle，内容型标题（公告）同走那档。
     static func configureTitle(_ label: UILabel) {
-        label.font = BearyDynamicType.sheetTitleFont()
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.textAlignment = .left
+        label.accessibilityTraits.insert(.header)
+    }
+
+    /// 危险／后果确认与内容型标题档：15 semibold 墨色左对齐，不再 18
+    /// 大标题；后果说明与红钮照留，清晰度不靠大字号。
+    static func configureConsequenceTitle(_ label: UILabel) {
+        label.font = BearyDynamicType.secondarySemiboldFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
+        label.textAlignment = .left
+        label.accessibilityTraits.insert(.header)
     }
 }
 

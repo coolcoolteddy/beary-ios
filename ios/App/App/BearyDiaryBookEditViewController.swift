@@ -858,7 +858,6 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         BearySheetChrome.configureTitle(titleLabel)
-        titleLabel.textAlignment = .center
         titleLabel.text = NSLocalizedString("books.cover_custom_title", comment: "")
         headerView.addSubview(backButton)
         headerView.addSubview(titleLabel)
