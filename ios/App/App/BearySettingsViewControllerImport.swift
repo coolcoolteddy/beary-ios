@@ -476,11 +476,13 @@ final class BearyDiaryImportCoordinator: NSObject {
             guard let self = self else { return }
             self.resetDiaryImportState()
             if outcome.cancelledAccountSwitched {
+                BearyDevLastTransfer.record(NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 return
             }
             let skipped = outcome.skipped + result.skippedEntries
             if outcome.failed > 0, outcome.imported == 0, skipped == 0 {
+                BearyDevLastTransfer.record(NSLocalizedString("settings.import.failed_retry", comment: ""))
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.failed_retry", comment: ""))
                 return
             }
@@ -496,6 +498,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             if outcome.photosSkipped > 0 {
                 parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, outcome.photosSkipped) as String)
             }
+            BearyDevLastTransfer.record(parts.joined(separator: "，"))
             self.presenter?.showToast(message: parts.joined(separator: "，"))
         })
     }
