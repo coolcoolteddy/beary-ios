@@ -204,47 +204,70 @@ extension BearyEntrySync {
         queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
     }
 
-    /// 第四轮审计 15：按当前账号算组合状态并推到主线程快照＋广播。
+    /// 组合态纯判定（七条腿取较差者）：任一腿在途即同步中，
+    /// 任一腿失败即失败；日记与回收站都成功且外腿无在途无失败
+    /// 才已同步。iCloud 路回收站腿参与与否沿现行口径（只认日记腿
+    /// 的旧注已过期——回收站腿已补齐同跑，synced 判定保留旧门：
+    /// iCloud 路不要求回收站成功标记，免得旧标记缺失永不已同步）。
+    static func combinedSyncState(
+        diarySyncing: Bool, trashSyncing: Bool, extraSyncing: Set<BearySyncLeg>,
+        diaryFailed: Bool, trashFailed: Bool, extraFailed: Set<BearySyncLeg>,
+        diarySynced: Bool, trashSynced: Bool, roadKind: BearySyncTransportKind
+    ) -> BearySyncState {
+        if diarySyncing || trashSyncing || !extraSyncing.isEmpty {
+            return .syncing
+        }
+        if diaryFailed || trashFailed || !extraFailed.isEmpty {
+            return .failed
+        }
+        if diarySynced && (roadKind == .iCloud || trashSynced) {
+            return .synced
+        }
+        return .usingLocal
+    }
+
+    /// 按当前账号算组合状态并推到主线程快照＋广播。
     /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
     func publishCombinedSyncState(for accountId: Int) {
-        let state: BearySyncState
-        if syncingAccountId == accountId || trashSyncingAccountId == accountId {
-            state = .syncing
-        } else if diaryFailedAccountId == accountId || trashFailedAccountId == accountId {
-            state = .failed
-        } else if syncedAccountIdThisLaunch == accountId
-                    && (roadKind(for: accountId) == .iCloud || trashSyncedAccountIdThisLaunch == accountId) {
-            // iCloud 路的回收站腿不跑（P2）：已同步只认日记腿。
-            state = .synced
-        } else {
-            state = .usingLocal
-        }
-        // 上次局域网同步时间（流程断点 10-7）：状态存储的写函数此前无
-        // 生产调用，局域网页恒显「尚未同步」。只认 syncing→synced/failed
-        // 的跳变（一轮真跑完的收尾）；去重没跑的 kick 再 publish 出
-        // synced 不刷新时间，不把没跑的轮次记成刚同步过。
-        if lastCombinedSyncState == .syncing,
-           roadKind(for: accountId) == .lan,
-           let peerId = lanPeerIdByAccount[accountId] {
-            let store = BearyLANSyncStatusStore()
-            if state == .synced {
-                store.noteSyncCompleted(accountId: accountId, peerDeviceId: peerId)
-            } else if state == .failed {
-                store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
+        let extraSyncing = extraLegSyncing[accountId] ?? []
+        let extraFailed = extraLegFailed[accountId] ?? []
+        let state = Self.combinedSyncState(
+            diarySyncing: syncingAccountId == accountId,
+            trashSyncing: trashSyncingAccountId == accountId,
+            extraSyncing: extraSyncing,
+            diaryFailed: diaryFailedAccountId == accountId,
+            trashFailed: trashFailedAccountId == accountId,
+            extraFailed: extraFailed,
+            diarySynced: syncedAccountIdThisLaunch == accountId,
+            trashSynced: trashSyncedAccountIdThisLaunch == accountId,
+            roadKind: roadKind(for: accountId))
+        // 上次同步时间／同步日志／局域网状态：只认有日记或回收站
+        // 腿真跑过的轮次从 syncing 落到 synced/failed 的跳变；
+        // 设置等单腿轮次、去重没跑的 kick 都不冒充整轮同步。
+        let recordRound = diaryTrashRoundAccounts.contains(accountId)
+        if lastCombinedSyncState == .syncing, state != .syncing, recordRound {
+            diaryTrashRoundAccounts.remove(accountId)
+            if roadKind(for: accountId) == .lan,
+               let peerId = lanPeerIdByAccount[accountId] {
+                let store = BearyLANSyncStatusStore()
+                if state == .synced {
+                    store.noteSyncCompleted(accountId: accountId, peerDeviceId: peerId)
+                } else if state == .failed {
+                    store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
+                }
             }
-        }
-        // 同步日志＋上次同步时间：只认 syncing→synced/failed 的
-        // 真跑完跳变（去重没跑的 kick 不记），任一路都记。
-        if lastCombinedSyncState == .syncing, state == .synced || state == .failed {
-            BearySyncLog.record(road: roadKind(for: accountId), succeeded: state == .synced)
-            if state == .synced {
-                BearySyncPreferences.noteSyncCompleted()
+            if state == .synced || state == .failed {
+                BearySyncLog.record(road: roadKind(for: accountId), succeeded: state == .synced)
+                if state == .synced {
+                    BearySyncPreferences.noteSyncCompleted()
+                }
             }
         }
         let previousCombinedSyncState = lastCombinedSyncState
         lastCombinedSyncState = state
         // LAN piece 2: a manual round finished — complete its background
-        // task (success = synced). Only when the state leaves .syncing.
+        // task (success = synced). Only when the state leaves .syncing;
+        // 外腿在途时状态仍是 syncing，后台任务等整轮收尾。
         if state != .syncing, let task = manualBackgroundTask {
             manualBackgroundTask = nil
             let success = state == .synced
@@ -254,28 +277,37 @@ extension BearyEntrySync {
             DispatchQueue.main.async { task.setTaskCompleted(success: success) }
         }
         // 失败腿在同步串行队列上算好、随状态一起推到主线程（主线程不直接读
-        // 两腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
+        // 各腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
         // 故标题赋值放在状态去重守卫之前。
         let diaryFailed = diaryFailedAccountId == accountId
         // 失败全文：路＋哪条腿＋大白话原因，用户一眼知道哪条路出问题。
+        // 外腿只存成败不存原因，用通用原因，不编造。
         let failureText: String? = {
             guard state == .failed else { return nil }
             let road = Self.roadDisplayName(roadKind(for: accountId))
+            let legTitle: String
+            let reason: String
             if diaryFailedAccountId == accountId {
-                let reason = diaryFailureReasonText
+                legTitle = NSLocalizedString("search.result.diary", comment: "")
+                reason = diaryFailureReasonText
                     ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
-                return String(format: NSLocalizedString("settings.sync.failure_text_format", comment: ""),
-                              road, NSLocalizedString("search.result.diary", comment: ""), reason)
+            } else if trashFailedAccountId == accountId {
+                legTitle = NSLocalizedString("timeline.drawer.trash", comment: "")
+                reason = trashFailureReasonText
+                    ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
+            } else if let leg = BearySyncLeg.allCases.first(where: { extraFailed.contains($0) }) {
+                legTitle = leg.title
+                reason = NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
+            } else {
+                return nil
             }
-            let reason = trashFailureReasonText
-                ?? NSLocalizedString("settings.sync.failure_reason_generic", comment: "")
             return String(format: NSLocalizedString("settings.sync.failure_text_format", comment: ""),
-                          road, NSLocalizedString("timeline.drawer.trash", comment: ""), reason)
+                          road, legTitle, reason)
         }()
         let syncingLegTitles: [String] = [
             syncingAccountId == accountId ? NSLocalizedString("search.result.diary", comment: "") : nil,
             trashSyncingAccountId == accountId ? NSLocalizedString("timeline.drawer.trash", comment: "") : nil,
-        ].compactMap { $0 }
+        ].compactMap { $0 } + BearySyncLeg.allCases.filter { extraSyncing.contains($0) }.map { $0.title }
         let roundStartedAt = syncRoundStartedAtByAccount[accountId]
         if state != .syncing {
             diaryWatchdogWorkItems[accountId]?.cancel()
@@ -287,7 +319,7 @@ extension BearyEntrySync {
         let failedLegTitles: [String] = [
             diaryFailedAccountId == accountId ? NSLocalizedString("search.result.diary", comment: "") : nil,
             trashFailedAccountId == accountId ? NSLocalizedString("timeline.drawer.trash", comment: "") : nil,
-        ].compactMap { $0 }
+        ].compactMap { $0 } + BearySyncLeg.allCases.filter { extraFailed.contains($0) }.map { $0.title }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             // LAN piece 2: manual sync fallback task — the round is over,
@@ -299,9 +331,8 @@ extension BearyEntrySync {
             }
             // 组合态发布广播先于 currentUser 守卫发出（带账号，页面自行
             // 过滤）：游客轮次 accountId 为 -1，守卫会把旧广播与快照更新
-            // 一并挡下，局域网页当时刷新不到上次同步时间。守卫后的副作用
-            // （currentFailedLegTitles / currentSyncState / 旧广播）口径不变，
-            // 仍只给当前登录账号。
+            // 一并挡下。守卫后的副作用（currentFailedLegTitles /
+            // currentSyncState / 旧广播）口径不变，仍只给当前登录账号。
             self.publishedSyncStates[accountId] = state
             self.publishedFailedLegTitles[accountId] = failedLegTitles
             self.publishedSyncFailureTexts[accountId] = failureText
@@ -336,6 +367,125 @@ extension BearyEntrySync {
             }
             self.currentSyncState = state
             NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+        }
+    }
+
+    // MARK: - 外腿成败汇报（一个状态）
+
+    private func extraLegKey(_ leg: BearySyncLeg, _ accountId: Int) -> String {
+        "\(leg.rawValue)-\(accountId)"
+    }
+
+    /// 外腿开始一轮（任意线程调，登记走同步串行队列）：清该腿
+    /// 上次失败、记在途、设看门狗，组合态随即发布。runId 由各腿
+    /// 自己递增，收尾凭它对账，旧轮次迟到收尾不碰新登记。
+    func reportLegStarted(_ leg: BearySyncLeg, accountId: Int, runId: Int) {
+        queue.async { [weak self] in
+            self?.noteLegStartedOnQueue(leg, accountId: accountId, runId: runId)
+        }
+    }
+
+    /// 外腿收尾（任意线程调）：成功清失败，失败记失败，
+    /// 组合态随即发布——任一腿失败即显示失败。
+    func reportLegFinished(_ leg: BearySyncLeg, accountId: Int, runId: Int, succeeded: Bool) {
+        queue.async { [weak self] in
+            self?.noteLegFinishedOnQueue(leg, accountId: accountId, runId: runId, succeeded: succeeded)
+        }
+    }
+
+    /// 外腿本轮不跑（本地路／身份作废等）：清在途与失败登记，
+    /// 不把没跑的轮次记成失败。runId 为 nil 时无条件清（登出／
+    /// 选路落本地），带 runId 时只清对得上的那轮。
+    func reportLegCleared(_ leg: BearySyncLeg, accountId: Int, runId: Int? = nil) {
+        queue.async { [weak self] in
+            self?.noteLegClearedOnQueue(leg, accountId: accountId, runId: runId)
+        }
+    }
+
+    /// 收藏／profile-assets 腿在同步串行队列上直接登记（不绕一圈
+    /// async，kick 末尾的 publish 当场就能算进这两条腿）。
+    func noteLegStartedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int) {
+        let key = extraLegKey(leg, accountId)
+        extraLegRunIds[key] = runId
+        extraLegSyncing[accountId, default: []].insert(leg)
+        extraLegFailed[accountId]?.remove(leg)
+        if syncRoundStartedAtByAccount[accountId] == nil {
+            syncRoundStartedAtByAccount[accountId] = Date()
+        }
+        // 腿看门狗：与日记／回收站同上限，超时判失败落终态并清
+        // 该腿在途标志，迟到回包凭 runId 对账不改回新登记。
+        extraLegWatchdogs[key]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.queue.async { [weak self] in
+                guard let self = self,
+                      self.extraLegRunIds[key] == runId,
+                      self.extraLegSyncing[accountId]?.contains(leg) == true else { return }
+                BearyLog.debug(tag: "BearyEntrySync", message: "sync leg watchdog timeout: \(leg.rawValue)")
+                self.abandonStuckLegOnQueue(leg, accountId: accountId, runId: runId)
+                // 作废本轮 runId：迟到回包凭它对不上登记，不把
+                // 看门狗落的失败终态改回去。
+                self.extraLegRunIds[key] = nil
+                self.extraLegSyncing[accountId]?.remove(leg)
+                self.extraLegFailed[accountId, default: []].insert(leg)
+                self.extraLegWatchdogs[key] = nil
+                self.publishCombinedSyncState(for: accountId)
+            }
+        }
+        extraLegWatchdogs[key] = work
+        queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
+        publishCombinedSyncState(for: accountId)
+    }
+
+    func noteLegFinishedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int, succeeded: Bool) {
+        let key = extraLegKey(leg, accountId)
+        guard extraLegRunIds[key] == runId else { return }
+        extraLegWatchdogs[key]?.cancel()
+        extraLegWatchdogs[key] = nil
+        extraLegSyncing[accountId]?.remove(leg)
+        if succeeded {
+            extraLegFailed[accountId]?.remove(leg)
+        } else {
+            extraLegFailed[accountId, default: []].insert(leg)
+        }
+        publishCombinedSyncState(for: accountId)
+    }
+
+    func noteLegClearedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int?) {
+        let key = extraLegKey(leg, accountId)
+        if let runId = runId, extraLegRunIds[key] != runId { return }
+        extraLegWatchdogs[key]?.cancel()
+        extraLegWatchdogs[key] = nil
+        extraLegRunIds[key] = nil
+        let wasSyncing = extraLegSyncing[accountId]?.contains(leg) == true
+        let wasFailed = extraLegFailed[accountId]?.contains(leg) == true
+        extraLegSyncing[accountId]?.remove(leg)
+        extraLegFailed[accountId]?.remove(leg)
+        if wasSyncing || wasFailed {
+            publishCombinedSyncState(for: accountId)
+        }
+    }
+
+    /// 看门狗放弃卡死的腿：清各腿自己的在途标志，下一次 kick
+    /// 能重新开跑（数据面不回滚，迟到回包照常落盘对账）。
+    private func abandonStuckLegOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int) {
+        switch leg {
+        case .bookmark:
+            if bookmarkSyncIdentity[accountId]?.generation == runId {
+                if bookmarkSyncingAccountId == accountId { bookmarkSyncingAccountId = nil }
+                bookmarkSyncIdentity[accountId] = nil
+            }
+        case .profileAssets:
+            if profileAssetsSyncIdentity[accountId]?.generation == runId {
+                if profileAssetsSyncingAccountId == accountId { profileAssetsSyncingAccountId = nil }
+                profileAssetsSyncIdentity[accountId] = nil
+            }
+        case .drafts:
+            BearyDraftSync.shared.abandonStuckRun(runId: runId)
+        case .books:
+            BearyBookSync.shared.abandonStuckRun(runId: runId)
+        case .settings:
+            BearyEntrySync.onAbandonStuckSettingsLeg?(runId)
         }
     }
 

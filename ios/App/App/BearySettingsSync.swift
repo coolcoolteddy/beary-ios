@@ -56,6 +56,11 @@ final class BearySettingsSync {
     private let queue = DispatchQueue(label: "com.beary.settingsSync")
     private var inFlight = false
     private var pendingKick = false
+    /// 在途轮次的账号与轮次号（只在自家队列上读写）：组合态
+    /// 汇报凭它对账，收尾时知道报给哪个账号。
+    private var inFlightAccountId: Int?
+    private var runCounter = 0
+    private var currentRunId = 0
     private var debounceWorkItem: DispatchWorkItem?
     /// 远端应用期间 setter 不重复记本地改动（只在主线程读写：setter 与应用都在主线程）。
     private var suppressLocalChangeNotes = false
@@ -165,9 +170,11 @@ final class BearySettingsSync {
         kick(userId: userId)
     }
 
-    /// 登录／切号触发：onUserChanged 直接给 id，不依赖 SessionManager 的更新时序。
-    func kickIfNeeded(userId: Int) {
-        kick(userId: userId)
+    /// 登录／切号／整轮入口触发：直接给 id，不依赖 SessionManager
+    /// 的更新时序；road 为整轮入口已定死的路，传入时不再选第二次。
+    func kickIfNeeded(userId: Int,
+                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil) {
+        kick(userId: userId, road: resolvedRoad)
     }
 
     /// 退出登录：丢弃待跑的 kick，在途回包由账号复核挡下。
@@ -182,14 +189,25 @@ final class BearySettingsSync {
 
     // MARK: - 同步
 
-    private func kick(userId: Int) {
-        // 选路与日记同一口径（resolveRoad 一次定路、整轮走到底）：
-        // 四路任一非本地路都跑 transport 设置腿（游客可用）；
-        // Beary 服务器路休眠永不选，allowsBearyServerSync 恒假，
+    private func kick(userId: Int,
+                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil) {
+        // 选路与日记同一口径（一次定路、整轮走到底）：任一非本地
+        // 路都跑 transport 设置腿（游客可用）；服务器路休眠永不选，
         // 旧服务器腿保留作休眠兜底；仅本机不跑，绝不绕路直连服务器。
-        let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+        // 仅 WiFi 门在整轮入口与日记腿同口径把关，单腿防抖触发
+        // （noteLocalChange）走 kickForCurrentUser 时在此拦。
+        if resolvedRoad == nil, BearySyncPreferences.autoSyncBlockedByWifiOnly() { return }
+        let road = resolvedRoad ?? BearyEntrySync.shared.resolveRoad(accountId: userId)
         let transport = road.transport
-        guard transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
+        guard transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else {
+            // 本轮不跑（本地路）：清组合态里设置腿的旧失败登记；
+            // 在途轮次的登记不动，等它自己收尾汇报。
+            queue.async { [weak self] in
+                guard let self = self, !self.inFlight else { return }
+                BearyEntrySync.shared.reportLegCleared(.settings, accountId: userId)
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -197,20 +215,25 @@ final class BearySettingsSync {
                 return
             }
             self.inFlight = true
-            self.runSync(userId: userId, transport: transport)
+            self.inFlightAccountId = userId
+            self.runCounter += 1
+            self.currentRunId = self.runCounter
+            let runId = self.currentRunId
+            BearyEntrySync.shared.reportLegStarted(.settings, accountId: userId, runId: runId)
+            self.runSync(userId: userId, runId: runId, transport: transport)
         }
     }
 
-    private func runSync(userId: Int, transport: BearySyncTransport?) {
+    private func runSync(userId: Int, runId: Int, transport: BearySyncTransport?) {
         // 桶归属与本轮账号对不上（切号竞态）：工作副本是别人的，
         // 不拿它快照上传；切桶后的 kick 会按新号再跑一轮。
         guard bucketOwner == nil || bucketOwner == userId else {
-            finishSync()
+            finishSync(accountId: userId, runId: runId, succeeded: nil)
             return
         }
         let local = Self.localSnapshot()
         if let transport = transport {
-            runTransportSync(userId: userId, local: local, transport: transport)
+            runTransportSync(userId: userId, runId: runId, local: local, transport: transport)
             return
         }
         BearyAPI.shared.fetchSettings { [weak self] result in
@@ -218,13 +241,13 @@ final class BearySettingsSync {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearySettingsSync", "fetch failed error=%@", error.localizedDescription)
-                self.finishSync()
+                self.finishSync(accountId: userId, runId: runId, succeeded: false)
             case .success(let response):
                 let remote = (response.settings ?? []).compactMap { dto -> BearySettingsSyncEntry? in
                     guard let key = dto.key, let value = dto.value, let updatedAt = dto.updatedAt else { return nil }
                     return BearySettingsSyncEntry(key: key, value: value, updatedAtMs: updatedAt)
                 }
-                self.applyPlan(local: local, remote: remote, userId: userId)
+                self.applyPlan(local: local, remote: remote, userId: userId, runId: runId)
             }
         }
     }
@@ -234,7 +257,7 @@ final class BearySettingsSync {
     /// 推判定在 transport 内（shouldPushSetting：未打戳默认值不推、
     /// 相等不推）；这里只应用远端新值，不重复推。失败静默记日志，
     /// 下次 kick 重试，不挡本地设置。
-    private func runTransportSync(userId: Int, local: [BearySettingsSyncEntry], transport: BearySyncTransport) {
+    private func runTransportSync(userId: Int, runId: Int, local: [BearySettingsSyncEntry], transport: BearySyncTransport) {
         transport.syncSettings(local) { [weak self] result in
             guard let self = self else { return }
             self.queue.async { [weak self] in
@@ -242,12 +265,13 @@ final class BearySettingsSync {
                 switch result {
                 case .failure(let error):
                     BearyLog.debug(tag: "BearySettingsSync", "transport settings sync failed error=%@", error.localizedDescription)
+                    self.finishSync(accountId: userId, runId: runId, succeeded: false)
                 case .success(let remote):
                     let freshLocal = Self.localSnapshot()
                     let plan = BearySettingsSyncMerge.plan(local: freshLocal, remote: remote)
                     self.applyRemote(plan.toApply, userId: userId)
+                    self.finishSync(accountId: userId, runId: runId, succeeded: true)
                 }
-                self.finishSync()
             }
         }
     }
@@ -255,7 +279,7 @@ final class BearySettingsSync {
     /// 一轮合并：先应用远端新值，再推本地新值；POST 回的全量再做一次只应用的合并
     ///（覆盖 GET 与 POST 之间别的设备又写了的竞态；本地在同步途中被改过时，
     /// 防抖 kick 会再跑一轮补推，这里不重复推）。
-    private func applyPlan(local: [BearySettingsSyncEntry], remote: [BearySettingsSyncEntry], userId: Int) {
+    private func applyPlan(local: [BearySettingsSyncEntry], remote: [BearySettingsSyncEntry], userId: Int, runId: Int) {
         let plan = BearySettingsSyncMerge.plan(local: local, remote: remote)
         applyRemote(plan.toApply, userId: userId)
         let now = Self.nowMs()
@@ -265,7 +289,7 @@ final class BearySettingsSync {
                 : entry
         }
         guard !uploadEntries.isEmpty else {
-            finishSync()
+            finishSync(accountId: userId, runId: runId, succeeded: true)
             return
         }
         BearyAPI.shared.upsertSettings(uploadEntries) { [weak self] result in
@@ -273,6 +297,8 @@ final class BearySettingsSync {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearySettingsSync", "upsert failed error=%@", error.localizedDescription)
+                self.finishSync(accountId: userId, runId: runId, succeeded: false)
+                return
             case .success(let response):
                 for entry in uploadEntries {
                     self.stampMeta(key: entry.key, updatedAtMs: entry.updatedAtMs)
@@ -285,7 +311,9 @@ final class BearySettingsSync {
                 let secondPlan = BearySettingsSyncMerge.plan(local: freshLocal, remote: returned)
                 self.applyRemote(secondPlan.toApply, userId: userId)
             }
-            self.finishSync()
+            if case .success = result {
+                self.finishSync(accountId: userId, runId: runId, succeeded: true)
+            }
         }
     }
 
@@ -302,20 +330,64 @@ final class BearySettingsSync {
         return merged
     }
 
-    private func finishSync() {
+    /// 收尾汇报组合态：succeeded 为 nil 指本轮没跑成（桶归属
+    /// 对不上），清登记不记失败；其余成败如实汇报，设置失败
+    /// 显示失败、不再静默。待跑轮次紧接着开跑时不先报收尾，
+    /// 新轮次的开始汇报接管登记，免得状态闪一下终态。
+    private func finishSync(accountId: Int, runId: Int, succeeded: Bool?) {
         queue.async { [weak self] in
             guard let self = self else { return }
+            // 看门狗已放弃本轮（或新轮已开跑）：迟到收尾不碰新轮
+            // 在途标志、不覆盖看门狗落的失败终态。
+            guard self.inFlight, self.inFlightAccountId == accountId,
+                  self.currentRunId == runId else { return }
+            let finishedAccountId = accountId
+            let finishedRunId = runId
             self.inFlight = false
-            guard self.pendingKick else { return }
-            self.pendingKick = false
-            guard let currentId = Self.currentAccountId() else { return }
-            // 待跑的 kick 按最新账号与最新路线跑；若账号已变，旧号
-            // 那轮不再补跑。路线在此重选（与 kick 同口径）。
-            let road = BearyEntrySync.shared.resolveRoad(accountId: currentId)
-            let transport = road.transport
-            guard transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
-            self.inFlight = true
-            self.runSync(userId: currentId, transport: transport)
+            self.inFlightAccountId = nil
+            if self.pendingKick {
+                self.pendingKick = false
+                if let currentId = Self.currentAccountId(),
+                   !BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+                    // 待跑的 kick 按最新账号与最新路线跑（新的一轮，
+                    // 选路只选一次）；落本地路则清登记收口。被仅
+                    // WiFi 拦下时落到下面把本轮成败报出去。
+                    let road = BearyEntrySync.shared.resolveRoad(accountId: currentId)
+                    let transport = road.transport
+                    if transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
+                        self.inFlight = true
+                        self.inFlightAccountId = currentId
+                        self.runCounter += 1
+                        self.currentRunId = self.runCounter
+                        let nextRunId = self.currentRunId
+                        BearyEntrySync.shared.reportLegStarted(.settings, accountId: currentId, runId: nextRunId)
+                        self.runSync(userId: currentId, runId: nextRunId, transport: transport)
+                        return
+                    }
+                    BearyEntrySync.shared.reportLegCleared(.settings, accountId: currentId)
+                }
+            }
+            if let succeeded = succeeded {
+                BearyEntrySync.shared.reportLegFinished(.settings, accountId: finishedAccountId, runId: finishedRunId, succeeded: succeeded)
+            } else {
+                BearyEntrySync.shared.reportLegCleared(.settings, accountId: finishedAccountId, runId: finishedRunId)
+            }
+        }
+    }
+
+    /// 看门狗放弃卡死的一轮（组合态侧经钩子调用）：清在途
+    /// 标志，下一次 kick 能重新开跑；迟到回包照常应用，
+    /// 收尾汇报凭 runId 对不上新登记、不会改回状态。
+    func abandonStuckRun(runId: Int) {
+        queue.async { [weak self] in
+            guard let self = self, self.currentRunId == runId else { return }
+            self.inFlight = false
+            self.inFlightAccountId = nil
+            self.currentRunId = 0
+            if self.pendingKick {
+                self.pendingKick = false
+                self.kickForCurrentUser()
+            }
         }
     }
 

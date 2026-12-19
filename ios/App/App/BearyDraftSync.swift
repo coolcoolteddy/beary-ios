@@ -122,7 +122,13 @@ final class BearyDraftSync {
     private var syncingAccountId: Int?
     private var syncedAccountIdThisLaunch: Int?
     private var needsKick = false
+    /// 在途时到来的手动 force 意图：随 needsKick 一并保存，
+    /// 收尾重 kick 时仍绕过仅 WiFi 门，不丢手动立即同步。
+    private var needsForceKick = false
     private var pendingChangeWorkItem: DispatchWorkItem?
+    /// 组合态汇报的轮次号（只在自家队列上递增）：收尾凭它对账。
+    private var runCounter = 0
+    private var currentRunId = 0
 
     /// 同步水位（只在同步串行队列上读写，不另加锁）。
     private struct SyncState: Codable {
@@ -456,34 +462,58 @@ final class BearyDraftSync {
         kickIfNeeded(userId: uid)
     }
 
-    func kickIfNeeded(userId: Int) {
+    /// force 为手动立即同步（绕过本启动已同步去重与仅 WiFi 门）；
+    /// road 为整轮入口已定死的路，传入时不再选第二次。
+    func kickIfNeeded(userId: Int, force: Bool = false,
+                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
+                      bypassLaunchDedupe: Bool = false,
+                      onWifiBlocked: (() -> Void)? = nil) {
         // 同步分片（2026-12-19）：草稿接四路 transport——选路与
         // 正文同一口径（resolveRoad 一次定路），非本地路跑交换腿；
         // 仅本机不跑，绝不绕路直连 Beary 服务器（服务器腿只剩
         // 休眠 .cloud 兜底，永不选）。
-        let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
-        guard road.transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else { return }
+        // 仅 WiFi：自动轮次不跑（手动 force 不拦），与日记腿同口径。
+        if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+            onWifiBlocked?()
+            return
+        }
+        let road = resolvedRoad ?? BearyEntrySync.shared.resolveRoad(accountId: userId)
+        guard road.transport != nil || BearySyncRouter.allowsBearyServerSync(kind: road.kind) else {
+            // 本轮不跑（本地路）：清组合态里该腿的旧失败登记，
+            // 不把没跑的轮次留成失败；在途轮次的登记不动，
+            // 等它自己收尾汇报。
+            queue.async { [weak self] in
+                guard let self = self, self.syncingAccountId != userId else { return }
+                BearyEntrySync.shared.reportLegCleared(.drafts, accountId: userId)
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
                 self.needsKick = true
+                if force { self.needsForceKick = true }
                 return
             }
-            if self.syncedAccountIdThisLaunch == userId && !self.needsKick {
+            if self.syncedAccountIdThisLaunch == userId && !self.needsKick && !force && !bypassLaunchDedupe {
                 return
             }
             self.syncingAccountId = userId
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
-            // 队列上重选路（kick 时的路可能已被切号/切路作废）：
-            // transport 在走交换腿，无 transport 且非休眠云路即收尾。
-            let road = BearyEntrySync.shared.resolveRoad(accountId: userId)
+            self.needsForceKick = false
+            self.runCounter += 1
+            self.currentRunId = self.runCounter
+            let runId = self.currentRunId
+            BearyEntrySync.shared.reportLegStarted(.drafts, accountId: userId, runId: runId)
+            // 路在 kick 时已定死（整轮入口传入或本腿选一次），
+            // 队列上不再选第二次，整轮走到底。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, transport: transport)
+                self.runTransport(accountId: userId, runId: runId, transport: transport)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
-                self.run(accountId: userId)
+                self.run(accountId: userId, runId: runId)
             } else {
-                self.finishRun(accountId: userId, synced: false)
+                self.finishRun(accountId: userId, runId: runId, synced: false, abandoned: true)
             }
         }
     }
@@ -535,9 +565,9 @@ final class BearyDraftSync {
 
     /// transport 交换一轮：本地全集交 transport 合并存回，回来
     /// 的合并集落盘；失败静默，下次 kick 重试（待删不清、水位不动）。
-    private func runTransport(accountId: Int, transport: BearySyncTransport) {
+    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport) {
         guard let local = localSnapshot(accountId: accountId) else {
-            finishRun(accountId: accountId, synced: false)
+            finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
         transport.syncDrafts(local) { [weak self] result in
@@ -546,15 +576,15 @@ final class BearyDraftSync {
                 switch result {
                 case .success(let merged):
                     let applied = self.applyExchangeResult(merged, accountId: accountId)
-                    self.finishRun(accountId: accountId, synced: applied)
+                    self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:
-                    self.finishRun(accountId: accountId, synced: false)
+                    self.finishRun(accountId: accountId, runId: runId, synced: false)
                 }
             }
         }
     }
 
-    private func run(accountId: Int) {
+    private func run(accountId: Int, runId: Int) {
         drainPendingDeletes(accountId: accountId) { [weak self] in
             guard let self = self else { return }
             self.pull(accountId: accountId) { [weak self] outcome in
@@ -562,20 +592,64 @@ final class BearyDraftSync {
                 self.push(accountId: accountId, forcePushIds: outcome?.forcePushIds ?? []) { [weak self] pushed in
                     guard let self = self else { return }
                     self.queue.async {
-                        self.finishRun(accountId: accountId, synced: outcome != nil && pushed)
+                        self.finishRun(accountId: accountId, runId: runId, synced: outcome != nil && pushed)
                     }
                 }
             }
         }
     }
 
-    private func finishRun(accountId: Int, synced: Bool) {
+    /// abandoned 指本轮没跑成（路落本地）：清组合态登记，
+    /// 不记失败。其余收尾把成败汇报组合态——草稿失败显示失败。
+    private func finishRun(accountId: Int, runId: Int, synced: Bool, abandoned: Bool = false) {
+        // 看门狗已放弃本轮（或新轮已开跑）：迟到收尾不碰新轮
+        // 在途标志、不覆盖看门狗落的失败终态（数据已照常落盘）。
+        guard currentRunId == runId, syncingAccountId == accountId else { return }
         syncingAccountId = nil
         if synced {
             syncedAccountIdThisLaunch = accountId
         }
         if needsKick {
-            kickIfNeeded(userId: accountId)
+            // 紧接着再跑一轮：不先报收尾免得状态闪一下终态，
+            // 新轮次的开始汇报会接管登记；新轮次若落本地，
+            // kickIfNeeded 的清登记会收口。
+            // 待跑轮次被仅 WiFi 拦下时把本轮成败报出去，
+            // 不让组合态一直停在同步中。
+            let finishedRunId = runId
+            let pendingForce = needsForceKick
+            needsForceKick = false
+            needsKick = false
+            kickIfNeeded(userId: accountId, force: pendingForce, bypassLaunchDedupe: true, onWifiBlocked: {
+                if abandoned {
+                    BearyEntrySync.shared.reportLegCleared(.drafts, accountId: accountId, runId: finishedRunId)
+                } else {
+                    BearyEntrySync.shared.reportLegFinished(.drafts, accountId: accountId, runId: finishedRunId, succeeded: synced)
+                }
+            })
+            return
+        }
+        if abandoned {
+            BearyEntrySync.shared.reportLegCleared(.drafts, accountId: accountId, runId: runId)
+        } else {
+            BearyEntrySync.shared.reportLegFinished(.drafts, accountId: accountId, runId: runId, succeeded: synced)
+        }
+    }
+
+    /// 看门狗放弃卡死的一轮（组合态侧调用）：清在途标志，
+    /// 下一次 kick 能重新开跑；迟到回包照常落盘，收尾汇报
+    /// 凭 runId 对不上新登记、不会改回状态。
+    func abandonStuckRun(runId: Int) {
+        queue.async { [weak self] in
+            guard let self = self, self.currentRunId == runId else { return }
+            let stuckAccountId = self.syncingAccountId
+            self.syncingAccountId = nil
+            self.currentRunId = 0
+            if self.needsKick, let stuckAccountId = stuckAccountId {
+                self.needsKick = false
+                let pendingForce = self.needsForceKick
+                self.needsForceKick = false
+                self.kickIfNeeded(userId: stuckAccountId, force: pendingForce)
+            }
         }
     }
 

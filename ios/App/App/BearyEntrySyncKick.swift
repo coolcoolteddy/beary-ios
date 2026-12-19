@@ -33,6 +33,50 @@ extension BearyEntrySync {
         kickIfNeeded(userId: uid, force: force, preferLAN: preferLAN)
     }
 
+    /// 一个入口（Li 2026-12-19 同步精简）：启动回前台、登录／切号、
+    /// 手动立即同步都走这里——选路只选一次，七条腿共用同一条路；
+    /// 各腿内部去重／防抖不变。保存触发的单腿防抖（草稿／本／设置
+    /// 改动）仍走各腿自己的 kick，那是一条腿的一轮、同样只选一次路。
+    /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
+    func kickAllForCurrentUser(reason: KickReason = .other) {
+        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        if SessionManager.shared.currentUser != nil {
+            BearyEntrySync.onKickForLoggedInUser?(uid)
+        }
+        kickAll(userId: uid, settingsAccountId: displayAccountId)
+    }
+
+    /// settingsAccountId 为 nil 时不踢设置腿（身份未确认不拿游客桶
+    /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
+    func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?) {
+        // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
+        // 广播一次，待同步靠状态广播刷同步条。
+        if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+            queue.async { [weak self] in
+                self?.publishCombinedSyncState(for: userId)
+            }
+            return
+        }
+        // 选路只选一次：本轮七条腿共用，不中途换路。
+        let road = resolveRoad(accountId: userId, preferLAN: preferLAN)
+        kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road)
+        if userId != BearyGuestLANIdentity.accountId {
+            BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
+            BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
+        }
+        if let settingsAccountId = settingsAccountId {
+            BearyEntrySync.onKickSettingsLeg?(settingsAccountId, road)
+        }
+    }
+
+    /// 退出登录一处复位：日记／草稿／本三腿（设置分桶与 MCP
+    /// 复位仍在 SceneDelegate，那两处带账号切换副作用）。
+    func noteLoggedOutAll() {
+        noteLoggedOut()
+        BearyDraftSync.shared.noteLoggedOut()
+        BearyBookSync.shared.noteLoggedOut()
+    }
+
     /// Manual "立即同步" (user-tapped, settings page): forces a fresh round
     /// even when this launch already synced. The tap itself is the first-
     /// sync confirmation for the connected peer, so the gate in resolveRoad
@@ -66,8 +110,9 @@ extension BearyEntrySync {
         }
         // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
         // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
-        // Dropbox／WebDAV 页的手动同步传 preferLAN=false，走云路。
-        kickIfNeeded(userId: uid, force: true, preferLAN: preferLAN)
+        // 手动同步整轮七条腿一起跑（此前只跑日记侧四腿，草稿等
+        // 失败了点重试也带不上）。
+        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId)
     }
 
     /// Attaches a continued task to the in-flight manual round (called from
@@ -126,7 +171,8 @@ extension BearyEntrySync {
         DispatchQueue.main.async { completion(BearyEntrySyncStore.LocalBucketMergeOutcome()) }
     }
 
-    func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {
+    func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
+                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil) {
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
         // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
@@ -150,7 +196,8 @@ extension BearyEntrySync {
                 self.bookmarkSyncedAccountIdThisLaunch = nil
                 self.profileAssetsSyncedAccountIdThisLaunch = nil
             }
-            let road = self.resolveRoad(accountId: userId, preferLAN: preferLAN)
+            // 整轮入口已定路时直接用，不再选第二次。
+            let road = resolvedRoad ?? self.resolveRoad(accountId: userId, preferLAN: preferLAN)
             // 记下本轮的路：组合态与上次同步时间据此判断回收站腿是否参与。
             self.roadKindLock.lock()
             self.roadKindByAccount[userId] = road.kind
@@ -198,6 +245,7 @@ extension BearyEntrySync {
             // 另加 outbox 退避门，见上）。
             if !diaryBackoffGated && road.kind != .local && self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
                 self.syncingAccountId = userId
+                self.diaryTrashRoundAccounts.insert(userId)
                 // 重跑清掉上次的失败态，状态行先显“正在同步”。
                 self.diaryFailedAccountId = nil
                 self.diaryFailureReasonText = nil
@@ -244,6 +292,7 @@ extension BearyEntrySync {
             // 本地路不跑；iCloud 路已补齐（批3 D）同跑。
             if road.kind != .local && self.trashSyncingAccountId != userId && self.trashSyncedAccountIdThisLaunch != userId {
                 self.trashSyncingAccountId = userId
+                self.diaryTrashRoundAccounts.insert(userId)
                 self.trashFailedAccountId = nil
                 self.trashFailureReasonText = nil
                 if self.syncRoundStartedAtByAccount[userId] == nil {
@@ -283,6 +332,7 @@ extension BearyEntrySync {
                 let bookmarkEpoch = BearySyncRouter.epoch(for: road.kind)
                 let bookmarkIdentity = BearySyncTaskIdentity(epoch: bookmarkEpoch, generation: self.bookmarkSyncGeneration)
                 self.bookmarkSyncIdentity[userId] = bookmarkIdentity
+                self.noteLegStartedOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation)
                 self.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
             }
             // profile-assets 腿：与收藏腿同批触发，单次往返；三条路
@@ -293,6 +343,7 @@ extension BearyEntrySync {
                 let profileAssetsEpoch = BearySyncRouter.epoch(for: road.kind)
                 let profileAssetsIdentity = BearySyncTaskIdentity(epoch: profileAssetsEpoch, generation: self.profileAssetsSyncGeneration)
                 self.profileAssetsSyncIdentity[userId] = profileAssetsIdentity
+                self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation)
                 self.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
             }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
@@ -350,6 +401,14 @@ extension BearyEntrySync {
             self.profileAssetsSyncedAccountIdThisLaunch = nil
             self.diaryFailedAccountId = nil
             self.trashFailedAccountId = nil
+            // 外腿登记全清：登出后旧账号的失败／在途不留给新身份，
+            // 迟到收尾凭 runId 对不上登记、不会再写回来。
+            for work in self.extraLegWatchdogs.values { work.cancel() }
+            self.extraLegWatchdogs.removeAll()
+            self.extraLegSyncing.removeAll()
+            self.extraLegFailed.removeAll()
+            self.extraLegRunIds.removeAll()
+            self.diaryTrashRoundAccounts.removeAll()
             self.diaryFailureReasonText = nil
             self.trashFailureReasonText = nil
             for work in self.diaryWatchdogWorkItems.values { work.cancel() }

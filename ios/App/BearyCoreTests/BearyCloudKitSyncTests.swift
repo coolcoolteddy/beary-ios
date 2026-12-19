@@ -482,6 +482,16 @@ private final class StubICloudTransport: BearySyncTransport {
         completion(.success(TrashPage(items: [], hasMore: false)))
     }
 
+    // 收藏／头像腿已进组合态：替身须像真 transport 一样成功回包，
+    // 否则默认失败会把整轮组合态压成失败、永不到已同步。
+    func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        completion(.success(local))
+    }
+
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        completion(.success(local))
+    }
+
     func publishEntry(
         content: String, images: [String], weather: String?, quoteId: String?,
         published: Int?, mentionedUserId: Int?, title: String?, clientReq: String,

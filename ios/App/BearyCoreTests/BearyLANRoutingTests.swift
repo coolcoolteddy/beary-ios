@@ -254,6 +254,70 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertEqual(sync.currentSyncState, stateBefore)
     }
 
+    // MARK: 一个状态（七条腿组合态）
+
+    /// 草稿等外腿失败不再假装已同步：日记与回收站都成功，
+    /// 任一外腿失败即失败；外腿在途即同步中。
+    func testCombinedStateExtraLegFailureBeatsSynced() {
+        let synced = BearyEntrySync.combinedSyncState(
+            diarySyncing: false, trashSyncing: false, extraSyncing: [],
+            diaryFailed: false, trashFailed: false, extraFailed: [],
+            diarySynced: true, trashSynced: true, roadKind: .lan)
+        XCTAssertEqual(synced, .synced)
+        for leg in BearySyncLeg.allCases {
+            let failed = BearyEntrySync.combinedSyncState(
+                diarySyncing: false, trashSyncing: false, extraSyncing: [],
+                diaryFailed: false, trashFailed: false, extraFailed: [leg],
+                diarySynced: true, trashSynced: true, roadKind: .lan)
+            XCTAssertEqual(failed, .failed, "\(leg) failure must show failed")
+            let syncing = BearyEntrySync.combinedSyncState(
+                diarySyncing: false, trashSyncing: false, extraSyncing: [leg],
+                diaryFailed: false, trashFailed: false, extraFailed: [leg],
+                diarySynced: true, trashSynced: true, roadKind: .lan)
+            XCTAssertEqual(syncing, .syncing, "\(leg) in flight must show syncing")
+        }
+    }
+
+    /// 外腿汇报进组合态发布：草稿腿开始即同步中、失败即失败，
+    /// 失败腿标题带草稿；旧 runId 迟到收尾不改登记。
+    func testExtraLegReportPublishesCombinedState() {
+        SessionManager.shared.currentUser = nil
+        let sync = BearyEntrySync.shared
+        sync.queue.sync {}
+        let accountId = BearyGuestLANIdentity.accountId
+        sync.syncedAccountIdThisLaunch = accountId
+        sync.trashSyncedAccountIdThisLaunch = accountId
+        defer {
+            sync.syncedAccountIdThisLaunch = nil
+            sync.trashSyncedAccountIdThisLaunch = nil
+            sync.lastCombinedSyncState = .usingLocal
+            sync.reportLegCleared(.drafts, accountId: accountId)
+            sync.queue.sync {}
+        }
+        let failed = expectation(description: "draft leg failure published")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidPublish, object: nil, queue: .main
+        ) { note in
+            guard note.userInfo?["accountId"] as? Int == accountId,
+                  note.userInfo?["state"] as? String == BearySyncState.failed.rawValue else { return }
+            let titles = note.userInfo?["failedLegTitles"] as? [String] ?? []
+            XCTAssertTrue(titles.contains(BearySyncLeg.drafts.title))
+            failed.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        sync.reportLegStarted(.drafts, accountId: accountId, runId: 424242)
+        sync.reportLegFinished(.drafts, accountId: accountId, runId: 424242, succeeded: false)
+        wait(for: [failed], timeout: 5)
+        XCTAssertEqual(sync.publishedSyncStates[accountId], .failed)
+        // 旧轮次迟到成功不把失败改回去。
+        sync.reportLegFinished(.drafts, accountId: accountId, runId: 424241, succeeded: true)
+        sync.queue.sync {}
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+        XCTAssertEqual(sync.publishedSyncStates[accountId], .failed)
+    }
+
     // MARK: LAN epoch + first-sync persistence
 
     func testUnpairBumpsLANEpoch() {

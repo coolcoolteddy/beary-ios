@@ -75,17 +75,18 @@ import UIKit
 //   - 冲突仍走现有 newest wins + 败者进快照，LAN 从不在设备时钟上仲裁，
 //     云端时间戳是最终裁决。
 
-/// 第四轮审计 15：只读同步状态模型——设置页据此展示四态，不弹打扰性提示。
-/// 状态由日记腿与回收站腿共同决定（取较差者）：任一腿在途即正在同步，
-/// 任一腿失败即同步失败，两腿都已提交成功才算已同步。
+/// 只读同步状态模型——设置页与同步条据此展示四态，不弹打扰性提示。
+/// 状态由全部七条腿共同决定（取较差者）：任一腿在途即正在同步，
+/// 任一腿失败即同步失败；日记与回收站都已提交成功、且其余腿无在途
+/// 无失败才算已同步（草稿等腿失败不再假装已同步，Li 2026-12-19 定）。
 enum BearySyncState: String {
     /// 使用本地内容：本启动尚未同步成功过（首启、未登录、或同步从未跑完）。
     case usingLocal
     /// 正在同步：任一腿在途。
     case syncing
-    /// 已同步：日记腿与回收站腿本启动都已提交成功。
+    /// 已同步：日记与回收站本启动都已提交成功，其余腿无在途无失败。
     case synced
-    /// 同步失败：任一腿失败（拉取失败、写盘失败、超限、游标缺失），下次触发重跑。
+    /// 同步失败：任一腿失败，下次触发重跑。
     case failed
 
     var displayText: String {
@@ -124,6 +125,27 @@ extension Notification.Name {
     static let bearyPublishedEntryDidLand = Notification.Name("bearyPublishedEntryDidLand")
 }
 
+/// 日记／回收站之外的五条腿：各自在自己的单例／文件里跑数据面，
+/// 成败统一汇报到 BearyEntrySync 的组合态（一个状态、一条发布广播），
+/// 不再各自静默失败。标题复用现行文案键，不新增 key。
+enum BearySyncLeg: String, CaseIterable {
+    case settings
+    case drafts
+    case books
+    case bookmark
+    case profileAssets
+
+    var title: String {
+        switch self {
+        case .settings: return NSLocalizedString("drawer.settings", comment: "")
+        case .drafts: return NSLocalizedString("settings.data_status.drafts", comment: "")
+        case .books: return NSLocalizedString("books.title", comment: "")
+        case .bookmark: return NSLocalizedString("drawer.favorites", comment: "")
+        case .profileAssets: return NSLocalizedString("profile.page_title", comment: "")
+        }
+    }
+}
+
 /// 登录后全量同步编排：后台翻页拉取 + 整批提交，不碰任何 UI。
 final class BearyEntrySync {
     static let shared = BearyEntrySync()
@@ -133,6 +155,14 @@ final class BearyEntrySync {
     /// 故走闭包注入，与 BearyAPI.localLockOverlay 同款）。
     static var onKickForLoggedInUser: ((Int) -> Void)?
 
+    /// 设置腿触发钩子（AppDelegate 接 BearySettingsSync）：设置同步
+    /// 文件不在测试 target 里，本文件不能直引，故走闭包注入（同上）。
+    /// 入参为账号与本轮已定死的路，设置腿不再自己选路。
+    static var onKickSettingsLeg: ((Int, (kind: BearySyncTransportKind, transport: BearySyncTransport?)) -> Void)?
+    /// 设置腿看门狗放弃钩子（AppDelegate 接）：腿超时判失败时清其
+    /// 在途标志，免得下一次 kick 永远只记待跑。
+    static var onAbandonStuckSettingsLeg: ((Int) -> Void)?
+
     let queue = DispatchQueue(label: "com.beary.entry-sync", qos: .utility)
     var syncingAccountId: Int?
     var syncedAccountIdThisLaunch: Int?
@@ -140,12 +170,11 @@ final class BearyEntrySync {
     var trashSyncingAccountId: Int?
     var trashSyncedAccountIdThisLaunch: Int?
     // 收藏腿（与日记腿同批触发、各自独立成败；单次往返、无分页。
-    // 刻意不接 publishCombinedSyncState 与失败腿标题：不引入新用户文案、
-    // 不动状态机；失败静默重试，见 DESIGN.md）。
+    // 成败汇报组合态：失败显示失败，不再静默）。
     var bookmarkSyncingAccountId: Int?
     var bookmarkSyncedAccountIdThisLaunch: Int?
     // profile-assets 腿（头像／表情／评论通用腿，与收藏腿同批触发、
-    // 各自独立成败；同样不接组合态与失败腿标题，失败静默重试）。
+    // 各自独立成败；成败同样汇报组合态）。
     var profileAssetsSyncingAccountId: Int?
     var profileAssetsSyncedAccountIdThisLaunch: Int?
     /// 第四轮审计 15：各腿失败账号（拉取失败、写盘失败、超限、游标缺失时记；
@@ -156,8 +185,7 @@ final class BearyEntrySync {
     /// 各腿状态变迁时由同步串行队列算好、dispatch 到主线程更新并广播。
     var currentSyncState: BearySyncState = .usingLocal
     /// 数据状态页：失败腿标题（主线程读，与 currentSyncState 同批更新；
-    /// 取值“日记”/“回收站”，空即两腿都未失败——失败原因只记到腿一级，
-    /// 更细的原因（拉取/写盘/超限/游标）现行同步代码不存，不编造）。
+    /// 空即各腿都未失败——失败原因只记到腿一级，不编造更细原因）。
     var currentFailedLegTitles: [String] = []
     /// 各账号最近一次发布的组合态快照（主线程读写，publish 时在
     /// currentUser 守卫之前更新）：局域网页按 effectiveAccountId 直读，
@@ -180,6 +208,16 @@ final class BearyEntrySync {
     var trashFailureReasonText: String?
     /// 队列侧本轮开始时间（publish 时推快照）。
     var syncRoundStartedAtByAccount: [Int: Date] = [:]
+    /// 五条外腿的在途／失败登记（只在同步串行队列上读写）：各腿
+    /// 开始／收尾时汇报，publishCombinedSyncState 据此算组合态。
+    /// runId 防旧轮次迟到收尾清掉新轮次登记（看门狗放弃后尤甚）。
+    var extraLegSyncing: [Int: Set<BearySyncLeg>] = [:]
+    var extraLegFailed: [Int: Set<BearySyncLeg>] = [:]
+    var extraLegRunIds: [String: Int] = [:]
+    var extraLegWatchdogs: [String: DispatchWorkItem] = [:]
+    /// 本轮有日记／回收站腿真跑过的账号：上次同步时间与同步日志
+    /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。
+    var diaryTrashRoundAccounts: Set<Int> = []
     /// 腿看门狗：单腿超过上限还没收尾即判失败落终态，不许无限
     /// 「正在同步」。WebDAV/Dropbox 整轮串行请求、CloudKit 引擎
     /// 等待都没有轮次级上限，一条半死不活的路能转几十分钟。
