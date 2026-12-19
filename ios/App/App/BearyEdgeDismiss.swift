@@ -399,6 +399,17 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 未设置时（编辑器／私信等其他页）什么都不做。
     var onSourceViewWillReveal: (() -> Void)?
 
+    /// 详情顶栏日期标题绑打开进度（2026-12-20 Li 定 B 幅度 10pt、
+    /// 升起配下沉）：参数为关闭进度（0 落位→1 关闭）。进／退场在
+    /// 动画器同块设终值（与整页同曲线同钟、与共享元素同到达），
+    /// 拖动 .changed 直写当前进度，取消复位弹簧块内设落位终值。
+    /// 无条件调用、不依赖共享飞行（深链／非时间线来源同样绑）；
+    /// 未设置时（其他页）什么都不做。减动效终态由详情侧收口。
+    var onApplyTitleProgress: ((CGFloat) -> Void)?
+    /// 复位弹簧未跑完又开拖时先冻结标题呈现值再摘动画，防闪现；
+    /// 与 onApplyTitleProgress 成对设置（仅详情）。
+    var onFreezeTitleProgress: (() -> Void)?
+
     /// 完成模式开拖前的预检：返回 false 时不启动 1:1 跟手、不 dismiss，
     /// 调用方自行处理（例如发布在途只 toast）。未设置时沿旧口径直接允许。
     /// 判断发生在手势 .began，而不是滑完 .ended 后补确认——先拦截，视图才不会
@@ -442,7 +453,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
         let coverFlight = pendingCoverFlight
         pendingCoverFlight = nil
-        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight)
+        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight, onApplyTitleProgress: onApplyTitleProgress)
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -459,7 +470,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         activeFlight = nil
         let gesture = pendingGestureDismiss
         pendingGestureDismiss = nil
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture)
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -579,6 +590,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 completionMode = true
                 interaction = nil
                 captureDragBaseline(view: view, width: width)
+                freezeTitleAtBaseline(width: width)
                 // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
                 prepareUnderlyingView(for: presented)
                 syncParallaxToBaseline(width: width)
@@ -587,6 +599,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             completionMode = false
             interaction = nil
             captureDragBaseline(view: view, width: width)
+            freezeTitleAtBaseline(width: width)
             // 1:1 跟手改版：不再启动交互式过渡（弹簧曲线会让页面比手快）；
             // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
             // .changed 直接按基线＋手指位移改视图 transform，松手过阈值再走正常 dismiss。
@@ -615,6 +628,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // 共享转场：飞图与页滑／压暗同一 progress 现算（钉在详情页上，
             // 本地 frame 向源位置插值，视觉随页面 transform 一起右移）。
             activeFlight?.apply(progress: progress)
+            // 标题绑同一进度：手指一动即下沉渐隐，1:1 跟手。
+            onApplyTitleProgress?(progress)
         case .cancelled, .failed:
             // U24：.failed 与 .cancelled 同处理——视图滑回原位＋撤底层画面，不留悬空态。
             // 共享飞行中取消：页／图／后页／压暗同一弹簧块原路飞回。
@@ -708,6 +723,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         view.transform = CGAffineTransform(translationX: dragBaselineOffset, y: 0)
     }
 
+    /// 开拖定基线时同步标题：先冻结呈现值摘动画，再按基线进度直写，
+    /// 复位弹簧未跑完重拖不闪现、不跳回落位。
+    private func freezeTitleAtBaseline(width: CGFloat) {
+        guard onApplyTitleProgress != nil else { return }
+        onFreezeTitleProgress?()
+        onApplyTitleProgress?(min(max(dragBaselineOffset / width, 0), 1))
+    }
+
     /// 后页视差／遮罩同步到基线进度（停其复位动画，不与跟手打架）。
     private func syncParallaxToBaseline(width: CGFloat) {
         guard !UIAccessibility.isReduceMotionEnabled,
@@ -766,6 +789,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             view.transform = .identity
             flight.apply(progress: 0)
+            // 标题随同一弹簧升回落位，不残留半透明。
+            self.onApplyTitleProgress?(0)
             if let underlying = underlying {
                 underlying.transform = CGAffineTransform(translationX: -shift, y: 0)
                 parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha
@@ -795,9 +820,12 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 传 initialSpringVelocity，慢拖为 0；减动效时瞬时归位）。
     /// 取消／失败无有效松手速度，调用方不传（默认 0）。
     private func resetCompletionFollow(view: UIView, initialSpringVelocity: CGFloat = 0) {
-        guard view.transform != .identity else { return }
+        // 不以 view.transform 是否 identity 早退：复位弹簧途中模型值已是
+        // identity、画面还在半路，此时重拖后取消标题仍须随弹簧升回
+        // 落位，早退会卡半透明。identity 时动画块本身无视觉副作用。
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
             view.transform = .identity
+            self.onApplyTitleProgress?(0)
         })
     }
 }
@@ -882,8 +910,11 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     private var coverFlight: BearyBookCoverFlight?
     /// 手势松手确认退场的进度与松手速度（按钮退场为 nil，走镜像曲线）。
     private let gestureDismiss: (progress: CGFloat, velocity: CGFloat)?
+    /// 详情标题绑打开进度（关闭进度 0 落位→1 关闭）；仅详情设置，
+    /// 进场块内设 0、退场块内设 1，与整页同曲线同钟。其他页为 nil。
+    private let onApplyTitleProgress: ((CGFloat) -> Void)?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil, onApplyTitleProgress: ((CGFloat) -> Void)? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
         // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
@@ -894,6 +925,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         self.handedFlight = handedFlight
         self.coverFlight = coverFlight
         self.gestureDismiss = gestureDismiss
+        self.onApplyTitleProgress = onApplyTitleProgress
         super.init()
     }
 
@@ -939,6 +971,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         // 减动效：只淡入，不动位置、不加遮罩，封面不飞（载荷直接收尾解冻）。
         if UIAccessibility.isReduceMotionEnabled {
             finishCoverFlight()
+            // 减动效标题直接终态，不藏起。
+            onApplyTitleProgress?(0)
             toView.alpha = 0
             UIView.animate(withDuration: duration, animations: {
                 toView.alpha = 1
@@ -992,6 +1026,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         let metaTargetItems = metaSourceItems.isEmpty ? [] : BearyMetaTransition.targetItems(targets)
         BearyMetaTransition.prepareIn(metaTargetItems)
         BearyMetaTransition.fadeOut(metaSourceItems)
+        // 标题进场前藏起（关闭进度 1：alpha 0、下沉 10pt），动画块内
+        // 设落位终值随整页同钟升起渐显，与共享元素同到达。无条件
+        // 调用，不依赖有没有飞行（深链／非时间线来源同样绑）。
+        onApplyTitleProgress?(1)
         let animateDuration = BearyParallax.duration
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
@@ -1005,6 +1043,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             flight?.cleanup()
             toView.transform = .identity
             toView.frame = transitionContext.finalFrame(for: toVC)
+            // 标题终值兜底：取消／打断都不残留半透明。
+            self.onApplyTitleProgress?(0)
             if transitionContext.transitionWasCancelled {
                 BearyMetaTransition.restore(metaSourceItems)
                 BearyMetaTransition.restore(metaTargetItems)
@@ -1023,6 +1063,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             dim.alpha = BearyParallax.dimAlpha
             coverSnapshot?.frame = coverTargetFrame
             BearyMetaTransition.applyIn(metaTargetItems)
+            self.onApplyTitleProgress?(0)
             if let flight = flight {
                 flight.apply(progress: 0)
             }
@@ -1072,6 +1113,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             }, completion: { _ in
                 if transitionContext.transitionWasCancelled {
                     fromView.alpha = 1
+                    self.onApplyTitleProgress?(0)
                 }
                 transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
             })
@@ -1132,6 +1174,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             flight?.cleanup()
             if transitionContext.transitionWasCancelled {
                 // 转场取消：详情仍在台上，详情元数据恢复终值、卡片端恢复原状。
+                self.onApplyTitleProgress?(0)
                 BearyMetaTransition.restore(metaTargetItems)
                 BearyMetaTransition.restore(metaSourceItems)
                 fromView.transform = .identity
@@ -1154,6 +1197,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             toView.transform = .identity
             dim.alpha = 0
             BearyMetaTransition.applyIn(metaSourceItems)
+            // 标题随退场同块下沉渐隐到消失终值（按钮 easeIn／手势
+            // 弹簧同口径，从拖动当前值接管）。
+            self.onApplyTitleProgress?(1)
             flight?.apply(progress: 1)
         }
         let dismissCompletion: (Bool) -> Void = { _ in
