@@ -371,13 +371,18 @@ enum BearySyncEncryptionContainer {
     /// media/meta 引擎不整桶列举，平铺。未知布局原样返回，
     /// 不猜、不搬。确定性密文名：同名恒同密文名（相等性泄露
     /// 已接受，保增量去重；只泄露「还是同一个文件」）。
+    /// 已识别分桶（及 profile-assets.json）但文件名加密失败
+    /// （如密文名超长）回空串哨兵 fail-closed：调用方必须
+    /// 整轮失败，绝不回落明文逻辑路径写入——那会把明文名
+    /// 落云端并绕过加密。空串不是合法云端路径，误用也只会
+    /// 指向分桶根目录而被服务端拒绝，不会写出明文名文件。
     static func remotePath(forLogicalPath logicalPath: String,
                            key: BearySyncMasterKey) -> String {
         if logicalPath == manifestRelativePath { return logicalPath }
         if logicalPath == "profile-assets.json" {
             guard let encoded = try? encryptFileName(
                 logicalPath, bucket: "meta", key: key) else {
-                return logicalPath
+                return ""
             }
             return "meta/" + encoded
         }
@@ -386,9 +391,11 @@ enum BearySyncEncryptionContainer {
         else { return logicalPath }
         let bucket = String(parts[0])
         let rest = String(parts[1])
-        guard !rest.isEmpty, !rest.hasSuffix("/"),
-              let encoded = try? encryptFileName(rest, bucket: bucket, key: key)
-        else { return logicalPath }
+        // 分桶目录本身（rest 为空/以 / 结尾）不是文件，原样
+        // 返回供建目录/列举透传；文件加密失败回哨兵。
+        guard !rest.isEmpty, !rest.hasSuffix("/") else { return logicalPath }
+        guard let encoded = try? encryptFileName(rest, bucket: bucket, key: key)
+        else { return "" }
         if bucket == "entries" || bucket == "trash" {
             return bucket + "/" + String(encoded.prefix(1)) + "/" + encoded
         }
@@ -398,25 +405,38 @@ enum BearySyncEncryptionContainer {
     /// 云端相对路径 -> 逻辑相对路径。密文名反解成功回逻辑路径；
     /// 旧明文名（迁移期/旧版设备新写）原样返回，调用方按明文名
     /// 双读与迁移；形似密文名但解不开（异钥匙/损坏）回 nil，
-    /// 调用方保留不动、绝不当明文名处理。
+    /// 调用方保留不动、绝不当明文名处理。任一段呈密文形状
+    /// 但整体布局不符（平铺桶根、子目录对不上首字符、多出
+    /// 一段、落在未知分桶等）同样回 nil：那是被挪过位置的
+    /// 密文或异物，原样返回会被当旧明文处理、甚至被迁移/
+    /// 删除判定误伤；只有真旧明文名才原样返回。
     static func logicalPath(forRemotePath remotePath: String,
                             key: BearySyncMasterKey) -> String? {
         if remotePath == manifestRelativePath { return remotePath }
         let parts = remotePath.split(separator: "/").map(String.init)
+        let hasCipherShape = parts.contains {
+            isEncryptedFileNameShape($0)
+        }
         guard let bucket = parts.first, fileNameBuckets.contains(bucket)
-        else { return remotePath }
+        else { return hasCipherShape ? nil : remotePath }
         let name: String
         if bucket == "entries" || bucket == "trash" {
-            guard parts.count == 3 else { return remotePath }
+            guard parts.count == 3 else {
+                return hasCipherShape ? nil : remotePath
+            }
             // 子目录须是密文名首字符，对不上是被挪过位置/异物。
             guard parts[1].count == 1, parts[2].hasPrefix(parts[1]),
                   isEncryptedFileNameShape(parts[2]) else {
-                return remotePath
+                return hasCipherShape ? nil : remotePath
             }
             name = parts[2]
         } else {
-            guard parts.count == 2, isEncryptedFileNameShape(parts[1])
-            else { return remotePath }
+            guard parts.count == 2 else {
+                return hasCipherShape ? nil : remotePath
+            }
+            guard isEncryptedFileNameShape(parts[1]) else {
+                return remotePath
+            }
             name = parts[1]
         }
         guard let rest = try? decryptFileName(name, bucket: bucket, key: key),

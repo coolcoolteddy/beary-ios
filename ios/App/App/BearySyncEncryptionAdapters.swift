@@ -86,9 +86,7 @@ final class BearySyncRemoteFileMigrationStore: BearySyncMigrationStore {
 
     /// href（可能带服务端前缀如 /dav/Beary/...）归一成逻辑路径。
     private func logical(fromHref href: String) -> String? {
-        let decoded = href.removingPercentEncoding ?? href
-        guard let range = decoded.range(of: rootPath + "/") else { return nil }
-        return String(decoded[range.upperBound...])
+        BearySyncEncryption.relativePath(fromHref: href)
     }
 
     func list(prefix: String) async throws -> [BearySyncRemoteObject] {

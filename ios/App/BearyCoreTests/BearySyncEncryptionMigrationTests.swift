@@ -165,9 +165,9 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
             _ = try await engine.enable(minimumDeviceVersion: "0.1", thisDeviceId: "self")
             XCTFail("injected failure should throw")
         } catch is BearySyncFakeStore.InjectedFailure {}
-        // 明文一份不少。
-        XCTAssertNotNil(store.files["entries/a.json"])
-        XCTAssertNotNil(store.files["entries/b.json"])
+        // 明文一份不少，且逐字未被改写（先覆盖再抛错也要红）。
+        XCTAssertEqual(store.files["entries/a.json"], Data("{\"title\":\"a\"}".utf8))
+        XCTAssertEqual(store.files["entries/b.json"], Data("{\"title\":\"b\"}".utf8))
 
         store.failOnPutNumber = nil
         let result = try await engine.migrateRemaining()
@@ -255,8 +255,8 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         } catch let error as BearySyncEncryptionMigrationError {
             XCTAssertEqual(error, .staleDevices(["old-phone"]))
         }
-        // 明文未动、标记未写。
-        XCTAssertNotNil(store.files["entries/a.json"])
+        // 明文未动（逐字）、标记未写。
+        XCTAssertEqual(store.files["entries/a.json"], Data("{\"title\":\"a\"}".utf8))
         let manifest = try await engine.loadManifest()
         XCTAssertNil(manifest.encryption)
 
@@ -319,11 +319,11 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertNil(store.files[remote])
     }
 
-    private func seedManifest() async throws {
+    private func seedManifest(migrationDone: Bool = true) async throws {
         var manifest = BearySyncEncryptionManifest()
         manifest.encryption = BearySyncEncryptionMark(
-            keyID: cipher.keyID, migrationDone: true,
-            fileNamesEncrypted: true, startedAt: 1_700_000_000)
+            keyID: cipher.keyID, migrationDone: migrationDone,
+            fileNamesEncrypted: migrationDone, startedAt: 1_700_000_000)
         store.files[BearySyncEncryptionMigrationEngine.manifestPath] =
             try cipher.encrypt(
                 JSONEncoder().encode(manifest),
@@ -333,12 +333,18 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
     func testMigrateConflictingEncryptedCopiesPreserved() async throws {
         let logical = "entries/2026-12/a.json"
         let remote = cipher.remotePath(forLogicalPath: logical)
-        store.files = [
-            logical: try cipher.encrypt(
-                Data("{\"v\":1}".utf8), logicalPath: logical),
-            remote: try cipher.encrypt(
-                Data("{\"v\":2}".utf8), logicalPath: logical),
-        ]
+        let atPlainName = try cipher.encrypt(
+            Data("{\"v\":1}".utf8), logicalPath: logical)
+        let atRemoteName = try cipher.encrypt(
+            Data("{\"v\":2}".utf8), logicalPath: logical)
+        store.files = [logical: atPlainName, remote: atRemoteName]
+        // Migration already marked in-progress: enable() must go
+        // straight to migrating, so the manifest on disk before
+        // the throw is exactly the seeded one.
+        try await seedManifest(migrationDone: false)
+        let manifestBefore = try XCTUnwrap(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath])
+        let keysBefore = Set(store.files.keys)
         do {
             _ = try await engine.enable(
                 minimumDeviceVersion: "0.1", thisDeviceId: "self")
@@ -346,20 +352,28 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         } catch BearySyncEncryptionMigrationError.verificationFailed {
             // Both copies preserved, neither overwritten or deleted.
         }
-        XCTAssertNotNil(store.files[logical])
-        XCTAssertNotNil(store.files[remote])
+        // Byte-for-byte: overwriting a copy and then throwing
+        // (or rewriting the manifest) must turn this red, not
+        // just deleting one.
+        XCTAssertEqual(store.files[logical], atPlainName)
+        XCTAssertEqual(store.files[remote], atRemoteName)
+        XCTAssertEqual(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath],
+            manifestBefore)
+        XCTAssertEqual(Set(store.files.keys), keysBefore)
     }
 
     func testDisableDoesNotOverwriteDifferentPlaintextTarget() async throws {
         let logical = "entries/a.json"
         let remote = cipher.remotePath(forLogicalPath: logical)
         let existing = Data("{\"v\":2}".utf8)
-        store.files = [
-            logical: existing,
-            remote: try cipher.encrypt(
-                Data("{\"v\":1}".utf8), logicalPath: logical),
-        ]
+        let encrypted = try cipher.encrypt(
+            Data("{\"v\":1}".utf8), logicalPath: logical)
+        store.files = [logical: existing, remote: encrypted]
         try await seedManifest()
+        let manifestBefore = try XCTUnwrap(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath])
+        let keysBefore = Set(store.files.keys)
         do {
             _ = try await engine.disable(
                 authorization: BearySyncEncryptionDisableAuthorization())
@@ -367,16 +381,26 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         } catch BearySyncEncryptionMigrationError.verificationFailed {
             // Target and encrypted copy both preserved.
         }
+        // Byte-for-byte on both copies and the manifest: an
+        // overwrite-then-throw implementation must fail here.
         XCTAssertEqual(store.files[logical], existing)
-        XCTAssertNotNil(store.files[remote])
+        XCTAssertEqual(store.files[remote], encrypted)
+        XCTAssertEqual(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath],
+            manifestBefore)
+        XCTAssertEqual(Set(store.files.keys), keysBefore)
     }
 
     func testDisablePlainAtEncryptedNameDoesNotOverwriteTarget() async throws {
         let logical = "entries/a.json"
         let remote = cipher.remotePath(forLogicalPath: logical)
         let existing = Data("{\"v\":2}".utf8)
-        store.files = [logical: existing, remote: Data("{\"v\":1}".utf8)]
+        let atRemoteName = Data("{\"v\":1}".utf8)
+        store.files = [logical: existing, remote: atRemoteName]
         try await seedManifest()
+        let manifestBefore = try XCTUnwrap(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath])
+        let keysBefore = Set(store.files.keys)
         do {
             _ = try await engine.disable(
                 authorization: BearySyncEncryptionDisableAuthorization())
@@ -385,6 +409,97 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
             // Both plaintext copies preserved.
         }
         XCTAssertEqual(store.files[logical], existing)
-        XCTAssertNotNil(store.files[remote])
+        XCTAssertEqual(store.files[remote], atRemoteName)
+        XCTAssertEqual(
+            store.files[BearySyncEncryptionMigrationEngine.manifestPath],
+            manifestBefore)
+        XCTAssertEqual(Set(store.files.keys), keysBefore)
+    }
+
+    // MARK: 同内容多副本收敛（与上面的冲突用例成对：见重复就抛
+    // 的实现过得了冲突用例，过不了这组）
+
+    func testMigrateSameContentEncryptedCopiesConverge() async throws {
+        // Same plaintext encrypted at both the legacy plain name
+        // and the encrypted name: migration converges to the
+        // encrypted name instead of throwing on the duplicate.
+        let logical = "entries/2026-12/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let plain = Data("{\"v\":1}".utf8)
+        store.files = [
+            logical: try cipher.encrypt(plain, logicalPath: logical),
+            remote: try cipher.encrypt(plain, logicalPath: logical),
+        ]
+        let result = try await engine.enable(
+            minimumDeviceVersion: "0.1", thisDeviceId: "self")
+        XCTAssertEqual(result.done, result.total)
+        XCTAssertNil(store.files[logical])
+        let stored = try XCTUnwrap(store.files[remote])
+        XCTAssertEqual(try cipher.decrypt(stored, logicalPath: logical), plain)
+        let manifest = try await engine.loadManifest()
+        XCTAssertEqual(manifest.encryption?.migrationDone, true)
+        XCTAssertEqual(manifest.files[logical]?.remotePath, remote)
+    }
+
+    func testMigrateSameContentPlainAndEncryptedCopiesConverge() async throws {
+        // Plaintext copy plus an encrypted copy of the very same
+        // content (interrupted migration): converges, plain name
+        // deleted, encrypted copy kept and readable.
+        let logical = "entries/2026-12/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let plain = Data("{\"v\":1}".utf8)
+        store.files = [
+            logical: plain,
+            remote: try cipher.encrypt(plain, logicalPath: logical),
+        ]
+        let result = try await engine.enable(
+            minimumDeviceVersion: "0.1", thisDeviceId: "self")
+        XCTAssertEqual(result.done, result.total)
+        XCTAssertNil(store.files[logical])
+        let stored = try XCTUnwrap(store.files[remote])
+        XCTAssertTrue(cipher.isEncrypted(stored))
+        XCTAssertEqual(try cipher.decrypt(stored, logicalPath: logical), plain)
+        let manifest = try await engine.loadManifest()
+        XCTAssertEqual(manifest.encryption?.migrationDone, true)
+    }
+
+    func testDisableSameContentPlainAndEncryptedCopiesConverge() async throws {
+        // Plaintext target already holds exactly what the
+        // encrypted copy decrypts to: disable finishes the
+        // rollback (encrypted copy removed, mark cleared)
+        // instead of throwing on the duplicate.
+        let logical = "entries/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let plain = Data("{\"v\":1}".utf8)
+        store.files = [
+            logical: plain,
+            remote: try cipher.encrypt(plain, logicalPath: logical),
+        ]
+        try await seedManifest()
+        let result = try await engine.disable(
+            authorization: BearySyncEncryptionDisableAuthorization())
+        XCTAssertEqual(result.done, result.total)
+        XCTAssertEqual(store.files[logical], plain)
+        XCTAssertNil(store.files[remote])
+        let manifest = try await engine.loadManifest()
+        XCTAssertNil(manifest.encryption)
+    }
+
+    func testDisableSameContentPlainCopiesAtBothNamesConverge() async throws {
+        // Identical plaintext at the plain name and at the
+        // encrypted name: disable keeps the plain name
+        // byte-for-byte and removes the encrypted-name copy.
+        let logical = "entries/a.json"
+        let remote = cipher.remotePath(forLogicalPath: logical)
+        let plain = Data("{\"v\":1}".utf8)
+        store.files = [logical: plain, remote: plain]
+        try await seedManifest()
+        let result = try await engine.disable(
+            authorization: BearySyncEncryptionDisableAuthorization())
+        XCTAssertEqual(result.done, result.total)
+        XCTAssertEqual(store.files[logical], plain)
+        XCTAssertNil(store.files[remote])
+        let manifest = try await engine.loadManifest()
+        XCTAssertNil(manifest.encryption)
     }
 }

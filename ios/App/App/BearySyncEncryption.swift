@@ -200,24 +200,67 @@ enum BearySyncEncryption {
     /// 逻辑云端路径 -> 密文云端路径。未开启/没钥匙/非 /Beary
     /// 路径回 nil，调用方原样透传（加密关行为不变；没钥匙时
     /// 旧明文名照常双读，密文名列举在装饰器侧 fail-closed）。
+    /// 已识别分桶但文件名加密失败回空串哨兵：调用方必须整轮
+    /// 失败，绝不回落明文名写入（见容器 remotePath）。
     static func remoteCloudPath(forLogicalCloudPath path: String) -> String? {
         guard isEnabled, let key = masterKey(),
               path.hasPrefix("/Beary/") else { return nil }
         let relative = String(path.dropFirst("/Beary/".count))
         let mapped = BearySyncEncryptionContainer.remotePath(
             forLogicalPath: relative, key: key)
+        if mapped.isEmpty { return "" }
         guard mapped != relative else { return nil }
         return "/Beary/" + mapped
+    }
+
+    /// 云端 href（可能带服务端前缀）-> 相对 /Beary 根的路径。
+    /// 服务端前缀本身可能含 /Beary/（如用户把根目录建在
+    /// /home/Beary/ 下），首次匹配会切错、把桶根密文目录看
+    /// 漏、无钥匙 fail-closed 被绕过；故逐个候选都看，只认
+    /// 余下部分以已知分桶/profile-assets.json 开头（或为空，
+    /// 即根目录本身）的那个，多个合格取最后一个（最靠里
+    /// 的才是配置根）。都不合格回 nil，调用方按未知布局
+    /// fail-closed，不猜。
+    static func relativePath(fromHref href: String) -> String? {
+        var decoded = href.removingPercentEncoding ?? href
+        if decoded.count > 1, decoded.hasSuffix("/") {
+            decoded.removeLast()
+        }
+        func isPlausible(_ rest: String) -> Bool {
+            if rest.isEmpty || rest == "profile-assets.json" { return true }
+            guard let first = rest.split(separator: "/").first else {
+                return false
+            }
+            return BearySyncEncryptionContainer.fileNameBuckets
+                .contains(String(first))
+        }
+        // 已是相对路径（entries/... 或 Beary/entries/...）。
+        if !decoded.hasPrefix("/") {
+            if isPlausible(decoded) { return decoded }
+            if decoded.hasPrefix("Beary/") {
+                let rest = String(decoded.dropFirst("Beary/".count))
+                if isPlausible(rest) { return rest }
+            }
+        }
+        var best: String?
+        var searchStart = decoded.startIndex
+        while let range = decoded.range(
+            of: "/Beary/", range: searchStart..<decoded.endIndex) {
+            let rest = String(decoded[range.upperBound...])
+            if isPlausible(rest) { best = rest }
+            searchStart = decoded.index(after: range.lowerBound)
+        }
+        if best == nil, decoded == "/Beary" || decoded.hasSuffix("/Beary") {
+            return ""
+        }
+        return best
     }
 
     /// 云端 href（可能带服务端前缀）-> 逻辑相对路径；旧明文名
     /// 原样、密文名反解、异钥匙密文名回 nil。
     static func logicalRelativePath(forRemoteHref href: String) -> String? {
-        guard let key = masterKey() else { return nil }
-        let decoded = href.removingPercentEncoding ?? href
-        guard let range = decoded.range(of: "/Beary/") else { return nil }
-        var relative = String(decoded[range.upperBound...])
-        if relative.hasSuffix("/") { relative.removeLast() }
+        guard let key = masterKey(),
+              let relative = relativePath(fromHref: href) else { return nil }
         return BearySyncEncryptionContainer.logicalPath(
             forRemotePath: relative, key: key)
     }
@@ -308,31 +351,38 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
     }
 
     private func relativePath(ofHref href: String) -> String? {
-        let decoded = href.removingPercentEncoding ?? href
-        guard let range = decoded.range(of: "/Beary/") else { return nil }
-        var relative = String(decoded[range.upperBound...])
-        if relative.hasSuffix("/") { relative.removeLast() }
-        return relative
+        BearySyncEncryption.relativePath(fromHref: href)
     }
 
-    /// 桶根列举里有无密文名布局（哈希子目录或密文名文件）。
+    /// 列举里有无密文名布局（哈希子目录或任一段呈密文形状）。
+    /// href 解析不出相对路径按未知布局算有：没钥匙时宁可
+    /// fail-closed，也不拿看不懂的清单放行。
     private func hasEncryptedNames(_ resources: [BearyWebDAVResource]) -> Bool {
         resources.contains { resource in
             guard let relative = relativePath(ofHref: resource.href)
-            else { return false }
+            else { return true }
             let parts = relative.split(separator: "/").map(String.init)
-            if resource.isCollection {
-                return parts.count == 2 && parts[1].count == 1
+            if parts.contains(where: {
+                BearySyncEncryptionContainer.isEncryptedFileNameShape($0)
+            }) {
+                return true
             }
-            return parts.count == 2
-                && BearySyncEncryptionContainer
-                    .isEncryptedFileNameShape(parts[1])
+            // entries/trash 桶根下的单字符子目录是哈希分片目录
+            // （旧明文年月分片是 7 字符，不撞）。
+            return resource.isCollection && parts.count == 2
+                && (parts[0] == "entries" || parts[0] == "trash")
+                && parts[1].count == 1
         }
     }
 
     /// 没钥匙时的列举：探目标所在桶根，见密文名布局即失败
     /// （fail-closed），确无才按明文路径透传。探针本身失败
     /// （404 除外）也失败，不拿未知状态放行。
+    /// 目标就是桶根时直接复用探针结果，不再发第二次请求
+    /// （两次请求之间云端变了，第二次的结果又没复检，等于
+    /// 探针白探）。目标在桶内时，实际列举结果同样复检上限
+    /// 与密文布局，且列举后复探一次桶根：探针与列举之间
+    /// 新出现的密文名布局也能拦下，不拿残缺清单放行。
     private func propfindWithoutKey(
         path: String,
         completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void
@@ -345,23 +395,82 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             underlying.propfind(path: path, completion: completion)
             return
         }
-        underlying.propfind(path: "/Beary/\(bucket)") { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let resources):
-                if resources.count >= Self.listingCap {
-                    completion(.failure(.server("webdav folder too large", nil)))
-                } else if self.hasEncryptedNames(resources) {
-                    completion(.failure(BearySyncEncryption.apiError(
-                        from: BearySyncEncryption.Failure.keyMissing,
-                        logicalPath: path)))
-                } else {
-                    self.underlying.propfind(path: path, completion: completion)
+        let bucketPath = "/Beary/\(bucket)"
+        // 探一次桶根：合格回 nil，不合格回要报的错误；
+        // 桶根不存在（404）算合格（云端还没建桶）。
+        func probe(_ then: @escaping (APIError?) -> Void) {
+            underlying.propfind(path: bucketPath) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let resources):
+                    if resources.count >= Self.listingCap {
+                        then(.server("webdav folder too large", nil))
+                    } else if self.hasEncryptedNames(resources) {
+                        then(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.keyMissing,
+                            logicalPath: path))
+                    } else {
+                        then(nil)
+                    }
+                case .failure(.notFound):
+                    then(nil)
+                case .failure(let error):
+                    then(error)
                 }
-            case .failure(.notFound):
-                self.underlying.propfind(path: path, completion: completion)
-            case .failure(let error):
-                completion(.failure(error))
+            }
+        }
+        if path == bucketPath {
+            underlying.propfind(path: bucketPath) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let resources):
+                    if resources.count >= Self.listingCap {
+                        completion(.failure(
+                            .server("webdav folder too large", nil)))
+                    } else if self.hasEncryptedNames(resources) {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.keyMissing,
+                            logicalPath: path)))
+                    } else {
+                        completion(.success(resources))
+                    }
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+            return
+        }
+        probe { [weak self] probeError in
+            guard let self else { return }
+            if let probeError {
+                completion(.failure(probeError))
+                return
+            }
+            self.underlying.propfind(path: path) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let resources):
+                    if resources.count >= Self.listingCap {
+                        completion(.failure(
+                            .server("webdav folder too large", nil)))
+                        return
+                    }
+                    if self.hasEncryptedNames(resources) {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.keyMissing,
+                            logicalPath: path)))
+                        return
+                    }
+                    probe { reprobeError in
+                        if let reprobeError {
+                            completion(.failure(reprobeError))
+                        } else {
+                            completion(.success(resources))
+                        }
+                    }
+                case .failure(let error):
+                    completion(.failure(error))
+                }
             }
         }
     }
@@ -393,6 +502,14 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             } else {
                 underlying.propfind(path: path, completion: completion)
             }
+            return
+        }
+        // 空串哨兵：已识别分桶但文件名加密失败，整轮失败，
+        // 不按明文名查询（会把密文副本看成不存在）。
+        guard !remote.isEmpty else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
             return
         }
         // 单文件存在/mtime 查询：entries/trash 双查密文名与旧
@@ -438,9 +555,18 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                             isCollection: resource.isCollection)
     }
 
+    /// first 是密文名份、second 是旧明文名份。密文份存在但
+    /// mtime 缺失时不可比较：按密文份为准回（mtime 原样 nil），
+    /// 不拿明文份的 mtime 冒充最新——密文份可能更新，误报
+    /// 旧 mtime 会让删帖判定误伤。与 readCandidates 同口径。
     private func newerResource(_ first: [BearyWebDAVResource],
                                _ second: [BearyWebDAVResource],
                                logicalPath: String) -> BearyWebDAVResource {
+        if let unknownTime = first.first(where: {
+            !$0.isCollection && $0.lastModified == nil
+        }) {
+            return logicalResource(unknownTime, logicalPath: logicalPath)
+        }
         let candidates = (first + second).filter { !$0.isCollection }
         let newest = candidates.max {
             ($0.lastModified ?? .distantPast) < ($1.lastModified ?? .distantPast)
@@ -457,30 +583,12 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void
     ) {
         guard BearySyncEncryption.masterKey() != nil else {
-            // 没钥匙：桶根若已有密文名布局（哈希子目录/密文名
-            // 文件）整轮失败，免残缺清单触发删除/重推判定。
-            guard shard == nil else {
-                // 分片直列同样先探桶根：密文名文件不在年月分片
-                // 里，只列分片会拿到残缺清单。
-                propfindWithoutKey(path: "/Beary/\(bucket)/\(shard!)",
-                                   completion: completion)
-                return
-            }
-            underlying.propfind(path: "/Beary/\(bucket)") { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let resources):
-                    if self.hasEncryptedNames(resources) {
-                        completion(.failure(BearySyncEncryption.apiError(
-                            from: BearySyncEncryption.Failure.keyMissing,
-                            logicalPath: "/Beary/\(bucket)")))
-                    } else {
-                        completion(.success(resources))
-                    }
-                case .failure(let error):
-                    completion(.failure(error))
-                }
-            }
+            // 没钥匙：统一走 propfindWithoutKey——桶根复用探针
+            // 结果（含上限复检），分片先探桶根（密文名文件不
+            // 在年月分片里，只列分片会拿到残缺清单）。
+            let path = shard.map { "/Beary/\(bucket)/\($0)" }
+                ?? "/Beary/\(bucket)"
+            propfindWithoutKey(path: path, completion: completion)
             return
         }
         if let shard {
@@ -517,14 +625,36 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         synthesized: [BearyWebDAVResource],
         completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void
     ) {
-        underlying.propfind(path: "/Beary/\(bucket)/\(shard)") { result in
+        underlying.propfind(path: "/Beary/\(bucket)/\(shard)") { [weak self] result in
+            guard let self else { return }
             switch result {
             case .success(let legacy):
                 if legacy.count >= Self.listingCap {
                     completion(.failure(.server("webdav folder too large", nil)))
-                } else {
-                    completion(.success(synthesized + legacy))
+                    return
                 }
+                // 分片里只该有分片目录本身与旧明文名文件：
+                // 非预期子目录、解析不出路径、段数不符或混入
+                // 密文名文件都整轮失败——忽略它们会让里面的
+                // 日记不可见、被引擎误判远端已删（fail-open）。
+                for resource in legacy {
+                    let parts = self.relativePath(ofHref: resource.href)?
+                        .split(separator: "/").map(String.init)
+                    let isSelf = resource.isCollection
+                        && parts == [bucket, shard]
+                    let isLegacyFile = !resource.isCollection
+                        && parts?.count == 3
+                        && parts?[0] == bucket && parts?[1] == shard
+                        && !BearySyncEncryptionContainer
+                            .isEncryptedFileNameShape(parts?[2] ?? "")
+                    guard isSelf || isLegacyFile else {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.malformed,
+                            logicalPath: "/Beary/\(bucket)/\(shard)")))
+                        return
+                    }
+                }
+                completion(.success(synthesized + legacy))
             case .failure(.notFound):
                 completion(.success(synthesized))
             case .failure(let error):
@@ -554,13 +684,28 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                 var shardFiles: [String: [BearyWebDAVResource]] = [:]
                 var hashDirs: [String] = []
                 for resource in resources {
+                    // 解析不出相对路径/段数不符/不属于本桶：
+                    // 整轮失败，不原样透传给引擎忽略——看不懂
+                    // 的条目可能是被挪位的密文，忽略即不可见、
+                    // 会被误判远端已删（fail-open）。
                     guard let relative = self.relativePath(ofHref: resource.href)
                     else {
-                        rootResources.append(resource)
-                        continue
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.malformed,
+                            logicalPath: "/Beary/\(bucket)")))
+                        return
                     }
                     let parts = relative.split(separator: "/").map(String.init)
                     if resource.isCollection {
+                        // 桶目录本身（parts 只有桶名）或桶下一层
+                        // 目录（年月分片/哈希子目录/其它目录名，
+                        // 原样回引擎看得见）；更深或异桶即异常。
+                        guard parts.first == bucket, parts.count <= 2 else {
+                            completion(.failure(BearySyncEncryption.apiError(
+                                from: BearySyncEncryption.Failure.malformed,
+                                logicalPath: "/Beary/\(bucket)")))
+                            return
+                        }
                         if parts.count == 2, parts[1].count == 1 {
                             hashDirs.append(parts[1])
                         } else {
@@ -568,10 +713,16 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                         }
                         continue
                     }
-                    // 桶根平铺文件：旧明文名透传；密文名（不应
-                    // 出现在此层，兼容手工挪动）反解合成。
-                    if parts.count == 2,
-                       BearySyncEncryptionContainer
+                    guard parts.count == 2, parts[0] == bucket else {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.malformed,
+                            logicalPath: "/Beary/\(bucket)")))
+                        return
+                    }
+                    // 桶根平铺文件：旧明文名透传；密文名不应出
+                    // 现在这一层（布局不符），logicalPath 回 nil
+                    // 整轮失败，不当明文名忽略。
+                    if BearySyncEncryptionContainer
                         .isEncryptedFileNameShape(parts[1]) {
                         guard let logical = BearySyncEncryption
                             .logicalRelativePath(forRemoteHref: resource.href)
@@ -641,11 +792,35 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                 }
                 var rootResources = rootResources
                 var shardFiles = shardFiles
-                for resource in resources where !resource.isCollection {
+                for resource in resources {
+                    // 哈希子目录里只该有目录本身与密文名文件：
+                    // 非预期子目录、解析不出路径、段数不符或
+                    // 不属于本子目录都整轮失败——忽略会让里面
+                    // 的密文不可见、被误判远端已删（fail-open）。
                     guard let relative = self.relativePath(ofHref: resource.href)
-                    else { continue }
+                    else {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.malformed,
+                            logicalPath: "/Beary/\(bucket)/\(dir)")))
+                        return
+                    }
                     let parts = relative.split(separator: "/").map(String.init)
-                    guard parts.count == 3 else { continue }
+                    if resource.isCollection {
+                        guard parts == [bucket, dir] else {
+                            completion(.failure(BearySyncEncryption.apiError(
+                                from: BearySyncEncryption.Failure.malformed,
+                                logicalPath: "/Beary/\(bucket)/\(dir)")))
+                            return
+                        }
+                        continue
+                    }
+                    guard parts.count == 3, parts[0] == bucket,
+                          parts[1] == dir else {
+                        completion(.failure(BearySyncEncryption.apiError(
+                            from: BearySyncEncryption.Failure.malformed,
+                            logicalPath: "/Beary/\(bucket)/\(dir)")))
+                        return
+                    }
                     guard BearySyncEncryptionContainer
                         .isEncryptedFileNameShape(parts[2]),
                           let logical = BearySyncEncryption
@@ -694,6 +869,9 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
     /// 新份不被密文名旧份盖住），404 再回落另一份。其余路径
     /// 内容寻址/单份，密文名优先、404 回落旧明文名。双查出
     /// 非 404 错误直接失败，不拿未知状态读旧份。
+    /// 存在性与 mtime 分开记：密文份存在但 mtime 缺失不可
+    /// 比较，按密文优先（加密开启时密文份为准），绝不等同
+    /// 404 让明文份凭任意 mtime 胜出、绕过双查取新。
     private func readCandidates(
         path: String, remote: String?,
         completion: @escaping (Result<[String], APIError>) -> Void
@@ -706,12 +884,18 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         }
         underlying.propfind(path: remote) { [weak self] remoteResult in
             guard let self else { return }
+            let remoteExists: Bool
             let remoteTime: Date?
             switch remoteResult {
             case .success(let resources):
-                remoteTime = resources.filter { !$0.isCollection }
-                    .compactMap(\.lastModified).max()
+                let files = resources.filter { !$0.isCollection }
+                remoteExists = !files.isEmpty
+                // 任一份 mtime 缺失即整体不可比，不拿其余份
+                // 的时间冒充。
+                remoteTime = files.contains { $0.lastModified == nil }
+                    ? nil : files.compactMap(\.lastModified).max()
             case .failure(.notFound):
+                remoteExists = false
                 remoteTime = nil
             case .failure(let error):
                 completion(.failure(error))
@@ -720,10 +904,17 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             self.underlying.propfind(path: path) { legacyResult in
                 switch legacyResult {
                 case .success(let resources):
-                    let legacyTime = resources.filter { !$0.isCollection }
-                        .compactMap(\.lastModified).max()
-                    if let legacyTime,
-                       legacyTime > (remoteTime ?? .distantPast) {
+                    let files = resources.filter { !$0.isCollection }
+                    let legacyTime = files.contains {
+                        $0.lastModified == nil
+                    } ? nil : files.compactMap(\.lastModified).max()
+                    if remoteExists, remoteTime == nil {
+                        // 密文份在但时间不可比：密文优先。
+                        completion(.success([remote, path]))
+                    } else if !remoteExists, !files.isEmpty {
+                        completion(.success([path, remote]))
+                    } else if let legacyTime,
+                              legacyTime > (remoteTime ?? .distantPast) {
                         completion(.success([path, remote]))
                     } else {
                         completion(.success([remote, path]))
@@ -739,6 +930,13 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
 
     func get(path: String, completion: @escaping (Result<Data, APIError>) -> Void) {
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
+        // 空串哨兵：文件名加密失败，整轮失败不读明文名份。
+        guard remote != "" else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
+            return
+        }
         readCandidates(path: path, remote: remote) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -779,6 +977,13 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
 
     func download(path: String, completion: @escaping (Result<URL, APIError>) -> Void) {
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
+        // 空串哨兵：文件名加密失败，整轮失败不读明文名份。
+        guard remote != "" else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
+            return
+        }
         readCandidates(path: path, remote: remote) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -811,12 +1016,30 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         }
     }
 
+    /// 明文临时文件设完整文件保护，锁屏后不可读。设不上
+    /// 抛错由调用方清理并报失败，绝不把未受保护的明文
+    /// 当成功交出去。
+    private func protectPlaintextFile(at url: URL) throws {
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.complete],
+            ofItemAtPath: url.path)
+    }
+
     private func finishDownload(
         _ tempURL: URL, logicalPath path: String,
         completion: @escaping (Result<URL, APIError>) -> Void
     ) {
         guard BearySyncEncryption.isEncryptedFile(at: tempURL) else {
-            completion(.success(tempURL))
+            // 旧明文载荷同样是明文落盘：与解密分支同口径
+            // 强制完整文件保护，设不上清理并报失败。
+            do {
+                try protectPlaintextFile(at: tempURL)
+                completion(.success(tempURL))
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                completion(.failure(.server(
+                    "failed to protect downloaded file", nil)))
+            }
             return
         }
         let plainURL = FileManager.default.temporaryDirectory
@@ -824,18 +1047,24 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         do {
             try BearySyncEncryption.decryptFileIfEncrypted(
                 at: tempURL, to: plainURL, logicalPath: path)
-            // 明文临时文件设完整文件保护，锁屏后不可读。
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete],
-                ofItemAtPath: plainURL.path)
-            try? FileManager.default.removeItem(at: tempURL)
-            completion(.success(plainURL))
         } catch {
             try? FileManager.default.removeItem(at: tempURL)
             try? FileManager.default.removeItem(at: plainURL)
             completion(.failure(BearySyncEncryption.apiError(
                 from: error, logicalPath: path)))
+            return
         }
+        do {
+            try protectPlaintextFile(at: plainURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            try? FileManager.default.removeItem(at: plainURL)
+            completion(.failure(.server(
+                "failed to protect downloaded file", nil)))
+            return
+        }
+        try? FileManager.default.removeItem(at: tempURL)
+        completion(.success(plainURL))
     }
 
     // MARK: put / putFile（只写密文名；旧明文名留给迁移/去重收敛）
@@ -882,6 +1111,14 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             return
         }
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
+        // 空串哨兵：文件名加密失败，整轮失败，绝不回落
+        // 明文名写入。
+        guard remote != "" else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
+            return
+        }
         ensureRemoteParent(remote) { [weak self] in
             guard let self else { return }
             self.underlying.put(path: remote ?? path, data: payload,
@@ -900,6 +1137,15 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                                progress: progress, completion: completion)
             return
         }
+        let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
+        // 空串哨兵：文件名加密失败，整轮失败，绝不回落
+        // 明文名写入。
+        guard remote != "" else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
+            return
+        }
         let cipherURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("beary-enc-\(UUID().uuidString)")
         do {
@@ -911,7 +1157,6 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                 from: error, logicalPath: path)))
             return
         }
-        let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
         ensureRemoteParent(remote) { [weak self] in
             guard let self else { return }
             self.underlying.putFile(path: remote ?? path, fileURL: cipherURL,
@@ -932,6 +1177,14 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         guard let remote = BearySyncEncryption.remoteCloudPath(
             forLogicalCloudPath: path) else {
             underlying.delete(path: path, completion: completion)
+            return
+        }
+        // 空串哨兵：文件名加密失败，整轮失败；只删明文名
+        // 可能漏掉密文份、删空路径更危险，都不做。
+        guard !remote.isEmpty else {
+            completion(.failure(BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.malformed,
+                logicalPath: path)))
             return
         }
         underlying.delete(path: remote) { [weak self] remoteResult in
