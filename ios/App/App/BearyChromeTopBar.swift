@@ -532,6 +532,23 @@ extension BearyChromeViewController {
             NSLocalizedString("settings.sync_seam.last_sync_days", comment: ""), days)
     }
 
+    /// 无网络小字是否该露（Li 2026-12-19 预览定版）：已定真实
+    /// 同步路且当前无网络时，代替待同步／久未同步只留灰字
+    /// 「当前无网络」，不加线、不加胶囊（渲染同久未同步小字，
+    /// kind 独立以便点按只重检网络）；纯本地不显，局域网路
+    /// 同网同步不靠外网也不显；失败态优先不抢，同步中遇无
+    /// 网络也回此字（轮次跑不动，不冒充同步中）。
+    private var syncSeamOffline: Bool {
+        !BearyReachability.shared.isOnline
+            && BearyEntrySync.shared.currentRoadKind != .local
+            && BearyEntrySync.shared.currentRoadKind != .lan
+    }
+
+    private func showSyncSeamOffline(_ seam: BearySyncSeamView) {
+        showSyncSeam(seam, kind: .offline,
+                     text: NSLocalizedString("settings.sync_seam.offline", comment: ""))
+    }
+
     /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地不显示
     /// （游客同口径：仅纯本地路且无失败／待同步时藏）；同步中先
     /// 等 2.5 秒，慢同步才浮现「同步中…」（局域网轮次除外，
@@ -539,7 +556,9 @@ extension BearyChromeViewController {
     /// 同步全程不冒线、完成也不闪「已同步」；浮现过才在完成时
     /// 画满橙墨显「已同步」停 0.9 秒淡出；
     /// 待同步（已定真实同步路却还没同步成功）灰虚线常驻；
-    /// 失败砖红实线常驻。待同步／失败点按直接立即同步（Li
+    /// 失败砖红实线常驻。无网络时代替待同步／久未同步只留
+    /// 灰字「当前无网络」（Li 2026-12-19），联网恢复自动退回。
+    /// 待同步／失败点按直接立即同步（Li
     /// 2026-12-16 定，不再跳同步设置页）；冲突副本入口仍只在
     /// 同步页（设置里进）。
     func refreshSyncSeam() {
@@ -560,9 +579,20 @@ extension BearyChromeViewController {
         switch sync.displaySyncState {
         case .syncing:
             clearSyncSeamWaitingNetwork()
+            if syncSeamOffline {
+                // 无网络时同步轮次跑不动（下拉触发的 syncNow
+                // 也一样）：松手回「当前无网络」，不冒充同步中
+                // （Li 2026-12-19）；联网恢复后本分支照常接管，
+                // 缝线原地切同步中不等 2.5 秒。
+                cancelSyncSeamDelay()
+                syncSeamShownSyncing = false
+                showSyncSeamOffline(seam)
+                return
+            }
             // 待同步虚线本就显示时网络恢复开同步：原地切同步中，
             // 不先藏等 2.5 秒（Gemini 状态机边界 3）。
-            if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale {
+            if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale
+                || seam.currentKind == .offline {
                 syncSeamShownSyncing = true
             }
             // 局域网轮次接进同一条同步条（Li 2026-12-19）：用户在
@@ -621,11 +651,21 @@ extension BearyChromeViewController {
             } else if sync.currentRoadKind != .local, syncSeamPendingCount > 0 {
                 // 有待同步就显示（2026-12-19 精简：未同步提示
                 // 不再给关；同步成功过一次后新写的也显）。
-                showSyncSeam(seam, kind: .pending,
-                             text: String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount))
+                // 无网络时只留「当前无网络」灰字（Li 2026-12-19）。
+                if syncSeamOffline {
+                    showSyncSeamOffline(seam)
+                } else {
+                    showSyncSeam(seam, kind: .pending,
+                                 text: String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount))
+                }
                 refreshSyncSeamPendingCount()
             } else if let stale = staleSyncSeamText() {
-                showSyncSeam(seam, kind: .stale, text: stale)
+                // 无网络取代「上次同步 X 天前」（Li 2026-12-19）。
+                if syncSeamOffline {
+                    showSyncSeamOffline(seam)
+                } else {
+                    showSyncSeam(seam, kind: .stale, text: stale)
+                }
                 if sync.currentRoadKind != .local { refreshSyncSeamPendingCount() }
             } else {
                 hideSyncSeam(seam)
@@ -641,6 +681,12 @@ extension BearyChromeViewController {
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
             if sync.currentRoadKind != .local {
+                if syncSeamOffline {
+                    clearSyncSeamWaitingNetwork()
+                    showSyncSeamOffline(seam)
+                    refreshSyncSeamPendingCount()
+                    return
+                }
                 if !syncSeamShowsWaitingNetwork, syncSeamPendingCount == 0,
                    let stale = staleSyncSeamText() {
                     showSyncSeam(seam, kind: .stale, text: stale)
@@ -730,6 +776,10 @@ extension BearyChromeViewController {
             seam.accessibilityLabel = text
             seam.accessibilityTraits = .button
             seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
+        case .offline:
+            seam.accessibilityLabel = text
+            seam.accessibilityTraits = .button
+            seam.accessibilityHint = NSLocalizedString("settings.sync_seam.offline_hint", comment: "")
         case .failed:
             seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
             seam.accessibilityTraits = .button
@@ -813,6 +863,13 @@ extension BearyChromeViewController {
     /// 设置与冲突副本入口留在设置页。
     @objc func didTapSyncSeam() {
         let state = BearyEntrySync.shared.displaySyncState
+        if syncSeamOffline, state != .failed {
+            // 无网络点按只重检网络（Li 2026-12-19）：不进
+            // 「正在同步…」，仍无网络就留着此字，联网了退回
+            // 待同步／久未同步，再点才真同步。
+            refreshSyncSeam()
+            return
+        }
         if syncSeamView?.currentKind == .stale, state != .syncing {
             // 久未同步小字点按立即同步（Li 2026-12-19），
             // 不抖、不显等待网络暂态。
@@ -923,6 +980,13 @@ extension BearyChromeViewController {
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         seam.springBackPullMorph()
+        if syncSeamOffline {
+            // 无网络下拉松手回「当前无网络」（Li 2026-12-19），
+            // 不冒充同步中。
+            syncSeamShownSyncing = false
+            refreshSyncSeam()
+            return
+        }
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
         showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
@@ -939,6 +1003,12 @@ extension BearyChromeViewController {
         let state = BearyEntrySync.shared.displaySyncState
         if state == .syncing {
             syncSeamShownSyncing = true
+            refreshSyncSeam()
+            return
+        }
+        if syncSeamOffline, state != .failed {
+            // 无网络收尾回「当前无网络」，不画已同步停留。
+            syncSeamShownSyncing = false
             refreshSyncSeam()
             return
         }
@@ -1039,6 +1109,10 @@ extension BearyChromeViewController {
     @objc func handleReachabilityChanged(_ note: Notification) {
         let online = note.userInfo?["isOnline"] as? Bool ?? BearyReachability.shared.isOnline
         setOfflineBannerVisible(!online)
+        // 同步条无网络小字随网络走（Li 2026-12-19）：断网露
+        // 「当前无网络」，联网恢复此字消失、退回待同步／久未
+        // 同步；下拉进行中 refreshSyncSeam 自带守卫不抢字。
+        refreshSyncSeam()
     }
 
     /// 开发者模式横幅：36pt 全宽橙条，文案「开发者模式已开启」＋「进入」按钮＋关闭 ×。
@@ -1587,7 +1661,7 @@ private final class BearySyncSeamClipView: UIView {
 }
 
 final class BearySyncSeamView: UIControl {
-    enum Kind { case pull, syncing, synced, pending, failed, stale }
+    enum Kind { case pull, syncing, synced, pending, failed, stale, offline }
 
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
@@ -1804,18 +1878,20 @@ final class BearySyncSeamView: UIControl {
         case .synced:
             stopBoil()
             setInkStrokeEnd(1)
-        case .pending, .failed, .stale:
+        case .pending, .failed, .stale, .offline:
             stopBoil()
             setInkStrokeEnd(0)
         }
-        // 久未同步只留小字（Li 2026-12-19）：线与衬底全藏；
-        // 下拉积攒／同步中只显橙段，不留全程淡底线。
-        let hideBase = kind == .stale || kind == .pull || kind == .syncing
+        // 久未同步／无网络只留小字（Li 2026-12-19）：线与
+        // 衬底全藏，不加线、不加胶囊；下拉积攒／同步中只显
+        // 橙段，不留全程淡底线。
+        let textOnly = kind == .stale || kind == .offline
+        let hideBase = textOnly || kind == .pull || kind == .syncing
         leftBase.isHidden = hideBase
         rightBase.isHidden = hideBase
-        leftInk.isHidden = kind == .stale
-        rightInk.isHidden = kind == .stale
-        backdrop.isHidden = kind == .stale
+        leftInk.isHidden = textOnly
+        rightInk.isHidden = textOnly
+        backdrop.isHidden = textOnly
         refreshLineColors()
         setNeedsLayout()
         return changed
