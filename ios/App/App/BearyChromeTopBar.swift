@@ -522,6 +522,23 @@ extension BearyChromeViewController {
         refreshSyncSeam()
     }
 
+    /// 久未同步小字（Li 2026-12-19 v5 定版）：上次成功同步
+    /// 超过一天才显，只留灰色小字「上次同步 X 天前」、条不
+    /// 显示；纯本地路不提示。待同步有篇数／失败／同步中时
+    /// 那些态优先，本字只在已同步静默或待同步无篇数时露。
+    private func staleSyncSeamText() -> String? {
+        guard BearyEntrySync.shared.currentRoadKind != .local
+                || BearyDevPreviewState.staleSyncPreview else { return nil }
+        let last = BearyDevPreviewState.staleSyncPreview
+            ? Calendar.current.date(byAdding: .day, value: -10, to: Date())
+            : BearySyncPreferences.lastSyncAt
+        guard let last else { return nil }
+        let days = Calendar.current.dateComponents([.day], from: last, to: Date()).day ?? 0
+        guard days >= 1 else { return nil }
+        return String.localizedStringWithFormat(
+            NSLocalizedString("settings.sync_seam.last_sync_days", comment: ""), days)
+    }
+
     /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地不显示
     /// （游客同口径：仅纯本地路且无失败／待同步时藏）；同步中先
     /// 等 2.5 秒，慢同步才浮现「同步中…」，快
@@ -551,7 +568,7 @@ extension BearyChromeViewController {
             clearSyncSeamWaitingNetwork()
             // 待同步虚线本就显示时网络恢复开同步：原地切同步中，
             // 不先藏等 2.5 秒（Gemini 状态机边界 3）。
-            if syncSeamWantsVisible, seam.currentKind == .pending {
+            if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale {
                 syncSeamShownSyncing = true
             }
             if syncSeamShownSyncing {
@@ -593,12 +610,14 @@ extension BearyChromeViewController {
                         guard let self, let seam = self.syncSeamView else { return }
                         self.syncSeamLingerWork = nil
                         guard BearyEntrySync.shared.displaySyncState == .synced else { return }
-                        self.hideSyncSeam(seam)
+                        self.refreshSyncSeam()
                     }
                     self.syncSeamLingerWork = linger
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
                     }
                 }
+            } else if let stale = staleSyncSeamText() {
+                showSyncSeam(seam, kind: .stale, text: stale)
             } else {
                 hideSyncSeam(seam)
             }
@@ -612,6 +631,12 @@ extension BearyChromeViewController {
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
             if sync.currentRoadKind != .local {
+                if !syncSeamShowsWaitingNetwork, syncSeamPendingCount == 0,
+                   let stale = staleSyncSeamText() {
+                    showSyncSeam(seam, kind: .stale, text: stale)
+                    refreshSyncSeamPendingCount()
+                    return
+                }
                 let text = syncSeamShowsWaitingNetwork
                     ? NSLocalizedString("settings.sync_seam.waiting_network", comment: "")
                     : syncSeamPendingCount > 0
@@ -691,6 +716,10 @@ extension BearyChromeViewController {
             seam.accessibilityLabel = text
             seam.accessibilityTraits = .button
             seam.accessibilityHint = nil
+        case .stale:
+            seam.accessibilityLabel = text
+            seam.accessibilityTraits = .button
+            seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
         case .failed:
             seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
             seam.accessibilityTraits = .button
@@ -774,6 +803,15 @@ extension BearyChromeViewController {
     /// 设置与冲突副本入口留在设置页。
     @objc func didTapSyncSeam() {
         let state = BearyEntrySync.shared.displaySyncState
+        if syncSeamView?.currentKind == .stale, state != .syncing {
+            // 久未同步小字点按立即同步（Li 2026-12-19），
+            // 不抖、不显等待网络暂态。
+            if !BearyDevPreviewState.syncFailedPreview {
+                syncSeamShownSyncing = true
+                BearyEntrySync.shared.syncNow()
+            }
+            return
+        }
         if state == .synced {
             // 「已同步」停留中点线立即加速淡出（流程规格）。
             if let seam = syncSeamView { hideSyncSeam(seam) }
@@ -1627,7 +1665,7 @@ private final class BearySyncSeamClipView: UIView {
 }
 
 final class BearySyncSeamView: UIControl {
-    enum Kind { case pull, syncing, synced, pending, failed }
+    enum Kind { case pull, syncing, synced, pending, failed, stale }
 
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
@@ -1844,10 +1882,18 @@ final class BearySyncSeamView: UIControl {
         case .synced:
             stopBoil()
             setInkStrokeEnd(1)
-        case .pending, .failed:
+        case .pending, .failed, .stale:
             stopBoil()
             setInkStrokeEnd(0)
         }
+        // 久未同步只留小字（Li 2026-12-19）：线与衬底全藏；
+        // 下拉积攒／同步中只显橙段，不留全程淡底线。
+        let hideBase = kind == .stale || kind == .pull || kind == .syncing
+        leftBase.isHidden = hideBase
+        rightBase.isHidden = hideBase
+        leftInk.isHidden = kind == .stale
+        rightInk.isHidden = kind == .stale
+        backdrop.isHidden = kind == .stale
         refreshLineColors()
         setNeedsLayout()
         return changed
