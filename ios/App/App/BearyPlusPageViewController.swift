@@ -570,7 +570,7 @@ final class BearyPlusPageViewController: UIViewController {
         updatePerDayLine()
         updateSaveLine()
         // 右列三档都有：订阅档「自动续费／可随时取消」，
-        // 永久档「无自动续费／永久有效」，虚线分隔常显。
+        // 一次付清档「无自动续费／一次付清」，虚线分隔常显。
         if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(false, on: priceRenewColumn) }
         if let priceDivider = priceDivider { BearyMotion.setHidden(false, on: priceDivider) }
         if selectedPlan == .lifetime {
@@ -582,8 +582,8 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 日均行：包月按 30 天、包年按 365 天；日均不到 0.1 主币单位时
-    /// 走“不到 1 毛钱”那句（不写数字）；永久档显示“一次付清，无自动续费”。
+    /// 日均行：包月按 30 天、包年按 365 天，写具体金额
+    /// （包年 ¥25 约每天 ¥0.07，按商品价动态算）；一次付清档显示“一次付清，无自动续费”。
     private func updatePerDayLine() {
         guard let pricePerDayLabel else { return }
         switch selectedPlan {
@@ -600,12 +600,7 @@ final class BearyPlusPageViewController: UIViewController {
             pricePerDayLabel.isAccessibilityElement = true
             let days: Decimal = selectedPlan == .monthly ? 30 : 365
             let daily = value / days
-            let dailyText: String
-            if (daily as NSDecimalNumber).doubleValue < 0.1 {
-                dailyText = NSLocalizedString("plus.paywall.per_day_under_dime", comment: "")
-            } else {
-                dailyText = String(format: NSLocalizedString("plus.paywall.per_day", comment: ""), formatPrice(daily, for: selectedPlan))
-            }
+            let dailyText = String(format: NSLocalizedString("plus.paywall.per_day", comment: ""), formatPrice(daily, for: selectedPlan))
             if selectedPlan == .yearly {
                 pricePerDayLabel.text = dailyText + " · " + NSLocalizedString("plus.plan.best_value", comment: "")
             } else {
