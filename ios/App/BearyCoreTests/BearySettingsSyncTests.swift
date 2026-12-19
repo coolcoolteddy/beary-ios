@@ -157,4 +157,18 @@ final class BearySettingsSyncTests: XCTestCase {
             BearySettingsBucketPlan.decide(owner: 7, target: -1, targetBucketExists: false, guestId: -1),
             .resetToDefaults)
     }
+
+    func testMergedSetLocalNewerWinsUnstampedExcluded() {
+        let merged = BearySettingsSyncMerge.mergedSet(
+            local: [entry(qualityKey, "original", 300), entry(autoplayKey, "false", 0)],
+            remote: [entry(qualityKey, "compressed", 200)])
+        XCTAssertEqual(merged, [entry(qualityKey, "original", 300)])
+    }
+
+    func testMergedSetEqualRemoteWinsAndUnknownFiltered() {
+        let merged = BearySettingsSyncMerge.mergedSet(
+            local: [entry(languageKey, "en", 100), entry("beary_biometric_lock_enabled", "true", 999)],
+            remote: [entry(languageKey, "zh", 100)])
+        XCTAssertEqual(merged, [entry(languageKey, "zh", 100)])
+    }
 }

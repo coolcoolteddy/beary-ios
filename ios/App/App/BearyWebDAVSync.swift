@@ -121,6 +121,8 @@ final class BearyWebDAVSync: BearySyncTransport {
     private var mediaPath: String { "\(backend.rootPath)/media" }
     /// profile-assets 全集单文件（头像／表情／评论记录，字节在 media/<sha>）。
     private var profileAssetsPath: String { "\(backend.rootPath)/profile-assets.json" }
+    /// 设置全集单文件（白名单键 per-key LWW，见 BearySettingsSyncMerge）。
+    private var settingsPath: String { "\(backend.rootPath)/settings.json" }
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限（原始资源数）：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -1948,6 +1950,67 @@ final class BearyWebDAVSync: BearySyncTransport {
                 return
             }
             self.pullProfileAssetsMedia(client: client, hashes: hashes, index: index + 1, completion: completion)
+        }
+    }
+
+    // MARK: - 设置腿
+
+    /// 设置交换（WebDAV／Dropbox 共用引擎）：GET settings.json
+    /// （404 即空集）-> 与本地按 mergedSet 合并（未打戳默认值不
+    /// 推、相等远端胜）-> 合并集与远端不同才 PUT -> 回合并集。
+    /// 客户端经加密装饰器，开启同步加密时文件自动加密、双读明文。
+    /// GET 解不出即整腿失败，不拿本地集覆盖远端。
+    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    client.get(path: self.settingsPath) { [weak self] getResult in
+                        guard let self else { return }
+                        let remote: [BearySettingsSyncEntry]
+                        switch getResult {
+                        case .success(let data):
+                            guard let decoded = try? self.decoder.decode(BearySettingsSyncList.self, from: data) else {
+                                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                    DecodingError.Context(codingPath: [], debugDescription: "webdav settings file does not decode")))))
+                                return
+                            }
+                            remote = decoded.settings
+                        case .failure(.notFound):
+                            remote = []
+                        case .failure(let error):
+                            completion(.failure(error))
+                            return
+                        }
+                        let merged = BearySettingsSyncMerge.mergedSet(local: local, remote: remote)
+                        let remoteMerged = BearySettingsSyncMerge.mergedSet(local: [], remote: remote)
+                        guard merged != remoteMerged else {
+                            completion(.success(merged))
+                            return
+                        }
+                        guard let data = try? self.encoder.encode(BearySettingsSyncList(settings: merged)) else {
+                            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                DecodingError.Context(codingPath: [], debugDescription: "webdav settings set does not encode")))))
+                            return
+                        }
+                        client.put(path: self.settingsPath, data: data, mimeType: "application/json", progress: nil) { putResult in
+                            switch putResult {
+                            case .success:
+                                completion(.success(merged))
+                            case .failure(let error):
+                                completion(.failure(error))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

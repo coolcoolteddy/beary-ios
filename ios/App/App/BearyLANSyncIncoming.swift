@@ -265,6 +265,25 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opSyncSettings:
+            guard let dicts = payload["settings"] as? [[String: Any]],
+                  let list = BearyLANJSON.decode(BearySettingsSyncList.self, from: ["settings": dicts]) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveSyncSettings(list.settings) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let merged):
+                    guard let dicts = BearyLANJSON.array(from: merged) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: ["settings": dicts], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
         case Self.opFetchProfileAsset:
             // 逐份拉表情／评论图字节：单份上限 8MB，base64 后仍在帧上限内；
             // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。

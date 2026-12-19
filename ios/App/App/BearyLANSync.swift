@@ -68,6 +68,7 @@ final class BearyLANSync: BearySyncTransport {
     static let opRestoreTrash = "restoreTrash"
     static let opSyncBookmarks = "syncBookmarks"
     static let opSyncProfileAssets = "syncProfileAssets"
+    static let opSyncSettings = "syncSettings"
     static let opFetchProfileAsset = "fetchProfileAsset"
     static let opMediaInit = "media-init"
     static let opMediaComplete = "media-complete"
