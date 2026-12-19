@@ -208,11 +208,157 @@ struct BearyCalendarDay {
     }
 }
 
+// MARK: - 节日正日角标（Li 2026-12-20 定：20pt 右上角标，只标正日）
+
+/// 时间线月历／周条节日角标判定：口径与年报 festivalDefs 同源（16 节日），
+/// 但只取正日一天、不取窗口（春节初一、国庆 10/1、圣诞 12/25 等）；
+/// 儿童节／亡灵节与圣诞装扮期不进月历，节日飘落口径不混入。
+/// 弱项三节（情人节／端午／重阳）现有表情 20pt 不可辨，暂缺视觉角标
+/// （等红心／粽子／菊花换图），emoteKey 为 nil；读屏仍报节日名。
+enum BearyCalendarFestivalBadge {
+    struct Badge {
+        /// 同日多节日全报（读屏按优先级拼名），视觉只贴最优先的一款。
+        var nameKeys: [String]
+        var emoteKey: String?
+    }
+
+    private struct Candidate {
+        var priority: Int
+        var nameKey: String
+        var emoteKey: String?
+    }
+
+    // Calendar 构造一次复用（configure 在主线程逐格调用）；结果按年月日缓存，
+    // 复用按钮反复配同一日期只查表，不重复农历换算。
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return calendar
+    }()
+    private static let chineseCalendar: Calendar = {
+        var calendar = Calendar(identifier: .chinese)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        return calendar
+    }()
+    private static let beijingCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        return calendar
+    }()
+    private static var cache: [Int: Badge] = [:]
+    private static var missCache: Set<Int> = []
+
+    static func badge(year: Int, month: Int, day: Int) -> Badge? {
+        let cacheKey = year * 10000 + month * 100 + day
+        if let cached = cache[cacheKey] { return cached }
+        if missCache.contains(cacheKey) { return nil }
+        let result = computeBadge(year: year, month: month, day: day)
+        if let result {
+            cache[cacheKey] = result
+        } else {
+            missCache.insert(cacheKey)
+        }
+        return result
+    }
+
+    /// 同日多节日优先级显式定表：农历强节日（春节／元宵／七夕／中秋）＞
+    /// 公历固定强节日 ＞ 复活节／指定星期节日 ＞ 弱项三节（无视觉角标，
+    /// 永不压制有角标的节日，如 2010-02-14 情人节撞春节、2020-10-01
+    /// 国庆撞中秋）；读屏报全同日节日名，视觉贴最优先一款。
+    private static func computeBadge(year: Int, month: Int, day: Int) -> Badge? {
+        var candidates: [Candidate] = []
+        // 公历固定日。
+        switch (month, day) {
+        case (1, 1):
+            candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.newyear", emoteKey: "clockstrikesmidnight"))
+        case (2, 14):
+            candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.valentine", emoteKey: nil))
+        case (4, 1):
+            candidates.append(Candidate(priority: 1, nameKey: "annual_report.festival.aprilfools", emoteKey: "bearjackinbox"))
+        case (10, 1):
+            candidates.append(Candidate(priority: 1, nameKey: "annual_report.festival.guoqing", emoteKey: "newyearfirework"))
+        case (10, 31):
+            candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.halloween", emoteKey: "pumpkin"))
+        case (12, 25):
+            candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.christmas", emoteKey: "christmastree"))
+        default:
+            break
+        }
+        // 指定周日／周四（母亲节 5 月第 2 个周日、父亲节 6 月第 3 个周日、
+        // 感恩节 11 月第 4 个周四）：星期由年月日唯一决定，走 UTC 公历算；
+        // 只在可能月份算，其余月份不碰日历。
+        if month == 5 || month == 6 || month == 11,
+           let date = utcCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
+            let weekday = utcCalendar.component(.weekday, from: date)
+            if month == 5, weekday == 1, (8...14).contains(day) {
+                candidates.append(Candidate(priority: 2, nameKey: "annual_report.festival.mothersday", emoteKey: "marigoldbloom"))
+            }
+            if month == 6, weekday == 1, (15...21).contains(day) {
+                candidates.append(Candidate(priority: 2, nameKey: "annual_report.festival.fathersday", emoteKey: "teapour"))
+            }
+            if month == 11, weekday == 5, (22...28).contains(day) {
+                candidates.append(Candidate(priority: 2, nameKey: "annual_report.festival.thanksgiving", emoteKey: "persimmononbranch"))
+            }
+        }
+        // 复活节（Computus，与年报 easterDayNumber 同算法；只在 3／4 月算）。
+        if month == 3 || month == 4 {
+            let a = year % 19
+            let b = year / 100
+            let c = year % 100
+            let d = b / 4
+            let e = b % 4
+            let f = (b + 8) / 25
+            let g = (b - f + 1) / 3
+            let h = (19 * a + b - d - g + 15) % 30
+            let i = c / 4
+            let k = c % 4
+            let l = (32 + 2 * e + 2 * i - h - k) % 7
+            let m = (a + 11 * h + 22 * l) / 451
+            if month == (h + l - 7 * m + 114) / 31, day == ((h + l - 7 * m + 114) % 31) + 1 {
+                candidates.append(Candidate(priority: 2, nameKey: "emote_picker.festival.easter", emoteKey: "paintedeasteregg"))
+            }
+        }
+        // 农历正日：目标公历日按北京时间换农历月日（闰月不算，与年报同口径）；
+        // 4 月与 12 月不可能落农历节日正日，跳过换算。
+        if month != 4, month != 12,
+           let date = beijingCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
+            let comps = chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: date)
+            if comps.isLeapMonth != true, let lunarMonth = comps.month, let lunarDay = comps.day {
+                switch (lunarMonth, lunarDay) {
+                case (1, 1):
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.spring", emoteKey: "lantern"))
+                case (1, 15):
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.lantern", emoteKey: "rabbitpaperlantern"))
+                case (5, 5):
+                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.duanwu", emoteKey: nil))
+                case (7, 7):
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.qixi", emoteKey: "milkywaytwoshores"))
+                case (8, 15):
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.midautumn", emoteKey: "splitmooncake"))
+                case (9, 9):
+                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.chongyang", emoteKey: nil))
+                default:
+                    break
+                }
+            }
+        }
+        guard !candidates.isEmpty else { return nil }
+        let sorted = candidates.sorted { $0.priority < $1.priority }
+        return Badge(nameKeys: sorted.map { $0.nameKey },
+                     emoteKey: sorted.first { $0.emoteKey != nil }?.emoteKey)
+    }
+}
+
 // MARK: - 日历格子按钮（数字圆 30 + 标记行 13，格高 44；320pt 宽下格宽仍是既有例外）
 
 final class BearyCalendarDayButton: UIButton {
     private let numberLabel = UILabel()
     private let markView = BearyCalendarMarkView()
+    /// 节日角标垫底圆：页面底色圆盘把角标与选中橙圈切开一圈细缝，
+    /// 角标本体（BearyEmoteView 静态帧）按 key 复用时整只替换。
+    private let festivalBadgeBackdrop = UIView()
+    private var festivalBadgeView: BearyEmoteView?
+    private var festivalBadgeKey: String?
     private(set) var dayValue: BearyCalendarDay?
 
     override init(frame: CGRect) {
@@ -230,8 +376,14 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.adjustsFontSizeToFitWidth = true
         numberLabel.minimumScaleFactor = 0.7
         markView.translatesAutoresizingMaskIntoConstraints = false
+        festivalBadgeBackdrop.backgroundColor = BearyColors.bg
+        festivalBadgeBackdrop.isHidden = true
+        festivalBadgeBackdrop.isUserInteractionEnabled = false
+        festivalBadgeBackdrop.isAccessibilityElement = false
+        festivalBadgeBackdrop.accessibilityElementsHidden = true
         addSubview(numberLabel)
         addSubview(markView)
+        addSubview(festivalBadgeBackdrop)
         NSLayoutConstraint.activate([
             numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1), // beary-lint: allow
             numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -270,6 +422,38 @@ final class BearyCalendarDayButton: UIButton {
         super.layoutSubviews()
         // 第 25 项：圆角随圆边长走（默认 30 边 → 15，与原固定值一致）。
         numberLabel.layer.cornerRadius = min(numberLabel.bounds.width, numberLabel.bounds.height) / 2
+        layoutFestivalBadge()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 大字号 AX 档隐藏角标保数字（读屏仍报节日名，见 configure）。
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            setNeedsLayout()
+        }
+    }
+
+    /// 角标落位：数字圆右上角，尺寸按格宽自适应（41pt 格 18、53pt 格 20、
+    /// iPad 上限 24）；中心钳在本格内，首尾格不被视口裁切、不探邻格；
+    /// 顶边贴格顶，不探进上一行。不动格高与篇数点行。
+    private func layoutFestivalBadge() {
+        guard let badgeView = festivalBadgeView, bounds.width > 0 else {
+            festivalBadgeBackdrop.isHidden = true
+            return
+        }
+        let hidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        badgeView.isHidden = hidden
+        festivalBadgeBackdrop.isHidden = hidden
+        guard !hidden else { return }
+        let size = min(24, max(18, bounds.width * 0.38))
+        let circleRadius = min(numberLabel.bounds.width, numberLabel.bounds.height) / 2
+        // 钳制含垫底圆外扩的 1.5pt：首尾格背景边不被视口裁、顶行不探上一行。
+        var centerX = numberLabel.frame.midX + circleRadius * 0.7071
+        centerX = min(centerX, bounds.width - size / 2 - 1.5)
+        centerX = max(centerX, size / 2 + 1.5)
+        badgeView.frame = CGRect(x: centerX - size / 2, y: 1.5, width: size, height: size)
+        festivalBadgeBackdrop.frame = badgeView.frame.insetBy(dx: -1.5, dy: -1.5)
+        festivalBadgeBackdrop.layer.cornerRadius = festivalBadgeBackdrop.bounds.width / 2
     }
 
     func configure(day: BearyCalendarDay) {
@@ -278,6 +462,17 @@ final class BearyCalendarDayButton: UIButton {
         // 淡入、圈瞬现，两者时钟不一致显拖沓。
         numberLabel.alpha = 1
         numberLabel.text = String(day.day)
+        // 节日角标：写过才标，今天是节日没写也标（可新建），空日／未来日／
+        // 跨月占位格不标。读屏合并报日期＋节日名＋篇数（弱项三节无视觉
+        // 角标也报节日名，同日多节日全报）；大字号 AX 档视觉隐藏角标，
+        // 读屏口径不变。
+        let festivalBadge = (!day.isOffMonth && !day.isFuture && (day.published + day.unpublished > 0 || day.isToday))
+            ? BearyCalendarFestivalBadge.badge(year: day.year, month: day.month, day: day.day)
+            : nil
+        let festivalNames = festivalBadge?.nameKeys
+            .map { NSLocalizedString($0, comment: "") }
+            .joined(separator: NSLocalizedString("timeline.calendar.festival_name_separator", comment: ""))
+        updateFestivalBadge(emoteKey: festivalBadge?.emoteKey)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
         // 见下）、选中态被 isOffMonth 分支压掉、且 isEnabled=false，
@@ -288,8 +483,18 @@ final class BearyCalendarDayButton: UIButton {
             accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_other_month_accessibility", comment: ""), day.month, day.day)
         } else if !day.dataLoaded {
             accessibilityLabel = day.dataFailed ? String(format: NSLocalizedString("timeline.calendar.day_load_failed_accessibility", comment: ""), day.month, day.day) : String(format: NSLocalizedString("timeline.calendar.day_loading_accessibility", comment: ""), day.month, day.day)
+            if let festivalNames {
+                accessibilityLabel = (accessibilityLabel ?? "") + String(
+                    format: NSLocalizedString("timeline.calendar.festival_suffix", comment: ""), festivalNames)
+            }
         } else if day.published + day.unpublished > 0 {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
+            if let festivalNames {
+                accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_day_accessibility", comment: ""), day.month, day.day, festivalNames, day.published + day.unpublished)
+            } else {
+                accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
+            }
+        } else if let festivalNames {
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_no_diary_accessibility", comment: ""), day.month, day.day, festivalNames)
         } else {
             accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_no_diary_accessibility", comment: ""), day.month, day.day)
         }
@@ -340,6 +545,26 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         }
+    }
+    /// 角标视图按 key 换装：同 key 复用不动，异 key 整只替换
+    /// （静态帧不播动画，减动效天然一致）；无角标摘掉不留残影。
+    private func updateFestivalBadge(emoteKey: String?) {
+        if festivalBadgeKey == emoteKey {
+            return
+        }
+        festivalBadgeKey = emoteKey
+        festivalBadgeBackdrop.isHidden = true
+        festivalBadgeView?.removeFromSuperview()
+        festivalBadgeView = nil
+        if let emoteKey {
+            let badgeView = BearyEmoteView(key: emoteKey, animated: false)
+            badgeView.isUserInteractionEnabled = false
+            badgeView.isAccessibilityElement = false
+            badgeView.accessibilityElementsHidden = true
+            addSubview(badgeView)
+            festivalBadgeView = badgeView
+        }
+        setNeedsLayout()
     }
 }
 
