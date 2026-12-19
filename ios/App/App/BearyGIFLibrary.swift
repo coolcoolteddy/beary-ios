@@ -86,12 +86,17 @@ enum BearyGIFLibrary {
         completion?(.loaded(cachedKeys(accountId: bucket)))
     }
 
-    enum AddResult { case added, alreadyAdded, full, notViewable, failed }
+    /// deletedBefore：这张以前删过、墓碑恒胜加不回来，与「已在库」
+    /// 分开报，调用方提示 emoji.add.deleted_before，不再误报
+    /// 「已添加」却在库里找不到（专家 r3 第 8 位）。墓碑恢复口径
+    /// 未定，本支只区分文案、不动防复活语义。
+    enum AddResult { case added, alreadyAdded, deletedBefore, full, notViewable, failed }
 
     private static func mapOutcome(_ outcome: BearyProfileAssetsStore.EmojiAddOutcome) -> AddResult {
         switch outcome {
         case .added: return .added
-        case .alreadyAdded, .tombstoned: return .alreadyAdded
+        case .alreadyAdded: return .alreadyAdded
+        case .tombstoned: return .deletedBefore
         case .full: return .full
         }
     }
