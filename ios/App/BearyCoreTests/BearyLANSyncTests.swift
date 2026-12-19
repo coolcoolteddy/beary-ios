@@ -160,6 +160,12 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         lock.unlock()
         completion(.success(merged))
     }
+
+    // 头像腿已进组合态：替身成功回包（原样回调用方全集），
+    // 否则默认失败会把整轮组合态压成失败、永不到已同步。
+    func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
+        completion(.success((set: set, avatarData: avatarData)))
+    }
 }
 
 // MARK: - Tests

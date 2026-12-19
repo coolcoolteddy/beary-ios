@@ -37,6 +37,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         // 审计动效组：启动时后台预热全部 11 音，首次播放不走主线程文件 IO。
         // 第三轮审计 14：音效关闭时不预热（门控在 BearySoundPlayer.prewarmAll 内）。
+        // 同步精简：设置腿经钩子接整轮入口（设置同步文件不在
+        // 测试 target 里，BearyEntrySync 不能直引）；路已由入口定死。
+        BearyEntrySync.onKickSettingsLeg = { accountId, road in
+            BearySettingsSync.shared.kickIfNeeded(userId: accountId, road: road)
+        }
+        BearyEntrySync.onAbandonStuckSettingsLeg = { runId in
+            BearySettingsSync.shared.abandonStuckRun(runId: runId)
+        }
         BearySoundPlayer.prewarmAll()
         // 审计四轮 16：启动时清掉过期导出临时文件（只认 teddyhn-data-
         // 前缀、只清超过 24 小时的，中途退出残留兜底；分享收起即删仍是主路径）。
