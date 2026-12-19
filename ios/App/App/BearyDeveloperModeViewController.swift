@@ -121,13 +121,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.account_section", comment: ""), rows: [
-            switchRow(title: NSLocalizedString("devmode.guest_preview", comment: ""), detail: NSLocalizedString("devmode.guest_preview_detail", comment: ""), isOn: BearyDevPreviewState.guestPreview) { isOn in
-                BearyDevPreviewState.guestPreview = isOn
-                BearyDeveloperMode.shared.postChange(kind: "account")
-            },
-        ]))
-
         // 定位诊断（2026-12-14 街道不准修）：最近一次定位的模式/结算路径/误差。
         let locationLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         locationLabel.text = BearyLocationDiagnostics.lastSummary
@@ -192,18 +185,12 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             actionRow(title: NSLocalizedString("devmode.trigger.soft_update", comment: "")) { [weak self] in
                 self?.triggerSoftUpdate()
             },
-            actionRow(title: NSLocalizedString("devmode.trigger.maintenance", comment: "")) { [weak self] in
-                self?.triggerToast(key: "common.feature_maintenance")
-            },
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_plus", comment: ""), rows: [
             switchRow(title: NSLocalizedString("devmode.trigger.plus_downgrade", comment: ""), detail: NSLocalizedString("devmode.trigger.plus_downgrade_detail", comment: ""), isOn: BearyDevPreviewState.plusDowngradePreview) { isOn in
                 BearyDevPreviewState.plusDowngradePreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "plus")
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.restore_failed", comment: "")) { [weak self] in
-                self?.triggerToast(key: "plus.restore.failed")
             },
             actionRow(title: NSLocalizedString("devmode.trigger.plus_gate", comment: "")) { [weak self] in
                 self?.triggerPlusGate()
@@ -226,9 +213,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             switchRow(title: NSLocalizedString("devmode.trigger.conflict", comment: ""), isOn: BearyDevPreviewState.conflictPreview) { [weak self] isOn in
                 BearyDevPreviewState.conflictPreview = isOn
                 if isOn { self?.presentConflicts() }
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.device_only_delete_failed", comment: "")) { [weak self] in
-                self?.triggerToast(key: "vault.device_only.remote_purge_failed")
             },
             actionRow(title: NSLocalizedString("devmode.trigger.snapshot", comment: "")) { [weak self] in
                 self?.triggerSnapshot()
@@ -262,30 +246,9 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_account", comment: ""), rows: [
-            actionRow(title: NSLocalizedString("devmode.trigger.notification_denied", comment: "")) { [weak self] in
-                self?.triggerToast(key: "local_notifications.permission_denied_toast")
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.banned", comment: "")) { [weak self] in
-                self?.triggerToast(key: "account.switch.banned")
-            },
-        ]))
-
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_failure", comment: ""), rows: [
-            actionRow(title: NSLocalizedString("devmode.trigger.import_failed", comment: "")) { [weak self] in
-                self?.triggerToast(key: "settings.import.empty")
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.export_failed", comment: "")) { [weak self] in
-                self?.triggerToast(key: "settings.export.failed_retry")
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.transcript_failed", comment: "")) { [weak self] in
-                self?.triggerToast(key: "transcript.failed_toast")
-            },
             actionRow(title: NSLocalizedString("devmode.trigger.location_denied", comment: "")) { [weak self] in
                 self?.triggerLocationDenied()
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.mic_denied", comment: "")) { [weak self] in
-                self?.triggerToast(key: "composer.voice.mic_denied")
             },
             switchRow(title: NSLocalizedString("devmode.trigger.draft_corrupt", comment: ""), isOn: BearyDevPreviewState.draftCorruptPreview) { [weak self] isOn in
                 BearyDevPreviewState.draftCorruptPreview = isOn

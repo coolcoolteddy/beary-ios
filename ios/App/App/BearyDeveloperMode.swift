@@ -124,7 +124,7 @@ final class BearyDeveloperMode {
     // MARK: - 假日记（仅内存）
 
     /// 1000 篇假日记：id 一律 "dev-fake-xxxx"（确定性编号，重拉不抖动 diff），
-    /// createdAt 按天递减；作者取当前用户；公开态。只写内存模型，不写磁盘。
+    /// createdAt 按天递减；作者取当前用户。只写内存模型，不写磁盘。
     func makeFakeEntries(count: Int) -> [Entry] {
         let nowMs = Date.nowMs
         let me = SessionManager.shared.currentUser
@@ -136,8 +136,6 @@ final class BearyDeveloperMode {
             e.content = "开发者模式假日记 \(i + 1)（仅内存预览，退出即清）"
             e.createdAt = nowMs - i * 86_400_000
             e.publishedAt = e.createdAt
-            e.isPublic = true
-            e.visibility = "public"
             e.isMine = true
             return e
         }
@@ -157,8 +155,6 @@ final class BearyDeveloperMode {
         }
         // 假篇时间戳按北京午夜造，月日须按北京算才对得上（v28 §二按各篇时区匹配）。
         e.tzName = "Asia/Shanghai"
-        e.isPublic = true
-        e.visibility = "public"
         e.isMine = true
         return e
     }

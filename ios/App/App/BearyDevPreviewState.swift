@@ -66,12 +66,6 @@ enum BearyDevPreviewState {
     /// -BearyScreenshotSeed 启动参数在位时填，平时 nil。
     static var screenshotSeedMeJSON: String?
 
-    // MARK: - 账号 / 关系速切（只改显示）
-
-    /// 游客预览（仅内存）：只拦 showPage 的进页门，不碰 SessionManager。
-    /// 只能复现“页进不去 + 弹登录门”；页内仍是登录态。
-    static var guestPreview = false
-
     // MARK: - 假数据预览（只放内存）
 
     /// 那年今日假数据预览（仅内存）：无往年日记时也亮一张假卡。
@@ -143,7 +137,6 @@ enum BearyDevPreviewState {
         fakeDay = nil
         fontScale = 1.0
         networkSimulation = .normal
-        guestPreview = false
         pastDayPreview = false
         pastSelfDeliveryPreview = false
         fakePastSelfChainId = nil
