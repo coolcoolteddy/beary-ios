@@ -111,6 +111,10 @@ enum BearyDiaryImport {
         /// 全局解压预算被触顶（总量／条目／嵌套层数）：有篇也须明说
         /// 有内容因超限未导入，不静默失败（2026-12-19 Li 定）。
         var budgetExceeded: Bool = false
+        /// ZIP 解压不完整（中央目录损坏／单条目解压或写盘失败被跳过／
+        /// 临时目录建不出来）：认出的只是部分，须明说有内容没解开，
+        /// 不静默当整包成功（专家 r3 第 19 位主要）。
+        var extractionIncomplete: Bool = false
 
         func cleanupTempFiles() {
             if let tempDirectory = tempDirectory {
@@ -165,6 +169,9 @@ enum BearyDiaryImport {
         private(set) var remainingBytes = BearyDiaryImport.maxZipTotalBytes
         private(set) var remainingEntries = BearyDiaryImport.maxZipEntries
         private(set) var exceeded = false
+        /// 解压不完整标记（损坏／单条目失败／临时目录失败），与超限
+        /// 分开记：提示文案不同（损坏或空间不足 vs 太大）。
+        private(set) var incomplete = false
 
         /// 预留条目额度：整层条目数超剩余额度即触顶、整层不解。
         func reserveEntries(_ count: Int) -> Bool {
@@ -181,17 +188,29 @@ enum BearyDiaryImport {
 
         func commit(bytes: Int) { remainingBytes -= bytes }
         func markExceeded() { exceeded = true }
+        func markIncomplete() { incomplete = true }
 
         /// 嵌套候选试解失败、临时目录已删时退还其额度：峰值口径，
         /// 不让已清理的候选占后续候选的预算。
-        struct Snapshot { var bytes: Int; var entries: Int; var exceeded: Bool }
+        struct Snapshot { var bytes: Int; var entries: Int; var exceeded: Bool; var incomplete: Bool }
         func snapshot() -> Snapshot {
-            Snapshot(bytes: remainingBytes, entries: remainingEntries, exceeded: exceeded)
+            Snapshot(bytes: remainingBytes, entries: remainingEntries,
+                     exceeded: exceeded, incomplete: incomplete)
         }
         func restore(_ snapshot: Snapshot) {
             remainingBytes = snapshot.bytes
             remainingEntries = snapshot.entries
             exceeded = snapshot.exceeded
+            incomplete = snapshot.incomplete
+        }
+
+        /// 嵌套候选失败退还额度、但不退还不完整标记：损坏事实保留
+        /// 提示，候选占的字节／条目额度还回去，不顶掉后续候选
+        /// （DeepSeek 复核必须修）。
+        func restoreKeepingIncomplete(_ snapshot: Snapshot) {
+            let flag = incomplete
+            restore(snapshot)
+            if flag { incomplete = true }
         }
     }
     /// 非 ZIP 单文件（.md／.json／.csv 等文本）整份读入的上限：超过
@@ -298,12 +317,14 @@ enum BearyDiaryImport {
         return finishParseZip(extraction, budget: budget)
     }
 
-    /// 超限且一篇没认出时也回一个空结果带标记，调用方据此明说
-    /// 「文件过大／嵌套太深」，不落到笼统的「没有认出日记」。
+    /// 超限／解压不完整且一篇没认出时也回一个空结果带标记，调用方
+    /// 据此明说「文件过大／嵌套太深」或「压缩包可能损坏」，不落到
+    /// 笼统的「没有认出日记」。
     private static func budgetExceededResult(_ budget: ZipBudget) -> ParseResult? {
-        guard budget.exceeded else { return nil }
+        guard budget.exceeded || budget.incomplete else { return nil }
         return ParseResult(kind: .generic, entries: [], skippedEntries: 0,
-                           skippedMedia: 0, budgetExceeded: true)
+                           skippedMedia: 0, budgetExceeded: budget.exceeded,
+                           extractionIncomplete: budget.incomplete)
     }
 
     /// 解压产物收尾：认出结果带上临时目录交给调用方清理；认不出立即
@@ -315,6 +336,7 @@ enum BearyDiaryImport {
         }
         result.tempDirectory = extraction.tempDirectory
         result.budgetExceeded = budget.exceeded
+        result.extractionIncomplete = budget.incomplete
         return result
     }
 
@@ -482,8 +504,9 @@ enum BearyDiaryImport {
                 extraction = nil
             }
             guard let extraction = extraction else {
-                // 整层超限不退还标记：明说超限，不再试其余候选掩盖。
-                if !budget.exceeded { budget.restore(snapshot) }
+                // 整层超限不退还（既有口径）；解压不完整只保留标记、
+                // 额度退还，不让损坏候选顶掉后续候选。
+                if !budget.exceeded { budget.restoreKeepingIncomplete(snapshot) }
                 continue
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
@@ -492,7 +515,7 @@ enum BearyDiaryImport {
                 return nested
             }
             try? FileManager.default.removeItem(at: extraction.tempDirectory)
-            if !budget.exceeded { budget.restore(snapshot) }
+            if !budget.exceeded { budget.restoreKeepingIncomplete(snapshot) }
         }
         return nil
     }
@@ -1878,13 +1901,21 @@ enum BearyDiaryImport {
             let tempDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
             guard (try? FileManager.default.createDirectory(
-                at: tempDirectory, withIntermediateDirectories: true)) != nil else { return nil }
+                at: tempDirectory, withIntermediateDirectories: true)) != nil else {
+                // 临时目录建不出来（多半空间不足）：置不完整标记，
+                // 调用方明说，不与未识别格式混为一谈。
+                budget.markIncomplete()
+                return nil
+            }
             var out: [FileEntry] = []
             for index in 0..<totalEntries {
                 // 中央目录本身坏了无法再同步：已解出的照常返回，一份
                 // 没有才判死（临时目录一并删）。
                 guard let header = access.read(offset: offset, count: 46),
                       readUInt32(header, at: 0) == 0x02014B50 else {
+                    // 目录中途损坏：已解出的照常返回，但置不完整标记，
+                    // 调用方先明说有内容没解开，不静默部分导入。
+                    budget.markIncomplete()
                     if out.isEmpty {
                         try? FileManager.default.removeItem(at: tempDirectory)
                         return nil
@@ -1928,6 +1959,9 @@ enum BearyDiaryImport {
                 guard compressedSize64 <= UInt64(Int.max),
                       uncompressedSize64 <= UInt64(Int.max),
                       localHeaderOffset64 <= UInt64(Int.max) else {
+                    // 尺寸／偏移字段离谱（损坏或伪造）：跳该条目并置
+                    // 不完整标记，不静默少内容。
+                    budget.markIncomplete()
                     offset += 46 + nameLength + extraLength + commentLength
                     continue
                 }
@@ -1936,6 +1970,7 @@ enum BearyDiaryImport {
                 let localHeaderOffset = Int(localHeaderOffset64)
                 guard let nameData = access.read(offset: offset + 46, count: nameLength),
                       let rawName = decodeEntryName(nameData) else {
+                    budget.markIncomplete()
                     if out.isEmpty {
                         try? FileManager.default.removeItem(at: tempDirectory)
                         return nil
@@ -1959,6 +1994,9 @@ enum BearyDiaryImport {
                     access: access, localHeaderOffset: localHeaderOffset, method: method,
                     compressedSize: compressedSize, uncompressedSize: uncompressedSize,
                     to: fileURL) else {
+                    // 单条目解压／写盘失败（损坏或磁盘满）：跳该文件
+                    // 并置不完整标记，调用方明说，不静默少内容。
+                    budget.markIncomplete()
                     try? FileManager.default.removeItem(at: fileURL)
                     continue
                 }
