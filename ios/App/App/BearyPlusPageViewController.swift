@@ -1189,7 +1189,9 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// CTA 下的续费行（跟选中套餐变；已开通只留取消提示；
-    /// 商品未拉到时只写续费口径、不带价格）。
+    /// 商品未拉到时只写续费口径、不带价格）。订阅档第二行写明
+    /// 到期后已有日记仍保留在本机（2026-12-19 Li 定版 v5），
+    /// 永久档无到期概念、不加这一行。
     private func updateRenewNote() {
         guard !isPlusValue else {
             renewNoteLabel.text = NSLocalizedString("plus.cancel_note", comment: "")
@@ -1197,11 +1199,13 @@ final class BearyPlusPageViewController: UIViewController {
         }
         switch selectedPlan {
         case .monthly, .yearly:
+            let renewText: String
             if let priceText = priceText(for: selectedPlan, useEffective: false) {
-                renewNoteLabel.text = String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
+                renewText = String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
             } else {
-                renewNoteLabel.text = NSLocalizedString("plus.plans.renew_note", comment: "")
+                renewText = NSLocalizedString("plus.plans.renew_note", comment: "")
             }
+            renewNoteLabel.text = renewText + "\n" + NSLocalizedString("plus.paywall.data_retention_note", comment: "")
         case .lifetime:
             // 卡内已写「一次付清 · 永久使用／无自动续费」，底部只留档位＋价不重复。
             if let display = regularPrice(for: .lifetime)?.display {
