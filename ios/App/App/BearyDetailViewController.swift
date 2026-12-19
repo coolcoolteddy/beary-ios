@@ -519,9 +519,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 不加头像；2026-12-09 Li 定加发图钮，GIF 钮仍不加；键盘顶起时底约束跟键盘顶边走）。
     let commentReplyBar = UIView()
     /// 输入胶囊玻璃层：官方液态玻璃包住预览区＋输入行＋发送钮
-    /// （2026-12-16 Li 定图片与发送都进胶囊、胶囊改液态玻璃不自绘）；
-    /// 中性 tint 与底栏同款，深浅两色都可读；输入框本身透明。
-    let commentCapsuleBackgroundView = BearyGlass.effectView(tint: BearyGlass.neutralTint, capsule: true)
+    /// （2026-12-16 Li 定图片与发送都进胶囊、胶囊改液态玻璃不自绘）。
+    /// 2026-12-20 Li 选 A 版：无 tint 玻璃（与返回玻璃圆同材质）——
+    /// 中性 tint 是 bg 色 52%，浮在同色页面上压掉玻璃亮度、胶囊比
+    /// 背景还黑；低版本／减透明度回退 secondarySystemFill 保对比。
+    /// 输入框本身透明。
+    let commentCapsuleBackgroundView = BearyGlass.effectView(capsule: true, fallbackFill: .secondarySystemFill)
     /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
     var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
