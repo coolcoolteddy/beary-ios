@@ -11,21 +11,15 @@ private enum BearyChromeDrawerMetrics {
     /// 推翻 12-14 卡片档 28）；右移后首页左上／左下同半径同圆心，
     /// 页／顶栏／底栏／罩层走同一条轮廓遮罩（SE 方角屏为 0）。
     static var edgeRadius: CGFloat { BearyScreenCornerRadius.current }
-    /// 交界柔影模糊半径（pt）：影子沿左缘圆角轮廓投，不再是直竖渐变带
-    /// （旧版 16pt 直带＋竖直描线，Li 同报「还有这直线」）。
-    static let edgeShadowRadius: CGFloat = 18
-    /// 交界柔影全开时不透明度（随进度乘 alpha）。
-    static let edgeShadowAlpha: Float = 0.16
+    // 交界描线与柔影已删（Li 2026-12-19「没裁干净」）：描线在弧外留
+    // 浅色弧形残边、柔影把弧外抽屉底压成异色方块；弧外只露抽屉底色，
+    // 分界靠遮罩切口与罩层明暗差。
     /// 抽屉全开时首页罩层 alpha（Li 2026-12-14 定 v6）：深色白层
     /// 0.05 提亮（旧 0.11 太白洗淡，底 #0B0B0D 约抬到 #171719、
     /// 卡片约 #232326，与负一屏仍差一档）；浅色黑层 0.10 压暗，
     /// 首页退后、负一屏浮前。alpha 随进度乘，深浅互斥。
     static let homeLightenAlphaDark: CGFloat = 0.01
     static let homeDimAlphaLight: CGFloat = 0.10
-    /// 交界曲边描线宽（pt）：浅色抽屉与首页同为白底，圆角切口露出的
-    /// 仍是同色，只靠裁切看不见曲线（Li 2026-12-13 真机「圆角还是
-    /// 没有」）；沿首页左缘弯角描一根 line 色细线，深浅色都显形。
-    static let edgeStrokeWidth: CGFloat = 1
     /// 首页统一轮廓遮罩的 layer 名（认领自有遮罩、与层自有遮罩区分）。
     static let homeMaskName = "bearyDrawerHomeMask"
 }
@@ -59,6 +53,15 @@ extension BearyChromeViewController {
         if let bottom = bottomSegmented {
             applyDrawerContentCorner(bottom, corners: [.layerMinXMaxYCorner])
         }
+        // 悬浮＋与积雪层此前只跟位移不挂统一轮廓遮罩：抽屉开合中途
+        // 雪堆横跨首页左缘伸进负一屏（Li 2026-12-19 真机左下圆角
+        // 没裁干净）。同挂统一遮罩，随首页一起裁、不越界。
+        if let fab = composeFabButton {
+            applyDrawerContentCorner(fab, corners: [.layerMinXMaxYCorner])
+        }
+        for cap in christmasSnowCaps {
+            applyDrawerContentCorner(cap, corners: [.layerMinXMaxYCorner])
+        }
         // 底栏渐变模糊垫全宽贴底边，旧版只跟移不挂统一轮廓遮罩：
         // 抽屉打开时垫的左下仍是方角，灰色模糊填满下弯角外侧、
         // 左缘竖直贯穿到屏底（Li 2026-12-18 真机「下方圆角还有
@@ -82,8 +85,6 @@ extension BearyChromeViewController {
         for cap in christmasSnowCaps {
             cap.transform = bottomTransform
         }
-        drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
-        drawerEdgeShadowView?.alpha = drawerSlideProgress
         // 罩层随内容右移（左缘贴内容左缘，不盖抽屉）、alpha 绑进度：
         // 深色白提亮 0.05、浅色黑压暗 0.10（Li 2026-12-14 定 v6）；
         // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 恢复。
@@ -92,15 +93,6 @@ extension BearyChromeViewController {
             ? BearyChromeDrawerMetrics.homeLightenAlphaDark
             : BearyChromeDrawerMetrics.homeDimAlphaLight
         drawerHomeLightenView?.alpha = drawerSlideProgress * veilAlpha
-        // 曲边描线随内容同位移、alpha 绑进度；恒置最前（提亮层之上，
-        // 免得深色提亮把线洗淡），关着 alpha 0 不显形。
-        if let stroke = drawerEdgeStrokeView {
-            stroke.transform = CGAffineTransform(translationX: dx, y: 0)
-            stroke.alpha = drawerSlideProgress * 0.7
-            if view.subviews.last !== stroke {
-                view.bringSubviewToFront(stroke)
-            }
-        }
         // 横幅（开发者／离线）是全宽首页层，旧版不跟移、不裁角：抽屉开着
         // 时横幅仍贴屏左盖住负一屏顶部。同口径跟移＋统一轮廓遮罩。
         for banner in [devBannerView, offlineBannerView] {
@@ -146,8 +138,16 @@ extension BearyChromeViewController {
                              y: view.center.y - view.bounds.height / 2)
         let rect = CGRect(x: -origin.x, y: -origin.y, width: host.width, height: host.height)
         let radius = BearyChromeDrawerMetrics.edgeRadius
-        // 已有自有遮罩的层（如渐进模糊垫的渐变遮罩）不覆盖：把轮廓遮罩
-        // 挂到其 mask 的 mask 上，两层遮罩取交集。
+        // 渐进模糊垫不走遮罩套遮罩：毛玻璃 backdrop 不认子遮罩，
+        // 左下弯角外仍填满黑色方角（Li 2026-12-19 真机）。弯角切口
+        // 直接烘进垫自身渐变遮罩的 alpha（单层遮罩已实证能裁整棵
+        // 子树），与页同弧同圆心。
+        if let pad = view as? BearyProgressiveBlurView {
+            pad.setDrawerCornerCut(radius: radius, hostSize: host.size, originInHost: origin)
+            return
+        }
+        // 已有自有遮罩的层不覆盖：把轮廓遮罩挂到其 mask 的 mask 上，
+        // 两层遮罩取交集。
         let shape: CAShapeLayer
         if let existing = view.layer.mask, existing.name != BearyChromeDrawerMetrics.homeMaskName {
             shape = (existing.mask as? CAShapeLayer) ?? CAShapeLayer()
@@ -189,20 +189,6 @@ extension BearyChromeViewController {
         drawer.didMove(toParent: self)
         // 抽屉在内容下面：视图沉底（bringChromeToFront 里同样沉底，页切换不翻上来）。
         view.sendSubviewToBack(drawer.view)
-        // 抽屉与内容交界的柔影：贴内容左缘，随内容平移；关着时 alpha 0。
-        let shadow = makeDrawerEdgeShadowView()
-        view.insertSubview(shadow, aboveSubview: drawer.view)
-        // 约束必须在入层级后激活：未入层级就激活与宿主 view 的锚点约束，
-        // Auto Layout 找不到共同祖先会抛异常（139 启动即崩，iOS 27.3 实证）。
-        // 柔影层与宿主同尺寸：shadowPath 是首页左缘圆角轮廓，影子沿弧投；
-        // 随内容右移（applyChromeContentTransforms），关着 alpha 0。
-        NSLayoutConstraint.activate([
-            shadow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            shadow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            shadow.topAnchor.constraint(equalTo: view.topAnchor),
-            shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        drawerEdgeShadowView = shadow
         // 首页罩层（深色提亮／浅色压暗）：全屏盖在内容（页＋顶/底栏＋FAB）之上，
         // 打开时兼作右侧拦截层挡内容触摸（见 applyChromeContentTransforms），
         // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色黑，深浅切换
@@ -225,21 +211,6 @@ extension BearyChromeViewController {
             lighten.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerHomeLightenView = lighten
-        // 交界曲边描线：全屏尺寸随内容右移，路径只描左缘两弯角
-        // （见 BearyDrawerEdgeStrokeView）；不挡触摸，alpha 由
-        // applyChromeContentTransforms 按进度设，关着时 0。
-        let stroke = BearyDrawerEdgeStrokeView()
-        stroke.translatesAutoresizingMaskIntoConstraints = false
-        stroke.isUserInteractionEnabled = false
-        stroke.alpha = 0
-        view.addSubview(stroke)
-        NSLayoutConstraint.activate([
-            stroke.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stroke.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stroke.topAnchor.constraint(equalTo: view.topAnchor),
-            stroke.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        drawerEdgeStrokeView = stroke
         var drawerWasOpen = false
         drawer.onOpenStateChanged = { [weak self] isOpen in
             guard let self = self else { return }
@@ -293,16 +264,6 @@ extension BearyChromeViewController {
         // 首页统一轮廓遮罩常驻（见 applyDrawerContentCorner），装好先挂一次；
         // 此后进度／布局变化时 applyChromeContentTransforms 逐层刷新路径。
         applyChromeContentTransforms()
-    }
-
-    /// 交界柔影：沿首页左缘圆角轮廓投影（见 BearyDrawerEdgeShadowView）；alpha 0 起。
-    private func makeDrawerEdgeShadowView() -> UIView {
-        let shadow = BearyDrawerEdgeShadowView()
-        shadow.translatesAutoresizingMaskIntoConstraints = false
-        shadow.isUserInteractionEnabled = false
-        shadow.alpha = 0
-        // 约束不在此处激活：shadow 尚未入层级，见 installTimelineDrawerIfNeeded。
-        return shadow
     }
 
     /// 内容左滑收抽屉时，时间线表的竖滑手势须等收抽屉手势先败——否则表
@@ -370,89 +331,5 @@ extension BearyChromeViewController {
     /// 点时间线收抽屉（点按不落到底层控件，见 closeTap 的放行条件）。
     @objc func didTapDrawerContent() {
         timelineDrawerVC?.close(animated: true)
-    }
-}
-
-/// 抽屉交界描线：只描右移后首页左缘两道弯角弧，竖边不描
-/// （Li 2026-12-18 真机「还有竖线」：整条轮廓描线在竖边读作
-/// 一根硬直线；竖边分界靠交界柔影＋罩层压暗，弯角同色底下
-/// 靠弧线显形）。1pt line 色克制，alpha 绑进度。
-/// 半径与首页统一遮罩同值同圆心，描线贴遮罩边缘，内缩半线宽。
-private final class BearyDrawerEdgeStrokeView: UIView {
-    private let strokeLayer = CAShapeLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        strokeLayer.fillColor = UIColor.clear.cgColor
-        strokeLayer.lineWidth = BearyChromeDrawerMetrics.edgeStrokeWidth
-        layer.addSublayer(strokeLayer)
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        strokeLayer.frame = bounds
-        let inset = BearyChromeDrawerMetrics.edgeStrokeWidth / 2
-        let radius = min(BearyChromeDrawerMetrics.edgeRadius, bounds.height / 2)
-        guard radius > inset, bounds.width > radius, bounds.height > radius * 2 else {
-            strokeLayer.path = nil
-            return
-        }
-        // 只描两道弯角弧，竖边留空（见类注释）：下弧起笔先 move
-        // 到弧起点，免得 addArc 自动连出竖直线段。
-        let path = UIBezierPath()
-        path.addArc(withCenter: CGPoint(x: radius, y: radius),
-                    radius: radius - inset,
-                    startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
-        path.move(to: CGPoint(x: inset, y: bounds.height - radius))
-        path.addArc(withCenter: CGPoint(x: radius, y: bounds.height - radius),
-                    radius: radius - inset,
-                    startAngle: .pi, endAngle: .pi / 2, clockwise: false)
-        strokeLayer.path = path.cgPath
-        updateStrokeColor()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            updateStrokeColor()
-        }
-    }
-
-    private func updateStrokeColor() {
-        strokeLayer.strokeColor = BearyColors.line.resolvedColor(with: traitCollection).cgColor
-    }
-}
-
-/// 交界柔影视图：与宿主同尺寸，shadowPath 取首页左缘圆角轮廓（左上／
-/// 左下 edgeRadius、其余方角），影子沿弧与竖边柔投到负一屏上，首页
-/// 读作浮起的卡。旧版是 16pt 横向渐变直带＋纵向线性淡出近似弯角，
-/// 直带右缘在弯角区仍竖直贯穿、与弧对不上（Li 2026-12-14 真机
-/// 「上下圆角还没弄好，还有这直线」）。本层无填充，影子只由
-/// shadowPath 产生；alpha 绑抽屉进度（applyChromeContentTransforms）。
-private final class BearyDrawerEdgeShadowView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = BearyChromeDrawerMetrics.edgeShadowAlpha
-        layer.shadowRadius = BearyChromeDrawerMetrics.edgeShadowRadius
-        layer.shadowOffset = CGSize(width: -3, height: 0)
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let radius = BearyChromeDrawerMetrics.edgeRadius
-        layer.shadowPath = UIBezierPath(roundedRect: bounds,
-                                        byRoundingCorners: [.topLeft, .bottomLeft],
-                                        cornerRadii: CGSize(width: radius, height: radius)).cgPath
     }
 }

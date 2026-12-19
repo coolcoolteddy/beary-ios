@@ -1058,6 +1058,19 @@ final class BearyProgressiveBlurView: UIView {
     private let effectView: UIVisualEffectView
     private var bakedSize: CGSize = .zero
     private var bakedScale: CGFloat = 0
+    /// 抽屉首页左缘弯角切口（宿主坐标）：半径／宿主尺寸／本层原点。
+    /// 烘进渐变遮罩 alpha，不另挂子遮罩（backdrop 不认，见抽屉侧）。
+    private var cornerCut: (radius: CGFloat, hostSize: CGSize, origin: CGPoint)?
+    private var bakedCornerCutKey = ""
+
+    func setDrawerCornerCut(radius: CGFloat, hostSize: CGSize, originInHost: CGPoint) {
+        let key = "\(radius)x\(hostSize.width)x\(hostSize.height)x\(originInHost.x)x\(originInHost.y)"
+        guard key != bakedCornerCutKey else { return }
+        bakedCornerCutKey = key
+        cornerCut = (radius, hostSize, originInHost)
+        bakedSize = .zero
+        setNeedsLayout()
+    }
 
     init(fade: BearyProgressiveBlur.Fade) {
         self.fade = fade
@@ -1143,13 +1156,14 @@ final class BearyProgressiveBlurView: UIView {
         guard size != bakedSize || scale != bakedScale else { return }
         bakedSize = size
         bakedScale = scale
-        maskLayer.contents = Self.bakeMask(size: size, scale: scale)
+        maskLayer.contents = Self.bakeMask(size: size, scale: scale, cornerCut: cornerCut)
         maskLayer.contentsGravity = .resize
     }
 
     /// 烘焙遮罩：纵向底边强度 1、向上 smoothstep 渐弱至顶边 0；
     /// 横向全宽满强度不羽化（Li 2026-12-16 全宽定版）。
-    private static func bakeMask(size: CGSize, scale: CGFloat) -> CGImage? {
+    private static func bakeMask(size: CGSize, scale: CGFloat,
+                                 cornerCut: (radius: CGFloat, hostSize: CGSize, origin: CGPoint)?) -> CGImage? {
         let width = max(1, Int((size.width * scale).rounded()))
         let height = max(1, Int((size.height * scale).rounded()))
         // CALayer.mask 只认 alpha：强度写进 RGBA 的 alpha 通道（预乘白）。
@@ -1162,7 +1176,22 @@ final class BearyProgressiveBlurView: UIView {
             // row 0 在顶：距底边越近越强，底边行强度 1。
             let vertical = smoothstep(Double(row + 1) / Double(height))
             for column in 0..<width {
-                let alpha = vertical
+                var alpha = vertical
+                // 左缘弯角切口：宿主坐标下左上／左下圆角外 alpha 归零，
+                // 弧边 1pt smoothstep 抗锯齿，与首页统一遮罩同弧。
+                if let cut = cornerCut, cut.radius > 0 {
+                    let hx = cut.origin.x + (Double(column) + 0.5) / Double(scale)
+                    let hy = cut.origin.y + (Double(row) + 0.5) / Double(scale)
+                    let r = Double(cut.radius)
+                    if hx < r {
+                        let cy = hy < r ? r : (hy > Double(cut.hostSize.height) - r
+                                               ? Double(cut.hostSize.height) - r : hy)
+                        if cy != hy {
+                            let dist = hypot(hx - r, hy - cy)
+                            alpha *= smoothstep(r - dist + 0.5)
+                        }
+                    }
+                }
                 let value = UInt8((alpha * 255).rounded())
                 let offset = (row * width + column) * 4
                 pixels[offset] = value
