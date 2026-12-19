@@ -970,7 +970,9 @@ enum BearySheetDrag {
 /// 本 Token 为口径声明 + 调用点收敛，不拦编译；新增玻璃调用点须先对上本表。
 /// 玻璃配方唯一口径：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；
 /// tint 只用两档：中性 bg 52%（与顶栏/底栏同款）、主操作橙（编辑器保存
-/// 胶囊、右下悬浮写日记 + 同款，前景 onBrand 黑字/黑 +）。
+/// 胶囊、右下悬浮写日记 + 同款，前景 onBrand 黑字/黑 +）。例外：
+/// 评论输入胶囊无 tint（2026-12-20 Li 选 A 版，中性 tint 与页面同色
+/// 会把大面胶囊压得比背景还黑），回退色走 fallbackFill。
 /// 部署目标 iOS 15.0：分支内 #available 兜底，不抬部署目标，不引新依赖。
 /// 例外（Li 2026-11-02 批准）：登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
@@ -981,13 +983,26 @@ enum BearyGlass {
     /// 胶囊外露一圈直角方框（interactive 打开后边缘高光更明显）；
     /// 须用 cornerConfiguration 定形。layer 圆角只作低版本／减透明度
     /// 回退，调用点照旧设。胶囊形宿主（底栏底座、玻璃按钮）传 true。
-    static func effectView(tint: UIColor? = nil, interactive: Bool = false, capsule: Bool = false) -> UIVisualEffectView {
+    /// fallbackFill：无 tint 玻璃（评论输入胶囊）的回退填充——低版本
+    /// 毛玻璃上叠此色、减透明度时以此色合成实色，保证与页面有对比；
+    /// 与 tint 不可同传（同传时减透明度取 fallbackFill、低版本取 tint）；
+    /// 不传则各回退路径与旧行为逐字一致（顶/底栏等调用点不动）。
+    static func effectView(tint: UIColor? = nil, interactive: Bool = false, capsule: Bool = false, fallbackFill: UIColor? = nil) -> UIVisualEffectView {
+        assert(tint == nil || fallbackFill == nil, "fallbackFill only for untinted glass")
         // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
-        //（栏＝实色 bg；登录 pill＝实色 ink），无 tint 时取 surface1；
+        //（栏＝实色 bg；登录 pill＝实色 ink），无 tint 无 fallbackFill
+        // 时取 surface1；
         // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
         if UIAccessibility.isReduceTransparencyEnabled {
             let view = UIVisualEffectView(effect: nil)
-            if let tint = tint {
+            if let fallbackFill = fallbackFill {
+                // fallbackFill 多为半透明系统填充色（如 secondarySystemFill）：
+                // 垫一层页面底色合成不透明结果，滚动内容不透上来；
+                // clipsToBounds 让垫色跟调用点 layer 圆角走，不露方角。
+                view.backgroundColor = BearyColors.bg
+                view.clipsToBounds = true
+                view.contentView.backgroundColor = fallbackFill
+            } else if let tint = tint {
                 view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
             } else {
                 view.contentView.backgroundColor = BearyColors.surface1
@@ -1006,7 +1021,11 @@ enum BearyGlass {
             view = UIVisualEffectView(effect: effect)
         } else {
             view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-            view.contentView.backgroundColor = tint
+            view.contentView.backgroundColor = tint ?? fallbackFill
+            if fallbackFill != nil {
+                // 无 tint 回退填充须跟调用点 layer 圆角走，毛玻璃方角不外露。
+                view.clipsToBounds = true
+            }
         }
         if capsule, #available(iOS 26.0, *) {
             view.cornerConfiguration = .capsule()
