@@ -555,7 +555,7 @@ extension BearyComposerViewController {
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
             weatherChipButton.tintColor = BearyColors.gray
-            weatherChipButton.accessibilityLabel = nil
+            weatherChipButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_weather", comment: "")
             weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
         } else {
