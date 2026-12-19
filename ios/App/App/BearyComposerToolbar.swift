@@ -9,7 +9,7 @@ import CoreText
 
 extension BearyComposerViewController {
 
-    // MARK: - 工具栏（左 [模板][图片][语音][引用][文件]、右 [草稿状态组]；
+    // MARK: - 工具栏（左 [模板][图片][相机][语音][引用][文件]、右 [草稿状态组]；
 
     // 草稿 pill 已随编辑器改版（2026-10-29）移到顶栏发布钮左边，不再在此处；
     // 容器贴键盘上方、不在内容栈里，见 buildLayout；本函数只布容器内部，
@@ -43,6 +43,11 @@ extension BearyComposerViewController {
         // 模板钮：工具栏首位（先选模板再写）。
         configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
         configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
+        // 相机钮：图片钮右边（2026-12-19 Li 选 A 独立钮）；icon_camera
+        // 专表拍照，快照行已换 icon_history 避撞义。无相机设备隐藏，
+        // 栈自动收拢、间距算式按可见钮数走（见 applyDraftStatusToolbarFit）。
+        configureToolButton(button: cameraToolButton, icon: BearyIconImages.image(named: "icon_camera", pointSize: 24), label: NSLocalizedString("composer.camera.take_photo", comment: ""), action: #selector(didTapCamera))
+        cameraToolButton.isHidden = !UIImagePickerController.isSourceTypeAvailable(.camera)
         // 语音日记：图片钮后第 2 位（icon_mic 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按出「录音／从文件导入」
         // （见 didTapVoice），不走 Plus 门。
@@ -50,7 +55,7 @@ extension BearyComposerViewController {
         // 文件附件：语音钮后第 3 位（icon_attachment 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
-        // 五工具常驻顺序：模板 → 图片 → 语音 → 引用 → 文件。模板落笔前
+        // 六工具常驻顺序：模板 → 图片 → 相机 → 语音 → 引用 → 文件。模板落笔前
         // 锚点、图片最高频前两位不动保肌肉记忆；语音/引用中频居中；
         // 文件最低频放末位。定位/标签在底部元信息行（地址/天气/标签
         // 同行，回显即入口），天气自动显示在元信息行。
@@ -58,7 +63,7 @@ extension BearyComposerViewController {
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
+        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -105,6 +110,7 @@ extension BearyComposerViewController {
         toolbarContainer.addSubview(toolRow)
         toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
+        toolRow.addArrangedSubview(cameraToolButton)
         toolRow.addArrangedSubview(voiceToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(fileToolButton)
@@ -1209,10 +1215,14 @@ extension BearyComposerViewController {
     /// 间距算式取 max(槽宽, 实测宽)），槽宽不作截断上限。
     static var draftStatusSlotWidth: CGFloat { 64 } // beary-lint: allow（最小宽槽定版值）
 
+    /// 可见工具钮数：相机钮无相机设备时隐藏，间距段数随之少一段。
+    var visibleToolButtonCount: CGFloat { cameraToolButton.isHidden ? 5 : 6 }
+
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
+        let segments = visibleToolButtonCount - 1
         let available = containerWidth - fixedWidth
-        guard available < 4 * 20 else { return 20 }
-        return max(12, available / 4)
+        guard available < segments * 20 else { return 20 }
+        return max(12, available / segments)
     }
 
     /// 草稿状态文案实测宽：按当前字体量文字本身，不读
@@ -1241,7 +1251,7 @@ extension BearyComposerViewController {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 4 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
-        for button in [templateToolButton, imageToolButton, voiceToolButton, quoteToolButton] {
+        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -1279,7 +1289,7 @@ extension BearyComposerViewController {
         // 末钮后 custom 间距 8 仍在（file→spacer），算式保留 +8。
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: visibleToolButtonCount * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -1290,7 +1300,7 @@ extension BearyComposerViewController {
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabelTextWidth()
             // 5 钮口径：5×24 图标＋4 段工具间距 20＋末钮后间距 8。
-            let withoutLabel: CGFloat = 5 * 24 + 4 * 20 + 8
+            let withoutLabel: CGFloat = visibleToolButtonCount * 24 + (visibleToolButtonCount - 1) * 20 + 8
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
             draftStatusBannerLabel.isHidden = labelFits
@@ -1302,7 +1312,7 @@ extension BearyComposerViewController {
             // 间距按实际占宽算：文案装得下时组宽＝文案宽（可超槽宽，吃 spacer），
             // 装不下文案隐藏、组只剩最小槽宽占位。
             let occupiedWidth = labelFits ? max(Self.draftStatusSlotWidth, labelWidth) : Self.draftStatusSlotWidth
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: visibleToolButtonCount * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
@@ -1310,7 +1320,7 @@ extension BearyComposerViewController {
         let labelWidth = draftStatusLabelTextWidth()
         // 只留对勾态在最小间距下的定宽：5×24 图标 + 4 段工具间距 12 + 末钮后间距 8
         // + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
-        let withoutLabel: CGFloat = 5 * 24 + 4 * 12 + 8 + 15
+        let withoutLabel: CGFloat = visibleToolButtonCount * 24 + (visibleToolButtonCount - 1) * 12 + 8 + 15
         if width >= withoutLabel + 5 + labelWidth {
             // 文案在最小间距下装得下：独立行收起，工具行组恢复显示、文案显示，
             // 间距按自适应口径（12…20）收窄兜底。
@@ -1320,14 +1330,14 @@ extension BearyComposerViewController {
             // 大字号下「已保存」实测宽可超槽内文案位：间距按实际组宽算，
             // 组向左吃 spacer 展开，不截尾、不溢出容器。
             let occupiedWidth = max(Self.draftStatusSlotWidth, 15 + 5 + labelWidth)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: visibleToolButtonCount * 24 + 8 + occupiedWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: visibleToolButtonCount * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
@@ -1335,7 +1345,7 @@ extension BearyComposerViewController {
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { BearyMotion.setHidden(true, on: draftStatusGroup) }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 5 * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: visibleToolButtonCount * 24 + 8 + Self.draftStatusSlotWidth, containerWidth: width), in: toolRow)
         }
     }
 

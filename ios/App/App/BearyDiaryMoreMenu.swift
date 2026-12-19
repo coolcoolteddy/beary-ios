@@ -13,7 +13,7 @@ import UIKit
 // 随本次收敛过来）；暗格行标题按状态走 diary.archive／vault.move_out。
 // 图标：全部官方手绘包，行首 21pt（BearyConfirmSheet.Action.iconName
 // 现成路子）：置顶 icon_pin、收藏 icon_bookmark(_fill)、编辑内容
-// icon_edit、快照 icon_camera、暗格 icon_archive（与抽屉盒子统一）、上锁行图标表状态
+// icon_edit、快照 icon_history（icon_camera 专表编辑器拍照，2026-12-19 换避撞义）、暗格 icon_archive（与抽屉盒子统一）、上锁行图标表状态
 // （已上锁 icon_lock 关着、未上锁 icon_lock_open 开着，2026-12-13 Li 定）、
 // 保存为图片 icon_image、删除 icon_trash。
 // 收藏图标按态着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
@@ -71,7 +71,7 @@ enum BearyDiaryMoreMenu {
             exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
         }
         if config.showSnapshot, let onSnapshot = config.onSnapshot {
-            exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_camera"))
+            exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_history"))
         }
         var privacyGroup: [BearyConfirmSheet.Action] = []
         if let onVaultSheet = config.onVaultSheet {
