@@ -134,8 +134,6 @@ extension BearyEntrySync {
     /// 路的展示名（同步页状态行与失败原因共用）。
     static func roadDisplayName(_ kind: BearySyncTransportKind) -> String {
         switch kind {
-        case .dropbox: return NSLocalizedString("settings.sync_status.road_dropbox", comment: "")
-        case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
         case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
         case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
         case .cloud: return NSLocalizedString("vault.device_only.road_server", comment: "")

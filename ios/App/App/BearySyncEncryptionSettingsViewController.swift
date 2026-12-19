@@ -3,25 +3,22 @@ import UIKit
 // MARK: - 同步端到端加密（片 4/4：设置页与恢复码流程）
 //
 // 入口在同步页「加密」组（预览 2026-12-18 定版）：端到端加密行看状态
-// （未开启／已开启／迁移中 x/y），恢复码行已开启才出现、验证身份后查看。
+// （未开启／已开启／待恢复），恢复码行已开启才出现、验证身份后查看。
 // 默认关、用户主动开启，不进 Plus（隐私不卖钱）。行不带图标，与同步页
 // 现有行一致，也避开锁图标与上锁日记撞义。
 //
-// 对齐集成后控制器已接真实实现：片 1 密钥/恢复码、片 2 三路
-// transport 开关、片 3 迁移引擎（文件路）；迁移进度发
-// bearySyncEncryptionStateDidChange 通知刷新行尾 x/y。恢复码格式
+// 控制器接真实实现：密钥/恢复码与 iCloud 载荷加密开关；状态变化发
+// bearySyncEncryptionStateDidChange 通知刷新行尾。恢复码格式
 // （24 组 × 4 位、末组校验）与输错定位由片 1 编解码负责。
 
 /// 加密状态（同步页行尾与管理页共用一份口径）。
 enum BearySyncEncryptionState: Equatable {
     /// 未开启（默认）。
     case off
-    /// 已开启且云端存量已全部加密。
+    /// 已开启且本机有密钥。
     case on
-    /// 已开启，云端明文存量正在逐个加密替换（done/total）。
-    case migrating(done: Int, total: Int)
     /// 云端已加密、本机没有钥匙（新设备且钥匙串没同步到）：解不开，
-    /// 只能输入恢复码，或清空云端用本机日记重新同步。
+    /// 只能输入恢复码；清空云端重新同步目前不可用、无此入口。
     case lockedMissingKey
 
     /// 行尾状态文案。
@@ -31,32 +28,27 @@ enum BearySyncEncryptionState: Equatable {
             return NSLocalizedString("settings.sync_encryption.state_off", comment: "")
         case .on:
             return NSLocalizedString("settings.sync_encryption.state_on", comment: "")
-        case .migrating(let done, let total):
-            return String(
-                format: NSLocalizedString("settings.sync_encryption.state_migrating_format", comment: ""),
-                done, total
-            )
         case .lockedMissingKey:
             return NSLocalizedString("settings.sync_encryption.state_locked", comment: "")
         }
     }
 
-    /// 已开启／迁移中行尾走品牌橙（预览定版），未开启走灰。
+    /// 已开启行尾走品牌橙（预览定版），未开启走灰。
     var detailColor: UIColor {
         switch self {
         case .off:
             return BearyColors.gray
-        case .on, .migrating:
+        case .on:
             return BearyColors.deepOrangeText
         case .lockedMissingKey:
             return BearyColors.destructiveText
         }
     }
 
-    /// 恢复码行是否出现：已开启（含迁移中）才有码可看。
+    /// 恢复码行是否出现：已开启才有码可看。
     var showsRecoveryCodeRow: Bool {
         switch self {
-        case .on, .migrating:
+        case .on:
             return true
         case .off, .lockedMissingKey:
             return false
@@ -75,44 +67,41 @@ enum BearySyncEncryptionError: Error {
 protocol BearySyncEncryptionControlling: AnyObject {
     var state: BearySyncEncryptionState { get }
     /// 生成主密钥并返回分组排版的恢复码；此时尚未真正开启，
-    /// 用户确认已保存后调 confirmEnable 才落清单并启动迁移。
+    /// 用户确认已保存后调 confirmEnable 才保存密钥并打开开关。
     func beginEnable() async throws -> String
-    /// 确认开启：写云端清单加密标记，存量明文在同步轮次逐个加密替换。
+    /// 确认开启：保存密钥并打开加密开关，之后同步写入的内容加密；
+    /// iCloud 存量随记录重写时加密，未重写的明文仍可双读。
     func confirmEnable() async throws
     /// 开启流程中途放弃：丢弃待定密钥，不留半开状态。
     func cancelEnable()
     /// 当前恢复码（分组排版）。调用方须先验证身份再调。
     func recoveryCode() async throws -> String
-    /// 关闭加密：校验恢复码后逐个解密回明文；码不对抛
-    /// invalidRecoveryCode。调用方须先验证身份再调。
-    /// 关闭不删密钥（钥匙串保留，再开复用同一把）。
+    /// 关闭加密：校验恢复码后只关掉加密开关，之后同步写入的内容
+    /// 不再加密，记录重写时改存明文；iCloud 存量密文不逐个解密，
+    /// 未重写前仍是密文，靠保留的本机密钥双读。码不对抛
+    /// invalidRecoveryCode。调用方须先验证
+    /// 身份再调。关闭不删密钥（钥匙串保留，再开复用同一把）。
     func disable(recoveryCode: String) async throws
     /// 本机没钥匙时输入恢复码入场；码不对抛 invalidRecoveryCode。
     func importRecoveryCode(_ code: String) async throws
-    /// 本机没钥匙且没有恢复码：清空云端密文，用本机日记重新同步。
-    func clearCloudAndResync() async throws
 }
 
 extension Notification.Name {
-    /// 加密状态变化（开启／关闭／迁移进度 x/y）：同步页与管理页据此刷新。
+    /// 加密状态变化（开启／关闭／导入恢复码）：同步页与管理页据此刷新。
     static let bearySyncEncryptionStateDidChange =
         Notification.Name("bearySyncEncryptionStateDidChange")
 }
 
-/// 真实实现（对齐集成）：片 1 密钥/恢复码 + 片 2 开关 +
-/// 片 3 迁移引擎。文件路（WebDAV/Dropbox）开启/关闭走迁移
-/// 引擎逐个替换存量；iCloud 路加密在 encPayload 字段，
-/// 开关即生效、存量随下轮同步重写。状态缓存供同步页同步读，
-/// 迁移进度变化发通知刷新。
+/// 真实实现：密钥/恢复码 + 加密开关。iCloud 路加密在 encPayload
+/// 字段；开关只决定之后写入加密还是明文，存量不逐个迁移——
+/// 明文与密文双读，记录重写时按当前开关落盘。状态缓存供同步页
+/// 同步读，状态变化发通知刷新。
 final class BearySyncEncryptionController: BearySyncEncryptionControlling {
     static let shared = BearySyncEncryptionController()
 
     private let lock = NSLock()
     private var pendingKey: BearySyncMasterKey?
     private var cachedState: BearySyncEncryptionState
-
-    private static let progressDoneKey = "beary.sync.e2e.progress.done"
-    private static let progressTotalKey = "beary.sync.e2e.progress.total"
 
     private init() {
         cachedState = Self.deriveState()
@@ -122,12 +111,6 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         guard BearySyncEncryption.isEnabled else { return .off }
         guard BearySyncEncryption.masterKey() != nil else {
             return .lockedMissingKey
-        }
-        let defaults = UserDefaults.standard
-        let total = defaults.integer(forKey: progressTotalKey)
-        let done = defaults.integer(forKey: progressDoneKey)
-        if total > 0, done < total {
-            return .migrating(done: done, total: total)
         }
         return .on
     }
@@ -143,22 +126,6 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
             NotificationCenter.default.post(
                 name: .bearySyncEncryptionStateDidChange, object: nil)
         }
-    }
-
-    private func recordProgress(_ progress: BearySyncMigrationProgress) {
-        let defaults = UserDefaults.standard
-        defaults.set(progress.done, forKey: Self.progressDoneKey)
-        defaults.set(progress.total, forKey: Self.progressTotalKey)
-        refreshState()
-    }
-
-    private func engine(
-        key: BearySyncMasterKey
-    ) -> BearySyncEncryptionMigrationEngine? {
-        guard let store = BearySyncRemoteFileMigrationStore.makeForCurrentRoute()
-        else { return nil }
-        return BearySyncEncryptionMigrationEngine(
-            store: store, cipher: BearySyncContainerCipher(key: key))
     }
 
     func beginEnable() async throws -> String {
@@ -177,15 +144,6 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         BearySyncEncryption.invalidateCachedKey()
         BearySyncEncryption.isEnabled = true
         lock.withLock { pendingKey = nil }
-        refreshState()
-        if let engine = engine(key: key) {
-            _ = try await engine.enable(
-                minimumDeviceVersion: "0",
-                thisDeviceId: nil,
-                allowStaleDevices: true,
-                progress: { [weak self] in self?.recordProgress($0) })
-            recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
-        }
         refreshState()
     }
 
@@ -206,13 +164,7 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
               current.data == key.data else {
             throw BearySyncEncryptionError.invalidRecoveryCode(badGroup: nil)
         }
-        if let engine = engine(key: key) {
-            _ = try await engine.disable(
-                authorization: BearySyncEncryptionDisableAuthorization(),
-                progress: { [weak self] in self?.recordProgress($0) })
-        }
         BearySyncEncryption.isEnabled = false
-        recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
         refreshState()
     }
 
@@ -221,29 +173,6 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         try key.saveToKeychain()
         BearySyncEncryption.invalidateCachedKey()
         BearySyncEncryption.isEnabled = true
-        refreshState()
-        if let engine = engine(key: key) {
-            _ = try await engine.migrateRemaining(
-                progress: { [weak self] in self?.recordProgress($0) })
-            recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
-        }
-        refreshState()
-    }
-
-    func clearCloudAndResync() async throws {
-        guard let store = BearySyncRemoteFileMigrationStore.makeForCurrentRoute()
-        else {
-            throw BearySyncEncryptionError.unavailable
-        }
-        for bucket in BearySyncEncryptionMigrationEngine.buckets {
-            for object in try await store.list(prefix: bucket) {
-                try await store.delete(path: object.path)
-            }
-        }
-        try await store.delete(
-            path: BearySyncEncryptionMigrationEngine.manifestPath)
-        BearySyncEncryption.isEnabled = false
-        recordProgress(BearySyncMigrationProgress(done: 0, total: 0))
         refreshState()
     }
 
@@ -305,7 +234,7 @@ func bearyShowSyncRecoveryCode(
 // MARK: - 端到端加密管理页
 
 /// 点同步页「端到端加密」行进入：未开启走开启流程，已开启看状态／
-/// 恢复码／关闭，迁移中看进度，本机没钥匙走输入恢复码或清空云端。
+/// 恢复码／关闭，本机没钥匙走输入恢复码（清空云端目前不可用）。
 final class BearySyncEncryptionViewController: BearySettingsSubpageViewController {
     private let controller: BearySyncEncryptionControlling
     private var subpageEdgeDismiss: BearyEdgeDismissController?
@@ -353,9 +282,7 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
         case .off:
             renderOff()
         case .on:
-            renderOn(migrating: nil)
-        case .migrating(let done, let total):
-            renderOn(migrating: (done, total))
+            renderOn()
         case .lockedMissingKey:
             renderLocked()
         }
@@ -404,16 +331,8 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
         ))
     }
 
-    private func renderOn(migrating: (done: Int, total: Int)?) {
+    private func renderOn() {
         var rows: [UIView] = [statusRow()]
-        if let migrating {
-            let progress = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-            progress.text = String(
-                format: NSLocalizedString("settings.sync_encryption.migrating_detail_format", comment: ""),
-                migrating.done, migrating.total
-            )
-            rows.append(progress)
-        }
         let recoveryTitle = NSLocalizedString("settings.sync_encryption.recovery_code", comment: "")
         let recoveryDetail = NSLocalizedString("settings.sync_encryption.recovery_code_view", comment: "")
         rows.append(BearySettingsUI.makeTappableRow(
@@ -422,20 +341,17 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
             accessibilityValue: recoveryDetail,
             target: self, action: #selector(recoveryCodeTapped), pressStyle: .buttonAlpha
         ))
-        // 迁移中不给关闭：半途回滚与迁移轮次竞态，迁完再关。
-        if migrating == nil {
-            let disableTitle = NSLocalizedString("settings.sync_encryption.disable_title", comment: "")
-            let disableLabel = makeLabel(
-                font: BearyDynamicType.secondaryFont(),
-                color: BearyColors.destructiveText, lines: 0
-            )
-            disableLabel.text = disableTitle
-            rows.append(BearySettingsUI.makeTappableRow(
-                content: disableLabel,
-                accessibilityLabel: disableTitle,
-                target: self, action: #selector(disableTapped), pressStyle: .buttonAlpha
-            ))
-        }
+        let disableTitle = NSLocalizedString("settings.sync_encryption.disable_title", comment: "")
+        let disableLabel = makeLabel(
+            font: BearyDynamicType.secondaryFont(),
+            color: BearyColors.destructiveText, lines: 0
+        )
+        disableLabel.text = disableTitle
+        rows.append(BearySettingsUI.makeTappableRow(
+            content: disableLabel,
+            accessibilityLabel: disableTitle,
+            target: self, action: #selector(disableTapped), pressStyle: .buttonAlpha
+        ))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
         contentStack.addArrangedSubview(noteLabel(key: "settings.sync_encryption.enable_note"))
     }
@@ -444,22 +360,11 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
         // 解不开文案（方案定版原样）。
         contentStack.addArrangedSubview(noteLabel(key: "settings.sync_encryption.locked_note"))
         let importTitle = NSLocalizedString("settings.sync_encryption.input_title", comment: "")
-        let clearTitle = NSLocalizedString("settings.sync_encryption.clear_cloud", comment: "")
-        let clearLabel = makeLabel(
-            font: BearyDynamicType.secondaryFont(),
-            color: BearyColors.destructiveText, lines: 0
-        )
-        clearLabel.text = clearTitle
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [
             BearySettingsUI.makeTappableRow(
                 content: bearySettingsNavContent(title: importTitle, detail: nil),
                 accessibilityLabel: importTitle,
                 target: self, action: #selector(importTapped), pressStyle: .buttonAlpha
-            ),
-            BearySettingsUI.makeTappableRow(
-                content: clearLabel,
-                accessibilityLabel: clearTitle,
-                target: self, action: #selector(clearCloudTapped), pressStyle: .buttonAlpha
             ),
         ]))
     }
@@ -477,13 +382,8 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
             }
             do {
                 let code = try await controller.beginEnable()
-                // WebDAV／Dropbox 没有 iCloud 钥匙串兜底，必须强制确认
-                // 已保存恢复码才能完成开启；iCloud 路恢复码照样展示，
-                // 不强制勾选。
-                let requiresConfirmation =
-                    BearyWebDAVEnabled.isEnabled || BearyDropboxEnabled.isEnabled
                 let vc = BearySyncRecoveryCodeViewController(
-                    mode: .enable(requiresSavedConfirmation: requiresConfirmation),
+                    mode: .enable(requiresSavedConfirmation: false),
                     code: code
                 )
                 let controller = self.controller
@@ -555,44 +455,6 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
         subpageEdgeDismiss = bearyPresentSyncEncryptionSubpage(vc, from: self)
     }
 
-    @objc private func clearCloudTapped() {
-        BearyConfirmSheet.show(
-            from: self,
-            title: NSLocalizedString("settings.sync_encryption.clear_cloud_title", comment: ""),
-            message: NSLocalizedString("settings.sync_encryption.clear_cloud_message", comment: ""),
-            actions: [
-                BearyConfirmSheet.Action(
-                    title: NSLocalizedString("settings.sync_encryption.clear_cloud", comment: ""),
-                    style: .destructive,
-                    handler: { [weak self] in self?.applyClearCloud() }
-                ),
-                BearyConfirmSheet.Action(
-                    title: NSLocalizedString("common.cancel", comment: ""),
-                    style: .cancel
-                ),
-            ]
-        )
-    }
-
-    private func applyClearCloud() {
-        guard !isBusy else { return }
-        isBusy = true
-        Task { @MainActor [self] in
-            defer {
-                isBusy = false
-                if isViewLoaded { render() }
-            }
-            do {
-                try await controller.clearCloudAndResync()
-                BearyToast.show(
-                    in: view,
-                    message: NSLocalizedString("settings.sync_encryption.cleared_toast", comment: "")
-                )
-            } catch {
-                BearyToast.show(in: view, message: BearyRepeatedCopy.operationFailedRetry)
-            }
-        }
-    }
 }
 
 // MARK: - 恢复码展示页

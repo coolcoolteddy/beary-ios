@@ -110,8 +110,6 @@ extension BearySyncTransportKind {
     /// 日志/展示用的路名（不本地化存储，展示时再映射）。
     var logName: String {
         switch self {
-        case .dropbox: return "dropbox"
-        case .webdav: return "webdav"
         case .iCloud: return "icloud"
         case .lan: return "lan"
         case .cloud: return "server"

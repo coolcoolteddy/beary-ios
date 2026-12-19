@@ -22,12 +22,6 @@ extension BearyEntrySync {
         if let override = testTransportOverride {
             return (override.transportKind, override)
         }
-        // WebDAV 最优先：配好且开着即顶替 iCloud（iCloud 开关本身不动，
-        // 关掉 WebDAV 即恢复 iCloud）；一次只走一条云路。
-        let dropboxTransport = BearySyncRouter.dropboxTransport(for: accountId)
-        let dropboxAvailable = dropboxTransport?.isAvailable ?? false
-        let webdavTransport = BearySyncRouter.webdavTransport(for: accountId)
-        let webdavAvailable = webdavTransport?.isAvailable ?? false
         let iCloudTransport = BearySyncRouter.iCloudTransport(for: accountId)
         let iCloudAvailable = iCloudTransport?.isAvailable ?? false
         let lanTransport = BearySyncRouter.lanTransport(for: accountId)
@@ -43,12 +37,8 @@ extension BearyEntrySync {
             iCloudAvailable: iCloudAvailable,
             lanAvailable: lanReady,
             firstSyncConfirmed: lanReady,
-            preferLAN: preferLAN,
-            webdavAvailable: webdavAvailable,
-            dropboxAvailable: dropboxAvailable)
+            preferLAN: preferLAN)
         switch kind {
-        case .dropbox: return (.dropbox, dropboxTransport)
-        case .webdav: return (.webdav, webdavTransport)
         case .iCloud: return (.iCloud, iCloudTransport)
         case .lan: return (.lan, lanTransport)
         default: return (.local, nil)
