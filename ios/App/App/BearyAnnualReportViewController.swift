@@ -2976,8 +2976,6 @@ private extension BearyAnnualReportViewController {
         }
         quote.attributedText = quoteText
         column.addArrangedSubview(quote)
-        let foot = noteLabel(NSLocalizedString("annual_report.quote_foot", comment: ""))
-        column.addArrangedSubview(foot)
         column.setCustomSpacing(34, after: quote)
         let footWave = SquiggleView()
         footWave.translatesAutoresizingMaskIntoConstraints = false
@@ -3054,8 +3052,6 @@ private extension BearyAnnualReportViewController {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         column.addArrangedSubview(kickerView(String(format: NSLocalizedString("annual_report.dots_kicker", comment: ""), data.daysInYear, data.writtenDays.count)))
-        let sub = noteLabel(NSLocalizedString("annual_report.dots_sub", comment: ""))
-        column.addArrangedSubview(sub)
         column.setCustomSpacing(10, after: column.arrangedSubviews[0])
         var dayOfYearCounts: [Int: Int] = [:]
         let calendar = data.reviewCalendar
