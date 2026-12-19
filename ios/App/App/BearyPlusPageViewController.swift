@@ -6,7 +6,8 @@ import UIKit
 // 结构（自上而下）：顶行（左 X 灰圆＋右恢复购买，2026-12-13 Li 定一比一复刻截图）→ 左对齐大标题＋副标题 →
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
-// “全部 13 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
+// “全部 13 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
+// 2026-12-19 Li 定轻版）→ “把这一年，好好留下来。” →
 // 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
@@ -58,6 +59,11 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var closeButton: UIButton?
     /// 顶行恢复购买（已开通时隐藏，与页底恢复按钮同步）。
     private weak var topRestoreButton: UIButton?
+    /// 恢复成功但没找到 Plus 的结果条（2026-12-19 Li 定轻版：不开整页，
+    /// 权益格下方出现、右侧复制诊断；重试仍走原恢复购买入口）。
+    private weak var restoreNoneBarWrap: UIView?
+    /// 最近一次「恢复成功、没找到 Plus」的时刻，诊断里的时间取它。
+    private var restoreNoneDate: Date?
 
     init(isPlus: Bool, sharedLoad: BearySharedLoad<BearyPlusDetailResponse>? = nil) {
         self.isPlusValue = isPlus
@@ -130,6 +136,7 @@ final class BearyPlusPageViewController: UIViewController {
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
         benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
+        buildRestoreNoneBar()
         buildKeepLine()
         buildFoot()
         preloadProducts()
@@ -864,6 +871,120 @@ final class BearyPlusPageViewController: UIViewController {
         present(vc, animated: BearyMotion.animated(true))
     }
 
+    // MARK: - 恢复结果条（没找到 Plus，2026-12-19 Li 定轻版）
+
+    /// 权益格下方、CTA 上方的结果条：左票根图标＋一句结果，右侧小药丸
+    /// 「复制诊断」。默认藏（栈内塌高不占位），恢复成功但没找到 Plus 时
+    /// 才出现；图标走 App 现有官方资产 icon_ticket／icon_copy，不自画，
+    /// 也不用恢复图标（与恢复入口撞义）。
+    private func buildRestoreNoneBar() {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        wrap.isHidden = true
+        let bar = UIView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.backgroundColor = BearyColors.surface1
+        bar.layer.cornerRadius = BearyCorners.groupedCard
+        bar.clipsToBounds = true
+        let iconView = UIImageView(image: BearyIconImages.image(named: "icon_ticket", pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.deepOrangeText
+        iconView.contentMode = .scaleAspectFit
+        iconView.isAccessibilityElement = false
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.buttonFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.numberOfLines = 0
+        label.text = NSLocalizedString("plus.restore.none_result", comment: "")
+        let copyButton = UIButton(type: .custom)
+        copyButton.translatesAutoresizingMaskIntoConstraints = false
+        var config = UIButton.Configuration.plain()
+        config.title = NSLocalizedString("plus.restore.copy_diagnosis", comment: "")
+        config.image = BearyIconImages.image(named: "icon_copy", pointSize: 18)
+        config.imagePadding = BearySpace.sm
+        config.contentInsets = NSDirectionalEdgeInsets(
+            top: BearySpace.sm, leading: BearySpace.md,
+            bottom: BearySpace.sm, trailing: BearySpace.md)
+        config.baseForegroundColor = BearyColors.ink
+        config.background.backgroundColor = BearyColors.surface2
+        config.cornerStyle = .capsule
+        config.titleLineBreakMode = .byWordWrapping
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { container in
+            var container = container
+            // 闭包内现取：字号档变化时配置重算能拿到新缩放字体。
+            container.font = BearyDynamicType.secondarySemiboldFont()
+            return container
+        }
+        copyButton.configuration = config
+        copyButton.tintColor = BearyColors.ink
+        copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        copyButton.titleLabel?.numberOfLines = 0
+        copyButton.setContentHuggingPriority(.required, for: .horizontal)
+        // 大字号英文长标题允许换行压缩，不把左侧结果句挤没。
+        copyButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        copyButton.addTarget(self, action: #selector(copyRestoreDiagnosisTapped), for: .touchUpInside)
+        copyButton.bearyAddPressFeedback()
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [iconView, label, copyButton])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        bar.addSubview(row)
+        wrap.addSubview(bar)
+        // 底边距降一档：隐藏时栈把 wrap 塌到 0 高，required 垂直链
+        // 会与折叠冲突打架；999 显示时照常满足、隐藏时让位。
+        let barBottom = bar.bottomAnchor.constraint(equalTo: wrap.bottomAnchor)
+        barBottom.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.lg),
+            bar.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
+            bar.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
+            barBottom,
+            row.topAnchor.constraint(equalTo: bar.topAnchor, constant: BearySpace.lg),
+            row.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: BearySpace.lg),
+            row.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -BearySpace.lg),
+            row.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -BearySpace.lg),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        contentStack.addArrangedSubview(wrap)
+        restoreNoneBarWrap = wrap
+    }
+
+    /// 恢复成功但没找到 Plus：出结果条（替原 toast），并滚到可见处——
+    /// 从顶行恢复入口点的，结果条可能在首屏外。读屏同步播报结果一句。
+    private func showRestoreNoneBar() {
+        restoreNoneDate = Date()
+        guard let wrap = restoreNoneBarWrap else { return }
+        BearyMotion.setHidden(false, on: wrap)
+        // 每次都滚：条已显示时用户可能已滚离、从顶行再恢复也要看得到结果。
+        // 读屏播报放滚动后，焦点与可见位置对得上。
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyMotion.micro) { [weak self] in
+            guard let self = self, let wrap = self.restoreNoneBarWrap, !wrap.isHidden else { return }
+            self.view.layoutIfNeeded()
+            self.scrollView.scrollRectToVisible(wrap.convert(wrap.bounds, to: self.scrollView), animated: BearyMotion.animated(true))
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSLocalizedString("plus.restore.none_result", comment: ""))
+        }
+    }
+
+    /// 复制诊断：只含购买状态／App 版本／系统版本／时间，不含日记与账号。
+    @objc private func copyRestoreDiagnosisTapped() {
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+        let buildVersion = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        let appVersion = "\(shortVersion) (\(buildVersion))"
+        let systemVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+        let time = ISO8601DateFormatter().string(from: restoreNoneDate ?? Date())
+        UIPasteboard.general.string = String(
+            format: NSLocalizedString("plus.restore.diagnosis_format", comment: ""),
+            appVersion, systemVersion, time)
+        BearyToast.show(in: view, message: NSLocalizedString("common.copied", comment: ""))
+    }
+
     // MARK: - 把这一年，好好留下来。
 
     private func buildKeepLine() {
@@ -1204,9 +1325,16 @@ final class BearyPlusPageViewController: UIViewController {
                 if count > 0 {
                     self.applyPurchasedState()
                 } else {
-                    self.showPurchaseToast(key: "plus.restore.none")
+                    // 恢复请求成功、只是没找到 Plus：出结果条＋复制诊断，
+                    // 不再只给一句 toast（2026-12-19 Li 定轻版）。
+                    self.showRestoreNoneBar()
                 }
             case .failure:
+                // 断网等请求失败仍原 toast；旧结果条撤掉，免得与失败
+                // 提示矛盾、复制诊断还报上一次的成功状态。
+                if let wrap = self.restoreNoneBarWrap, !wrap.isHidden {
+                    BearyMotion.setHidden(true, on: wrap)
+                }
                 self.showPurchaseToast(key: "plus.restore.failed")
             }
         }
@@ -1245,6 +1373,9 @@ final class BearyPlusPageViewController: UIViewController {
 
     private func applyPurchasedState() {
         isPlusValue = true
+        if let wrap = restoreNoneBarWrap, !wrap.isHidden {
+            BearyMotion.setHidden(true, on: wrap)
+        }
         heroTitleLabel?.attributedText = heroTitleAttributed()
         applyMainButtonState()
         updateRenewNote()
