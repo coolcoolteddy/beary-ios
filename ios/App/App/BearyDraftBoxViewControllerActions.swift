@@ -372,9 +372,11 @@ extension BearyDraftBoxViewController {
                 cardEntry.button.removeFromSuperview()
             }
             cardEntries.removeAll { $0.draftValue.draftId == draftValue.draftId }
+            deleteEntries.removeAll(id: draftValue.draftId)
             lostEntries.removeAll(id: draftValue.draftId)
             retryEntries.removeAll(id: draftValue.draftId)
             updateDraftCountLabel()
+            refreshLastDivider()
         }
         // 本笔在队列里且计时未起时出条并起 6 秒计时；其余笔的计时互不干扰。
         if let idx = pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }),
@@ -454,7 +456,7 @@ extension BearyDraftBoxViewController {
             return
         }
         // makeCard 会把丢失图钮登记进 lostEntries（与 renderDrafts 同路）。
-        let card = makeCard(for: draftValue)
+        let card = makeCard(for: draftValue, isLast: drafts.last?.draftId == draftValue.draftId)
         let restoredIndex = drafts.firstIndex(where: { $0.draftId == draftValue.draftId }) ?? drafts.count
         // 按草稿在 drafts 里的先后排位，不依赖卡片数组与草稿数组下标对齐。
         let position = cardEntries.filter { entry in
@@ -468,6 +470,7 @@ extension BearyDraftBoxViewController {
         cardEntries.insert((button: card, draftValue: draftValue), at: clamped)
         listStack.insertArrangedSubview(card, at: min(clamped, listStack.arrangedSubviews.count))
         updateDraftCountLabel()
+        refreshLastDivider()
         restoreVisibleCardAnchor(anchor, restoredCard: card)
     }
 

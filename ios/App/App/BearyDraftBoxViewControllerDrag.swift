@@ -6,7 +6,15 @@ extension BearyDraftBoxViewController {
 
     /// 手势仲裁走 BearySwipeDrag 共享口径（与回收站同一份）。
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        BearySwipeDrag.shouldBegin(gestureRecognizer, scrollView: sheetScrollView, in: view)
+        // 常显垃圾桶区域不触发卡片左滑/长按，点删只走按钮一条路。
+        if gestureRecognizer.name == "draftCardDrag" || gestureRecognizer.name == "draftCardLongPress",
+           let card = gestureRecognizer.view,
+           let deleteButton = card.subviews.first(where: { $0.tag == 7341 }),
+           deleteButton.frame.contains(gestureRecognizer.location(ofTouch: 0, in: card)) {
+            return false
+        }
+        if gestureRecognizer.name == "draftCardLongPress" { return true }
+        return BearySwipeDrag.shouldBegin(gestureRecognizer, scrollView: sheetScrollView, in: view)
     }
 
     @objc func draftCardDragged(_ sender: UIPanGestureRecognizer) {

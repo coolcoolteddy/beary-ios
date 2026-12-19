@@ -9,8 +9,7 @@ import UIKit
 // 数据只读草稿 v3（BearyDraftFiles.swift）：v3 存储是多槽数组文件 beary_draft_v3.json，
 // 本弹层按 updatedAt 倒序列出全部草稿；旧 v2 单槽由存储层首次读取时迁入 v3，
 // 本文件不做迁移、不改存储结构本身。
-// 卡片操作：整卡点按打开（onOpen）；删除键不常显（2026-12-17 Li 定），
-// 左滑过阈值直接删、长按出菜单删；删除为本地操作：只删该篇（图片文件不动，6 秒撤销期内可原样恢复），
+// 卡片操作：整卡点按打开（onOpen）；垃圾桶常显（2026-12-20 Li 定 B 版），点按/左滑/长按均可删；删除为本地操作：只删该篇（图片文件不动，6 秒撤销期内可原样恢复），
 // 删后出 6 秒撤销条，超时丢弃暂存；不碰服务端。
 // 调用约定：点“新建日记”只回调 onNew，点卡片只回调 onOpen 并传出该篇草稿；
 // 弹窗审计 E1-18 统一退场（第 13 项）：关闭、打开、新建三路共用同一退场
@@ -53,6 +52,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// 新规矩 (b)：草稿列表入场动效只播一次（首渲），后续重渲不重播已有卡片。
     /// 审计第 12 项起由 tryPlayEntrance 统一置位（原 renderDrafts 首轮置位已移走）。
     var draftCardsAnimatedOnce = false
+    var deleteEntries = BearyRowButtonLookup<BearyDraft>(id: \.draftId)
     var lostEntries = BearyRowButtonLookup<BearyDraft>(id: \.draftId)
     /// 发布失败重试钮（草稿持久标记 lastPublishFailure 非空的卡才有）：
     /// 与 lostEntries 同款行操作按钮查表。
