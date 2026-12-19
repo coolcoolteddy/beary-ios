@@ -186,6 +186,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 落位期间逐帧把模糊强度对齐呈现缩放（fractionComplete 不是
     /// 可插值属性，动画块里直写会跳变，靠 displayLink 跟呈现值）。
     private var blurDisplayLink: CADisplayLink?
+    /// 本次打开会话的模糊 animator 是否已重建：交互打开在 begin 重建，
+    /// 落位 open 不再重复重建（中途换 animator 有跳帧风险）；关闭清掉。
+    private var blurAnimatorFreshForSession = false
+    /// 本次打开会话是否已安排／完成内容刷新：交互打开与落位打开共用，
+    /// 防 begin 与 open 各全量 reload 一次吃首帧；关闭清掉。
+    private var contentReloadedForSession = false
+    /// 延后刷新代次：关闭／新会话递增，旧 async 刷新作废。
+    private var contentReloadGeneration = 0
     /// 减动效点按打开淡入中：layout 触发的 applyProgress 不重置 alpha。
     private var reduceMotionFading = false
     private let headerView = UIView()
@@ -227,6 +235,36 @@ final class BearyTimelineDrawerViewController: UIViewController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleSyncDidComplete(_:)),
             name: .bearySyncDidComplete, object: nil)
+        // 暂停 scrub 的 effect 动画会被系统在进后台时丢弃，旧 animator
+        // 写 fraction 不再驱动画面：进后台主动失效，回前台按 pending 重建。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    @objc private func handleDidEnterBackground() {
+        invalidateBlurAnimator()
+    }
+
+    @objc private func handleWillEnterForeground() {
+        guard !view.isHidden else { return }
+        prepareBlurAnimatorIfNeeded()
+        setBlurFraction(pendingBlurFraction)
+    }
+
+    /// 深浅切换同理：暂停 animator 捕获的 material 可能停在旧外观，
+    /// 失效后可见即按新 trait 重建，关着等下次打开会话重建。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+        invalidateBlurAnimator()
+        if isViewLoaded, !view.isHidden {
+            prepareBlurAnimatorIfNeeded()
+            setBlurFraction(pendingBlurFraction)
+        }
     }
 
     @objc private func handleSyncDidComplete(_ note: Notification) {
@@ -1039,12 +1077,16 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let wasOpen = isOpen
         // 揭露过渡期冻结封面景深，落位完成才恢复（neutral 按落位姿态校准）。
         setCoverMotionSuspended(true)
-        if wasOpen == false { reloadContent() }
+        if wasOpen == false { scheduleContentReloadIfNeeded(animated: animated) }
         isOpen = true
         view.isHidden = false
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        prepareBlurAnimatorIfNeeded()
+        if wasOpen == false, !blurAnimatorFreshForSession {
+            rebuildBlurAnimatorForOpenSession()
+        } else {
+            prepareBlurAnimatorIfNeeded()
+        }
         animateProgress(to: BearyTimelineDrawerMetrics.progressOpen, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
             if hapticOnSettle && self.progress >= BearyTimelineDrawerMetrics.progressOpen {
@@ -1064,6 +1106,15 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// hapticOnSettle 口径同 open：只给交互松手落位，落停真到位才震。
     func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
         interactiveOpenActive = false
+        // 会话结束清理须在早退之前：交互打开未位移即取消时 isOpen
+        // 仍假、progress 在关闭位，早退会把本会话的已重建／已刷新
+        // 标志漏到下次打开（跳过重建与刷新）。下次打开重建 animator
+        // ＋重新刷新内容；未跑的延后刷新凭代次作废。落位中途被抓取
+        // 打断时完成回调不跑，靠下次打开会话重建兜底，不在这里提前
+        // 失效（关闭动画还要用模糊）。
+        blurAnimatorFreshForSession = false
+        contentReloadedForSession = false
+        contentReloadGeneration += 1
         if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
         setCoverMotionSuspended(true)
         isOpen = false
@@ -1073,7 +1124,29 @@ final class BearyTimelineDrawerViewController: UIViewController {
                 BearyHaptics.selection()
             }
             self.view.isHidden = true
+            // 隐藏后系统可能丢弃暂停 effect 动画：主动失效，
+            // 不留写 fraction 不驱动画面的旧 animator 到下次打开。
+            self.invalidateBlurAnimator()
             self.onOpenStateChanged?(false)
+        }
+    }
+
+    /// 打开会话内容刷新：全量 reload 延到下一 runloop，首帧先跟手／
+    /// 起落位，内容在模糊下刷新；瞬时打开（无动画／减动效，无模糊
+    /// 遮掩）同步刷新防可见跳变。每会话只刷一次。
+    private func scheduleContentReloadIfNeeded(animated: Bool) {
+        guard !contentReloadedForSession else { return }
+        contentReloadedForSession = true
+        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+            reloadContent()
+            return
+        }
+        contentReloadGeneration += 1
+        let generation = contentReloadGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.contentReloadGeneration == generation,
+                  self.isOpen || self.interactiveOpenActive else { return }
+            self.reloadContent()
         }
     }
 
@@ -1084,13 +1157,13 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // 起播基线即画面当前值，跟手不跳回终值。
         interruptSettleForGrab()
         setCoverMotionSuspended(true)
-        reloadContent()
+        scheduleContentReloadIfNeeded(animated: true)
         interactiveOpenActive = true
         interactiveStartProgress = progress
         view.isHidden = false
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        prepareBlurAnimatorIfNeeded()
+        rebuildBlurAnimatorForOpenSession()
         applyProgress()
     }
 
@@ -1227,9 +1300,46 @@ final class BearyTimelineDrawerViewController: UIViewController {
         return BearyTimelineDrawerMetrics.blurMaxFraction * ratio
     }
 
+    /// 作废模糊 animator：停掉并清 effect／藏模糊层，下次 prepare
+    /// 按 pendingBlurFraction 重建。暂停 scrub 的内部 effect 动画会被
+    /// 系统在隐藏／后台／modal／深浅切换时丢弃，丢弃后写
+    /// fractionComplete 不再驱动画面且无从检测（state 仍 active、
+    /// fraction 读回正常），只能在会话边界主动失效重建。
+    private func invalidateBlurAnimator() {
+        if let animator = blurAnimator {
+            blurAnimator = nil
+            if animator.state == .active {
+                animator.stopAnimation(true)
+            } else if animator.state == .stopped {
+                animator.finishAnimation(at: .current)
+            }
+        }
+        blurView.effect = nil
+        blurView.isHidden = true
+    }
+
+    /// 每次打开会话重建模糊 animator（见 invalidateBlurAnimator）：
+    /// 两条打开路径（菜单点按／左边缘跟手）共用同一 progress 与模糊
+    /// 公式，会话开始换新 animator 后全程只 scrub 它。
+    private func rebuildBlurAnimatorForOpenSession() {
+        // 落位中途反向打开时 pending 可能落后呈现值一帧：先按呈现
+        // 进度对齐，新 animator 首帧强度与画面同值不跳变。
+        if !UIAccessibility.isReduceMotionEnabled, let presented = presentedProgress() {
+            pendingBlurFraction = blurFraction(forProgress: presented)
+        }
+        invalidateBlurAnimator()
+        blurAnimatorFreshForSession = true
+        prepareBlurAnimatorIfNeeded()
+    }
+
     /// 预建模糊 scrub 动画器：首帧拖动时现建会让 effect 从无到有
     /// 跳一帧，装配时先建好暂停，之后只 scrub fractionComplete。
+    /// 已有 animator 非 active（被系统停掉／完成）即失效重建。
     private func prepareBlurAnimatorIfNeeded() {
+        if let animator = blurAnimator, animator.state != .active {
+            BearyLog.debug(tag: "DrawerBlur", message: "animator state \(animator.state.rawValue) fraction \(animator.fractionComplete) progress \(progress), rebuilding")
+            invalidateBlurAnimator()
+        }
         guard blurAnimator == nil, view.window != nil else { return }
         blurView.effect = nil
         let animator = UIViewPropertyAnimator(
