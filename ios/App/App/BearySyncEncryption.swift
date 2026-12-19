@@ -197,19 +197,45 @@ enum BearySyncEncryption {
 
     // MARK: - 文件名加密映射（云端路径口径）
 
-    /// 逻辑云端路径 -> 密文云端路径。未开启/没钥匙/非 /Beary
-    /// 路径回 nil，调用方原样透传（加密关行为不变；没钥匙时
-    /// 旧明文名照常双读，密文名列举在装饰器侧 fail-closed）。
-    /// 已识别分桶但文件名加密失败回空串哨兵：调用方必须整轮
-    /// 失败，绝不回落明文名写入（见容器 remotePath）。
+    /// 逻辑云端路径 -> 密文云端路径。回 nil 只剩透传情形：
+    /// 未开启/没钥匙/非 /Beary 路径（加密关行为不变；没钥匙时
+    /// 旧明文名照常双读，密文名列举在装饰器侧 fail-closed），
+    /// 以及已识别的清单名、/Beary 根与分桶目录本身。
+    /// 已开启且有钥匙时，/Beary 下未知布局（容器原样返回的
+    /// 非分桶路径、空段/首尾斜杠等非规范路径）与已识别分桶
+    /// 但文件名加密失败一律回空串哨兵：调用方必须整轮失败，
+    /// 绝不回落明文名读写删（见容器 remotePath）。
     static func remoteCloudPath(forLogicalCloudPath path: String) -> String? {
-        guard isEnabled, let key = masterKey(),
-              path.hasPrefix("/Beary/") else { return nil }
+        guard isEnabled, let key = masterKey() else { return nil }
+        if path == "/Beary" { return nil }
+        guard path.hasPrefix("/Beary/") else { return nil }
         let relative = String(path.dropFirst("/Beary/".count))
+        if relative.isEmpty
+            || relative == BearySyncEncryptionContainer.manifestRelativePath {
+            return nil
+        }
+        let segments = relative
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        let buckets = BearySyncEncryptionContainer.fileNameBuckets
+        // 分桶目录本身（可带尾斜杠）透传供列举/建目录。
+        if segments.count == 1, buckets.contains(segments[0]) {
+            return nil
+        }
+        if segments.count == 2, segments[1].isEmpty,
+           buckets.contains(segments[0]) {
+            return nil
+        }
+        // 空段（含首尾斜杠）与 . / .. 段是非规范路径，不猜。
+        guard !segments.contains(where: {
+            $0.isEmpty || $0 == "." || $0 == ".."
+        }) else { return "" }
         let mapped = BearySyncEncryptionContainer.remotePath(
             forLogicalPath: relative, key: key)
         if mapped.isEmpty { return "" }
-        guard mapped != relative else { return nil }
+        // 容器原样返回只剩未知布局（清单/分桶目录已在上面
+        // 透传）：回哨兵整轮失败，不按明文名回落。
+        guard mapped != relative else { return "" }
         return "/Beary/" + mapped
     }
 
@@ -378,11 +404,16 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
     /// 没钥匙时的列举：探目标所在桶根，见密文名布局即失败
     /// （fail-closed），确无才按明文路径透传。探针本身失败
     /// （404 除外）也失败，不拿未知状态放行。
-    /// 目标就是桶根时直接复用探针结果，不再发第二次请求
-    /// （两次请求之间云端变了，第二次的结果又没复检，等于
-    /// 探针白探）。目标在桶内时，实际列举结果同样复检上限
-    /// 与密文布局，且列举后复探一次桶根：探针与列举之间
-    /// 新出现的密文名布局也能拦下，不拿残缺清单放行。
+    /// 目标就是桶根时成功结果直接复用（上限/密文布局复检），
+    /// 不再发第二次请求（两次请求之间云端变了，第二次的
+    /// 结果又没复检，等于探针白探）。目标在桶内时，实际
+    /// 列举结果同样复检上限与密文布局，且列举后复探一次
+    /// 桶根：探针与列举之间新出现的密文名布局也能拦下，
+    /// 不拿残缺清单放行。列举失败（含 .notFound 等缺失类
+    /// 错误）同样复探：明文分片被迁移删掉时列举只回缺失，
+    /// 不复探会被上层当远端为空、绕过 keyMissing；复探见
+    /// 密文布局回 keyMissing，复探自身失败回探针错误，
+    /// 复探干净才回原列举错误。
     private func propfindWithoutKey(
         path: String,
         completion: @escaping (Result<[BearyWebDAVResource], APIError>) -> Void
@@ -435,7 +466,11 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                         completion(.success(resources))
                     }
                 case .failure(let error):
-                    completion(.failure(error))
+                    // 缺失类错误也复探桶根：列举与复探之间
+                    // 出现的密文布局回 keyMissing，不当空桶。
+                    probe { reprobeError in
+                        completion(.failure(reprobeError ?? error))
+                    }
                 }
             }
             return
@@ -469,7 +504,12 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                         }
                     }
                 case .failure(let error):
-                    completion(.failure(error))
+                    // .notFound 等缺失类错误同样复探桶根：
+                    // 明文分片刚被迁移删掉、密文布局已出现
+                    // 时回 keyMissing，不让上层当远端为空。
+                    probe { reprobeError in
+                        completion(.failure(reprobeError ?? error))
+                    }
                 }
             }
         }
@@ -504,7 +544,7 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             }
             return
         }
-        // 空串哨兵：已识别分桶但文件名加密失败，整轮失败，
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败，
         // 不按明文名查询（会把密文副本看成不存在）。
         guard !remote.isEmpty else {
             completion(.failure(BearySyncEncryption.apiError(
@@ -930,7 +970,7 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
 
     func get(path: String, completion: @escaping (Result<Data, APIError>) -> Void) {
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
-        // 空串哨兵：文件名加密失败，整轮失败不读明文名份。
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败不读明文名份。
         guard remote != "" else {
             completion(.failure(BearySyncEncryption.apiError(
                 from: BearySyncEncryption.Failure.malformed,
@@ -977,7 +1017,7 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
 
     func download(path: String, completion: @escaping (Result<URL, APIError>) -> Void) {
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
-        // 空串哨兵：文件名加密失败，整轮失败不读明文名份。
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败不读明文名份。
         guard remote != "" else {
             completion(.failure(BearySyncEncryption.apiError(
                 from: BearySyncEncryption.Failure.malformed,
@@ -1102,6 +1142,22 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
     func put(path: String, data: Data, mimeType: String,
              progress: ((Int64, Int64) -> Void)?,
              completion: @escaping (Result<String?, APIError>) -> Void) {
+        let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败，
+        // 绝不回落明文名写入。nil 只剩加密关/没钥匙/清单名
+        // 等透传情形（没钥匙时下面的载荷加密会先失败）。
+        let targetPath: String
+        if let remote {
+            guard !remote.isEmpty else {
+                completion(.failure(BearySyncEncryption.apiError(
+                    from: BearySyncEncryption.Failure.malformed,
+                    logicalPath: path)))
+                return
+            }
+            targetPath = remote
+        } else {
+            targetPath = path
+        }
         let payload: Data
         do {
             payload = try BearySyncEncryption.encryptForUpload(data, logicalPath: path)
@@ -1110,18 +1166,9 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
                 from: error, logicalPath: path)))
             return
         }
-        let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
-        // 空串哨兵：文件名加密失败，整轮失败，绝不回落
-        // 明文名写入。
-        guard remote != "" else {
-            completion(.failure(BearySyncEncryption.apiError(
-                from: BearySyncEncryption.Failure.malformed,
-                logicalPath: path)))
-            return
-        }
         ensureRemoteParent(remote) { [weak self] in
             guard let self else { return }
-            self.underlying.put(path: remote ?? path, data: payload,
+            self.underlying.put(path: targetPath, data: payload,
                                 mimeType: mimeType, progress: progress) { result in
                 self.notePutResult(remote, result)
                 completion(result)
@@ -1138,13 +1185,20 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             return
         }
         let remote = BearySyncEncryption.remoteCloudPath(forLogicalCloudPath: path)
-        // 空串哨兵：文件名加密失败，整轮失败，绝不回落
-        // 明文名写入。
-        guard remote != "" else {
-            completion(.failure(BearySyncEncryption.apiError(
-                from: BearySyncEncryption.Failure.malformed,
-                logicalPath: path)))
-            return
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败，
+        // 绝不回落明文名写入。nil 只剩没钥匙/清单名等透传
+        // 情形（没钥匙时下面的文件加密会先失败）。
+        let targetPath: String
+        if let remote {
+            guard !remote.isEmpty else {
+                completion(.failure(BearySyncEncryption.apiError(
+                    from: BearySyncEncryption.Failure.malformed,
+                    logicalPath: path)))
+                return
+            }
+            targetPath = remote
+        } else {
+            targetPath = path
         }
         let cipherURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("beary-enc-\(UUID().uuidString)")
@@ -1159,7 +1213,7 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
         }
         ensureRemoteParent(remote) { [weak self] in
             guard let self else { return }
-            self.underlying.putFile(path: remote ?? path, fileURL: cipherURL,
+            self.underlying.putFile(path: targetPath, fileURL: cipherURL,
                                     mimeType: mimeType, progress: progress) { result in
                 try? FileManager.default.removeItem(at: cipherURL)
                 self.notePutResult(remote, result)
@@ -1179,7 +1233,7 @@ final class BearyEncryptingRemoteFileClient: BearyRemoteFileClient {
             underlying.delete(path: path, completion: completion)
             return
         }
-        // 空串哨兵：文件名加密失败，整轮失败；只删明文名
+        // 空串哨兵：未知布局/文件名加密失败，整轮失败；只删明文名
         // 可能漏掉密文份、删空路径更危险，都不做。
         guard !remote.isEmpty else {
             completion(.failure(BearySyncEncryption.apiError(

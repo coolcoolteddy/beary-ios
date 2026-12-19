@@ -149,6 +149,15 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertEqual(manifest.encryption?.migrationDone, true)
         XCTAssertEqual(manifest.files.count, 4)
         XCTAssertTrue(manifest.files.values.allSatisfy { $0.state == .encrypted })
+        // Mapping really updated to the encrypted names (a stale
+        // logical-name mapping must turn this red, not slip by
+        // on count/state alone).
+        for logical in ["entries/a.json", "entries/b.json",
+                        "media/photo1.jpg", "meta/settings.json"] {
+            XCTAssertEqual(manifest.files[logical]?.remotePath,
+                           cipher.remotePath(forLogicalPath: logical),
+                           logical)
+        }
         // 密文可解回原文。
         let entry = try XCTUnwrap(manifest.files["entries/a.json"])
         let ciphertext = try XCTUnwrap(store.files[entry.remotePath])
@@ -202,6 +211,8 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertFalse(cipher.isEncrypted(manifestData))
         let manifest = try await engine.loadManifest()
         XCTAssertNil(manifest.encryption)
+        XCTAssertEqual(manifest.files["entries/a.json"]?.remotePath,
+                       "entries/a.json")
         XCTAssertTrue(store.files.values.allSatisfy { !cipher.isEncrypted($0) })
     }
 
@@ -218,6 +229,8 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         for (path, data) in store.files where path != BearySyncEncryptionMigrationEngine.manifestPath {
             XCTAssertEqual(newCipher.headerKeyID(data), "key00002", path)
         }
+        XCTAssertEqual(manifest.files["entries/b.json"]?.remotePath,
+                       newCipher.remotePath(forLogicalPath: "entries/b.json"))
         let entry = try XCTUnwrap(manifest.files["entries/b.json"])
         let ciphertext = try XCTUnwrap(store.files[entry.remotePath])
         XCTAssertEqual(try newCipher.decrypt(ciphertext, logicalPath: "entries/b.json"),
@@ -241,9 +254,11 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertEqual(rebuilt.manifest.encryption?.keyID, "key00001")
         XCTAssertEqual(rebuilt.manifest.encryption?.migrationDone, true)
         XCTAssertEqual(rebuilt.manifest.files.count, 4)
-        // 重建后的清单可正常读。
+        // 重建后的清单可正常读，映射指回实际密文名。
         let manifest = try await engine.loadManifest()
         XCTAssertEqual(manifest.files.count, 4)
+        XCTAssertEqual(manifest.files["entries/a.json"]?.remotePath,
+                       cipher.remotePath(forLogicalPath: "entries/a.json"))
     }
 
     func testStaleDeviceBlocksEnable() async throws {
@@ -296,6 +311,9 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertEqual(
             try cipher.decrypt(stored, logicalPath: "entries/2026-12/a.json"),
             plain)
+        let manifest = try await engine.loadManifest()
+        XCTAssertEqual(manifest.files["entries/2026-12/a.json"]?.remotePath,
+                       remote)
         // Second run is a no-op once names are migrated.
         let again = try await engine.migrateRemaining()
         XCTAssertEqual(again, BearySyncMigrationProgress(done: 0, total: 0))
@@ -461,6 +479,7 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertEqual(try cipher.decrypt(stored, logicalPath: logical), plain)
         let manifest = try await engine.loadManifest()
         XCTAssertEqual(manifest.encryption?.migrationDone, true)
+        XCTAssertEqual(manifest.files[logical]?.remotePath, remote)
     }
 
     func testDisableSameContentPlainAndEncryptedCopiesConverge() async throws {
@@ -483,6 +502,7 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertNil(store.files[remote])
         let manifest = try await engine.loadManifest()
         XCTAssertNil(manifest.encryption)
+        XCTAssertEqual(manifest.files[logical]?.remotePath, logical)
     }
 
     func testDisableSameContentPlainCopiesAtBothNamesConverge() async throws {
@@ -501,5 +521,6 @@ final class BearySyncEncryptionMigrationTests: XCTestCase {
         XCTAssertNil(store.files[remote])
         let manifest = try await engine.loadManifest()
         XCTAssertNil(manifest.encryption)
+        XCTAssertEqual(manifest.files[logical]?.remotePath, logical)
     }
 }

@@ -409,19 +409,38 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
         let stored = try! XCTUnwrap(fake.store[remotePath])
         XCTAssertTrue(BearySyncEncryption.isEncrypted(stored))
         XCTAssertNil(stored.range(of: Data("encrypted-copy-body".utf8)))
-        fake.mtimes[remotePath] = Date(timeIntervalSince1970: 1_700_000_000)
-
         // Older device re-pushes a newer plaintext-name copy:
         // both get and download must take the legacy copy.
+        // Each read is seeded in isolation: both copies are
+        // restored (with their mtimes) and asserted coexisting
+        // immediately before the read, so a cleanup side
+        // effect of the previous read can never make the next
+        // read pass vacuously with only one copy left.
         let legacy = Data("{\"content\":\"legacy-copy-body\"}".utf8)
-        fake.store[path] = legacy
-        fake.mtimes[path] = Date(timeIntervalSince1970: 1_800_000_000)
+        func seedCoexistingCopies(legacyTime: TimeInterval,
+                                  remoteTime: TimeInterval) {
+            fake.store[path] = legacy
+            fake.store[remotePath] = stored
+            fake.mtimes[path] = Date(timeIntervalSince1970: legacyTime)
+            fake.mtimes[remotePath] = Date(timeIntervalSince1970: remoteTime)
+            XCTAssertEqual(fake.store[path], legacy)
+            XCTAssertEqual(fake.store[remotePath], stored)
+        }
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_700_000_000)
         let getLegacyDone = expectation(description: "get newer legacy")
         client.get(path: path) { result in
             XCTAssertEqual(try? result.get(), legacy)
             getLegacyDone.fulfill()
         }
         wait(for: [getLegacyDone], timeout: 5)
+        // A read cleans up neither copy: the legacy name is
+        // left to migration/dedup convergence, and the
+        // encrypted copy must survive a legacy-branch read.
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_700_000_000)
         let downloadLegacyDone = expectation(description: "download newer legacy")
         client.download(path: path) { result in
             switch result {
@@ -434,17 +453,32 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             downloadLegacyDone.fulfill()
         }
         wait(for: [downloadLegacyDone], timeout: 5)
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
 
         // Encrypted copy becomes the newer one: both get and
         // download must flip to it (an always-legacy or
         // always-encrypted implementation fails one direction).
-        fake.mtimes[remotePath] = Date(timeIntervalSince1970: 1_900_000_000)
+        // Re-seeded before each read for the same isolation
+        // reason as above: download must face a coexisting
+        // legacy copy, not whatever get left behind.
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_900_000_000)
         let getEncryptedDone = expectation(description: "get newer encrypted")
         client.get(path: path) { result in
             XCTAssertEqual(try? result.get(), encryptedPlain)
             getEncryptedDone.fulfill()
         }
         wait(for: [getEncryptedDone], timeout: 5)
+        // Ciphertext-branch read does not delete the legacy
+        // plaintext copy (cleanup is migration/dedup's job,
+        // per the decorator's put contract); pinning this
+        // keeps a future read-side cleanup from silently
+        // invalidating the download scenario below.
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
+        seedCoexistingCopies(legacyTime: 1_800_000_000,
+                             remoteTime: 1_900_000_000)
         let downloadEncryptedDone = expectation(description: "download newer encrypted")
         client.download(path: path) { result in
             switch result {
@@ -457,6 +491,8 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             downloadEncryptedDone.fulfill()
         }
         wait(for: [downloadEncryptedDone], timeout: 5)
+        XCTAssertEqual(fake.store[path], legacy)
+        XCTAssertEqual(fake.store[remotePath], stored)
     }
 
     func testFileNameMappingRoundTripLegacyAndForeign() throws {

@@ -409,11 +409,19 @@ enum BearySyncEncryptionContainer {
     /// 但整体布局不符（平铺桶根、子目录对不上首字符、多出
     /// 一段、落在未知分桶等）同样回 nil：那是被挪过位置的
     /// 密文或异物，原样返回会被当旧明文处理、甚至被迁移/
-    /// 删除判定误伤；只有真旧明文名才原样返回。
+    /// 删除判定误伤；只有真旧明文名才原样返回。非规范路径
+    /// （空段、首尾斜杠、. / .. 段）一律回 nil：默认 split
+    /// 会吞掉空段，把 meta//密文名、meta/密文名/ 别名成合法
+    /// 密文路径进入解密分支，有覆盖/删错风险。
     static func logicalPath(forRemotePath remotePath: String,
                             key: BearySyncMasterKey) -> String? {
         if remotePath == manifestRelativePath { return remotePath }
-        let parts = remotePath.split(separator: "/").map(String.init)
+        let parts = remotePath
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        guard !parts.contains(where: {
+            $0.isEmpty || $0 == "." || $0 == ".."
+        }) else { return nil }
         let hasCipherShape = parts.contains {
             isEncryptedFileNameShape($0)
         }
@@ -440,8 +448,9 @@ enum BearySyncEncryptionContainer {
             name = parts[1]
         }
         guard let rest = try? decryptFileName(name, bucket: bucket, key: key),
-              !rest.isEmpty, !rest.hasPrefix("/"),
-              !rest.split(separator: "/").contains("..")
+              !rest.isEmpty,
+              !rest.split(separator: "/", omittingEmptySubsequences: false)
+                  .contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else { return nil }
         if bucket == "meta", rest == "profile-assets.json" {
             return rest

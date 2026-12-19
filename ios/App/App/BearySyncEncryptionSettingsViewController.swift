@@ -194,10 +194,12 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
     }
 
     /// 迁移/关闭全部完成才调用：清未完成标记与进度。
+    /// 不清 pendingClearKey：清空未完成时 deriveState 靠它
+    /// 保持锁定，只有 clearCloudAndResync 全部删完的成功
+    /// 路径才清它，迁移收尾不得顺手解除锁定。
     private func finishPendingMigration() {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: Self.pendingMigrationKey)
-        defaults.removeObject(forKey: Self.pendingClearKey)
         defaults.set(false, forKey: Self.resumeFailedKey)
         defaults.set(0, forKey: Self.progressDoneKey)
         defaults.set(0, forKey: Self.progressTotalKey)
@@ -209,12 +211,22 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         if defaults.bool(forKey: pendingClearKey) {
             return .lockedMissingKey
         }
+        let total = defaults.integer(forKey: progressTotalKey)
+        let done = defaults.integer(forKey: progressDoneKey)
+        if pendingMigrationKind == "enable" {
+            // 开启已确认但开关还没置位（确认流程中途中断）：
+            // 有钥匙显示迁移中待续跑补置开关，没钥匙显示
+            // 锁定，不被 isEnabled=false 掩盖成未开启。
+            guard BearySyncEncryption.masterKey() != nil else {
+                return .lockedMissingKey
+            }
+            let shownTotal = max(total, 1)
+            return .migrating(done: min(done, shownTotal), total: shownTotal)
+        }
         guard BearySyncEncryption.isEnabled else { return .off }
         guard BearySyncEncryption.masterKey() != nil else {
             return .lockedMissingKey
         }
-        let total = defaults.integer(forKey: progressTotalKey)
-        let done = defaults.integer(forKey: progressDoneKey)
         if pendingMigrationKind != nil {
             // 未完成标记在：哪怕还没报过进度也显示迁移中，
             // 不显示已开启掩盖明文残留。
@@ -272,31 +284,46 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
             throw BearySyncEncryptionError.unavailable
         }
         defer { endOperation() }
-        // 先落未完成标记再动云端：中途失败/杀进程后靠标记
-        // 续跑，状态行保持迁移中。
-        markPendingMigration("enable")
-        try key.saveToKeychain()
+        // 顺序：先存钥匙串，成功才落未完成标记、置开关。
+        // 钥匙串失败时不留 pending、不置开关，pendingKey
+        // 保留供重试，刷新缓存后抛错（回滚到未开启）。
+        do {
+            try key.saveToKeychain()
+        } catch {
+            refreshState()
+            throw error
+        }
         BearySyncEncryption.invalidateCachedKey()
+        // 落未完成标记再动云端：中途失败/杀进程后靠标记
+        // 续跑，状态行保持迁移中；标记后、开关置位前中断
+        // 由 resumeMigrationIfNeeded 补置开关。
+        markPendingMigration("enable")
         BearySyncEncryption.isEnabled = true
         lock.withLock { pendingKey = nil }
         refreshState()
-        if let engine = engine(key: key) {
-            _ = try await engine.enable(
-                minimumDeviceVersion: "0",
-                thisDeviceId: nil,
-                allowStaleDevices: true,
-                progress: { [weak self] in self?.recordProgress($0) })
-            finishPendingMigration()
-        } else if Self.hasFileRoute {
-            // 文件路开着但原始客户端暂不可用：保持未完成
-            // 标记并显式报错，回前台/进加密页自动续跑，
-            // 不假装迁移完成。
+        do {
+            if let engine = engine(key: key) {
+                _ = try await engine.enable(
+                    minimumDeviceVersion: "0",
+                    thisDeviceId: nil,
+                    allowStaleDevices: true,
+                    progress: { [weak self] in self?.recordProgress($0) })
+                finishPendingMigration()
+            } else if Self.hasFileRoute {
+                // 文件路开着但原始客户端暂不可用：保持未完成
+                // 标记并显式报错，回前台/进加密页自动续跑，
+                // 不假装迁移完成。
+                throw BearySyncEncryptionError.unavailable
+            } else {
+                // 纯 iCloud 路载荷开关即生效，无文件存量要迁。
+                finishPendingMigration()
+            }
+        } catch {
+            // enable 失败：pending 保留待续跑，记录失败并
+            // 刷新缓存状态，不让缓存与持久状态不一致。
             UserDefaults.standard.set(true, forKey: Self.resumeFailedKey)
             refreshState()
-            throw BearySyncEncryptionError.unavailable
-        } else {
-            // 纯 iCloud 路载荷开关即生效，无文件存量要迁。
-            finishPendingMigration()
+            throw error
         }
         refreshState()
     }
@@ -323,18 +350,25 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         }
         defer { endOperation() }
         markPendingMigration("disable")
-        if let engine = engine(key: key) {
-            _ = try await engine.disable(
-                authorization: BearySyncEncryptionDisableAuthorization(),
-                progress: { [weak self] in self?.recordProgress($0) })
-        } else if Self.hasFileRoute {
-            // 文件路存量还没解密回明文：保持开启与未完成
-            // 标记显式报错，不先关开关留半密文云端。
+        do {
+            if let engine = engine(key: key) {
+                _ = try await engine.disable(
+                    authorization: BearySyncEncryptionDisableAuthorization(),
+                    progress: { [weak self] in self?.recordProgress($0) })
+            } else if Self.hasFileRoute {
+                // 文件路存量还没解密回明文：保持开启与未完成
+                // 标记显式报错，不先关开关留半密文云端。
+                throw BearySyncEncryptionError.unavailable
+            }
+        } catch {
+            // 关闭失败：开关保持开启、pending 保留供重试，
+            // 记录失败并刷新缓存状态后抛错。
             UserDefaults.standard.set(true, forKey: Self.resumeFailedKey)
             refreshState()
-            throw BearySyncEncryptionError.unavailable
+            throw error
         }
         BearySyncEncryption.isEnabled = false
+        refreshState()
         finishPendingMigration()
         refreshState()
     }
@@ -345,21 +379,35 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
             throw BearySyncEncryptionError.unavailable
         }
         defer { endOperation() }
-        markPendingMigration("enable")
-        try key.saveToKeychain()
+        // 顺序同 confirmEnable：先存钥匙串，成功才落
+        // pending、置开关；钥匙串失败不留 pending、不置
+        // 开关，刷新缓存后抛错回滚。
+        do {
+            try key.saveToKeychain()
+        } catch {
+            refreshState()
+            throw error
+        }
         BearySyncEncryption.invalidateCachedKey()
+        markPendingMigration("enable")
         BearySyncEncryption.isEnabled = true
         refreshState()
-        if let engine = engine(key: key) {
-            _ = try await engine.migrateRemaining(
-                progress: { [weak self] in self?.recordProgress($0) })
-            finishPendingMigration()
-        } else if Self.hasFileRoute {
+        do {
+            if let engine = engine(key: key) {
+                _ = try await engine.migrateRemaining(
+                    progress: { [weak self] in self?.recordProgress($0) })
+                finishPendingMigration()
+            } else if Self.hasFileRoute {
+                throw BearySyncEncryptionError.unavailable
+            } else {
+                finishPendingMigration()
+            }
+        } catch {
+            // 迁移失败：pending 保留待续跑，记录失败并
+            // 刷新缓存状态后抛错。
             UserDefaults.standard.set(true, forKey: Self.resumeFailedKey)
             refreshState()
-            throw BearySyncEncryptionError.unavailable
-        } else {
-            finishPendingMigration()
+            throw error
         }
         refreshState()
     }
@@ -367,11 +415,33 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
     func resumeMigrationIfNeeded() async {
         // 只续开启方向的未完成迁移；关闭方向需恢复码授权，
         // 保持标记等用户重走关闭流程，不自动反向加密。
-        guard Self.pendingMigrationKind == "enable",
-              BearySyncEncryption.isEnabled,
-              let key = BearySyncEncryption.masterKey() else { return }
+        guard Self.pendingMigrationKind == "enable" else { return }
+        // 先占 operation 再补置/清理：与确认/关闭/清空
+        // 互斥，防补置开关与清空关开关竞态互相覆盖；
+        // 已有操作在跑时由它收尾，不算静默卡住。
         guard beginOperation() else { return }
         defer { endOperation() }
+        guard let key = BearySyncEncryption.masterKey() else {
+            // pending=enable 但钥匙不可用：不静默 return。
+            // 记录失败并刷新（deriveState 显示锁定，页面据
+            // migrationResumeFailed 提示）；开关未置说明
+            // 开启从未真正生效（钥匙串没存成），回滚清理
+            // pending 回到未开启；开关已置则云端可能已
+            // 加密，保留 pending 等钥匙回来/导入恢复码续跑。
+            if !BearySyncEncryption.isEnabled {
+                UserDefaults.standard.removeObject(
+                    forKey: Self.pendingMigrationKey)
+            }
+            UserDefaults.standard.set(true, forKey: Self.resumeFailedKey)
+            refreshState()
+            return
+        }
+        if !BearySyncEncryption.isEnabled {
+            // 确认流程在落 pending 后、置开关前中断：钥匙
+            // 已在钥匙串，补置开关并刷新后继续续跑。
+            BearySyncEncryption.isEnabled = true
+            refreshState()
+        }
         guard let engine = engine(key: key) else {
             if Self.hasFileRoute {
                 UserDefaults.standard.set(true, forKey: Self.resumeFailedKey)
@@ -419,8 +489,15 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         }
         try await store.delete(
             path: BearySyncEncryptionMigrationEngine.manifestPath)
-        BearySyncEncryption.isEnabled = false
+        // 全部删完才收尾，顺序防中断复活：先清 pending
+        // 迁移标记（否则关开关后中断，resume 会把开关
+        // 补置回来），再清 pendingClearKey（仅此全成功
+        // 路径清，finishPendingMigration 不清它），最后
+        // 关开关、收尾刷新。
+        UserDefaults.standard.removeObject(forKey: Self.pendingMigrationKey)
         UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
+        BearySyncEncryption.isEnabled = false
+        refreshState()
         finishPendingMigration()
         refreshState()
     }

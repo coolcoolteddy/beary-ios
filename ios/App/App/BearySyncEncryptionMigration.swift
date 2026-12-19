@@ -46,6 +46,22 @@ protocol BearySyncPayloadCipher: AnyObject {
 /// 云端文件口（片 2 transport 适配）：WebDAV/Dropbox 走
 /// BearyRemoteFileClient，iCloud 走 CloudKit 记录适配。
 /// get 回 nil 表示不存在；delete 幂等（已不存在算成功）。
+///
+/// 条件写/删不可得：本协议与底层 BearyRemoteFileClient 的
+/// put/delete 均无 ETag / If-Match / If-None-Match 参数，
+/// 无法做服务端原子条件覆盖或条件删除（要加须连协议、
+/// 适配器与底层客户端一起改）。因此迁移/回滚/换密钥
+/// 依赖单写者互斥假设：同一时刻只允许一台设备、一个
+/// 进程跑迁移类操作，且迁移期间其他设备不得写同一批
+/// 路径（双读可以，写不行）；引擎内 running 标记只挡
+/// 本进程并发，跨设备互斥靠开启流程与同步调度保证，
+/// 这条假设是承重的，不是优化项。
+/// 残余窗口：每次覆盖/删除前都紧贴复读复核（见
+/// putAfterFinalRecheck / deleteVerified），把窗口压到
+/// 最后一次 get 与 put/delete 之间；若仍有并发写者恰在
+/// 窗口内写入，其新内容可能被覆盖或删除，且删掉的副本
+/// 下轮扫描无法找回——无条件写口时只能靠上述互斥避免，
+/// 不能靠事后扫描兜底。
 protocol BearySyncMigrationStore: AnyObject {
     func list(prefix: String) async throws -> [BearySyncRemoteObject]
     func get(path: String) async throws -> Data?
@@ -333,8 +349,9 @@ final class BearySyncEncryptionMigrationEngine {
     /// 多份密文副本逐份解密比对：内容不一致即抛错保全全部
     /// 副本（store 口无 mtime，分不出新旧，删任何一份都可能
     /// 丢新内容）；一致才回明文与实际验证到的路径供收敛删余。
-    /// 验证时已不存在的路径不进 verifiedPaths，后续删除集合
-    /// 只含验证过的路径，防验证后被旧设备写入的副本被误删。
+    /// 验证时已不存在的路径不进 verifiedPaths；调用方须以
+    /// requireFullyVerified 核对扫描集合全量验证过，缺份
+    /// 抛冲突待重扫，删除集合也只含验证过的路径。
     private func verifiedPlaintext(
         paths: [String], logicalPath: String,
         decrypt: (Data) throws -> Data
@@ -398,11 +415,45 @@ final class BearySyncEncryptionMigrationEngine {
         return verifiedPaths
     }
 
-    /// 删除前复读复核：内容与验证时一致才删；已不存在则不
-    /// 发删除（防删掉验证后新写入的副本）；内容已变或解不
-    /// 开抛错保全，迁移保持未完成待重试。store 口无条件
-    /// 删除，复读与删除之间仍有极小竞态窗口，靠下轮扫描
-    /// 比对兜底，不静默删未验证内容。
+    /// 全量校验：扫描到的每份副本都必须实际验证过，缺一份
+    /// （验证时读不到/已被换写）即抛冲突，不覆盖、不删除、
+    /// 不标完成；下轮重扫确认该副本真消失后才收尾。只比对
+    /// verifiedPaths 子集会把未验证的异内容副本静默忽略，
+    /// 甚至删掉已验证副本后误标迁移完成。
+    private func requireFullyVerified(
+        scannedPaths: [String], verifiedPaths: [String],
+        logicalPath: String
+    ) throws {
+        guard Set(scannedPaths).isSubset(of: Set(verifiedPaths)) else {
+            throw BearySyncEncryptionMigrationError.verificationFailed(
+                logicalPath: logicalPath)
+        }
+    }
+
+    /// 覆盖写前紧贴复读复核：put 的紧前一刻再 get 一次，
+    /// 现有内容仍可接受（不存在，或与将写入的明文同内容）
+    /// 才 put；出现未验证的异内容抛冲突保全，不覆盖。
+    /// store 口无 ETag 条件写，复读与 put 之间仍有残余
+    /// 窗口，靠协议处声明的单写者互斥假设兜底（见
+    /// BearySyncMigrationStore 注释），不假装原子。
+    private func putAfterFinalRecheck(
+        path: String, data: Data, logicalPath: String,
+        isAcceptableExisting: (Data?) -> Bool
+    ) async throws {
+        let existing = try await store.get(path: path)
+        guard isAcceptableExisting(existing) else {
+            throw BearySyncEncryptionMigrationError.verificationFailed(
+                logicalPath: logicalPath)
+        }
+        try await store.put(path: path, data: data)
+    }
+
+    /// 删除前紧贴复读复核：内容与验证时一致才删；已不存在
+    /// 则不发删除（防删掉验证后新写入的副本）；内容已变或
+    /// 解不开抛错保全，迁移保持未完成待重试。store 口无
+    /// ETag 条件删除，复读与删除之间仍有残余窗口，靠协议
+    /// 处声明的单写者互斥假设兜底；删掉的副本下轮扫描
+    /// 找不回，不宣称扫描兜底。
     private func deleteVerified(
         path: String, logicalPath: String, expectedPlainHash: String,
         decode: (Data) throws -> Data
@@ -444,6 +495,16 @@ final class BearySyncEncryptionMigrationEngine {
                     try self.checkHeaderKey(data, expected: self.cipher.keyID)
                     return try self.cipher.decrypt(data, logicalPath: logicalPath)
                 })
+            // 全量校验：扫描到的明文/密文副本缺一份未验证
+            // 就抛冲突，不删已验证副本、不标完成。
+            try requireFullyVerified(
+                scannedPaths: group.plainPaths,
+                verifiedPaths: plain.verifiedPaths,
+                logicalPath: logicalPath)
+            try requireFullyVerified(
+                scannedPaths: group.encryptedPaths,
+                verifiedPaths: verifiedEncrypted,
+                logicalPath: logicalPath)
             let encryptedPath = cipher.remotePath(forLogicalPath: logicalPath)
             if !verifiedEncrypted.contains(encryptedPath) {
                 // 目标路径已有未验证内容（验证后新写入或扫描外
@@ -457,7 +518,16 @@ final class BearySyncEncryptionMigrationEngine {
                     }
                 }
                 let ciphertext = try cipher.encrypt(plaintext, logicalPath: logicalPath)
-                try await store.put(path: encryptedPath, data: ciphertext)
+                // 写前紧贴复读：目标仍不存在或仍是同内容
+                // 明文才覆盖，异内容抛冲突不覆盖。
+                try await putAfterFinalRecheck(
+                    path: encryptedPath, data: ciphertext,
+                    logicalPath: logicalPath
+                ) { existing in
+                    guard let existing else { return true }
+                    return !self.cipher.isEncrypted(existing)
+                        && Self.sha256Hex(existing) == plainHash
+                }
                 guard let readBack = try await store.get(path: encryptedPath),
                       let decrypted = try? cipher.decrypt(readBack, logicalPath: logicalPath),
                       Self.sha256Hex(decrypted) == plainHash else {
@@ -500,9 +570,17 @@ final class BearySyncEncryptionMigrationEngine {
             throw BearySyncEncryptionMigrationError.verificationFailed(
                 logicalPath: logicalPath)
         }
+        // 全量校验：group 里每份密文副本都须验证过，未验证
+        // 的异内容副本不许被静默忽略后误标完成。
+        try requireFullyVerified(
+            scannedPaths: group.encryptedPaths,
+            verifiedPaths: verified.verifiedPaths,
+            logicalPath: logicalPath)
         let plainHash = Self.sha256Hex(verified.data)
         let targetPath = cipher.remotePath(forLogicalPath: logicalPath)
-        if verified.verifiedPaths == [targetPath] {
+        // 已收尾分支要求扫描集合恰为 [targetPath]：还有
+        // 其他副本时走下面的改名/删余，不直接标完成。
+        if group.encryptedPaths == [targetPath] {
             let entry = BearySyncManifestFileEntry(
                 remotePath: targetPath,
                 plainSHA256: plainHash,
@@ -581,6 +659,12 @@ final class BearySyncEncryptionMigrationEngine {
             try await finishPlainGroup(group, manifest: &manifest)
             return
         }
+        // 全量校验：扫描到的密文副本缺一份未验证即抛冲突，
+        // 不写明文、不删已验证副本、不标回滚完成。
+        try requireFullyVerified(
+            scannedPaths: group.encryptedPaths,
+            verifiedPaths: verified.verifiedPaths,
+            logicalPath: logicalPath)
         let plaintext = verified.data
         let plainHash = Self.sha256Hex(plaintext)
         // 全部明文副本先与密文内容比对：不一致抛错保全两边，
@@ -592,6 +676,10 @@ final class BearySyncEncryptionMigrationEngine {
                 throw BearySyncEncryptionMigrationError.verificationFailed(
                     logicalPath: logicalPath)
             }
+            try requireFullyVerified(
+                scannedPaths: group.plainPaths,
+                verifiedPaths: plain.verifiedPaths,
+                logicalPath: logicalPath)
             verifiedPlainPaths = plain.verifiedPaths
         }
         let plainPath = logicalPath
@@ -604,7 +692,14 @@ final class BearySyncEncryptionMigrationEngine {
                         logicalPath: logicalPath)
                 }
             } else {
-                try await store.put(path: plainPath, data: plaintext)
+                // 写前紧贴复读：目标仍不存在或同内容才写，
+                // 异内容抛冲突不覆盖。
+                try await putAfterFinalRecheck(
+                    path: plainPath, data: plaintext,
+                    logicalPath: logicalPath
+                ) { existing in
+                    existing.map { Self.sha256Hex($0) == plainHash } ?? true
+                }
                 guard let readBack = try await store.get(path: plainPath),
                       Self.sha256Hex(readBack) == plainHash else {
                     throw BearySyncEncryptionMigrationError.verificationFailed(logicalPath: logicalPath)
@@ -646,6 +741,10 @@ final class BearySyncEncryptionMigrationEngine {
             throw BearySyncEncryptionMigrationError.verificationFailed(
                 logicalPath: logicalPath)
         }
+        try requireFullyVerified(
+            scannedPaths: group.plainPaths,
+            verifiedPaths: plain.verifiedPaths,
+            logicalPath: logicalPath)
         let data = plain.data
         let plainHash = Self.sha256Hex(data)
         if !plain.verifiedPaths.contains(logicalPath) {
@@ -655,7 +754,14 @@ final class BearySyncEncryptionMigrationEngine {
                         logicalPath: logicalPath)
                 }
             } else {
-                try await store.put(path: logicalPath, data: data)
+                // 写前紧贴复读：目标仍不存在或同内容才写，
+                // 异内容抛冲突不覆盖。
+                try await putAfterFinalRecheck(
+                    path: logicalPath, data: data,
+                    logicalPath: logicalPath
+                ) { existing in
+                    existing.map { Self.sha256Hex($0) == plainHash } ?? true
+                }
                 guard let readBack = try await store.get(path: logicalPath),
                       Self.sha256Hex(readBack) == plainHash else {
                     throw BearySyncEncryptionMigrationError.verificationFailed(
@@ -731,6 +837,10 @@ final class BearySyncEncryptionMigrationEngine {
                 throw BearySyncEncryptionMigrationError.verificationFailed(
                     logicalPath: logicalPath)
             }
+            try requireFullyVerified(
+                scannedPaths: group.plainPaths,
+                verifiedPaths: plain.verifiedPaths,
+                logicalPath: logicalPath)
             let plainHash = Self.sha256Hex(plain.data)
             let newPath = try await putVerified(
                 plaintext: plain.data, logicalPath: logicalPath,
@@ -766,6 +876,10 @@ final class BearySyncEncryptionMigrationEngine {
                 throw BearySyncEncryptionMigrationError.verificationFailed(
                     logicalPath: logicalPath)
             }
+            try requireFullyVerified(
+                scannedPaths: group.plainPaths,
+                verifiedPaths: plain.verifiedPaths,
+                logicalPath: logicalPath)
             let plainHash = Self.sha256Hex(plain.data)
             let newPath = try await putVerified(
                 plaintext: plain.data, logicalPath: logicalPath,
@@ -778,6 +892,12 @@ final class BearySyncEncryptionMigrationEngine {
             }
             return
         }
+        // 全量校验：扫描到的密文副本缺一份未验证即抛冲突，
+        // 不覆盖、不删余、不标换钥完成。
+        try requireFullyVerified(
+            scannedPaths: group.encryptedPaths,
+            verifiedPaths: copies.map { $0.path },
+            logicalPath: logicalPath)
         // 新旧副本逐份解密比对：不一致抛错保全，不覆盖删余。
         var plaintext: Data?
         for copy in copies {
@@ -805,6 +925,10 @@ final class BearySyncEncryptionMigrationEngine {
                 throw BearySyncEncryptionMigrationError.verificationFailed(
                     logicalPath: logicalPath)
             }
+            try requireFullyVerified(
+                scannedPaths: group.plainPaths,
+                verifiedPaths: plain.verifiedPaths,
+                logicalPath: logicalPath)
             verifiedPlainPaths = plain.verifiedPaths
         }
         let newPath = try await putVerified(plaintext: plaintext, logicalPath: logicalPath,
@@ -852,8 +976,21 @@ final class BearySyncEncryptionMigrationEngine {
             }
         }
         if !verified {
-            try await store.put(path: encryptedPath,
-                                data: try putCipher.encrypt(plaintext, logicalPath: logicalPath))
+            let ciphertext = try putCipher.encrypt(plaintext, logicalPath: logicalPath)
+            // 写前紧贴复读：目标仍不存在、同内容明文或同
+            // 内容密文才覆盖，异内容抛冲突不覆盖。
+            try await putAfterFinalRecheck(
+                path: encryptedPath, data: ciphertext,
+                logicalPath: logicalPath
+            ) { existing in
+                guard let existing else { return true }
+                if Self.sha256Hex(existing) == plainHash { return true }
+                guard putCipher.isEncrypted(existing),
+                      let decrypted = try? putCipher.decrypt(
+                        existing, logicalPath: logicalPath)
+                else { return false }
+                return Self.sha256Hex(decrypted) == plainHash
+            }
             guard let readBack = try await store.get(path: encryptedPath),
                   let decrypted = try? putCipher.decrypt(readBack, logicalPath: logicalPath),
                   Self.sha256Hex(decrypted) == plainHash else {
