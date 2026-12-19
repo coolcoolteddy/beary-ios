@@ -1,41 +1,97 @@
 import UIKit
 import UniformTypeIdentifiers
 
-// O-2 拆分口径：设置页「导入日记」行——选文件 → 自动识别 → 预览页 →
-// 确认后后台串行导入。只写本地落盘，不走登录、不走服务端；游客读 -1 号桶
-// （与 Markdown 导出同口径）。认不出时先试 AI 识别，失败或置信度低时
-// 回落手动对字段页（PR-B）；AI 只做映射建议，导入只在用户确认之后开始。
-// 纯文本（.md，如一叶日记）走脱敏切篇：本地脱敏后调 segment 模式，
-// 按回的行号去本地原文建篇（本文件 analyzeThenSegment），切篇不可用时
-// 同样回落手动对字段页——手动页的角色对应的是行种类，日期行即分界。
+// 导入协调器：选文件 → 自动识别 → 预览页 → 确认后后台串行导入。
+// 设置页「导入日记」与新用户导入引导共用同一条链（2026-12-19 抽出）：
+// 不先选来源，选文件自动识别。只写本地落盘，不走登录、不走服务端；
+// 游客读 -1 号桶（与 Markdown 导出同口径）。认不出时先试 AI 识别，
+// 失败或置信度低时回落手动对字段页（PR-B）；AI 只做映射建议，导入
+// 只在用户确认之后开始。纯文本（.md，如一叶日记）走脱敏切篇：本地
+// 脱敏后调 segment 模式，按回的行号去本地原文建篇（analyzeThenSegment），
+// 切篇不可用时同样回落手动对字段页——手动页的角色对应的是行种类，
+// 日期行即分界。
 
-extension BearySettingsViewController {
+final class BearyDiaryImportCoordinator: NSObject {
 
-    /// 导入行点按：系统文件选择器。认自动识别的 .zip／.md／.lld（榴莲
-    /// 日记导出包）／.json／.csv／.db／.sqlite（榴莲库单文件），以及只能
-    /// 走脱敏 AI／手动对字段兜底的 .txt／.html／.xml／.enex／.jsonl。
-    /// 不放开 UTType.data：未知二进制选进来也认不出，还可能全量读入撑爆内存。
-    /// 导入在途时不接新的点按。
-    /// 导入先选来源一步（Day One／Markdown／榴莲／其他文件），
-    /// 选完再开文件选择器；识别仍走同一自动识别链，来源只帮
-    /// 用户对上自己手里的导出文件，不改解析口径。
-    @objc func importDiaryButtonTapped() {
-        guard !isDiaryImporting else { return }
-        let sources = [
-            "settings.import.source_dayone",
-            "settings.import.source_markdown",
-            "settings.import.source_durian",
-            "settings.import.source_other",
-        ]
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import.source_title", comment: ""), message: nil, actions: sources.map { key in
-            BearyConfirmSheet.Action(title: NSLocalizedString(key, comment: ""), style: .default, handler: { [weak self] in
-                self?.presentDiaryImportPicker()
-            })
-        })
+    /// 在途协调器强持有：引导 sheet 收起后没人持有它，靠此处活到流程结束；
+    /// 设置页同走此路，一次只跑一轮导入。
+    private static var active: BearyDiaryImportCoordinator?
+
+    private weak var presenter: UIViewController?
+    /// 进度文案回调（设置页行尾副文案）；引导侧传 nil，靠 toast 报结果。
+    private let onProgress: ((String?) -> Void)?
+    /// 导入态变化回调（设置页同步行禁用态）。
+    private let onImportingChanged: ((Bool) -> Void)?
+    /// 预览／手动页呈现方式：设置页走 presentSettingsPage（EdgeDismiss），
+    /// 引导侧由宿主直接 present。
+    private let presentPage: (UIViewController) -> Void
+    private var isImporting = false
+
+    private init(
+        presenter: UIViewController,
+        onProgress: ((String?) -> Void)?,
+        onImportingChanged: ((Bool) -> Void)?,
+        presentPage: @escaping (UIViewController) -> Void
+    ) {
+        self.presenter = presenter
+        self.onProgress = onProgress
+        self.onImportingChanged = onImportingChanged
+        self.presentPage = presentPage
+        super.init()
     }
 
-    private func presentDiaryImportPicker() {
-        guard !isDiaryImporting else { return }
+    /// 设置页入口：进度写行尾副文案，预览／手动页走设置页呈现。
+    static func startFromSettings(_ settings: BearySettingsViewController) {
+        if BearyDiaryImportCoordinator.active?.presenter == nil { BearyDiaryImportCoordinator.active = nil }
+        guard active == nil else { return }
+        let coordinator = BearyDiaryImportCoordinator(
+            presenter: settings,
+            onProgress: { [weak settings] text in
+                DispatchQueue.main.async {
+                    settings?.importExportDetailLabel.text = text ?? ""
+                    settings?.diaryImportButton.accessibilityValue = text
+                }
+            },
+            onImportingChanged: { [weak settings] importing in
+                settings?.isDiaryImporting = importing
+                settings?.diaryImportButton.isEnabled = !importing
+            },
+            presentPage: { [weak settings] page in
+                settings?.presentSettingsPage(page)
+            })
+        active = coordinator
+        coordinator.presentPicker()
+    }
+
+    /// 新用户引导入口：宿主直接开文件选择器，进度不写行尾，
+    /// 识别中／结果靠 toast（presenter 即 chrome 容器）。
+    static func startOnboardingImport(from host: UIViewController) {
+        if BearyDiaryImportCoordinator.active?.presenter == nil { BearyDiaryImportCoordinator.active = nil }
+        guard active == nil else { return }
+        let coordinator = BearyDiaryImportCoordinator(
+            presenter: host,
+            onProgress: nil,
+            onImportingChanged: nil,
+            presentPage: { [weak host] page in
+                host?.present(page, animated: BearyMotion.animated(true))
+            })
+        active = coordinator
+        coordinator.presentPicker()
+    }
+
+    private func finish() {
+        if BearyDiaryImportCoordinator.active === self {
+            BearyDiaryImportCoordinator.active = nil
+        }
+    }
+
+    /// 开系统文件选择器。认自动识别的 .zip／.md／.lld（榴莲日记导出包）／
+    /// .json／.csv／.db／.sqlite（榴莲库单文件），以及只能走脱敏 AI／
+    /// 手动对字段兜底的 .txt／.html／.xml／.enex／.jsonl。不放开
+    /// UTType.data：未知二进制选进来也认不出，还可能全量读入撑爆内存。
+    /// 取消选择即结束本轮（documentPickerWasCancelled 复位）。
+    private func presentPicker() {
+        guard let presenter = presenter, presenter.presentedViewController == nil else { finish(); return }
         let markdownType = UTType(filenameExtension: "md") ?? UTType.plainText
         func dynamicType(_ ext: String, conformingTo parent: UTType) -> UTType {
             UTType(tag: ext, tagClass: .filenameExtension, conformingTo: parent) ?? parent
@@ -54,14 +110,16 @@ extension BearySettingsViewController {
         ], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
-        present(picker, animated: BearyMotion.animated(true))
+        presenter.present(picker, animated: BearyMotion.animated(true))
     }
 
-    /// 导入行副文案：识别中／导入进度；nil = 清空（无静态副文案）。
+    /// 进度文案：识别中／导入进度；nil = 清空。设置页写行尾副文案，
+    /// 引导侧无行尾，识别中改 toast 一句、其余进度不打扰。
     private func setDiaryImportProgress(_ text: String?) {
-        DispatchQueue.main.async { [weak self] in
-            self?.importExportDetailLabel.text = text ?? ""
-            self?.diaryImportButton.accessibilityValue = text
+        if let onProgress = onProgress {
+            onProgress(text)
+        } else if let text = text, text == NSLocalizedString("settings.import.picking", comment: "") {
+            presenter?.showToast(message: text)
         }
     }
 
@@ -70,14 +128,15 @@ extension BearySettingsViewController {
     private func diaryImportAccountStillCurrent(_ accountId: Int) -> Bool {
         if (SessionManager.shared.currentUser?.id ?? -1) == accountId { return true }
         resetDiaryImportState()
-        showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+        presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
         return false
     }
 
     private func resetDiaryImportState() {
-        isDiaryImporting = false
-        diaryImportButton.isEnabled = true
+        isImporting = false
+        onImportingChanged?(false)
         setDiaryImportProgress(nil)
+        finish()
     }
 
     /// 选完文件：后台解析；认出了进预览页等用户确认（确认前不写盘）；
@@ -85,8 +144,8 @@ extension BearySettingsViewController {
     /// 失败回落手动；连结构都没有只 toast、不进预览页。
     /// 纯文本走脱敏切篇（analyzeThenSegment），CSV/JSON 走字段映射（analyzeThenMap）。
     private func handleDiaryImportPicked(url: URL) {
-        isDiaryImporting = true
-        diaryImportButton.isEnabled = false
+        isImporting = true
+        onImportingChanged?(true)
         setDiaryImportProgress(NSLocalizedString("settings.import.picking", comment: ""))
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -103,8 +162,9 @@ extension BearySettingsViewController {
                 }
             }
             DispatchQueue.main.async {
-                guard let self = self else {
+                guard let self = self, let presenter = self.presenter else {
                     result?.cleanupTempFiles()
+                    self?.resetDiaryImportState()
                     return
                 }
                 guard self.diaryImportAccountStillCurrent(accountId) else {
@@ -115,13 +175,13 @@ extension BearySettingsViewController {
                     if result.budgetExceeded {
                         // 部分内容因全局预算超限未解出：先明说再进预览，
                         // 不让用户以为整包都认全了。
-                        guard self.presentedViewController == nil else {
+                        guard presenter.presentedViewController == nil else {
                             result.cleanupTempFiles()
                             self.resetDiaryImportState()
                             return
                         }
                         BearyConfirmSheet.show(
-                            from: self,
+                            from: presenter,
                             title: NSLocalizedString("settings.import.budget_exceeded_title", comment: ""),
                             message: NSLocalizedString("settings.import.budget_exceeded_partial", comment: ""),
                             actions: [
@@ -146,7 +206,7 @@ extension BearySettingsViewController {
                 if let result = result, result.budgetExceeded {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
-                    self.showToast(message: NSLocalizedString("settings.import.budget_exceeded", comment: ""))
+                    self.presenter?.showToast(message: NSLocalizedString("settings.import.budget_exceeded", comment: ""))
                     return
                 }
                 // 认出榴莲库却一篇都没有：说清是库里没可导的篇，
@@ -154,7 +214,7 @@ extension BearySettingsViewController {
                 if let result = result, result.kind == .durian {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
-                    self.showToast(message: NSLocalizedString("settings.import.durian_empty", comment: ""))
+                    self.presenter?.showToast(message: NSLocalizedString("settings.import.durian_empty", comment: ""))
                     return
                 }
                 guard let structure = structure else {
@@ -163,9 +223,26 @@ extension BearySettingsViewController {
                     let isArchive = lower.hasSuffix(".zip") || lower.hasSuffix(".lld")
                         || lower.hasSuffix(".db") || lower.hasSuffix(".sqlite")
                         || lower.hasSuffix(".bin")
-                    self.showToast(message: NSLocalizedString(
-                        isArchive ? "settings.import.unrecognized_file" : "settings.import.empty",
-                        comment: ""))
+                    // 识别失败页同一联系入口：认不出时不只 toast，
+                    // 给「联系 Beary 团队适配」直达反馈页预填。
+                    BearyConfirmSheet.show(
+                        from: presenter,
+                        title: NSLocalizedString(
+                            isArchive ? "settings.import.unrecognized_file" : "settings.import.empty",
+                            comment: ""),
+                        message: nil,
+                        actions: [
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("onboarding.import.contact_action", comment: ""),
+                                style: .default,
+                                handler: {
+                                    BearyImportOnboarding.presentContactFeedback(from: presenter)
+                                }),
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("common.cancel", comment: ""),
+                                style: .cancel,
+                                handler: {}),
+                        ])
                     return
                 }
                 // AI 识别门（纯本地定版＋续查 17）：默认手动对字段；
@@ -176,7 +253,7 @@ extension BearySettingsViewController {
                     self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
                 } else {
                     BearyConfirmSheet.show(
-                        from: self,
+                        from: presenter,
                         title: NSLocalizedString("settings.import.ai_consent_title", comment: ""),
                         message: NSLocalizedString("settings.import.ai_consent_message", comment: ""),
                         actions: [
@@ -223,7 +300,7 @@ extension BearySettingsViewController {
                     result.cleanupTempFiles()
                     self?.resetDiaryImportState()
                 }
-                self.presentSettingsPage(preview)
+                self.presentPage(preview)
             }
         }
     }
@@ -354,7 +431,7 @@ extension BearySettingsViewController {
         manual.onCancel = { [weak self] in
             self?.resetDiaryImportState()
         }
-        presentSettingsPage(manual)
+        presentPage(manual)
     }
 
     /// 手动页确认映射后：按映射建待导入篇，0 篇仍 toast；有篇进现有预览页，
@@ -368,7 +445,7 @@ extension BearySettingsViewController {
         let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
         guard !built.entries.isEmpty else {
             resetDiaryImportState()
-            showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
+            presenter?.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
             return
         }
         let result = BearyDiaryImport.ParseResult(
@@ -394,12 +471,12 @@ extension BearySettingsViewController {
             guard let self = self else { return }
             self.resetDiaryImportState()
             if outcome.cancelledAccountSwitched {
-                self.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 return
             }
             let skipped = outcome.skipped + result.skippedEntries
             if outcome.failed > 0, outcome.imported == 0, skipped == 0 {
-                self.showToast(message: NSLocalizedString("settings.import.failed_retry", comment: ""))
+                self.presenter?.showToast(message: NSLocalizedString("settings.import.failed_retry", comment: ""))
                 return
             }
             var parts: [String] = []
@@ -414,18 +491,28 @@ extension BearySettingsViewController {
             if outcome.photosSkipped > 0 {
                 parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, outcome.photosSkipped) as String)
             }
-            self.showToast(message: parts.joined(separator: "，"))
+            self.presenter?.showToast(message: parts.joined(separator: "，"))
         })
     }
 }
 
-extension BearySettingsViewController: UIDocumentPickerDelegate {
+extension BearyDiaryImportCoordinator: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first else { return }
+        guard let url = urls.first else { resetDiaryImportState(); return }
         handleDiaryImportPicked(url: url)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        // 取消即不导入，导入态本就没进，不复位。
+        // 取消即不导入：复位并释放本轮协调器，下次点按重新开。
+        resetDiaryImportState()
+    }
+}
+
+extension BearySettingsViewController {
+
+    /// 导入行点按：直开文件选择器自动识别，不先选来源
+    /// （2026-12-19 与新用户引导口径一致，来源一步去掉）。
+    @objc func importDiaryButtonTapped() {
+        BearyDiaryImportCoordinator.startFromSettings(self)
     }
 }

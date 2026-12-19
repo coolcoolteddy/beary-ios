@@ -388,7 +388,7 @@ extension BearySettingsViewController {
     }
 
     /// 导入与导出改选择框直达（不再占子页）：导出范围说明随框呈现，
-    /// 与旧子页口径一致；导入点选后再走选来源一步。
+    /// 与旧子页口径一致；导入点选后直开文件选择器自动识别。
     @objc func openImportExportPage() {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.title", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), style: .default, handler: { [weak self] in

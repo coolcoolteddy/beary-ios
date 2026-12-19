@@ -1,0 +1,218 @@
+import UIKit
+
+// ===== 新用户导入引导（2026-12-19 Li 定 v11，风格与现行 sheet 统一）=====
+// 首次打开、本地无真日记（示例不算）时弹一张底 sheet，把以前的日记带过来；
+// 只弹一次，老用户不弹。无 logo、无图标。导入直开文件选择器自动识别，
+// 与设置页导入共用 BearyDiaryImportCoordinator；联系走反馈页预填。
+// 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await。
+
+enum BearyImportOnboarding {
+
+    private static let seenKey = "beary.importOnboarding.seen"
+
+    /// 本进程启动时判定为新用户、待呈现。判定必须在示例播种／单桶迁移
+    /// 之前做（captureLaunchEligibility 由 chrome viewDidLoad 早段调用），
+    /// 否则新装的播种标记会把自己误判成老用户。
+    private static var eligibleThisLaunch = false
+
+    /// 启动判定：已看过直接不弹；老用户（示例已播种／曾登录／已有真日记）
+    /// 当场记已看过、永不弹；其余（全新安装、无真日记）本进程待弹。
+    /// 短路顺序：标记与会话先判，读盘只留给无标记无会话的存量空桶。
+    static func captureLaunchEligibility() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: seenKey) else { return }
+        if defaults.bool(forKey: BearySampleDiaries.seededKey)
+            || SessionManager.shared.hasPriorSession
+            || SessionManager.shared.hasCachedSession {
+            defaults.set(true, forKey: seenKey)
+            return
+        }
+        let existing = BearyEntrySyncStore.loadReadableEntries(
+            accountId: BearySampleDiaries.guestAccountId) ?? []
+        let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+        if existing.contains(where: { !sampleIds.contains($0.id ?? "") }) {
+            defaults.set(true, forKey: seenKey)
+            return
+        }
+        eligibleThisLaunch = true
+    }
+
+    /// veil 揭开后调用：真的弹出来才记已看过；被锁屏／已有 modal 挡下时
+    /// 不记，下次 viewDidAppear 还能再试。返回是否已呈现（调用方据此
+    /// 决定本轮还查不查公告，避免叠弹）。
+    @discardableResult
+    static func presentIfNeeded(from presenter: UIViewController) -> Bool {
+        guard eligibleThisLaunch,
+              !UserDefaults.standard.bool(forKey: seenKey),
+              !BearyAppLockManager.shared.isColdLocked,
+              presenter.presentedViewController == nil else { return false }
+        let sheet = BearyImportOnboardingSheetViewController(host: presenter)
+        guard BearySystemSheet.present(sheet, from: presenter) else { return false }
+        eligibleThisLaunch = false
+        UserDefaults.standard.set(true, forKey: seenKey)
+        return true
+    }
+
+    /// 联系 Beary 团队适配：走现有反馈页，类型切「建议」、正文预填
+    /// 「想导入的 App 是：」，用户填个名字就能发。引导 sheet 与识别
+    /// 失败处（手动对字段页／认不出提示）共用同一入口。
+    static func presentContactFeedback(from presenter: UIViewController) {
+        guard presenter.presentedViewController == nil else { return }
+        let vc = BearyFeedbackViewController(
+            prefillText: NSLocalizedString("onboarding.import.contact_prefill", comment: ""),
+            isSuggestion: true)
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presenter.present(vc, animated: BearyMotion.animated(true))
+    }
+}
+
+final class BearyImportOnboardingSheetViewController: UIViewController, BearySystemSheetSizing {
+
+    /// 导入／联系的宿主（chrome 容器）：sheet 先收起，再由宿主开
+    /// 文件选择器或反馈页，不在 sheet 上叠 present。
+    private weak var host: UIViewController?
+
+    private let contentStack = UIStackView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let importButton = BearyButton(style: .primaryPill(.orange))
+    private let contactButton = BearyHit44Button(type: .custom)
+    private let skipButton = BearyHit44Button(type: .custom)
+    private let footnoteLabel = UILabel()
+
+    init(host: UIViewController) {
+        self.host = host
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        view.layer.masksToBounds = true
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = NSLocalizedString("onboarding.import.title", comment: "")
+        BearySheetChrome.configureTitle(titleLabel)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.text = NSLocalizedString("onboarding.import.subtitle", comment: "")
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = BearyColors.gray
+        subtitleLabel.numberOfLines = 0
+
+        importButton.translatesAutoresizingMaskIntoConstraints = false
+        importButton.setTitle(NSLocalizedString("onboarding.import.button", comment: ""), for: .normal)
+        importButton.addTarget(self, action: #selector(importTapped), for: .touchUpInside)
+        importButton.bearyAddPressFeedback()
+
+        // 联系行：前半灰字、后半橙字可点，整行一个按钮（热区 44）。
+        contactButton.translatesAutoresizingMaskIntoConstraints = false
+        let contactTitle = NSMutableAttributedString(
+            string: NSLocalizedString("onboarding.import.contact_prefix", comment: ""),
+            attributes: [
+                .font: BearyDynamicType.secondaryFont(),
+                .foregroundColor: BearyColors.gray,
+            ])
+        contactTitle.append(NSAttributedString(
+            string: NSLocalizedString("onboarding.import.contact_action", comment: ""),
+            attributes: [
+                .font: BearyDynamicType.secondarySemiboldFont(),
+                .foregroundColor: BearyColors.deepOrangeText,
+            ]))
+        contactButton.setAttributedTitle(contactTitle, for: .normal)
+        contactButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        contactButton.titleLabel?.numberOfLines = 0
+        contactButton.contentHorizontalAlignment = .center
+        contactButton.accessibilityLabel = contactTitle.string
+        contactButton.addTarget(self, action: #selector(contactTapped), for: .touchUpInside)
+        contactButton.bearyAddPressFeedback()
+        contactButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
+        skipButton.translatesAutoresizingMaskIntoConstraints = false
+        skipButton.setTitle(NSLocalizedString("onboarding.import.skip", comment: ""), for: .normal)
+        skipButton.setTitleColor(BearyColors.ink, for: .normal)
+        skipButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        skipButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        skipButton.contentHorizontalAlignment = .center
+        skipButton.addTarget(self, action: #selector(skipTapped), for: .touchUpInside)
+        skipButton.bearyAddPressFeedback()
+        skipButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
+        footnoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        footnoteLabel.text = NSLocalizedString("onboarding.import.footnote", comment: "")
+        footnoteLabel.font = BearyDynamicType.captionFont()
+        footnoteLabel.adjustsFontForContentSizeCategory = true
+        footnoteLabel.textColor = BearyColors.gray
+        footnoteLabel.textAlignment = .center
+        footnoteLabel.numberOfLines = 0
+
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.alignment = .fill
+        contentStack.spacing = BearySpace.sm
+        contentStack.addArrangedSubview(titleLabel)
+        contentStack.addArrangedSubview(subtitleLabel)
+        contentStack.setCustomSpacing(BearySpace.lg, after: subtitleLabel)
+        contentStack.addArrangedSubview(importButton)
+        contentStack.addArrangedSubview(contactButton)
+        contentStack.addArrangedSubview(skipButton)
+        contentStack.addArrangedSubview(footnoteLabel)
+        view.addSubview(contentStack)
+
+        NSLayoutConstraint.activate([
+            contentStack.topAnchor.constraint(
+                equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
+            contentStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            contentStack.bottomAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                constant: -BearySystemSheet.contentBottomPadding),
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [contentStack],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            fallbackWidth: bearyFallbackWidth(for: view),
+            extraBottomInset: extraBottomInset
+        )
+    }
+
+    @objc private func importTapped() {
+        let host = self.host
+        dismiss(animated: BearyMotion.animated(true)) {
+            guard let host = host else { return }
+            BearyDiaryImportCoordinator.startOnboardingImport(from: host)
+        }
+    }
+
+    @objc private func contactTapped() {
+        let host = self.host
+        dismiss(animated: BearyMotion.animated(true)) {
+            guard let host = host else { return }
+            BearyImportOnboarding.presentContactFeedback(from: host)
+        }
+    }
+
+    @objc private func skipTapped() {
+        dismiss(animated: BearyMotion.animated(true))
+    }
+}

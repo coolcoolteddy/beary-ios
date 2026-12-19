@@ -41,6 +41,9 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     /// AI 识别失败重试钮（仅字段映射模式 + AI 不可用/限流提示时出现；
     /// 纯文本切篇模式重试要重走脱敏切篇，不在本页盲目重跑映射）。
     private let aiRetryButton = BearyHit44Button(type: .system)
+    /// 识别失败同一联系入口（2026-12-19）：手动也对不出来时，
+    /// 直达反馈页预填「想导入的 App 是：」。
+    private let contactButton = BearyHit44Button(type: .system)
     private var isRetryingAI = false
     private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
@@ -134,6 +137,17 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         aiRetryButton.bearyAddPressFeedback()
         aiRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
+        contactButton.translatesAutoresizingMaskIntoConstraints = false
+        contactButton.setTitle(NSLocalizedString("onboarding.import.contact_action", comment: ""), for: .normal)
+        contactButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        contactButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        contactButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        contactButton.contentHorizontalAlignment = .leading
+        contactButton.accessibilityLabel = NSLocalizedString("onboarding.import.contact_action", comment: "")
+        contactButton.addTarget(self, action: #selector(contactButtonTapped), for: .touchUpInside)
+        contactButton.bearyAddPressFeedback()
+        contactButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
         // 分组卡：行间分隔线＋统一内边距，卡高贴内容（五行紧凑排列）。
         let grouped = BearySettingsUI.makeGroupCard(
             title: nil,
@@ -170,6 +184,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             contentStack.addArrangedSubview(aiRetryButton)
         }
         contentStack.addArrangedSubview(rolesCard)
+        contentStack.addArrangedSubview(contactButton)
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -308,6 +323,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
                 }
             }
         }
+    }
+
+    @objc private func contactButtonTapped() {
+        BearyImportOnboarding.presentContactFeedback(from: self)
     }
 
     @objc private func closeButtonTapped() {
