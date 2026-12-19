@@ -139,7 +139,7 @@ final class BearyCommentsEmptyView: UIView {
         iconView.isAccessibilityElement = false
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.secondaryFont()
+        label.font = BearyDynamicType.captionFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.textAlignment = .center

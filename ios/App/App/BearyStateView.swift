@@ -8,7 +8,7 @@ import UIKit
 // （surface1Warm）＋圆外三件官方小物件（铅笔／星芒／小星）中性灰半透明
 // 漂浮，取代暗格／收藏／回收站等 mood 底色＋光晕区分，页间只靠中心图标
 // 与文案区分；失败／加载／登录态不套漂浮，圆底 surface2。
-// ＋标题（18 semibold ink）＋副文案（15 gray，宽 ≤280、最多 2 行居中）＋
+// ＋标题（15 semibold ink）＋副文案（13 gray，宽 ≤280、最多 2 行居中）＋
 // 动作钮（BearyButton，高 ≥48 胶囊、左右内距 24；调用方可传其他工厂样式，
 // 高取 max(48, 样式高)）。间距图标→标题 16／标题→副文 8／副文→钮 20。
 // 2026-12-14 批1：与 BearyEmptyStateView 两套空态合一改档（旧标题 15／
@@ -216,7 +216,7 @@ final class BearyStateView: UIView {
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.font = BearyDynamicType.captionFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
