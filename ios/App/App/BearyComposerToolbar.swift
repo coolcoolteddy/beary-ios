@@ -353,11 +353,13 @@ extension BearyComposerViewController {
     func buildMetaRow() {
         metaRowStack.axis = .horizontal
         metaRowStack.spacing = BearySpace.sm // beary-lint: allow
-        // alignment .fill＋行高下限（2026-12-18）：此前 .center 且行
-        // 无高约束，行高与滚动区高二分欠定，solver 可把行高塌到
-        // 地址行高、chip 纵向溢出被工具栏盖住。.fill 让三项同高
-        // 撑满行高，行高由下方 ≥32 约束与地址换行高共同定。
-        metaRowStack.alignment = .fill
+        // alignment .center＋行高下限（2026-12-20 Li 真机复发修）：
+        // .fill 把地址钮拉满 32 行高，地址标签 top/bottom 钉满钮，
+        // 字形在标签框内垂直居中，图钉却钉标签框顶边，图钉中心
+        // 比字形中心高约 4pt（截图实测）。改 .center：地址钮高＝
+        // 标签行高、chip 高 32 定行高，三项各自居中；行高仍由
+        // 下方 ≥32 约束与地址换行高共同定，不再欠定。
+        metaRowStack.alignment = .center
         metaRowStack.distribution = .fill
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
@@ -380,15 +382,25 @@ extension BearyComposerViewController {
         locationMetaLabel.translatesAutoresizingMaskIntoConstraints = false
         locationMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         locationMetaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        locationMetaIconView.contentMode = .scaleAspectFit
         locationMetaIconView.isUserInteractionEnabled = false
         locationMetaLabel.isUserInteractionEnabled = false
         locationMetaButton.isAccessibilityElement = true
         locationMetaButton.accessibilityTraits = .button
         locationMetaButton.addSubview(locationMetaIconView)
         locationMetaButton.addSubview(locationMetaLabel)
+        // 图钉定尺寸＋锚首行中心（2026-12-20）：此前只钉 leading/top，
+        // 无宽高约束，frame 被 solver 拉伸（截图字形高 19pt、资产
+        // 16pt 画布字形应约 12pt）；centerY 锚标签首行中心，
+        // 多行地址图钉仍对首行，常量随字号在 refreshMetaRow 更新。
+        locationMetaIconCenterYConstraint = locationMetaIconView.centerYAnchor.constraint(
+            equalTo: locationMetaLabel.topAnchor,
+            constant: locationMetaLabel.font.lineHeight / 2)
         NSLayoutConstraint.activate([
             locationMetaIconView.leadingAnchor.constraint(equalTo: locationMetaButton.leadingAnchor),
-            locationMetaIconView.topAnchor.constraint(equalTo: locationMetaLabel.topAnchor),
+            locationMetaIconView.widthAnchor.constraint(equalToConstant: 16), // beary-lint: allow（图钉 16 与 image pointSize 同值）
+            locationMetaIconView.heightAnchor.constraint(equalToConstant: 16), // beary-lint: allow（图钉 16 同值）
+            locationMetaIconCenterYConstraint!,
             locationMetaLabel.leadingAnchor.constraint(equalTo: locationMetaIconView.trailingAnchor, constant: BearySpace.iconTextGap),
             locationMetaLabel.trailingAnchor.constraint(equalTo: locationMetaButton.trailingAnchor),
             locationMetaLabel.topAnchor.constraint(equalTo: locationMetaButton.topAnchor),
@@ -433,7 +445,12 @@ extension BearyComposerViewController {
             chip.setContentHuggingPriority(.required, for: .vertical)
             chip.setContentCompressionResistancePriority(.required, for: .vertical)
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 字高＋上下内边距）
-            chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true // beary-lint: allow（四字入口＋左右内边距下限）
+            // 最小宽 998：极窄行宽（分屏/浮窗）时 refreshMetaRow 的
+            // 999 定宽可把 chip 压到 76 以下截尾保全行装得下，
+            // 正常行宽下限照旧 76。
+            let chipMinWidth = chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76) // beary-lint: allow（四字入口＋左右内边距下限）
+            chipMinWidth.priority = UILayoutPriority(998)
+            chipMinWidth.isActive = true
         }
         metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
         metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -607,33 +624,54 @@ extension BearyComposerViewController {
         tagMetaButton.isHidden = false
         tagMetaButton.alpha = 1
         tagMetaButton.transform = .identity
-        // 硬保证（2026-12-15 复核：短地址标签仍看不见，压缩优先级不够）：
-        // 地址容器无 intrinsic，容器上的 hugging/compression 基本不生成
-        // 有效约束，与 spacer 同为自由变量，fill 分布下宽度不确定；多行
-        // 地址 label 无 preferredMaxLayoutWidth 时 fitting 宽按整行算。
-        // 这里按行宽扣掉天气/标签 chip 实测宽与间距，给地址 label 定
-        // 最大宽，地址先换行、两 chip 宽数学上必然装得下。
+        // 定宽改文字实测（2026-12-20 Li 真机复发：149 仍只有地址）：
+        // 旧口径拿 label/button 的 intrinsicContentSize 定宽——多行
+        // label 设了 preferredMaxLayoutWidth 后 intrinsic 宽随之
+        // 撑满、首帧回退宽又可能按 regular trait 取 600 列宽，
+        // 地址定宽吃满整行，两 chip 被挤出右缘（截图右半边纯黑、
+        // 连 pill 底色都没有，alpha/显隐硬保证全在末尾落定，
+        // 排除隐藏/透明，几何是唯一解释）。改按标题文字实测宽
+        // 定三项宽，三项＋间距数学上必然装得下行宽；回退宽封顶
+        // 屏幕宽，首帧 trait 未定也不虚报行宽。
         let rowWidth = metaRowStack.bounds.width > 0
             ? metaRowStack.bounds.width
-            : bearyFallbackWidth(for: view) - BearySpace.lg * 2
-        let weatherWidth = weatherChipButton.isHidden ? 0 : weatherChipButton.intrinsicContentSize.width
-        let spacingCount: CGFloat = weatherChipButton.isHidden ? 2 : 3
-        let reservedWidth = weatherWidth + tagMetaButton.intrinsicContentSize.width
-            + BearySpace.sm * spacingCount
-        let locationMaxWidth = max(44, rowWidth - reservedWidth) // beary-lint: allow（44 热区下限）
+            : min(bearyFallbackWidth(for: view), UIScreen.main.bounds.width) - BearySpace.lg * 2
+        // 两 chip 先定宽（长标签/长天气名封顶，超了标题截尾，
+        // 入口本身不许被挤没）；地址吃剩余，超了在定宽内换行。
+        // 极窄行宽时 chip 下限随行宽降（最低 44 热区），行宽
+        // ≥156 时三项＋间距仍装得下，不靠 solver 破 999 猜。
+        let spacingTotal = BearySpace.sm * 3 // beary-lint: allow（三段间距）
+        let locationMinWidth: CGFloat = 44 // beary-lint: allow（热区下限）
+        let chipFloor = min(76, max(44, (rowWidth - spacingTotal - locationMinWidth) / 2)) // beary-lint: allow（四字入口下限/热区下限）
+        func chipWidth(_ button: UIButton) -> CGFloat {
+            let title = button.title(for: .normal) ?? ""
+            let font = button.titleLabel?.font ?? BearyDynamicType.secondaryFont()
+            let textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+            let iconWidth: CGFloat = button.image(for: .normal) == nil ? 0 : 20 // beary-lint: allow（图标 15＋titleEdgeInsets 5）
+            return max(chipFloor, textWidth + button.contentEdgeInsets.left + button.contentEdgeInsets.right + iconWidth)
+        }
+        var weatherWidth = chipWidth(weatherChipButton)
+        var tagWidth = chipWidth(tagMetaButton)
+        let chipMaxTotal = max(chipFloor * 2, rowWidth - spacingTotal - locationMinWidth)
+        if weatherWidth + tagWidth > chipMaxTotal {
+            let excess = weatherWidth + tagWidth - chipMaxTotal
+            let tagCut = min(excess, max(0, tagWidth - chipFloor))
+            tagWidth -= tagCut
+            weatherWidth = max(chipFloor, weatherWidth - (excess - tagCut))
+        }
+        let locationMaxWidth = max(locationMinWidth, rowWidth - spacingTotal - weatherWidth - tagWidth)
+        let locationTextWidth = ceil(((locationMetaLabel.text ?? "") as NSString)
+            .size(withAttributes: [.font: locationMetaLabel.font as Any]).width)
+        let locationWidth = min(locationMaxWidth,
+                                max(locationMinWidth, 16 + BearySpace.iconTextGap + locationTextWidth)) // beary-lint: allow（图钉 16 同值）
         locationMetaLabel.preferredMaxLayoutWidth = max(
             BearySpace.iconTextGap,
-            locationMaxWidth - 16 - BearySpace.iconTextGap // beary-lint: allow（图钉 16 与 buildMetaRow 同值）
-        )
+            locationWidth - 16 - BearySpace.iconTextGap) // beary-lint: allow（图钉 16 同值）
         locationMetaLabel.invalidateIntrinsicContentSize()
-        // 三项定宽落常量（见 buildMetaRow）：地址宽＝图钉＋间距＋
-        // 标签实测宽，封顶 locationMaxWidth（超了标签在定宽内换行）；
-        // 两 chip 宽＝实测 intrinsic 与 76 下限取大。三项＋间距数学
-        // 上必然装得下行宽，spacer 吃剩余，不再靠 solver 猜宽。
-        let locationFittingWidth = 16 + BearySpace.iconTextGap + ceil(locationMetaLabel.intrinsicContentSize.width) // beary-lint: allow（图钉 16 同值）
-        locationMetaWidthConstraint?.constant = min(locationMaxWidth, max(44, locationFittingWidth)) // beary-lint: allow（44 热区下限）
-        weatherChipWidthConstraint?.constant = max(76, ceil(weatherChipButton.intrinsicContentSize.width)) // beary-lint: allow（四字入口下限）
-        tagMetaWidthConstraint?.constant = max(76, ceil(tagMetaButton.intrinsicContentSize.width)) // beary-lint: allow（四字入口下限）
+        locationMetaWidthConstraint?.constant = locationWidth
+        weatherChipWidthConstraint?.constant = weatherWidth
+        tagMetaWidthConstraint?.constant = tagWidth
+        locationMetaIconCenterYConstraint?.constant = locationMetaLabel.font.lineHeight / 2
         updatePreferredContentSize()
         updateTextViewHeight()
         _ = animated
