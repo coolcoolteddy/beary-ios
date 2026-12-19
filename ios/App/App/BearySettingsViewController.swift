@@ -1,8 +1,8 @@
 // ===== beary 设置页（2026-10-26：原独立账户页整体迁移为本页「账号与安全」分区；
 // 齿轮菜单与头像菜单的“账户设置”入口均改开本页，旧 BearyAccountViewController 已删除，
 // 不留两个入口、不留死代码页）=====
-// C 批（C2/C3/C4）：模块顺序改为 [Plus 状态] → [通用与通知
-// （使用指南入口）] → [账户与安全（登录设备管理、导出数据；
+// C 批（C2/C3/C4）：模块顺序改为 [Plus 状态] → [通用与通知]
+// → [账户与安全（登录设备管理、导出数据；
 // 旧账户组四行已按 C4 删除）] → [隐私与协议]；
 // 退出登录为独立居中常规钮（BearyButton 工厂），注销账户下沉至页底弱化灰字，
 // 两者行为一字不动；齿轮直达本页，不再经 ActionSheet / 外观 Popover 中转。
@@ -66,9 +66,6 @@ final class BearySettingsViewController: UIViewController {
     /// （编辑页、退出后关闭本页），容器后续接线后走容器路径。
     var onEditProfile: (() -> Void)?
     var onLoggedOut: (() -> Void)?
-    /// 使用指南六节中设置页外的落点（写一笔／暗格／回顾）：设置页
-    /// 先自行 dismiss，再经本回调交容器直达（见 openGuidePage）。
-    var onGuideDestination: ((BearyGuideDestination) -> Void)?
 
     // MARK: - 状态
 
