@@ -234,6 +234,27 @@ extension BearyLANSync {
         }
     }
 
+    func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        guard let dict = BearyLANJSON.dictionary(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks local set does not encode")))))
+            return
+        }
+        sendRequest(op: Self.opSyncBooks, payload: ["books": dict]) { result in
+            switch result {
+            case .success(let reply):
+                guard let payload = reply.payload,
+                      let setDict = payload["books"] as? [String: Any],
+                      let merged = BearyLANJSON.decode(BearyBookSyncSet.self, from: setDict) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks reply does not decode")))))
+                    return
+                }
+                completion(.success(merged))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
         guard let dict = BearyLANJSON.dictionary(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))

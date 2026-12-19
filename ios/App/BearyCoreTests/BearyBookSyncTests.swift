@@ -267,4 +267,26 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertNil(unassigned.assignments["e1"])
         XCTAssertGreaterThan(unassigned.assignmentUpdatedAt["e1"] ?? 0, 0)
     }
+
+    func testMergedSetBooksAssignmentsAndCoverUnion() {
+        func book(_ id: String, _ at: Int64, _ deleted: Int, hash: String? = nil) -> BearyBookSyncRecord {
+            BearyBookSyncRecord(bookId: id, name: id, coverTheme: "none", coverHash: hash,
+                                sortOrder: 0, updatedAt: at, deleted: deleted)
+        }
+        let cover = Data([1, 2, 3])
+        let hash = BearyCrypto.sha256Hex(cover)
+        let merged = BearyBookSync.mergedSet(
+            local: BearyBookSyncSet(
+                books: [book("a", 300, 0, hash: hash), book("b", 100, 1)],
+                assignments: [BearyBookAssignmentRecord(entryId: "e1", bookId: nil, updatedAt: 100, deleted: 1)],
+                coverDataByHash: [hash: cover]),
+            remote: BearyBookSyncSet(
+                books: [book("a", 200, 0), book("b", 100, 0)],
+                assignments: [BearyBookAssignmentRecord(entryId: "e1", bookId: "a", updatedAt: 100, deleted: 0)]))
+        XCTAssertEqual(merged.books.map { $0.bookId }, ["a", "b"])
+        XCTAssertEqual(merged.books[0].updatedAt, 300)
+        XCTAssertEqual(merged.books[1].deleted, 1)
+        XCTAssertEqual(merged.assignments.first?.deleted, 1)
+        XCTAssertEqual(merged.coverDataByHash[hash], cover)
+    }
 }

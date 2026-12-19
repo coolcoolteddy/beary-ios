@@ -125,6 +125,8 @@ final class BearyWebDAVSync: BearySyncTransport {
     private var settingsPath: String { "\(backend.rootPath)/settings.json" }
     /// 草稿全集单文件（活记录+墓碑，per-id LWW 见 BearyDraftSync.mergedSet）。
     private var draftsPath: String { "\(backend.rootPath)/drafts.json" }
+    /// 日记本全集单文件（本+归属+墓碑；封面字节在 media/<hash>）。
+    private var booksPath: String { "\(backend.rootPath)/books.json" }
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限（原始资源数）：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -2071,6 +2073,143 @@ final class BearyWebDAVSync: BearySyncTransport {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - 日记本腿
+
+    /// 日记本交换（WebDAV／Dropbox 共用引擎）：GET books.json
+    /// （404 即空集，文件内不带封面字节）-> mergedSet 合并 ->
+    /// 封面字节逐个推 media/<hash>（已在云端跳过）-> 有变才
+    /// PUT 全集 -> 本机缺的引用封面字节逐个拉回随集返回。
+    /// 加密装饰器自动加密文件与媒体；GET 解不出整腿失败。
+    func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    client.get(path: self.booksPath) { [weak self] getResult in
+                        guard let self else { return }
+                        let remote: BearyBookSyncSet
+                        switch getResult {
+                        case .success(let data):
+                            guard let decoded = try? self.decoder.decode(BearyBookSyncSet.self, from: data) else {
+                                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                    DecodingError.Context(codingPath: [], debugDescription: "webdav books file does not decode")))))
+                                return
+                            }
+                            remote = decoded
+                        case .failure(.notFound):
+                            remote = BearyBookSyncSet()
+                        case .failure(let error):
+                            completion(.failure(error))
+                            return
+                        }
+                        let merged = BearyBookSync.mergedSet(local: local, remote: remote)
+                        self.pushCoverMedia(client: client, set: merged) { pushResult in
+                            switch pushResult {
+                            case .failure(let error):
+                                completion(.failure(error))
+                            case .success:
+                                var fileSet = merged
+                                fileSet.coverDataByHash = [:]
+                                var remoteFileSet = BearyBookSync.mergedSet(local: BearyBookSyncSet(), remote: remote)
+                                remoteFileSet.coverDataByHash = [:]
+                                let finish = { [weak self] in
+                                    guard let self else { return }
+                                    self.pullCoverMedia(client: client, set: merged) { filled in
+                                        completion(.success(filled))
+                                    }
+                                }
+                                guard fileSet != remoteFileSet else {
+                                    finish()
+                                    return
+                                }
+                                guard let data = try? self.encoder.encode(fileSet) else {
+                                    completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                        DecodingError.Context(codingPath: [], debugDescription: "webdav books set does not encode")))))
+                                    return
+                                }
+                                client.put(path: self.booksPath, data: data, mimeType: "application/json", progress: nil) { putResult in
+                                    switch putResult {
+                                    case .success:
+                                        finish()
+                                    case .failure(let error):
+                                        completion(.failure(error))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pushCoverMedia(client: BearyRemoteFileClient, set: BearyBookSyncSet,
+                                completion: @escaping (Result<Void, APIError>) -> Void) {
+        let hashes = Array(set.coverDataByHash.keys).sorted()
+        pushCoverMedia(client: client, set: set, hashes: hashes, index: 0, completion: completion)
+    }
+
+    private func pushCoverMedia(client: BearyRemoteFileClient, set: BearyBookSyncSet,
+                                hashes: [String], index: Int,
+                                completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard index < hashes.count else {
+            completion(.success(()))
+            return
+        }
+        let hash = hashes[index]
+        guard let data = set.coverDataByHash[hash] else {
+            pushCoverMedia(client: client, set: set, hashes: hashes, index: index + 1, completion: completion)
+            return
+        }
+        putMediaIfMissing(client: client, key: hash, data: data, mimeType: "image/jpeg", progress: nil) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.pushCoverMedia(client: client, set: set, hashes: hashes, index: index + 1, completion: completion)
+            }
+        }
+    }
+
+    /// 拉本机缺的引用封面字节随集返回；单份失败静默（记录照常
+    /// 合并、封面走主题占位，下轮再补），验哈希才收。
+    private func pullCoverMedia(client: BearyRemoteFileClient, set: BearyBookSyncSet,
+                                completion: @escaping (BearyBookSyncSet) -> Void) {
+        let referenced = Set(set.books.filter { $0.deleted == 0 }.compactMap { $0.coverHash })
+        let missing = referenced.filter { set.coverDataByHash[$0] == nil }.sorted()
+        pullCoverMedia(client: client, set: set, hashes: missing, index: 0, completion: completion)
+    }
+
+    private func pullCoverMedia(client: BearyRemoteFileClient, set: BearyBookSyncSet,
+                                hashes: [String], index: Int,
+                                completion: @escaping (BearyBookSyncSet) -> Void) {
+        guard index < hashes.count else {
+            completion(set)
+            return
+        }
+        let hash = hashes[index]
+        client.get(path: "\(mediaPath)/\(hash)") { [weak self] result in
+            var next = set
+            if case .success(let data) = result,
+               BearyCrypto.sha256Hex(data) == hash {
+                next.coverDataByHash[hash] = data
+            }
+            guard let self else {
+                completion(next)
+                return
+            }
+            self.pullCoverMedia(client: client, set: next, hashes: hashes, index: index + 1, completion: completion)
         }
     }
 

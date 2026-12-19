@@ -136,6 +136,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.bookmarkMirror = [:]
             self.settingMirror = [:]
             self.draftMirror = [:]
+            self.bookMirror = [:]
+            self.assignmentMirror = [:]
             self.trashMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
@@ -646,6 +648,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var settingMirror: [String: CKRecord] = [:]
     /// 草稿镜像：draft id -> 最新 zone 草稿记录（含墓碑），与 mirror 同生命周期。
     private var draftMirror: [String: CKRecord] = [:]
+    /// 日记本镜像：book id -> 最新 zone 本记录（含墓碑）。
+    private var bookMirror: [String: CKRecord] = [:]
+    /// 归属镜像：entry id -> 最新 zone 归属记录（含解绑墓碑）。
+    private var assignmentMirror: [String: CKRecord] = [:]
     /// 回收站镜像：entry id -> 最新 zone 回收站记录（批3 D）。
     private var trashMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
@@ -700,6 +706,18 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("draft-") else { return nil }
         return String(name.dropFirst("draft-".count))
+    }
+
+    private func bookId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("book-") else { return nil }
+        return String(name.dropFirst("book-".count))
+    }
+
+    private func assignmentEntryId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("assign-") else { return nil }
+        return String(name.dropFirst("assign-".count))
     }
 
     private func trashId(from recordID: CKRecord.ID) -> String? {
@@ -1559,6 +1577,137 @@ extension BearyCloudKitSync {
     }
 }
 
+// MARK: - BearySyncTransport: 日记本
+
+extension BearyCloudKitSync {
+
+    func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        Task {
+            do {
+                let merged = try await pushThenPullBooks(local)
+                completion(.success(merged))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 日记本版先拉后推再拉：镜像本/归属逐条合并判定，本地新
+    /// （或同毫秒墓碑胜、或封面 asset 缺失本机有字节）才入队；
+    /// 镜像记录解不出不推覆盖、整腿按隔离口径失败。封面字节
+    /// 挂 coverAsset（加密开启时先加密，同 profile-assets）。
+    private func pushThenPullBooks(_ local: BearyBookSyncSet) async throws -> BearyBookSyncSet {
+        try await ensureEngine()
+        try await pullLatest()
+        for book in local.books {
+            let existing = stateLock.withLock { bookMirror[book.bookId] }
+            let remote = existing.flatMap { BearyCloudKitRecord.bookRecord(from: $0) }
+            if existing != nil && remote == nil {
+                throw BearySyncDecodeQuarantine.decodingError(
+                    road: "icloud", leg: "book", id: book.bookId)
+            }
+            let localWins = remote == nil
+                || book.updatedAt > (remote?.updatedAt ?? 0)
+                || (book.updatedAt == remote?.updatedAt
+                    && book.deleted != 0 && remote?.deleted == 0)
+            let needsCoverAsset = book.coverHash != nil
+                && local.coverDataByHash[book.coverHash ?? ""] != nil
+                && (existing?["coverAsset"] as? CKAsset) == nil
+            guard localWins || needsCoverAsset else { continue }
+            let record: CKRecord
+            if let existing {
+                if localWins { BearyCloudKitRecord.update(existing, withBookRecord: book) }
+                record = existing
+            } else {
+                record = BearyCloudKitRecord.record(forBookRecord: book)
+            }
+            attachCoverAsset(to: record, book: book, coverData: local.coverDataByHash)
+            enqueueSave(record)
+        }
+        for assignment in local.assignments {
+            let existing = stateLock.withLock { assignmentMirror[assignment.entryId] }
+            let remote = existing.flatMap { BearyCloudKitRecord.assignmentRecord(from: $0) }
+            if existing != nil && remote == nil {
+                throw BearySyncDecodeQuarantine.decodingError(
+                    road: "icloud", leg: "book-assignment", id: assignment.entryId)
+            }
+            let localWins = remote == nil
+                || assignment.updatedAt > (remote?.updatedAt ?? 0)
+                || (assignment.updatedAt == remote?.updatedAt
+                    && assignment.deleted != 0 && remote?.deleted == 0)
+            guard localWins else { continue }
+            if let existing {
+                BearyCloudKitRecord.update(existing, withAssignmentRecord: assignment)
+                enqueueSave(existing)
+            } else {
+                enqueueSave(BearyCloudKitRecord.record(forAssignmentRecord: assignment))
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
+        var books: [BearyBookSyncRecord] = []
+        var coverData: [String: Data] = [:]
+        for record in stateLock.withLock({ Array(bookMirror.values) }) {
+            guard let book = BearyCloudKitRecord.bookRecord(from: record) else {
+                throw BearySyncDecodeQuarantine.decodingError(
+                    road: "icloud", leg: "book", id: record.recordID.recordName)
+            }
+            books.append(book)
+            if let hash = book.coverHash, book.deleted == 0 {
+                if let data = local.coverDataByHash[hash] {
+                    coverData[hash] = data
+                } else if let asset = record["coverAsset"] as? CKAsset,
+                          let fileURL = asset.fileURL,
+                          let raw = try? Data(contentsOf: fileURL),
+                          let data = try? BearySyncEncryption.decryptIfEncrypted(
+                            raw, logicalPath: "icloud/\(record.recordID.recordName)/coverAsset"),
+                          BearyCrypto.sha256Hex(data) == hash {
+                    coverData[hash] = data
+                }
+            }
+        }
+        var assignments: [BearyBookAssignmentRecord] = []
+        for record in stateLock.withLock({ Array(assignmentMirror.values) }) {
+            guard let assignment = BearyCloudKitRecord.assignmentRecord(from: record) else {
+                throw BearySyncDecodeQuarantine.decodingError(
+                    road: "icloud", leg: "book-assignment", id: record.recordID.recordName)
+            }
+            assignments.append(assignment)
+        }
+        // 本地刚推的若镜像还没回，以本地版补齐不回缺集。
+        let returnedBookIds = Set(books.map { $0.bookId })
+        books += local.books.filter { !returnedBookIds.contains($0.bookId) }
+        let returnedAssignmentIds = Set(assignments.map { $0.entryId })
+        assignments += local.assignments.filter { !returnedAssignmentIds.contains($0.entryId) }
+        for (hash, data) in local.coverDataByHash where coverData[hash] == nil {
+            coverData[hash] = data
+        }
+        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData)
+    }
+
+    /// 挂封面 asset：本机有字节才挂新份；没有字节保留镜像已有
+    /// asset（不因本机未同步到冲掉云端字节）；无 coverHash 清旧。
+    private func attachCoverAsset(to record: CKRecord, book: BearyBookSyncRecord,
+                                  coverData: [String: Data]) {
+        guard let hash = book.coverHash, book.deleted == 0 else {
+            record["coverAsset"] = nil
+            return
+        }
+        guard let data = coverData[hash] else { return }
+        // 暂存走 applicationSupport：CKAsset 文件须活到发送完成，不用系统临时目录（与 icloud-enc-assets 同口径）；目录名避开 beary-*，资产检查把该形字面量当资产集名。
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("icloud-cover-assets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent(hash + ".jpg")
+        guard (try? data.write(to: fileURL, options: .atomic)) != nil,
+              let uploadURL = assetUploadURL(
+                plaintextAt: fileURL,
+                logicalPath: "icloud/\(record.recordID.recordName)/coverAsset") else { return }
+        record["coverAsset"] = CKAsset(fileURL: uploadURL)
+    }
+}
+
 // MARK: - BearySyncTransport: profile-assets
 
 extension BearyCloudKitSync {
@@ -2198,6 +2347,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         settingMirror[settingKey] = modification.record
                     } else if let draftId = draftId(from: modification.record.recordID) {
                         draftMirror[draftId] = modification.record
+                    } else if let bookId = bookId(from: modification.record.recordID) {
+                        bookMirror[bookId] = modification.record
+                    } else if let entryId = assignmentEntryId(from: modification.record.recordID) {
+                        assignmentMirror[entryId] = modification.record
                     } else if let trashId = trashId(from: modification.record.recordID) {
                         trashMirror[trashId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
@@ -2213,6 +2366,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         settingMirror.removeValue(forKey: settingKey)
                     } else if let draftId = draftId(from: deletion.recordID) {
                         draftMirror.removeValue(forKey: draftId)
+                    } else if let bookId = bookId(from: deletion.recordID) {
+                        bookMirror.removeValue(forKey: bookId)
+                    } else if let entryId = assignmentEntryId(from: deletion.recordID) {
+                        assignmentMirror.removeValue(forKey: entryId)
                     } else if let trashId = trashId(from: deletion.recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
@@ -2238,6 +2395,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         settingMirror[settingKey] = record
                     } else if let draftId = draftId(from: record.recordID) {
                         draftMirror[draftId] = record
+                    } else if let bookId = bookId(from: record.recordID) {
+                        bookMirror[bookId] = record
+                    } else if let entryId = assignmentEntryId(from: record.recordID) {
+                        assignmentMirror[entryId] = record
                     } else if let trashId = trashId(from: record.recordID) {
                         trashMirror[trashId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
@@ -2255,6 +2416,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         settingMirror.removeValue(forKey: settingKey)
                     } else if let draftId = draftId(from: recordID) {
                         draftMirror.removeValue(forKey: draftId)
+                    } else if let bookId = bookId(from: recordID) {
+                        bookMirror.removeValue(forKey: bookId)
+                    } else if let entryId = assignmentEntryId(from: recordID) {
+                        assignmentMirror.removeValue(forKey: entryId)
                     } else if let trashId = trashId(from: recordID) {
                         trashMirror.removeValue(forKey: trashId)
                     } else if isProfileAssetsRecord(recordID) {
