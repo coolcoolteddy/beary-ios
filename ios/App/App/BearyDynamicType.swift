@@ -154,6 +154,12 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold), textStyle: .headline)
     }
 
+    /// 语义：草稿箱行标题。定版值：17 semibold，scaled（2026-12-20 Li 选 B 更轻版，
+    /// 行标题降一档、与 sheet 标题 18 semibold 拉开层级）。
+    static func draftRowTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold), textStyle: .body)
+    }
+
     /// 语义：次要文本。定版值：15 regular，scaled（2026-12-14 字阶整档升 13→15）。
     static func secondaryFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 15))
