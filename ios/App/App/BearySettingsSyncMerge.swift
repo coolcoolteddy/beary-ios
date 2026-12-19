@@ -9,7 +9,7 @@ import Foundation
 // 本文件零依赖（只 import Foundation），供 App target 与测试 target 共用。
 
 /// 一条设置：字符串形态的值（bool 存 "true"/"false"，枚举存 rawValue）。
-struct BearySettingsSyncEntry: Equatable {
+struct BearySettingsSyncEntry: Codable, Equatable {
     let key: String
     let value: String
     let updatedAtMs: Int64
@@ -87,7 +87,41 @@ enum BearySettingsBucketPlan {
     }
 }
 
+/// 设置全集文件／LAN 交换的线形（WebDAV settings.json 与 LAN
+/// opSyncSettings 共用；键名经各路编码器转 snake_case）。
+struct BearySettingsSyncList: Codable {
+    var settings: [BearySettingsSyncEntry]
+}
+
+/// LAN peer 设置交换钩子：快照／应用在 App-only 的
+/// BearySettingsSync 里，本文件（双 target）只留注册口，
+/// BearySettingsSync.init 注册；未注册时 peer 响亮失败、下轮重试。
+enum BearySettingsSyncExchangeHook {
+    static var handler: (([BearySettingsSyncEntry], Int) -> [BearySettingsSyncEntry]?)?
+}
+
 enum BearySettingsSyncMerge {
+
+    /// 全集交换合并（transport 腿用）：per-key LWW，相等远端胜，
+    /// 未打戳本地默认值不进合并集（首同步不盖对端特意改的值，
+    /// 与 CK shouldPushSetting 同口径）；白名单外键双向过滤。
+    /// 返回集即 transport 存回远端／回给调用方的全集。
+    static func mergedSet(local: [BearySettingsSyncEntry],
+                          remote: [BearySettingsSyncEntry]) -> [BearySettingsSyncEntry] {
+        var byKey: [String: BearySettingsSyncEntry] = [:]
+        for entry in remote where BearySettingsSyncKeys.isSyncable(entry.key) {
+            byKey[entry.key] = entry
+        }
+        for entry in local where BearySettingsSyncKeys.isSyncable(entry.key) {
+            guard entry.updatedAtMs > 0 else { continue }
+            if let existing = byKey[entry.key], existing.updatedAtMs >= entry.updatedAtMs {
+                continue
+            }
+            byKey[entry.key] = entry
+        }
+        return byKey.values.sorted { $0.key < $1.key }
+    }
+
     struct Plan {
         /// 本地新于远端（或远端无此键）：推上去。
         let toUpload: [BearySettingsSyncEntry]
