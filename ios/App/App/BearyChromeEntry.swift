@@ -316,6 +316,16 @@ extension BearyChromeViewController {
         // 过渡，不再按页开开关。
         detail.transitioningDelegate = detailEdgeDismiss
         self.detailEdgeDismiss = detailEdgeDismiss
+        // 顶栏日期标题绑打开进度（2026-12-20 Li 定 B 幅度 10pt、
+        // 升起配下沉）：无条件接线，不依赖共享飞行（深链同走
+        // presentDetail）；两栏内嵌不走 modal、控制器不触发，
+        // 标题保持终态。返回钮与 ••• 不同绑。
+        detailEdgeDismiss.onApplyTitleProgress = { [weak detail] progress in
+            detail?.applyTitleProgress(progress)
+        }
+        detailEdgeDismiss.onFreezeTitleProgress = { [weak detail] in
+            detail?.freezeTitleProgress()
+        }
         // 共享转场（2026-12-13 Li 定全做）：仅时间线卡进详情才候选，
         // 卡片元素逐个飞；其余来源纯视差。退场／拖动现查源卡元素，
         // 滚出屏／复用逐元素自动降级。
