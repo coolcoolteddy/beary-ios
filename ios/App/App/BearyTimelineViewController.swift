@@ -802,6 +802,27 @@ class BearyTimelineViewController: UIViewController {
             chromeScrollTracker.reset()
             SceneDelegate.chrome?.setChromeHidden(false, animated: false)
         }
+        // 第四批第 11 条：关编辑器／详情回时间线走本钩子（切页走
+        // pageDidEnter），两处都试一次系统评分请求，内部有在途守卫
+        // 与延迟复核，无弹层无键盘才真弹、只弹一次。
+        requestReviewIfEligible()
+    }
+
+    /// 系统评分请求入口（见 BearyReviewPrompt）：容器仍在时间线页、
+    /// 无 modal／两栏内嵌页、启动 veil 已退场才算「回到时间线」；
+    /// 多选操作条在场时不打断。
+    private func requestReviewIfEligible() {
+        guard batchSelect?.isActive != true, let chrome = SceneDelegate.chrome else { return }
+        BearyReviewPrompt.requestIfEligible(from: chrome) { [weak self, weak chrome] in
+            // 多选在 1.2 秒延迟期内才进入的，复检时同样拦下。
+            guard let self = self, self.batchSelect?.isActive != true,
+                  let chrome = chrome else { return false }
+            return chrome.currentPage == .timeline
+                && chrome.presentedViewController == nil
+                && chrome.splitComposerVC == nil
+                && chrome.splitDetailVC == nil
+                && chrome.launchVeilView == nil
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -823,6 +844,9 @@ class BearyTimelineViewController: UIViewController {
         // 都不碰栏，栏一旦藏住便无恢复路径。进页、切档、跳转、刷新完成四处
         // 均显式亮回（animated:false，不与在途动画打架），不靠“再滚一下”。
         restoreChromeAfterTimelineAction()
+        // 第四批第 11 条：切 tab 回时间线试一次系统评分请求
+        // （关编辑器回页走 viewWillAppear 同款入口）。
+        requestReviewIfEligible()
     }
 
 
