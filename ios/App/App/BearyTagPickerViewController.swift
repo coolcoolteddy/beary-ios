@@ -247,14 +247,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         loadMyTags()
 
         // 停靠键盘顶升按钮组（只跟停靠键盘，浮动/分屏不动；顶升量＝键盘盖住安全区底边的部分）。
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] _, lift in
             guard let self = self else { return }
-            let lift: CGFloat
-            if let top = keyboardTop {
-                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - top)
-            } else {
-                lift = 0
-            }
             self.buttonStackBottomConstraint?.constant = -BearySheetChrome.listBottomPadding - lift
         }
     }

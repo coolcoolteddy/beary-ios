@@ -489,7 +489,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentsSectionStack = UIStackView()
     /// 评论区与日记间的分割线（2026-12-11 Li 定：回应行下方、「评论」标题上方，
     /// 不穿加号）：App 标准 line 色、0.5pt hairline；随评论区同显隐（非作者时整区藏、线也藏）。
-    let commentSectionDividerView = UIView()
+    let commentSectionDividerView = BearyDividerView.make()
     let commentsTitleLabel = UILabel()
     let commentsListStack = UIStackView()
     /// 评论区块空态（2026-12-17 Li 选 A＋小物件漂浮，再轻一点、

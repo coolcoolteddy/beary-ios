@@ -164,9 +164,7 @@ extension BearySearchViewController {
             tagsScrollView = scrollView
         }
 
-        let separator = UIView()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = BearyColors.divider
+        let separator = BearyDividerView.make()
 
         metaStack.addArrangedSubview(dateLabel)
 
@@ -199,7 +197,6 @@ extension BearySearchViewController {
             separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
             separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
         ]
         if let thumbWrap = thumbWrapView {
             constraints.append(thumbWrap.widthAnchor.constraint(equalToConstant: 44))

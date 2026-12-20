@@ -1028,7 +1028,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 不可保存态中性玻璃置灰，形态不变。配置见 buildTopBar。
     let publishButton = BearyGlassButton(type: .custom)
     let publishRingView = BearyRefreshIconView(pointSize: 18, spinDuration: BearyIconMotion.officialSpinDuration)
-    let topSeparator = UIView()
+    let topSeparator = BearyDividerView.make()
     let scrollView = UIScrollView()
     let contentView = UIView()
     let contentStack = UIStackView()
@@ -1074,7 +1074,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 命中钮浮在内容栈上层、右缘与视觉钮对齐（不超出内容右缘），读屏只认命中钮。
     let headlineClearHitButton = UIButton(type: .custom)
     var headlineHeightConstraint: NSLayoutConstraint?
-    let headlineRule = UIView()
+    let headlineRule = BearyDividerView.make()
     /// 正文仅表情放大倍数：参考图实测放大后约 2.2 倍，取 2 倍。
     static let emojiOnlyFontScale: CGFloat = 2
     /// 当前正文是否处于“仅表情放大”态（textViewDidChange / 回填时更新）。
@@ -1171,7 +1171,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 清单第 15 项：发布钮 / 草稿 pill 的显式宽度约束（点赞钮同款修法，见各自刷新函数）。
     var publishWidthConstraint: NSLayoutConstraint?
     var draftPillWidthConstraint: NSLayoutConstraint?
-    let toolbarSeparator = UIView()
+    let toolbarSeparator = BearyDividerView.make()
     /// 窄屏 5 项之 3：草稿状态独立行（工具栏上方、工具行之上），任务2 改为
     /// 补位行：文案常驻工具行右端固定位（见 applyDraftStatusToolbarFit），
     /// 本行只在文案放不下（窄屏）时补全文案、level 0 时另带重试钮；

@@ -89,9 +89,7 @@ extension BearySearchViewController {
             shimmerBlocks.append(thumb)
         }
 
-        let separator = UIView()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = BearyColors.divider
+        let separator = BearyDividerView.make()
 
         let shimmerView = BearySkeletonShimmerView(blocks: shimmerBlocks)
         shimmerView.translatesAutoresizingMaskIntoConstraints = false
@@ -129,7 +127,6 @@ extension BearySearchViewController {
             separator.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             shimmerView.topAnchor.constraint(equalTo: row.topAnchor),
             shimmerView.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             shimmerView.trailingAnchor.constraint(equalTo: row.trailingAnchor),

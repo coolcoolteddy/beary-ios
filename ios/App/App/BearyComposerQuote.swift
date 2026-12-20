@@ -794,9 +794,7 @@ extension BearyComposerViewController {
                 lockedLabel.adjustsFontForContentSizeCategory = true
                 lockedLabel.textColor = BearyColors.gray
                 lockedLabel.text = NSLocalizedString("composer.quote.private_entry", comment: "")
-                let lockedSeparator = UIView()
-                lockedSeparator.translatesAutoresizingMaskIntoConstraints = false
-                lockedSeparator.backgroundColor = BearyColors.divider
+                let lockedSeparator = BearyDividerView.make()
                 lockedButton.addSubview(lockedLabel)
                 lockedButton.addSubview(lockedSeparator)
                 NSLayoutConstraint.activate([
@@ -806,7 +804,6 @@ extension BearyComposerViewController {
                     lockedSeparator.topAnchor.constraint(equalTo: lockedLabel.bottomAnchor, constant: 16),
                     lockedSeparator.leadingAnchor.constraint(equalTo: lockedButton.leadingAnchor, constant: 16),
                     lockedSeparator.trailingAnchor.constraint(equalTo: lockedButton.trailingAnchor, constant: -16),
-                    lockedSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                     lockedSeparator.bottomAnchor.constraint(equalTo: lockedButton.bottomAnchor),
                 ])
                 quotePanelRows.addArrangedSubview(lockedButton)
@@ -916,9 +913,7 @@ extension BearyComposerViewController {
             let quoteRowGIFOverlay = BearyInlineGIFOverlay()
             quoteRowGIFOverlay.attach(to: contentLabel, gifKeys: entry.images ?? [])
             quotePanelRowGIFOverlays[ObjectIdentifier(rowButton)] = quoteRowGIFOverlay
-            let separator = UIView()
-            separator.translatesAutoresizingMaskIntoConstraints = false
-            separator.backgroundColor = BearyColors.divider
+            let separator = BearyDividerView.make()
             // 112：同头行 stack——普通 UIView 默认可交互，2pt 分隔线带会截留点按；
             // 行内唯一点按目标是选引用，分隔线不可交互，点按透传行钮。
             separator.isUserInteractionEnabled = false
@@ -1022,7 +1017,6 @@ extension BearyComposerViewController {
                 // leading/trailing 不动。
                 // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。
                 // 2026-12-19 全站分隔线统一 1pt divider（Li 定照 Threads），此行随之。
-                separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                 separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
             ])
             rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)

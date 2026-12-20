@@ -26,7 +26,6 @@ extension BearyComposerViewController {
     }
 
     func buildToolbarRow() {
-        toolbarSeparator.backgroundColor = BearyColors.divider
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
         // 第 7 轮属实项 4：五个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
@@ -61,7 +60,6 @@ extension BearyComposerViewController {
         // 同行，回显即入口），天气自动显示在元信息行。
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
-        toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
         for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
@@ -155,7 +153,6 @@ extension BearyComposerViewController {
             toolbarSeparator.topAnchor.constraint(equalTo: toolbarContainer.topAnchor),
             toolbarSeparator.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             toolbarSeparator.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-            toolbarSeparator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             draftStatusBanner.topAnchor.constraint(equalTo: toolbarSeparator.bottomAnchor, constant: 8),
             draftStatusBanner.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             draftStatusBanner.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),

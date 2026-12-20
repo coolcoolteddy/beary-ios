@@ -82,7 +82,10 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private let currentClearButton = BearyButton.compactPlainClear()
     private let listAreaView = UIView()
     private let listTableView = UITableView(frame: .zero, style: .plain)
-    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
+    /// 附近列表空态（收口第 9 项：原 BearyEmptyLabel 唯一调用方迁入
+    /// BearyStateView，空态只留一套；列表区只有一行高，不带图标，
+    /// 文案随定位态在 refreshList 里 configure）。
+    private let emptyStateView = BearyStateView()
     private var listAreaHeightConstraint: NSLayoutConstraint?
     /// 第 25 轮 30／31 项：提示行（确认中“正在确认…”＋转圈、无区级提示）——
     /// 默认隐藏、不占位，只在确认在途或无区级回包时显示；输入变化时隐藏。
@@ -196,7 +199,8 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         listTableView.backgroundColor = .clear
         listTableView.isScrollEnabled = false
         listAreaView.addSubview(listTableView)
-        listAreaView.addSubview(emptyLabel)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        listAreaView.addSubview(emptyStateView)
 
         // 第 25 轮 30／31 项：提示行——转圈＋一行小字，默认隐藏、不占位。
         noticeSpinner.translatesAutoresizingMaskIntoConstraints = false
@@ -264,10 +268,10 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             listTableView.leadingAnchor.constraint(equalTo: listAreaView.leadingAnchor),
             listTableView.trailingAnchor.constraint(equalTo: listAreaView.trailingAnchor),
 
-            emptyLabel.topAnchor.constraint(equalTo: listAreaView.topAnchor),
-            emptyLabel.bottomAnchor.constraint(equalTo: listAreaView.bottomAnchor),
-            emptyLabel.leadingAnchor.constraint(equalTo: listAreaView.leadingAnchor),
-            emptyLabel.trailingAnchor.constraint(equalTo: listAreaView.trailingAnchor),
+            emptyStateView.topAnchor.constraint(equalTo: listAreaView.topAnchor),
+            emptyStateView.bottomAnchor.constraint(equalTo: listAreaView.bottomAnchor),
+            emptyStateView.leadingAnchor.constraint(equalTo: listAreaView.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(equalTo: listAreaView.trailingAnchor),
         ])
 
         completer.delegate = self
@@ -277,7 +281,9 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         startLocating()
 
         // 停靠键盘顶升滚动区底边（只跟停靠键盘，浮动/分屏不动；滚动区底贴键盘顶，列表末行仍可滚到键盘上方）。
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        // 滚动区底钉 view 底，抬升含安全区那截，与回调回传的 lift（只算安全区
+        // 上方遮挡）口径不同，故按键盘顶边自算、不用 lift。
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, _ in
             guard let self = self else { return }
             let lift = keyboardTop.map { max(0, self.view.bounds.maxY - $0) } ?? 0
             self.scrollViewBottomConstraint?.constant = -lift
@@ -498,22 +504,24 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             rows = [.manual(query: query)] + searchCompletions.map { Row.completion($0) }
-            BearyMotion.setHidden(true, on: emptyLabel)
+            emptyStateView.isHidden = true
             BearyMotion.setHidden(false, on: listTableView)
         } else {
             rows = nearbyItems.map { Row.nearby($0) }
             if rows.isEmpty {
-                BearyMotion.setHidden(false, on: emptyLabel)
-                BearyMotion.setHidden(true, on: listTableView)
+                let emptyText: String
                 if nearbyLoading {
-                    emptyLabel.text = NSLocalizedString("location_picker.searching_nearby", comment: "")
+                    emptyText = NSLocalizedString("location_picker.searching_nearby", comment: "")
                 } else if locationDenied {
-                    emptyLabel.text = NSLocalizedString("location_picker.empty.no_permission", comment: "")
+                    emptyText = NSLocalizedString("location_picker.empty.no_permission", comment: "")
                 } else {
-                    emptyLabel.text = NSLocalizedString("location_picker.empty.no_nearby", comment: "")
+                    emptyText = NSLocalizedString("location_picker.empty.no_nearby", comment: "")
                 }
+                emptyStateView.configure(kind: .empty, title: emptyText, subtitle: nil, iconName: nil, actionTitle: nil)
+                emptyStateView.isHidden = false
+                BearyMotion.setHidden(true, on: listTableView)
             } else {
-                BearyMotion.setHidden(true, on: emptyLabel)
+                emptyStateView.isHidden = true
                 BearyMotion.setHidden(false, on: listTableView)
             }
         }

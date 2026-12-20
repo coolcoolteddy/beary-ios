@@ -265,16 +265,6 @@ final class BearyPlusPageViewController: UIViewController {
     /// 页边距（截图版：标题／卡片／CTA 左右各 20pt）。
     private var pageMargin: CGFloat { BearySpace.lg }
 
-    private func hairline() -> UIView {
-        let line = UIView()
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.backgroundColor = BearyColors.divider
-        NSLayoutConstraint.activate([
-            line.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
-        ])
-        return line
-    }
-
     /// 文案里的 {crown} 占位换成皇冠附件（大标题用，原图黑线＋橙宝石）。
     private func attributedWithCrown(_ text: String, font: UIFont, color: UIColor, crownSize: CGFloat) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])

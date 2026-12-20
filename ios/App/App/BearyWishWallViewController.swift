@@ -48,7 +48,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         buildHeader()
         buildTable()
 
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, _ in
             self?.adjustForKeyboard(keyboardTop)
         }
         loadWishes()
@@ -436,7 +436,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     }
 
     /// 停靠键盘顶升：只改滚动区底边距（BearySheetKeyboardAvoidance 口径），
-    /// 表单被键盘盖住时把表滚上去，让发布钮露出来。
+    /// 表单被键盘盖住时把表滚上去，让发布钮露出来。overlap 是 view 底到
+    /// 键盘顶的全量（含安全区那截，contentInset 口径），与回调回传的 lift
+    ///（只算安全区上方遮挡、贴底钮用）不是一回事，故此处按键盘顶边自算。
     private func adjustForKeyboard(_ keyboardTop: CGFloat?) {
         let overlap: CGFloat
         if let keyboardTop {

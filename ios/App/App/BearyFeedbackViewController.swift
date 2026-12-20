@@ -620,13 +620,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                 kvRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 42),
             ])
             if index < deviceRows.count - 1 {
-                let separator = UIView()
-                separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.backgroundColor = BearyColors.divider
-                deviceStack.addArrangedSubview(separator)
-                NSLayoutConstraint.activate([
-                    separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
-                ])
+                deviceStack.addArrangedSubview(BearyDividerView.make())
             }
         }
         deviceCard.addSubview(deviceStack)

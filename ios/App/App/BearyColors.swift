@@ -150,14 +150,11 @@ enum BearyColors {
     /// timelineLine 升为全站 divider，设置/弹窗/搜索/编辑器等行间线
     /// 全部迁入；line 本身不动，仍管描边/占位底/轨道等非分隔用途）。
     /// 2026-12-20 Li 定照脆式降一档：深白 8% 叠 #101010 合成约 RGB 35；
-    /// 浅 rgba(60,60,67,.12) 叠纯白合成约 232，与 line 同值。高对比保留。
+    /// 浅 rgba(60,60,67,.12) 叠纯白合成约 232，与 line 同值——故直接转调
+    /// line、只留语义名，公式只一份防改一处漂移（收口第 6 项）；日后两档
+    /// 真要分开，再在此处拆回独立公式。高对比随 line 保留。
     /// 年报/Fancy 暖色装饰线为例外，不走本 token。
-    static var divider: UIColor { UIColor { t in
-        if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.24) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.36)
-        }
-        return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.12)
-    } }
+    static var divider: UIColor { line }
     /// 分隔线统一粗细 0.5pt（2026-12-20 Li 定照脆式：原 1pt 比脆明显
     /// 约 3.5 倍；0.5pt=1.5px 非整像素、滚动可能微虚，Li 已点头）。
     /// 横线用 height、竖线用 width，缩进各页保留原角色差异。
@@ -292,6 +289,33 @@ enum BearyCorners {
     /// 弹窗内微明度分组卡圆角（2026-12-14 Li 定）：16。
     /// 页面分组卡（设置页及同类行分组）走 single 12，勿用本档（2026-12-16 Li 定）。
     static let groupedCard: CGFloat = 16
+}
+
+/// 分割线视图唯一工厂（收口第 6 项）：divider 色＋dividerHeight 粗细
+/// 一处定，手搭 UIView＋backgroundColor＋粗细约束三件套全收进来；
+/// 缩进／位置／显隐仍归各页（左缩 49 的行间线由调用方约束决定）。
+/// 年报/Fancy 暖色装饰线为例外，不走本工厂。触摸拦截不替调用方定：
+/// 盖在可点行上的线，各页原有 isUserInteractionEnabled 口径保留。
+/// 放本文件：与 divider/dividerHeight 同家，且本文件双 target 共用、
+/// 只依赖 UIKit（见文件头），工厂不引 App 内其他类型。
+enum BearyDividerView {
+    /// 横线：高 dividerHeight，宽由调用方约束。
+    static func make() -> UIView {
+        let view = UIView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.backgroundColor = BearyColors.divider
+        view.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight).isActive = true
+        return view
+    }
+
+    /// 竖线：宽 dividerHeight，高由调用方约束（分栏分界线）。
+    static func makeVertical() -> UIView {
+        let view = UIView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.backgroundColor = BearyColors.divider
+        view.widthAnchor.constraint(equalToConstant: BearyColors.dividerHeight).isActive = true
+        return view
+    }
 }
 
 /// Application Support 目录共享入口（可复用扫查第七遍第 7 条）：

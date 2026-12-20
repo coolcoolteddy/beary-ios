@@ -497,7 +497,10 @@ enum BearyLabelFade {
 ///   焦点时把焦点滚到键盘上方，见 scrollRectAboveKeyboard）。
 /// - 焦点（光标/输入框）底边距键盘顶至少 24，滚不够时靠 inset 补的滚动量。
 /// - 输入条/贴底主钮距键盘顶 8，由各页在 additionalAnimations 里按同一
-///   遮挡量抬（邮箱页）；本 helper 只管滚动区 inset 与焦点滚动。
+///   遮挡量抬（邮箱页）；底 sheet 页的贴底钮抬升由
+///   BearySheetKeyboardAvoidance 转调 occlusionAboveSafeArea 回传 lift，
+///   公式只此一份（收口第 7 项）。本 helper 只管滚动区 inset、焦点滚动
+///   与遮挡量本身，不接键盘通知。
 /// - 时长/曲线一律取键盘通知的系统值，收键盘走 interactive 下拉（各页设
 ///   keyboardDismissMode）。ComposerPickers 与私信页已有各自口径，不在此合。
 enum KeyboardInset {
