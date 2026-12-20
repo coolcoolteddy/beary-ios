@@ -63,6 +63,13 @@ final class SessionManager {
     /// 是否曾在本设备登录过（保管库非空）。显式退出会清库，401 不清。
     /// 未登录且从未登录过时，401 只是“无会话”，不是“会话丢了”，不弹登录门。
     var hasPriorSession: Bool { BearyAccountVault.shared.loadSingle() != nil }
+    /// 确认纯本地游客共享判定（16 主要4/一般5/轻微10）：无当前
+    /// 用户、保管库无会话、无有效 cookie——本机从未登录过，
+    /// 身份无需发 /me 证实，导出/权益刷新等一律按游客本地走，
+    /// 不吃 401、不弹登录门。各处不再各拼一份判定。
+    var isConfirmedLocalGuest: Bool {
+        currentUser == nil && !hasPriorSession && !hasCachedSession
+    }
     /// 64 包反馈修（第 17 项）：本地有效会话 cookie（teddy_session 且未过期）——
     /// 首帧缓存态依据，同步读存储、不发网络；后台 refreshMe 验出 401 才切游客态。
     /// 注意：只判断 cookie 存在与过期，不证明服务端会话仍有效，401 回来即纠正。
@@ -219,6 +226,14 @@ final class SessionManager {
                     mePendingWaiters.append(completion)
                 }
             }
+            return
+        }
+        // 纯本地游客不发 /me（16 一般5）：冷启动无会话必 401，
+        // 身份本地即可确认，直接落定游客态。
+        if isConfirmedLocalGuest {
+            authUnknown = false
+            identityResolved = true
+            completion?(.success(nil))
             return
         }
         if let completion = completion { meWaiters.append(completion) }

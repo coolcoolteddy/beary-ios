@@ -107,7 +107,13 @@ extension BearyTimelineViewController {
                     self?.fetchCalendarMonth(key: key, force: true)
                     return
                 }
-                if localComplete {
+                // 路线门（16 主要1）：本地不完整也不直连 Beary
+                // 服务器补月历——现行 iCloud/LAN/仅本机路恒拦，
+                // 本地现算即终态，旧服务器月历不再回填。
+                guard !localComplete,
+                      let gateUid,
+                      BearySyncRouter.allowsBearyServerSync(accountId: gateUid)
+                else {
                     self.calendarFetching.remove(key)
                     return
                 }
