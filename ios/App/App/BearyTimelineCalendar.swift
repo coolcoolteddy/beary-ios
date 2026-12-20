@@ -80,16 +80,28 @@ struct BearyCalendarMark {
 }
 
 enum BearyCalendarMarks {
-    /// 时间线改版 v14：几何编码整段删除——圆点数与每天篇数一一对应，
-    /// 两色：公开橙、私密蓝。
-    /// 顺序：公开 → 私密；单日总共最多 5 点
-    /// （格宽约 41pt，5 点 × 6pt + 间距刚好放下；超 5 篇的日子只画前 5 点，
-    /// 篇数仍以当日面板标题为准）。
+    /// 几何形状编码（2026-10-26 定版，2026-12-20 Li 批准用回）：
+    /// 1 点、2 两点、3 三角形、4 正方形、5 五边形，多了拆开拼
+    /// （6=五边形+点、8=五边形+三角形、10=两个五边形）。
+    /// 纯本地单色橙，不分公开/私密。格宽约 41pt，形状 8pt+间距 2，
+    /// 最多放 4 个五边形=20 篇，超 20 按 20 显示（写多少不限，
+    /// 准确篇数看当日面板标题）。
     static func marks(published: Int, unpublished: Int) -> [BearyCalendarMark] {
+        var remaining = min(max(published, 0) + max(unpublished, 0), 20)
         var out: [BearyCalendarMark] = []
-        for _ in 0..<max(published, 0) { out.append(BearyCalendarMark(kind: .dot, color: .published, size: 6)) }
-        for _ in 0..<max(unpublished, 0) { out.append(BearyCalendarMark(kind: .dot, color: .unpublished, size: 6)) }
-        return Array(out.prefix(5))
+        while remaining > 0 {
+            switch remaining {
+            case 5...:
+                out.append(BearyCalendarMark(kind: .pentagon, color: .published, size: 8)); remaining -= 5
+            case 4:
+                out.append(BearyCalendarMark(kind: .square, color: .published, size: 8)); remaining -= 4
+            case 3:
+                out.append(BearyCalendarMark(kind: .triangle, color: .published, size: 8)); remaining -= 3
+            default:
+                out.append(BearyCalendarMark(kind: .dot, color: .published, size: 6)); remaining -= 1
+            }
+        }
+        return out
     }
 }
 
