@@ -130,7 +130,7 @@ enum BearyMarkdownExport {
             var seenVideoKeys = Set<String>()
             for entry in entries {
                 if let videoKey = entry.videoKey, !videoKey.isEmpty, seenVideoKeys.insert(videoKey).inserted {
-                    let remote = entry.videoUrl.flatMap { URL(string: $0) }
+                    let remote = BearyImageURLs.allowedMediaURL(entry.videoUrl)
                         ?? BearyImageURLs.imageURL(key: videoKey, thumb: false)
                     videoJobs.append((key: videoKey, remoteURL: remote))
                 }

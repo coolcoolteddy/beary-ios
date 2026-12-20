@@ -11,9 +11,8 @@ extension BearyEditProfileViewController {
         if let wrap = signatureHintWrap, !wrap.isHidden { BearyMotion.setHidden(true, on: wrap) }
     }
 
-    /// 改昵称防抖预检（数据同步审阅 #10）：输入停 0.6s 后调 search
-    /// 精确匹配他人的显示名；仅提示、永不拦保存。值回到记录值时复现
-    /// 上次失败提示，不再预检。
+    /// 改昵称输入：值回到上次失败记录值时复现失败提示；
+    /// 不发预检请求（16 轻微11），重名由保存时服务端判定。
     @objc func nameFieldChanged() {
         namePrecheckWorkItem?.cancel()
         namePrecheckTask?.cancel()
@@ -25,37 +24,9 @@ extension BearyEditProfileViewController {
             return
         }
         hideNameHint()
-        guard !name.isEmpty, name != (committedDisplayName ?? ""), name.utf16.count <= 30,
-              let myId = currentAccountId, !isSaving else { return }
-        let workItem = DispatchWorkItem { [weak self] in self?.runNamePrecheck(name: name, myId: myId) }
-        namePrecheckWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
-    }
-
-    /// 昵称预检：search 精确匹配他人的显示名；无服务端 check-name 接口，
-    /// 有匹配是可靠的“已被使用”，无匹配只是提示性结论，保存时 PUT 仍是权威。
-    func runNamePrecheck(name: String, myId: Int) {
-        guard !isSaving else { return }
-        namePrecheckTask?.cancel()
-        namePrecheckTask = BearyAPI.shared.search(q: name) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 代次守卫：回包时输入已变即丢弃，不把旧结论贴到新值上。
-                guard (self.nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == name else { return }
-                switch result {
-                case .success(let data):
-                    let taken = (data.users ?? []).contains { $0.displayName == name && $0.id != nil && $0.id != myId }
-                    if taken {
-                        self.showNameHint(message: NSLocalizedString("editprofile.name_taken_hint", comment: ""))
-                    } else {
-                        self.hideNameHint()
-                    }
-                case .failure:
-                    // 预检失败不提示：保存时服务端仍是权威，不拿失败吓用户。
-                    break
-                }
-            }
-        }
+        // 不再逐字预检（16 轻微11）：此前停 0.6s 就把候选昵称
+        // 发 search 接口；保存时 PUT 是权威且会回重名错误，
+        // 预检只是提前提示，不值得把每个候选名发出去。
     }
 
     func showNameHint(message: String) {

@@ -288,12 +288,12 @@ extension BearyDiaryCardCell {
             videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
             return
         }
-        guard let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+        guard let videoURL = BearyImageURLs.allowedMediaURL(entry.videoUrl) else {
             videoPlayerView.clear()
             return
         }
         let posterURL: URL?
-        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
+        if let url = BearyImageURLs.allowedMediaURL(entry.videoPosterUrl) {
             posterURL = url
         } else if let posterKey = entry.videoPosterKey {
             posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
