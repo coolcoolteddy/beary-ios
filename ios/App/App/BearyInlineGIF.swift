@@ -1,6 +1,5 @@
 import UIKit
 import ImageIO
-import CryptoKit
 import UniformTypeIdentifiers
 
 // ===== 用户自传 GIF：内联图片记号 [gif:<rand>] =====
@@ -55,8 +54,7 @@ enum BearyGIF {
     /// 是同一个指纹，服务端直接回原来那个 key、不再存一份。只对压完后的
     /// 文件算（GIF 是缩放后的字节、静态图是 JPEG 转码后的字节）。
     static func sha256Hex(_ data: Data) -> String {
-        let digest = SHA256.hash(data: data)
-        return digest.map { String(format: "%02x", $0) }.joined()
+        BearyCrypto.sha256Hex(data)
     }
 
     static func isGIFData(_ data: Data) -> Bool {

@@ -407,8 +407,7 @@ enum BearySyncEncryptionContainer {
         let flags = bytes[9]
         guard flags & ~flagChunked == 0 else { throw ContainerError.malformed }
         let chunked = flags & flagChunked != 0
-        let keyIDHex = bytes[10..<18]
-            .map { String(format: "%02x", $0) }.joined()
+        let keyIDHex = BearyCrypto.hex(bytes[10..<18])
         let nonce = try AES.GCM.Nonce(data: Data(bytes[18..<30]))
         var chunkSize: Int?
         var headerLength = headerSize
