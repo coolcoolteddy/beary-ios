@@ -4,7 +4,7 @@
 //
 //  Plus 权益唯一来源：RevenueCat（2026-12-11 Li 定全替，取代自搭
 //  StoreKit 2 购买／服务端 JWS 验单；BearyPlusStore.swift 已删）。
-//  Plus 已上线（hidePlusForLaunch 已关）：configure＋登录绑定＋权益读取，
+//  Plus 已上线：configure＋登录绑定＋权益读取，
 //  购买／恢复／管理订阅入口在 Plus 页，Offering 与商品拉取见下。
 //
 //  公开 API key 可进代码（RevenueCat 公开 key 只标识应用，不可写操作）；

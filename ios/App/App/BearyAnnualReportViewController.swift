@@ -1829,7 +1829,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     /// 记录天数、点阵前 4 页免费看。轻截断（同日 Li 批准预览）：第 5 页起
     /// 不再逐页模糊，合并成一张锁定页（进度 4+1），其余锁定页免费档不建，
     /// 完整年度报告归 Plus。页数不足 5 页的年份全免费，不设门。
-    private static let freePageCount = 4
+    /// 页数数值登记在 BearyPlusGate.freeAnnualReportPageCount。
     /// 当前已套用的门态；买完 Plus 返回翻转时整页重建解锁，不用重进页面。
     private var appliedPlusGate: Bool?
     /// 被合并进锁定页的真实页种（只留页种点名后面内容，不建页）。
@@ -1844,14 +1844,14 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func visiblePages(excludeWordsTags: Bool = false) -> [PageKind] {
         let raw = Self.computePages(data: data, excludeWordsTags: excludeWordsTags)
         guard BearyPlusGateLogic.isAnnualReportLocked(
-            pageCount: raw.count, freePageCount: Self.freePageCount,
+            pageCount: raw.count, freePageCount: BearyPlusGate.freeAnnualReportPageCount,
             canUsePlus: BearyPlusGate.canUsePlusFeature(
                 user: SessionManager.shared.currentUser)) else {
             lockedPageKinds = []
             return raw
         }
-        lockedPageKinds = Array(raw.dropFirst(Self.freePageCount))
-        return Array(raw.prefix(Self.freePageCount)) + [.plusLocked]
+        lockedPageKinds = Array(raw.dropFirst(BearyPlusGate.freeAnnualReportPageCount))
+        return Array(raw.prefix(BearyPlusGate.freeAnnualReportPageCount)) + [.plusLocked]
     }
 
     /// 往年年报（5H）：文案里的「今年」只在看往年时换成带年份的版本，
@@ -1946,7 +1946,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     @objc private func persistentAnimationGateChanged() {
         guard isViewLoaded, view.window != nil,
               builtPages.indices.contains(currentIndex),
-              !(isPlusLocked && currentIndex >= Self.freePageCount) else { return }
+              !(isPlusLocked && currentIndex >= BearyPlusGate.freeAnnualReportPageCount) else { return }
         for (emote, stagger) in builtPages[currentIndex].emotes {
             if BearyMotion.allowsPersistentAnimation {
                 emote.layer.add(bobAnimation(stagger: stagger), forKey: "annualReportBob")
@@ -2122,7 +2122,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         segRow = row
         // 锁定档进度 4+1（预览定版）：4 段免费页走满＋1 段锁定页轨道，
         // 停在锁定页时前 4 段亮、末段不亮；Plus 档段数＝页数−1 照旧。
-        let segmentCount = isPlusLocked ? Self.freePageCount + 1 : max(pages.count - 1, 1)
+        let segmentCount = isPlusLocked ? BearyPlusGate.freeAnnualReportPageCount + 1 : max(pages.count - 1, 1)
         for _ in 0..<segmentCount {
             let track = UIView()
             track.backgroundColor = AnnualReportPalette.segTrack

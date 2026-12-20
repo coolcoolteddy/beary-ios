@@ -65,8 +65,12 @@ enum BearyTranscriptQuota {
         // 展示皇冠仍走 isRealPlus，不受影响。
         BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
     }
-    static func monthlyMinutes(isPlus: Bool) -> Int { isPlus ? 180 : 30 }
-    static func singleLimitMinutes(isPlus: Bool) -> Int { isPlus ? 60 : 10 }
+    static func monthlyMinutes(isPlus: Bool) -> Int {
+        isPlus ? BearyPlusGate.plusTranscriptMonthlyMinutes : BearyPlusGate.freeTranscriptMonthlyMinutes
+    }
+    static func singleLimitMinutes(isPlus: Bool) -> Int {
+        isPlus ? BearyPlusGate.plusTranscriptSingleMinutes : BearyPlusGate.freeTranscriptSingleMinutes
+    }
     /// 计费分钟：不足 1 分钟按 1 分钟（与「约X分钟」展示同口径）。
     static func billedMinutes(durationSeconds: Double) -> Int {
         max(1, Int(ceil(durationSeconds / 60)))

@@ -8,7 +8,6 @@ extension BearyChromeViewController {
     /// 回收站：全屏 modal，关闭钮由 TrashVC 自带（onClose 设置后才显示）。
     /// Plus 页（设置页 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
     func presentPlusPage() {
-        guard !BearyPlusGate.hidePlusForLaunch else { return }
         let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
         if traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen

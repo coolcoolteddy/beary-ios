@@ -132,7 +132,6 @@ extension BearySettingsViewController {
     }
 
     @objc func openPlusPage() {
-        guard !BearyPlusGate.hidePlusForLaunch else { return }
         let page = BearyPlusPageViewController(isPlus: isPlusMember, sharedLoad: plusDetailLoad)
         page.modalPresentationStyle = .fullScreen
         page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate

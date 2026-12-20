@@ -23,20 +23,6 @@ import UIKit
 /// 本身继续读真实 plus（见 `isRealPlus`），门按非 Plus 来时皇冠也不跟着亮。
 enum BearyPlusGate {
 
-    /// 1.0 上线总开关（2026-12-05 Li 定藏展示面）：只藏展示面，不再锁功能门。
-    /// 开（true）时各展示面（皇冠、设置 Plus 入口、首页礼物钮、Plus 页入口、
-    /// Plus 角标／文案、付费提示）在调用处读本开关隐藏。功能门是否放行另由
-    /// `openAllFeaturesForLaunch` 定（见下）。
-    static let hidePlusForLaunch = false
-
-    /// 1.0 功能全开（2026-12-10 Li 定：先让大家用，不管 Plus；测试过的人
-    /// 后续送会员）。开（true）时 `canUsePlusFeature` 一律回 true——原图
-    /// 上传、原图视频、小组件内容等功能门全开。现行两开关均为 false：
-    /// Plus 展示面已上线、功能门走真实 Plus 判断（2026-12-11 起）。
-    /// 再开全开期时只改这一处为 true；关回 false 即恢复真实判断，
-    /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
-    static let openAllFeaturesForLaunch = false
-
     /// 测试版判定（fail-closed，2026-12-20 专家审计第 7 组
     /// ＋同日 TF 收据判定合并）：显式 beta（本地／模拟器／
     /// 侧载）即测试版；appstore 是 App Store 分发链路、同一
@@ -131,29 +117,43 @@ enum BearyPlusGate {
                                    nowMs: Date().timeIntervalSince1970 * 1000)
     }
 
-    /// 功能门唯一入口：`openAllFeaturesForLaunch` 开着时恒回 true、
-    /// 人人能用；现行 false，走真实 Plus 判断
-    /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期）。
+    /// 功能门唯一入口：走真实 Plus 判断
+    /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期；
+    /// 上线期两死开关已删，2026-12-20 收口第 8 项）。
     /// 状态未确认（未取到 /me／三字段未知）时先走 7 天离线宽限，
     /// 宽限外按非 Plus 计；明确登出／过期不宽限（见
     /// withinOfflineGrace）。展示皇冠 isRealPlus 不走宽限。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
         // 开发者模式强制关 Plus：离线宽限也不放行，免费态测得干净。
+        // 上线期全开死开关已删，Logic 的 openAll 恒 false。
         if BearyDeveloperMode.isPlusForcedOff { return false }
         return BearyPlusGateLogic.canUsePlusFeature(
-            openAll: openAllFeaturesForLaunch,
+            openAll: false,
             isRealPlus: isRealPlus(user: user),
             withinOfflineGrace: withinOfflineGrace(user: user))
     }
 
-    /// 免费档上限（2026-12-11 Li 定版 12 项）：标签 10 个、日记本默认本外
-    /// 1 本、单份附件 10MB、回收站 30 天（Plus 90 天）。超额只冻结新增，
+    /// 限额登记（唯一数值出处，2026-12-20 收口第 8 项）：各模块只转调
+    /// 本表、不各自写死数值；改限额只改这里（文案里的数字另同步）。
+    /// 免费档（2026-12-11 Li 定版 12 项）：标签 10 个、日记本默认本外
+    /// 1 本、单份附件 10MB、回收站 30 天（Plus 90 天）、置顶 3 篇、
+    /// 视频 60 秒／100MB、年报免费预览 4 页。超额只冻结新增，
     /// 存量不删、不改（到期降级同口径）。
+    /// 转录配额两档：免费月 30 分钟／单条 10 分钟，
+    /// Plus 月 180 分钟／单条 60 分钟。
     static let freeTagLimit = BearyPlusGateLogic.freeTagLimit
     static let freeDiaryBookLimit = BearyPlusGateLogic.freeDiaryBookLimit
     static let freeAttachmentMaxBytes: Int64 = BearyPlusGateLogic.freeAttachmentMaxBytes
     static let freeTrashRetentionDays = BearyPlusGateLogic.freeTrashRetentionDays
     static let plusTrashRetentionDays = BearyPlusGateLogic.plusTrashRetentionDays
+    static let freePinLimit = 3
+    static let freeVideoMaxDurationSeconds: TimeInterval = 60
+    static let freeVideoMaxBytes = 100 * 1024 * 1024
+    static let freeAnnualReportPageCount = 4
+    static let freeTranscriptMonthlyMinutes = 30
+    static let plusTranscriptMonthlyMinutes = 180
+    static let freeTranscriptSingleMinutes = 10
+    static let plusTranscriptSingleMinutes = 60
 
     /// 回收站保留天数（门控口径唯一出处）：Plus 90 天、免费（含游客）30 天。
     /// 倒计时显示、本地过期清理、删帖进桶的 daysLeft 快照、回收站到期
@@ -229,19 +229,14 @@ enum BearyPlusGate {
 
     /// Plus 门统一入口（2026-12-06 Li 定）：返回 true 表示可用，调用方放行；
     /// 返回 false 表示已锁住，调用方直接 return，不做其他事。
-    /// 被锁住时的反馈：`hidePlusForLaunch` 开着时只弹 toast「小熊正在
-    /// 准备这个功能」；现行开关关闭（Plus 已上线），走调用方传入的
-    /// `fallback`（进 Plus 页或原拒绝文案），不用改调用点。
+    /// 被锁住时的反馈：走调用方传入的 `fallback`
+    /// （进 Plus 页或原拒绝文案），不用改调用点。
     /// 本函数只弹 toast、不震动：九宫格的拒绝震动留在各调用点的 fallback 里，
     /// 不得与 helper 叠加（见下方“Plus 门收口”注释）。
     @discardableResult
     static func requirePlus(user: MeUser?, in view: UIView, fallback: () -> Void) -> Bool {
         if canUsePlusFeature(user: user) { return true }
-        if hidePlusForLaunch {
-            BearyToast.show(in: view, message: comingSoonMessage)
-        } else {
-            fallback()
-        }
+        fallback()
         return false
     }
 

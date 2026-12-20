@@ -715,7 +715,7 @@ extension BearyComposerViewController {
         // 视频免费档统一规则（2026-12-11 Li 定）：免费用户视频须同时满足
         // ≤60 秒且 ≤100MB；超了也能选进编辑器，保存/发布时弹提示。
         // 放在视频上传中/失败门之后：上传中或失败时已有各自的拦截 toast，
-        // 不重复弹。Plus 不限（门走 canUsePlusFeature，1.0 全开期恒开）。
+        // 不重复弹。Plus 不限（门走 canUsePlusFeature）。
         // 存量豁免（2026-12-13 Plus 阶段3修支C）：编辑态且视频未更换
         // （同一存量视频）时不拦——Plus 到期降级后改文字保存不被冻住；
         // 新建／换视频仍拦并弹原提示。只冻结新增，存量不删。
@@ -831,7 +831,7 @@ extension BearyComposerViewController {
     /// 视频免费档超限提示（2026-12-11 Li 定）：点名超了哪一项。
     /// [压成 720p 传] 只在仅大小超、且本地文件还在时出现（时长超了压
     /// 720p 解决不了，不给这个按钮）；[开通 Plus 传原视频] 直接开 Plus
-    /// 页（超限提示本身就是入口，1.0 藏 Plus 期也直接开）；无「取消」钮，
+    /// 页（超限提示本身就是入口）；无「取消」钮，
     /// 点弹窗外即留在编辑器。文案 key 见 composer.video.over_free_limit*。
     func presentVideoFreeLimitPrompt(overage: VideoFreeLimitOverage) {
         let messageKey: String
@@ -879,9 +879,8 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 超限提示里的开 Plus 入口：直接开 Plus 页，不走 hidePlusForLaunch 门
-    /// （2026-12-11 Li 定：超限提示本身就是开 Plus 的入口，1.0 藏 Plus 期
-    /// 也直接开；与 #3231 待推的同名方法一致，合入时以先合入的一份为准）。
+    /// 超限提示里的开 Plus 入口：直接开 Plus 页
+    /// （2026-12-11 Li 定：超限提示本身就是开 Plus 的入口）。
     /// 弹窗回调在退场后跑，仍先异步一跳再开，否则
     /// presentedViewController 非空会被守卫挡住。
     func presentPlusPageForVideoLimit() {
