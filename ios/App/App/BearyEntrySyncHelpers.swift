@@ -486,6 +486,13 @@ extension BearyEntrySync {
             BearyBookSync.shared.abandonStuckRun(runId: runId)
         case .settings:
             BearyEntrySync.onAbandonStuckSettingsLeg?(runId)
+        case .attachments:
+            if attachmentSyncIdentity[accountId]?.generation == runId {
+                if attachmentSyncingAccountId == accountId {
+                    attachmentSyncingAccountId = nil
+                }
+                attachmentSyncIdentity[accountId] = nil
+            }
         }
     }
 

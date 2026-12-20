@@ -195,6 +195,7 @@ extension BearyEntrySync {
                 self.trashSyncedAccountIdThisLaunch = nil
                 self.bookmarkSyncedAccountIdThisLaunch = nil
                 self.profileAssetsSyncedAccountIdThisLaunch = nil
+                self.attachmentSyncedAccountIdThisLaunch = nil
             }
             // 整轮入口已定路时直接用，不再选第二次。
             let road = resolvedRoad ?? self.resolveRoad(accountId: userId, preferLAN: preferLAN)
@@ -346,6 +347,16 @@ extension BearyEntrySync {
                 self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation)
                 self.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
             }
+            // 附件腿：与收藏腿同批触发，单次交换＋字节补齐；
+            // 大附件在途组合态停在同步中（同步条即进度）。
+            if road.kind != .local && road.transport != nil && self.attachmentSyncingAccountId != userId && self.attachmentSyncedAccountIdThisLaunch != userId {
+                self.attachmentSyncingAccountId = userId
+                self.attachmentSyncGeneration += 1
+                let attachmentIdentity = BearySyncTaskIdentity(epoch: BearySyncRouter.epoch(for: road.kind), generation: self.attachmentSyncGeneration)
+                self.attachmentSyncIdentity[userId] = attachmentIdentity
+                self.noteLegStartedOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation)
+                self.runAttachmentLeg(accountId: userId, identity: attachmentIdentity, transportKind: road.kind, transport: road.transport)
+            }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
             // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
             // 程快照（跨启动残留的待办也要在当日面板标“同步中”），再重拉。
@@ -399,6 +410,8 @@ extension BearyEntrySync {
             self.bookmarkSyncedAccountIdThisLaunch = nil
             self.profileAssetsSyncingAccountId = nil
             self.profileAssetsSyncedAccountIdThisLaunch = nil
+            self.attachmentSyncingAccountId = nil
+            self.attachmentSyncedAccountIdThisLaunch = nil
             self.diaryFailedAccountId = nil
             self.trashFailedAccountId = nil
             // 外腿登记全清：登出后旧账号的失败／在途不留给新身份，

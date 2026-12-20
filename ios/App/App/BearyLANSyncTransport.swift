@@ -247,6 +247,193 @@ extension BearyLANSync {
         }
     }
 
+    /// 附件交换（2026-12-20 严重3）：negotiate 算 want/
+    /// offer，字节走媒体会话按哈希推/拉（大附件分块，
+    /// 不进 JSON 帧），commit 合并 meta。整轮在附件腿
+    /// 在途期间组合态停同步中，同步条即进度。
+    func syncAttachments(_ local: [BearyAttachmentSyncRecord],
+                         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        // 发送前现算排除集：kick 快照后改只留本机的篇
+        // 不进 negotiate；算不出失败关闭整腿。
+        guard let excluded = BearyEntrySync
+            .attachmentExcludedEntryIds(accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
+            return
+        }
+        let local = local.filter { !excluded.contains($0.entryId) }
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments local records do not encode")))))
+            return
+        }
+        // 同一字节多条记录引用时哈希只报一份。
+        let present = Array(Set(local.filter { $0.deleted == 0 }
+            .filter {
+                BearyDiaryAttachmentStore.attachmentFileURL(
+                    $0, accountId: accountId) != nil
+            }
+            .map { $0.contentHash })).sorted()
+        sendRequest(op: Self.opSyncAttachments, payload: [
+            "attachments": dicts, "phase": "negotiate",
+            "presentHashes": present,
+        ]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let reply):
+                guard let want = reply.payload?["wantHashes"] as? [String],
+                      let offer = reply.payload?["offerHashes"] as? [String]
+                else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments negotiate reply does not decode")))))
+                    return
+                }
+                let byHash = Dictionary(
+                    local.filter { $0.deleted == 0 }
+                        .map { ($0.contentHash, $0) },
+                    uniquingKeysWith: { first, _ in first })
+                // 推字节前再现算排除集：negotiate 飞行期改
+                // 只留本机的篇字节不推；算不出失败关闭。
+                guard let excludedNow = BearyEntrySync
+                    .attachmentExcludedEntryIds(
+                        accountId: self.accountId) else {
+                    completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
+                    return
+                }
+                self.pushAttachmentBytes(
+                    records: want.compactMap { byHash[$0] }
+                        .filter { !excludedNow.contains($0.entryId) },
+                    index: 0
+                ) { pushResult in
+                    switch pushResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        self.pullAttachmentBytes(hashes: offer, index: 0) {
+                            self.commitAttachments(
+                                local: local, dicts: dicts,
+                                completion: completion)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitAttachments(
+        local: [BearyAttachmentSyncRecord], dicts: [[String: Any]],
+        completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void
+    ) {
+        // commit 前最后现算排除集：字节飞行期改只留本机
+        // 的篇不进 commit 集；算不出失败关闭不提交。
+        guard let excluded = BearyEntrySync
+            .attachmentExcludedEntryIds(accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
+            return
+        }
+        let local = local.filter { !excluded.contains($0.entryId) }
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments local records do not encode")))))
+            return
+        }
+        sendRequest(op: Self.opSyncAttachments, payload: [
+            "attachments": dicts, "phase": "commit",
+        ]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let reply):
+                guard let list = reply.decodePayload(
+                    BearyAttachmentSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments commit reply does not decode")))))
+                    return
+                }
+                // 拉回的字节在媒体缓存，装入附件目录。
+                for record in BearyDiaryAttachmentStore.missingByteRecords(
+                    list.attachments, accountId: accountId) {
+                    if let cached = BearyCloudKitSync.localMediaFileURL(
+                        forKey: record.contentHash) {
+                        _ = BearyDiaryAttachmentStore.installAttachmentFile(
+                            from: cached, record: record,
+                            accountId: accountId)
+                    }
+                }
+                completion(.success(list.attachments))
+            }
+        }
+    }
+
+    /// 逐份推附件字节：媒体会话分块读文件，大附件不进内存。
+    private func pushAttachmentBytes(
+        records: [BearyAttachmentSyncRecord], index: Int,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard index < records.count else {
+            completion(.success(()))
+            return
+        }
+        let record = records[index]
+        guard let fileURL = BearyDiaryAttachmentStore.attachmentFileURL(
+                record, accountId: accountId),
+              let handle = try? FileHandle(forReadingFrom: fileURL)
+        else {
+            pushAttachmentBytes(records: records, index: index + 1,
+                                completion: completion)
+            return
+        }
+        runMediaSession(
+            totalSize: Int(record.size),
+            mimeType: record.mimeType ?? "application/octet-stream",
+            width: 0, height: 0,
+            fingerprint: record.contentHash, previewData: nil,
+            readChunk: { offset, length in
+                do {
+                    try handle.seek(toOffset: UInt64(offset))
+                    return try handle.read(upToCount: length)
+                } catch {
+                    return nil
+                }
+            },
+            resume: BearyMediaResumeState(), progress: nil,
+            onResumeState: nil, isCancelled: { false }
+        ) { [weak self] result in
+            try? handle.close()
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let uploaded):
+                guard uploaded.key == record.contentHash else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN attachment media key mismatch")))))
+                    return
+                }
+                self.pushAttachmentBytes(
+                    records: records, index: index + 1,
+                    completion: completion)
+            }
+        }
+    }
+
+    /// 逐份拉附件字节：请对端走媒体会话推回，单份失败
+    /// 静默继续（meta 照常 commit，下轮补字节）。
+    private func pullAttachmentBytes(
+        hashes: [String], index: Int, completion: @escaping () -> Void
+    ) {
+        guard index < hashes.count else {
+            completion()
+            return
+        }
+        sendRequest(op: Self.opFetchAttachmentBytes,
+                    payload: ["hash": hashes[index]]) { [weak self] _ in
+            guard let self else {
+                completion()
+                return
+            }
+            self.pullAttachmentBytes(
+                hashes: hashes, index: index + 1, completion: completion)
+        }
+    }
+
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         guard let dicts = BearyLANJSON.array(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBookmarks local records do not encode")))))

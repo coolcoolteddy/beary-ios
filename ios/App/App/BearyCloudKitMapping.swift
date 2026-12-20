@@ -52,7 +52,8 @@ enum BearyCloudKitRecord {
     private static let plaintextIdentityFields: Set<String> = [
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
-        "purgedAt",
+        "purgedAt", "attachmentId", "contentHash", "size",
+        "updatedAt",
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
 
@@ -154,6 +155,7 @@ enum BearyCloudKitRecord {
         static let trash = "TrashEntry"
         static let profileAssets = "ProfileAssets"
         static let purge = "EntryPurge"
+        static let attachment = "EntryAttachment"
     }
 
     /// 同步 zone ID（当前 iCloud 账号的私有数据库）。
@@ -170,6 +172,7 @@ enum BearyCloudKitRecord {
     static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
     static func trashRecordName(entryId: String) -> String { "trash-\(entryId)" }
     static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
+    static func attachmentRecordName(attachmentId: String) -> String { "attach-\(attachmentId)" }
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
     static let profileAssetsRecordName = "profile-assets"
@@ -715,6 +718,98 @@ enum BearyCloudKitRecord {
         return BearyPurgeSyncRecord(
             entryId: entryId, purgedAt: int64(record, "purgedAt") ?? 0,
             deviceId: string(record, "deviceId") ?? "")
+    }
+
+    // MARK: - 文件附件 EntryAttachment（2026-12-20 严重3）
+
+    /// 附件记录 -> CKRecord。身份字段明文（attachmentId/
+    /// entryId/contentHash/size/updatedAt/deleted，引擎判
+    /// 缺字节与墓碑不依赖解密），fileName/storedName/
+    /// mimeType 经 writeFields 整包加密；字节挂 asset 由
+    /// 引擎 attach（E2E 加密容器同媒体腿）。生产 schema
+    /// 须先部署 EntryAttachment 类型（与 EntryPurge 同批）。
+    /// 内容哈希判定（64 位十六进制，与媒体腿 isContentHash
+    /// 同口径；本文件进测试 target，不引引擎文件）。
+    private static func isAttachmentContentHash(_ hash: String) -> Bool {
+        hash.count == 64 && hash.allSatisfy { $0.isHexDigit }
+    }
+
+    static func record(forAttachment attachment: BearyAttachmentSyncRecord,
+                       zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+        guard !attachment.attachmentId.isEmpty,
+              !attachment.entryId.isEmpty else { return nil }
+        // 活项字段必须齐全合法：空/坏哈希的 live 记录推上云
+        // 会让对端按空哈希判缺字节、覆盖本地 meta。墓碑
+        // 允许缺省（身份字段在位即可判删）。
+        if attachment.deleted == 0 {
+            guard isAttachmentContentHash(attachment.contentHash),
+                  !attachment.fileName.isEmpty,
+                  !attachment.storedName.isEmpty,
+                  attachment.size >= 0 else { return nil }
+        }
+        let record = CKRecord(
+            recordType: RecordType.attachment,
+            recordID: CKRecord.ID(
+                recordName: attachmentRecordName(
+                    attachmentId: attachment.attachmentId),
+                zoneID: zoneID))
+        update(record, withAttachment: attachment)
+        return record
+    }
+
+    static func update(_ record: CKRecord,
+                       withAttachment attachment: BearyAttachmentSyncRecord) {
+        guard record.recordType == RecordType.attachment,
+              !attachment.attachmentId.isEmpty else { return }
+        record["attachmentId"] = attachment.attachmentId as CKRecordValue
+        record["entryId"] = attachment.entryId as CKRecordValue
+        record["contentHash"] = attachment.contentHash as CKRecordValue
+        record["size"] = attachment.size as CKRecordValue
+        record["updatedAt"] = attachment.updatedAt as CKRecordValue
+        record["deleted"] = Int64(attachment.deleted) as CKRecordValue
+        var fields: [String: Any] = [
+            "fileName": attachment.fileName,
+            "storedName": attachment.storedName,
+        ]
+        if let mimeType = attachment.mimeType {
+            fields["mimeType"] = mimeType
+        }
+        writeFields(fields, into: record)
+        if attachment.deleted != 0 {
+            record["asset"] = nil
+        }
+    }
+
+    /// CKRecord -> 附件记录。墓碑 fileName 可缺省（加密
+    /// 解不出时身份字段仍判墓碑）；活项字段缺失/非法一律
+    /// 回 nil（解密失败或坏记录绝不降级成空哈希 live，
+    /// 否则会覆盖本地 meta、按空哈希判缺字节丢数据）。
+    static func attachment(from record: CKRecord)
+        -> BearyAttachmentSyncRecord? {
+        guard record.recordType == RecordType.attachment,
+              let attachmentId = string(record, "attachmentId"),
+              !attachmentId.isEmpty,
+              let entryId = string(record, "entryId"), !entryId.isEmpty,
+              let updatedAt = int64(record, "updatedAt") else { return nil }
+        let deleted = int64(record, "deleted").map(Int.init) ?? 0
+        let contentHash = string(record, "contentHash") ?? ""
+        let fileName = string(record, "fileName") ?? ""
+        let storedName = string(record, "storedName") ?? ""
+        let size = int64(record, "size") ?? 0
+        if deleted == 0 {
+            guard isAttachmentContentHash(contentHash),
+                  !fileName.isEmpty, !storedName.isEmpty,
+                  int64(record, "size") != nil, size >= 0
+            else { return nil }
+        }
+        return BearyAttachmentSyncRecord(
+            attachmentId: attachmentId, entryId: entryId,
+            contentHash: contentHash,
+            fileName: fileName,
+            storedName: storedName,
+            size: size,
+            mimeType: string(record, "mimeType"),
+            updatedAt: updatedAt, deleted: deleted)
     }
 
     // MARK: - profile-assets

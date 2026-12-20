@@ -134,6 +134,7 @@ enum BearySyncLeg: String, CaseIterable {
     case books
     case bookmark
     case profileAssets
+    case attachments
 
     var title: String {
         switch self {
@@ -142,6 +143,7 @@ enum BearySyncLeg: String, CaseIterable {
         case .books: return NSLocalizedString("books.title", comment: "")
         case .bookmark: return NSLocalizedString("drawer.favorites", comment: "")
         case .profileAssets: return NSLocalizedString("profile.page_title", comment: "")
+        case .attachments: return NSLocalizedString("attachment.title", comment: "")
         }
     }
 }
@@ -177,6 +179,11 @@ final class BearyEntrySync {
     // 各自独立成败；成败同样汇报组合态）。
     var profileAssetsSyncingAccountId: Int?
     var profileAssetsSyncedAccountIdThisLaunch: Int?
+    // 附件腿（2026-12-20 严重3）：与收藏腿同批触发；大附件
+    // 字节在途期间组合态停在同步中，同步条即进度，不弹窗
+    // 不加文案（Li 定）。
+    var attachmentSyncingAccountId: Int?
+    var attachmentSyncedAccountIdThisLaunch: Int?
     /// 第四轮审计 15：各腿失败账号（拉取失败、写盘失败、超限、游标缺失时记；
     /// 重跑 kick 与提交成功时清）。只读状态模型据此算失败态。
     var diaryFailedAccountId: Int?
@@ -430,10 +437,12 @@ final class BearyEntrySync {
     var trashSyncGeneration = 0
     var bookmarkSyncGeneration = 0
     var profileAssetsSyncGeneration = 0
+    var attachmentSyncGeneration = 0
     var diarySyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var trashSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var bookmarkSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var profileAssetsSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
+    var attachmentSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var diaryRuns: [Int: DiarySyncRun] = [:]
     var trashRuns: [Int: TrashSyncRun] = [:]
 

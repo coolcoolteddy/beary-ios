@@ -73,7 +73,10 @@ final class BearyLANMediaStore {
         let session = Session(
             uploadId: uploadId, totalSize: totalSize, partSize: partSize,
             totalParts: totalParts, mimeType: payload["mimeType"] as? String ?? "application/octet-stream",
-            previewBase64: payload["previewBase64"] as? String
+            previewBase64: payload["previewBase64"] as? String,
+            // 同类扫描顺手修：init 带的 profileAssetHash 此前
+            // 没读进 session，complete 的小资产落盘恒不触发。
+            profileAssetHash: payload["profileAssetHash"] as? String
         )
         sessions[uploadId] = session
         try? FileManager.default.createDirectory(at: sessionDirectory(uploadId: uploadId), withIntermediateDirectories: true)

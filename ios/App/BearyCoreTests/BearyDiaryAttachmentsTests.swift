@@ -122,7 +122,11 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
         try Data("{broken".utf8).write(to: metaURL)
         let healed = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1)
-        XCTAssertEqual(healed, [item])
+        // save 已播种哈希/时间，自愈列带播种字段，身份与
+        // 显示名与原项一致即自愈成功。
+        XCTAssertEqual(healed.map { $0.id }, [item.id])
+        XCTAssertEqual(healed.first?.fileName, item.fileName)
+        XCTAssertNotNil(healed.first?.contentHash)
     }
 
     func testEmptySaveWithCorruptMetaDoesNotDeleteDirectoryBytes() throws {
@@ -152,5 +156,137 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
             atPath: dir.appendingPathComponent(item.storedName).path))
         XCTAssertTrue(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).isEmpty)
     }
+
+    /// 附件同步记录合并：LWW、同毫秒墓碑胜。
+    func testAttachmentSyncRecordMerge() {
+        let live = BearyAttachmentSyncRecord(
+            attachmentId: "a1", entryId: "e1", contentHash: "h1",
+            fileName: "f.pdf", storedName: "s.pdf", size: 10,
+            mimeType: "application/pdf", updatedAt: 100, deleted: 0)
+        var tombstone = live
+        tombstone.deleted = 1
+        XCTAssertEqual(
+            BearyAttachmentSyncRecord.merge(local: [live], remote: [tombstone]),
+            [tombstone])
+        var newer = live
+        newer.updatedAt = 200
+        XCTAssertEqual(
+            BearyAttachmentSyncRecord.merge(local: [tombstone], remote: [newer]),
+            [newer])
+    }
+
+    /// 同毫秒两活项 tie-break 对称收敛：两边互换
+    /// local/remote 选同一胜者，输出按 id 稳定排序。
+    func testAttachmentMergeTieBreakConverges() {
+        let a = BearyAttachmentSyncRecord(
+            attachmentId: "a2", entryId: "e1",
+            contentHash: String(repeating: "a", count: 64),
+            fileName: "f.pdf", storedName: "s.pdf", size: 10,
+            mimeType: "application/pdf", updatedAt: 100, deleted: 0)
+        var b = a
+        b.contentHash = String(repeating: "b", count: 64)
+        var other = a
+        other.attachmentId = "a1"
+        let ab = BearyAttachmentSyncRecord.merge(
+            local: [a, other], remote: [b])
+        let ba = BearyAttachmentSyncRecord.merge(
+            local: [b], remote: [other, a])
+        XCTAssertEqual(ab, ba)
+        XCTAssertEqual(ab.map { $0.attachmentId }, ["a1", "a2"])
+        XCTAssertEqual(ab.last, b)
+    }
+
+    /// 首次接收字节落盘：目标文件不存在也装得上
+    /// （replaceItemAt 对不存在目标必失败的回归）。
+    func testInstallAttachmentFileToMissingDestination() throws {
+        let entryId = "test-install-\(UUID().uuidString)"
+        let storedName = UUID().uuidString + ".pdf"
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "beary-attach-src-\(UUID().uuidString).pdf")
+        let bytes = Data("attachment-bytes".utf8)
+        try bytes.write(to: source)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            if let dir = BearyDiaryAttachmentStore.entryDirectory(
+                entryId: entryId, accountId: -1) {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        let hash = try XCTUnwrap(
+            BearyDiaryAttachmentStore.fileHash(at: source))
+        let record = BearyAttachmentSyncRecord(
+            attachmentId: "a1", entryId: entryId,
+            contentHash: hash, fileName: "f.pdf",
+            storedName: storedName, size: Int64(bytes.count),
+            mimeType: "application/pdf", updatedAt: 100, deleted: 0)
+        XCTAssertTrue(BearyDiaryAttachmentStore.installAttachmentFile(
+            from: source, record: record, accountId: -1))
+        let installed = try XCTUnwrap(
+            BearyDiaryAttachmentStore.attachmentFileURL(
+                record, accountId: -1))
+        XCTAssertEqual(try Data(contentsOf: installed), bytes)
+    }
+
+    /// 删除旧附件（meta 无哈希）墓碑带实算哈希：删文件
+    /// 前 seededItem 补齐，对端才能按哈希删字节。
+    func testDeleteLegacyAttachmentTombstoneCarriesHash() throws {
+        let entryId = "test-tombstone-\(UUID().uuidString)"
+        let attachmentId = "att-\(UUID().uuidString)"
+        let storedName = UUID().uuidString + ".pdf"
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore
+            .entryDirectory(entryId: entryId, accountId: -1))
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("legacy-attachment".utf8)
+        try bytes.write(to: dir.appendingPathComponent(storedName))
+        // 旧 meta：无 contentHash/updatedAt。
+        let meta = "[{\"id\":\"\(attachmentId)\",\"fileName\":\"f.pdf\",\"storedName\":\"\(storedName)\",\"size\":\(bytes.count)}]"
+        try Data(meta.utf8).write(
+            to: dir.appendingPathComponent("meta.json"))
+        let expected = try XCTUnwrap(BearyDiaryAttachmentStore
+            .fileHash(at: dir.appendingPathComponent(storedName)))
+        BearyDiaryAttachmentStore.deleteEntryAttachments(
+            entryId: entryId, accountId: -1)
+        let tombstone = BearyDiaryAttachmentStore
+            .attachmentTombstones()
+            .first { $0.attachmentId == attachmentId }
+        XCTAssertEqual(tombstone?.deleted, 1)
+        XCTAssertEqual(tombstone?.contentHash, expected)
+    }
+
+    /// 并发记墓碑不互相覆盖：读-改-写同一把锁。
+    func testConcurrentTombstonesAllRecorded() {
+        let prefix = "att-concurrent-\(UUID().uuidString)-"
+        DispatchQueue.concurrentPerform(iterations: 32) { index in
+            BearyDiaryAttachmentStore.recordAttachmentTombstone(
+                BearyDiaryAttachment(
+                    id: prefix + String(index), fileName: "f.pdf",
+                    storedName: "s.pdf", size: 1,
+                    mimeType: "application/pdf",
+                    contentHash: String(repeating: "a", count: 64),
+                    updatedAt: 100),
+                entryId: "e-concurrent")
+        }
+        let recorded = Set(BearyDiaryAttachmentStore
+            .attachmentTombstones()
+            .map { $0.attachmentId }
+            .filter { $0.hasPrefix(prefix) })
+        XCTAssertEqual(recorded.count, 32)
+    }
+
+    /// 旧 meta（无哈希/时间）解码兼容，播种字段可选。
+    func testLegacyMetaDecodesWithoutSyncFields() throws {
+        let json = """
+        [{"id":"a1","fileName":"f.pdf","storedName":"s.pdf","size":10}]
+        """
+        let items = try JSONDecoder().decode(
+            [BearyDiaryAttachment].self, from: Data(json.utf8))
+        XCTAssertEqual(items.count, 1)
+        XCTAssertNil(items[0].contentHash)
+        XCTAssertNil(items[0].updatedAt)
+    }
+
 }
 

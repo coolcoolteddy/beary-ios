@@ -341,6 +341,89 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opSyncAttachments:
+            guard let dicts = payload["attachments"] as? [[String: Any]],
+                  let list = BearyLANJSON.decode(
+                    BearyAttachmentSyncList.self,
+                    from: ["attachments": dicts]) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            let phase = payload["phase"] as? String ?? "commit"
+            let present = payload["presentHashes"] as? [String] ?? []
+            peerServer.serveSyncAttachments(
+                list.attachments, phase: phase, presentHashes: present
+            ) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let outcome):
+                    guard let dicts = BearyLANJSON.array(from: outcome.merged) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: [
+                        "attachments": dicts,
+                        "wantHashes": outcome.wantHashes,
+                        "offerHashes": outcome.offerHashes,
+                    ], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opFetchAttachmentBytes:
+            // 对端按哈希拉附件字节：本机走媒体会话把字节推
+            // 回去（大附件分块，不进 JSON 帧），complete 后
+            // 才回包；对端从媒体缓存装入附件目录。
+            guard let hash = payload["hash"] as? String,
+                  BearyCloudKitSync.isContentHash(hash) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            guard let excluded = BearyEntrySync
+                .attachmentExcludedEntryIds(accountId: accountId)
+            else {
+                reply(to: message, payload: nil,
+                      errorCode: "failed", on: connection)
+                return
+            }
+            let record = BearyDiaryAttachmentStore.syncRecords(
+                accountId: accountId, excludedEntryIds: excluded)
+                .first { $0.deleted == 0 && $0.contentHash == hash }
+            guard let record,
+                  let fileURL = BearyDiaryAttachmentStore
+                    .attachmentFileURL(record, accountId: accountId),
+                  let handle = try? FileHandle(forReadingFrom: fileURL)
+            else {
+                reply(to: message, payload: nil, errorCode: "not-found", on: connection)
+                return
+            }
+            runMediaSession(
+                totalSize: Int(record.size),
+                mimeType: record.mimeType ?? "application/octet-stream",
+                width: 0, height: 0,
+                fingerprint: hash, previewData: nil,
+                readChunk: { offset, length in
+                    do {
+                        try handle.seek(toOffset: UInt64(offset))
+                        return try handle.read(upToCount: length)
+                    } catch {
+                        return nil
+                    }
+                },
+                resume: BearyMediaResumeState(), progress: nil,
+                onResumeState: nil, isCancelled: { false }
+            ) { [weak self] result in
+                try? handle.close()
+                guard let self else { return }
+                switch result {
+                case .success(let uploaded) where uploaded.key == hash:
+                    self.reply(to: message, payload: ["hash": hash],
+                               errorCode: nil, on: connection)
+                default:
+                    self.reply(to: message, payload: nil,
+                               errorCode: "failed", on: connection)
+                }
+            }
         case Self.opFetchProfileAsset:
             // 逐份拉表情／评论图字节：单份上限 8MB，base64 后仍在帧上限内；
             // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。
