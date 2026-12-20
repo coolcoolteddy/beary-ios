@@ -45,6 +45,8 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var priceCrownImageView: UIView?
     /// 价格卡小熊（深浅切换换图用）。
     private weak var priceBearImageView: UIImageView?
+    /// 小熊气泡「给你留的，相当划算」（已开通隐藏，2026-12-20 Li 定 D2）。
+    private weak var priceBubbleView: UIView?
     /// 三档切换共用件（审查批3条62；选中态由 selectPlan 回写）。
     private weak var segmentControl: BearyPillSegmentedControl?
     /// 购买成功后藏起三档切换；价格卡留着，显示已购档位。
@@ -387,8 +389,11 @@ final class BearyPlusPageViewController: UIViewController {
         bear.translatesAutoresizingMaskIntoConstraints = false
         bear.contentMode = .scaleAspectFit
         bear.isAccessibilityElement = false
-        // 小熊气泡：价格卡右上角小熊左侧（2026-12-20 Li 定加回）。
+        // 小熊气泡：价格卡右上角小熊左侧（2026-12-20 Li 定加回）；
+        // 已开通（订阅／试用／永久／授予，isPlusValue 同口径）隐藏，
+        // 未开通照常显；购买／恢复成功后由 applyMainButtonState 同步藏。
         let bubble = UIView()
+        bubble.isHidden = isPlusValue
         bubble.translatesAutoresizingMaskIntoConstraints = false
         bubble.backgroundColor = BearyColors.surface1
         bubble.layer.cornerRadius = 14 // beary-lint: allow 气泡胶囊圆角
@@ -424,6 +429,7 @@ final class BearyPlusPageViewController: UIViewController {
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: pageMargin),
         ])
         priceBearImageView = bear
+        priceBubbleView = bubble
         buildPriceCardContent(in: card)
         contentStack.addArrangedSubview(wrap)
     }
@@ -1138,6 +1144,7 @@ final class BearyPlusPageViewController: UIViewController {
             BearyMotion.setHidden(isPlusValue, on: termsRestoreSeparator)
         }
         topRestoreButton?.isHidden = isPlusValue
+        priceBubbleView?.isHidden = isPlusValue
         applyBusyState()
         if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
