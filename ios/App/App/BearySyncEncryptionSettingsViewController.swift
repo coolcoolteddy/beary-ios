@@ -17,7 +17,7 @@ enum BearySyncEncryptionState: Equatable {
     case off
     /// 已开启且本机有密钥。
     case on
-    /// 云端已加密、本机没有钥匙（新设备且钥匙串没同步到）：解不开，
+    /// 云端已加密、本机没有钥匙（新设备，钥匙不走 iCloud 同步）：解不开，
     /// 只能输入恢复码；清空云端重新同步目前不可用、无此入口。
     case lockedMissingKey
 
@@ -134,7 +134,7 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
     }
 
     func beginEnable() async throws -> String {
-        // 已有钥匙（关闭后重开/钥匙串同步到）复用同一把，
+        // 已有钥匙（关闭后重开/本机已恢复）复用同一把，
         // 旧密文仍可解；没有才新生成待定密钥。
         let key = BearySyncEncryption.masterKey() ?? BearySyncMasterKey.generate()
         lock.withLock { pendingKey = key }
