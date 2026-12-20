@@ -61,11 +61,40 @@ enum BearyWidgetSnapshotWriter {
         }
     }
 
+    /// 隐私 b 同步遮蔽补丁（主线程调用，锁屏挂上／进后台／关锁时）：
+    /// 不等后台队列重算——进后台后进程随时被挂起，异步重算可能写不
+    /// 落盘，桌面就会残留解锁前内容。直接改现有快照文件：写遮蔽
+    /// 时刻，锁屏已挂上时同时剥离内容并清缩略图，再 reload 时间线
+    /// 换掉系统缓存的旧渲染。无快照时无事可做（首次写盘自带口径）。
+    /// 解锁恢复内容走 refresh 全量重算，不在此处拼凑。
+    static func applyAppLockStateImmediately() {
+        guard var snapshot = BearyWidgetShared.readSnapshot() else { return }
+        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
+        // 已剥离的锁定快照（遮蔽时刻为过去）转未遮蔽时不直写回：
+        // 内容已被剥掉，写回只会让小组件短暂显残缺快照；等 refresh
+        // 全量重算恢复（解锁／关锁路径都已调 refresh）。
+        if snapshot.appLockRedactAfterMs == 0, redactAfterMs == nil,
+           !BearyAppLockManager.shared.isLocked {
+            refresh()
+            return
+        }
+        if BearyAppLockManager.shared.isLocked {
+            snapshot = snapshot.redactedForAppLock()
+            BearyWidgetShared.pruneThumbnails(keeping: [])
+        }
+        snapshot.appLockRedactAfterMs = redactAfterMs
+        guard BearyWidgetShared.writeSnapshot(snapshot) else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     static func refresh() {
         queue.async {
             let user = SessionManager.shared.currentUser
             let accountId = user?.id ?? SessionManager.localAccountId
-            var previous = lastWritten ?? BearyWidgetShared.readSnapshot()
+            // 磁盘为准：App 锁同步遮蔽补丁（applyAppLockStateImmediately）
+            // 在主线程直写文件，lastWritten 可能落后于磁盘；以磁盘为
+            // previous 才不会把已剥离的快照误判「无变化」跳过重写。
+            var previous = BearyWidgetShared.readSnapshot() ?? lastWritten
             if let existing = previous, existing.accountId != accountId {
                 // 登出／切号：先擦旧账号快照与缩略图，再写新账号（或游客）态，
                 // 中间不留旧内容可被小组件读到。
@@ -76,7 +105,20 @@ enum BearyWidgetSnapshotWriter {
                 WidgetCenter.shared.reloadAllTimelines()
             }
             guard let built = buildSnapshot(user: user, accountId: accountId, previous: previous) else { return }
-            let snapshot = built.snapshot
+            var snapshot = built.snapshot
+            var thumbnailFileNames = built.thumbnailFileNames
+            // 隐私 b 竞态防线：构建期间 App 可能刚进后台／挂锁屏，
+            // 同步遮蔽补丁已落盘，本次构建读的是旧锁定态。写盘前
+            // 按当前锁定态复核，锁已挂上则剥离再写，不把补丁盖回去。
+            let currentRedactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
+            if BearyAppLockManager.shared.isLocked {
+                // 锁着写盘一律剥离＋清缩略图保留集，不依赖遮蔽时刻
+                // 是否变化；尝试集一并清，解锁重算可重新拉缩略图。
+                snapshot = snapshot.redactedForAppLock()
+                thumbnailFileNames = []
+                thumbnailAttempts = []
+            }
+            snapshot.appLockRedactAfterMs = currentRedactAfterMs
             if let previous = previous {
                 var normalized = snapshot
                 normalized.updatedAtMs = previous.updatedAtMs
@@ -87,7 +129,7 @@ enum BearyWidgetSnapshotWriter {
             guard BearyWidgetShared.writeSnapshot(snapshot) else { return }
             lastWritten = snapshot
             // 快照落盘后再清旧图：保留集只剩本快照引用的缩略图。
-            BearyWidgetShared.pruneThumbnails(keeping: built.thumbnailFileNames)
+            BearyWidgetShared.pruneThumbnails(keeping: thumbnailFileNames)
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
@@ -109,6 +151,12 @@ enum BearyWidgetSnapshotWriter {
         let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
         let isPlus = BearyPlusGate.canUsePlusFeature(user: user)
         let showExcerpts = BearyWidgetExcerpts.isEnabled
+        // 隐私 b：App 锁遮蔽时刻随快照落盘；锁屏正挂着（遮蔽时刻
+        // 已到）时内容在源头剥离——不写回访／那年今日／篇数／热力，
+        // 缩略图保留集为空由 refresh 清理，桌面缓存无残留可渲染。
+        // 后台免验期内遮蔽时刻在未来：内容照写，时间线到点切占位。
+        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
+        let appLockedNow = BearyAppLockManager.shared.isLocked
 
         // 游客本地免登：游客读本地 -1 桶，与登录同口径，不写未登录空快照催登录。
         // 未全量同步（loadAllEntries 为 nil）时扫日文件直读（通知 rebuild 同款读法），
@@ -176,7 +224,7 @@ enum BearyWidgetSnapshotWriter {
         // 记忆回访与那年今日只在 Plus 写；非 Plus 整段剥离（骨架态不露真实卡片）。
         var memory: BearyWidgetMemoryEntry?
         var history: BearyWidgetHistoryEntry?
-        if isPlus {
+        if isPlus && !appLockedNow {
             if let entry = memoryEntry(visible: visible, todayNumber: todayNumber,
                                        dayKey: dayKey, accountId: accountId, previous: previous) {
                 let thumb = showExcerpts ? thumbnail(for: entry, changed: &thumbnailChanged) : nil
@@ -191,7 +239,7 @@ enum BearyWidgetSnapshotWriter {
             }
         }
 
-        let snapshot = BearyWidgetSnapshot(
+        var snapshot = BearyWidgetSnapshot(
             version: BearyWidgetShared.snapshotVersion,
             updatedAtMs: Int(now.timeIntervalSince1970 * 1000),
             dayKey: dayKey,
@@ -206,7 +254,12 @@ enum BearyWidgetSnapshotWriter {
             weekCount: weekCount,
             wroteToday: (dayCounts[todayNumber] ?? 0) > 0,
             memory: memory,
-            history: history)
+            history: history,
+            appLockRedactAfterMs: redactAfterMs)
+        if appLockedNow {
+            snapshot = snapshot.redactedForAppLock()
+            snapshot.appLockRedactAfterMs = redactAfterMs
+        }
         return Built(snapshot: snapshot, thumbnailFileNames: thumbnailFileNames, thumbnailChanged: thumbnailChanged)
     }
 

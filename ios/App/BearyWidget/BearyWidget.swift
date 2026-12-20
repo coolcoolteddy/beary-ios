@@ -66,10 +66,21 @@ struct BearyWidgetProvider: TimelineProvider {
         let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? now
         let dayAfterTomorrowStart = calendar.date(byAdding: .day, value: 2, to: todayStart)
             ?? Date(timeIntervalSinceNow: 60 * 60)
-        let entries = [
+        var entries = [
             BearyWidgetTimelineEntry(date: now, snapshot: snapshot),
             BearyWidgetTimelineEntry(date: tomorrowStart, snapshot: snapshot),
         ]
+        // 隐私 b：遮蔽时刻在未来（后台免验期内）时预生成到点占位
+        // 条目——App 被杀／久未打开，系统到点自动切锁定占位，
+        // 不带篇数／时间／图；解锁后 App reload 换回内容时间线。
+        if let snapshot = snapshot, let redactAfterMs = snapshot.appLockRedactAfterMs {
+            let redactDate = Date(timeIntervalSince1970: TimeInterval(redactAfterMs) / 1000)
+            if redactDate > now {
+                entries.append(BearyWidgetTimelineEntry(
+                    date: redactDate, snapshot: snapshot.redactedForAppLock()))
+                entries.sort { $0.date < $1.date }
+            }
+        }
         completion(Timeline(entries: entries, policy: .after(dayAfterTomorrowStart)))
     }
 }
@@ -93,16 +104,45 @@ struct BearyWidgetEntryView: View {
 
     var body: some View {
         Group {
-            switch family {
-            case .systemMedium:
-                mediumView
-            case .systemLarge:
-                largeView
-            default:
-                smallView
+            if let snapshot = entry.snapshot, snapshot.isAppLockRedacted(at: entry.date) {
+                // 隐私 b：App 锁定时三尺寸统一锁定占位，不带篇数／
+                // 时间／图，点按进 App 走解锁（深链排队等解锁后落点）。
+                appLockedView
+            } else {
+                switch family {
+                case .systemMedium:
+                    mediumView
+                case .systemLarge:
+                    largeView
+                default:
+                    smallView
+                }
             }
         }
         .bearyWidgetBackground()
+    }
+
+    private var appLockedView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Beary")
+                .font(.subheadline)
+                .fontWeight(.bold)
+                .foregroundColor(Color(BearyColors.ink))
+            Spacer(minLength: 0)
+            Text(NSLocalizedString("app_lock.locked", comment: ""))
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundColor(Color(BearyColors.gray))
+            Text(NSLocalizedString("app_lock.unlock", comment: ""))
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundColor(Color(BearyColors.orange))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+        .widgetURL(URL(string: "beary://timeline"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(NSLocalizedString("app_lock.locked", comment: ""))
     }
 
     // MARK: 小号（免费）

@@ -48,6 +48,37 @@ struct BearyWidgetSnapshot: Codable, Equatable {
     var memory: BearyWidgetMemoryEntry?
     /// 那年今日（同月同日往年最近一年首篇）；非 Plus 为 nil。
     var history: BearyWidgetHistoryEntry?
+    /// 隐私 b（2026-12-20）：App 锁遮蔽时刻（毫秒）。nil＝未开 App 锁
+    /// 或 App 前台已解锁，快照照常渲染；非 nil 时条目日期到达该时刻起
+    /// 小组件只渲染锁定占位（不带篇数／时间／图）。写盘方在进后台时
+    /// 写入「后台时刻＋免验时长」、锁屏挂上时写入过去时刻并同时剥离
+    /// 快照内容本身；解锁后重写为 nil。时间线预生成该时刻的占位条目，
+    /// App 被杀／久未打开时到点自动切换，不靠 App 再运行。
+    var appLockRedactAfterMs: Int?
+
+    /// 条目日期是否已到遮蔽时刻。
+    func isAppLockRedacted(at date: Date) -> Bool {
+        guard let redactAfterMs = appLockRedactAfterMs else { return false }
+        return date.timeIntervalSince1970 * 1000 >= Double(redactAfterMs)
+    }
+
+    /// 锁定占位副本：篇数／热力／节奏／回访／那年今日全剥离，
+    /// 占位渲染与无障碍都读不到真实值（缓存残留防线）。
+    func redactedForAppLock() -> BearyWidgetSnapshot {
+        var copy = self
+        copy.isPlus = false
+        copy.showExcerpts = false
+        copy.heatmap = ""
+        copy.rhythm = ""
+        copy.monthCount = 0
+        copy.currentStreak = 0
+        copy.yearCount = 0
+        copy.weekCount = 0
+        copy.wroteToday = false
+        copy.memory = nil
+        copy.history = nil
+        return copy
+    }
 }
 
 /// 记忆回访行。摘录开关关时只有 dayKey，其余字段一律 nil。
@@ -79,7 +110,10 @@ struct BearyWidgetHistoryEntry: Codable, Equatable {
 enum BearyWidgetShared {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     static let snapshotFileName = "beary-widget-snapshot.json"
-    static let snapshotVersion = 2
+    // v3（2026-12-20 隐私 b）：新增 appLockRedactAfterMs；旧版快照
+    // 读到即丢弃，升级后小组件先占位、App 首次写盘后恢复，不残留
+    // 旧版含摘录／篇数的缓存渲染。
+    static let snapshotVersion = 3
     /// 缩略图文件名前缀（清理时只删此前缀的 .jpg，不碰容器内其他文件）。
     static let thumbnailPrefix = "widget-thumb-"
 

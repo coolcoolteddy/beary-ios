@@ -60,6 +60,10 @@ enum BearyAppLockSettings {
 
     static func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: defaultsKey)
+        // 隐私 b：锁开关变化即同步补丁小组件快照（关锁清遮蔽时刻
+        // 并全量重算恢复内容），不等回前台。
+        BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
+        BearyWidgetSnapshotWriter.refresh()
     }
 
     // 隐私遮罩开关（2026-11-04 Li 定，独立于锁开关）：默认开；
@@ -127,8 +131,26 @@ final class BearyAppLockManager {
     /// 只 resignActive 不进后台不记，免验计时不被打断误触发）。单调时钟
     /// （ContinuousClock 含休眠时长）：改系统时间回拨绕不过免验计时。
     private var backgroundedAt: ContinuousClock.Instant?
+    /// 进后台的墙钟时刻（与 backgroundedAt 同点记录）：小组件遮蔽
+    /// 时刻＝此值＋免验时长，写进快照供时间线到点切换占位。
+    private var backgroundedAtDate: Date?
     /// 冷启动解锁完成后的回调（容器接：补跑被推迟的 veil 起播）。
     var onUnlocked: (() -> Void)?
+
+    /// 隐私 b：锁屏是否正挂着（冷启动／回前台重锁未解）。
+    var isLocked: Bool { lockOverlay != nil }
+
+    /// 隐私 b：小组件遮蔽时刻（毫秒）。未开锁或前台已解锁为 nil；
+    /// 锁屏挂着为 0（立即遮蔽）；后台免验期内为后台时刻＋免验时长
+    /// （与 App 回前台重锁同一口径，宽限内小组件照常、到点占位）。
+    var widgetRedactAfterMs: Int? {
+        guard BearyAppLockSettings.isEnabled else { return nil }
+        if lockOverlay != nil { return 0 }
+        guard let backgroundedAtDate = backgroundedAtDate else { return nil }
+        let redactAt = backgroundedAtDate.addingTimeInterval(
+            TimeInterval(BearyAppLockSettings.grace.rawValue))
+        return Int(redactAt.timeIntervalSince1970 * 1000)
+    }
 
     private var lockOverlay: UIView?
     private var lockStatusLabel: UILabel?
@@ -154,6 +176,11 @@ final class BearyAppLockManager {
     func noteEnteredBackground() {
         guard BearyAppLockSettings.isEnabled, lockOverlay == nil else { return }
         backgroundedAt = ContinuousClock().now
+        backgroundedAtDate = Date()
+        // 隐私 b：进后台即把遮蔽时刻写进小组件快照，时间线预生成
+        // 到点占位条目；立即验证档遮蔽时刻即当下，后台即占位。
+        // 同步补丁不等后台队列，防进程挂起前写不落盘。
+        BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
     }
 
     /// 回前台重锁判定（SceneDelegate sceneWillEnterForeground 调）：
@@ -163,6 +190,7 @@ final class BearyAppLockManager {
         guard BearyAppLockSettings.isEnabled, lockOverlay == nil,
               let backgroundedAt = backgroundedAt else { return }
         self.backgroundedAt = nil
+        backgroundedAtDate = nil
         let elapsed = backgroundedAt.duration(to: ContinuousClock().now)
         guard elapsed >= .seconds(BearyAppLockSettings.grace.rawValue) else { return }
         installLockIfNeeded(on: window, isColdStart: false)
@@ -182,6 +210,9 @@ final class BearyAppLockManager {
         window.addSubview(overlay)
         window.bringSubviewToFront(overlay)
         lockOverlay = overlay
+        // 隐私 b：锁屏挂上即同步剥离小组件快照（内容剥离＋遮蔽
+        // 时刻为过去时刻＋清缩略图＋reload），桌面不残留解锁前渲染。
+        BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
         // VoiceOver：锁屏出现即聚焦“解锁”。下一 runloop 再发，等布局落位；
         // 若期间已解锁（lockOverlay 已置 nil）则不发。未开 VoiceOver 时 post 为空操作。
         DispatchQueue.main.async { [weak self] in
@@ -316,6 +347,10 @@ final class BearyAppLockManager {
         }
         isColdLocked = false
         lockOverlay = nil
+        backgroundedAt = nil
+        backgroundedAtDate = nil
+        // 隐私 b：解锁即重算小组件快照恢复内容（遮蔽时刻清 nil）。
+        BearyWidgetSnapshotWriter.refresh()
         lockStatusLabel = nil
         lockUnlockButton = nil
         let previousFocusedElement = lockPreviousFocusedElement

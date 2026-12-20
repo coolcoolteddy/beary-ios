@@ -318,6 +318,9 @@ enum BearyDiaryLock {
         // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在
         // 主屏／锁屏等下次回前台才撤。同步踢一轮让锁态尽快传播。
         BearyWidgetSnapshotWriter.refresh()
+        // 隐私 a：锁态变更即重排本地通知——刚上锁的往年篇不得再触发
+        // 那年今日通知（排程后状态变化靠此处撤除，投递前无法重验）。
+        BearyLocalNotifications.shared.refreshAll(force: true)
         DispatchQueue.main.async {
             BearyEntrySync.shared.kickForCurrentUser(force: true)
         }

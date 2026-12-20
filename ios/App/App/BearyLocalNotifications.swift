@@ -541,7 +541,10 @@ final class BearyLocalNotifications: NSObject {
         if enabled[.dailyReminder] == true {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
             let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
-                // 示例篇不算已写（首晚提醒照排）。
+                // 示例篇不算已写（首晚提醒照排）；暗格篇不算已写（与小组件
+                // countable 口径一致，暗格存在不抑制提醒、也不被提醒泄露）；
+                // 上锁篇算已写（只计不露，2026-12-19 Li 定）。
+                if entry.isArchived { return nil }
                 if let entryId = entry.id, ["sample-1", "sample-2", "sample-3"].contains(entryId) { return nil }
                 guard let createdAt = entry.createdAt else { return nil }
                 let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))
@@ -567,11 +570,18 @@ final class BearyLocalNotifications: NSObject {
         // 2. 那年今日：往后 30 天内每个 9:00（本地时间），那天往年有日记才排一条；
         // 只看下一个早上会漏掉更晚的纪念日（没有后续重算时尤其如此）。
         // 每日一条独立 id（旧单 id 待发送由差分清掉）。
+        // 隐私 a（2026-12-20）：选篇先滤暗格／上锁（本体亦 fail-closed 双保险），
+        // 只有暗格／上锁篇在往年今天时不排——通知出现本身即泄露其存在。
+        // 标题／正文全中性固定文案，不带摘录、标题、图；本地通知投递前
+        // 无法重验状态，排程后改暗格／上锁靠状态变更处 refreshAll 重排撤除
+        // （DiaryLock.setLocked、暗格 sheet 落盘、移出暗格），App 久未打开
+        // 且状态在别处变更时残余风险为一条中性通知，不含任何日记信息。
         if enabled[.pastDay] == true {
+            let pastDayEntries = entries.filter { !$0.isArchived && !$0.isFaceLocked }
             let nextMorning = Self.nextOccurrence(hour: Self.morningHour, after: now, calendar: localCalendar)
             for offset in 0..<30 {
                 guard let morning = localCalendar.date(byAdding: .day, value: offset, to: nextMorning) else { continue }
-                guard BearyProfilePersonalLogic.thisDayInHistory(entries: entries, today: morning, calendar: localCalendar) != nil else { continue }
+                guard BearyProfilePersonalLogic.thisDayInHistory(entries: pastDayEntries, today: morning, calendar: localCalendar) != nil else { continue }
                 let morningParts = localCalendar.dateComponents([.year, .month, .day], from: morning)
                 guard let year = morningParts.year, let month = morningParts.month, let day = morningParts.day else { continue }
                 let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)

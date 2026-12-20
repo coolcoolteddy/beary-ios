@@ -21,6 +21,23 @@ extension BearyChromeViewController {
     /// 通过才进详情；取消／失败留在原页、不跳页。每次点开都验，不做会话内免验。
     /// 锁态以本机日文件为准（BearyDiaryLock.isLocked），不只信传入的 flag。
     func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
+        // 隐私 c（2026-12-20）：暗格篇直达先过暗格门（深链／引用／
+        // 搜索等一切经此入口的落点），验证前不建详情、不预载计数／
+        // 缩略图；失败／取消回首页。已解锁宽限内免验，与手动进暗格
+        // 同口径（BearyDiaryVaultGate 共用）。暗格列表行点按走
+        // presentDetail 直达、不经此处，不二次验证。暗格＋上锁同篇
+        // 只验一次（与手动进列表再点详情同口径），验过直进本体。
+        if BearyDiaryVaultGate.isArchived(entry: entry) {
+            BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                guard let self = self else { return }
+                guard granted else {
+                    self.showPage(.timeline)
+                    return
+                }
+                self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+            }
+            return
+        }
         // 剧透泡沫：已上锁未揭示先验锁，验过卡上泡沫逐行消散再进详情；
         // 揭示期内免验直进。找不到在屏卡（深链等）消散步自动跳过。
         let wasFoamActive = BearyDiaryLock.isLocked(entry: entry)
@@ -184,6 +201,19 @@ extension BearyChromeViewController {
     /// fetch 后的统一路由——日记上锁门（2026-12-11）：服务端回包没有 faceLocked
     /// 列，锁态只看本机日文件；已上锁先过 Face ID，通过才走可见性门进详情。
     func routeFetchedEntry(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
+        // 隐私 c：fetch-first 回包为暗格篇（本机标记或回包标记）先过
+        // 暗格门，失败／取消回首页，不进可见性门、不渲染计数／缩略图。
+        if BearyDiaryVaultGate.isArchived(entry: fetched) {
+            BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                guard let self = self else { return }
+                guard granted else {
+                    self.showPage(.timeline)
+                    return
+                }
+                self.routeFetchedEntryVerified(fetched, request: request, source: source)
+            }
+            return
+        }
         let wasFoamActive = BearyDiaryLock.isLocked(entry: fetched)
             && !BearyDiaryLock.isRevealed(entry: fetched)
         BearyDiaryLock.requestAccessIfLocked(entry: fetched, allowRevealed: true) { [weak self] granted in
