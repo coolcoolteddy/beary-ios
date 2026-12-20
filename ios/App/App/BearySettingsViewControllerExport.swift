@@ -103,29 +103,29 @@ extension BearySettingsViewController {
         // 并钉住 epoch，再用该 token 走隔离 /me 确认账号；之后会话、
         // 我的、信箱、赞过四步全走该 token 的隔离请求，任一步（主线程
         // 边界）发现 epoch/账号变化即取消整单、不出文件。
-        // 无当前会话 token 时不启动导出、直接走登录门（旧流程此时会
-        // 先 toast“正在导出…”再失败+弹登录，本处直接弹登录、不留
-        // “导出失败”的误导 toast）。
+        // 本地导出永不查登录（专家三轮第10项，Li 已批准）：无 token、
+        // 身份未确认、/me 回空都直接导本地主文件，服务端附加未获取
+        // 标 truncated；登录态只决定附加拿不拿得到，不挡本地导出。
         if SessionManager.shared.cloudSessionExpired {
             // 会话过期导本地主文件（纯本地批1），附加未获取标 truncated。
             exportGuestLocal(missingScopes: ["profile", "sessions", "server_entries"])
             return
         }
         guard let token = SessionManager.shared.currentSessionToken(), !token.isEmpty else {
-            // 游客纯本地导出（本地化批4支13）：身份已确认未登录、且
-            // 从未登录过（保管库无会话）才读 -1 游客桶；身份未确认
-            // （冷启动 /me 未回）或登录过已退出，一律走登录门，不把
-            // 游客桶冒充本人数据、也不漏读旧账号桶。
-            if SessionManager.shared.identityResolved || SessionManager.shared.isConfirmedLocalGuest {
-                // 本地先行（批2 B）：单桶日记不认账号，会话过期/已退出
-                // 也能导本地主文件；账户资料/会话/服务器篇为可选附加，
-                // 未获取在文件里标 truncated，经部分导出确认后出文件。
-                // 身份未确认（冷启动 /me 未回）仍走登录门。
-                exportGuestLocal(missingScopes: SessionManager.shared.hasPriorSession
-                    ? ["profile", "sessions", "server_entries"] : [])
-            } else {
-                onRequireLogin?()
-            }
+            // 无 token 直接导本地：单桶日记不认账号，游客、已退出、
+            // 身份未确认（冷启动断网 /me 未回）读的都是同一本地桶，
+            // 不弹登录门。仅确认从未登录过的纯游客算完整导出；其余
+            // 情形账户资料/会话/服务器篇附加未获取，标 truncated
+            // 经部分导出确认后出文件，不冒充完整备份。
+            // 完整谓词与确认纯本地游客同口径（身份已确认、无当前
+            // 用户、保管库无会话、无有效 cookie），缺一即 truncated，
+            // 不拿无 token 反推从未登录。
+            let confirmedPureGuest = SessionManager.shared.identityResolved
+                && SessionManager.shared.currentUser == nil
+                && !SessionManager.shared.hasPriorSession
+                && !SessionManager.shared.hasCachedSession
+            exportGuestLocal(missingScopes: confirmedPureGuest
+                ? [] : ["profile", "sessions", "server_entries"])
             return
         }
         let startEpoch = BearyAPI.shared.authEpoch
@@ -147,19 +147,14 @@ extension BearySettingsViewController {
                     self.cancelExportForAccountChange()
                     return
                 }
-                switch result {
-                case .success(let user):
-                    guard let userValue = user, let userId = userValue.id else {
-                        self.finishExportFailed()
-                        self.onRequireLogin?()
-                        return
-                    }
+                if case .success(let user) = result, let userValue = user, let userId = userValue.id {
                     self.exportWithUser(userValue, pin: (userId: userId, token: token, epoch: startEpoch),
                                         preload: preload, deadline: deadline)
-                case .failure:
-                    // 本地主文件（批2 B）：/me 失败（断网/会话过期）不整单
-                    // 失败，读本地桶组装；profile 只带已知 id 不带邮箱等
-                    // 旧缓存资料，附加未获取标 truncated 确认后出文件。
+                } else {
+                    // 本地主文件（批2 B）：/me 回空（会话已失效）或失败
+                    // （断网/过期）都不整单失败、不弹登录门，读本地桶
+                    // 组装；profile 只带已知 id 不带邮箱等旧缓存资料，
+                    // 附加未获取标 truncated 确认后出文件。
                     let pin: BearyExportPin = (userId: SessionManager.shared.currentUser?.id, token: token, epoch: startEpoch)
                     let user = MeUser(id: pin.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
                     self.exportLocalFallback(user: user, pin: pin, missingScopes: ["profile", "sessions", "server_entries"],
@@ -169,7 +164,7 @@ extension BearySettingsViewController {
         }
     }
 
-    /// 游客 JSON 导出：只读 -1 桶本地篇，不发任何网络请求。完整性
+    /// 本地 JSON 导出：只读单桶本地篇，不发任何网络请求。完整性
     /// 与登录版同口径——本地存档部分态走部分导出确认、文件标
     /// complete=false；真空才提示没有可导出的日记。
     func exportGuestLocal(missingScopes: [String] = []) {
