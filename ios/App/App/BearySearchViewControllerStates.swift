@@ -12,6 +12,7 @@ extension BearySearchViewController {
         errorStateWrap.isHidden = true
         errorStateWrap.alpha = 1
         showingResults = false
+        setNoneStateCentered(false)
         stateWrap.isHidden = true
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
@@ -167,6 +168,7 @@ extension BearySearchViewController {
         setSearchFooter(failed: false)
         recentWrap.isHidden = true
         clearResultRows()
+        setNoneStateCentered(false)
         stateWrap.isHidden = true
         errorStateWrap.isHidden = false
         // 新规矩 (b) 同口径：错误态首次出现淡入（同态内不重播；减动效直显）。
@@ -189,6 +191,7 @@ extension BearySearchViewController {
     /// 不让上一词的结果被误读成当前词的结果。
     func showFailedStateKeepingResults() {
         showingResults = true
+        setNoneStateCentered(false)
         stateWrap.isHidden = true
         // 8-6 不变量：错误 wrap 只在 showFailedState 可见，其余路径一律藏起。
         errorStateWrap.isHidden = true

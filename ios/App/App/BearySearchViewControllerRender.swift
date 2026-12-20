@@ -39,6 +39,7 @@ extension BearySearchViewController {
             return
         }
         showingResults = true
+        setNoneStateCentered(false)
         stateWrap.isHidden = true
         // 8-6 不变量：成功渲染时错误 wrap 必藏（它与 stateWrap 分属两个 arranged subview）。
         errorStateWrap.isHidden = true
@@ -255,6 +256,7 @@ extension BearySearchViewController {
             return
         }
         showingResults = true
+        setNoneStateCentered(false)
         stateWrap.isHidden = true
         // 8-6 不变量：成功渲染时错误 wrap 必藏（与 renderResults 同口径）。
         errorStateWrap.isHidden = true

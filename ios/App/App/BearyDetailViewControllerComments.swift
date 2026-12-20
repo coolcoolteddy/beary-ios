@@ -146,23 +146,37 @@ final class BearyCommentsEmptyView: UIView {
         label.textAlignment = .center
         label.numberOfLines = 0
         label.text = NSLocalizedString("detail.comments.empty_hint", comment: "")
-        addSubview(iconCircle)
+        // 空态居中（Li 2026-12-20 批准预览）：评论区最小高 320，
+        // 图标＋文案整组在区内居中，不再贴标题下；首条评论出现时
+        // renderComments 的 setHidden 塌高同动画，区高收回列表高。
+        let contentStack = UIStackView(arrangedSubviews: [iconCircle, label])
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.alignment = .center
+        contentStack.spacing = BearySpace.md
+        addSubview(contentStack)
         iconCircle.addSubview(iconView)
-        addSubview(label)
+        // 320 下限降 999：栈内隐藏塌高时不与零高打架；==320 低优先
+        // 定高，大字号文案长高时下限与上下边距不等式放行增长。
+        let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
+        minHeight.priority = UILayoutPriority(999)
+        let preferredHeight = heightAnchor.constraint(equalToConstant: 320)
+        preferredHeight.priority = .defaultHigh
         var constraints: [NSLayoutConstraint] = [
-            iconCircle.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.sm),
-            iconCircle.centerXAnchor.constraint(equalTo: centerXAnchor),
+            minHeight,
+            preferredHeight,
+            contentStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            contentStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            contentStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.sm),
+            contentStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.sm),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             iconCircle.widthAnchor.constraint(equalToConstant: circleDiameter),
             iconCircle.heightAnchor.constraint(equalToConstant: circleDiameter),
             iconView.centerXAnchor.constraint(equalTo: iconCircle.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconCircle.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 24),
             iconView.heightAnchor.constraint(equalToConstant: 24),
-            label.topAnchor.constraint(equalTo: iconCircle.bottomAnchor, constant: BearySpace.md),
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            label.centerXAnchor.constraint(equalTo: centerXAnchor),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
         ]
         for spec in Self.floatingSpecs {
             let floating = UIImageView(

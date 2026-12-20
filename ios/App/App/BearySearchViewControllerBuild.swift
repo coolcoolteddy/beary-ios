@@ -345,10 +345,10 @@ extension BearySearchViewController {
             clearButton.widthAnchor.constraint(equalToConstant: 44),
             clearButton.heightAnchor.constraint(equalToConstant: 44),
 
-            stateStack.topAnchor.constraint(equalTo: stateWrap.topAnchor, constant: 28),
             stateStack.leadingAnchor.constraint(equalTo: stateWrap.leadingAnchor, constant: 20),
             stateStack.trailingAnchor.constraint(equalTo: stateWrap.trailingAnchor, constant: -20),
-            stateStack.bottomAnchor.constraint(equalTo: stateWrap.bottomAnchor, constant: -20),
+            stateStack.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor, constant: 28),
+            stateStack.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor, constant: -20),
 
             stateCircle.widthAnchor.constraint(equalToConstant: 56),
             stateCircle.heightAnchor.constraint(equalToConstant: 56),
@@ -366,6 +366,19 @@ extension BearySearchViewController {
             stateRingView.widthAnchor.constraint(equalToConstant: 28),
             stateRingView.heightAnchor.constraint(equalToConstant: 28),
         ])
+        // 无结果空态光学居中约束组（showState 按态切换，见声明处注释）：
+        // wrap 高＝视口高减内容顶 4＋顶栏占位 60，栈中心再上移整页
+        // 空态同款 opticalCenterYOffset（-40）。
+        stateStackTopConstraint = stateStack.topAnchor.constraint(equalTo: stateWrap.topAnchor, constant: 28)
+        stateStackBottomConstraint = stateStack.bottomAnchor.constraint(equalTo: stateWrap.bottomAnchor, constant: -20)
+        stateStackCenterYConstraint = stateStack.centerYAnchor.constraint(
+            equalTo: stateWrap.centerYAnchor, constant: BearyStateView.opticalCenterYOffset)
+        stateWrapViewportHeightConstraint = stateWrap.heightAnchor.constraint(
+            equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -64)
+        // 999：小屏大字号栈高超视口时让位上下边距不等式，内容可滚动看全。
+        stateWrapViewportHeightConstraint?.priority = UILayoutPriority(999)
+        stateStackTopConstraint?.isActive = true
+        stateStackBottomConstraint?.isActive = true
         // P2-1：列宽二选一约束（初始按桌面态建，viewDidLayoutSubviews 的
         // updateColumnLayout 按实际宽度纠正；窄屏满宽约束与上限约束永不同时激活）。
         contentStackWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
