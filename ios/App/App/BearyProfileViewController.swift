@@ -1027,9 +1027,7 @@ class BearyProfileViewController: UIViewController {
     /// 快照失效日串仍按北京时间；「那年今天」与年度回顾的“今天／今年”
     /// 改走查看设备日历（2026-11-21 v20 §二），条目归属按各篇自身时区。
     static var beijingCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        return calendar
+        BearyBeijingDay.calendar(tzName: nil)
     }
 
 

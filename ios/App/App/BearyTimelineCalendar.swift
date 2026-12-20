@@ -252,11 +252,7 @@ enum BearyCalendarFestivalBadge {
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
         return calendar
     }()
-    private static let beijingCalendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
-        return calendar
-    }()
+    private static let beijingCalendar: Calendar = BearyBeijingDay.calendar
     private static var cache: [Int: Badge] = [:]
     private static var missCache: Set<Int> = []
 

@@ -180,7 +180,7 @@ final class BearyMCPInboxSync {
             var entry = item.entry
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
             if let date = item.date, let createdAt = entry.createdAt,
-               let moved = Self.movingCreatedAt(createdAt, toDate: date) {
+               let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, strict: false) {
                 entry.createdAt = moved
                 if entry.publishAt != nil { entry.publishAt = moved }
             }
@@ -198,22 +198,6 @@ final class BearyMCPInboxSync {
             }
         }
         return landedIds
-    }
-
-    /// 把毫秒时刻挪到指定日期（yyyy-MM-dd）同一时刻（Asia/Shanghai）。
-    /// 日期串不合法回 nil，调用方保留原 createdAt。
-    private static func movingCreatedAt(_ createdAt: Int, toDate date: String) -> Int? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let dayStart = formatter.date(from: date) else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let original = Date(millisecondsSince1970: createdAt)
-        let originalStart = calendar.startOfDay(for: original)
-        let offset = original.timeIntervalSince(originalStart)
-        return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
     }
 
     // MARK: - 存量扫入与退役
@@ -861,8 +845,7 @@ enum BearyMCPCommandExecutor {
         let days = Set(entries.compactMap { dayKey(of: $0) })
         let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
         // 连续天数：从今天（北京日）往回数，今天没写从昨天起算。
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let calendar = BearyBeijingDay.calendar(tzName: nil)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = calendar.timeZone
@@ -951,7 +934,7 @@ enum BearyMCPCommandExecutor {
         var dateMoved = false
         if let date = string(patch, ["date"]), !date.isEmpty,
            let createdAt = entry.createdAt {
-            guard let moved = movingCreatedAt(createdAt, toDate: date) else {
+            guard let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, strict: true) else {
                 return failure("invalid_argument", "date must be yyyy-MM-dd")
             }
             if moved != createdAt {
@@ -1071,19 +1054,6 @@ enum BearyMCPCommandExecutor {
         return entry
     }
 
-    private static func movingCreatedAt(_ createdAt: Int, toDate date: String) -> Int? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let dayStart = formatter.date(from: date),
-              formatter.string(from: dayStart) == date else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let original = Date(millisecondsSince1970: createdAt)
-        let offset = original.timeIntervalSince(calendar.startOfDay(for: original))
-        return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
-    }
 
     // MARK: 评论
 
@@ -1242,5 +1212,26 @@ enum BearyMCPCommandExecutor {
             completion(["ok": true, "entry": entryDict(saved, accountId: accountId, includeContent: true)])
             }
         }
+    }
+}
+
+/// MCP date 字段挪日唯一入口：收件箱落篇与指令执行器改篇此前
+/// 各写一份 movingCreatedAt，只差日期串校验严宽——收件箱宽
+/// （解析不出回 nil、调用方保留原 createdAt，滚日日期照挪）、
+/// 执行器严（回读不一致回 nil、调用方报 invalid_argument）。
+/// strict 参数保两路原语义，不擅自统一。北京日界走
+/// BearyBeijingDay.calendar(tzName: nil)（Asia/Shanghai）。
+private enum BearyMCPDateMove {
+    static func movingCreatedAt(_ createdAt: Int, toDate date: String, strict: Bool) -> Int? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let dayStart = formatter.date(from: date),
+              !strict || formatter.string(from: dayStart) == date else { return nil }
+        let calendar = BearyBeijingDay.calendar(tzName: nil)
+        let original = Date(millisecondsSince1970: createdAt)
+        let offset = original.timeIntervalSince(calendar.startOfDay(for: original))
+        return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
     }
 }

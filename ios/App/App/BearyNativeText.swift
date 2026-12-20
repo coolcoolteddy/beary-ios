@@ -114,9 +114,7 @@ enum BearyLocalizedDate {
     /// 与 timeZone 对应的日历（nil = 设备日历）。
     static func calendar(for timeZone: TimeZone?) -> Calendar {
         guard let timeZone = timeZone else { return Calendar.current }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        return cal
+        return BearyBeijingDay.calendar(timeZone: timeZone)
     }
 
     /// 由年月日拼 Date：与格式化用同一时区（nil = 设备），中午 12 点拼，
@@ -340,8 +338,7 @@ enum BearyText {
         absoluteDateString(from: date, timeZone: beijingTimeZone)
     }
     static func absoluteDateString(from date: Date, timeZone: TimeZone) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
+        let calendar = BearyBeijingDay.calendar(timeZone: timeZone)
         let year = calendar.component(.year, from: date)
         let currentYear = calendar.component(.year, from: Date())
         if year == currentYear {
@@ -361,8 +358,7 @@ enum BearyText {
     }
     static func timeString(ms: Int, timeZone: TimeZone) -> String {
         let date = Date(millisecondsSince1970: ms)
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
+        let cal = BearyBeijingDay.calendar(timeZone: timeZone)
         if cal.isDateInToday(date) {
             return BearyLocalizedDate.formatter(template: "jmm", zhFormat: "H:mm", timeZone: timeZone).string(from: date)
         }

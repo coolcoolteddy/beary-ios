@@ -25,8 +25,16 @@ enum BearyBeijingDay {
 
     /// 按时区名取公历（周一起始，与 calendar 同口径）。
     static func calendar(tzName: String?) -> Calendar {
+        calendar(timeZone: timeZone(tzName: tzName))
+    }
+
+    /// 按时区取公历（周一起始）：此前编辑器计日／日期文案／MCP
+    /// 连续天数等处各写一遍 gregorian+timeZone+firstWeekday，
+    /// 收一处。firstWeekday 只影响周列对齐，取年月日／日界／
+    /// 加减天数处与原默认首日口径结果相同。
+    static func calendar(timeZone: TimeZone) -> Calendar {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone(tzName: tzName)
+        cal.timeZone = timeZone
         cal.firstWeekday = 2
         return cal
     }
@@ -56,10 +64,7 @@ enum BearyBeijingDay {
     /// 指定时区的今天（开发者模式假日优先，与 todayComponents 同口径）。
     static func todayComponents(timeZone: TimeZone) -> (year: Int, month: Int, day: Int)? {
         if let fake = BearyDevPreviewState.fakeDay { return fake }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        cal.firstWeekday = 2
-        let comps = cal.dateComponents([.year, .month, .day], from: Date())
+        let comps = calendar(timeZone: timeZone).dateComponents([.year, .month, .day], from: Date())
         guard let year = comps.year, let month = comps.month, let day = comps.day else { return nil }
         return (year, month, day)
     }
