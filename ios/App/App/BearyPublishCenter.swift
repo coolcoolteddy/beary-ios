@@ -833,6 +833,12 @@ final class BearyPublishCenter {
         guard !runningJob.finished else { return }
         runningJob.finished = true
         running.removeValue(forKey: runningJob.key)
+        // 第四批第 11 条：成功新建保存计数只挂这里——succeed 是新建
+        // 发布唯一成功终态（本地-only／同步路／重试成功都汇到此，
+        // finished 守卫防同一任务重复计）；导入、回收站恢复、编辑
+        // 旧文不经此路，不计数。账号失配早退在下方，篇已落盘，
+        // 照常计数。计数本地不上报（见 BearyReviewPrompt）。
+        BearyReviewPrompt.recordNewEntrySaved()
         let snapshot = runningJob.job.snapshot
         // 只有拿到 entry id 才清草稿与本地图片（与旧 clearPublishedDraft 同款，
         // 只是编辑器已退场，不再清内存槽位与刷新草稿 pill；删图显式传快照账号，
