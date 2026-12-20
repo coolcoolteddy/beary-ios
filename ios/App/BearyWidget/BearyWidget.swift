@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -52,6 +53,26 @@ struct BearyWidgetBundle: WidgetBundle {
     init() { BearyWidgetLanguage.installIfNeeded() }
     var body: some Widget {
         BearyWidget()
+        if #available(iOS 18.0, *) {
+            BearyQuickWriteControl()
+        }
+    }
+}
+
+/// 控制中心「写一笔」（iOS 18 起）：点按跑 BearyWriteDiaryIntent
+/// 打开 App 进编辑器；图标用系统 square.and.pencil（控制中心只认
+/// SF Symbol 模板，不自画）。也可被用户放到锁屏与操作按钮上。
+@available(iOS 18.0, *)
+struct BearyQuickWriteControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "BearyQuickWriteControl") {
+            ControlWidgetButton(action: BearyWriteDiaryIntent()) {
+                Label(NSLocalizedString("local_notifications.action.write", comment: ""),
+                      systemImage: "square.and.pencil")
+            }
+        }
+        .displayName(LocalizedStringResource("local_notifications.action.write"))
+        .description(LocalizedStringResource("quick_write.intent.description"))
     }
 }
 

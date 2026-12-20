@@ -37,12 +37,22 @@ extension BearySettingsViewController {
         // 点按开系统分享面板（非进子页），故不带行尾箭头，与开发者模式行同口径。
         let shareContent = makeRow(title: NSLocalizedString("settings.share_beary.title", comment: ""), iconName: "icon_share")
         let shareButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.share_beary.title", comment: ""), target: self, action: #selector(shareBearyTapped(_:)))
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
+        var helpRows: [UIView] = [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
             makeSettingsTappableRow(content: wishContent, button: wishButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
             makeSettingsTappableRow(content: shareContent, button: shareButton),
-        ])
+        ]
+        // 操作按钮写日记：意图已随快速记录注册为 App Shortcut
+        // （快捷指令里叫「写一笔」），系统操作按钮只能由用户在系统
+        // 设置里绑定，App 内给一行引导、点按弹绑定步骤。iPad 无
+        // 操作按钮，不显此行；icon_plus 与右下角写作入口同义。
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let actionContent = makeRow(title: NSLocalizedString("settings.action_button.title", comment: ""), iconName: "icon_plus")
+            let actionButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.action_button.title", comment: ""), target: self, action: #selector(openActionButtonGuide))
+            helpRows.append(makeSettingsTappableRow(content: actionContent, button: actionButton))
+        }
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: helpRows)
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 组底折叠：诊断记录开关／诊断日志查看／开发者模式。
         let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
@@ -107,6 +117,14 @@ extension BearySettingsViewController {
         guard let url = URL(string: "https://testflight.apple.com/join/CWkN8XuW") else { return }
         let activity = UIActivityViewController(activityItems: [NSLocalizedString("settings.share_beary.message", comment: ""), url], applicationActivities: nil)
         BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
+    }
+
+    /// 操作按钮绑定引导：绑定动作在系统设置里完成，App 只能说明步骤。
+    @objc func openActionButtonGuide() {
+        BearyConfirmSheet.show(from: self,
+                               title: NSLocalizedString("settings.action_button.title", comment: ""),
+                               message: NSLocalizedString("settings.action_button.guide", comment: ""),
+                               actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""))])
     }
 
     @objc func editProfileTapped() {

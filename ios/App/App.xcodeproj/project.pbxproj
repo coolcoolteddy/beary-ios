@@ -96,6 +96,7 @@
 		46A75137107D74DC8B449314 /* BearyPastSelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57E941A106787A04C8C1EAA /* BearyPastSelf.swift */; };
 		8A1420F6FBFE89D95C582248 /* BearyDynamicBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */; };
 		850D32A1A4CA4E3D088DA61F /* BearyNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D18B2BF4591827760F0894 /* BearyNavigator.swift */; };
+		D10A00020000000000000002 /* BearyQuickWriteIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A00010000000000000001 /* BearyQuickWriteIntent.swift */; };
 		59C6778EEFAEC6629770AD96 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 59B3786A24FEFF632E1621F3 /* WebKit.framework */; };
 		9F64B84E58D114FEDA76ED6E /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1184567EDCC8BB2976BDBED4 /* XCTest.framework */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
@@ -1149,6 +1150,7 @@
 		985366A89C5D0D001010E6BB /* keep_v3_hold_dark.png in Resources */ = {isa = PBXBuildFile; fileRef = BBA0D0BEA2AE929C2EB3A121 /* keep_v3_hold_dark.png */; };
 		3AA12B2885B64262BB5A9AD8 /* BearySoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AB06C47E08A427BB03EDF69 /* BearySoundPlayer.swift */; };
 		8CCE204C7F7743212BFB833A /* BearyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C9098AAE17120A511B6E47B /* BearyWidget.swift */; };
+		D10A00030000000000000003 /* BearyQuickWriteIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A00010000000000000001 /* BearyQuickWriteIntent.swift */; };
 		6F500E21655B7B42A6B2F8F0 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
 		FE949E15241B43C4446D5782 /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
@@ -1236,6 +1238,7 @@
 		95BC02C4446BEC1F9B4EA8FC /* BearyFadeRise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFadeRise.swift; sourceTree = "<group>"; };
 		9B751A25E1F47AA44A2CF04B /* BearyChromeDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeDiagnostics.swift; sourceTree = "<group>"; };
 		86D18B2BF4591827760F0894 /* BearyNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyNavigator.swift; sourceTree = "<group>"; };
+		D10A00010000000000000001 /* BearyQuickWriteIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyQuickWriteIntent.swift; sourceTree = "<group>"; };
 		EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionManager.swift; sourceTree = "<group>"; };
 		AECBDBF45A4EEB200061613F /* BearyAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPI.swift; sourceTree = "<group>"; };
 		BBBE297C1EC284D3824647D3 /* BearyAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPIError.swift; sourceTree = "<group>"; };
@@ -2348,6 +2351,7 @@
 				95BC02C4446BEC1F9B4EA8FC /* BearyFadeRise.swift */,
 				9B751A25E1F47AA44A2CF04B /* BearyChromeDiagnostics.swift */,
 				86D18B2BF4591827760F0894 /* BearyNavigator.swift */,
+				D10A00010000000000000001 /* BearyQuickWriteIntent.swift */,
 				EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */,
 				AECBDBF45A4EEB200061613F /* BearyAPI.swift */,
 				BBBE297C1EC284D3824647D3 /* BearyAPIError.swift */,
@@ -4171,6 +4175,7 @@
 				F8AC4C641D060BF1A488B122 /* BearyFadeRise.swift in Sources */,
 				4648B06B6E087BEC09040828 /* BearyChromeDiagnostics.swift in Sources */,
 				FCE851521BDA875B32CD7A84 /* BearyNavigator.swift in Sources */,
+				D10A00020000000000000002 /* BearyQuickWriteIntent.swift in Sources */,
 				0A5C1A516A0841A9DBC6A722 /* SessionManager.swift in Sources */,
 				6C0B3118064804F9010301DD /* BearyAPI.swift in Sources */,
 				0A7A341B600D5277FF5A7B07 /* BearyAPIError.swift in Sources */,
@@ -4731,6 +4736,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8CCE204C7F7743212BFB833A /* BearyWidget.swift in Sources */,
+				D10A00030000000000000003 /* BearyQuickWriteIntent.swift in Sources */,
 				6F500E21655B7B42A6B2F8F0 /* BearyWidgetShared.swift in Sources */,
 				FE949E15241B43C4446D5782 /* BearyColors.swift in Sources */,
 			);

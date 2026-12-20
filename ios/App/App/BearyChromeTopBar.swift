@@ -1575,13 +1575,15 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 深链／通知落点门：冷启动锁未解先排队、解锁后执行（SceneDelegate
-    /// onUnlocked 调 flushPendingDeepLink）。已有 modal 时一律排队等它
+    /// 深链／通知落点门：App 锁未解（冷启动／暖重锁）先排队、解锁后
+    /// 执行（SceneDelegate onEveryUnlock 调 flushPendingDeepLink）。已有 modal 时一律排队等它
     /// 关闭再落点，不无确认收起任意 modal——导入预览／反馈／改资料／
     /// 配对等页的未保存进度不被深链静默丢弃（03 主要 1；编辑器原
     /// 已同款排队，现统一到全部 modal）。只留最新一条。
     private func openRouteWhenReady(_ route: BearyRoute) {
-        if BearyAppLockManager.shared.isColdLocked {
+        // 冷启动锁与暖重锁都排队等解锁（此前只认冷启动锁，暖重锁时
+        // 深链会把页面开在锁屏覆盖层下面，解锁即见已开页面）。
+        if BearyAppLockManager.shared.isLocked {
             pendingDeepLinkRoute = route
             return
         }
@@ -1628,7 +1630,8 @@ extension BearyChromeViewController {
         case .pastDay(let dayKey):
             openPastDayEntry(dayKey: dayKey)
         case .trash:
-            if BearyAppLockManager.shared.isColdLocked {
+            // 回收站通知与深链同口径：暖重锁也排队，不开在覆盖层下。
+            if BearyAppLockManager.shared.isLocked {
                 pendingDeepLinkRoute = .trash
             } else if presentedViewController == nil {
                 presentTrash()

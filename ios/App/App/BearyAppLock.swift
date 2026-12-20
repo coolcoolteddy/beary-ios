@@ -142,6 +142,10 @@ final class BearyAppLockManager {
     private var backgroundedAtDate: Date?
     /// 冷启动解锁完成后的回调（容器接：补跑被推迟的 veil 起播）。
     var onUnlocked: (() -> Void)?
+    /// 每次解锁（冷启动＋暖重锁）都跑的回调（容器接：补跑排队的
+    /// 深链落点）。onUnlocked 跑完即置 nil，暖重锁解锁靠这一条，
+    /// 否则锁定时排队的快速记录落点永远等不到执行。
+    var onEveryUnlock: (() -> Void)?
 
     /// 隐私 b：锁屏是否正挂着（冷启动／回前台重锁未解）。
     var isLocked: Bool { lockOverlay != nil }
@@ -395,6 +399,7 @@ final class BearyAppLockManager {
         let callback = onUnlocked
         onUnlocked = nil
         callback?()
+        onEveryUnlock?()
     }
 
     // MARK: - 隐私遮罩（独立于锁开关）
