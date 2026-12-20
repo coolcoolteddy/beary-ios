@@ -33,14 +33,18 @@ enum BearySampleDiaries {
     /// 首次打开播种：仅游客、标记未置、−1 桶空时写 3 篇。
     /// 调用方（时间线 loadTimelineCachedOrRefresh）在读缓存前调一次；
     /// 幂等，重复调用直接返回。3 篇小 JSON 写盘只在首次打开发生一次。
-    static func ensureSeededIfNeeded() {
-        guard SessionManager.shared.currentUser == nil else { return }
-        guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
+    static func ensureSeededIfNeeded(force: Bool = false) {
+        if !force {
+            guard SessionManager.shared.currentUser == nil else { return }
+            guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
+        }
         let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId) ?? []
         let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
         // 已有真日记不播；只剩部分示例（上次写一半）时补齐缺的，
         // 不因桶非空永久缺篇。
-        guard existing.allSatisfy({ sampleIds.contains($0.id ?? "") }) else { return }
+        if !force {
+            guard existing.allSatisfy({ sampleIds.contains($0.id ?? "") }) else { return }
+        }
         let existingIds = Set(existing.compactMap { $0.id })
         let now = Date()
         let calendar = Calendar.current
@@ -77,6 +81,25 @@ enum BearySampleDiaries {
         if seededCount >= specs.count {
             UserDefaults.standard.set(true, forKey: seededKey)
         }
+    }
+
+    /// 开发者模式播种：补齐缺的示例篇（已有真日记也补），不覆盖已有示例。
+    static func devSeedSamples() {
+        ensureSeededIfNeeded(force: true)
+    }
+
+    /// 开发者模式清理：只删 sample-1/2/3，真日记不动；置已播种
+    /// 标记防下次启动自动重播。返回实际删掉的篇数。
+    @discardableResult
+    static func devClearSamples() -> Int {
+        var removed = 0
+        for id in ["sample-1", "sample-2", "sample-3"] {
+            if BearyEntrySyncStore.removeEntry(accountId: guestAccountId, entryId: id) {
+                removed += 1
+            }
+        }
+        UserDefaults.standard.set(true, forKey: seededKey)
+        return removed
     }
 
     /// 本地 −1 桶里的日记（按创建时间倒序）；无日记时返回空数组。

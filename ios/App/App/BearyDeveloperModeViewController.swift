@@ -241,6 +241,66 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
+
+        // 新增诊断（2026-12-19 Li 点头预览）：同步／加密／积雪／重弹／
+        // 示例／导入导出日志。只在开发者模式页出现；危险动作二次确认，
+        // 示例清理只删 sample-1/2/3，不碰真日记。
+        let syncInfo = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        syncInfo.text = devSyncSummary()
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.sync_section", comment: ""), rows: [
+            syncInfo,
+            actionRow(title: NSLocalizedString("devmode.diag.pending_queue", comment: "")) { [weak self] in
+                self?.showPendingQueue()
+            },
+        ]))
+
+        let encryptionInfo = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        encryptionInfo.text = devEncryptionSummary()
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.encryption_section", comment: ""), rows: [
+            encryptionInfo,
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.season_section", comment: ""), rows: [
+            segmentedRow(title: NSLocalizedString("devmode.diag.snow_cap", comment: ""), options: [NSLocalizedString("devmode.diag.snow_follow", comment: ""), NSLocalizedString("devmode.diag.snow_on", comment: ""), NSLocalizedString("devmode.diag.snow_off", comment: "")], selected: snowCapIndex()) { index in
+                BearyDevPreviewState.snowCapForce = index == 1 ? true : (index == 2 ? false : nil)
+                BearyDeveloperMode.shared.postChange(kind: "preview")
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.replay_section", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.diag.announcement_replay", comment: "")) { [weak self] in
+                guard let self = self else { return }
+                BearyAnnouncementCenter.shared.devReplay(from: self)
+            },
+            actionRow(title: NSLocalizedString("devmode.diag.import_guide_replay", comment: "")) { [weak self] in
+                guard let self = self else { return }
+                if !BearyImportOnboarding.devReplay(from: self) {
+                    self.triggerToast(key: "devmode.diag.replay_blocked")
+                }
+            },
+        ]))
+
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.sample_section", comment: ""), rows: [
+            actionRow(title: NSLocalizedString("devmode.diag.sample_seed", comment: "")) { [weak self] in
+                BearySampleDiaries.devSeedSamples()
+                BearyDeveloperMode.shared.postChange(kind: "preview")
+                self?.triggerToast(key: "devmode.diag.sample_seeded")
+            },
+            actionRow(title: NSLocalizedString("devmode.diag.sample_clear", comment: "")) { [weak self] in
+                self?.confirmClearSamples()
+            },
+        ]))
+
+        let transferInfo = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        transferInfo.text = BearyDevLastTransfer.summary()
+            ?? NSLocalizedString("devmode.diag.transfer_none", comment: "")
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.transfer_section", comment: ""), rows: [
+            transferInfo,
+            actionRow(title: NSLocalizedString("devmode.diag.export_log", comment: "")) { [weak self] in
+                self?.exportDiagnosticsLog()
+            },
+        ]))
+
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_failure", comment: ""), rows: [
             actionRow(title: NSLocalizedString("devmode.trigger.location_denied", comment: "")) { [weak self] in
                 self?.triggerLocationDenied()
@@ -606,6 +666,142 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             heatmap.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.lg),
         ])
         page.preferredContentSize = CGSize(width: view.bounds.width, height: 340)
+        BearySystemSheet.present(page, from: self)
+    }
+
+    // MARK: - 新增诊断（2026-12-19）
+
+    private func snowCapIndex() -> Int {
+        switch BearyDevPreviewState.snowCapForce {
+        case .some(true): return 1
+        case .some(false): return 2
+        case .none: return 0
+        }
+    }
+
+    private func devDateText(_ date: Date?) -> String {
+        guard let date = date else {
+            return NSLocalizedString("devmode.diag.never", comment: "")
+        }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    private func devSyncSummary() -> String {
+        let road: String
+        switch BearyEntrySync.shared.currentRoadKind {
+        case .iCloud: road = NSLocalizedString("settings.sync_status.road_icloud", comment: "")
+        case .lan: road = NSLocalizedString("settings.sync_status.road_lan", comment: "")
+        case .cloud: road = NSLocalizedString("devmode.diag.road_server", comment: "")
+        case .local: road = NSLocalizedString("devmode.diag.road_local", comment: "")
+        }
+        return String(format: NSLocalizedString("devmode.diag.sync_summary_format", comment: ""),
+                      road,
+                      BearyEntrySync.shared.displaySyncState.displayText,
+                      devDateText(BearySyncPreferences.lastSyncAt))
+    }
+
+    /// 待同步队列清单：只列 id／操作／重试，不读日记正文。
+    private func showPendingQueue() {
+        let accountId = BearyEntrySync.shared.displayAccountId
+            ?? SessionManager.localAccountId
+        let items = BearySyncOutbox.load(accountId: accountId)
+        let lines: [String]
+        if items.isEmpty {
+            lines = [NSLocalizedString("devmode.diag.pending_empty", comment: "")]
+        } else {
+            lines = items.map { item in
+                var line = String(format: NSLocalizedString("devmode.diag.pending_item_format", comment: ""),
+                                  item.entryId, item.op.rawValue, item.attempts)
+                if let error = item.lastError, !error.isEmpty {
+                    line += "\n" + error
+                }
+                return line
+            }
+        }
+        presentDevText(title: NSLocalizedString("devmode.diag.pending_queue", comment: ""),
+                       text: String(format: NSLocalizedString("devmode.diag.pending_count_format", comment: ""), items.count)
+                           + "\n\n" + lines.joined(separator: "\n\n"))
+    }
+
+    private func devEncryptionSummary() -> String {
+        let state = BearySyncEncryptionController.shared.state.detailText
+        let recovery = BearySyncEncryption.masterKey() != nil
+            ? NSLocalizedString("devmode.diag.recovery_set", comment: "")
+            : NSLocalizedString("devmode.diag.recovery_unset", comment: "")
+        return String(format: NSLocalizedString("devmode.diag.encryption_summary_format", comment: ""),
+                      state, recovery)
+    }
+
+    /// 清理示例：二次确认，只删 sample-1/2/3，真日记不动。
+    private func confirmClearSamples() {
+        BearyConfirmSheet.show(from: self,
+            title: NSLocalizedString("devmode.diag.sample_clear", comment: ""),
+            message: NSLocalizedString("devmode.diag.sample_clear_confirm", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("snapshot.clear", comment: ""), style: .destructive, handler: { [weak self] in
+                    let removed = BearySampleDiaries.devClearSamples()
+                    BearyDeveloperMode.shared.postChange(kind: "preview")
+                    self?.triggerToast(key: removed > 0
+                        ? "devmode.diag.sample_cleared"
+                        : "devmode.diag.sample_none")
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: {}),
+            ])
+    }
+
+    /// 导出诊断日志：DiagFile 全文写临时 txt 走分享面板，分享完删。
+    private func exportDiagnosticsLog() {
+        DiagFile.linesAsync { [weak self] lines in
+            guard let self = self else { return }
+            guard !lines.isEmpty else {
+                self.triggerToast(key: "settings.diagnostics.empty")
+                return
+            }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-diagnostics.txt")
+            do {
+                try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                self.triggerToast(key: "settings.export.failed_retry")
+                return
+            }
+            let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            BearyShareSheet.present(activity, from: self, sourceView: self.view,
+                sourceRect: CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)) { _, _, _, _ in
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private func presentDevText(title: String, text: String) {
+        let page = UIViewController()
+        page.view.backgroundColor = BearyColors.bg
+        let titleLabel = makeLabel(font: BearyDynamicType.pageTitleFont(), color: BearyColors.ink, lines: 1)
+        titleLabel.text = title
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        let textView = UITextView()
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.font = BearyDynamicType.diagnosticsFont()
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textColor = BearyColors.ink
+        textView.backgroundColor = .clear
+        textView.text = text
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        page.view.addSubview(titleLabel)
+        page.view.addSubview(textView)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.lg),
+            titleLabel.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.lg),
+            textView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
+            textView.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.sm),
+            textView.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.sm),
+            textView.bottomAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.bottomAnchor),
+        ])
         BearySystemSheet.present(page, from: self)
     }
 }
