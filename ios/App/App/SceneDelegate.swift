@@ -110,6 +110,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             BearyAppLockManager.shared.onUnlocked = { [weak chrome] in
                 chrome?.startDeferredLaunchVeil()
                 chrome?.flushPendingDeepLink()
+                chrome?.flushPendingOpenedFile()
             }
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
@@ -145,10 +146,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 审计 4 冷启动：建窗后立即补读 connectionOptions，走与 openURLContexts /
         // continue userActivity 同一条 handleDeepLink 链路（SceneDelegate 下方两方法），
         // 不另起解析。urlContexts 命中后不再走 userActivities（两者互斥的同一启动意图）。
+        // D12 第一刀：file URL 是外部打开的 .zip／.md（系统拷贝进 Inbox），
+        // 走容器 handleOpenedFile 进现有导入；冷启动顺带清 Inbox 孤儿副本
+        // （本次送达的保留）。
+        let deliveredFilePaths = Set(connectionOptions.urlContexts.map(\.url).filter(\.isFileURL).map { $0.resolvingSymlinksInPath().path })
+        BearyDiaryImportCoordinator.cleanStaleInboxCopies(exceptPaths: deliveredFilePaths)
         if let chrome = window?.rootViewController as? BearyChromeViewController {
             var coldHandled = false
             for context in connectionOptions.urlContexts {
-                if chrome.handleDeepLink(url: context.url) { coldHandled = true }
+                if context.url.isFileURL {
+                    if chrome.handleOpenedFile(url: context.url) { coldHandled = true }
+                } else if chrome.handleDeepLink(url: context.url) { coldHandled = true }
             }
             if !coldHandled {
                 for activity in connectionOptions.userActivities {
@@ -211,9 +219,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        // D12 第一刀：file URL 是外部打开的 .zip／.md（系统拷贝进
+        // Inbox），先分出来走容器 handleOpenedFile 进现有导入，
+        // 不进 Google 回调与深链解析。
+        if let chrome = window?.rootViewController as? BearyChromeViewController {
+            for context in URLContexts where context.url.isFileURL {
+                _ = chrome.handleOpenedFile(url: context.url)
+            }
+        }
         // Google 登录（2026-11-20）：OAuth 回调先交给 GoogleSignIn SDK 解析；
         // 未配置真实 client ID（占位）时不碰 SDK，直接走深链。
         let deepLinkURLs = URLContexts.compactMap { context -> URL? in
+            if context.url.isFileURL { return nil }
             if BearyGoogleSignIn.isConfigured && GIDSignIn.sharedInstance.handle(context.url) { return nil }
             return context.url
         }
@@ -612,6 +629,10 @@ final class BearyChromeViewController: UIViewController {
     /// 深链／通知落点排队（冷启动锁未解或编辑器在栈时）：只留最新
     /// 一条，解锁后或 modal 关闭后由 flushPendingDeepLink 执行。
     var pendingDeepLinkRoute: BearyRoute?
+    /// 外部打开文件排队（D12 第一刀：冷启动锁未解、modal／编辑器
+    /// 在栈或已有导入在途时）：只留最新一条，解锁后或栈空后由
+    /// flushPendingOpenedFile 执行；被顶掉的旧文件删其 Inbox 副本。
+    var pendingOpenedFileURL: URL?
     /// 发布代次：每次开编辑器（presentComposer）发一个新值，记为最新；
     /// onPublished 回调须凭它验明仍是最新一次发布，否则（用户等待期间
     /// 又开下一篇编辑器等）只刷新列表，不 dismiss、不切时间线——旧发布

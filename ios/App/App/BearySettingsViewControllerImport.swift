@@ -77,8 +77,21 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 新用户引导入口：宿主直接开文件选择器，进度不写行尾，
     /// 识别中／结果靠 toast（presenter 即 chrome 容器）。
     static func startOnboardingImport(from host: UIViewController) {
+        _ = startFromHost(host, fileURL: nil)
+    }
+
+    /// 外部打开文件入口（D12 第一刀）：系统把 .zip／.md 拷贝进
+    /// Documents/Inbox 后经 SceneDelegate 送到这里，不开选择器，
+    /// 直接走与选文件同一条识别→预览→确认链；解析完删 Inbox
+    /// 副本（原文件还在来源 App）。已有导入在途返回 false，
+    /// 由容器排队重试，不静默吞文件。
+    static func startImport(from host: UIViewController, fileURL: URL) -> Bool {
+        startFromHost(host, fileURL: fileURL)
+    }
+
+    private static func startFromHost(_ host: UIViewController, fileURL: URL?) -> Bool {
         if BearyDiaryImportCoordinator.active?.presenter == nil { BearyDiaryImportCoordinator.active = nil }
-        guard active == nil else { return }
+        guard active == nil else { return false }
         let coordinator = BearyDiaryImportCoordinator(
             presenter: host,
             onProgress: nil,
@@ -87,7 +100,25 @@ final class BearyDiaryImportCoordinator: NSObject {
                 host?.present(page, animated: BearyMotion.animated(true))
             })
         active = coordinator
-        coordinator.presentPicker()
+        if let fileURL = fileURL {
+            coordinator.handleDiaryImportPicked(url: fileURL, deleteAfterParse: true)
+        } else {
+            coordinator.presentPicker()
+        }
+        return true
+    }
+
+    /// 冷启动清 Inbox 孤儿副本：排队中的打开文件在进程被杀后
+    /// 只剩副本、意图已丢，不清会一直占存储（大 zip 尤其）。
+    /// 本次冷启动刚送达的文件（exceptPaths）保留；路径比对
+    /// 走解析符号链接后的形式，防 /private 前缀对不上误删。
+    static func cleanStaleInboxCopies(exceptPaths: Set<String>) {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
+        guard let contents = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil) else { return }
+        for item in contents where !exceptPaths.contains(item.resolvingSymlinksInPath().path) {
+            try? FileManager.default.removeItem(at: item)
+        }
     }
 
     private func finish() {
@@ -227,7 +258,7 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 没认出、但结构可辨（CSV 列／JSON 键／纯文本行）时先试 AI 识别，
     /// 失败回落手动；连结构都没有只 toast、不进预览页。
     /// 纯文本走脱敏切篇（analyzeThenSegment），CSV/JSON 走字段映射（analyzeThenMap）。
-    private func handleDiaryImportPicked(url: URL) {
+    private func handleDiaryImportPicked(url: URL, deleteAfterParse: Bool = false) {
         isImporting = true
         onImportingChanged?(true)
         setDiaryImportProgress(NSLocalizedString("settings.import.picking", comment: ""))
@@ -247,6 +278,13 @@ final class BearyDiaryImportCoordinator: NSObject {
                    let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
                     structure = BearyDiaryImport.inspectUnrecognized(data: data, fileName: url.lastPathComponent)
                 }
+            }
+            // 外部打开的 Inbox 副本：解析／结构探测已同步读完
+            // （zip 解到临时目录、.md 读进内存），下游只用结果
+            // 与文件名，副本到此删除，不占存储。选择器 asCopy
+            // 的临时副本不走此路（系统自管）。
+            if deleteAfterParse {
+                try? FileManager.default.removeItem(at: url)
             }
             DispatchQueue.main.async {
                 guard let self = self, generation == self.flowGeneration else {
