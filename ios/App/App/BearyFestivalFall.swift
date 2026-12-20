@@ -1136,8 +1136,12 @@ final class BearyChristmasSnowCapView: UIView {
     private func rebuildBarPaths() {
         let width = bounds.width
         let baseY = bounds.height - overlap
-        let maxThickness = max(baseY - 2.5, 6)
-        let droopMax = max(overlap - 1, 0)
+        // 底栏胶囊雪峰约 12、两端只顺弧收尖不垂线（Li 2026-12-20
+        // 预览批准）；标题/篇数横条保持原垂边包端头。
+        let maxThickness = style == .capsule
+            ? min(max(baseY - 2.5, 6), 12)
+            : max(baseY - 2.5, 6)
+        let droopMax = style == .capsule ? 2 : max(overlap - 1, 0)
         var ridge: [CGPoint] = []
         var bottom: [CGPoint] = []
         var bandTop: [CGPoint] = []
@@ -1155,7 +1159,7 @@ final class BearyChristmasSnowCapView: UIView {
         applyPaths(ridge: ridge, bottom: bottom, bandTop: bandTop)
     }
 
-    /// 「+」：底边贴圆顶弧（半径＝钮半径，覆盖 ±84°，两端垂在
+    /// 「+」：底边贴圆顶弧（半径＝钮半径，覆盖 ±68°，两端收到钮肩
     /// 圆两侧）；按下时弧随玻璃胀宽（横 +10%／纵 +12%，胀幅须
     /// 真机对）、雪厚被 squash 轻压（只薄约 10%，随钮一起胀不被盖），峰位带 lag 滞后，底边始终
     /// 贴在形变后的轮廓上，不悬空、不盖住「+」。
@@ -1164,10 +1168,12 @@ final class BearyChristmasSnowCapView: UIView {
         guard radius > 0 else { return }
         let center = CGPoint(x: bounds.width / 2,
                              y: bounds.height - overlap + radius)
-        let maxThickness = max(bounds.height - overlap - 4, 6)
+        // 帽峰约 10 贴圆顶（Li 2026-12-20 预览批准），不再按
+        // 视图高放大成宽出钮身的厚帽。
+        let maxThickness = min(max(bounds.height - overlap - 4, 6), 10)
         let radiusX = radius * (1 + squash * 0.33)
         let radiusY = radius * (1 + squash * 0.40)
-        let halfSweep: CGFloat = 84 * .pi / 180
+        let halfSweep: CGFloat = 68 * .pi / 180
         var ridge: [CGPoint] = []
         var bottom: [CGPoint] = []
         var bandTop: [CGPoint] = []
