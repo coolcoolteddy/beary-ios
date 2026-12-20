@@ -139,6 +139,8 @@ final class BearyPlusPageViewController: UIViewController {
         buildPriceCard()
         // 权益清单服务端刷新落地时重建权益区（有缓存先画缓存、后台再刷新）。
         NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
+        // 权益快照变化（取消续费、试用转正等）刷新 CTA 下到期行。
+        NotificationCenter.default.addObserver(self, selector: #selector(entitlementSnapshotDidUpdate), name: BearyRevenueCat.entitlementSnapshotDidUpdateNotification, object: nil)
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
         benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
@@ -169,6 +171,14 @@ final class BearyPlusPageViewController: UIViewController {
 
     deinit {
         NotificationCenter.default.removeObserver(self, name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyRevenueCat.entitlementSnapshotDidUpdateNotification, object: nil)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 每次露面刷一次快照：从系统订阅设置取消续费回来时
+        // 页面不重建，到期行靠这里跟上 willRenew 变化。
+        refreshEntitlementSnapshot()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1185,15 +1195,26 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// CTA 下的续费行（跟选中套餐变；已开通只留取消提示；
+    /// CTA 下的续费行（跟选中套餐变；已开通显到期行四态，
+    /// 2026-12-20 Li 预览点头，替掉原「在设置里随时取消」；
     /// 商品未拉到时只写续费口径、不带价格）。订阅档第二行写明
     /// 到期后已有日记仍保留在本机（2026-12-19 Li 定版 v5），
     /// 永久档无到期概念、不加这一行。
     private func updateRenewNote() {
         guard !isPlusValue else {
-            renewNoteLabel.text = NSLocalizedString("plus.cancel_note", comment: "")
+            // 到期行粗体墨色（预览定版）；判定不出（快照未到、
+            // 扣款问题让位系统 sheet 等）回落原取消提示灰字，
+            // 不编造日期。
+            let expiryText = subscribedExpiryText()
+            renewNoteLabel.text = expiryText ?? NSLocalizedString("plus.cancel_note", comment: "")
+            renewNoteLabel.font = expiryText != nil
+                ? BearyDynamicType.secondarySemiboldFont()
+                : BearyDynamicType.secondaryFont()
+            renewNoteLabel.textColor = expiryText != nil ? BearyColors.ink : BearyColors.gray
             return
         }
+        renewNoteLabel.font = BearyDynamicType.secondaryFont()
+        renewNoteLabel.textColor = BearyColors.gray
         switch selectedPlan {
         case .monthly, .yearly:
             let renewText: String
@@ -1211,6 +1232,75 @@ final class BearyPlusPageViewController: UIViewController {
                 renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "")
             }
         }
+    }
+
+    /// 已开通到期行四态（2026-12-20 Li 预览点头）：续费中显
+    /// 续费日、已取消显可用到、试用显试用至＋之后价格（取消
+    /// 试用写到期不续费）、永久不显日期。判定不出回 nil，
+    /// 调用方回落取消提示。
+    private func subscribedExpiryText() -> String? {
+        if let snapshot = BearyRevenueCat.shared.entitlementSnapshot {
+            if snapshot.isLifetime {
+                return NSLocalizedString("plus.expiry.lifetime", comment: "")
+            }
+            // 扣款问题让位系统扣款 sheet：不显续费日，
+            // 免得扣款已失败还报将于某日续费。
+            if snapshot.hasBillingIssue { return nil }
+            if let expiration = snapshot.expirationDate {
+                let dateText = expiryDateText(expiration)
+                if snapshot.isTrial {
+                    guard snapshot.willRenew else {
+                        return String(format: NSLocalizedString("plus.expiry.trial_until_no_renew", comment: ""), dateText)
+                    }
+                    if let plan = snapshot.plan,
+                       let priceText = priceText(for: plan, useEffective: false) {
+                        return String(format: NSLocalizedString("plus.expiry.trial_until_renews", comment: ""), dateText, priceText)
+                    }
+                    return String(format: NSLocalizedString("plus.expiry.trial_until", comment: ""), dateText)
+                }
+                return String(format: NSLocalizedString(
+                    snapshot.willRenew ? "plus.expiry.renews_on" : "plus.expiry.cancelled_until",
+                    comment: ""), dateText)
+            }
+            // 在期权益无到期日且非永久档（异常数据）：落到
+            // 服务端到期判定，不编造日期。
+        }
+        // 服务端授予（后台开通、限免等 RevenueCat 查不到）：
+        // 显服务端到期；达永久阈值同永久档不显日期。
+        if let until = SessionManager.shared.currentUser?.plusUntil {
+            if until >= BearyPlusGate.permanentPlusUntilMs {
+                return NSLocalizedString("plus.expiry.lifetime", comment: "")
+            }
+            let date = Date(timeIntervalSince1970: Double(until) / 1000)
+            if date > Date() {
+                return String(format: NSLocalizedString("plus.expiry.server_until", comment: ""), expiryDateText(date))
+            }
+        }
+        return nil
+    }
+
+    /// 到期日文案（年月日，跟系统语言走；中文「2027年1月5日」）。
+    private func expiryDateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.timeZone = TimeZone.current
+        formatter.setLocalizedDateFormatFromTemplate("yMMMd")
+        return formatter.string(from: date)
+    }
+
+    /// 进页已开通时刷一次权益快照（缓存可能还是冷启动旧值，
+    /// 如在系统设置里刚取消续费）；快照变化另有通知刷新。
+    private func refreshEntitlementSnapshot() {
+        guard isPlusValue else { return }
+        // refreshEntitlement 回调不在主线程，UI 刷新切回主线程。
+        BearyRevenueCat.shared.refreshEntitlement { [weak self] _ in
+            DispatchQueue.main.async { self?.updateRenewNote() }
+        }
+    }
+
+    @objc private func entitlementSnapshotDidUpdate() {
+        guard isPlusValue else { return }
+        updateRenewNote()
     }
 
     // MARK: - 内购（RevenueCat，2026-12-11 全替）

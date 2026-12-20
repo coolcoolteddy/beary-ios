@@ -267,4 +267,11 @@
 "plus.downgrade.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Plus has expired"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Plus 已到期"}}}},
 "settings.legal_change_notice_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"New version %@, effective %@. %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"新版本 %@，生效日期 %@。%@"}}}},
 "settings.legal_change_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Policy updated"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"政策有更新"}}}},
-"settings.legal_version_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Version %@ · Effective %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"版本 %@ · 生效日期 %@"}}}}},"version":"1.0"}
+"settings.legal_version_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Version %@ · Effective %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"版本 %@ · 生效日期 %@"}}}},
+"plus.expiry.cancelled_until":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Auto-renew off · Plus until %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已取消续费 · Plus 可用到 %@"}}}},
+"plus.expiry.lifetime":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Paid once · yours for good"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"一次付清 · 永久使用"}}}},
+"plus.expiry.renews_on":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Renews on %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"将于 %@ 续费"}}}},
+"plus.expiry.server_until":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Plus until %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Plus 可用到 %@"}}}},
+"plus.expiry.trial_until":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trial until %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"试用至 %@"}}}},
+"plus.expiry.trial_until_no_renew":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trial until %@ · won't renew"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"试用至 %@ · 到期不续费"}}}},
+"plus.expiry.trial_until_renews":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trial until %@ · then %@ to renew"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"试用至 %@ · 之后 %@续费"}}}}},"version":"1.0"}
