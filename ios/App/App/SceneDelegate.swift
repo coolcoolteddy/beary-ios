@@ -689,8 +689,8 @@ final class BearyChromeViewController: UIViewController {
     // 分栏已整体撤除，不留分栏状态；底栏在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
     /// 桌面式当前状态（updateDesktopLayout 的幂等守卫：状态不变直接返回，绝不在布局回调里反复开关约束）
     var desktopActive = false
-    /// iPad/Duo 两栏当前状态（2026-12-18 Li 定左 320）：宽 ≥952 且在
-    /// 时间线页时左时间线定宽 320、右详情/编辑器吃余宽；窄窗收回单栏。
+    /// iPad/Duo 两栏当前状态（2026-12-20 Li 定左 380）：宽 ≥1012 且在
+    /// 时间线页时左时间线定宽 380、右详情/编辑器吃余宽；窄窗收回单栏。
     /// 底栏两段保留、无左图标栏；顶栏/底栏/＋ 收进左栏（见 buildChrome
     /// 的分栏约束变体，updateDesktopLayout 统一开关）。
     var splitActive = false
@@ -1058,7 +1058,7 @@ final class BearyChromeViewController: UIViewController {
         desktopActive = wantDesktop
         splitActive = wantSplit
         // 各页桌面式列锁 600 宽居中，iPhone 式回全宽（首页已删，feed 列锚随之取消）。
-        // 分栏时时间线页改左栏定宽 320 贴左缘，其余页口径不变。
+        // 分栏时时间线页改左栏定宽 380 贴左缘，其余页口径不变。
         for (page, column) in pageColumns {
             if wantSplit && page == .timeline {
                 column.trailing.isActive = false
