@@ -558,8 +558,10 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         localRewrite.localOrigin = nil
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [localRewrite]))
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.localOrigin, true)
-        // 服务端拉回（mergeDayPage）：显式清除。
-        let pulled = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, content: "from server")
+        // 服务端拉回（mergeDayPage）且版本更新：显式清除。
+        // （同毫秒 tie-break 本地指纹胜时保留本地版与标记待推，
+        // 不走清除路——清除合同用严格更新的拉回版验。）
+        let pulled = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1735689601000, content: "from server")
         XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: ["2025-01-01": [pulled]]))
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.localOrigin, false)
     }
@@ -823,6 +825,22 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         localNewer.updatedAt = 4000
         XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: localNewer, server: serverNew),
                        .conflictLocalWins)
+        // 真双改同毫秒：内容指纹字典序大者胜（四路统一 tie-break），
+        // 互换本地／服务端视角胜者内容不变，不再本地恒胜翻转。
+        var tieA = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 3000, content: "tie aaa")
+        tieA.localOrigin = true
+        tieA.serverBaselineFingerprint = baseline
+        var tieB = BearySyncTestHelpers.makeEntry(
+            id: "m1", createdAtMs: 1735689600000, updatedAtMs: 3000, content: "tie bbb")
+        tieB.localOrigin = true
+        tieB.serverBaselineFingerprint = baseline
+        let aWins = BearyEntrySyncStore.contentFingerprint(tieA)
+            > BearyEntrySyncStore.contentFingerprint(tieB)
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: tieA, server: tieB),
+                       aWins ? .conflictLocalWins : .conflictServerWins)
+        XCTAssertEqual(BearyEntrySyncStore.mergeDecision(local: tieB, server: tieA),
+                       aWins ? .conflictServerWins : .conflictLocalWins)
         // 无基线老分叉默认本地胜；普通同步副本不胜。
         var oldFork = localEdited
         oldFork.serverBaselineFingerprint = nil

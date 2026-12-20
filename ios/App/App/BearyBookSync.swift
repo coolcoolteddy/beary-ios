@@ -4,8 +4,8 @@ import Foundation
 // 只同步本定义（名/封面主题/顺序）与 entry→本映射；日记本身不动。
 // 本删除走墓碑（deleted=1）：服务端删本时一并把该本的映射写墓碑，其他设备
 // 拉到后日记回未分类，日记本身不删；upsert 会清掉墓碑（复活）。
-// 合并 last-write-wins 按 updatedAt（毫秒）；同毫秒本地赢、不推不覆盖
-// （同毫秒分叉是可接受的边界，与草稿同步同口径）。
+// 合并 last-write-wins 按 updatedAt（毫秒），同毫秒按 BearySyncTieBreak
+// 内容键字典序定胜负（墓碑 tie 仍胜活记录，与草稿同步同口径）。
 //
 // 触发与 BearyEntrySync 同口径：登录后 kick、回前台 kick、本地本改动后 kick
 // （3 秒防抖合批）；退出登录复位。失败静默，下次 kick 重试，不弹 toast。
@@ -208,8 +208,26 @@ final class BearyBookSync {
         }
     }
 
+    /// 本记录内容键（tie-break 用）。coverHash 不入键：本地本只有
+    /// 封面文件名、哈希要读字节才有，纯合并拿不到——只差封面哈希
+    /// 的同毫秒两版内容键相同、不动（封面字节另有并集路）。
+    /// sortOrder 不入键：本地存值与全集快照下标语义不一，混比会
+    /// 让同一版在两台设备键不同、互换翻转；只差排序的同毫秒两版
+    /// 不动（与旧口径同）。
+    static func tieKey(of record: BearyBookSyncRecord) -> [String] {
+        [record.name, record.coverTheme, record.coverImageKey ?? "",
+         record.coverColorHex ?? "", record.coverFont ?? ""]
+    }
+
+    /// 本地本内容键：字段与记录版一一对应。
+    static func tieKey(of book: BearyDiaryBook) -> [String] {
+        [book.name, book.coverTheme, book.customCoverImageKey ?? "",
+         book.customCoverColorHex ?? "", book.coverFont ?? ""]
+    }
+
     /// 远端本 + 远端映射与本地 state 合并（last-write-wins 按 updatedAt 毫秒；
-    /// 同毫秒本地赢、不推不覆盖）。指派只合并且到合并且后本地在位的本上——
+    /// 同毫秒内容键字典序大者胜：远端胜覆盖、本地胜 forcePush）。
+    /// 指派只合并且到合并且后本地在位的本上——
     /// 本还没到的指派先跳过（本在同一回包里，下轮拉取会补上；本已删的指派
     /// 服务端删本时已写墓碑，不会以活指派回来）。
     static func merge(
@@ -236,9 +254,13 @@ final class BearyBookSync {
             }
             if let local = local {
                 let localMs = updatedAtMs(of: local)
-                if record.updatedAt > localMs {
+                if BearySyncTieBreak.candidateWins(
+                    candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
+                    existingStamp: localMs, existingKey: tieKey(of: local)) {
                     outcome.bookUpserts.append(book(from: record))
-                } else if localMs > record.updatedAt {
+                } else if BearySyncTieBreak.candidateWins(
+                    candidateStamp: localMs, candidateKey: tieKey(of: local),
+                    existingStamp: record.updatedAt, existingKey: tieKey(of: record)) {
                     outcome.forcePushBookIds.insert(record.bookId)
                 }
             } else {
@@ -267,9 +289,15 @@ final class BearyBookSync {
                 continue
             }
             guard let remoteBookId = record.bookId, mergedBookIds.contains(remoteBookId) else { continue }
-            if localTs > record.updatedAt {
+            // 指派内容键即 bookId：同毫秒归属不同时 bookId 字典序
+            // 大者胜，本地胜 forcePush、远端胜应用（四路统一）。
+            if BearySyncTieBreak.candidateWins(
+                candidateStamp: localTs, candidateKey: [localBookId ?? ""],
+                existingStamp: record.updatedAt, existingKey: [remoteBookId]) {
                 outcome.forcePushAssignmentIds.insert(record.entryId)
-            } else if localBookId != remoteBookId {
+            } else if BearySyncTieBreak.candidateWins(
+                candidateStamp: record.updatedAt, candidateKey: [remoteBookId],
+                existingStamp: localTs, existingKey: [localBookId ?? ""]) {
                 outcome.assignmentChanges.append(BearyBookAssignmentChange(entryId: record.entryId, bookId: remoteBookId, updatedAt: record.updatedAt))
             }
         }
@@ -277,8 +305,8 @@ final class BearyBookSync {
     }
 
     /// 全集交换合并（transport 腿用）：本与归属各自 per-id LWW
-    /// 按 updatedAt 毫秒，同毫秒墓碑胜、活记录同毫秒保留既有
-    /// 远端（现行口径）；封面字节取并集、只留合并后活本引用
+    /// 按 updatedAt 毫秒，同毫秒墓碑胜、活记录同毫秒内容键字典
+    /// 序大者胜（不看本地／远端位置）；封面字节取并集、只留合并后活本引用
     /// 的哈希。墓碑不清理（防长期离线设备复活已删本/归属）。
     static func mergedSet(local: BearyBookSyncSet, remote: BearyBookSyncSet) -> BearyBookSyncSet {
         var booksById: [String: BearyBookSyncRecord] = [:]
@@ -288,9 +316,11 @@ final class BearyBookSync {
                 booksById[record.bookId] = record
                 continue
             }
-            if record.updatedAt > existing.updatedAt
-                || (record.updatedAt == existing.updatedAt
-                    && record.deleted != 0 && existing.deleted == 0) {
+            if BearySyncTieBreak.candidateWins(
+                candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
+                candidateDeleted: record.deleted != 0,
+                existingStamp: existing.updatedAt, existingKey: tieKey(of: existing),
+                existingDeleted: existing.deleted != 0) {
                 booksById[record.bookId] = record
             }
         }
@@ -301,9 +331,11 @@ final class BearyBookSync {
                 assignmentsById[record.entryId] = record
                 continue
             }
-            if record.updatedAt > existing.updatedAt
-                || (record.updatedAt == existing.updatedAt
-                    && record.deleted != 0 && existing.deleted == 0) {
+            if BearySyncTieBreak.candidateWins(
+                candidateStamp: record.updatedAt, candidateKey: [record.bookId ?? ""],
+                candidateDeleted: record.deleted != 0,
+                existingStamp: existing.updatedAt, existingKey: [existing.bookId ?? ""],
+                existingDeleted: existing.deleted != 0) {
                 assignmentsById[record.entryId] = record
             }
         }

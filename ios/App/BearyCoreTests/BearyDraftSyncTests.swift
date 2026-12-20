@@ -310,6 +310,35 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
 
+    func testMergeEqualTimestampLexicographicWins() {
+        // 同毫秒内容键字典序大者胜（四路统一 tie-break）：
+        // "bbb" > "aaa"，远端大覆盖、本地大 forcePush，互换收敛同版。
+        let localA = makeDraft(id: "draft-tie-1", content: "aaa", updatedAt: 2000)
+        let remoteB = makeDraft(id: "draft-tie-1", content: "bbb", updatedAt: 2000)
+        let remoteWins = BearyDraftSync.merge(records: [makeRecord(for: remoteB)], localDrafts: [localA])
+        XCTAssertEqual(remoteWins.upserts.first?.content, "bbb")
+        XCTAssertTrue(remoteWins.forcePushIds.isEmpty)
+        let localWins = BearyDraftSync.merge(records: [makeRecord(for: localA)], localDrafts: [remoteB])
+        XCTAssertTrue(localWins.upserts.isEmpty)
+        XCTAssertEqual(localWins.forcePushIds, ["draft-tie-1"])
+        // 同版同毫秒不动。
+        let same = BearyDraftSync.merge(records: [makeRecord(for: localA)], localDrafts: [localA])
+        XCTAssertTrue(same.upserts.isEmpty)
+        XCTAssertTrue(same.forcePushIds.isEmpty)
+    }
+
+    func testMergedSetEqualTimestampLiveLexicographicWins() {
+        func rec(_ content: String) -> BearyDraftSyncRecord {
+            BearyDraftSyncRecord(draftId: "a", title: nil, content: content, payload: "{}",
+                                 updatedAt: 100, deleted: 0)
+        }
+        // 活记录同毫秒内容键大者胜，不看本地／远端位置。
+        XCTAssertEqual(
+            BearyDraftSync.mergedSet(local: [rec("bbb")], remote: [rec("aaa")]).first?.content, "bbb")
+        XCTAssertEqual(
+            BearyDraftSync.mergedSet(local: [rec("aaa")], remote: [rec("bbb")]).first?.content, "bbb")
+    }
+
     func testMergedSetLWWAndTombstoneTie() {
         func rec(_ id: String, _ at: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
             BearyDraftSyncRecord(draftId: id, title: nil, content: "c", payload: "{}",

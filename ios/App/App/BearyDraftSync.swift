@@ -5,7 +5,8 @@ import Foundation
 // 位置、可见性、时区、引用快照、视频 key）。媒体字节不同步——草稿图在编辑器里
 // 已走既有上传路先行上传（serverKey 落盘后才随 payload 同步）；未上传的图只留
 // 本地文件，不进 payload（服务端也会剥掉本机文件名字段，见 sanitizeDraftPayload）。
-// 合并 last-write-wins 按 updatedAt（毫秒）；删除走墓碑（deleted=1），供其他
+// 合并 last-write-wins 按 updatedAt（毫秒），同毫秒按 BearySyncTieBreak
+// 内容键字典序定胜负（墓碑 tie 仍胜活记录）；删除走墓碑（deleted=1），供其他
 // 设备传播删除；upsert 会清掉墓碑（复活）。
 //
 // 触发与 BearyEntrySync 同口径：登录后 kick、回前台 kick、本地草稿改动后 kick
@@ -367,8 +368,32 @@ final class BearyDraftSync {
         return out
     }
 
+    /// 草稿记录内容键（tie-break 用）：标题／正文／payload 逐字段比。
+    /// payload 先规范化（键排序重序列化）：JSONEncoder 不保证键序，
+    /// 同一版 payload 两次编码键序可不同、远端存的又是另一台设备
+    /// 编的——不规范化同版键也不同，会无谓 upsert／forcePush 互推。
+    static func tieKey(of record: BearyDraftSyncRecord) -> [String] {
+        [record.title ?? "", record.content, canonicalPayload(record.payload)]
+    }
+
+    /// 本地草稿内容键：payload 现编后同样规范化，与远端记录同口径比。
+    static func tieKey(of draft: BearyDraft) -> [String] {
+        [draft.title ?? "", draft.content, canonicalPayload(payloadJSON(for: draft) ?? "")]
+    }
+
+    /// payload JSON 规范化：解析后按 sortedKeys 重序列化；
+    /// 解不出（非 JSON）原样返回，仍是确定性键。
+    static func canonicalPayload(_ payload: String) -> String {
+        guard let data = payload.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: out, encoding: .utf8) else { return payload }
+        return text
+    }
+
     /// 一批远端记录与本地草稿合并（last-write-wins 按 updatedAt 毫秒；
-    /// 同毫秒本地赢、不推不覆盖——同毫秒分叉是可接受的边界）。
+    /// 同毫秒内容键字典序大者胜：远端胜覆盖、本地胜 forcePush
+    /// 带出去，两台设备必收敛同一版；内容键相同不动）。
     static func merge(records: [BearyDraftSyncRecord], localDrafts: [BearyDraft]) -> BearyDraftSyncMergeOutcome {
         var outcome = BearyDraftSyncMergeOutcome()
         var localById: [String: BearyDraft] = [:]
@@ -393,9 +418,13 @@ final class BearyDraftSync {
             }
             if let local = local {
                 let localMs = updatedAtMs(of: local)
-                if record.updatedAt > localMs {
+                if BearySyncTieBreak.candidateWins(
+                    candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
+                    existingStamp: localMs, existingKey: tieKey(of: local)) {
                     outcome.upserts.append(mergedDraft(remote: remote, local: local))
-                } else if localMs > record.updatedAt {
+                } else if BearySyncTieBreak.candidateWins(
+                    candidateStamp: localMs, candidateKey: tieKey(of: local),
+                    existingStamp: record.updatedAt, existingKey: tieKey(of: record)) {
                     outcome.forcePushIds.insert(record.draftId)
                 }
             } else {
@@ -406,8 +435,8 @@ final class BearyDraftSync {
     }
 
     /// 全集交换合并（transport 腿用）：per-id LWW 按 updatedAt
-    /// 毫秒；同毫秒墓碑胜活记录，活记录同毫秒保留既有远端
-    /// （现行同毫秒边界口径，与 merge() 一致）。返回集即
+    /// 毫秒；同毫秒墓碑胜活记录，活记录同毫秒内容键字典序大者
+    /// 胜（与 merge() 同口径，不看本地／远端位置）。返回集即
     /// transport 存回远端／回给调用方的全集（含墓碑，不清理——
     /// 清了长期离线设备会复活已删草稿）。
     static func mergedSet(local: [BearyDraftSyncRecord],
@@ -419,9 +448,11 @@ final class BearyDraftSync {
                 byId[record.draftId] = record
                 continue
             }
-            if record.updatedAt > existing.updatedAt
-                || (record.updatedAt == existing.updatedAt
-                    && record.deleted != 0 && existing.deleted == 0) {
+            if BearySyncTieBreak.candidateWins(
+                candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
+                candidateDeleted: record.deleted != 0,
+                existingStamp: existing.updatedAt, existingKey: tieKey(of: existing),
+                existingDeleted: existing.deleted != 0) {
                 byId[record.draftId] = record
             }
         }

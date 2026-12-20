@@ -2,7 +2,8 @@ import Foundation
 
 // ===== 设置同步：纯合并逻辑（2026-12-07）=====
 // 与服务端 beary_user_settings 同款 per-key last-write-wins（updated_at 毫秒）：
-//   - 远端新 → 拉下来应用；本地新 → 推上去；时间戳相等且值不同 → 远端胜（收敛到同一值）；
+//   - 远端新 → 拉下来应用；本地新 → 推上去；时间戳相等且值不同 → 内容键字典序大者胜
+//     （BearySyncTieBreak，四路统一，见下）；
 //   - 本地未打过时间戳（updatedAtMs == 0，从未同步过该键）时远端有值即采用远端——
 //     首同步不拿本地默认值去盖别的设备上特意改过的值；远端无值时本地值随上传打上 now；
 //   - 白名单之外的键一律不参与合并（服务端同款白名单，双向过滤）。
@@ -100,9 +101,34 @@ enum BearySettingsSyncExchangeHook {
     static var handler: (([BearySettingsSyncEntry], Int) -> [BearySettingsSyncEntry]?)?
 }
 
+/// 同毫秒冲突确定性次序（第三轮专家 L2，Li 已批准）：日记／草稿／
+/// 日记本／设置四路合并共用同一裁决——时间戳大者胜；同戳墓碑胜
+/// 活记录（既有规则保留）；同戳同生死按内容键（内容指纹或字段
+/// 数组）逐字段字典序大者胜；内容键相同即同版，不动。裁决只看两版
+/// 自身、不看谁是本地／远端，两台设备互换视角必选同一版收敛，
+/// 不再同刻双改互换翻转。本文件双 target，helper 放这里供四路
+/// 与单测共用，不新开文件免 pbxproj 双登记。
+enum BearySyncTieBreak {
+    /// candidate 是否胜 existing（严格胜；同版回 false，保留既有）。
+    /// 内容键是字段数组、逐字段字典序比：不拼单串——长度前缀拼串
+    /// 会让次序先比长度数字（"4:Work" > "11:Work Remote"），
+    /// 与内容字典序相反；逐字段比也无分隔符撞车。
+    static func candidateWins<Stamp: Comparable>(
+        candidateStamp: Stamp, candidateKey: [String], candidateDeleted: Bool = false,
+        existingStamp: Stamp, existingKey: [String], existingDeleted: Bool = false
+    ) -> Bool {
+        if candidateStamp != existingStamp { return candidateStamp > existingStamp }
+        if candidateDeleted != existingDeleted { return candidateDeleted }
+        for (candidate, existing) in zip(candidateKey, existingKey) where candidate != existing {
+            return candidate > existing
+        }
+        return candidateKey.count > existingKey.count
+    }
+}
+
 enum BearySettingsSyncMerge {
 
-    /// 全集交换合并（transport 腿用）：per-key LWW，相等远端胜，
+    /// 全集交换合并（transport 腿用）：per-key LWW，同戳值字典序大者胜，
     /// 未打戳本地默认值不进合并集（首同步不盖对端特意改的值，
     /// 与 CK shouldPushSetting 同口径）；白名单外键双向过滤。
     /// 返回集即 transport 存回远端／回给调用方的全集。
@@ -114,7 +140,10 @@ enum BearySettingsSyncMerge {
         }
         for entry in local where BearySettingsSyncKeys.isSyncable(entry.key) {
             guard entry.updatedAtMs > 0 else { continue }
-            if let existing = byKey[entry.key], existing.updatedAtMs >= entry.updatedAtMs {
+            if let existing = byKey[entry.key],
+               !BearySyncTieBreak.candidateWins(
+                   candidateStamp: entry.updatedAtMs, candidateKey: [entry.value],
+                   existingStamp: existing.updatedAtMs, existingKey: [existing.value]) {
                 continue
             }
             byKey[entry.key] = entry
@@ -147,9 +176,12 @@ enum BearySettingsSyncMerge {
                 toApply.append(remoteEntry)
             } else if localEntry.updatedAtMs > remoteEntry.updatedAtMs {
                 toUpload.append(localEntry)
-            } else if remoteEntry.value != localEntry.value {
-                // 时间戳相等但值不同：远端胜，全设备收敛到同一值。
+            } else if remoteEntry.value > localEntry.value {
+                // 时间戳相等但值不同：值字典序大者胜（四路统一
+                // tie-break），全设备不看视角收敛到同一值。
                 toApply.append(remoteEntry)
+            } else if localEntry.value > remoteEntry.value {
+                toUpload.append(localEntry)
             }
         }
         for (key, remoteEntry) in remoteByKey where localByKey[key] == nil {

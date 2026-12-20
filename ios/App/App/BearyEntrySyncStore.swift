@@ -1357,9 +1357,15 @@ enum BearyEntrySyncStore {
                     // 的哈希版 bump 了 updatedAt，服务端／iCloud／LAN
                     // 旧副本（服务端旧 key）拉回不得覆盖；本地独有标记
                     // 也随之保留，等推阶段把新版带出去、拉回同版
-                    // （updatedAt 相等）时才清除。相等／拉回版更新时
-                    // 照旧以拉回版为准。
-                    if (local.updatedAt ?? 0) > (entry.updatedAt ?? 0) {
+                    // （updatedAt 相等且内容指纹相同）时才清除。同毫秒
+                    // 内容不同按 BearySyncTieBreak 内容指纹字典序定
+                    // 胜负（四路统一）：本地指纹大保留本地、拉回指纹
+                    // 大以拉回版为准，两台设备必收敛同一版。
+                    if BearySyncTieBreak.candidateWins(
+                        candidateStamp: local.updatedAt ?? 0,
+                        candidateKey: [contentFingerprint(local)],
+                        existingStamp: entry.updatedAt ?? 0,
+                        existingKey: [contentFingerprint(entry)]) {
                         continue
                     }
                     preserveConflictSnapshotIfNeeded(accountId: accountId, entryId: id, local: local, server: entry)
@@ -1386,7 +1392,7 @@ enum BearyEntrySyncStore {
     }
 
     /// 同步冲突处理（Li 定：最新者胜，输掉的本地版先存快照、再被覆盖，绝不静默丢）：
-    /// 服务端版严格更新（updatedAt 更大）、且本机有未提交的本地编辑（编辑检查点）时，才是真冲突——
+    /// 服务端版胜（updatedAt 更大，或同毫秒内容指纹字典序胜）、且本机有未提交的本地编辑（编辑检查点）时，才是真冲突——
     /// 检查点里的文字与服务端版、本机落盘版的文字都不同，才把检查点版存为冲突快照。
     /// 纯快进（无检查点、或检查点文字与服务端一致、或服务端不更新）不建快照。
     /// 快照落盘失败不拦合并（检查点本身仍在，编辑器下次打开仍会提示恢复）。
@@ -1398,7 +1404,13 @@ enum BearyEntrySyncStore {
         guard !local.isArchived && !server.isArchived else { return }
         guard !local.isFaceLocked && !server.isFaceLocked else { return }
         guard !local.isDeviceOnly && !server.isDeviceOnly else { return }
-        guard (server.updatedAt ?? 0) > (local.updatedAt ?? 0) else { return }
+        // 服务端严格更新，或同毫秒 tie-break 服务端指纹胜（本地版
+        // 即将被覆盖）：两种都走下面的冲突快照判定，不静默丢。
+        guard BearySyncTieBreak.candidateWins(
+            candidateStamp: server.updatedAt ?? 0,
+            candidateKey: [contentFingerprint(server)],
+            existingStamp: local.updatedAt ?? 0,
+            existingKey: [contentFingerprint(local)]) else { return }
         // 元操作（上锁／归档／置顶）与正文编辑共用 updatedAt 整篇胜负：
         // 对端只改了元标记、却带着旧正文整篇覆盖时，本机正文会被静默
         // 冲掉。元标记与正文同时不同即存本机版快照，不静默丢。
@@ -1649,7 +1661,11 @@ enum BearyEntrySyncStore {
         case (false, true), (false, false):
             return .server
         case (true, true):
-            return (local.updatedAt ?? 0) >= (server.updatedAt ?? 0)
+            // 同毫秒双改按内容指纹字典序定胜负（BearySyncTieBreak
+            // 四路统一）：不再本地恒胜，两台设备互换视角选同一版。
+            return BearySyncTieBreak.candidateWins(
+                candidateStamp: local.updatedAt ?? 0, candidateKey: [localFingerprint],
+                existingStamp: server.updatedAt ?? 0, existingKey: [serverFingerprint])
                 ? .conflictLocalWins : .conflictServerWins
         }
     }
@@ -2239,8 +2255,12 @@ enum BearyEntrySyncStore {
                     let existingStamp = max(existing.entry.updatedAt ?? 0, existing.entry.createdAt ?? 0)
                     let textDiffers = (incoming.content ?? "") != (existing.entry.content ?? "")
                         || (incoming.title ?? "") != (existing.entry.title ?? "")
-                    if incomingStamp > existingStamp {
-                        // 源更新胜：输家若为本地版且非暗格，先存冲突快照。
+                    if BearySyncTieBreak.candidateWins(
+                        candidateStamp: incomingStamp,
+                        candidateKey: [contentFingerprint(incoming)],
+                        existingStamp: existingStamp,
+                        existingKey: [contentFingerprint(existing.entry)]) {
+                        // 源更新胜（同戳指纹字典序胜同理）：输家若为本地版且非暗格，先存冲突快照。
                         if existing.entry.isLocalOnlyEntry, !existing.entry.isArchived, textDiffers,
                            !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                                accountId: targetAccountId, entryId: id,
@@ -2259,7 +2279,7 @@ enum BearyEntrySyncStore {
                         mergedEntryIds.insert(id)
                         outcome.mergedEntryCount += 1
                     } else {
-                        // 目标更新或同戳胜：源版落败，非暗格且文字不同存快照。
+                        // 目标更新或同戳指纹胜／同版：源版落败，非暗格且文字不同存快照。
                         if !incoming.isArchived, textDiffers,
                            !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                                accountId: targetAccountId, entryId: id,
@@ -2758,7 +2778,11 @@ enum BearyEntrySyncStore {
                         }
                         continue
                     }
-                    let incomingWins = incomingStamp > existingStamp
+                    let incomingWins = BearySyncTieBreak.candidateWins(
+                        candidateStamp: incomingStamp,
+                        candidateKey: [contentFingerprint(incoming)],
+                        existingStamp: existingStamp,
+                        existingKey: [contentFingerprint(existing.entry)])
                     var winner = incomingWins ? incoming : existing.entry
                     let loser = incomingWins ? existing.entry : incoming
                     let loserMasked = !loser.isContentVisible || loser.isDeviceOnly

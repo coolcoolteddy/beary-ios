@@ -28,12 +28,20 @@ final class BearySettingsSyncTests: XCTestCase {
         XCTAssertTrue(plan.toApply.isEmpty)
     }
 
-    func testEqualTimestampConflictRemoteWins() {
-        let plan = BearySettingsSyncMerge.plan(
+    func testEqualTimestampConflictLexicographicWins() {
+        // 同戳值字典序大者胜（四路统一 tie-break）：zh-Hans > en，
+        // 本地是 zh-Hans 时推上去、互换视角远端 zh-Hans 时拉下来，
+        // 两台设备收敛同一值，不再远端恒胜互换翻转。
+        let localWins = BearySettingsSyncMerge.plan(
             local: [entry(languageKey, "zh-Hans", 100)],
             remote: [entry(languageKey, "en", 100)])
-        XCTAssertEqual(plan.toApply, [entry(languageKey, "en", 100)])
-        XCTAssertTrue(plan.toUpload.isEmpty)
+        XCTAssertEqual(localWins.toUpload, [entry(languageKey, "zh-Hans", 100)])
+        XCTAssertTrue(localWins.toApply.isEmpty)
+        let remoteWins = BearySettingsSyncMerge.plan(
+            local: [entry(languageKey, "en", 100)],
+            remote: [entry(languageKey, "zh-Hans", 100)])
+        XCTAssertEqual(remoteWins.toApply, [entry(languageKey, "zh-Hans", 100)])
+        XCTAssertTrue(remoteWins.toUpload.isEmpty)
     }
 
     func testEqualTimestampSameValueNoop() {
@@ -165,11 +173,16 @@ final class BearySettingsSyncTests: XCTestCase {
         XCTAssertEqual(merged, [entry(qualityKey, "original", 300)])
     }
 
-    func testMergedSetEqualRemoteWinsAndUnknownFiltered() {
-        let merged = BearySettingsSyncMerge.mergedSet(
+    func testMergedSetEqualLexicographicWinsAndUnknownFiltered() {
+        // 同戳 zh > en：zh 在远端时胜、在本地时也胜（不看位置）。
+        let remoteLarger = BearySettingsSyncMerge.mergedSet(
             local: [entry(languageKey, "en", 100), entry("beary_biometric_lock_enabled", "true", 999)],
             remote: [entry(languageKey, "zh", 100)])
-        XCTAssertEqual(merged, [entry(languageKey, "zh", 100)])
+        XCTAssertEqual(remoteLarger, [entry(languageKey, "zh", 100)])
+        let localLarger = BearySettingsSyncMerge.mergedSet(
+            local: [entry(languageKey, "zh", 100)],
+            remote: [entry(languageKey, "en", 100)])
+        XCTAssertEqual(localLarger, [entry(languageKey, "zh", 100)])
     }
 }
 

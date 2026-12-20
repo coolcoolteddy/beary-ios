@@ -105,14 +105,53 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(outcome.forcePushBookIds, ["b1"])
     }
 
-    func testMergeEqualTimestampBookDoesNothing() {
+    func testMergeEqualTimestampBookLexicographicWins() {
+        // 同毫秒内容键字典序大者胜（四路统一 tie-break）：
+        // "Work Remote" > "Work"，远端大时覆盖、本地大时 forcePush，
+        // 互换视角收敛同一版，不再同毫秒不动双留分叉。
         let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 2000)], assignments: [:], assignmentUpdatedAt: [:])
-        let outcome = BearyBookSync.merge(
+        let remoteWins = BearyBookSync.merge(
             books: [makeBookRecord(id: "b1", name: "Work Remote", updatedAt: 2_000_000)],
             assignments: [],
             localState: local)
-        XCTAssertTrue(outcome.bookUpserts.isEmpty)
-        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+        XCTAssertEqual(remoteWins.bookUpserts.first?.name, "Work Remote")
+        XCTAssertTrue(remoteWins.forcePushBookIds.isEmpty)
+        let localLarger = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work Remote", createdAt: 1000, updatedAt: 2000)], assignments: [:], assignmentUpdatedAt: [:])
+        let localWins = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work", updatedAt: 2_000_000)],
+            assignments: [],
+            localState: localLarger)
+        XCTAssertTrue(localWins.bookUpserts.isEmpty)
+        XCTAssertEqual(localWins.forcePushBookIds, ["b1"])
+        // 内容键相同（同版）不动。
+        let same = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work", updatedAt: 2_000_000)],
+            assignments: [],
+            localState: local)
+        XCTAssertTrue(same.bookUpserts.isEmpty)
+        XCTAssertTrue(same.forcePushBookIds.isEmpty)
+    }
+
+    func testMergeEqualTimestampAssignmentLexicographicWins() {
+        // 指派同毫秒归属不同：bookId 字典序大者胜（b2 > b1）。
+        let books = [makeBook(id: "b1", name: "One", createdAt: 1000, updatedAt: 1000),
+                     makeBook(id: "b2", name: "Two", createdAt: 1000, updatedAt: 1000)]
+        let localB1 = BearyDiaryBookStore.State(
+            books: books, assignments: ["e1": "b1"], assignmentUpdatedAt: ["e1": 2_000_000])
+        let remoteWins = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: "b2", updatedAt: 2_000_000)],
+            localState: localB1)
+        XCTAssertEqual(remoteWins.assignmentChanges,
+                       [BearyBookAssignmentChange(entryId: "e1", bookId: "b2", updatedAt: 2_000_000)])
+        let localB2 = BearyDiaryBookStore.State(
+            books: books, assignments: ["e1": "b2"], assignmentUpdatedAt: ["e1": 2_000_000])
+        let localWins = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: "b1", updatedAt: 2_000_000)],
+            localState: localB2)
+        XCTAssertTrue(localWins.assignmentChanges.isEmpty)
+        XCTAssertEqual(localWins.forcePushAssignmentIds, ["e1"])
     }
 
     func testMergeUnknownRemoteBookIsAdded() {
