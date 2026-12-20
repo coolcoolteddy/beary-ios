@@ -64,10 +64,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     /// viewDidLayoutSubviews 每轮布局都会进，高度动画期间也会反复进；
     /// 正文固定、只随宽度变，宽度没变时不再反复整篇排版、整树量高。
     private var lastTextMeasuredWidth: CGFloat = -1
-    private var lastMeasuredWidth: CGFloat = -1
-    private var lastMeasuredTextHeight: CGFloat = -1
-    private var lastMeasuredSafeAreaBottom: CGFloat = -1
-    private var lastFittingHeight: CGFloat = 0
+    private var sheetHeightCache = BearySystemSheet.HeightCache()
 
     /// 正文区最高 360pt，超出内部滚动；最少 80pt，空内容也不塌。
     private static let maxTextHeight: CGFloat = 360
@@ -244,7 +241,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             lastTextMeasuredWidth = -1
-            lastMeasuredWidth = -1
+            sheetHeightCache.invalidate()
             // 大字号实时变化：正文富文本按当前字号重算重赋
             // （标题／副行／提示走 adjustsFontForContentSizeCategory 自动跟随）。
             if diffResult != nil {
@@ -276,33 +273,14 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     /// 同列表层：只有宽／正文高／底安全区变了才重算 systemLayoutSizeFitting，
     /// 其余布局轮次复用上次量到的高，不再每轮整树量一遍。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let textHeight = textHeightConstraint?.constant ?? 0
-        let safeBottom = view.safeAreaInsets.bottom
-        let fittingHeight: CGFloat
-        if width == lastMeasuredWidth && textHeight == lastMeasuredTextHeight && safeBottom == lastMeasuredSafeAreaBottom {
-            fittingHeight = lastFittingHeight
-        } else {
-            let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-            let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-            fittingHeight = size.height
-            lastMeasuredWidth = width
-            lastMeasuredTextHeight = textHeight
-            lastMeasuredSafeAreaBottom = safeBottom
-            lastFittingHeight = fittingHeight
-        }
-        // 整 view fitting 已含底边距＋当前安全区，只补差额去双计
-        // （原 +extra 裸加：进场前多一份、压区未生效多约 18）。
-        let height = BearySheetSizing.wholeViewHeight(
-            fittingHeight: fittingHeight,
-            safeBottom: safeBottom,
+        // 整 view 带缓存量高收一处（BearySystemSheet）：三键
+        // 宽／正文高／底安全区不变复用上次 fitting 高。
+        BearySystemSheet.applyWholeViewContentSize(
+            for: self,
+            cache: &sheetHeightCache,
+            contentKey: textHeightConstraint?.constant ?? 0,
             extraBottomInset: extraBottomInset
         )
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
     }
 
     /// 展示文本：标题（有则）占首行，正文随后（与原对比页同款）。
@@ -419,7 +397,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         updateDiffAccessibility(result)
         // 正文高度随对比渲染变化：量高缓存失效，下一帧重算。
         lastTextMeasuredWidth = -1
-        lastMeasuredWidth = -1
+        sheetHeightCache.invalidate()
         view.setNeedsLayout()
     }
 
@@ -507,7 +485,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         let width = max(view.bounds.width - 32 - 68, 200)
         let fitting = pinnedTextView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         pinnedHeightConstraint?.constant = min(max(fitting.height + 24, 48), 120)
-        lastMeasuredWidth = -1
+        sheetHeightCache.invalidate()
         view.setNeedsLayout()
         UIAccessibility.post(notification: .layoutChanged, argument: pinnedTextView)
     }
@@ -515,7 +493,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     @objc private func pinnedCloseTapped() {
         pinnedCard.isHidden = true
         pinnedHeightConstraint?.constant = 0
-        lastMeasuredWidth = -1
+        sheetHeightCache.invalidate()
         view.setNeedsLayout()
     }
 

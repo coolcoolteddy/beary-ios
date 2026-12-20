@@ -608,7 +608,6 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             for: self,
             contentViews: [scrollContentView, scopeCard],
             bottomPadding: BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

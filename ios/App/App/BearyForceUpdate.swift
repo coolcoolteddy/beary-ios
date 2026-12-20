@@ -375,20 +375,25 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     /// 滚动区无固有高：标题／说明／滚动内容／按钮分别 fitting 相加
     /// （公告 sheet 同款），封顶 0.88 仍由容器做，超高时说明滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let labelTarget = CGSize(width: max(width - 32, 1), height: UIView.layoutFittingCompressedSize.height)
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        func fittingHeight(_ view: UIView, _ size: CGSize) -> CGFloat {
-            ceil(view.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
-        }
-        var height: CGFloat = 16 + fittingHeight(titleLabel, labelTarget)
-            + 12 + fittingHeight(bodyLabel, labelTarget) + 24
+        // 段距：顶 lg＋标题＋md＋说明＋xxl＋（更新说明＋xxl）＋
+        // 按钮组＋lg＋底安全区；标签段扣 32、说明段同宽，分段
+        // 合成与柔性更新同走一处（收口第 2 项）。
+        var segments: [BearySystemSheet.FittingSegment] = [
+            BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
+            BearySystemSheet.FittingSegment(bodyLabel, widthInset: BearySpace.xxxl),
+        ]
+        var bottomPadding = BearySpace.lg + BearySpace.md + BearySpace.xxl + BearySpace.lg
         if notes != nil {
-            height += fittingHeight(notesContentView, target) + 24
+            segments.append(BearySystemSheet.FittingSegment(notesContentView))
+            bottomPadding += BearySpace.xxl
         }
-        height += fittingHeight(buttonStack, labelTarget) + 16
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        segments.append(BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl))
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            segments: segments,
+            bottomPadding: bottomPadding,
+            extraBottomInset: extraBottomInset
+        )
     }
 
     @objc private func updateTapped() {
@@ -524,23 +529,26 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高。
     /// 滚动区无固有高：各段分别 fitting 相加（公告 sheet 同款）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let labelTarget = CGSize(width: max(width - 32, 1), height: UIView.layoutFittingCompressedSize.height)
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        func fittingHeight(_ view: UIView, _ size: CGSize) -> CGFloat {
-            ceil(view.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
-        }
-        var height: CGFloat = BearySheetChrome.titleTopInset
-            + fittingHeight(titleLabel, labelTarget)
+        // 段距：顶距 titleTopInset＋标题＋（更新说明 lg＋段＋lg／
+        // 无说明 sm）＋按钮组＋lg＋底安全区；标签段扣 32、说明
+        // 段同宽，分段合成与强制更新同走一处（收口第 2 项）。
+        var segments: [BearySystemSheet.FittingSegment] = [
+            BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
+        ]
+        var bottomPadding = BearySheetChrome.titleTopInset + BearySpace.lg
         if notes != nil {
-            height += 16 + fittingHeight(notesContentView, target) + 16
+            segments.append(BearySystemSheet.FittingSegment(notesContentView))
+            bottomPadding += BearySpace.lg + BearySpace.lg
         } else {
-            height += 8
+            bottomPadding += BearySpace.sm
         }
-        height += fittingHeight(buttonStack, labelTarget)
-            + 16
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        segments.append(BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl))
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            segments: segments,
+            bottomPadding: bottomPadding,
+            extraBottomInset: extraBottomInset
+        )
     }
 
     @objc private func updateTapped() {

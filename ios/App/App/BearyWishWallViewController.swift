@@ -84,19 +84,16 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     /// detent 高显式相加：表头实测高＋行区高（封顶）＋页脚实测高＋底边距＋
     /// 底安全区。表只钉顶／底，detent 决定高、表内滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
         let rowHeight = currentRowHeight()
         // 空态／加载锚到表头以下的行区，不再居中压在表头区。
         emptyCenterYConstraint?.constant = headerHeight + (loadFailed ? Self.failedRowHeight : Self.emptyRowHeight) / 2
         loadingCenterYConstraint?.constant = headerHeight + rowHeight / 2
-        let height = ceil(headerHeight + rowHeight + footerHeight
-            + BearySheetChrome.listBottomPadding
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset))
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyComposedContentSize(
+            for: self,
+            fittingHeights: [headerHeight + rowHeight + footerHeight],
+            bottomPadding: BearySheetChrome.listBottomPadding,
+            extraBottomInset: extraBottomInset
+        )
     }
 
     private func currentRowHeight() -> CGFloat {

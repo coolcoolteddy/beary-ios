@@ -545,26 +545,28 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     // MARK: - 系统 sheet 尺寸（邀请页同款：内容高＋边距，超高封顶 88%）
 
     private func updatePreferredSheetHeight(extraBottomInset: CGFloat = 0) {
-        let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let width = min(max(0, baseWidth - BearySpace.lg * 2), 432)
-        let fitting = stackView.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
+        // 顶距 lg＋内容＋钮上距 xxl＋保存钮高＋钮下距 sm＋底安全区；
+        // 分段合成与封面编辑页同走一处（收口第 2 项），本页只留
+        // 转场期暂存写回。
+        let size = BearySystemSheet.composedContentSize(
+            for: self,
+            fittingHeights: BearySystemSheet.fittingHeights(
+                for: [BearySystemSheet.FittingSegment(stackView, widthInset: BearySpace.lg * 2, maxWidth: 432)],
+                sheetWidth: BearySystemSheet.sheetWidth(for: self)
+            ),
+            bottomPadding: BearySpace.lg + BearySpace.xxl
+                + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm,
+            extraBottomInset: extraBottomInset
         )
-        let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
-        // 顶距 lg＋内容＋钮上距 xl＋保存钮高＋钮下距 sm＋底安全区。
-        let height = fitting.height + BearySpace.lg + BearySpace.xxl
-            + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
         if transitionCoordinator != nil {
-            if abs(height - lastPreferredSheetHeight) > 0.5 {
-                pendingSheetHeight = height
+            if abs(size.height - lastPreferredSheetHeight) > 0.5 {
+                pendingSheetHeight = size.height
             } else {
                 pendingSheetHeight = nil
             }
             return
         }
-        applySheetHeight(height, width: baseWidth)
+        applySheetHeight(size.height, width: size.width)
     }
 
     private func applySheetHeight(_ height: CGFloat, width: CGFloat) {
@@ -577,7 +579,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private func flushPendingSheetHeight() {
         guard let height = pendingSheetHeight else { return }
         pendingSheetHeight = nil
-        applySheetHeight(height, width: view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view))
+        applySheetHeight(height, width: BearySystemSheet.sheetWidth(for: self))
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
@@ -1251,21 +1253,21 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     // MARK: - 系统 sheet 尺寸（编辑页同口径：内容高＋边距，超高封顶 88%）
 
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
-        let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let width = min(max(0, baseWidth - BearySpace.lg * 2), 432)
-        let fitting = stackView.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
+        // 顶距 lg＋内容＋钮上距 xxl＋完成钮高＋钮下距 sm＋底安全区；
+        // 分段合成与编辑页同走一处（收口第 2 项）。
+        let size = BearySystemSheet.composedContentSize(
+            for: self,
+            fittingHeights: BearySystemSheet.fittingHeights(
+                for: [BearySystemSheet.FittingSegment(stackView, widthInset: BearySpace.lg * 2, maxWidth: 432)],
+                sheetWidth: BearySystemSheet.sheetWidth(for: self)
+            ),
+            bottomPadding: BearySpace.lg + BearySpace.xxl
+                + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm,
+            extraBottomInset: extraBottomInset
         )
-        let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
-        // 顶距 lg＋内容＋钮上距 xl＋完成钮高＋钮下距 sm＋底安全区。
-        let height = fitting.height + BearySpace.lg + BearySpace.xxl
-            + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
-        guard abs(height - lastPreferredSheetHeight) > 0.5 else { return }
-        lastPreferredSheetHeight = height
-        preferredContentSize = CGSize(width: baseWidth, height: height)
-        BearySystemSheet.refreshDetentsIfNeeded(for: self)
+        guard abs(size.height - lastPreferredSheetHeight) > 0.5 else { return }
+        lastPreferredSheetHeight = size.height
+        BearySystemSheet.applyPreferredContentSize(size, for: self)
     }
 }
 

@@ -549,8 +549,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let hintLabel = UILabel()
     private let hintCloseButton = UIButton(type: .custom)
     private let shareButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("share_image.share_button", comment: ""))
-    private var lastMeasuredWidth: CGFloat = -1
-    private var lastMeasuredSafeAreaBottom: CGFloat = -1
+    private var sheetHeightCache = BearySystemSheet.HeightCache()
 
     init(entry: Entry, presenter: UIViewController) {
         self.entry = entry
@@ -588,7 +587,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            lastMeasuredWidth = -1
+            sheetHeightCache.invalidate()
         }
         if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
             refreshPreview()
@@ -752,26 +751,19 @@ final class BearyShareImageOptionsViewController: UIViewController {
     // MARK: - 内容高（底 sheet detent 用，暗格页同款口径）
 
     private func updatePreferredContentSize() {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let safeBottom = view.safeAreaInsets.bottom
-        guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom else { return }
-        let contentWidth = width - BearySpace.lg * 2
-        let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
-        let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        // 顶距 titleTopInset（30）＋滚动内容＋钮上距 md＋分享钮高＋钮下距 sm＋底安全区
-        // （分享钮已钉底出滚动区，量高单独加上；超封顶时滚动区自己滚）。
-        // 底安全区封顶悬浮口径（2026-12-20 全 App 修：压区未生效时
-        // 安全区仍为 34，照单全收钮下多约 18 空白）。
-        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.md
-            + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: safeBottom)
-        lastMeasuredWidth = width
-        lastMeasuredSafeAreaBottom = safeBottom
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        // 带缓存分段量高收一处：三键宽／内容键（恒 0，内容变
+        // 走 invalidate）／底安全区不变不重跑 fitting。顶距
+        // titleTopInset（30）＋滚动内容＋钮上距 md＋分享钮高＋
+        // 钮下距 sm＋底安全区（分享钮已钉底出滚动区，量高单独
+        // 加上；超封顶时滚动区自己滚）。
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self,
+            cache: &sheetHeightCache,
+            contentKey: 0,
+            segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
+            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.md
+                + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm
+        )
     }
 
     // MARK: - 开关与分享
@@ -820,7 +812,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     @objc private func hintCloseTapped() {
         hintView.removeFromSuperview()
         // 内容高变了：清量高缓存，让 detent 按新高重算。
-        lastMeasuredWidth = -1
+        sheetHeightCache.invalidate()
         view.setNeedsLayout()
     }
 

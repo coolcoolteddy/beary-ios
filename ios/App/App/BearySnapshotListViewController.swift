@@ -53,10 +53,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// viewDidLayoutSubviews 每轮布局都会进，高度动画期间也会反复进；
     /// 只有宽／表高／底安全区变了才重算 systemLayoutSizeFitting，
     /// 否则直接用上次量到的内容高，动画帧不再整树量一遍。
-    private var lastMeasuredWidth: CGFloat = -1
-    private var lastMeasuredTableHeight: CGFloat = -1
-    private var lastMeasuredSafeAreaBottom: CGFloat = -1
-    private var lastFittingHeight: CGFloat = 0
+    private var sheetHeightCache = BearySystemSheet.HeightCache()
 
     /// 行高随字号算：上留白 11＋时间行高＋行距 3＋副行行高＋下留白 11，
     /// 常态不低于 64；表最多露 6 行，超出滚动。
@@ -159,7 +156,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            lastMeasuredWidth = -1
+            sheetHeightCache.invalidate()
             // 大字号实时变化：行字体在 cell init 里只取一次，须重建行才跟上
             // （空态文案走 adjustsFontForContentSizeCategory 自动跟随）。
             tableView.reloadData()
@@ -173,33 +170,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 又开 0.26s 动画跑 layoutIfNeeded，动画期间布局反复进、每帧都重算一遍。
     /// 现只有宽／表高／底安全区变了才重算，其余布局轮次直接复用上次量到的高。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let tableHeight = tableHeightConstraint?.constant ?? 0
-        let safeBottom = view.safeAreaInsets.bottom
-        let fittingHeight: CGFloat
-        if width == lastMeasuredWidth && tableHeight == lastMeasuredTableHeight && safeBottom == lastMeasuredSafeAreaBottom {
-            fittingHeight = lastFittingHeight
-        } else {
-            let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-            let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-            fittingHeight = size.height
-            lastMeasuredWidth = width
-            lastMeasuredTableHeight = tableHeight
-            lastMeasuredSafeAreaBottom = safeBottom
-            lastFittingHeight = fittingHeight
-        }
-        // 整 view fitting 已含底边距＋当前安全区，只补差额去双计
-        // （原 +extra 裸加：进场前多一份、压区未生效多约 18）。
-        let height = BearySheetSizing.wholeViewHeight(
-            fittingHeight: fittingHeight,
-            safeBottom: safeBottom,
+        // 整 view 带缓存量高收一处（BearySystemSheet）：三键
+        // 宽／表高／底安全区不变复用上次 fitting 高。
+        BearySystemSheet.applyWholeViewContentSize(
+            for: self,
+            cache: &sheetHeightCache,
+            contentKey: tableHeightConstraint?.constant ?? 0,
             extraBottomInset: extraBottomInset
         )
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
     }
 
     private func loadSnapshots() {
