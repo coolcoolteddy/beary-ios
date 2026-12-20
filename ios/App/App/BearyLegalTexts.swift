@@ -22,11 +22,11 @@ Beary 是本地优先的个人日记应用。不登录也可以写日记。通�
 
 日记正文、照片、视频、文件和语音默认只保存在你的设备上，不经过 Beary 服务器；语音转文字是你主动开启的例外，见第四条。照片和视频按原图保存。头像、自定义表情、日记评论及评论图片同样只保存在你的设备上，随你选择的同步方式同步，不经过 Beary 服务器。旧版本曾保存在服务器上的头像、自定义表情与评论副本，仅用于你本人设备下载迁移，将在迁移宽限期结束后删除。
 
-你开启同步后，数据按你选择的方式同步：iCloud 同步经你的 Apple ID 在你的设备之间进行；局域网同步在你的设备之间直接进行。不开启同步，就不会发送同步数据。标为“只留在这台手机”的内容不参与同步。旧版本曾同步到其他位置的副本不会被本应用删除，如需删除请自行处理。
+你开启同步后，以下内容按你选择的方式同步：日记正文、照片、视频、语音、文件附件（含暗格内日记的附件）、草稿、日记本与归属、部分设置、回收站与删除记录。iCloud 同步经你的 Apple ID 在你的设备之间进行；局域网同步在你的设备之间直接进行。不开启同步，就不会发送同步数据。标为“只留在这台手机”的内容不参与同步；编辑文字快照与批注只保存在本设备，不参与同步。删除日记后，删除记录会随同步传播到你的其他设备并长期保留，只用于让各设备一致地删除，不含日记正文。旧版本曾同步到 WebDAV 服务器或 Dropbox 账号的副本不会被本应用删除，App 内也不再有入口查看；如需删除，请到你自己的 WebDAV 服务器或 Dropbox 账号里手动删除 Beary 的同步目录。
 
 暗格和上锁只在本设备上控制查看，相关标记随你选择的同步方式一同同步。生物识别锁与隐私遮罩只在本设备生效，不上传服务器。
 
-草稿和缓存保存在本设备。删除日记后进入回收站，免费保留 30 天、Plus 保留 90 天，期满清除。编辑文字快照保留近 30 天，星标快照长期保留，均保存在本设备及你选择的同步位置。
+缓存保存在本设备；草稿随你选择的同步方式同步（标为“只留在这台手机”的草稿不参与）。删除日记后进入回收站，免费保留 30 天、Plus 保留 90 天，期满清除，附件副本随之一并清除；删除记录按上一段长期保留。编辑文字快照保留近 30 天，星标快照长期保留，均只保存在本设备，不参与同步。导出不包含暗格日记。
 
 三、账号与会员信息
 
@@ -42,11 +42,15 @@ Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创�
 
 昵称 — 在 App 内显示 — 选填
 
+生日、所在城市 — 个人资料选填项 — 仅在你填写时保存
+
+Passkey 凭据 — 你创建 Passkey 登录时保存的公钥凭据 — 仅在使用 Passkey 登录时产生
+
 会员状态 — 判断 Plus 权益是否有效 — 购买与恢复购买时核对
 
 设备型号、系统版本、应用版本 — 识别登录设备，展示在登录设备列表
 
-登录方式、登录时间 — 登录记录与安全审计
+登录方式、登录时间、登录 IP — 登录记录与安全审计
 
 登录凭证保存在设备钥匙串中，不以明文存储。会话 Cookie（teddy_session）用于保持登录状态，有效期 30 天，HttpOnly；退出登录时清除。
 
@@ -60,11 +64,11 @@ Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创�
 
 自动获取天气开启时，按日记地点或当前位置的坐标自动获取天气：经纬度在发送前按 0.1° 取整（约 11 公里格），经 api.teddyhn.com 中转发送给 Open-Meteo，只用于返回天气数据。没有可用坐标时（如定位关闭、未授权或读取失败），天气请求不带坐标，服务器按请求 IP 所在地区估算天气。关闭自动获取天气后不再自动发送天气请求，你仍可以手动选择天气。
 
-导入日记时，文件在本设备解析。未知格式需要 AI 识别时，只发送文件结构与少量截断样本，不发送日记全文和照片；识别结果经你确认后，才在本设备完成导入。
+导入日记时，文件在本设备解析。未知格式需要 AI 识别时，须先登录并经你同意后才发送；发送前会做脱敏处理，只发送文件结构与少量截断样本，不发送日记全文和照片。脱敏为自动处理，不能保证样本中不含任何可识别信息；识别结果经你确认后，才在本设备完成导入。
 
-你主动使用 MCP 记日记时，提交的文字会经服务器写入你的日记。MCP 密钥由你创建和删除，请勿把密钥告诉他人。
+你主动使用 MCP 记日记时，提交的文字会经服务器排队，待 App 打开时写入你的日记；队列内容在服务器保留至 App 取走或你撤销密钥为止。MCP 密钥由你创建和删除，请勿把密钥告诉他人；没有未撤销的 MCP 密钥时，App 不会拉取 MCP 队列。
 
-语音转文字由你主动开启：点按转录后，录音会经 Beary 服务器转发给转录服务（SiliconFlow）处理，服务器不保存录音；转录出的文本在服务器缓存 30 天，用于失败重试时取回结果，期满删除。不点转录，语音不离开你的设备。
+语音转文字由你主动开启：只有你主动选择云端转录并同意后，录音才会经 Beary 服务器转发给转录服务（SiliconFlow）处理，服务器不保存录音；转录出的文本在服务器缓存 30 天，用于失败重试时取回结果，期满删除。不点转录，语音不离开你的设备。
 
 五、权限和你的选择
 
@@ -78,6 +82,8 @@ Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创�
 
 拒绝某项可选权限只影响依赖它的功能。退出登录不会删除本设备上的日记。
 
+你主动发送反馈时，反馈文字、你附带的图片或文件，以及你选择附带的诊断日志会发送给 Beary 团队，仅用于处理你的反馈；请勿在反馈中填写密码、验证码或仍可使用的登录凭据。
+
 六、信息的共享与第三方服务
 
 不出售你的个人信息，不把你的个人信息提供给第三方用于广告投放或用户画像。本应用内无广告，不接入第三方广告追踪。仅在提供服务所必需时，由服务提供方处理你的信息，不另作他用。法律法规要求时，依法披露。
@@ -86,7 +92,7 @@ Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创�
 
 Cloudflare — 账号、会员、设备与登录信息，访问请求信息（IP、请求时间、接口路径） — 服务器托管与存储、人机验证（Turnstile）、邮件路由
 
-Resend、Brevo — 邮箱地址、邮件内容 — 发送登录验证码与通知邮件
+Resend、Brevo、Sendflare — 邮箱地址、邮件内容 — 发送登录验证码与通知邮件
 
 Apple — Apple 登录标识；你开启 iCloud 同步时同步的日记与媒体；位置坐标与地点搜索词；系统诊断信息 — Sign in with Apple、iCloud 同步、逆地理编码与 MapKit 地点搜索、App 分发、内购与系统诊断
 
@@ -112,13 +118,21 @@ SiliconFlow — 导入识别时的文件结构与少量截断样本、你主动�
 
 财务记录 — 按法律法规要求保存 — 注销后仍保留购买与财务记录
 
+转录文本缓存 — 30 天 — 期满删除，见第四条
+
+MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后删除
+
+反馈邮件与附件 — 处理反馈所需期间 — 处理完毕后按邮件保留规则清理
+
+删除记录（墓碑） — 长期保留 — 只含日记标识与删除时间，不含正文，用于各设备一致删除
+
 登录凭证保存在设备钥匙串中。卸载应用不应被视为凭据已全部删除；换设备或不再使用时，请先在设置页退出登录或注销账号。
 
 八、你的权利
 
 在应用内查看和修改你的账号信息与日记；通过导出功能自助导出数据副本，也可以联系 hi@teddyhn.com 索取，我们将在 15 个工作日内以常用格式提供。
 
-账号注销：设置页 → 注销账户。一次确认，点确认删除后立即生效：账号及服务器上的相关信息全部删除，不可恢复。注销不删除本设备上已保存的日记；如需删除，请在应用内删除或卸载应用并清理本机数据。Beary 团队账号不能注销。
+账号注销：设置 → 账号与隐私 → 注销账户。两次确认并完成身份验证后，点确认删除立即生效：账号及服务器上的相关信息全部删除，不可恢复。注销不删除本设备上已保存的日记；如需删除，请在应用内删除或卸载应用并清理本机数据。Beary 团队账号不能注销。
 
 退出登录即撤回登录授权；注销账号即撤回全部授权。认为我们的处理侵犯你的权益，可向网信、工信部门投诉，或联系我们协商。收到你的请求后，我们将在 15 个工作日内回复；核实身份仅要求与请求风险相称的必要信息，不会要求你提供账户密码或完整验证码。
 
@@ -142,7 +156,7 @@ SiliconFlow — 导入识别时的文件结构与少量截断样本、你主动�
 
 本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。重大变更（如收集范围扩大、目的变更）会在生效前提前 30 天在应用内提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
 
-变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界（不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
+变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐生日与城市、Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
 
 十三、联系我们
 
@@ -178,7 +192,7 @@ SiliconFlow — 导入识别时的文件结构与少量截断样本、你主动�
 
 1.3 账户注销
 
-登录后在 App 内自助注销。一次确认，点确认删除后立即生效：账号及服务器上的相关信息全部删除，不可恢复；所有设备退出登录。注销不删除本设备上已保存的日记。购买与财务记录按法律法规要求保留。
+登录后在 App 内自助注销（设置 → 账号与隐私）。两次确认并完成身份验证后，点确认删除立即生效：账号及服务器上的相关信息全部删除，不可恢复；所有设备退出登录。注销不删除本设备上已保存的日记。购买与财务记录按法律法规要求保留。
 
 1.4 账户封禁
 
@@ -190,7 +204,7 @@ SiliconFlow — 导入识别时的文件结构与少量截断样本、你主动�
 
 日记正文、照片、视频、文件和语音默认只保存在你的设备上，不经过 Beary 服务器。照片和视频按原图保存，每篇最多 9 张图片。
 
-你开启同步后，数据按你选择的方式同步：iCloud 或局域网。标为“只留在这台手机”的内容不参与同步。同步服务的可用性取决于相应服务提供方与你的网络和设备状态。
+你开启同步后，日记、媒体、文件附件、草稿、日记本与归属、部分设置、回收站与删除记录按你选择的方式同步：iCloud 或局域网。标为“只留在这台手机”的内容、编辑文字快照与批注不参与同步。同步服务的可用性取决于相应服务提供方与你的网络和设备状态。
 
 2.2 基本规则
 
@@ -239,7 +253,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 
 
 本协议可能因功能调整、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。重大变更会在生效前提前 30 天在应用内提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受；如不同意，请停止使用并注销账户。
 
-变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
+变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
 
 第八章 争议解决
 
@@ -269,11 +283,11 @@ Beary is a local-first personal diary app. You can write a diary without logging
 
 Diary text, photos, videos, files and voice recordings are stored only on your device by default and do not pass through Beary's servers; speech-to-text, which you turn on yourself, is an exception, as described in Section 4. Photos and videos are saved in their original form. Avatars, custom emoji, diary comments and comment images are likewise stored only on your device, are synced by the sync method you choose, and do not pass through Beary's servers. Copies of avatars, custom emoji and comments that older versions stored on the server are used only for migration downloads to your own devices and will be deleted after the migration grace period ends.
 
-After you turn on sync, data is synced in the way you choose: iCloud sync takes place between your devices through your Apple ID; local-network (LAN) sync takes place directly between your devices. If you do not turn on sync, no sync data is sent. Content marked "Only on this phone" does not take part in sync. Copies that older versions synced to other locations are not deleted by the App; please delete them yourself if needed.
+After you turn on sync, the following are synced in the way you choose: diary text, photos, videos, voice recordings, file attachments (including attachments of diaries in the vault), drafts, diary books and their assignments, some settings, the trash and deletion records. iCloud sync takes place between your devices through your Apple ID; local-network (LAN) sync takes place directly between your devices. If you do not turn on sync, no sync data is sent. Content marked "Only on this phone" does not take part in sync; text-edit snapshots and annotations are stored only on this device and do not take part in sync. After you delete a diary, a deletion record is propagated to your other devices through sync and retained long-term, solely so that all devices delete consistently; it contains no diary text. Copies that older versions synced to a WebDAV server or a Dropbox account are not deleted by the App, and the App no longer has any entry point to view them; to delete them, manually delete the Beary sync folder on your own WebDAV server or in your Dropbox account.
 
 The vault and locking control viewing only on this device, and the related markers are synced together with the sync method you choose. The biometric lock and privacy shield take effect only on this device and are not uploaded to a server.
 
-Drafts and cache are stored on this device. A deleted diary goes to the trash, where it is kept for 30 days on the free plan and 90 days with Plus, and is then cleared. Text-edit snapshots are kept for the most recent 30 days, and starred snapshots are kept long-term; both are stored on this device and in the sync location you choose.
+Cache is stored on this device; drafts are synced by the sync method you choose (drafts marked "Only on this phone" do not take part). A deleted diary goes to the trash, where it is kept for 30 days on the free plan and 90 days with Plus, and is then cleared together with its attachment copies; deletion records are retained long-term as described above. Text-edit snapshots are kept for the most recent 30 days, and starred snapshots are kept long-term; both are stored only on this device and do not take part in sync. Exports do not include vault diaries.
 
 3. Account and membership information
 
@@ -284,9 +298,11 @@ Apple sign-in identifier — provided by Apple when you sign in with Apple, used
 Google sign-in identifier and email — provided by Google when you sign in with Google, used to create the account; your name is used only at a new account's first login to fill in the nickname — generated only when you sign in with Google
 Username — account identifier, unique across the service — assigned automatically at registration and cannot be changed
 Nickname — displayed in the App — optional
+Birthday and city — optional profile fields — stored only if you fill them in
+Passkey credential — the public-key credential saved when you create a Passkey login — generated only when you use Passkey login
 Membership status — to determine whether Plus benefits are in effect — checked at purchase and when restoring a purchase
 Device model, system version, app version — to identify logged-in devices and display them in the logged-in devices list
-Login method, login time — login records and security auditing
+Login method, login time and login IP address — login records and security auditing
 
 Login credentials are stored in the device keychain and are not stored in plain text. A session cookie (teddy_session) is used to keep you logged in; it is valid for 30 days and is HttpOnly, and it is cleared when you log out.
 
@@ -300,11 +316,11 @@ Automatic location and automatic weather are on by default, and you can turn eac
 
 When automatic weather is on, weather is fetched automatically using the coordinates of the diary's place or your current location: latitude and longitude are rounded to 0.1° (a grid of about 11 kilometers) before being sent, and are sent via api.teddyhn.com to Open-Meteo, solely to return weather data. When no coordinates are available (for example, location is off, permission has not been granted, or reading the location fails), the weather request carries no coordinates and the server estimates the weather from the region of the requesting IP address. After you turn off automatic weather, weather requests are no longer sent automatically; you can still select the weather manually.
 
-When you import a diary, the file is parsed on this device. Where an unknown format requires AI recognition, only the file structure and a small number of truncated samples are sent; the full diary text and photos are not sent. Only after you confirm the recognition result is the import completed on this device.
+When you import a diary, the file is parsed on this device. Where an unknown format requires AI recognition, nothing is sent until you are logged in and have given your consent; the material is desensitised before sending, and only the file structure and a small number of truncated samples are sent, not the full diary text or photos. Desensitisation is automatic and cannot guarantee that the samples contain no identifiable information. Only after you confirm the recognition result is the import completed on this device.
 
-When you use MCP to write a diary of your own accord, the text you submit is written to your diary via the server. MCP keys are created and deleted by you; please do not tell anyone your key.
+When you use MCP to write a diary of your own accord, the text you submit is queued on the server and written to your diary when the App next opens; queued content is retained on the server until the App collects it or you revoke the key. MCP keys are created and deleted by you; please do not tell anyone your key. Without an unrevoked MCP key, the App does not fetch the MCP queue.
 
-Speech-to-text is turned on by you: after you tap to transcribe, the recording is forwarded via Beary's servers to the transcription service (SiliconFlow) for processing, and the server does not store the recording; the transcribed text is cached on the server for 30 days so that the result can be retrieved if a retry is needed after a failure, and is deleted when that period ends. If you do not tap to transcribe, voice recordings do not leave your device.
+Speech-to-text is turned on by you: only after you actively choose cloud transcription and give your consent is the recording forwarded via Beary's servers to the transcription service (SiliconFlow) for processing, and the server does not store the recording; the transcribed text is cached on the server for 30 days so that the result can be retrieved if a retry is needed after a failure, and is deleted when that period ends. If you do not tap to transcribe, voice recordings do not leave your device.
 
 5. Permissions and your choices
 
@@ -318,12 +334,14 @@ Biometrics: used to unlock content on this device and not uploaded to a server.
 
 Refusing an optional permission affects only the features that depend on it. Logging out does not delete the diaries on this device.
 
+When you actively send feedback, the feedback text, any images or files you attach, and any diagnostic log you choose to attach are sent to the Beary team and used only to handle your feedback; please do not include passwords, verification codes or login credentials that are still usable in your feedback.
+
 6. Sharing of information and third-party services
 
 We do not sell your personal information and do not provide your personal information to third parties for advertising or user profiling. The App contains no advertising and does not integrate third-party advertising tracking. Only where necessary to provide the service is your information processed by service providers, and it is not used for any other purpose. Where required by laws and regulations, we disclose information in accordance with the law.
 
 Cloudflare — account, membership, device and login information, and access request information (IP address, request time, API path) — server hosting and storage, human verification (Turnstile), and email routing
-Resend, Brevo — email address and email content — sending login verification codes and notification emails
+Resend, Brevo, Sendflare — email address and email content — sending login verification codes and notification emails
 Apple — Apple sign-in identifier; diaries and media synced when you turn on iCloud sync; location coordinates and place search terms; system diagnostic information — Sign in with Apple, iCloud sync, reverse geocoding and MapKit place search, App distribution, in-app purchases and system diagnostics
 Google — Google sign-in identifier and email, and your name at a new account's first login — Google sign-in, only when you use Google sign-in
 RevenueCat — account identifier, purchase and entitlement status — verifying Plus membership benefits
@@ -339,6 +357,10 @@ Login verification code sending records — 2 hours — cleared on expiry
 Access logs and IP addresses — used only for rate limiting and security protection — deleted when the protection window ends and not retained long-term
 Administrative operation audit records — retained long-term — visible only to the Beary team and not automatically cleared
 Financial records — retained as required by laws and regulations — purchase and financial records are still retained after account deletion
+Transcribed-text cache — 30 days — deleted on expiry, as described in Section 4
+MCP queue content — retained until the App collects it or the key is revoked — deleted after collection or revocation
+Feedback emails and attachments — for the period needed to handle the feedback — cleared under email retention rules after handling
+Deletion records (tombstones) — retained long-term — containing only the diary identifier and deletion time, no text, so that all devices delete consistently
 
 Login credentials are stored in the device keychain. Uninstalling the App should not be treated as all credentials having been deleted; when changing devices or no longer using the App, please first log out or delete your account on the settings page.
 
@@ -346,7 +368,7 @@ Login credentials are stored in the device keychain. Uninstalling the App should
 
 You can view and modify your account information and diaries in the App; you can export a copy of your data yourself using the export feature, or contact hi@teddyhn.com to request one, and we will provide it in a commonly used format within 15 working days.
 
-Account deletion: Settings page → Delete account. After one confirmation, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered. Deleting your account does not delete diaries already saved on this device; if you need to delete them, please delete them in the App, or uninstall the App and clear the local data. Beary team accounts cannot be deleted.
+Account deletion: Settings → Account & Privacy → Delete account. After two confirmations and identity verification, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered. Deleting your account does not delete diaries already saved on this device; if you need to delete them, please delete them in the App, or uninstall the App and clear the local data. Beary team accounts cannot be deleted.
 
 Logging out withdraws your login authorization; deleting your account withdraws all authorizations. If you believe our processing infringes your rights, you may complain to the cyberspace administration or industry and information technology authorities, or contact us to negotiate. After receiving your request, we will reply within 15 working days; identity verification requires only the necessary information proportionate to the risk of the request, and we will not ask you to provide your account password or a complete verification code.
 
@@ -406,7 +428,7 @@ If you discover anything abnormal about your account, please contact hi@teddyhn.
 
 #### 1.3 Account deletion
 
-After logging in, you can delete your account yourself in the App. After one confirmation, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered, and all devices are logged out. Deleting your account does not delete diaries already saved on this device. Purchase and financial records are retained as required by laws and regulations.
+After logging in, you can delete your account yourself in the App (Settings → Account & Privacy). After two confirmations and identity verification, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered, and all devices are logged out. Deleting your account does not delete diaries already saved on this device. Purchase and financial records are retained as required by laws and regulations.
 
 #### 1.4 Account suspension
 
@@ -420,7 +442,7 @@ Chapter 2. Diaries and data
 
 Diary text, photos, videos, files and voice recordings are stored only on your device by default and do not pass through Beary's servers. Photos and videos are saved in their original form, with a maximum of 9 images per diary entry.
 
-After you turn on sync, data is synced in the way you choose: iCloud or local network (LAN). Content marked "Only on this phone" does not take part in sync. The availability of sync services depends on the relevant service providers and on your network and device status.
+After you turn on sync, diaries, media, file attachments, drafts, diary books and their assignments, some settings, the trash and deletion records are synced in the way you choose: iCloud or local network (LAN). Content marked "Only on this phone", text-edit snapshots and annotations do not take part in sync. The availability of sync services depends on the relevant service providers and on your network and device status.
 
 #### 2.2 Basic rules
 

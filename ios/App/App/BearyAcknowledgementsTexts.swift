@@ -2,7 +2,7 @@ import Foundation
 
 /// 设置页「致谢」：App 内用到的第三方开源库及其许可证全文。
 /// 许可证正文不进 Localizable.xcstrings——许可证不翻译，保持英文原文，
-/// 以下四份全文逐字照搬各仓库 LICENSE 文件。
+/// 以下五份全文逐字照搬各仓库 LICENSE 文件。
 enum BearyAcknowledgements {
 
     struct Entry {
@@ -17,6 +17,7 @@ enum BearyAcknowledgements {
         Entry(name: "GoogleSignIn", licenseName: "Apache License 2.0", copyright: "Copyright 2022 Google LLC", licenseText: googleSignInLicenseText),
         Entry(name: "Mantis", licenseName: "MIT License", copyright: "Copyright (c) 2018 Yingtao Guo", licenseText: mantisLicenseText),
         Entry(name: "Winkfold", licenseName: "MIT License", copyright: "Copyright (c) 2026 Aditya (adityakodez)", licenseText: winkfoldLicenseText),
+        Entry(name: "RevenueCat", licenseName: "MIT License", copyright: "Copyright (c) 2024 RevenueCat, Inc.", licenseText: revenueCatLicenseText),
     ]
 
     /// Lottie（airbnb/lottie-ios）LICENSE 全文，Apache License 2.0。
@@ -466,6 +467,32 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2026 Aditya (adityakodez)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+"""
+
+    /// RevenueCat（RevenueCat/purchases-ios）LICENSE 全文，MIT License。
+    static let revenueCatLicenseText = """
+MIT License
+
+Copyright (c) 2024 RevenueCat, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
