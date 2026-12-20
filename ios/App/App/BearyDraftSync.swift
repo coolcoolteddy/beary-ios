@@ -96,6 +96,13 @@ struct BearyDraftSyncPayload: Codable {
     var quoteDeleted: Bool
     var tzName: String?
     var clientReq: String
+    /// 语音/附件/日记日期元数据（专家审计 20 主要3）：此前
+    /// payload 无此三项，远端整篇覆盖会把本地语音、附件、
+    /// 选定日期抹掉。只同步元数据，字节腿未接（见 PR 未做）；
+    /// 老 payload 缺键按 nil 解码。
+    var voice: BearyDraftVoiceItem? = nil
+    var attachments: [BearyDiaryAttachment]? = nil
+    var diaryDate: String? = nil
 }
 
 // MARK: - 合并结果
@@ -214,7 +221,10 @@ final class BearyDraftSync {
             quoteVisibility: draft.quoteVisibility,
             quoteDeleted: draft.quoteDeleted,
             tzName: draft.tzName,
-            clientReq: draft.clientReq)
+            clientReq: draft.clientReq,
+            voice: draft.voice,
+            attachments: draft.attachments,
+            diaryDate: draft.diaryDate)
         guard let data = try? BearyJSON.encoder.encode(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -269,6 +279,9 @@ final class BearyDraftSync {
         draft.tags = payload.tags
         draft.quoteVisibility = payload.quoteVisibility
         draft.tzName = payload.tzName
+        draft.voice = payload.voice
+        draft.attachments = payload.attachments
+        draft.diaryDate = payload.diaryDate
         if let video = payload.video {
             var videoItem = BearyDraftVideoItem()
             videoItem.serverKey = video.serverKey
@@ -316,6 +329,19 @@ final class BearyDraftSync {
         } else if let localVideo = local.video, localVideo.serverKey == nil {
             out.video = localVideo
         }
+        // 语音/附件/日期不被远端整篇覆盖抹掉（20 主要3）：
+        // 远端无此项保留本地；附件按 id 并集（本地项带本机
+        // 字节引用，远端同 id 不覆盖本地项）；只留本机标记
+        // 以本地为准，远端记录永远不能把它改回可同步。
+        if out.voice == nil { out.voice = local.voice }
+        if out.diaryDate == nil { out.diaryDate = local.diaryDate }
+        let localAttachmentIds = Set((local.attachments ?? []).map { $0.id })
+        let mergedAttachments = (local.attachments ?? [])
+            + (out.attachments ?? []).filter {
+                !localAttachmentIds.contains($0.id)
+            }
+        out.attachments = mergedAttachments.isEmpty ? nil : mergedAttachments
+        out.deviceOnly = local.deviceOnly
         return out
     }
 
@@ -330,6 +356,9 @@ final class BearyDraftSync {
         for record in records {
             guard let remote = draft(from: record) else { continue }
             let local = localById[record.draftId]
+            // 只留本机草稿不被远端覆盖/删除（20 主要3）：它从
+            // 不外发，远端同 id 记录只可能是旧副本或毒记录。
+            if let local = local, local.deviceOnly { continue }
             if record.deleted != 0 {
                 if let local = local {
                     if updatedAtMs(of: local) > record.updatedAt {
@@ -379,7 +408,10 @@ final class BearyDraftSync {
 
     /// 本地草稿 -> 同步记录（payload 编不出回 nil，该篇本轮不进腿）。
     static func record(for draft: BearyDraft) -> BearyDraftSyncRecord? {
-        guard let payload = payloadJSON(for: draft) else { return nil }
+        // 只留本机草稿绝不进同步集（20 主要3 共享门）：此前
+        // localSnapshot 全量取草稿，只留本机正文照样外发。
+        guard !draft.deviceOnly,
+              let payload = payloadJSON(for: draft) else { return nil }
         return BearyDraftSyncRecord(
             draftId: draft.draftId, title: draft.title, content: draft.content,
             payload: payload, updatedAt: updatedAtMs(of: draft), deleted: 0)
@@ -434,6 +466,7 @@ final class BearyDraftSync {
         let localById = Dictionary(uniqueKeysWithValues: localDrafts.map { ($0.draftId, $0) })
         for tombstone in tombstones {
             if let local = localById[tombstone.draftId],
+               !local.deviceOnly,
                Self.updatedAtMs(of: local) <= tombstone.updatedAt {
                 deletedIds.append(tombstone.draftId)
             }
