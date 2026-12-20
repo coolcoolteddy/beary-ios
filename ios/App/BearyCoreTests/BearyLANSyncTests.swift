@@ -226,6 +226,14 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(BearyLANPairingQRPayload.decode(payload.encoded), payload)
         let noName = BearyLANPairingQRPayload(code: "123456", deviceName: nil)
         XCTAssertEqual(BearyLANPairingQRPayload.decode(noName.encoded), noName)
+        let withPeer = BearyLANPairingQRPayload(
+            code: "654321", deviceName: "iPad", peerID: "peer-uuid-1"
+        )
+        XCTAssertEqual(BearyLANPairingQRPayload.decode(withPeer.encoded), withPeer)
+        // 旧版码无 peer：解出 peerID 为 nil，退回按名字对。
+        XCTAssertNil(
+            BearyLANPairingQRPayload.decode("beary-pair://v1?code=123456&name=iPad")?.peerID
+        )
         XCTAssertNil(BearyLANPairingQRPayload.decode("https://example.com"))
         XCTAssertNil(BearyLANPairingQRPayload.decode("beary-pair://v2?code=123456"))
         XCTAssertNil(BearyLANPairingQRPayload.decode("beary-pair://v1?code=12345"))
