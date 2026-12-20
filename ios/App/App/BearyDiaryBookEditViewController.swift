@@ -483,13 +483,39 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     /// 点「自定义」格进自定义封面页（纯色＋图片一页）；页内草稿点完成才
     /// 回写待存字段并切到自定义档，取消不动当前选择。
+    /// 存量本是否已在用自定义封面（纯色或图片）；存量不回退、不动
+    /// 封面保存照常，只拦新建／新换自定义封面（与主题门同口径）。
+    private var hasStockCustomCover: Bool {
+        if editingBook?.customCoverImageFileName != nil { return true }
+        if let hex = editingBook?.customCoverColorHex, hex.isEmpty == false { return true }
+        return false
+    }
+
     private func presentCustomCoverPage() {
         guard presentedViewController == nil else { return }
+        // 自定义封面（纯色／图片）Plus 专属：新建本、或存量本当前不是
+        // 自定义封面时，点「自定义」即撞门；存量已用自定义的放行进页，
+        // 页内真换了新图／新色在 onDone 再拦（原样完成不拦、不回退）。
+        if hasStockCustomCover == false,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         let page = BearyDiaryBookCustomCoverViewController(
             initialImage: selectedChoice == .custom ? pendingCoverImage : nil,
             initialColorHex: selectedChoice == .custom ? pendingCoverColorHex : nil)
         page.onDone = { [weak self] image, hex, imageChanged in
             guard let self = self else { return }
+            // 存量自定义封面原样完成（图未新裁、色未变）不拦；新裁图或
+            // 换了新纯色属新换自定义封面，免费档撞门且不回写待存字段，
+            // 当前选择与存量封面原样保留。
+            let isNewCustomCover = imageChanged
+                || (hex != nil && hex != self.editingBook?.customCoverColorHex)
+            if isNewCustomCover,
+               !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+                BearyPlusGate.presentPlusPage(from: self)
+                return
+            }
             self.pendingCoverImage = image
             self.pendingCoverImageChanged = imageChanged
             self.pendingCoverColorHex = hex
