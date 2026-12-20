@@ -285,6 +285,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        // Handoff：另一台设备正在写日记时接力进编辑器（草稿经同步到达，
+        // 活动只带草稿 id、不带正文；落点同 beary://editor，锁后排队）。
+        if userActivity.activityType == "com.teddyhn.beary.write",
+           let chrome = window?.rootViewController as? BearyChromeViewController,
+           let url = URL(string: "beary://editor") {
+            _ = chrome.handleDeepLink(url: url)
+            return
+        }
         if let url = userActivity.webpageURL,
            let chrome = window?.rootViewController as? BearyChromeViewController,
            chrome.handleDeepLink(url: url) {

@@ -1579,6 +1579,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         composerDidAppear = true
+        // Handoff 捐赠：正在写时让另一台设备接力进编辑器；活动只带
+        // 草稿 id、不带正文，草稿本身经 iCloud／局域网同步到达。
+        let activity = NSUserActivity(activityType: "com.teddyhn.beary.write")
+        activity.title = "Beary"
+        if let currentDraftId {
+            activity.userInfo = ["draftId": currentDraftId]
+        }
+        activity.isEligibleForHandoff = true
+        userActivity = activity
+        activity.becomeCurrent()
         maybePresentEditCheckpointPrompt()
         BearyLog.debug(tag: "Diag", message: "composer-viewDidAppear")
         // 打开即聚焦正文：编辑器唯一目的就是写，首屏就绪后直接可打字；只做一次，
