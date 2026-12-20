@@ -50,6 +50,27 @@ enum BearyPlusPurchaseResult {
     case failure(BearyRevenueCatError)
 }
 
+/// Plus 权益快照（Plus 页到期行用，2026-12-20 Li 预览点头）：
+/// applyCustomerInfo 时缓存一份，页面同步读、不再单独拉
+/// CustomerInfo。只缓存在期权益；过期／无权益为 nil。
+/// 扣款问题（billingIssueDetectedAt 非空）单独标记：到期行
+/// 让位系统扣款 sheet，不显续费日误导用户。
+struct BearyPlusEntitlementSnapshot: Equatable {
+    let productID: String
+    let expirationDate: Date?
+    let willRenew: Bool
+    let isTrial: Bool
+    let hasBillingIssue: Bool
+
+    /// 权益对应的档位；早鸟免费永久档同样认作永久。
+    var plan: BearyPlusProduct? {
+        if productID == BearyRevenueCat.freeLifetimeProductID { return .lifetime }
+        return BearyPlusProduct.allCases.first { $0.productID == productID }
+    }
+
+    var isLifetime: Bool { plan == .lifetime }
+}
+
 /// RevenueCat 侧错误。verificationFailed／revoked／notLoggedIn／network
 /// 只为 Plus 页旧 switch 穷尽而保留——RevenueCat 购买流程不产生它们
 /// （购买由 SDK 直接结算，无服务端验单；取消走 .cancelled；匿名也可买）。
@@ -78,8 +99,15 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     static var productIDs: [String] { BearyPlusProduct.allCases.map { $0.productID } }
     static var allProductIDs: [String] { productIDs + [freeLifetimeProductID] }
 
+    /// 权益快照变化广播（Plus 页到期行刷新用；权益翻转仍走
+    /// bearyPlusStatusChanged，本通知只管快照内容变化，
+    /// 如已开通期间取消续费、willRenew 翻转）。
+    static let entitlementSnapshotDidUpdateNotification = Notification.Name("BearyPlusEntitlementSnapshotDidUpdate")
+
     /// 缓存的 Plus 权益态（RevenueCat CustomerInfo 同步后）。
     private(set) var isPlusActive = false
+    /// 缓存的在期权益快照（到期行四态判定用）；无在期权益为 nil。
+    private(set) var entitlementSnapshot: BearyPlusEntitlementSnapshot?
     /// 是否已同步过一次 CustomerInfo（未同步前门走服务端 /me 兜底）。
     private(set) var hasSyncedEntitlement = false
 
@@ -132,6 +160,10 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         let wasPlusActive = isPlusActive
         hasSyncedEntitlement = false
         isPlusActive = false
+        if entitlementSnapshot != nil {
+            entitlementSnapshot = nil
+            NotificationCenter.default.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
+        }
         // 广播值走统一门并集口径：服务端授予的 Plus 不因清 RevenueCat
         // 缓存被广播成非 Plus（2026-12-13 年度回顾误判同源）。
         if wasPlusActive && !SessionManager.shared.isPlus {
@@ -210,12 +242,25 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// 必须在主线程调用。
     @discardableResult
     private func applyCustomerInfo(_ info: CustomerInfo) -> Bool {
-        let active = info.entitlements[Self.plusEntitlementID]?.isActive == true
+        let entitlement = info.entitlements[Self.plusEntitlementID]
+        let active = entitlement?.isActive == true
+        let snapshot: BearyPlusEntitlementSnapshot? = active ? entitlement.map {
+            BearyPlusEntitlementSnapshot(
+                productID: $0.productIdentifier,
+                expirationDate: $0.expirationDate,
+                willRenew: $0.willRenew,
+                isTrial: $0.periodType == .trial,
+                hasBillingIssue: $0.billingIssueDetectedAt != nil)
+        } : nil
         // 翻转与广播值都按统一门并集口径算：RevenueCat 无权益但服务端
         // 已授予时，统一态仍是 Plus，不广播假的非 Plus。
         let wasPlus = SessionManager.shared.isPlus
         hasSyncedEntitlement = true
         isPlusActive = active
+        if entitlementSnapshot != snapshot {
+            entitlementSnapshot = snapshot
+            NotificationCenter.default.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
+        }
         let isPlus = SessionManager.shared.isPlus
         if isPlus != wasPlus {
             NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
