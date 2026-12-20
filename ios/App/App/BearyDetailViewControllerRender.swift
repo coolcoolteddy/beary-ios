@@ -78,7 +78,7 @@ extension BearyDetailViewController {
         // 统一 formatter（中文 12月15日 星期二，跨年带年）；无日期不显。
         // 正文顶部不再重复日期行。公开篇编辑于只进无障碍文案。
         if let createdAt = entry.createdAt {
-            let createdDate = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
+            let createdDate = Date(millisecondsSince1970: createdAt)
             let dateText = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
             topCenterLabel.text = dateText
             topCenterLabel.isHidden = false
@@ -86,7 +86,7 @@ extension BearyDetailViewController {
             let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
-                let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
+                let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(millisecondsSince1970: updatedAt), timeZone: entry.diaryTimeZone)
                 topCenterLabel.accessibilityLabel = String(format: NSLocalizedString("detail.edited_at", comment: ""), createdText, editedText)
             } else {
                 topCenterLabel.accessibilityLabel = createdText

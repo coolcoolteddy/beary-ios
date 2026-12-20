@@ -415,7 +415,7 @@ enum BearyBookmarkSyncStore {
               var removed = strictTable(forKey: removedKey(accountId: accountId)) else {
             return bookmarks(accountId: accountId)[entryId] != nil
         }
-        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let now = Date.nowMs
         let bookmarked: Bool
         if table[entryId] != nil {
             table.removeValue(forKey: entryId)
@@ -708,7 +708,7 @@ enum BearyTombstoneStore {
         }
         if kind == .purge {
             records[entryId] = purgeValue(
-                purgedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                purgedAt: Int64(Date.nowMs),
                 deviceId: deviceId(), localOnly: localOnly)
         } else {
             records[entryId] = kind.rawValue
@@ -728,7 +728,7 @@ enum BearyTombstoneStore {
         records[entryId] = purgeValue(
             purgedAt: parsed.purgedAt > 0
                 ? parsed.purgedAt
-                : Int64(Date().timeIntervalSince1970 * 1000),
+                : Int64(Date.nowMs),
             deviceId: parsed.deviceId.isEmpty ? deviceId() : parsed.deviceId,
             localOnly: true)
         save(accountId: accountId, records)
@@ -750,7 +750,7 @@ enum BearyTombstoneStore {
             var device = parsed.deviceId
             if purgedAt <= 0 || device.isEmpty {
                 if purgedAt <= 0 {
-                    purgedAt = Int64(Date().timeIntervalSince1970 * 1000)
+                    purgedAt = Int64(Date.nowMs)
                 }
                 if device.isEmpty { device = deviceId() }
                 records[entryId] = purgeValue(

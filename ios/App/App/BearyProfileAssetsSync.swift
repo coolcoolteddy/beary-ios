@@ -714,7 +714,7 @@ enum BearyProfileAssetsStore {
         guard var current = setStrict(accountId: accountId) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: hash,
-            updatedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+            updatedAt: nowMs ?? Int64(Date.nowMs),
             deviceId: deviceId)
         save(current, accountId: accountId)
         postChanged()
@@ -728,7 +728,7 @@ enum BearyProfileAssetsStore {
         guard var current = setStrict(accountId: accountId) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: nil,
-            updatedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+            updatedAt: nowMs ?? Int64(Date.nowMs),
             deviceId: deviceId)
         save(current, accountId: accountId)
         postChanged()
@@ -792,7 +792,7 @@ enum BearyProfileAssetsStore {
         let record = BearyCommentSyncRecord(
             uuid: recordUUID, entryId: entryId, content: content,
             imageHash: imageHash,
-            createdAt: createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+            createdAt: createdAtMs ?? Int64(Date.nowMs),
             deleted: false, anchor: anchor)
         current.comments.append(record)
         current.comments.sort { $0.uuid < $1.uuid }
@@ -1278,7 +1278,7 @@ enum BearyExportCollections {
             }
         }
 
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Date.nowMs
         payload.snapshots = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
             .filter { included($0.entryId) }
             .compactMap { group in

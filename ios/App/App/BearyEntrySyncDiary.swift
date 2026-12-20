@@ -268,7 +268,7 @@ extension BearyEntrySync {
                         self.diaryFailedAccountId = run.accountId
                         self.diaryFailureReasonText = NSLocalizedString(
                             "settings.sync.failure_reason_generic", comment: "")
-                        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                        let nowMs = Date.nowMs
                         if let retryAtMs = BearySyncOutbox.markFailure(
                             accountId: run.accountId, entryIds: disposition.unconfirmed,
                             error: "diary save not confirmed by fetch",
@@ -335,7 +335,7 @@ extension BearyEntrySync {
             // attempts+1、排下次重试时刻并落盘，到期自动再 kick，
             // 不再只等回前台／下拉。表空（纯拉取失败、无脏篇）不
             // 设定时器，维持 kick 驱动的旧口径。
-            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let nowMs = Date.nowMs
             if let retryAtMs = BearySyncOutbox.markFailure(
                 accountId: run.accountId, error: "diary sync round failed",
                 nowMs: nowMs, jitterUnit: Double.random(in: 0...1)) {

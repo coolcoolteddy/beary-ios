@@ -364,7 +364,7 @@ enum BearyProfilePersonalLogic {
         var monthlyChars = [Int](repeating: 0, count: 12)
         for entry in entries where !entry.isFaceLocked {
             guard let createdAt = entry.createdAt else { continue }
-            let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
+            let date = Date(millisecondsSince1970: createdAt)
             if let month = entry.diaryCalendar.dateComponents([.month], from: date).month, (1...12).contains(month) {
                 monthlyChars[month - 1] += BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
             }

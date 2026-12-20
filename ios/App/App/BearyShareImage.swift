@@ -609,7 +609,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 日期：yyyy年M月d日 星期X，按本篇时区（无创建时间时不显日期行）。
     static func dateString(for entry: Entry) -> String? {
         guard let createdAt = entry.createdAt else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
+        let date = Date(millisecondsSince1970: createdAt)
         return BearyLocalizedDate.formatter(template: "yyyyMMMMdEEEE", zhFormat: "yyyy年M月d日 EEEE", timeZone: entry.diaryTimeZone).string(from: date)
     }
 

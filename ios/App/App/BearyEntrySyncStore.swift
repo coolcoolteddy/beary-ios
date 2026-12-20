@@ -931,7 +931,7 @@ enum BearyEntrySyncStore {
     private static func bumpRevision(accountId: Int) {
         revisionLock.lock()
         defer { revisionLock.unlock() }
-        let next = max(archiveRevision(accountId: accountId) + 1, Int(Date().timeIntervalSince1970 * 1000))
+        let next = max(archiveRevision(accountId: accountId) + 1, Date.nowMs)
         guard let url = revisionMarkerURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(
@@ -2651,7 +2651,7 @@ enum BearyEntrySyncStore {
         if sourceIds.isEmpty {
             if !UserDefaults.standard.bool(forKey: singleBucketDoneKey) {
                 UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
-                report.completedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+                report.completedAtMs = Int64(Date.nowMs)
                 saveSingleBucketReport(report)
             }
             return report
@@ -2670,7 +2670,7 @@ enum BearyEntrySyncStore {
             }
         }
         report.failedSourceAccountIds = failed
-        report.completedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        report.completedAtMs = Int64(Date.nowMs)
         if failed.isEmpty {
             UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
         }

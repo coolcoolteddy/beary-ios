@@ -200,7 +200,7 @@ final class BearyWishWallCell: UITableViewCell {
             for: .normal
         )
 
-        let date = Date(timeIntervalSince1970: TimeInterval(wish.createdAt) / 1000)
+        let date = Date(millisecondsSince1970: wish.createdAt)
         metaLabel.text = NSLocalizedString("wishwall.anonymous", comment: "")
             + " · " + BearyLocalizedDate.yearMonthDayTimeString(from: date)
 

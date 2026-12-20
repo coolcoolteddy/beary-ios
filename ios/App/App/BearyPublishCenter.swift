@@ -941,7 +941,7 @@ final class BearyPublishCenter {
                 local.voiceKey = voiceHash
                 local.voiceDuration = voice.duration
                 local.voiceFileExtension = voice.fileExtension
-                local.updatedAt = Int(Date().timeIntervalSince1970 * 1000)
+                local.updatedAt = Date.nowMs
                 if BearyEntrySyncStore.upsertEntry(accountId: bucket, entry: local) {
                     BearyEntrySync.shared.kickForCurrentUser()
                 }
@@ -2055,7 +2055,7 @@ extension BearyPublishCenter {
                 return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
             }
         }
-        return Int(Date().timeIntervalSince1970 * 1000)
+        return Date.nowMs
     }
 
     private static func fileSize(of url: URL) -> Int64? {

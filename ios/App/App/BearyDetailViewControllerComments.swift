@@ -821,7 +821,7 @@ extension BearyDetailViewController {
         timeLabel.font = BearyDynamicType.captionFont()
         timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
-        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(item.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(millisecondsSince1970: item.createdAt), timeZone: entry.diaryTimeZone)
         timeLabel.isHidden = item.quote != nil
         textStack.addArrangedSubview(contentLabel)
         // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
@@ -1811,7 +1811,7 @@ extension BearyDetailViewController {
     /// 批注具体时间：同年「12月15日 21:03」、跨年带年份，
     /// 格式随系统语言（模板本地化），时区按本篇日记时区。
     func annotationTimeString(createdAtMs: Int64) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(createdAtMs) / 1000.0)
+        let date = Date(millisecondsSince1970: createdAtMs)
         var calendar = Calendar.current
         calendar.timeZone = entry.diaryTimeZone
         let sameYear = calendar.component(.year, from: date)

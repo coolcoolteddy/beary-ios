@@ -234,7 +234,7 @@ extension BearyEntrySync {
                     guard let entryId = entry.id, !entryId.isEmpty else { continue }
                     if entry.isDeviceOnly { deletes.insert(entryId) } else { saves.insert(entryId) }
                 }
-                let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                let nowMs = Date.nowMs
                 let items = BearySyncOutbox.reconcile(accountId: userId, saves: saves, deletes: deletes, nowMs: nowMs)
                 if !force, let retryAtMs = BearySyncOutbox.backoffUntilMs(items: items, nowMs: nowMs) {
                     diaryBackoffGated = true
@@ -369,7 +369,7 @@ extension BearyEntrySync {
     /// 器不替旧号发同步（其脏表留待下次登录该号时恢复）。
     func scheduleOutboxRetry(accountId: Int, atMs: Int) {
         outboxRetryWorkItems[accountId]?.cancel()
-        let delay = max(0.1, Double(atMs - Int(Date().timeIntervalSince1970 * 1000)) / 1000)
+        let delay = max(0.1, Double(atMs - Date.nowMs) / 1000)
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.queue.async { [weak self] in

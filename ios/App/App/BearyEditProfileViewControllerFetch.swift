@@ -117,7 +117,7 @@ extension BearyEditProfileViewController {
     /// 无值／非正／未来时间整行保持隐藏，不显占位、不猜。
     func applyJoinedDate(createdAtMs: Int?) {
         guard let createdAtMs = createdAtMs, createdAtMs > 0 else { return }
-        let joinedDate = Date(timeIntervalSince1970: TimeInterval(createdAtMs) / 1000)
+        let joinedDate = Date(millisecondsSince1970: createdAtMs)
         guard joinedDate <= Date() else { return }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current

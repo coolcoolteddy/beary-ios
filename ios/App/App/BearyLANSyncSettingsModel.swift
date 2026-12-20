@@ -130,18 +130,18 @@ final class BearyLANSyncStatusStore {
 
     func lastSyncDate(accountId: Int, peerDeviceId: String) -> Date? {
         guard let ms = load(accountId: accountId)[peerDeviceId]?.lastSyncMs else { return nil }
-        return Date(timeIntervalSince1970: ms / 1000)
+        return Date(millisecondsSince1970: ms)
     }
 
     func lastFailureDate(accountId: Int, peerDeviceId: String) -> Date? {
         guard let ms = load(accountId: accountId)[peerDeviceId]?.lastFailureMs else { return nil }
-        return Date(timeIntervalSince1970: ms / 1000)
+        return Date(millisecondsSince1970: ms)
     }
 
     /// 全局上次局域网同步：各对端里最晚的一次；一台都没同步过即 nil。
     func lastLANSyncDate(accountId: Int) -> Date? {
         load(accountId: accountId).values.compactMap { $0.lastSyncMs }.max().map {
-            Date(timeIntervalSince1970: $0 / 1000)
+            Date(millisecondsSince1970: $0)
         }
     }
 

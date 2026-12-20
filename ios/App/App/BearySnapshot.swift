@@ -227,7 +227,7 @@ enum BearySnapshotCache {
                 else { return }
                 record = existing
             }
-            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let nowMs = Date.nowMs
             let sorted = record.snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             if let latest = sorted.first,
                (latest.content ?? "") == content, (latest.title ?? "") == (title ?? "") {
@@ -374,7 +374,7 @@ enum BearySnapshotCache {
             }
             record.pendingStarred = pending.isEmpty ? nil : pending
             record.pendingClear = (record.pendingClear == true || importedClear == true) ? true : nil
-            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let nowMs = Date.nowMs
             record.snapshots = pruned(merged, nowMs: nowMs)
                 .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             record.savedAt = Date().timeIntervalSince1970

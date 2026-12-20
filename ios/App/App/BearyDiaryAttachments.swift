@@ -201,7 +201,7 @@ enum BearyDiaryAttachmentStore {
             size: Int(size),
             mimeType: mimeType(forFileName: fileName),
             contentHash: fileHash(at: dest),
-            updatedAt: Int64(Date().timeIntervalSince1970 * 1000)
+            updatedAt: Int64(Date.nowMs)
         )
     }
 
@@ -680,7 +680,7 @@ enum BearyDiaryAttachmentStore {
             contentHash: hash,
             fileName: item.fileName, storedName: item.storedName,
             size: Int64(item.size), mimeType: item.mimeType,
-            updatedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            updatedAt: Int64(Date.nowMs),
             deleted: 1)
         let merged = BearyAttachmentSyncRecord.merge(
             local: existing, remote: [tombstone])

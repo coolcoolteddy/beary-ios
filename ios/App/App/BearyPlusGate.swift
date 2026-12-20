@@ -61,7 +61,7 @@ enum BearyPlusGate {
         if user?.plus == true { return true }
         if user?.plusFree == true { return true }
         if let until = user?.plusUntil {
-            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let now = Date.nowMs
             return until >= permanentPlusUntilMs || until > now
         }
         if user?.plus == false { return false }
@@ -193,7 +193,7 @@ enum BearyPlusGate {
     static func hasExpiredPlus(user: MeUser?) -> Bool {
         guard let user = user, let until = user.plusUntil,
               until < permanentPlusUntilMs else { return false }
-        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let now = Date.nowMs
         return until <= now && canUsePlusFeature(user: user) == false
     }
 

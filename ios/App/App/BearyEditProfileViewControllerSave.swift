@@ -111,7 +111,7 @@ extension BearyEditProfileViewController {
                 baseHandle: effectiveHandle,
                 baseSignature: initialSignature ?? "",
                 accountId: bucketId,
-                atMs: Int(Date().timeIntervalSince1970 * 1000),
+                atMs: Date.nowMs,
                 queued: queueOffline,
                 handleSubmitted: submittedHandle == handleValue && snapshot.handleChanged ? true : nil))
         }

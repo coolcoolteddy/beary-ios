@@ -498,7 +498,7 @@ extension BearyProfileAssetsSyncTests {
         defaults.removeObject(forKey: bookmarkRemovedKey)
         if let booksURL { try? FileManager.default.removeItem(at: booksURL) }
 
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Int64(Date.nowMs)
         let imageData = Data("comment-image-bytes".utf8)
         let imageHash = BearyCrypto.sha256Hex(imageData)
         let coverData = Data("cover-image-bytes".utf8)

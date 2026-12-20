@@ -277,7 +277,7 @@ enum BearyLogoutQueue {
         guard !token.isEmpty else { return }
         var list = loadAll()
         list.removeAll { $0.userId == userId }
-        list.append(BearyPendingLogout(userId: userId, token: token, enqueuedAtMs: Int(Date().timeIntervalSince1970 * 1000), attempts: 0))
+        list.append(BearyPendingLogout(userId: userId, token: token, enqueuedAtMs: Date.nowMs, attempts: 0))
         saveAll(list)
         flush()
     }

@@ -602,7 +602,7 @@ final class BearyLocalNotifications: NSObject {
                 // 上锁篇算已写（只计不露，2026-12-19 Li 定）。
                 if entry.isArchived || entry.isSample { return nil }
                 guard let createdAt = entry.createdAt else { return nil }
-                let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))
+                let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(millisecondsSince1970: createdAt))
                 guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
                 return BearyBeijingDay.dayKey(year: year, month: month, day: day)
             })
@@ -668,7 +668,7 @@ final class BearyLocalNotifications: NSObject {
             var countsByFireDay: [String: Int] = [:]
             for item in trashItems {
                 guard let deletedAt = item.deletedAt else { continue }
-                let deletedDate = Date(timeIntervalSince1970: TimeInterval(deletedAt) / 1000)
+                let deletedDate = Date(millisecondsSince1970: deletedAt)
                 guard let expiryDate = localCalendar.date(byAdding: .day, value: trashRetentionDays, to: deletedDate),
                       let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
                 let fireParts = localCalendar.dateComponents([.year, .month, .day], from: fireDay)
