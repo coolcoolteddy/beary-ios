@@ -38,7 +38,7 @@ Apple 登录标识 — Apple 登录时由 Apple 提供，用于创建账号 — 
 
 Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创建账号；姓名仅在新账号首次登录时用于填写昵称 — 仅 Google 登录时产生
 
-用户名 — 账号标识，全站唯一 — 注册时自动分配，不可修改
+UID — 账号标识，全站唯一 — 注册时自动分配，不可修改
 
 昵称 — 在 App 内显示 — 选填
 
@@ -180,7 +180,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 不登录也可以写日记，日记保存在本设备。登录用于账号与会员服务。
 
-登录方式包括邮箱验证码、Apple 登录、Google 登录、Passkey 等。普通用户账号不设密码，邮箱验证码为 6 位数字，有效期 5 分钟；仅 App Store 审核演示账号可使用密码登录。注册即表示你确认该邮箱为你本人所有。每个邮箱对应唯一账户，系统自动分配账户 ID 与用户名，用户名不可修改。
+登录方式包括邮箱验证码、Apple 登录、Google 登录、Passkey 等。普通用户账号不设密码，邮箱验证码为 6 位数字，有效期 5 分钟；仅 App Store 审核演示账号可使用密码登录。注册即表示你确认该邮箱为你本人所有。每个邮箱对应唯一账户，系统自动分配 UID，UID 不可修改。
 
 请勿将验证码告知他人。因验证码泄露导致的损失由你自行承担。本服务可能拒绝明显为临时或一次性邮箱的注册。一台设备同时只登录一个账号；同一账号可以在你的多台设备上登录。
 
@@ -294,7 +294,7 @@ Logging in is optional. The server stores only the information necessary to prov
 Email address — to send login verification codes and important notices — used for email verification-code login
 Apple sign-in identifier — provided by Apple when you sign in with Apple, used to create the account — generated only when you sign in with Apple
 Google sign-in identifier and email — provided by Google when you sign in with Google, used to create the account; your name is used only at a new account's first login to fill in the nickname — generated only when you sign in with Google
-Username — account identifier, unique across the service — assigned automatically at registration and cannot be changed
+UID — account identifier, unique across the service — assigned automatically at registration and cannot be changed
 Nickname — displayed in the App — optional
 Passkey credential — the public-key credential saved when you create a Passkey login — generated only when you use Passkey login
 Membership status — to determine whether Plus benefits are in effect — checked at purchase and when restoring a purchase
@@ -389,7 +389,7 @@ Real name, national identity card number, telephone number, home address; contac
 
 This policy may be updated due to feature changes or legal requirements. Each version states its version number and effective date at the top of this page. For major changes (such as an expanded scope of collection or a change of purpose), we will give notice in the App 30 days before they take effect, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance of the new policy; if you do not agree, please stop using the App and delete your account.
 
-Change log: 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that usernames are assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
+Change log: 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
 
 13. Contact us
 
@@ -415,7 +415,7 @@ Chapter 1. Accounts
 
 You can write a diary without logging in, and diaries are stored on this device. Logging in is used for account and membership services.
 
-Login methods include email verification code, Sign in with Apple, Google sign-in and Passkey. Ordinary user accounts have no password; the email verification code is a 6-digit number valid for 5 minutes. Only the App Store review demo account can log in with a password. By registering, you confirm that the email address is your own. Each email address corresponds to one unique account; the system automatically assigns an account ID and a username, and the username cannot be changed.
+Login methods include email verification code, Sign in with Apple, Google sign-in and Passkey. Ordinary user accounts have no password; the email verification code is a 6-digit number valid for 5 minutes. Only the App Store review demo account can log in with a password. By registering, you confirm that the email address is your own. Each email address corresponds to one unique account; the system automatically assigns a UID, and the UID cannot be changed.
 
 Please do not tell anyone your verification code. Losses caused by leakage of a verification code are borne by you. The Service may refuse registration with an email address that is clearly temporary or disposable. Only one account can be logged in on a device at a time; the same account can be logged in on multiple devices of yours.
 
@@ -487,7 +487,7 @@ Chapter 7. Changes to these terms
 
 These terms may be updated due to feature adjustments or legal requirements. Each version states its version number and effective date at the top of this page. For major changes, we will give notice in the App 30 days before they take effect, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance; if you do not agree, please stop using the Service and delete your account.
 
-Change log: 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that usernames are assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
+Change log: 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
 
 Chapter 8. Dispute resolution
 

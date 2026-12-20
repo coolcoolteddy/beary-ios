@@ -5,10 +5,10 @@ import UIKit
 extension BearyEditProfileViewController {
 
     /// 在途改资料恢复（数据同步审阅 #7）：有未落定保存记录、且当前已确认
-    /// 的基线（名字／用户名／签名）仍等于记录时的基线时，把记录里的文字
+    /// 的基线（名字／UID／签名）仍等于记录时的基线时，把记录里的文字
     /// 填回输入框并提示；基线对不上（别处已改过）则丢弃记录，不覆盖新值。
     /// 签名基线进页时尚未拉到（initialSignature 为 nil）时不比对签名基线，
-    /// 只按名字／用户名基线恢复；恢复后 signatureEdited 置真，防稍后的
+    /// 只按名字／UID基线恢复；恢复后 signatureEdited 置真，防稍后的
     /// 签名初值拉取把填回的内容盖掉。恢复后记录保留——保存成功才清，
     /// 不保存离开、再进页仍会恢复。提示 toast 下一 runloop 再贴（进页
     /// 时 view 刚建，晚一拍贴才看得见）。
@@ -33,9 +33,6 @@ extension BearyEditProfileViewController {
         }
         if record.nameChanged {
             nameField.text = record.displayName
-        }
-        if record.handleChanged {
-            handleField.text = record.handle
         }
         if record.signatureChanged {
             signatureField.text = record.signature

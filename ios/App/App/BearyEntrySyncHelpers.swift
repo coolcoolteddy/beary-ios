@@ -142,7 +142,12 @@ extension BearyEntrySync {
     }
 
     /// 失败原因翻大白话：只说用户能懂、能行动的，不报错误码。
-    static func plainSyncFailureReason(_ error: APIError) -> String {
+    /// 鉴权失败按路分：局域网是配对码不对，iCloud 是账号验证没
+    /// 通过——同步没有密码，不再写账号或密码不正确。
+    static func plainSyncFailureReason(_ error: APIError, kind: BearySyncTransportKind) -> String {
+        let authReason = kind == .lan
+            ? NSLocalizedString("settings.sync.failure_reason_pairing", comment: "")
+            : NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
         switch error {
         case .network(let underlying):
             if let urlError = underlying as? URLError {
@@ -153,14 +158,14 @@ extension BearyEntrySync {
                      .networkConnectionLost, .dnsLookupFailed:
                     return NSLocalizedString("settings.sync.failure_reason_unreachable", comment: "")
                 case .userAuthenticationRequired:
-                    return NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
+                    return authReason
                 default:
                     break
                 }
             }
             return NSLocalizedString("settings.sync.failure_reason_unreachable", comment: "")
         case .unauthorized, .authFailure:
-            return NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
+            return authReason
         case .notFound:
             return NSLocalizedString("settings.sync.failure_reason_not_found", comment: "")
         case .decoding:

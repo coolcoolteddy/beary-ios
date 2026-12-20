@@ -99,19 +99,8 @@ extension BearyEditProfileViewController {
         nameRow.axis = .horizontal
         nameRow.spacing = 14 // beary-lint: allow
         nameRow.alignment = .center
-        let handleInner = UIStackView(arrangedSubviews: [handlePrefixLabel, handleField])
-        handleInner.translatesAutoresizingMaskIntoConstraints = false
-        handleInner.axis = .horizontal
-        handleInner.spacing = 0
-        handleInner.alignment = .center
-        let handleContainer = BearyInputContainer(content: handleInner, fixedHeight: BearyInputMetrics.inlineRowHeight)
-        let handleRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.handle_label", comment: "")), handleContainer])
-        handleRow.translatesAutoresizingMaskIntoConstraints = false
-        handleRow.axis = .horizontal
-        handleRow.spacing = 14 // beary-lint: allow
-        handleRow.alignment = .center
         // 批 D 签名行：位置在名字行下方（与个人页名字下方签名行对应）、
-        // 用户名行上方；与名字/用户名行同款 58 标签 + 输入框结构。
+        // UID行上方；与名字/UID行同款 58 标签 + 输入框结构。
         let signatureRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.signature_label", comment: "")), signatureContainer])
         signatureRow.translatesAutoresizingMaskIntoConstraints = false
         signatureRow.axis = .horizontal
@@ -165,7 +154,7 @@ extension BearyEditProfileViewController {
             savingSpinner.centerXAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -12),
         ])
         contentStack.addArrangedSubview(avatarWrap)
-        // 游客只开头像：昵称／用户名／签名表单整组不出现。
+        // 游客只开头像：昵称／UID／签名表单整组不出现。
         formStack.isHidden = isGuestProfile
         contentStack.addArrangedSubview(formStack)
         // 顶行后留 16 间距再放头像（2026-12-09 Li 定：封面带已拿掉，

@@ -210,16 +210,31 @@ struct BearyWidgetEntryView: View {
         .accessibilityLabel(smallAccessibilityLabel)
     }
 
-    /// 连写次要文案：连着显连写天数，断链显最长连续，不显连写 0 天。
+    /// 连写展示值：按日期重算，断链为 0；算不出（nil 重算结果）
+    /// 保留快照值，页脚标截至日期。快照日期解析不出同样算不出。
+    private func displayStreak(snapshot: BearyWidgetSnapshot) -> Int? {
+        guard Self.parseDayKey(snapshot.dayKey) != nil else { return nil }
+        return snapshot.displayStreak(staleDays: staleDays) ?? snapshot.currentStreak
+    }
+
+    private var streakUncertain: Bool {
+        guard let snapshot = entry.snapshot else { return false }
+        return Self.parseDayKey(snapshot.dayKey) == nil
+            || snapshot.displayStreak(staleDays: staleDays) == nil
+    }
+
+    /// 连写次要文案：连着显重算后的连写天数，断链显最长连续，
+    /// 不显连写 0 天（算不出时 displayStreak 已回落快照值，
+    /// 页脚另标截至日期）。
     private func streakLine(snapshot: BearyWidgetSnapshot) -> String {
-        if snapshot.currentStreak > 0 {
-            return String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak)
+        if let streak = displayStreak(snapshot: snapshot), streak > 0 {
+            return String(format: NSLocalizedString("widget.streak.format", comment: ""), streak)
         }
         return String(format: NSLocalizedString("widget.longest_streak.format", comment: ""), snapshot.longestStreak)
     }
 
     private func smallFooter(snapshot: BearyWidgetSnapshot) -> String {
-        if staleDays > 0 {
+        if staleDays > 0 || streakUncertain {
             // 降级：连写／本周是快照那天的口径，标截至日期，不冒充今天。
             let asOf = String(format: NSLocalizedString("widget.as_of.format", comment: ""),
                               Self.displayDateLabel(dayKey: snapshot.dayKey))

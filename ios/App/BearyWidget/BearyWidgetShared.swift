@@ -58,6 +58,22 @@ struct BearyWidgetSnapshot: Codable, Equatable {
     /// App 被杀／久未打开时到点自动切换，不靠 App 再运行。
     var appLockRedactAfterMs: Int?
 
+    /// 连写按条目日期重算（快照过期时）：快照日写了、过期 1 天时
+    /// 昨天仍是锚点，连写不变；快照日没写或过期 ≥2 天，中间已有
+    /// 整天没写，断链回 0。快照自相矛盾（热力末日与 wroteToday
+    /// 对不上、写了却连写 0、负数、热力串长度不对）算不出，回 nil，
+    /// 调用方保留快照值并标截至日期，不冒充今天。
+    func displayStreak(staleDays: Int) -> Int? {
+        if currentStreak < 0 { return 0 }
+        guard heatmap.count == 35,
+              let lastDay = heatmap.last,
+              (lastDay != "0") == wroteToday,
+              !wroteToday || currentStreak > 0 else { return nil }
+        if staleDays <= 0 { return currentStreak }
+        if staleDays == 1 && wroteToday { return currentStreak }
+        return 0
+    }
+
     /// 条目日期是否已到遮蔽时刻。
     func isAppLockRedacted(at date: Date) -> Bool {
         guard let redactAfterMs = appLockRedactAfterMs else { return false }

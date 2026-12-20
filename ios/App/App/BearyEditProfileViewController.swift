@@ -4,11 +4,9 @@ import PhotosUI
 // ===== beary 原生编辑资料页（只此一文件；不改 BearyAPI.swift、不改 SceneDelegate、不改 pbxproj）=====
 // 对照源（均已先读核实，以服务端为准）：
 // - 网页站内编辑页 ~/workspace/teddy_site/beary.html openEditPage / edSaveAll：
-//   表单 = 头像 / 名字 / handle；保存顺序先 handle、后名字。
+//   表单 = 头像 / 名字 / 签名；UID 只读，不在本页改（设置页底部显示）。
 //   （2026-12-09 Li 定：景深封面功能下掉，编辑页不再提供换封面入口。）
 // - 账户 Worker ~/workspace/teddy_accounts_v2/worker.js：
-//   POST /api/account/handle：body {handle}，格式 ^[a-z0-9_]{3,20}$，无改名冷却；
-//   占用返回 taken。
 //   PUT /api/account/profile：body 按需带 display_name / avatar，
 //   名字 ≤30 字且非空时至少含一个文字；头像须为 data:image/*;base64 且
 //   长度 ≤200000。
@@ -61,7 +59,7 @@ class BearyEditProfileViewController: UIViewController {
     /// 哈希记录，不再 PUT avatar dataURL（头像本地化切片 1）。
     var pendingAvatarData: Data?
     var avatarChanged = false
-    /// 游客模式：只开头像入口（昵称／用户名／签名无游客本地逻辑，
+    /// 游客模式：只开头像入口（昵称／UID／签名无游客本地逻辑，
     /// 表单整组隐藏，保存只落本地头像）。容器按登录态置位。
     var isGuestProfile = false
     var isSaving = false
@@ -114,7 +112,6 @@ class BearyEditProfileViewController: UIViewController {
     /// 成功复核跑不到。
     var optimisticSaveRetainer: BearyEditProfileViewController?
     /// 5xx/超时后台重试一次的用掉标记（两步各一次；4xx 立刻回滚，不重试）。
-    var handleRetryUsed = false
     var profileRetryUsed = false
     /// 成功后提交的基线：initialDisplayName 是 let，成功后改名仍需新的
     /// 比较基线（容器不 dismiss 的兜底下，再点关闭不再误判未保存）。
@@ -133,12 +130,9 @@ class BearyEditProfileViewController: UIViewController {
     /// 精确匹配他人的显示名；仅提示、永不拦保存。
     var namePrecheckWorkItem: DispatchWorkItem?
     var namePrecheckTask: URLSessionDataTask?
-    /// G3：handle POST 成功后立即记下的已提交 handle（initialHandle 是 let，不可改；
-    /// 重试时以它为准，不再重发已成功的 handle 步）。
-    var submittedHandle: String?
-    /// G3/U1 共用的 handle 比较基线：已提交的优先于初始值。
+    /// UID 只读基线（initialHandle 是入口传入的 UID，不可更改）。
     var effectiveHandle: String {
-        return submittedHandle ?? initialHandle ?? ""
+        return initialHandle ?? ""
     }
     /// P2-1：600 列上限约束（宽 ≥821 才激活；宽 ≤820 时停用，改由 750 优先级的
     /// 屏宽 -40 约束撑满，与个人主页 isDesktopColumn 同口径；开关见 viewDidLayoutSubviews）。
@@ -327,29 +321,6 @@ class BearyEditProfileViewController: UIViewController {
         return fieldValue
     }()
 
-    let handlePrefixLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        // 与同行输入框同款 16 scaled。
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
-        labelValue.textColor = BearyColors.gray
-        labelValue.text = "@"
-        return labelValue
-    }()
-
-    let handleField: UITextField = {
-        let fieldValue = UITextField()
-        // U7：字号跟随系统（默认档 = 16 不变），高度见下方最小高度约束。
-        // 注意：本处是 private let（非 lazy），闭包里不能用 self；
-        // delegate／returnKey 仍在 viewDidLoad 里设（原位置不动）。
-        BearyFormField.configure(
-            fieldValue,
-            placeholder: NSLocalizedString("profile.edit.handle_placeholder", comment: ""),
-            autocapitalizationType: .none
-        )
-        return fieldValue
-    }()
-
     /// 批 D 签名行：与名字行同款单行输入（58 标签 + 16 字输入框）；占位与
     /// 个人页未设占位同文案（去 ›，输入框占位不带箭头）；60 字上限与原个人页
     /// 弹框截断口径一致（打字即截断见 delegate，保存时再校验一次）。
@@ -426,12 +397,10 @@ class BearyEditProfileViewController: UIViewController {
         //（私信页口径：三通知全齐，帧转视图坐标后算实际遮挡，浮动键盘不按全高垫）。
         nameField.delegate = self
         signatureField.delegate = self
-        // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，只读展示。
-        handleField.isEnabled = false
-        handleField.textColor = BearyColors.gray
+        // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，
+        // 只读展示在设置页底部，编辑资料不设输入行。
         nameField.returnKeyType = .next
         signatureField.returnKeyType = .next
-        handleField.returnKeyType = .done
         // 改昵称防抖预检（数据同步审阅 #10）：与签名行的 editingChanged 同款接线。
         nameField.addTarget(self, action: #selector(nameFieldChanged), for: .editingChanged)
         signatureField.addTarget(self, action: #selector(signatureFieldChanged), for: .editingChanged)
@@ -440,7 +409,6 @@ class BearyEditProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         nameField.text = initialDisplayName
-        handleField.text = initialHandle
         // 头像初值读本地记录优先（游客 -1 桶亦然）；本地无字节时
         // 回落服务端路径（未迁移的存量头像）。
         if let localAvatarData = BearyProfileAssetsStore.avatarData(accountId: BearyAvatarLocal.accountId),
@@ -552,7 +520,7 @@ class BearyEditProfileViewController: UIViewController {
 
     // MARK: - 动作
 
-    /// U1：未保存改动 = 头像动过，或名字/handle 文本与基线（或已提交 handle）不一致。
+    /// U1：未保存改动 = 头像动过，或名字/签名文本与基线不一致。
     /// 名字基线是 committedDisplayName（初始值，成功后更新为已提交值）。
     var hasUnsavedChanges: Bool {
         if avatarChanged {
@@ -560,10 +528,6 @@ class BearyEditProfileViewController: UIViewController {
         }
         let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if nameValue != (committedDisplayName ?? "") {
-            return true
-        }
-        let handleValue = (handleField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if handleValue != effectiveHandle {
             return true
         }
         if signatureHasChange {

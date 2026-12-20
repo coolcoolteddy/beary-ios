@@ -3,7 +3,7 @@ import UIKit
 // MARK: - 同步页
 
 /// 同步（2026-12-16 重构版，Li 点头预览）：删「同步状态」大卡；
-/// 顶部只在有待同步／冲突副本时出现动态组，平时整组消失。云同步
+/// 顶部只在有待同步／冲突副本时出现动态组，平时整组消失。iCloud 同步
 /// 组：iCloud 一行开关。
 /// 局域网单独「设备之间」组。状态平时看时间线缝线。
 final class BearySyncSettingsViewController: BearySettingsSubpageViewController {
@@ -224,8 +224,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         if !dynamicRows.isEmpty {
             contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: dynamicRows))
         }
-        // 云同步组：iCloud 开关＋第三方云同步一行（右侧写当前服务名，
-        // 没配写未配置，就是当前方式，不另设状态栏）。
+        // iCloud 同步组：iCloud 一行开关（云端只走 iCloud，与下面
+        // 设备之间的局域网同步分开，不混称云同步）。
         let (iCloudRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.icloud_sync.title", comment: ""),
             detail: nil,
@@ -237,7 +237,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             title: NSLocalizedString("settings.sync.cloud_group", comment: ""),
             rows: [iCloudRow]
         ))
-        // 设备之间：局域网单独一组，和云同步分开。
+        // 设备之间：局域网同步单独一组，和 iCloud 同步分开。
         let lanDetail = onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)
         let lanRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: lanDetail), accessibilityLabel: NSLocalizedString("settings.lan_sync.title", comment: ""), accessibilityValue: lanDetail, target: self, action: #selector(lanRowTapped), pressStyle: .buttonAlpha)
         contentStack.addArrangedSubview(makeGroupCard(

@@ -73,7 +73,7 @@ extension BearyEditProfileViewController {
     }
 
     /// 失败态持久化（数据同步审阅 #10）：只记有内联展示位的字段
-    /// （名字／签名）的服务端码失败；用户名／头像失败无展示位，仍只走
+    /// （名字／签名）的服务端码失败；UID／头像失败无展示位，仍只走
     /// toast（现有行为），不记——不拿无位失败顶掉有位记录。
     func persistProfileSaveFailure(err: APIError, snapshot: SaveSnapshot) {
         guard case .server(let code, _) = err,
