@@ -342,6 +342,8 @@ final class BearyAppLockManager {
                 // 审计-个人页设置：失败文案补设备密码入口（旧文案只说再试一次，
                 // 未提示点“解锁”可改走设备密码）。
                 self.lockStatusLabel?.text = NSLocalizedString("app_lock.verification_failed", comment: "")
+                UIAccessibility.post(notification: .announcement,
+                                     argument: NSLocalizedString("app_lock.verification_failed", comment: ""))
             }
         }
     }

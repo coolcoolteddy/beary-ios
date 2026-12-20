@@ -958,8 +958,11 @@ final class BearyDeleteUndoBar: UIView {
         bar.bindKeyboardAvoidance(container: container, stackOffset: 0)
         BearyToast.restack(slots: slots, newView: bar, in: container, baseConstant: baseConstant)
         bar.scheduleAutoDismiss()
-        // 审查批2-35：读屏播报删除结果（撤销钮随后可达）。
-        UIAccessibility.post(notification: .announcement, argument: message)
+        // 审查批2-35：读屏播报删除结果（撤销钮随后可达）；拼动作名，
+        // 与普通 toast 带动作播报同口径。
+        UIAccessibility.post(notification: .announcement, argument: String(
+            format: NSLocalizedString("toast.announcement_with_action_format", comment: ""),
+            message, undoTitle))
         if UIAccessibility.isReduceMotionEnabled {
             bar.alpha = 1
         } else {
