@@ -1157,6 +1157,8 @@
 		CE7CE2050E8E4C70B1246883 /* BearyScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */; };
 		0FF5A36CD86F4AFFB4619A6F /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1184567EDCC8BB2976BDBED4 /* XCTest.framework */; };
 		4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */; };
+		A12207040000000000000002 /* BearyMigrationCorpusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207040000000000000001 /* BearyMigrationCorpusTests.swift */; };
+		A12207050000000000000002 /* legacy-entries-2025.json in Resources */ = {isa = PBXBuildFile; fileRef = A12207050000000000000001 /* legacy-entries-2025.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2243,6 +2245,8 @@
 		5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyScreenshotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotTests.swift; sourceTree = "<group>"; };
 		B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotSeed.swift; sourceTree = "<group>"; };
+		A12207040000000000000001 /* BearyMigrationCorpusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMigrationCorpusTests.swift; sourceTree = "<group>"; };
+		A12207050000000000000001 /* legacy-entries-2025.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Fixtures/legacy-entries-2025.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3331,6 +3335,8 @@
 				B95A0EF3489D4663853C84E3 /* BearyDiaryTemplateStoreTests.swift */,
 				17279961B5DC4C6E92051E69 /* BearyAccountingParserTests.swift */,
 				EA2145202C9D4AC0B60A0438 /* BearyWidgetPrivacyTests.swift */,
+				A12207050000000000000001 /* legacy-entries-2025.json */,
+				A12207040000000000000001 /* BearyMigrationCorpusTests.swift */,
 				5500521FA763A0E4F786B9BC /* BearyMapPrivacyTests.swift */,
 				F1214E36869542C6A612EBB2 /* BearyBookSyncTests.swift */,
 				BA281F841D514C3290442AC0 /* BearyEntrySyncIncrementalTests.swift */,
@@ -3408,6 +3414,7 @@
 			buildPhases = (
 				086862ECCB8678A68C4B37AB /* Sources */,
 				064B896DC5357AB34E3BD4E1 /* Frameworks */,
+				A12207050000000000000003 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -4102,6 +4109,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A12207050000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A12207050000000000000002 /* legacy-entries-2025.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -4679,6 +4694,7 @@
 				3FDA46C4F50714CF2CFE2C8B /* BearyCloudKitSyncTests.swift in Sources */,
 				0B85EF06C5DCEDF6AEE27CCA /* BearyCloudKitSpikeTests.swift in Sources */,
 				E1219C000000000000000001 /* BearyDiaryImportDesensitize.swift in Sources */,
+				A12207040000000000000002 /* BearyMigrationCorpusTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
