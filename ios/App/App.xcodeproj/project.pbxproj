@@ -574,6 +574,7 @@
 		9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */; };
 		EA84A3E04072B1309A399108 /* BearyEmoteImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */; };
 		63A74850F3B13300C5FA8005 /* BearyLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */; };
+		7D9739F054DB8D8FF47F5702 /* BearyMetricKitDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50F69260F53000374F6B2418 /* BearyMetricKitDiagnostics.swift */; };
 		E9ACA10FDF698A9A997B73B5 /* BearyLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */; };
 		93F45F628E22C5045A1EF58F /* agree.json in Resources */ = {isa = PBXBuildFile; fileRef = DAE48A2C16A1E3B2821093EB /* agree.json */; };
 		9472B5CCFE207ADBF3F56CAB /* germany-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = E3723A3C311893D5090357E2 /* germany-poster.png */; };
@@ -1658,6 +1659,7 @@
 		9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchField.swift; sourceTree = "<group>"; };
 		B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmoteImages.swift; sourceTree = "<group>"; };
 		6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLog.swift; sourceTree = "<group>"; };
+		50F69260F53000374F6B2418 /* BearyMetricKitDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMetricKitDiagnostics.swift; sourceTree = "<group>"; };
 		DAE48A2C16A1E3B2821093EB /* agree.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/agree.json; sourceTree = "<group>"; };
 		E3723A3C311893D5090357E2 /* germany-poster.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/germany-poster.png; sourceTree = "<group>"; };
 		B80A1FE89536993709074D35 /* canada-poster.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/canada-poster.png; sourceTree = "<group>"; };
@@ -2735,6 +2737,7 @@
 				9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */,
 				B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */,
 				6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */,
+				50F69260F53000374F6B2418 /* BearyMetricKitDiagnostics.swift */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -4546,6 +4549,7 @@
 				43B946906C4ED44FAB9FAA64 /* BearyMineSearchIndex.swift in Sources */,
 				EA84A3E04072B1309A399108 /* BearyEmoteImages.swift in Sources */,
 				63A74850F3B13300C5FA8005 /* BearyLog.swift in Sources */,
+				7D9739F054DB8D8FF47F5702 /* BearyMetricKitDiagnostics.swift in Sources */,
 				3AA12B2885B64262BB5A9AD8 /* BearySoundPlayer.swift in Sources */,
 				AEA9D9D3FBCB5ACEDC623626 /* BearyProfileCoverView.swift in Sources */,
 				A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */,
