@@ -17,6 +17,8 @@ import UIKit
 //   4. 退役后时间线首屏／增量／分页／当日面板停读服务器列表，改读
 //      本地存档（BearyTimelineFetch／DayPanel 的 retired 分支）；
 //      MCP 新篇经队列落本地后广播刷新。
+// 无未吊销 key 时整引擎停（专家48第三批5）：不拉队列、不扫入、
+// 不轮询指令；重新加 key 后 kick 自动恢复，未退役账号届时再扫。
 // 服务端未部署时队列接口 404：本引擎静默失败、不置退役标记、
 // 时间线照旧读服务器列表——App 支可先合，服务端部署须 Li 点头。
 // 失败静默下次 kick 重试（登录／切号／回前台），不弹 toast。
@@ -47,20 +49,6 @@ final class BearyMCPInboxSync {
 
     private static func setServerListRetired(userId: Int) {
         UserDefaults.standard.set(true, forKey: retiredDefaultsKey(userId: userId))
-        UserDefaults.standard.removeObject(forKey: sweepFailureDefaultsKey(userId: userId))
-    }
-
-    // MARK: - 无 key 扫入失败退避
-
-    /// 无未吊销 key 的未退役账号扫入失败后 6 小时内不再重试：
-    /// 这类账号没在用 MCP，扫入只是收编善后，登录／回前台每次
-    /// kick 都从头分页重扫纯属空打服务器。有 key 的账号不退避
-    /// （MCP 在用，下轮 kick 照常重试）；新建 key 后 kick 即
-    /// 绕过退避。收编口径不变：不置退役标记、扫完才退役。
-    private static let sweepFailureBackoff: TimeInterval = 6 * 60 * 60
-
-    private static func sweepFailureDefaultsKey(userId: Int) -> String {
-        "beary_mcp_sweep_failure_at_\(userId)"
     }
 
     private static func hasActiveKey(userId: Int) -> Bool {
@@ -68,42 +56,20 @@ final class BearyMCPInboxSync {
             .contains { $0.revokedAt == nil }
     }
 
-    /// 当前是否落在无 key 扫入退避内（有 key／已退役恒否）。
-    private static func sweepBackoffActive(userId: Int) -> Bool {
-        guard !hasActiveKey(userId: userId),
-              !isServerListRetired(userId: userId) else { return false }
-        let failedAt = UserDefaults.standard.double(forKey: sweepFailureDefaultsKey(userId: userId))
-        guard failedAt > 0 else { return false }
-        return Date().timeIntervalSince1970 - failedAt < sweepFailureBackoff
-    }
-
-    /// 扫入链任一步失败时记退避（仅无 key 未退役账号）。
-    private static func noteSweepFailure(userId: Int) {
-        guard !hasActiveKey(userId: userId),
-              !isServerListRetired(userId: userId) else { return }
-        UserDefaults.standard.set(Date().timeIntervalSince1970,
-                                  forKey: sweepFailureDefaultsKey(userId: userId))
-    }
-
     // MARK: - 触发
 
     func kick(userId: Int) {
-        // 仅启用 MCP（本地有未吊销 key 元数据）才拉收件箱/指令；
-        // 未退役账号保留一次存量扫入（退役后非 MCP 用户不再拉）。
-        // 在其他设备新建 key 时，进 MCP 设置页刷新缓存后会再 kick。
-        let hasActiveKey = (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
-            .contains { $0.revokedAt == nil }
-        // 无未吊销 key 不启指令轮询（存量扫入照常跑完退役）；
-        // 已退役且无 key 时顺手停掉可能残留的轮询，不空 claim。
-        if hasActiveKey {
-            BearyMCPCommandSync.shared.kick(userId: userId)
-        } else {
+        // 专家48第三批5（Li 2026-12-20 定）：无未吊销 key 一律停——
+        // 不拉收件箱队列、不启指令轮询、不跑存量扫入，并清掉排队
+        // 中的待拉；重新加 key 后下一次 kick 自动恢复（设置页刷新
+        // key 列表后会 kick）。key 元数据以本机缓存为准，在其他
+        // 设备新建／吊销时进 MCP 设置页刷新缓存后生效。
+        guard Self.hasActiveKey(userId: userId) else {
             BearyMCPCommandSync.shared.stopPolling(userId: userId)
+            queue.async { [weak self] in self?.pendingKick = false }
+            return
         }
-        guard hasActiveKey || !Self.isServerListRetired(userId: userId) else { return }
-        // 无 key 未退役且刚扫入失败：退避期内不启扫入（指令轮询
-        // 上面已停）；有 key 不受退避限制。
-        guard !Self.sweepBackoffActive(userId: userId) else { return }
+        BearyMCPCommandSync.shared.kick(userId: userId)
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -139,8 +105,8 @@ final class BearyMCPInboxSync {
             guard self.pendingKick else { return }
             self.pendingKick = false
             guard let currentId = SessionManager.shared.currentUser?.id else { return }
-            // 本轮失败刚记了退避时，排队的 kick 不得绕过退避立刻重扫。
-            guard !Self.sweepBackoffActive(userId: currentId) else { return }
+            // 排队期间最后一把 key 被吊销：待拉作废，不再拉队列。
+            guard Self.hasActiveKey(userId: currentId) else { return }
             self.inFlight = true
             self.drainInbox(userId: currentId, landedAny: false)
         }
@@ -151,7 +117,10 @@ final class BearyMCPInboxSync {
     /// 拉一页未消费队列：落本地成功才 ACK；ACK 失败不回滚本地，
     /// 下轮重拉同批（seed 幂等）再 ACK。队列拉空后接存量扫入。
     private func drainInbox(userId: Int, landedAny: Bool) {
-        guard SessionManager.shared.currentUser?.id == userId else {
+        // 在途链中最后一把 key 被吊销：下一页起停拉（已落盘的
+        // 篇不回滚，未 ACK 的留在服务端队列等重新加 key）。
+        guard Self.hasActiveKey(userId: userId),
+              SessionManager.shared.currentUser?.id == userId else {
             finish(userId: userId, landedAny: landedAny)
             return
         }
@@ -161,19 +130,28 @@ final class BearyMCPInboxSync {
             case .failure(let error):
                 // 服务端未部署（404）／离线：静默，不置退役标记。
                 BearyLog.debug(tag: "BearyMCPInboxSync", "inbox list failed error=%@", error.localizedDescription)
-                Self.noteSweepFailure(userId: userId)
                 self.finish(userId: userId, landedAny: landedAny)
             case .success(let entries):
+                // 请求在途时最后一把 key 被吊销：不落盘、不 ACK，
+                // 整批留服务端队列等重新加 key。
+                guard Self.hasActiveKey(userId: userId) else {
+                    self.finish(userId: userId, landedAny: landedAny)
+                    return
+                }
                 if entries.isEmpty {
                     self.sweepLegacyIfNeeded(userId: userId, landedAny: landedAny)
                     return
                 }
                 let landedIds = self.land(entries, userId: userId)
                 guard !landedIds.isEmpty else {
-                    // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试
-                    // （无 key 账号走失败退避）。
-                    Self.noteSweepFailure(userId: userId)
+                    // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试。
                     self.finish(userId: userId, landedAny: landedAny)
+                    return
+                }
+                // 落盘期间最后一把 key 被吊销：不 ACK，服务端
+                // 队列留着等重新加 key（本地已落盘，seed 幂等）。
+                guard Self.hasActiveKey(userId: userId) else {
+                    self.finish(userId: userId, landedAny: true)
                     return
                 }
                 BearyAPI.shared.mcpInboxAck(ids: landedIds) { [weak self] ackResult in
@@ -181,7 +159,6 @@ final class BearyMCPInboxSync {
                     switch ackResult {
                     case .failure(let error):
                         BearyLog.debug(tag: "BearyMCPInboxSync", "inbox ack failed error=%@", error.localizedDescription)
-                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: true)
                     case .success:
                         // 继续拉下一页，直到队列空。
@@ -254,7 +231,8 @@ final class BearyMCPInboxSync {
     }
 
     private func sweepLegacyPage(userId: Int, before: Int?, beforeId: String?, landedAny: Bool) {
-        guard SessionManager.shared.currentUser?.id == userId else {
+        guard Self.hasActiveKey(userId: userId),
+              SessionManager.shared.currentUser?.id == userId else {
             finish(userId: userId, landedAny: landedAny)
             return
         }
@@ -263,9 +241,12 @@ final class BearyMCPInboxSync {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearyMCPInboxSync", "legacy sweep failed error=%@", error.localizedDescription)
-                Self.noteSweepFailure(userId: userId)
                 self.finish(userId: userId, landedAny: landedAny)
             case .success(let list):
+                guard Self.hasActiveKey(userId: userId) else {
+                    self.finish(userId: userId, landedAny: landedAny)
+                    return
+                }
                 let entries = list.entries ?? []
                 let landedIds = self.land(entries.map { MCPInboxItem(entry: $0) }, userId: userId)
                 let isLastPage = entries.count < 50
@@ -290,9 +271,12 @@ final class BearyMCPInboxSync {
                     if entries.isEmpty {
                         proceed()
                     } else {
-                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: landedAny)
                     }
+                    return
+                }
+                guard Self.hasActiveKey(userId: userId) else {
+                    self.finish(userId: userId, landedAny: true)
                     return
                 }
                 BearyAPI.shared.mcpInboxAck(ids: landedIds) { [weak self] ackResult in
@@ -300,7 +284,6 @@ final class BearyMCPInboxSync {
                     switch ackResult {
                     case .failure(let error):
                         BearyLog.debug(tag: "BearyMCPInboxSync", "legacy ack failed error=%@", error.localizedDescription)
-                        Self.noteSweepFailure(userId: userId)
                         self.finish(userId: userId, landedAny: true)
                     case .success:
                         proceed()
@@ -319,10 +302,11 @@ final class BearyMCPInboxSync {
 // 写类走现有本地写路径（upsert＋localOrigin＋kick .save／墓碑
 // 传播／评论 profile-assets 腿／日记本 assign）触发同步。
 //
-// 隐私口径（定版）：暗格（archived）与上锁（faceLocked）篇对
-// MCP 一律 not_found，与不存在不可区分；search／list／stats
-// 过滤暗格／上锁／回收站（restore 除外，它查回收站，但暗格／
-// 上锁的回收站条目同样 not_found）。删评论只删 MCP 建的
+// 隐私口径（定版）：仅本机（deviceOnly）、暗格（archived）与
+// 上锁（faceLocked）篇对 MCP 一律 not_found，与不存在不可
+// 区分；search／list／stats 过滤仅本机／暗格／上锁／回收站
+// （restore 除外，它查回收站，但仅本机／暗格／上锁的回收站
+// 条目同样 not_found）。删评论只删 MCP 建的
 // （uuid 以 mcp- 开头，add_comment 用指令 id 派生 uuid，
 // 跨设备可认、重试不重复建）。
 //
@@ -501,7 +485,10 @@ final class BearyMCPCommandSync {
             claimAndExecute(userId: userId)
             return
         }
-        guard SessionManager.shared.currentUser?.id == userId else {
+        // 在途批次中最后一把 key 被吊销：剩余指令停执行、不回传，
+        // 服务端租约到期后自然失效。
+        guard Self.hasActiveKey(userId: userId),
+              SessionManager.shared.currentUser?.id == userId else {
             finish(userId: userId)
             return
         }
@@ -516,6 +503,11 @@ final class BearyMCPCommandSync {
             guard let self = self else { return }
             BearyMCPCommandExecutor.execute(commandId: command.id, type: command.type,
                                             payload: command.payload, accountId: userId) { result in
+                // 执行期间最后一把 key 被吊销：结果不回传出口。
+                guard Self.hasActiveKey(userId: userId) else {
+                    self.finish(userId: userId)
+                    return
+                }
                 // 先记 executed 再回传：回传失败下轮只重发 result。
                 Self.recordExecuted(accountId: userId, commandId: command.id, result: result)
                 self.post(command: command, result: result, userId: userId) { [weak self] in
@@ -681,11 +673,14 @@ enum BearyMCPCommandExecutor {
         return nil
     }
 
-    /// 可见篇：本地全量滤暗格／上锁／示例，按 createdAt 倒序。
-    /// 回收站篇不在本地日文件里，天然不进。
+    /// 可见篇：本地全量滤仅本机／暗格／上锁／示例，按 createdAt
+    /// 倒序。回收站篇不在本地日文件里，天然不进。专家48第三批
+    /// 隐私 d（Li 2026-12-20 定）：仅本机篇与暗格／上锁同口径，
+    /// MCP 出口一律过滤，查／改／删／评论／快照全走本入口，
+    /// 计数类（books／tags／stats）同样不含。
     private static func visibleEntries(accountId: Int) -> [Entry] {
         BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { !$0.isArchived && !$0.isFaceLocked }
+            .filter { !$0.isDeviceOnly && !$0.isArchived && !$0.isFaceLocked }
             .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.id ?? "") }
             .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
     }
@@ -1044,7 +1039,7 @@ enum BearyMCPCommandExecutor {
         }
         guard let item = BearyTrashSyncStore.loadAll(accountId: accountId)?
             .first(where: { $0.id == id }),
-              !item.isVaulted, !item.isFaceLocked else {
+              !item.isDeviceOnly, !item.isVaulted, !item.isFaceLocked else {
             return notFound
         }
         var entry = item.entrySnapshot ?? entryFromTrashItem(item)

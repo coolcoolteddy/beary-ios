@@ -58,19 +58,20 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 case .success(let resp):
                     self.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
                     self.keysFailed = false
-                    // 本机刚确认有未吊销 key：补拉收件箱（其他设备
-                    // 新建 key 时本机缓存为空，靠进页刷新后 kick）。
+                    // 本机刚确认 key 态：统一 kick——有未吊销 key
+                    // 补拉收件箱／恢复轮询（其他设备新建 key 时
+                    // 本机缓存为空，靠进页刷新后 kick）；已确认无
+                    // 未吊销 key（别端吊销最后一把等）停拉队列、
+                    // 停轮询、清待拉（专家48第三批5）。
                     if let uid = SessionManager.shared.currentUser?.id {
-                        if self.keys?.contains(where: { $0.revokedAt == nil }) == true {
-                            BearyMCPInboxSync.shared.kick(userId: uid)
-                        } else {
-                            // 已确认无未吊销 key（别端吊销最后一把等）：
-                            // 停指令轮询，不空 claim。
-                            BearyMCPCommandSync.shared.stopPolling(userId: uid)
-                        }
+                        BearyMCPInboxSync.shared.kick(userId: uid)
                     }
                 case .failure:
-                    self.keysFailed = true
+                    // 本地刚确认无 key（吊销最后一把）时不被刷新
+                    // 失败盖掉，未连接明示保留。
+                    if self.keys?.isEmpty != true {
+                        self.keysFailed = true
+                    }
                 }
                 self.render()
             }
@@ -117,8 +118,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         if keysFailed {
             createDetail = NSLocalizedString("settings.security.mcp_list_failed", comment: "")
         } else if let keys = keys {
+            // 已确认一把未吊销 key 都没有：明示未连接（刚建好
+            // key 当页展示期间不算未连接）。
             createDetail = keys.isEmpty
-                ? NSLocalizedString("settings.security.mcp_empty", comment: "")
+                ? NSLocalizedString(freshKey == nil
+                    ? "settings.security.mcp_not_connected"
+                    : "settings.security.mcp_empty", comment: "")
                 : String(format: NSLocalizedString("settings.security.mcp_count", comment: ""), keys.count)
         } else {
             createDetail = nil
@@ -366,9 +371,20 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 case .success(let resp):
                     if resp.ok == true, let key = resp.key, !key.isEmpty {
                         // 完整 key 只在内存里留着、当页展示，不写盘、不记日志。
-                        BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
+                        // 元数据直接并入本机缓存并 kick：重新加 key
+                        // 立即恢复拉队列/轮询，不等列表刷新成功。
+                        var cached = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId) ?? []
+                        cached.removeAll { $0.id == resp.id }
+                        cached.append(MCPKeyItem(id: resp.id, keyPrefix: resp.keyPrefix,
+                                                 name: resp.name, createdAt: resp.createdAt,
+                                                 lastUsedAt: nil, callCount: 0,
+                                                 revokedAt: nil, scope: resp.scope))
+                        BearyMCPKeyMetadataCache.save(items: cached, accountId: BearyAPI.shared.authAccountId)
                         self.freshKey = key
                         self.render()
+                        if let uid = SessionManager.shared.currentUser?.id {
+                            BearyMCPInboxSync.shared.kick(userId: uid)
+                        }
                         self.refreshKeys()
                     } else {
                         BearyToast.show(in: self.view, message: resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
@@ -399,14 +415,35 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         switch result {
                         case .success(let resp):
                             if resp.ok == true {
-                                // 吊销的是最后一把未吊销 key：立即停
-                                // 指令轮询，不等下轮 claim 才发现。
-                                let remainingActive = (self.keys ?? [])
-                                    .contains { $0.revokedAt == nil && $0.id != id }
-                                if !remainingActive, let uid = SessionManager.shared.currentUser?.id {
-                                    BearyMCPCommandSync.shared.stopPolling(userId: uid)
+                                // 本机缓存直接写成剩余未吊销 key：
+                                // 非最后一把时不留缓存空窗误停在途
+                                // 链；最后一把时缓存为空，立即 kick
+                                // 停拉队列／停轮询／清待拉，不等刷
+                                // 新列表回来才停。
+                                let remaining = (self.keys ?? [])
+                                    .filter { $0.revokedAt == nil && $0.id != id }
+                                if self.keys != nil {
+                                    BearyMCPKeyMetadataCache.save(items: remaining, accountId: BearyAPI.shared.authAccountId)
+                                } else {
+                                    BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
                                 }
-                                BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
+                                // 本地列表同步落地：刷新失败也明示
+                                // 未连接；最后一把连刚建 key 的当页
+                                // 展示一并清掉。
+                                if self.keys != nil {
+                                    self.keys = remaining
+                                    self.keysFailed = false
+                                }
+                                // 刚建 key 当页展示与本次吊销无关
+                                // 与否无从分辨（不存 id），吊销成功
+                                // 一律清，避免已失效 key 继续展示。
+                                self.freshKey = nil
+                                if self.keys != nil, remaining.isEmpty {
+                                    if let uid = SessionManager.shared.currentUser?.id {
+                                        BearyMCPInboxSync.shared.kick(userId: uid)
+                                    }
+                                }
+                                self.render()
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
                                 self.refreshKeys()
                             } else {
