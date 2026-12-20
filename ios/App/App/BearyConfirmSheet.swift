@@ -500,6 +500,7 @@ final class BearyGroupedSheetCardView: UIView {
         spacerView.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         spacerView.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
         spacerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        BearySheetSizing.pinSpacerHeightToZeroForFitting(spacerView)
         stackView.addArrangedSubview(spacerView)
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: topAnchor),

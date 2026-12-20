@@ -884,9 +884,15 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
             buttonRow.topAnchor.constraint(equalTo: datePicker.bottomAnchor, constant: BearySpace.md),
             buttonRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             buttonRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
             doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: doneButton.style.height),
         ])
+        // 底锚等式 900＋不等式 required 兜底（ConfirmSheet 同款）：
+        // 原只有 <= 不等式，整 view fitting 欠定且公式再加
+        // padding+safe 双计，真机完成钮下多约 55 空白。
+        let buttonBottom = buttonRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
+        buttonBottom.priority = UILayoutPriority(rawValue: 900)
+        buttonBottom.isActive = true
+        buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding).isActive = true
     }
 
     override func viewDidLayoutSubviews() {
@@ -895,15 +901,17 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let preferred = CGSize(
-            width: width,
-            height: ceil(size.height) + BearySystemSheet.contentBottomPadding
-                + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
+        // 分段量高（标题＋滚轮＋完成钮）＋顶距/段距/底边距＋安全区
+        // 只计一次；不再整 view fitting 后再加 padding+safe 双计
+        // （整 view 底锚已含底边距与安全区）。底空白 8＋16＝24。
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [titleLabel, datePicker, doneButton],
+            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.sm + BearySpace.md
+                + BearySystemSheet.contentBottomPadding,
+            fallbackWidth: bearyFallbackWidth(for: view),
+            extraBottomInset: extraBottomInset
         )
-        BearySystemSheet.applyPreferredContentSize(preferred, for: self)
     }
 
     @objc private func didTapDone() {

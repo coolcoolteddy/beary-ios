@@ -18,8 +18,13 @@ import UIKit
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
 // 悬浮圆角 C 版（2026-12-20 Li 定）：留边 8、上两角 37、下两角
-// 屏幕角减留边同心，只设系统 preferredCornerRadius 单值（上 37），
-// 下两角靠系统同心，轮廓由系统宿主定；不再自绘内容／底板 mask
+// 屏幕角减留边同心。150 真机实测 preferredCornerRadius 单值被
+// 系统四角统一应用（下角也是 37、非同心 54）。先试 iOS 26
+// spc.cornerConfiguration，CI 编译证伪：UISheetPresentation
+// Controller 无此成员（第三方 skill 说法不成立）。改走系统路：
+// preferredCornerRadius=nil 让宿主同心＋presented view
+// .cornerConfiguration 非对称裁内容（见 configure）；低版本
+// 回落单值 37。不再自绘 mask
 // 与每帧清宿主裁剪（双层轮廓不一致是拖动回弹底部漏底板之源）。
 // 阴影背板 path 与点外判定同走上 37 下同心轮廓，
 // 宿主已内缩时不再二次内缩（见 FloatingShadowHandler）；
@@ -53,7 +58,7 @@ enum BearySystemSheet {
     /// 距卡片底边 16、距屏幕底 24（留边 8＋卡内 16）；无指示区
     /// 机型反向补足到同一口径。量高公式读 view.safeAreaInsets.bottom
     /// 自动跟随，进场前 extraBottomInset 传本值与进窗口后一致。
-    static let floatingBottomSafeArea: CGFloat = 16
+    static let floatingBottomSafeArea: CGFloat = BearySheetSizing.floatingBottomSafeArea
 
     /// 标准弹出：按 presenter 宽算 sheet 宽并预排一次内容高，再配系统 sheet 并 present。
     /// 调用方 show() 原有的 loadViewIfNeeded／frame／layout／updatePreferredContentSize
@@ -161,11 +166,27 @@ enum BearySystemSheet {
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
-        // 上两角 37、下两角系统同心（2026-12-20 Li 定 C 版）：只设
-        // 系统单值 37，宿主底板与内容同轮廓，不再自绘 mask／清宿主
-        // 裁剪；小屏／iPad 上角取 min(37, max(屏幕角－8, 28))。
-        // 真机验下角仍为同心值（17 Pro 为 54），若也变 37 回报再定。
-        spc.preferredCornerRadius = BearySheetChrome.cornerRadius
+        // 上两角 37、下两角屏幕同心（2026-12-20 Li 定 C 版）：
+        // 150 真机实测 preferredCornerRadius 单值四角全 37、下角
+        // 没跟屏幕同心（17 Pro 应 54＝62－8）。先试 spc.corner
+        // Configuration，CI 编译证伪无此成员。iOS 26 改走系统路：
+        // preferredCornerRadius=nil 让系统宿主按悬浮同心定轮廓，
+        // presented view 用 UIView.cornerConfiguration 非对称
+        // 裁内容（上 fixed 角值、下 containerConcentric 相对
+        // 容器同心，下限同上角值防 iPad 居中／键盘升档塌方角）
+        // ＋clipsToBounds；低版本回落现行单值 37。不自绘 mask；
+        // 阴影背板与点外 path 已是上 37 下同心，与此一致。
+        // 未真机验：下角是否真到 54 待 Li 真机看。
+        if #available(iOS 26.0, *) {
+            spc.preferredCornerRadius = nil
+            sheet.view.cornerConfiguration = .uniformEdges(
+                topRadius: .fixed(Double(BearySheetChrome.cornerRadius)),
+                bottomRadius: .containerConcentric(minimum: BearySheetChrome.cornerRadius)
+            )
+            sheet.view.clipsToBounds = true
+        } else {
+            spc.preferredCornerRadius = BearySheetChrome.cornerRadius
+        }
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
@@ -198,7 +219,7 @@ enum BearySystemSheet {
     /// （仍为窗口 34）时也不多算。手写量高公式一律走本函数，
     /// 不再各写 +safeAreaInsets.bottom+extraBottomInset。
     static func bottomSafeAreaInset(safeBottom: CGFloat, extraBottomInset: CGFloat = 0) -> CGFloat {
-        max(min(safeBottom, floatingBottomSafeArea), extraBottomInset)
+        BearySheetSizing.bottomSafeAreaInset(safeBottom: safeBottom, extraBottomInset: extraBottomInset)
     }
 
     /// 内容高量高 helper（审查批3 G组 93）：各 sheet 原逐字复制的
@@ -217,27 +238,26 @@ enum BearySystemSheet {
         bottomPadding: CGFloat = 0,
         fallbackWidth: CGFloat = 375,
         extraBottomInset: CGFloat = 0,
-        includesBottomSafeArea: Bool = true
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0
     ) {
         let width = vc.view.bounds.width > 0 ? vc.view.bounds.width : fallbackWidth
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        var height: CGFloat = 0
-        for contentView in contentViews {
-            height += ceil(contentView.systemLayoutSizeFitting(
-                target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
-            ).height)
-        }
         // 底安全区只计一次（见 bottomSafeAreaInset）：进场前 extra 与
-        // 进窗口后真实安全区二选一取大，不相加；iPad 安全区底为 0
-        // 时 extra（窗口安全区）保底，进场前后量高一致。
-        if includesBottomSafeArea {
-            height += bottomPadding + bottomSafeAreaInset(
-                safeBottom: vc.view.safeAreaInsets.bottom,
-                extraBottomInset: extraBottomInset
-            )
-        } else {
-            height += bottomPadding
-        }
+        // 进窗口后真实安全区二选一取大，不相加，extra 封顶 16；
+        // 合成走纯核 BearySheetSizing，探针断言同口径。
+        let height = BearySheetSizing.composedHeight(
+            fittingHeights: contentViews.map {
+                $0.systemLayoutSizeFitting(
+                    target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+                ).height
+            },
+            bottomPadding: bottomPadding,
+            safeBottom: vc.view.safeAreaInsets.bottom,
+            extraBottomInset: extraBottomInset,
+            includesBottomSafeArea: includesBottomSafeArea,
+            minimumHeight: minimumHeight
+        )
         let preferred = CGSize(width: width, height: height)
         if vc.preferredContentSize != preferred {
             vc.preferredContentSize = preferred
@@ -896,6 +916,7 @@ final class BearySheetCardView: UIView {
         spacerView.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         spacerView.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
         spacerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        BearySheetSizing.pinSpacerHeightToZeroForFitting(spacerView)
         stackView.addArrangedSubview(spacerView)
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: topAnchor),

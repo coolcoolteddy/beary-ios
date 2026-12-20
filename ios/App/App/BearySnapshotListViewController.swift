@@ -188,7 +188,13 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             lastMeasuredSafeAreaBottom = safeBottom
             lastFittingHeight = fittingHeight
         }
-        let height = ceil(fittingHeight) + extraBottomInset
+        // 整 view fitting 已含底边距＋当前安全区，只补差额去双计
+        // （原 +extra 裸加：进场前多一份、压区未生效多约 18）。
+        let height = BearySheetSizing.wholeViewHeight(
+            fittingHeight: fittingHeight,
+            safeBottom: safeBottom,
+            extraBottomInset: extraBottomInset
+        )
         let preferred = CGSize(width: width, height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred

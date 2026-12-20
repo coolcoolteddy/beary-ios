@@ -1013,8 +1013,14 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             contentStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.xxl),
             contentStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xxl),
             contentStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xxl),
-            contentStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            contentStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
+        // 底锚等式 900（原只有 <= 不等式，量高欠定，高度扫查 A 类）：
+        // detent 偏高先断本条、余高落栈下方；不等式 required 兜底
+        // 封顶压短时内容不溢出。底空白 8＋安全区 16＝24 统一口径。
+        let stackBottom = contentStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
+        stackBottom.priority = UILayoutPriority(rawValue: 900)
+        stackBottom.isActive = true
         applyState(.idle, animated: false)
     }
 
@@ -1036,12 +1042,18 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        // bottomPadding＝顶距 xxl 24＋底边距 8，底空白 8＋16＝24
+        // （原 xxxl+sm 含底距 16，底空白 32）。录好了加防塌下限
+        // 208（顶 24＋标题约 24＋距 16＋播放卡 56＋距 16＋转文字
+        // 48＋底空白 24）：过渡期量到塌陷值不自锁成一条，真机
+        // 实测塌到约 55 只剩标题；内容真高超过下限时下限不生效。
         BearySystemSheet.applyFittingContentSize(
             for: self,
             contentViews: [contentStack],
-            bottomPadding: BearySpace.xxxl + BearySpace.sm,
+            bottomPadding: BearySpace.xxxl,
             fallbackWidth: bearyFallbackWidth(for: view),
-            extraBottomInset: extraBottomInset
+            extraBottomInset: extraBottomInset,
+            minimumHeight: state == .recorded ? 208 : 0
         )
     }
 
@@ -1104,12 +1116,28 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
                 view.transform = CGAffineTransform(translationX: 0, y: 10)
             }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                           options: [.beginFromCurrentState, .curveEaseOut]) {
+                           options: [.beginFromCurrentState, .curveEaseOut], animations: {
                 apply()
                 for (view, visible) in visibility where visible {
                     view.transform = .identity
                 }
-            }
+            }, completion: { [weak self] _ in
+                // 动画被打断／状态连切时 alpha 可能卡在 0（真机待录
+                // 开始钮占位在不渲染、录音中勾钮不见）：完成回调里
+                // 按当前状态强制复位可见元素 alpha/transform；
+                // 状态已切走则由新状态的动画负责，不回写旧态。
+                guard let self = self, self.state == newState else { return }
+                for (view, visible) in visibility {
+                    view.isHidden = !visible
+                    view.alpha = visible ? 1 : 0
+                    view.transform = .identity
+                }
+                if newState == .recorded {
+                    self.curveView.isHidden = true
+                    self.curveView.alpha = 0
+                }
+                self.updatePreferredContentSize()
+            })
         } else {
             apply()
         }
@@ -1125,7 +1153,12 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
                     self.curveView.alpha = 0
                     self.view.layoutIfNeeded()
                 }, completion: { _ in
-                    if self.state == .recorded { self.curveView.isHidden = true }
+                    if self.state == .recorded {
+                        self.curveView.isHidden = true
+                        // 曲线塌完＋播放卡装好后再量一次高，detent
+                        // 不停在过渡值（录好了塌陷自锁的一源）。
+                        self.updatePreferredContentSize()
+                    }
                 })
             } else {
                 curveHeightConstraint?.constant = 0

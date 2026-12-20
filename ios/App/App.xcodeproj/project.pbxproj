@@ -27,6 +27,8 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */; };
 		66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */; };
+		80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */; };
+		22CFA4B76B540A3E6B73598C /* BearySheetSizing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C8975D01F92CEEA3A3063C0 /* BearySheetSizing.swift */; };
 		BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */; };
 		EE8168E1B5225DD7E3877F3B /* BearySyncTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
@@ -265,6 +267,7 @@
 		0AB2478FB89FB409A51E5805 /* BearyWelcomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F2C1A64681FC633E99FA3B /* BearyWelcomeViewController.swift */; };
 		F979D3EE52A27AE060332DC8 /* BearyEmailLoginViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4540A1D823AA0AFDA5B45CBB /* BearyEmailLoginViewController.swift */; };
 		5D6F18761DD3B28F41958D12 /* BearySystemSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAE54C35FF157208366CA9B /* BearySystemSheet.swift */; };
+		B47035047D3A044BEE8436ED /* BearySheetSizing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C8975D01F92CEEA3A3063C0 /* BearySheetSizing.swift */; };
 		0C4CF66727BD4C9EB76E5AF5 /* BearyConfirmSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0F6F931D804131979C0AED /* BearyConfirmSheet.swift */; };
 		8C1ECC38A4D24D059CA83AF7 /* BearyAnnouncementCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4119D2276143AC8EAC333C /* BearyAnnouncementCenter.swift */; };
 		749D3FB8B446615400722F30 /* BearyForceUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3678651605B093A75AF8120 /* BearyForceUpdate.swift */; };
@@ -1207,6 +1210,7 @@
 		AC443416658B407AACC3B8BA /* BearyCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCoreTests.swift; sourceTree = "<group>"; };
 		D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBottomTabBarTests.swift; sourceTree = "<group>"; };
+		5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySheetSizingProbeTests.swift; sourceTree = "<group>"; };
 		8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncTestHelpers.swift; sourceTree = "<group>"; };
 		59B3786A24FEFF632E1621F3 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = WebKit.framework; sourceTree = SDKROOT; };
 		1184567EDCC8BB2976BDBED4 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = XCTest.framework; sourceTree = SDKROOT; };
@@ -1396,6 +1400,7 @@
 		61F2C1A64681FC633E99FA3B /* BearyWelcomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWelcomeViewController.swift; sourceTree = "<group>"; };
 		4540A1D823AA0AFDA5B45CBB /* BearyEmailLoginViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmailLoginViewController.swift; sourceTree = "<group>"; };
 		FDAE54C35FF157208366CA9B /* BearySystemSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySystemSheet.swift; sourceTree = "<group>"; };
+		4C8975D01F92CEEA3A3063C0 /* BearySheetSizing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySheetSizing.swift; sourceTree = "<group>"; };
 		3C0F6F931D804131979C0AED /* BearyConfirmSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyConfirmSheet.swift; sourceTree = "<group>"; };
 		AA4119D2276143AC8EAC333C /* BearyAnnouncementCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnouncementCenter.swift; sourceTree = "<group>"; };
 		C3678651605B093A75AF8120 /* BearyForceUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyForceUpdate.swift; sourceTree = "<group>"; };
@@ -2480,6 +2485,7 @@
 				61F2C1A64681FC633E99FA3B /* BearyWelcomeViewController.swift */,
 				4540A1D823AA0AFDA5B45CBB /* BearyEmailLoginViewController.swift */,
 				FDAE54C35FF157208366CA9B /* BearySystemSheet.swift */,
+				4C8975D01F92CEEA3A3063C0 /* BearySheetSizing.swift */,
 				3C0F6F931D804131979C0AED /* BearyConfirmSheet.swift */,
 				AA4119D2276143AC8EAC333C /* BearyAnnouncementCenter.swift */,
 				C3678651605B093A75AF8120 /* BearyForceUpdate.swift */,
@@ -3325,6 +3331,7 @@
 			children = (
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
 				D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */,
+				5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */,
 				0FE0A909F841D088EFA83C13 /* BearySyncEncryptionTransportTests.swift */,
 				8974385353F0483D1744DE60 /* BearySyncEncryptionTests.swift */,
 				BD0589967ACD8229095F054C /* BearyProfileAssetsSyncTests.swift */,
@@ -4285,6 +4292,7 @@
 				0AB2478FB89FB409A51E5805 /* BearyWelcomeViewController.swift in Sources */,
 				F979D3EE52A27AE060332DC8 /* BearyEmailLoginViewController.swift in Sources */,
 				5D6F18761DD3B28F41958D12 /* BearySystemSheet.swift in Sources */,
+				B47035047D3A044BEE8436ED /* BearySheetSizing.swift in Sources */,
 				0C4CF66727BD4C9EB76E5AF5 /* BearyConfirmSheet.swift in Sources */,
 				8C1ECC38A4D24D059CA83AF7 /* BearyAnnouncementCenter.swift in Sources */,
 				749D3FB8B446615400722F30 /* BearyForceUpdate.swift in Sources */,
@@ -4554,6 +4562,8 @@
 			files = (
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
 				66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */,
+				80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */,
+				22CFA4B76B540A3E6B73598C /* BearySheetSizing.swift in Sources */,
 				FEEADEB472BA8FF080C7267F /* BearySyncEncryptionTransportTests.swift in Sources */,
 				00E697F243B19A40C0587F22 /* BearySyncEncryptionTests.swift in Sources */,
 				49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */,
