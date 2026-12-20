@@ -37,14 +37,17 @@ enum BearyPlusGate {
     /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
     static let openAllFeaturesForLaunch = false
 
-    /// 测试版判定：Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
-    /// （beta／缺失）即测试版。渠道由构建配置注入、不要手改 Info.plist：pbxproj
-    /// 默认 beta（本地／模拟器／侧载），codemagic ios-appstore 打包时命令行注入
-    /// appstore（App Store 分发链路，含经 ASC 上传的 TestFlight 包），打包后
-    /// tools/check-distribution-channel.py 断言产物渠道，不符打包直接失败
-    ///（2026-12-19，防忘改 beta 发错版）。
+    /// 测试版判定：渠道非 appstore（beta／缺失，本地／模拟器／侧载）即测试版；
+    /// 渠道 appstore 是 App Store 分发链路、同一构建先经 ASC 上 TestFlight 再上
+    /// 商店（二进制不变，2026-12-19 渠道断言口径），光看渠道分不出 TF 与商店版——
+    /// 150 包因此把 TF 判成商店版、开发者模式入口恒关（2026-12-20 Li 真机反馈）。
+    /// appstore 渠道再看收据：TF 的收据是 sandboxReceipt，商店版是 receipt。
+    /// 渠道由构建配置注入、不要手改 Info.plist；打包后
+    /// tools/check-distribution-channel.py 断言产物渠道，不符打包直接失败。
     static var isTestFlight: Bool {
-        (Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String) != "appstore"
+        let channel = Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String
+        if channel != "appstore" { return true }
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
     }
 
     /// 真实 Plus（三态）：true 已确认是 Plus；false 已确认不是；
