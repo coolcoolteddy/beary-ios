@@ -267,7 +267,9 @@ extension BearySettingsViewController {
     /// 返回删失败的条目数（0 为全清）。UserDefaults 只清日记相关
     /// 键，账号/会员/设置键不动。共享媒体目录（icloud-media，
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
-    private static func clearSingleBucketLocalData() -> Int {
+    /// D22 指纹门「清空本地再拉」复用同一清除口径（SceneDelegate
+    /// 调用），故不 private；清除范围与设置页入口完全一致。
+    static func clearSingleBucketLocalData() -> Int {
         var failures = 0
         let filePrefixes = [
             "beary_entry_sync_-1",

@@ -26,12 +26,16 @@ final class BearyCloudKitSyncTests: XCTestCase {
         BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
         BearyEntrySync.shared.testTransportOverride = nil
         UserDefaults.standard.removeObject(forKey: "beary.icloudSync.enabled")
+        BearyICloudAccountGate.resetForTests()
+        BearyICloudAccountGate.onGateNeeded = nil
     }
 
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
         BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
         UserDefaults.standard.removeObject(forKey: "beary.icloudSync.enabled")
+        BearyICloudAccountGate.resetForTests()
+        BearyICloudAccountGate.onGateNeeded = nil
         SessionManager.shared.currentUser = nil
         super.tearDown()
     }
@@ -75,6 +79,84 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertEqual(BearySyncRouter.epoch(for: .iCloud), BearySyncRouter.iCloudEpoch)
         XCTAssertEqual(BearySyncRouter.epoch(for: .lan), BearySyncRouter.lanEpoch)
         XCTAssertEqual(BearySyncRouter.epoch(for: .cloud), BearyAPI.shared.authEpoch)
+    }
+
+    // MARK: - Account fingerprint gate (D22, pure logic, no CloudKit)
+
+    func testAccountGateDecision() {
+        // 从未记过指纹（新装／升级首跑）以当前账号为基线，不弹；
+        // 对得上放行；对不上即换账号，停同步确认。
+        XCTAssertEqual(
+            BearyICloudAccountGate.decision(stored: nil, current: "abc"),
+            .baseline)
+        XCTAssertEqual(
+            BearyICloudAccountGate.decision(stored: "", current: "abc"),
+            .baseline)
+        XCTAssertEqual(
+            BearyICloudAccountGate.decision(stored: "abc", current: "abc"),
+            .matched)
+        XCTAssertEqual(
+            BearyICloudAccountGate.decision(stored: "abc", current: "xyz"),
+            .changed)
+    }
+
+    func testAccountGateFingerprintIsHashNotRawId() {
+        let fingerprint = BearyICloudAccountGate.fingerprint(
+            userRecordName: "_0123456789abcdef")
+        XCTAssertEqual(fingerprint.count, 64)
+        XCTAssertTrue(BearyCloudKitSync.isContentHash(fingerprint))
+        XCTAssertFalse(fingerprint.contains("0123456789abcdef"))
+        XCTAssertEqual(
+            fingerprint,
+            BearyICloudAccountGate.fingerprint(
+                userRecordName: "_0123456789abcdef"))
+        XCTAssertNotEqual(
+            fingerprint,
+            BearyICloudAccountGate.fingerprint(userRecordName: "_other"))
+    }
+
+    func testZoneMissingGateMatrix() {
+        // 本机无日记、区从未建过：新装首同步直接建区，不弹。
+        XCTAssertFalse(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: false))
+        // 本机有日记而当前账号无区：首次上传（含暗格）先确认。
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: true))
+        // 区曾经存在被删：本机空了也不自动重建，先确认。
+        BearyICloudAccountGate.noteZoneReady()
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: false))
+        // 用户确认继续后允许重建；重建就绪后恢复删区判定。
+        BearyICloudAccountGate.notePending(
+            reason: .zoneDeleted, currentFingerprint: "fp-current")
+        BearyICloudAccountGate.acceptCurrentAccount()
+        XCTAssertFalse(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: true))
+        XCTAssertEqual(BearyICloudAccountGate.storedFingerprint, "fp-current")
+        XCTAssertFalse(BearyICloudAccountGate.isPending)
+        BearyICloudAccountGate.noteZoneReady()
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: false))
+    }
+
+    func testAccountGatePendingBlocksAvailabilityAndLocalOnlyKeepsFingerprint() {
+        BearyICloudAccountGate.recordBaseline("fp-old")
+        BearyICloudAccountGate.notePending(
+            reason: .accountChanged, currentFingerprint: "fp-new")
+        XCTAssertTrue(BearyICloudAccountGate.isPending)
+        XCTAssertEqual(BearyICloudAccountGate.pendingReason, .accountChanged)
+        // 待确认时整路不可用（选路不走 iCloud）。
+        let transport = BearyCloudKitSync(accountId: accountId)
+        XCTAssertFalse(transport.isAvailable)
+        // 选仅本地只清待确认：指纹保留旧账号，日后重开再检出。
+        BearyICloudAccountGate.dismissPending()
+        XCTAssertFalse(BearyICloudAccountGate.isPending)
+        XCTAssertEqual(BearyICloudAccountGate.storedFingerprint, "fp-old")
+        XCTAssertEqual(
+            BearyICloudAccountGate.decision(
+                stored: BearyICloudAccountGate.storedFingerprint,
+                current: "fp-new"),
+            .changed)
     }
 
     // MARK: - Device-only gate (never leaves the device)

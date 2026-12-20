@@ -52,6 +52,146 @@ import Foundation
 // 走；测试里 token 为 nil，refreshAvailability 在探针前即返回。
 // SecTask* 在 iOS target 下编译不过，绝不用；CKContainer.default()
 // 测试里是 nil，一律显式 identifier。
+//
+// 账号指纹门（D22，Li 2026-12-20 批准）：记当前 iCloud 账号指纹
+// （userRecordID 的 SHA-256，不存原文）。换 Apple ID 后指纹对不上、
+// 或之前同步过的 zone 被删（系统设置里删 iCloud 数据），一律停同步
+// 弹确认（继续同步到新账号／仅本地／清空本地再拉），确认前不推不拉、
+// 不重建 zone——旧日记（含暗格）不无确认进新账号，删掉的云端数据
+// 不被本机推回。门控判定在 BearyICloudAccountGate，探针与
+// ensureEngine 双路把关（探针管可用性与弹窗，ensureEngine 是硬门，
+// 直达调用也绕不过）。
+
+/// iCloud 账号指纹门（D22）：纯判定＋持久标记＋待确认态。
+/// 指纹与 zone 标记只存 UserDefaults（本机偏好，不漫游、不上云）；
+/// 待确认态只活内存——没确认就杀进程，下次启动探针凭指纹对不上／
+/// zone 仍缺失重新检出，不靠落盘记「弹过没」。
+enum BearyICloudAccountGate {
+
+    enum Reason: Equatable {
+        /// 从未记过指纹而本机已有日记（升级首跑／首次开启同步）：
+        /// 无法证明当前账号就是之前同步的账号，先确认再记基线，
+        /// 不把旧日记默默推入可能已换掉的账号。
+        case firstSync
+        /// 换了 Apple ID：本机数据还没进新账号。
+        case accountChanged
+        /// 之前同步过的 zone 不在了（删 iCloud 数据），或本机有
+        /// 日记而当前账号里没有同步区（首次同步同口径确认）。
+        case zoneDeleted
+    }
+
+    enum Decision: Equatable {
+        /// 从未记过指纹（新装／升级首跑）：以当前账号为基线，不弹。
+        case baseline
+        case matched
+        case changed
+    }
+
+    private static let fingerprintKey = "beary.icloudSync.accountFingerprint"
+    private static let zoneKnownKey = "beary.icloudSync.zoneKnown"
+    private static let zoneRecreateApprovedKey = "beary.icloudSync.zoneRecreateApproved"
+
+    /// userRecordName 只进哈希、不落盘原文：指纹对得上即可，
+    /// 本机不留可关联到 Apple ID 的标识。
+    static func fingerprint(userRecordName: String) -> String {
+        SHA256.hash(data: Data(userRecordName.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func decision(stored: String?, current: String) -> Decision {
+        guard let stored, !stored.isEmpty else { return .baseline }
+        return stored == current ? .matched : .changed
+    }
+
+    static var storedFingerprint: String? {
+        UserDefaults.standard.string(forKey: fingerprintKey)
+    }
+
+    /// zone 曾经存在过（建过／拉到过）：之后 zone 缺失即判定
+    /// 被删，不自动重建。用户确认继续后清掉，待重建成功再记。
+    static var zoneKnown: Bool {
+        get { UserDefaults.standard.bool(forKey: zoneKnownKey) }
+        set { UserDefaults.standard.set(newValue, forKey: zoneKnownKey) }
+    }
+
+    /// 用户已确认把本机数据同步到当前账号、允许建 zone 的一次性
+    /// 许可：确认后杀进程、还没建区，下次启动不重复弹。zone
+    /// 就绪即清（noteZoneReady）。
+    static var zoneRecreateApproved: Bool {
+        get { UserDefaults.standard.bool(forKey: zoneRecreateApprovedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: zoneRecreateApprovedKey) }
+    }
+
+    /// zone 缺失是否要停同步确认：曾经有区被删、或本机已有日记
+    /// 而当前账号无区（首次上传含暗格，先确认），都要弹；本机
+    /// 无日记的新装直接建区，不打扰。已确认重建的不再弹。
+    static func zoneMissingNeedsGate(localHasEntries: Bool) -> Bool {
+        !zoneRecreateApproved && (zoneKnown || localHasEntries)
+    }
+
+    static func noteZoneReady() {
+        zoneKnown = true
+        zoneRecreateApproved = false
+    }
+
+    // MARK: - 待确认态（内存）
+
+    private static let lock = NSLock()
+    private static var pending: (reason: Reason, currentFingerprint: String?)?
+
+    /// 弹窗钩子：SceneDelegate 注册（本文件在测试 target 里，
+    /// 不能直引用 App target 的确认 sheet）。主线程回调。
+    static var onGateNeeded: ((Reason) -> Void)?
+
+    static var pendingReason: Reason? {
+        lock.withLock { pending?.reason }
+    }
+
+    static var isPending: Bool { pendingReason != nil }
+
+    /// 记待确认并通知弹窗层。重复检出也照常通知：弹窗层自己
+    /// 防重弹（已弹出／本次前台已划掉不弹），关开关再重开时
+    /// 靠这次通知把弹窗递回来，不等下次回前台。
+    static func notePending(reason: Reason, currentFingerprint: String?) {
+        lock.withLock { pending = (reason, currentFingerprint) }
+        let hook = onGateNeeded
+        DispatchQueue.main.async { hook?(reason) }
+    }
+
+    /// 用户确认继续同步到当前账号（或清空本地后拉当前账号）：
+    /// 指纹更新为当前账号，允许建 zone，待确认清除。
+    static func acceptCurrentAccount() {
+        let current = lock.withLock { () -> String? in
+            let current = pending?.currentFingerprint
+            pending = nil
+            return current
+        }
+        if let current, !current.isEmpty {
+            UserDefaults.standard.set(current, forKey: fingerprintKey)
+        }
+        zoneKnown = false
+        zoneRecreateApproved = true
+    }
+
+    /// 用户选仅本地：只清待确认态，指纹与 zone 标记原样保留——
+    /// 日后重新打开 iCloud 开关，探针重新检出、再弹确认。
+    static func dismissPending() {
+        lock.withLock { pending = nil }
+    }
+
+    /// 首次记基线（新装／升级首跑）：当前账号即同步账号。
+    static func recordBaseline(_ fingerprint: String) {
+        UserDefaults.standard.set(fingerprint, forKey: fingerprintKey)
+    }
+
+    /// 单测清理：指纹／zone 标记／待确认态全清。
+    static func resetForTests() {
+        UserDefaults.standard.removeObject(forKey: fingerprintKey)
+        UserDefaults.standard.removeObject(forKey: zoneKnownKey)
+        UserDefaults.standard.removeObject(forKey: zoneRecreateApprovedKey)
+        lock.withLock { pending = nil }
+    }
+}
 
 final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
@@ -87,7 +227,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     var onAccountChange: (() -> Void)?
 
     var isAvailable: Bool {
-        Self.isEnabled && accountUsable
+        // 指纹门待确认时整路不可用：选路走 LAN／本地，不推不拉。
+        Self.isEnabled && accountUsable && !BearyICloudAccountGate.isPending
     }
 
     init(accountId: Int) {
@@ -104,25 +245,123 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         set { stateLock.withLock { _accountUsable = newValue } }
     }
 
+    /// 探针节流：在途一支、20 秒内不重复探（选路每轮 kick 都可能
+    /// 来问不可用原因，探针是三次 CloudKit 往返，不许连发）。
+    private var probeInFlight = false
+    private var lastProbeStartedAt: Date?
+
     /// 探针：无 iCloud 账号（ubiquityIdentityToken 为 nil）即不可用，
-    /// 不调任何 CloudKit API；有 token 才问 accountStatus。
-    /// 只在变不可用 -> 可用时回调一次 onAvailabilityChanged。
+    /// 不调任何 CloudKit API；有 token 才依次问 accountStatus、
+    /// 账号指纹（userRecordID）与 zone 是否还在（D22 指纹门）。
+    /// 指纹对不上／zone 被删即停同步弹确认（notePending），探针
+    /// 不把本路标可用。只在变不可用 -> 可用时回调一次
+    /// onAvailabilityChanged。探针失败（离线等）标不可用，下一轮
+    /// kick 经路由层重探（节流内跳过）。
     func refreshAvailability() {
         guard FileManager.default.ubiquityIdentityToken != nil else {
             accountUsable = false
             return
         }
-        CKContainer(identifier: Self.containerIdentifier).accountStatus { [weak self] status, _ in
-            let usable = (status == .available)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let was = self.accountUsable
-                self.accountUsable = usable
-                if usable && !was {
-                    self.onAvailabilityChanged?(true)
+        let shouldProbe = stateLock.withLock { () -> Bool in
+            if probeInFlight { return false }
+            if let last = lastProbeStartedAt,
+               Date().timeIntervalSince(last) < 20 { return false }
+            probeInFlight = true
+            lastProbeStartedAt = Date()
+            return true
+        }
+        guard shouldProbe else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let usable = await self.probeAccountGate()
+            let was = self.accountUsable
+            self.stateLock.withLock { self.probeInFlight = false }
+            self.accountUsable = usable
+            if usable && !was {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onAvailabilityChanged?(true)
                 }
             }
         }
+    }
+
+    /// 探针主体（D22）：账号可用、指纹对得上、zone 还在（或本机
+    /// 无日记可直接建区）才算本路可用。检出换账号／删区时记
+    /// 待确认并回 false——弹窗由 notePending 钩子触发。
+    private func probeAccountGate() async -> Bool {
+        let container = CKContainer(identifier: Self.containerIdentifier)
+        guard (try? await container.accountStatus()) == .available,
+              let userRecordID = try? await container.userRecordID() else {
+            return false
+        }
+        let current = BearyICloudAccountGate.fingerprint(
+            userRecordName: userRecordID.recordName)
+        switch BearyICloudAccountGate.decision(
+            stored: BearyICloudAccountGate.storedFingerprint, current: current) {
+        case .changed:
+            BearyICloudAccountGate.notePending(
+                reason: .accountChanged, currentFingerprint: current)
+            return false
+        case .baseline:
+            // 本机已有日记而从未记指纹（升级首跑／首次开启）：
+            // 先确认当前账号再记基线，不默默把旧日记推入可能
+            // 已换掉的账号；本机为空才静默记基线。
+            if localHasEntries() {
+                BearyICloudAccountGate.notePending(
+                    reason: .firstSync, currentFingerprint: current)
+                return false
+            }
+            BearyICloudAccountGate.recordBaseline(current)
+        case .matched:
+            break
+        }
+        do {
+            _ = try await container.privateCloudDatabase.recordZone(
+                for: BearyCloudKitRecord.zoneID())
+            BearyICloudAccountGate.noteZoneReady()
+            return true
+        } catch {
+            guard Self.isZoneMissingOnFetch(error) else { return false }
+            if BearyICloudAccountGate.zoneMissingNeedsGate(
+                localHasEntries: localHasEntries()) {
+                BearyICloudAccountGate.notePending(
+                    reason: .zoneDeleted, currentFingerprint: current)
+                return false
+            }
+            // 本机无日记、当前账号无区：新装首同步，ensureEngine 建区。
+            return true
+        }
+    }
+
+    /// 本机是否有日记（指纹门判定用）：读失败按有处理——宁可
+    /// 多弹一次确认，不把读不出的本机数据当空桶放行上传。
+    private func localHasEntries() -> Bool {
+        guard let entries = BearyEntrySyncStore.loadReadableEntries(
+            accountId: accountId) else { return true }
+        return !entries.isEmpty
+    }
+
+    /// zone 不存在类错误（被删／从未建）：与网络失败分开判，
+    /// 只有这类才进指纹门的删区分支。
+    private static func isZoneMissing(_ error: Error) -> Bool {
+        guard let code = (error as? CKError)?.code else { return false }
+        return code == .zoneNotFound || code == .userDeletedZone
+    }
+
+    /// 按 ID 读 zone 时区不存在的错误码与 fetch／send 不同，
+    /// 可能报 unknownItem；只在 recordZone 读路径放宽认这一码，
+    /// 其余路径 unknownItem 仍按普通失败走，不误判删区。
+    private static func isZoneMissingOnFetch(_ error: Error) -> Bool {
+        if isZoneMissing(error) { return true }
+        return (error as? CKError)?.code == .unknownItem
+    }
+
+    /// 指纹门待确认错误：轮次按失败收尾、不删本地数据；弹窗已由
+    /// notePending 触发，这里只负责把本轮挡下。
+    private static func accountGateError() -> NSError {
+        NSError(domain: "BearyCloudKitSync", code: 1,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "iCloud sync paused pending account confirmation"])
     }
 
     /// 停掉引擎、清空镜像与待发集。Apple ID 变更与路由层丢弃时调用；
@@ -763,28 +1002,108 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     /// 引擎就绪（懒建、token 门控）：无 iCloud 账号时抛 .network，调用方
-    /// 按失败走（轮次放弃，不删本地数据）。zone 只建一次；建 zone 失败
-    /// 不抛——后续 fetch 会把真实错误（zone 不存在等）报出来。
+    /// 按失败走（轮次放弃，不删本地数据）。建引擎前先过指纹门
+    /// （verifyAccountGate，D22）：换账号／删区未确认时抛错挡下，
+    /// 不建引擎、不重建 zone——直达调用（远端副本删除等）同样
+    /// 绕不过。zone 只在指纹门放行后建（新装／用户已确认）。
     private func ensureEngine() async throws {
-        if stateLock.withLock({ engine }) != nil { return }
+        if stateLock.withLock({ engine }) != nil {
+            // 引擎已建但指纹门后来挂起（删区事件等）：照样挡下，
+            // 不许借已建引擎继续推拉。
+            if BearyICloudAccountGate.isPending {
+                throw Self.accountGateError()
+            }
+            return
+        }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             throw APIError.network(Self.noICloudError())
         }
-        let database = CKContainer(identifier: Self.containerIdentifier).privateCloudDatabase
+        let container = CKContainer(identifier: Self.containerIdentifier)
+        try await verifyAccountGate(container: container)
+        let database = container.privateCloudDatabase
         let created = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: nil, delegate: self))
         stateLock.withLock {
             engine = created
+            engineZoneReady = true
             reannouncePendingLocked()
         }
-        if !stateLock.withLock({ engineZoneReady }) {
-            do {
-                _ = try await database.save(CKRecordZone(zoneName: Self.zoneName))
-                stateLock.withLock { engineZoneReady = true }
-            } catch {
-                BearyLog.debug(tag: "BearyCloudKitSync", "create zone failed: %@", error.localizedDescription)
+        restorePendingFromOutbox()
+    }
+
+    /// 指纹门硬校验（D22，ensureEngine 建引擎前必过）：指纹对不上
+    /// 抛错并记待确认；zone 缺失时只有本机无日记或用户已确认
+    /// 重建才建区，其余记待确认抛错——删掉的 iCloud 数据不被
+    /// 自动重建推回，旧日记不无确认进新账号。探针已检出的
+    /// 待确认在这里同样挡下（不重复弹）。
+    private func verifyAccountGate(container: CKContainer) async throws {
+        if BearyICloudAccountGate.isPending {
+            throw Self.accountGateError()
+        }
+        let userRecordID = try await container.userRecordID()
+        let current = BearyICloudAccountGate.fingerprint(
+            userRecordName: userRecordID.recordName)
+        switch BearyICloudAccountGate.decision(
+            stored: BearyICloudAccountGate.storedFingerprint, current: current) {
+        case .changed:
+            BearyICloudAccountGate.notePending(
+                reason: .accountChanged, currentFingerprint: current)
+            throw Self.accountGateError()
+        case .baseline:
+            if localHasEntries() {
+                BearyICloudAccountGate.notePending(
+                    reason: .firstSync, currentFingerprint: current)
+                throw Self.accountGateError()
+            }
+            BearyICloudAccountGate.recordBaseline(current)
+        case .matched:
+            break
+        }
+        let database = container.privateCloudDatabase
+        do {
+            _ = try await database.recordZone(for: BearyCloudKitRecord.zoneID())
+            BearyICloudAccountGate.noteZoneReady()
+        } catch {
+            guard Self.isZoneMissingOnFetch(error) else { throw error }
+            guard !BearyICloudAccountGate.zoneMissingNeedsGate(
+                localHasEntries: localHasEntries()) else {
+                BearyICloudAccountGate.notePending(
+                    reason: .zoneDeleted, currentFingerprint: current)
+                throw Self.accountGateError()
+            }
+            _ = try await database.save(CKRecordZone(zoneName: Self.zoneName))
+            BearyICloudAccountGate.noteZoneReady()
+        }
+    }
+
+    /// 引擎运行中 zone 被删（fetch／send 报 zoneNotFound／
+    /// userDeletedZone）：记待确认、停引擎，下一轮探针／
+    /// ensureEngine 不自动重建，等用户在确认弹窗里选。
+    private func noteZoneDeletedWhileRunning() {
+        stop()
+        // 先核指纹再定原因：换号后新账号无区也会报 zone 缺失，
+        // 那是换账号不是删区，文案与后续确认不能记错。取不到
+        // 当前指纹时按删区记（accept 存的是旧指纹，随后探针
+        // 对不上会再按换账号弹一次，安全不漏）。
+        Task {
+            let container = CKContainer(identifier: Self.containerIdentifier)
+            if let userRecordID = try? await container.userRecordID() {
+                let current = BearyICloudAccountGate.fingerprint(
+                    userRecordName: userRecordID.recordName)
+                if BearyICloudAccountGate.decision(
+                    stored: BearyICloudAccountGate.storedFingerprint,
+                    current: current) == .changed {
+                    BearyICloudAccountGate.notePending(
+                        reason: .accountChanged, currentFingerprint: current)
+                    return
+                }
+                BearyICloudAccountGate.notePending(
+                    reason: .zoneDeleted, currentFingerprint: current)
+            } else {
+                BearyICloudAccountGate.notePending(
+                    reason: .zoneDeleted,
+                    currentFingerprint: BearyICloudAccountGate.storedFingerprint)
             }
         }
-        restorePendingFromOutbox()
     }
 
     /// 按持久 outbox 恢复待发集（本地化批2支5，重启恢复）：
@@ -908,7 +1227,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             try requireEncryptionKeyForPendingSaves()
             // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
             stateLock.withLock { lastSendErrors = [:] }
-            try await engine.sendChanges()
+            do {
+                try await engine.sendChanges()
+            } catch {
+                if Self.isZoneMissing(error) { noteZoneDeletedWhileRunning() }
+                throw error
+            }
             if let error = stateLock.withLock({ lastSendErrors.values.first }) {
                 throw error
             }
@@ -949,7 +1273,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private func pullLatestOnce() async throws {
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { return }
-        try await engine.fetchChanges()
+        do {
+            try await engine.fetchChanges()
+        } catch {
+            if Self.isZoneMissing(error) { noteZoneDeletedWhileRunning() }
+            throw error
+        }
         stateLock.withLock { didPullOnce = true }
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
@@ -2869,11 +3198,19 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             stop()
             let hook = onAccountChange
             DispatchQueue.main.async { hook?() }
-        case .stateUpdate, .fetchedDatabaseChanges, .sentDatabaseChanges,
+        case .fetchedDatabaseChanges(let changes):
+            // D22：同步区被删（系统设置删 iCloud 数据）即停同步
+            // 弹确认，不等下一轮 fetch 报错、更不自动重建推回。
+            if changes.deletions.contains(where: {
+                $0.zoneID.zoneName == Self.zoneName
+            }) {
+                noteZoneDeletedWhileRunning()
+            }
+        case .stateUpdate, .sentDatabaseChanges,
              .willFetchChanges, .didFetchChanges, .willSendChanges, .didSendChanges,
              .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
             // stateSerialization 不落盘（待发集靠 outbox 恢复）；
-            // 单 zone，无数据库级变化要处理。
+            // 单 zone，其余数据库级变化无要处理。
             break
         }
     }
@@ -2887,6 +3224,9 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // zoneIDs 在当前 SDK 上不在 SendChangesOptions 上，在 scope 上。
         // 引擎自动同步也会走本回调：开启加密但无密钥时待发 save
         // 一律不交出（占位记录不冲云端），delete 照常。
+        // D22：指纹门待确认时待发集一律不交出（引擎自动同步也
+        // 不许把旧日记推进新账号／重建被删的区）。
+        if BearyICloudAccountGate.isPending { return nil }
         let savesBlocked = BearySyncEncryption.isEnabled
             && BearySyncEncryption.masterKeyData() == nil
         let pending: [CKSyncEngine.PendingRecordZoneChange] = stateLock.withLock {
