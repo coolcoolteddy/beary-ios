@@ -581,11 +581,19 @@ enum BearyText {
     /// 心情统计用白名单：前 32 只熊脸（旧 entry.mood 的取值域，也是服务端
     /// MOOD_KEYS 的 32 key）。节日 200 款是装饰贴纸，不进心情统计。
     static let baseMoodKeys: Set<String> = Set(bearMoodKeys.prefix(32))
+    /// 记号正则单例（10 一般 6）：列表逐行渲染反复编译同一正则
+    /// 是固定税；NSRegularExpression 线程安全，全仓共用一份。
+    static let inlineTokenRegex = try? NSRegularExpression(
+        pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: [])
+    static let sentenceRegex = try? NSRegularExpression(
+        pattern: "[^。！？!?\\n]+[。！？!]?", options: [])
+    static let trailingPartialTokenRegex = try? NSRegularExpression(
+        pattern: "\\[(mood|gif):[a-z0-9]*$", options: [])
     /// 正文首枚心情记号：取正文里第一个白名单内的 [mood:<key>] 记号；
     /// 白名单外的记号（未知 key、节日贴纸）不计，继续往后找。每篇只算一票。
     /// 与渲染侧同款正则（inlineAttributedText），不另起一套。
     static func firstMoodKey(in plain: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return nil }
+        guard let regex = inlineTokenRegex else { return nil }
         let ns = plain as NSString
         for match in regex.matches(in: plain, options: [], range: NSRange(location: 0, length: ns.length)) {
             if match.range(at: 1).location != NSNotFound {
@@ -603,7 +611,7 @@ enum BearyText {
         let stripped = content
             .replacingOccurrences(of: "\\[mood:[a-z]+\\]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\[gif:[a-z0-9]+\\]", with: "", options: .regularExpression)
-        guard let regex = try? NSRegularExpression(pattern: "[^。！？!?\\n]+[。！？!]?", options: []) else { return nil }
+        guard let regex = sentenceRegex else { return nil }
         let ns = stripped as NSString
         let sentences = regex.matches(in: stripped, options: [], range: NSRange(location: 0, length: ns.length))
             .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -706,7 +714,7 @@ enum BearyText {
     /// 的私有副本。
     static func isEmojiOnlyBodyText(_ plain: String) -> Bool {
         let replaced: String
-        if let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) {
+        if let regex = inlineTokenRegex {
             let ns = plain as NSString
             replaced = regex.stringByReplacingMatches(in: plain, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "🙂")
         } else {
@@ -746,7 +754,7 @@ enum BearyText {
     static func inlineAttributedText(from plain: String, font: UIFont, color: UIColor, paragraphStyle: NSParagraphStyle?, dark: Bool, gifImageKeys: [String]? = nil, gifFirstFrames: [String: UIImage]? = nil) -> NSAttributedString {
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         if let paragraphStyle = paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
-        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else {
+        guard let regex = inlineTokenRegex else {
             return NSAttributedString(string: plain, attributes: attrs)
         }
         let ns = plain as NSString
@@ -783,7 +791,7 @@ enum BearyText {
     /// 可见字数：一个记号只算 1 字（图占 1 格），供草稿箱字数等纯文本面用；
     /// 编辑器内直接用 attributed 长度（附件本就是 1 格），不用本函数。
     static func inlineVisibleCount(of plain: String) -> Int {
-        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return plain.count }
+        guard let regex = inlineTokenRegex else { return plain.count }
         let ns = plain as NSString
         var count = plain.count
         for match in regex.matches(in: plain, options: [], range: NSRange(location: 0, length: ns.length)) {
@@ -801,7 +809,7 @@ enum BearyText {
     /// [mood:]/[gif:] 记号中间，残段无法匹配、渲染时会原文露出；
     /// 渲染前去掉。完整记号以 ] 结尾，不会被本正则误伤。
     static func stripTrailingPartialInlineToken(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "\\[(mood|gif):[a-z0-9]*$", options: []) else { return text }
+        guard let regex = trailingPartialTokenRegex else { return text }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }
@@ -811,7 +819,7 @@ enum BearyText {
     /// 大写等，这里同样保留）。未闭合的手打残段不在此处理——
     /// 截断后再走 stripTrailingPartialInlineToken 去尾部残段。
     static func plainTextWithoutInlineTokens(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return text }
+        guard let regex = inlineTokenRegex else { return text }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }
