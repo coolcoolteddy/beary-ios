@@ -143,7 +143,7 @@ extension BearyTimelineViewController {
             identityPendingFirstLoad = true
             updateChrome()
             // 截图测试诊断（种子模式才写，生产不动）：桶算不出时记一笔。
-            if ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed") {
+            if BearyScreenshotSeed.isSeedEnabled {
                 view.accessibilityIdentifier = "timeline bucket=nil entries=\(timelineEntries.count) state=\(timelineState)"
             }
             return
@@ -228,7 +228,7 @@ extension BearyTimelineViewController {
         clearStaggerEntries()
         tableView.reloadData()
         // 截图测试诊断（种子模式才写，生产不动）：快照落表时的篇数／状态。
-        if ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed") {
+        if BearyScreenshotSeed.isSeedEnabled {
             view.accessibilityIdentifier = "timeline bucket=\(bucket) entries=\(timelineEntries.count) state=\(timelineState) dayEntries=\(dayEntries.count)"
         }
         // 缓存快照已落表：本页已有行，之后首屏回包的新行错峰口径不变。

@@ -71,6 +71,7 @@ extension BearyChromeViewController {
     /// 重拍当前 tab：时间线先回顶再刷新（与网页 topThen 同口径）。
     /// 截图测试专用导航（仅 BearyScreenshotSeed 在 -BearyScreenshotPage 启动参数下调用）。
     /// 生产代码不调它；各分支直接复用现有内部导航入口，不新增页面逻辑。
+#if DEBUG
     func screenshotNavigate(to page: BearyScreenshotPage, entry: Entry? = nil, tag: String? = nil) {
         // 截图测试：启动 veil（Lottie 标语＋加载圈）盖住首帧，登录页的
         // waitFor 可能在 veil 仍在时命中，导致截到闪屏而非目标页；种子
@@ -82,20 +83,12 @@ extension BearyChromeViewController {
         case .login:
             // 未登录态：showPage(.timeline) 走登录门，1.2 秒后弹出欢迎页。
             showPage(.timeline)
-        case .dmList:
-            break // 私信列表已随本地版删除
-        case .dmChat:
-            break // 私信聊天已随本地版删除
         case .detail:
             if let entry = entry { gotoEntryImmediately(entry: entry, skipSupplement: true) }
         case .tag:
             if let tag = tag { presentTagPage(tag: tag) }
         case .profile:
             showPage(.me)
-        case .notif:
-            break // 通知页已随本地版删除
-        case .friends:
-            break // 好友页已随本地版删除
         case .search:
             showPage(.search)
         case .settings:
@@ -112,8 +105,6 @@ extension BearyChromeViewController {
             presentEditProfile()
         case .userprofile:
             presentUserProfile(userId: BearyScreenshotSeed.peerUserId)
-        case .blindbox:
-            break // 盲盒页已随本地版删除
         case .yearreview:
             // 年度回顾：种子篇当今年全量。真实入口走 presentPageSheet
             // 整页，本路径走 present 的 custom detent（读
@@ -148,8 +139,6 @@ extension BearyChromeViewController {
                 entry: entry ?? BearyScreenshotSeed.makeDetailEntry(),
                 onRestoreSnapshotToEditor: nil
             )
-        case .dmphotopicker:
-            break // 私信相机选择器已随本地版删除
         case .profilephotos:
             presentScreenshotSubpage(BearyProfilePhotosViewController(
                 authorIdValue: BearyScreenshotSeed.seedUserId,
@@ -160,10 +149,6 @@ extension BearyChromeViewController {
                 isMutualFriendValue: false,
                 isMutualFriendProvider: { false }
             ))
-        case .profilesetup:
-            break // 完善资料页已删除
-        case .letter:
-            break // 系统信整页已随本地版删除
         case .tagpicker:
             BearyTagPicker.show(from: self, selected: [], onConfirm: { _ in })
         case .devmode:
@@ -203,6 +188,7 @@ extension BearyChromeViewController {
         screenshotEdgeDismissHolders.append(edgeDismiss)
         present(vc, animated: BearyMotion.animated(true))
     }
+#endif
 
     func showPage(_ page: ContainerPage) {
         // 两栏编辑器内嵌中不切页（2026-12-18）：等同 modal 编辑器
