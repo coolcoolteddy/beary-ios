@@ -29,7 +29,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)), font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
-        let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasTitle = !(entry.title ?? "").trimmed.isEmpty
         let hasQuote = entry.quote != nil || entry.quoteId != nil
         let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
         let hasWeather = (entry.weather).flatMap { BearyText.weatherNames[$0] } != nil

@@ -401,7 +401,7 @@ enum BearyDiaryLock {
     /// 正文泡泡行：每行约 20 字为满行基准，行数封顶 6（卡片折叠口径），
     /// 末行按余数字数分档收短。
     static func bubbleBodyFractions(content: String?, seed: UInt64) -> [CGFloat] {
-        let count = (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).count
+        let count = (content ?? "").trimmed.count
         guard count > 0 else { return [] }
         let rows = min(6, max(1, Int(ceil(Double(count) / 20.0))))
         return (0..<rows).map { row in
@@ -413,7 +413,7 @@ enum BearyDiaryLock {
 
     /// 标题泡泡行：有标题一行，长度按标题字数分档。
     static func bubbleTitleFractions(title: String?, seed: UInt64) -> [CGFloat] {
-        let count = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).count
+        let count = (title ?? "").trimmed.count
         guard count > 0 else { return [] }
         return [bubbleFraction(charCount: count, seed: seed)]
     }

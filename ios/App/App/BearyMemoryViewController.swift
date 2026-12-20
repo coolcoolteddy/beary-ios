@@ -935,9 +935,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
 
         private static func titleAndExcerpt(for entry: Entry) -> (title: String, excerpt: String?) {
-            let rawTitle = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawTitle = entry.title?.trimmed ?? ""
             let lines = (entry.content ?? "").components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .map { $0.trimmedWhitespace }
                 .filter { !$0.isEmpty }
             if !rawTitle.isEmpty {
                 return (rawTitle, lines.first(where: { $0 != rawTitle }))

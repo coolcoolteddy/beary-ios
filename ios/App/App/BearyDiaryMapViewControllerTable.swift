@@ -95,12 +95,12 @@ extension BearyDiaryMapViewController {
                 return cell
             }
             cell.accessibilityLabel = nil
-            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (entry.title ?? "").trimmed
             if !title.isEmpty {
                 // 标题里的记号同样转回熊脸附件（与卡片标题同款）。
                 config.attributedText = BearyText.inlineAttributedText(from: title, font: config.textProperties.font, color: config.textProperties.color, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
             } else {
-                let body = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = (entry.content ?? "").trimmed
                 if body.isEmpty {
                     // 无标题无正文（纯图篇）：主行用日期占位，不留空行
                     // 像坏行；副行只剩地点（下方 secondary 组装时去重）。
@@ -123,8 +123,8 @@ extension BearyDiaryMapViewController {
             }
             var secondary = ""
             // 主行已用日期占位时副行不再重复日期，只留地点。
-            let primaryIsDate = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let primaryIsDate = (entry.title ?? "").trimmed.isEmpty
+                && (entry.content ?? "").trimmed.isEmpty
             if !primaryIsDate, let created = entry.createdAt, created > 0 {
                 secondary = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: created, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: created, timeZone: entry.diaryTimeZone)
             }

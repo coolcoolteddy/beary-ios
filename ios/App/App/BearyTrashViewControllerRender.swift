@@ -442,9 +442,9 @@ extension BearyTrashViewController {
     func trashSummary(_ trashValue: TrashItem) -> String {
         if trashValue.isVaulted { return NSLocalizedString("vault.deleted_placeholder", comment: "") }
         if trashValue.isFaceLocked { return NSLocalizedString("diary.locked.quote_placeholder", comment: "") }
-        let title = (trashValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (trashValue.title ?? "").trimmed
         if !title.isEmpty { return title }
-        let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (trashValue.content ?? "").trimmed
         if !body.isEmpty { return body }
         if let count = trashValue.imageKeys?.count, count > 0 { return NSString.localizedStringWithFormat(NSLocalizedString("trash.image_count_suffix", comment: "") as NSString, count) as String }
         return NSLocalizedString("diary.no_text", comment: "")
@@ -478,8 +478,8 @@ extension BearyTrashViewController {
 
     /// 读屏不读记号原文：[mood:]/[gif:] 记号（含尾部截断一半的）先去掉，换行折成空格。
     func sanitizedTrashLabelText(_ raw: String) -> String {
-        let text = raw.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        let text = raw.replacingOccurrences(of: "\n", with: " ").trimmedWhitespace
         return BearyText.stripTrailingPartialInlineToken(BearyText.plainTextWithoutInlineTokens(text))
-            .trimmingCharacters(in: .whitespaces)
+            .trimmedWhitespace
     }
 }

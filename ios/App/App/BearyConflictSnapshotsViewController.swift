@@ -327,7 +327,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
 
     /// 行摘要：标题优先，否则正文首句（快照列表副行同口径，含空正文回落）。
     private func conflictSummary(_ snapshot: BearyEntrySnapshot) -> String {
-        let title = (snapshot.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (snapshot.title ?? "").trimmed
         if !title.isEmpty { return title }
         return snapshot.listSubtitle()
     }

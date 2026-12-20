@@ -798,7 +798,7 @@ final class BearyEmailLoginViewController: UIViewController {
             showError(NSLocalizedString("login.email.invalid_email", comment: ""), field: .email)
             return
         }
-        let code = (codeField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = (codeField.text ?? "").trimmed
         guard !code.isEmpty else {
             showError(NSLocalizedString("login.email.empty_code", comment: ""), field: .code)
             codeField.becomeFirstResponder()
@@ -906,7 +906,7 @@ final class BearyEmailLoginViewController: UIViewController {
     private enum Field { case email, code, password }
 
     private func normalizedEmail() -> String {
-        return (emailField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return (emailField.text ?? "").trimmed.lowercased()
     }
 
     private func isEmailValid(_ email: String) -> Bool {

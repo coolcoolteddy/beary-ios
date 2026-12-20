@@ -54,7 +54,7 @@ extension BearyDetailViewController: UITextViewDelegate {
         }) else { return UIMenu(children: suggestedActions) }
         let selected = (textView.text as NSString).substring(with: range)
             .replacingOccurrences(of: "\u{FFFC}", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         guard !selected.isEmpty else { return UIMenu(children: suggestedActions) }
         let annotate = UIAction(
             title: NSLocalizedString("detail.annotation.action", comment: "")

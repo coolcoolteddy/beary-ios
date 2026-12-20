@@ -308,7 +308,7 @@ enum BearyMarkdownExport {
                 dayFormatter.timeZone = entry.diaryTimeZone
                 let dayString = dayFormatter.string(from: date)
                 let title = convertInlineTokens(in: entry.title ?? "", entry: entry, imageFileByKey: availableImageFileByKey)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmed
                 var baseName = dayString
                 if !title.isEmpty {
                     baseName += "-" + Self.sanitizedFileNameComponent(title)
@@ -395,7 +395,7 @@ enum BearyMarkdownExport {
                 blocks.append(dateLine)
             }
             let body = convertInlineTokens(in: entry.content ?? "", entry: entry, imageFileByKey: imageFileByKey)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmed
             if !body.isEmpty {
                 blocks.append(body)
             }
@@ -485,7 +485,7 @@ enum BearyMarkdownExport {
                 result = result.replacingOccurrences(of: separator, with: "-")
             }
             result = result.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            result = result.trimmed
             if result.count > 60 {
                 result = String(result.prefix(60))
             }

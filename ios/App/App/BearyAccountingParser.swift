@@ -32,7 +32,7 @@ var summary = BearyAccountingSummary()
 var inSection = false
 var sawSection = false
 for rawLine in lines {
-let line = normalize(rawLine).trimmingCharacters(in:.whitespaces)
+let line = normalize(rawLine).trimmedWhitespace
 if openMarkers.contains(line) {
 inSection = true
 sawSection = true
@@ -58,7 +58,7 @@ return sawSection ? summary : nil
 private static func parseEntry(_ line: String) -> (isIncome: Bool, cents: Int)? {
 guard let first = line.first, first == "-" || first == "+" else { return nil}
 let rest = String(line.dropFirst())
-let trimmedRest = rest.trimmingCharacters(in: .whitespaces)
+let trimmedRest = rest.trimmedWhitespace
 if trimmedRest.hasPrefix("-") || trimmedRest.hasPrefix("+") { return nil }
 // 日期行（-2026-12-17 …）不计：符号后紧跟 4 位年份样式。
 if rest.range(of: #"^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}"#, options: .regularExpression) != nil {

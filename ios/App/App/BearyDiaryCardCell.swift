@@ -861,7 +861,7 @@ class BearyDiaryCardCell: UITableViewCell {
             } else if BearyDiaryLock.isLockedUnrevealed(entry: e) {
                 let rows = BearyDiaryLock.bubbleBodyFractions(content: e.content, seed: 1).count
                 contentLabel.attributedText = NSAttributedString(
-                    string: (e.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    string: (e.content ?? "").trimmed.isEmpty
                         ? "" : BearyDiaryLock.blankLines(max(1, rows)),
                     attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
                 contentLabel.numberOfLines = 0
@@ -1240,7 +1240,7 @@ extension BearyDiaryCardCell {
 
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
-        let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasTitle = !(entry.title ?? "").trimmed.isEmpty
         let hasQuote = entry.quote != nil || entry.quoteId != nil
         let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
         let hasTags = !(entry.tags ?? []).isEmpty

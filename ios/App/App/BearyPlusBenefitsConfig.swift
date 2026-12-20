@@ -127,11 +127,11 @@ final class BearyPlusBenefitsStore {
         var seen = Set<String>()
         var out: [PlusBenefit] = []
         for item in list {
-            let id = item.id.trimmingCharacters(in: .whitespaces)
+            let id = item.id.trimmedWhitespace
             guard !id.isEmpty, seen.insert(id).inserted else { continue }
-            guard !item.title.trimmingCharacters(in: .whitespaces).isEmpty,
-                  !item.desc.trimmingCharacters(in: .whitespaces).isEmpty,
-                  !item.icon.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            guard !item.title.trimmedWhitespace.isEmpty,
+                  !item.desc.trimmedWhitespace.isEmpty,
+                  !item.icon.trimmedWhitespace.isEmpty else { continue }
             out.append(item)
         }
         return out.sorted { $0.order < $1.order }

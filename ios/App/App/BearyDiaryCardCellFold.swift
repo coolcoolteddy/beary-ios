@@ -68,7 +68,7 @@ extension BearyDiaryCardCell {
         if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
             let rows = BearyDiaryLock.bubbleBodyFractions(content: fullText, seed: 1).count
             contentLabel.attributedText = NSAttributedString(
-                string: fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                string: fullText.trimmed.isEmpty
                     ? "" : BearyDiaryLock.blankLines(max(1, rows)),
                 attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
             foldOverflow = false

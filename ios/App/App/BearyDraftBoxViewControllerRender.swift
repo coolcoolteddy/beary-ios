@@ -272,7 +272,7 @@ extension BearyDraftBoxViewController {
         card.addTarget(self, action: #selector(cardTapped(_:)), for: .touchUpInside)
         card.bearyAddRowPressFeedback()
 
-        let titleText = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText = (draftValue.title ?? "").trimmed
         let summary = bodyPreviewText(for: draftValue)
         let headlineText = titleText.isEmpty ? summary : titleText
         let headlineLabel = UILabel()
@@ -560,7 +560,7 @@ extension BearyDraftBoxViewController {
 
     /// 撤销条用摘要：标题优先（标题最能认出是哪篇），无标题走正文预览。
     func summaryText(for draftValue: BearyDraft) -> String {
-        let title = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (draftValue.title ?? "").trimmed
         if !title.isEmpty {
             return title
         }
@@ -572,13 +572,13 @@ extension BearyDraftBoxViewController {
     /// 标题不在这里——标题另有独立标题行（见 makeCard）。只有标题、无正文时
     /// 给“（还没写字）”，不谎称“（空白草稿）”。
     private func bodyPreviewText(for draftValue: BearyDraft) -> String {
-        let trimmed = draftValue.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = draftValue.content.trimmed
         if !trimmed.isEmpty {
             return trimmed
         }
         if !draftValue.images.isEmpty {
-            let district = (draftValue.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let place = district.isEmpty ? (draftValue.locationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : district
+            let district = (draftValue.locationDistrict ?? "").trimmed
+            let place = district.isEmpty ? (draftValue.locationName ?? "").trimmed : district
             if place.isEmpty {
                 return NSString.localizedStringWithFormat(NSLocalizedString("draftbox.summary_images", comment: "") as NSString, draftValue.images.count) as String
             }
@@ -592,7 +592,7 @@ extension BearyDraftBoxViewController {
         // 只有标题、无正文时同样给“（还没写字）”——标题行已显示标题，
         // 摘要不谎称“（空白草稿）”。
         if draftValue.weather != nil || draftValue.recipientId != nil || !(draftValue.recipientName ?? "").isEmpty
-            || !(draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            || !(draftValue.title ?? "").trimmed.isEmpty {
             return NSLocalizedString("draftbox.summary_no_text", comment: "")
         }
         return NSLocalizedString("draftbox.summary_blank", comment: "")

@@ -921,7 +921,7 @@ enum BearyMCPCommandExecutor {
         if let tags = stringArray(patch, ["tags"]) {
             var seen = Set<String>()
             updated.tags = tags
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .map { $0.trimmed }
                 .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         }
         if let location = string(patch, ["location_name", "locationName", "location"]) {
@@ -1076,7 +1076,7 @@ enum BearyMCPCommandExecutor {
         }
         guard visibleEntry(id: entryId, accountId: accountId) != nil else { return notFound }
         guard let content = string(payload, ["content", "text"]),
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !content.trimmed.isEmpty,
               content.count <= BearyProfileAssetsStore.commentMaxContentCount else {
             return failure("invalid_argument", "content required")
         }

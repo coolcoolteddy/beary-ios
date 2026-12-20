@@ -562,8 +562,8 @@ enum BearyDraftStore {
         /// 提交走不到 performUpdate，这种快照没有任何可提交的修改，只会在
         /// 下次打开编辑器时误弹恢复框、一点「恢复」就把原文盖空。
         var isEmptyText: Bool {
-            content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            content.trimmed.isEmpty
+                && (title ?? "").trimmed.isEmpty
                 && images.isEmpty && voice == nil && !voiceRemoved
                 && (attachments?.isEmpty ?? true) && diaryDate == nil
         }

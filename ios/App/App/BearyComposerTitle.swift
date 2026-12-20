@@ -12,7 +12,7 @@ extension BearyComposerViewController {
     // MARK: - 109 标题重写（从零新写，不复用 #244 前的旧标题实现）
     /// 编辑器标题当前值（去首尾空白；空串 = 无标题，供各发送点按需取用）。
     var headlineText: String {
-        BearyText.inlinePlainText(from: headlineField.attributedText).trimmingCharacters(in: .whitespacesAndNewlines)
+        BearyText.inlinePlainText(from: headlineField.attributedText).trimmed
     }
     var headlineFont: UIFont {
         BearyDynamicType.cardTitleFont()

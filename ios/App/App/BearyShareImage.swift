@@ -138,7 +138,7 @@ enum BearyShareImageRenderer {
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = titleFont.lineHeight * 0.24
         titleParagraph.lineBreakMode = .byWordWrapping
-        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = (entry.title ?? "").trimmed
         let titleText: NSAttributedString? = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(
             from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images, gifFirstFrames: gifFirstFrames)
 
@@ -598,11 +598,11 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     /// 昵称：本篇作者名 → 当前账号昵称 → @handle；三者全无时不显头行。
     static func nickname(for entry: Entry) -> String? {
-        let fromEntry = (entry.authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fromEntry = (entry.authorName ?? "").trimmed
         if !fromEntry.isEmpty { return fromEntry }
-        let fromAccount = (SessionManager.shared.currentUser?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fromAccount = (SessionManager.shared.currentUser?.displayName ?? "").trimmed
         if !fromAccount.isEmpty { return fromAccount }
-        let handle = (SessionManager.shared.currentUser?.handle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let handle = (SessionManager.shared.currentUser?.handle ?? "").trimmed
         return handle.isEmpty ? nil : handle
     }
 

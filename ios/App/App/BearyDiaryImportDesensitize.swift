@@ -78,10 +78,10 @@ enum BearyDiaryImportDesensitize {
         case .tagLine:
             return "#" + bodyPlaceholder
         case .heading:
-            let hashes = line.trimmingCharacters(in: .whitespaces).prefix { $0 == "#" }
+            let hashes = line.trimmedWhitespace.prefix { $0 == "#" }
             return hashes.isEmpty ? bodyPlaceholder : String(hashes) + " " + bodyPlaceholder
         case .moodLine, .locationLine:
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = line.trimmedWhitespace
             if let colon = trimmed.firstIndex(where: { $0 == ":" || $0 == "\u{FF1A}" }) {
                 return String(trimmed[...colon]) + bodyPlaceholder
             }
@@ -98,7 +98,7 @@ enum BearyDiaryImportDesensitize {
     /// 行分类：空行返回 nil（原样留空）；其余按标记认结构行，剩下的都是正文。
     /// 日期／时间只认行首附近，避免正文里顺带提到的日期被当成结构。
     static func classify(_ line: String) -> LineKind? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = line.trimmedWhitespace
         guard !trimmed.isEmpty else { return nil }
         if trimmed.hasPrefix(">") { return .quoteLine }
         if isTagLine(trimmed) { return .tagLine }
@@ -114,7 +114,7 @@ enum BearyDiaryImportDesensitize {
         // 被 extractDateComponents 的前缀剥离认成 date-line；标签／
         // 地点键名行认成对应种类，手动页才有字段可选。
         let metaKey = trimmed.split(whereSeparator: { $0 == ":" || $0 == "\u{FF1A}" })
-            .first.map { String($0).trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+            .first.map { String($0).trimmedWhitespace.lowercased() } ?? ""
         if ["tags", "tag", "\u{6807}\u{7b7e}"].contains(metaKey) { return .tagLine }
         if ["location", "address", "place", "\u{5730}\u{70b9}",
             "\u{4f4d}\u{7f6e}", "\u{5730}\u{5740}"].contains(metaKey) {
@@ -138,10 +138,10 @@ enum BearyDiaryImportDesensitize {
                        "\u{65e5}\u{671f}", "\u{65f6}\u{95f4}"] {
             if stripped.lowercased().hasPrefix(prefix) {
                 let rest = String(stripped.dropFirst(prefix.count))
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmedWhitespace
                 if rest.hasPrefix(":") || rest.hasPrefix("\u{FF1A}") {
                     stripped = String(rest.dropFirst())
-                        .trimmingCharacters(in: .whitespaces)
+                        .trimmedWhitespace
                     break
                 }
             }
@@ -187,9 +187,9 @@ enum BearyDiaryImportDesensitize {
 
     /// 从行首附近抽时间：`时间：21:33`、`21:33`、`21:33:05` 都认。
     static func extractTime(_ line: String) -> (hour: Int, minute: Int)? {
-        var text = line.trimmingCharacters(in: .whitespaces)
+        var text = line.trimmedWhitespace
         for prefix in ["\u{65F6}\u{95F4}：", "\u{65F6}\u{95F4}:", "time:", "Time:"] where text.hasPrefix(prefix) {
-            text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            text = String(text.dropFirst(prefix.count)).trimmedWhitespace
             break
         }
         guard let groups = firstMatch(pattern: "^(\\d{1,2}):(\\d{2})", in: String(text.prefix(8))),
@@ -207,9 +207,9 @@ enum BearyDiaryImportDesensitize {
            let swiftRange = Range(match.range, in: text) {
             text = String(text[swiftRange.upperBound...])
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.trimmed
             .trimmingCharacters(in: CharacterSet(charactersIn: "、，,：: -"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
     }
 
     /// 地点行去前缀：`地点：宁波` → `宁波`；无前缀时原样去标记。
@@ -219,14 +219,14 @@ enum BearyDiaryImportDesensitize {
             text = String(text.dropFirst(prefix.count))
             break
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.trimmed
     }
 
     /// 去行首的 #／-／* 标记（标题、列表符）。
     static func stripHeadingMarkers(_ line: String) -> String {
-        var text = line.trimmingCharacters(in: .whitespaces)
+        var text = line.trimmedWhitespace
         while text.hasPrefix("#") || text.hasPrefix("-") || text.hasPrefix("*") {
-            text = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+            text = String(text.dropFirst()).trimmedWhitespace
         }
         return text
     }
@@ -292,7 +292,7 @@ enum BearyDiaryImportDesensitize {
             if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
             return String(number.stringValue.prefix(32))
         case let text as String:
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = text.trimmed
             if trimmed.isEmpty { return "[empty]" }
             if Double(trimmed) != nil || parseImportDate(trimmed, timeZone: .current) != nil {
                 return String(trimmed.prefix(32))
@@ -311,7 +311,7 @@ enum BearyDiaryImportDesensitize {
     /// 供样本脱敏共用一份格式表）：接受 ISO 8601（含时区后缀）、
     /// YYYY-MM-DD HH:mm、YYYY-MM-DD 等；无时区信息按传入时区解。
     static func parseImportDate(_ raw: String, timeZone: TimeZone) -> Date? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = raw.trimmed
         guard !text.isEmpty else { return nil }
         if let date = BearyFormatters.iso8601Date(from: text, fractionalSeconds: true) { return date }
         for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
@@ -342,7 +342,7 @@ enum BearyDiaryImportDesensitize {
     /// 样本：脱敏后前 10 行拼起来截到 200 字，只含结构与占位，不含正文。
     private static func sampleLines(from desensitized: [String]) -> [String] {
         let head = desensitized.prefix(10).joined(separator: "\n")
-        let sample = String(head.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let sample = String(head.prefix(200)).trimmed
         return sample.isEmpty ? [] : [sample]
     }
 

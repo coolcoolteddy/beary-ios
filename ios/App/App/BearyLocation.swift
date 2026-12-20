@@ -44,7 +44,7 @@ struct DiaryLocation: Equatable {
     var isEmpty: Bool {
         // 2026-11-19 七组版：精度分级字段也是位置——只剩国家/地区时仍算有位置。
         let fields = [name, district, country, region, city, street]
-        return fields.allSatisfy { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return fields.allSatisfy { ($0 ?? "").trimmed.isEmpty }
     }
 
     /// 坐标是否齐全可用：写路径下坐标恒随文本一起存，旧日记无坐标时为 false；
@@ -55,12 +55,12 @@ struct DiaryLocation: Equatable {
     }
 
     init(name: String?, district: String?, latitude: Double? = nil, longitude: Double? = nil, country: String? = nil, region: String? = nil, city: String? = nil, street: String? = nil) {
-        let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let d = (district ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = (name ?? "").trimmed
+        let d = (district ?? "").trimmed
         self.name = n.isEmpty ? nil : n
         self.district = d.isEmpty ? nil : d
         func clean(_ value: String?) -> String? {
-            let t = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = (value ?? "").trimmed
             return t.isEmpty ? nil : t
         }
         self.country = clean(country)
@@ -115,7 +115,7 @@ enum BearyLocationDisplay {
     /// 绝不把街道/POI 名当区级用。
     static func district(from placemark: CLPlacemark) -> String? {
         for candidate in [placemark.subAdministrativeArea, placemark.locality, placemark.administrativeArea] {
-            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            if let value = candidate?.trimmed, !value.isEmpty {
                 return value
             }
         }
@@ -129,7 +129,7 @@ enum BearyLocationDisplay {
     /// 返回规范名（去空白、去重复市尾缀），同城不同写法归一去重。
     static func normalizedCityName(city: String?, name: String?) -> String? {
         func clean(_ value: String?) -> String? {
-            let t = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = (value ?? "").trimmed
             return t.isEmpty ? nil : t
         }
         // 标记字面量用 unicode 转义：是匹配数据不是界面文案，不进本地化目录。
@@ -160,11 +160,11 @@ enum BearyLocationDisplay {
     /// placemark.name，缺失时拼路名＋门牌号；结果统一过地址去重
     /// （见 dedupedAddressName），不把重复段存进日记。
     static func name(from placemark: CLPlacemark) -> String? {
-        if let name = placemark.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        if let name = placemark.name?.trimmed, !name.isEmpty {
             return dedupedAddressName(name)
         }
         let parts = [placemark.thoroughfare, placemark.subThoroughfare]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0?.trimmed }
             .filter { !$0.isEmpty }
         guard !parts.isEmpty else { return nil }
         return dedupedAddressName(parts.joined(separator: " "))
@@ -181,7 +181,7 @@ enum BearyLocationDisplay {
             return candidate
         }
         let parts = [placemark.thoroughfare, placemark.subThoroughfare]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0?.trimmed }
             .filter { !$0.isEmpty }
         if !parts.isEmpty {
             return dedupedAddressName(parts.joined(separator: " "))
@@ -196,10 +196,10 @@ enum BearyLocationDisplay {
         let addressParts = [placemark.thoroughfare, placemark.subThoroughfare,
                             placemark.subLocality, placemark.locality,
                             placemark.subAdministrativeArea, placemark.administrativeArea]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0?.trimmed }
             .filter { !$0.isEmpty }
         for raw in (placemark.areasOfInterest ?? []) + [placemark.name].compactMap({ $0 }) {
-            var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            var candidate = raw.trimmed
             guard !candidate.isEmpty else { continue }
             // AOI 常带省/市/区/街道前缀（如「宁波市鄞州区万达广场」）：
             // 旧口径只要候选包含任一地址段就整条丢弃，场馆名被自己
@@ -209,7 +209,7 @@ enum BearyLocationDisplay {
                 if candidate == part { candidate = ""; break }
                 if candidate.hasPrefix(part) {
                     candidate = String(candidate.dropFirst(part.count))
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmed
                 }
             }
             guard !candidate.isEmpty,
@@ -224,7 +224,7 @@ enum BearyLocationDisplay {
     /// 按空白分词后紧邻重复的词组、与无空白时紧邻重复的字符段；重复段
     /// 须含数字才删（防误删正常叠词），最多清两轮。
     static func dedupedAddressName(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmed
         for _ in 0..<2 {
             let deduped = dedupedAddressNameOnce(text)
             guard deduped != text else { break }
@@ -274,7 +274,7 @@ enum BearyLocationDisplay {
     /// 不含区级（店名/地名）或无区级时原样返回。去重口径与 dedupedAddressName 一致。
     static func shortenedAddressName(_ raw: String, district: String?) -> String {
         let text = dedupedAddressName(raw)
-        guard let district = district?.trimmingCharacters(in: .whitespacesAndNewlines), !district.isEmpty,
+        guard let district = district?.trimmed, !district.isEmpty,
               let range = text.range(of: district) else { return text }
         return String(text[range.lowerBound...])
     }
@@ -745,7 +745,7 @@ enum BearyCurrentPlaceResolver {
                     let origin = CLLocation(latitude: latitude, longitude: longitude)
                     poiCandidates += (response?.mapItems ?? [])
                         .compactMap { item -> (name: String, distance: CLLocationDistance, isLargeVenue: Bool)? in
-                            guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                            guard let name = item.name?.trimmed,
                                   !name.isEmpty else { return nil }
                             let loc = CLLocation(latitude: item.placemark.coordinate.latitude,
                                                  longitude: item.placemark.coordinate.longitude)

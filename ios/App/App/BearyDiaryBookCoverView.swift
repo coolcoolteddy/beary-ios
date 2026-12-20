@@ -353,7 +353,7 @@ final class BearyDiaryBookCoverView: UIView {
         coverNameText = name
         coverNameFontId = fontId
         coverNameStyle = style
-        let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (name ?? "").trimmed
         guard fontId != nil, !trimmed.isEmpty else {
             coverNameLabel.isHidden = true
             coverNameLabel.text = nil
@@ -409,7 +409,7 @@ final class BearyDiaryBookCoverView: UIView {
 
     /// #RRGGBB → UIColor；格式不对返回 nil（调用方退回主题封面）。
     static func color(fromHex hex: String) -> UIColor? {
-        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        var cleaned = hex.trimmed.uppercased()
         if cleaned.hasPrefix("#") {
             cleaned.removeFirst()
         }

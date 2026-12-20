@@ -398,7 +398,7 @@ final class PastSelfStore {
     /// （一链同一时间只留一句，防同一天堆出两条同日送达）。
     func add(originEntryId: String, body: String, createdAtMs: Int, calendar: Calendar) -> PastSelfMessage? {
         lastRejection = nil
-        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = body.trimmed
         guard !originEntryId.isEmpty, !text.isEmpty, text.count <= PastSelfLogic.maxBodyLength else { return nil }
         guard let deliverOn = PastSelfLogic.nextYearDateString(fromMs: createdAtMs, calendar: calendar) else { return nil }
         // 审计新一轮 05：存储读取失败时拒绝新留话（lastRejection = .storeCorrupt，

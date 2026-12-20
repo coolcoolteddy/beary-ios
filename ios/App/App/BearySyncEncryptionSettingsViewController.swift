@@ -784,14 +784,14 @@ final class BearySyncRecoveryCodeInputViewController: BearySettingsSubpageViewCo
 
     private func refreshSubmitEnabled() {
         let filled = !(textView?.text ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            .trimmed.isEmpty
         submitButton?.setEnabledVisual(filled && !isBusy)
     }
 
     @objc private func submitTapped() {
         guard !isBusy else { return }
         let code = (textView?.text ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         guard !code.isEmpty else { return }
         isBusy = true
         errorLabel?.isHidden = true

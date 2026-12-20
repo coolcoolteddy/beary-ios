@@ -397,9 +397,9 @@ final class BearyFavoritesViewController: UIViewController {
 
     /// 行摘要（暗格页 archivedSummary 同款：标题优先 → 正文 → 图片数 → 无文字）。
     private func favoritesSummary(_ entry: Entry) -> String {
-        let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (entry.title ?? "").trimmed
         if !title.isEmpty { return title }
-        let body = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (entry.content ?? "").trimmed
         if !body.isEmpty { return body }
         if let count = entry.images?.count, count > 0 {
             return String(format: NSLocalizedString("diary.images_count", comment: ""), "\(count)")

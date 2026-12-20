@@ -24,7 +24,7 @@ enum BearySearchSnippet {
                         context: Int = contextBeforeHit) -> String {
         let collapsed = collapseWhitespace(text)
         guard !collapsed.isEmpty else { return "" }
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmed
         guard !trimmedQuery.isEmpty else { return prefixSnippet(collapsed, maxLength: limit) }
         guard let hitRange = firstHitRange(in: collapsed, query: trimmedQuery) else {
             return prefixSnippet(collapsed, maxLength: limit)

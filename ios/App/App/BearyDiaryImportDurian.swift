@@ -150,11 +150,11 @@ extension BearyDiaryImport {
             // 标签映射（旧逻辑无 id 直接跳过整篇，现保留篇本身）。
             let rawId = stringValue(row["id"]) ?? ""
             let id = rawId.isEmpty ? "\u{0}row-\(rowIndex)" : rawId
-            let title = (row["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            var content = (row["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (row["title"] as? String ?? "").trimmed
+            var content = (row["content"] as? String ?? "").trimmed
             // 富文本篇正文只在 quill_json 里时，抽 insert 文本段拼回。
             if content.isEmpty, let quill = row["quill_json"] as? String {
-                content = quillText(quill).trimmingCharacters(in: .whitespacesAndNewlines)
+                content = quillText(quill).trimmed
             }
             var tags: [String] = []
             var entrySkipped = diarySkippedMedia[id] ?? 0
@@ -165,8 +165,8 @@ extension BearyDiaryImport {
                     tags.append(tag)
                 }
             }
-            let address = (row["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let location = (row["location"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let address = (row["address"] as? String ?? "").trimmed
+            let location = (row["location"] as? String ?? "").trimmed
             let locationName: String?
             if !address.isEmpty {
                 locationName = address

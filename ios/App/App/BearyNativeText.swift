@@ -608,7 +608,7 @@ enum BearyText {
         guard let regex = sentenceRegex else { return nil }
         let ns = stripped as NSString
         let sentences = regex.matches(in: stripped, options: [], range: NSRange(location: 0, length: ns.length))
-            .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { ns.substring(with: $0.range).trimmed }
             .filter { !$0.isEmpty }
         guard var last = sentences.last else { return nil }
         if last.count > 100 { last = String(last.prefix(100)) + "…" }
@@ -895,18 +895,18 @@ enum BearyWeatherLottie {
 /// 截断口落在记号中间时去掉半截记号（main 的新口径，BearyInlineToken.stripTrailingPartial）。
 enum BearyEntryTitle {
     static func displayTitle(for entry: Entry, maxLength: Int, skipEmptyLines: Bool) -> String {
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = entry.title?.trimmed, !title.isEmpty {
             return title
         }
         if skipEmptyLines {
             guard let content = entry.content else { return NSLocalizedString("entry.untitled", comment: "") }
             for line in content.components(separatedBy: .newlines) {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = line.trimmed
                 if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
             }
-        } else if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+        } else if let content = entry.content?.trimmed, !content.isEmpty {
             let firstLine = content.components(separatedBy: .newlines).first ?? content
-            let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = firstLine.trimmed
             if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
         }
         return NSLocalizedString("entry.untitled", comment: "")

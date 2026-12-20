@@ -129,7 +129,7 @@ final class BearyBodyTextView: UITextView {
     private static func pasteboardHasOnlyUnmarkedImage(_ board: UIPasteboard) -> Bool {
         guard board.hasImages else { return false }
         if board.contains(pasteboardTypes: ["public.rtf", "com.apple.flat-rtf", "public.rtfd", "com.apple.flat-rtfd"]) { return false }
-        if let string = board.string, !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        if let string = board.string, !string.trimmed.isEmpty { return false }
         return true
     }
 

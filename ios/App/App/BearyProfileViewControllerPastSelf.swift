@@ -199,8 +199,8 @@ extension BearyProfileViewController {
     @objc func pastSelfComposeCancelTapped() {
         // r25-46：无内容直接收起；有内容先确认，防误触丢字（叉叉/下滑关 sheet
         // 不跑回调，草稿原样保留，下次打开还在）。
-        let hasContent = !pastSelfThisDayDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !(pastSelfComposeView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasContent = !pastSelfThisDayDraft.trimmed.isEmpty
+            || !(pastSelfComposeView.text ?? "").trimmed.isEmpty
         guard hasContent else {
             pastSelfComposingThisDay = false
             pastSelfThisDayDraft = ""
@@ -225,7 +225,7 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.preview_cannot_leave", comment: ""))
             return
         }
-        let text = pastSelfComposeView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = pastSelfComposeView.text.trimmed
         guard !text.isEmpty else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(pastSelfComposeSubmitButton)
@@ -712,7 +712,7 @@ extension BearyProfileViewController {
             return
         }
         let draft = pastSelfReplyDrafts[chainId] ?? ""
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !draft.trimmed.isEmpty else {
             pastSelfReplyDrafts[chainId] = nil
             pastSelfReplyingChainId = nil
             renderPastSelf(visible: pastSelfVisibleEntries())
@@ -739,7 +739,7 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.preview_cannot_reply", comment: ""))
             return
         }
-        let text = (pastSelfReplyDrafts[chainId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (pastSelfReplyDrafts[chainId] ?? "").trimmed
         guard !text.isEmpty else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(sender)

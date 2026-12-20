@@ -192,7 +192,7 @@ struct BearyDraft: Codable {
     /// G19：写给口径与草稿箱摘要兜底统一——recipientId != nil 或
     /// recipientName 非空即算有内容（只存了收信人快照、尚未写字也算）。
     var hasContent: Bool {
-        if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !content.trimmed.isEmpty {
             return true
         }
         if weather != nil || recipientId != nil || quoteId != nil {

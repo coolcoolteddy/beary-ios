@@ -143,7 +143,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
 
     /// action 按钮文案：服务端 action_label 优先，缺失走默认文案（xcstrings）。
     private func actionTitle() -> String {
-        if let label = announcement.actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let label = announcement.actionLabel?.trimmed,
            !label.isEmpty {
             return label
         }

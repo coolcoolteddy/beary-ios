@@ -243,7 +243,7 @@ extension BearyDiaryCardCell {
         if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
             let rows = BearyDiaryLock.bubbleBodyFractions(content: bodyText, seed: 1).count
             contentLabel.attributedText = NSAttributedString(
-                string: bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                string: bodyText.trimmed.isEmpty
                     ? "" : BearyDiaryLock.blankLines(max(1, rows)),
                 attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
             foldApplies = false
@@ -343,8 +343,8 @@ extension BearyDiaryCardCell {
             weatherNameLabel.accessibilityElementsHidden = false
             weatherTempLabel.accessibilityElementsHidden = false
         } else {
-            let titleText = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let bodyText = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleText = (entry.title ?? "").trimmed
+            let bodyText = (entry.content ?? "").trimmed
             var parts: [String] = []
             if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
             if !weatherNameLabel.isHidden, let weatherText = weatherNameLabel.text, !weatherText.isEmpty {

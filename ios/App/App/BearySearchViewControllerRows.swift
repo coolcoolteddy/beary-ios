@@ -34,7 +34,7 @@ extension BearySearchViewController {
         // 未下发（现行接口只给全文）时由 BearySearchSnippet 就地算；
         // 行仍只占 3 行，命中词高亮口径不变。
         let snippetText: String
-        if let serverSnippet = entry.snippet, !serverSnippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let serverSnippet = entry.snippet, !serverSnippet.trimmed.isEmpty {
             snippetText = collapsedWhitespace(serverSnippet)
         } else {
             snippetText = BearySearchSnippet.snippet(for: contentText, query: query)
@@ -53,7 +53,7 @@ extension BearySearchViewController {
         // 第十三轮第 2 项：搜索结果行加标题（作者·日期 → 标题 → 正文 → 图片）。
         // 标题用卡片同款 18 粗体（cardTitleFont）、最多两行截尾；命中词走
         // highlightedText，与正文同款高亮；无标题时隐藏，stack 不留空行。
-        let trimmedTitle = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedTitle = entry.title?.trimmed ?? ""
         let titleLabel = BearyRoundedMarkLabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.cardTitleFont()
@@ -224,7 +224,7 @@ extension BearySearchViewController {
         // 读屏串只拼实际存在的信息——日记，标题，日期，正文摘要，图片数量；
         // 正文截断为摘要，不把全文塞进 label。作者与可见范围是社交残留，不再朗读。
         var entryA11yParts: [String] = [NSLocalizedString("search.result.diary", comment: "")]
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = entry.title?.trimmed, !title.isEmpty {
             entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), title))
         }
         if let created = entry.createdAt {
@@ -324,7 +324,7 @@ extension BearySearchViewController {
             .paragraphStyle: paragraph,
         ]
         let result = NSMutableAttributedString(string: text, attributes: baseAttributes)
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmed
         if trimmedQuery.isEmpty || text.isEmpty {
             return result
         }
@@ -356,7 +356,7 @@ extension BearySearchViewController {
             paragraph.lineHeightMultiple = lineHeightMultiple
         }
         let base = BearyText.inlineAttributedText(from: text, font: font, color: color, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: gifImageKeys)
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmed
         guard !trimmedQuery.isEmpty, !text.isEmpty else { return base }
         let result = NSMutableAttributedString(attributedString: base)
         let markAttributes: [NSAttributedString.Key: Any] = [

@@ -16,7 +16,7 @@ extension BearyEditProfileViewController {
     @objc func nameFieldChanged() {
         namePrecheckWorkItem?.cancel()
         namePrecheckTask?.cancel()
-        let name = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (nameField.text ?? "").trimmed
         if let accountId = currentAccountId,
            let record = BearyEditFailureStore.load(accountId: accountId),
            record.field == "name", record.value == name {
@@ -55,14 +55,14 @@ extension BearyEditProfileViewController {
               let record = BearyEditFailureStore.load(accountId: accountId) else { return }
         switch record.field {
         case "name":
-            guard (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == record.value else {
+            guard (nameField.text ?? "").trimmed == record.value else {
                 BearyEditFailureStore.clear(accountId: accountId)
                 return
             }
             showNameHint(message: profileErrorMessage(err: .server(record.code, nil)))
         case "signature":
             guard initialSignature != nil else { return }
-            guard (signatureField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == record.value else {
+            guard (signatureField.text ?? "").trimmed == record.value else {
                 BearyEditFailureStore.clear(accountId: accountId)
                 return
             }
