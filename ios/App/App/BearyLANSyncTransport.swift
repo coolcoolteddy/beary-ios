@@ -358,6 +358,18 @@ extension BearyLANSync {
                             accountId: accountId)
                     }
                 }
+                // 假成功堵漏（09 主要5）：字节没拉到/装不上此前
+                // 照常 success，调用方记本启动已同步。commit 已在
+                // 对端落盘不回滚，但本腿报失败，下轮 kick 重拉
+                // 字节；已装好的字节保留不删。
+                let stillMissing = BearyDiaryAttachmentStore
+                    .missingByteRecords(list.attachments.filter {
+                        !excluded.contains($0.entryId)
+                    }, accountId: accountId)
+                guard stillMissing.isEmpty else {
+                    completion(.failure(.network(NSError(domain: "BearyLANSync", code: 7, userInfo: [NSLocalizedDescriptionKey: "attachment bytes still missing after commit"]))))
+                    return
+                }
                 completion(.success(list.attachments))
             }
         }
@@ -414,8 +426,9 @@ extension BearyLANSync {
         }
     }
 
-    /// 逐份拉附件字节：请对端走媒体会话推回，单份失败
-    /// 静默继续（meta 照常 commit，下轮补字节）。
+    /// 逐份拉附件字节：请对端走媒体会话推回，单份失败先
+    /// 继续拉其余份；commit 后复算缺字节，仍缺整腿报失败
+    /// （09 主要5），不记本启动已同步。
     private func pullAttachmentBytes(
         hashes: [String], index: Int, completion: @escaping () -> Void
     ) {

@@ -1738,10 +1738,20 @@ extension BearyCloudKitSync {
                     Array(attachmentMirror.values)
                 }.compactMap { BearyCloudKitRecord.attachment(from: $0) }
                     .filter { !excludedBeforeSend.contains($0.entryId) }
-                completion(.success(BearyAttachmentSyncRecord.merge(
+                let finalMerged = BearyAttachmentSyncRecord.merge(
                     local: merged.filter {
                         !excludedBeforeSend.contains($0.entryId)
-                    }, remote: finalRemote)))
+                    }, remote: finalRemote)
+                // 假成功堵漏（09 主要5）：装字节失败（asset 缺失/
+                // 解密失败/哈希不符）此前吞掉照常 success，调用方
+                // 记本启动已同步、附件永久缺字节还显已同步。终态
+                // 复算缺字节，仍缺即整腿失败，下轮 kick 重试。
+                let stillMissing = BearyDiaryAttachmentStore
+                    .missingByteRecords(finalMerged, accountId: accountId)
+                guard stillMissing.isEmpty else {
+                    throw URLError(.cannotWriteToFile)
+                }
+                completion(.success(finalMerged))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
