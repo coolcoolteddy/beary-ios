@@ -62,7 +62,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Beary 需要把日记保存为图片，并存入相册。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Beary 需要使用位置，以便在打开新日记时自动为日记添加地点和天气（自动获取默认开启，可在设置→隐私关闭）。坐标会发送给 Apple 解析地名；查询天气时经纬度先按 0.1°取整，再经 Beary 服务器中转发送给天气服务 Open-Meteo。日记地点会保存地名、地址与经纬度，随日记存放在本机及你选择的同步位置，用于按当前语言显示地名；打了「只留在这台手机」的日记，地点不离开本机、不参与同步；暗格日记的地点随同步走，但不进入通知与全文搜索索引。</string>
+	<string>Beary 需要使用位置，以便为新日记自动添加地点和天气。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。</string>
 	<key>NSBonjourServices</key>
