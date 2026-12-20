@@ -165,8 +165,8 @@ enum BearyWidgetSnapshotWriter {
             ?? loadLocalBucketEntries(accountId: accountId)
         // 内容篇：暗格／上锁／示例排除，回访、那年今日走这一份；
         // 统计篇含上锁（2026-12-19 Li 定），热力／篇数／连续走 countable。
-        let visible = corpus.filter { $0.isWidgetContentVisible }
-        let countable = corpus.filter { $0.isWidgetCountable }
+        let visible = corpus.filter { $0.isContentExposable }
+        let countable = corpus.filter { $0.isCountable }
 
         // 按日计数（年月日按各篇自身时区，与设备今天的年月日比对）。
         var dayCounts: [Int: Int] = [:]

@@ -680,8 +680,7 @@ enum BearyMCPCommandExecutor {
     /// 计数类（books／tags／stats）同样不含。
     private static func visibleEntries(accountId: Int) -> [Entry] {
         BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { !$0.isDeviceOnly && !$0.isArchived && !$0.isFaceLocked }
-            .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.id ?? "") }
+            .filter { !$0.isDeviceOnly && $0.isContentVisible && !$0.isSample }
             .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
     }
 
@@ -1039,7 +1038,7 @@ enum BearyMCPCommandExecutor {
         }
         guard let item = BearyTrashSyncStore.loadAll(accountId: accountId)?
             .first(where: { $0.id == id }),
-              !item.isDeviceOnly, !item.isVaulted, !item.isFaceLocked else {
+              !item.isDeviceOnly, item.isContentVisible else {
             return notFound
         }
         var entry = item.entrySnapshot ?? entryFromTrashItem(item)

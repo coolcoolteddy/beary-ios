@@ -752,10 +752,8 @@ enum BearyProfileAssetsStore {
 
     // MARK: 评论（切片 3）
 
-    /// 示例日记 id（与 BearyEntrySyncStore.sampleEntryIds 同值；
-    /// 本文件不引该符号以免耦合，改示例 id 时三处同步改）：
-    /// 示例篇评论不并入账号、不外发。
-    static let sampleEntryIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+    // 示例篇评论不并入账号、不外发（id 集合唯一定义在
+    // Entry.sampleEntryIds，收口 2026-12-20）。
 
     /// 评论正文上限（与输入框／旧服务端同值）。
     static let commentMaxContentCount = 5000
@@ -856,7 +854,7 @@ enum BearyProfileAssetsStore {
         defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
         guard let guest = setStrict(accountId: -1) else { return false }
-        let guestComments = guest.comments.filter { !sampleEntryIds.contains($0.entryId) }
+        let guestComments = guest.comments.filter { !Entry.sampleEntryIds.contains($0.entryId) }
         guard !guestComments.isEmpty else { return false }
         guard let account = setStrict(accountId: accountId) else { return false }
         var guestSet = BearyProfileAssetsSet.empty
@@ -877,7 +875,7 @@ enum BearyProfileAssetsStore {
         defer { mutationLock.unlock() }
         guard let data = UserDefaults.standard.data(forKey: "beary.v2.profileAssets.\(sourceAccountId)") else { return true }
         guard var source = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return false }
-        source.comments.removeAll { sampleEntryIds.contains($0.entryId) }
+        source.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard let local = setStrict(accountId: -1) else { return false }
         let merged = BearyProfileAssetsSet.merge(local: local, remote: source)
         if merged != local {
@@ -902,7 +900,7 @@ enum BearyProfileAssetsStore {
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
         // 不会把损坏推成远端清空；原值已隔离并提示。
         guard var result = setStrict(accountId: accountId) else { return .empty }
-        result.comments.removeAll { sampleEntryIds.contains($0.entryId) }
+        result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
         let ids = Set(result.comments.map { $0.entryId })
         guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else {
@@ -1255,7 +1253,7 @@ enum BearyExportCollections {
     static func collect(
         accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = []
     ) -> Payload {
-        let sampleIds = BearyProfileAssetsStore.sampleEntryIds
+        let sampleIds = Entry.sampleEntryIds
         func included(_ entryId: String) -> Bool {
             !sampleIds.contains(entryId)
                 && (entryIds == nil || entryIds!.contains(entryId))
@@ -1393,7 +1391,7 @@ enum BearyExportCollections {
     static func apply(
         _ payload: Payload, accountId: Int, entryIdMap: [String: String]
     ) -> Report {
-        let sampleIds = BearyProfileAssetsStore.sampleEntryIds
+        let sampleIds = Entry.sampleEntryIds
         func resolve(_ entryId: String) -> String? {
             guard !entryId.isEmpty, !sampleIds.contains(entryId) else { return nil }
             if let mapped = entryIdMap[entryId] { return mapped }

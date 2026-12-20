@@ -33,7 +33,7 @@ enum BearyMarkdownExport {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
             let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
-                .filter { !$0.isArchived && (lockedVerified || !$0.isFaceLocked) }
+                .filter { lockedVerified ? !$0.isArchived : $0.isContentVisible }
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return

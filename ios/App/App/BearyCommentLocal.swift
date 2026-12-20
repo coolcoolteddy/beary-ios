@@ -75,7 +75,7 @@ enum BearyCommentMigration {
             for entry in entries {
                 guard let entryId = entry.id, !entryId.isEmpty,
                       !entry.isLocalOrigin,
-                      !BearyProfileAssetsStore.sampleEntryIds.contains(entryId),
+                      !Entry.sampleEntryIds.contains(entryId),
                       entry.authorId == accountId || entry.isMine == true,
                       !migrated.contains(entryId) else { continue }
                 let attemptKey = "\(accountId)|\(entryId)"

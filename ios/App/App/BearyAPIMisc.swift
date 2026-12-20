@@ -123,7 +123,7 @@ extension BearyAPI {
                 for item in local { localById[item.id] = item }
                 var copy = page
                 copy.items = page.items.map { item in
-                    guard let stored = localById[item.id], stored.isVaulted || stored.isFaceLocked else { return item }
+                    guard let stored = localById[item.id], !stored.isContentVisible else { return item }
                     var merged = item
                     if stored.isVaulted { merged.isVaulted = true }
                     if stored.isFaceLocked { merged.isFaceLocked = true }

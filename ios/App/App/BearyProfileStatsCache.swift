@@ -86,7 +86,7 @@ enum BearyProfileStatsCache {
             // 滤掉，存下之后才上锁／进暗格的篇首帧不露（统计数字不动）。
             if valid, var loaded = snap {
                 loaded.thisDayEntries = BearyDiaryLock.overlayLocalPrivacyState(loaded.thisDayEntries, accountId: accountId)
-                    .filter { !$0.isArchived && !$0.isFaceLocked }
+                    .filter { $0.isContentVisible }
                 snap = loaded
             }
             let result = (capturedGeneration == generation(for: bucket) && valid) ? snap : nil

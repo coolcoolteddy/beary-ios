@@ -114,7 +114,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             // 完整 Entry 快照永不下发（本地恢复专用，含标签／
             // 地点等 TrashItem 本身没有的字段）。
             masked.entrySnapshot = nil
-            if item.isVaulted || item.isFaceLocked {
+            if !item.isContentVisible {
                 masked.title = nil
                 masked.content = nil
                 masked.imageKeys = []

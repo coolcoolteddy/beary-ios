@@ -44,7 +44,7 @@ enum BearyImportOnboarding {
         }
         let existing = BearyEntrySyncStore.loadReadableEntries(
             accountId: BearySampleDiaries.guestAccountId) ?? []
-        let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+        let sampleIds = Entry.sampleEntryIds
         if existing.contains(where: { !sampleIds.contains($0.id ?? "") }) {
             defaults.set(true, forKey: seenKey)
             defaults.removeObject(forKey: pendingKey)

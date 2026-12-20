@@ -52,11 +52,8 @@ enum BearyProfilePersonalLogic {
     static func visibleEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {
         entries.filter { entry in
             guard let id = entry.id, !id.isEmpty else { return false }
-            guard entry.placeholder != true else { return false }
-            guard !entry.isArchived else { return false }
-            guard !entry.isFaceLocked else { return false }
-            // 示例篇不进统计/回顾（与 BearySampleDiaries 注释口径一致）。
-            guard !["sample-1", "sample-2", "sample-3"].contains(id) else { return false }
+            // 露档：暗格／上锁／示例／占位全排除（谓词唯一真相）。
+            guard entry.isContentExposable else { return false }
             if isOwn { return true }
             // 他人态只认公开篇。
             // 当前调用链（个人模块语料仅本人页拉取、他人页模块不拉语料；作者
@@ -72,9 +69,8 @@ enum BearyProfilePersonalLogic {
     static func countableEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {
         entries.filter { entry in
             guard let id = entry.id, !id.isEmpty else { return false }
-            guard entry.placeholder != true else { return false }
-            guard !entry.isArchived else { return false }
-            guard !["sample-1", "sample-2", "sample-3"].contains(id) else { return false }
+            // 计档：上锁计、暗格／示例／占位不计（谓词唯一真相）。
+            guard entry.isCountable else { return false }
             if isOwn { return true }
             guard !entry.isFaceLocked else { return false }
             return entry.isPublic == true
@@ -303,7 +299,7 @@ enum BearyProfilePersonalLogic {
             // 隐私 a（2026-12-20）：本体 fail-closed——暗格／上锁篇永不进
             // 那年今日（通知排程、小组件、回顾卡共用此入口，不靠调用方
             // 先滤；调用方已滤时此处为无操作）。
-            guard !entry.isArchived, !entry.isFaceLocked else { continue }
+            guard entry.isContentVisible else { continue }
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             // 日记时区（2026-11-21 v20 §二）：月日归属按各篇自身时区；

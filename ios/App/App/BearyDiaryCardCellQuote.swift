@@ -353,7 +353,7 @@ extension BearyDiaryCardCell {
             let localAny = BearyEntrySyncStore.loadEntries(
                 accountId: SessionManager.localAccountId, byIds: [quoteIdValue])?
                 .first(where: { $0.id == quoteIdValue })
-            let local = localAny.flatMap { (!$0.isArchived && !$0.isFaceLocked) ? $0 : nil }
+            let local = localAny.flatMap { $0.isContentVisible ? $0 : nil }
             DispatchQueue.main.async {
                 guard requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
                       requestGeneration == BearyDiaryCardCell.quoteFetchGeneration else { return }

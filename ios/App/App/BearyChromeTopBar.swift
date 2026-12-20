@@ -1638,7 +1638,7 @@ extension BearyChromeViewController {
             let corpus = isGuest
                 ? Self.loadGuestBucketEntries(accountId: accountId)
                 : (BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? [])
-            let visible = corpus.filter { !$0.isFaceLocked && !$0.isArchived }
+            let visible = corpus.filter { $0.isContentVisible }
             let anchor = Self.date(fromDayKey: dayKey) ?? Date()
             let entryId = BearyProfilePersonalLogic.thisDayInHistory(
                 entries: visible, today: anchor, calendar: BearyBeijingDay.deviceCalendar

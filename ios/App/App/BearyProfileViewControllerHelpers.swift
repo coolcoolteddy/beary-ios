@@ -14,9 +14,8 @@ extension BearyProfileViewController {
     /// 暗格篇一律排除（2026-12-09 暗格）：照片墙与最新 3 篇不得再露暗格篇。
     /// 上锁篇一律排除（2026-12-11 日记上锁）：同上两处不得露锁住的内容。
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
-        if entry.isArchived { return false }
-        if entry.isFaceLocked { return false }
-        if entry.placeholder == true { return false }
+        if !entry.isContentVisible { return false }
+        if entry.isPlaceholder { return false }
         if isOwnProfile == false, entry.isPublic != true { return false }
         let textValue = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleValue = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

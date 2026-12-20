@@ -146,8 +146,7 @@ enum BearyDiaryLock {
         if decision == .local, stored.serverBaselineFingerprint == serverFingerprint { return }
         if decision == .conflictLocalWins || decision == .conflictServerWins {
             let loser = decision == .conflictLocalWins ? server : stored
-            let snapshotAllowed = !stored.isArchived && !server.isArchived
-                && !stored.isFaceLocked && !server.isFaceLocked
+            let snapshotAllowed = stored.isContentVisible && server.isContentVisible
                 && !stored.isDeviceOnly && !server.isDeviceOnly
             guard snapshotAllowed,
                   BearySyncConflictSnapshotStore.saveConflictSnapshot(

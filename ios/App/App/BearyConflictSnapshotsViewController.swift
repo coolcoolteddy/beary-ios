@@ -37,7 +37,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
             guard let entryId = snapshot.entryId, let entry = byId[entryId] else {
                 return !archiveUnreadable
             }
-            return !entry.isArchived && !entry.isFaceLocked
+            return entry.isContentVisible
         }
         // 冲突副本预览（开发者模式难触发）：假副本只进内存列表与入口显隐，
         // 不落盘；删除走假 id 拦截（见 deleteTapped），恢复走原篇已不在路径。
@@ -347,7 +347,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         let currentEntry = (snapshot.entryId ?? "").isEmpty ? nil
             : (BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [snapshot.entryId ?? ""])
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [snapshot.entryId ?? ""]))?.first
-        let readableCurrent = (currentEntry?.isArchived == false && currentEntry?.isFaceLocked == false) ? currentEntry : nil
+        let readableCurrent = (currentEntry?.isContentVisible == true) ? currentEntry : nil
         BearySnapshotPreviewViewController.show(
             from: self,
             entryId: snapshot.entryId ?? "",
@@ -363,7 +363,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
                 let fresh = entryId.isEmpty ? nil
                     : (BearyEntrySyncStore.loadEntries(accountId: self.accountId, byIds: [entryId])
                         ?? BearyEntrySyncStore.loadReadableEntries(accountId: self.accountId, byIds: [entryId]))?.first
-                if let entry = fresh, !entry.isArchived, !entry.isFaceLocked {
+                if let entry = fresh, entry.isContentVisible {
                     self.onRestoreConflict?(entry, snapshot)
                 } else {
                     self.loadConflicts()

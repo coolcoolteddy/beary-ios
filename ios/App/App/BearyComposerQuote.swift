@@ -662,7 +662,7 @@ extension BearyComposerViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let all = cachedAll ?? (BearyEntrySyncStore.loadReadableEntries(
                 accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [])
-                .filter { !$0.isArchived && !$0.isFaceLocked && $0.id != selfId }
+                .filter { $0.isContentVisible && $0.id != selfId }
             // 过滤与高亮同口径（大小写＋去音符）；显式新到旧排序，
             // 不依赖加载序（07 一般 8／轻微 12）。
             let hits = all.filter { entry in

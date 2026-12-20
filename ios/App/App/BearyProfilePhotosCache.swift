@@ -67,7 +67,7 @@ enum BearyProfilePhotosCache {
             // 暗格态并滤掉，存下之后才上锁／进暗格的照片首帧不露。
             if valid, var loaded = snap {
                 loaded.entries = BearyDiaryLock.overlayLocalPrivacyState(loaded.entries, accountId: accountId)
-                    .filter { !$0.isArchived && !$0.isFaceLocked }
+                    .filter { $0.isContentVisible }
                 let keptIds = Set(loaded.entries.compactMap { $0.id })
                 loaded.items = loaded.items.filter { keptIds.contains($0.entryId) }
                 snap = loaded
