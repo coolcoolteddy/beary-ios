@@ -618,7 +618,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             for name in FileManager.default.fileNames(in: mediaDir)
             where name.hasSuffix(".tmp") {
                 let temp = mediaDir.appendingPathComponent(name)
-                if let modified = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.modificationDate] as? Date,
+                if let modified = FileManager.default.modificationDate(at: temp),
                    modified < cutoff {
                     try? FileManager.default.removeItem(at: temp)
                 }

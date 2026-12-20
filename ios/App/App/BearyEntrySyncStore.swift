@@ -2643,7 +2643,7 @@ enum BearyEntrySyncStore {
         let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
         for name in names where name.hasPrefix(singleBucketBackupPrefix) {
             let url = base.appendingPathComponent(name)
-            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            let modified = FileManager.default.modificationDate(at: url)
             if let modified = modified, modified < cutoff {
                 try? FileManager.default.removeItem(at: url)
             }

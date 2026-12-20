@@ -717,7 +717,7 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
             cell.accessibilityLabel = String(format: NSLocalizedString("location_picker.use_query_as_place", comment: ""), query)
         case .completion(let completion):
             cell.textLabel?.text = completion.title
-            cell.detailTextLabel?.text = completion.subtitle.isEmpty ? nil : completion.subtitle
+            cell.detailTextLabel?.text = completion.subtitle.nilIfEmpty
             cell.accessibilityLabel = completion.title + (completion.subtitle.isEmpty ? "" : "，" + completion.subtitle)
         case .nearby(let item):
             cell.textLabel?.text = item.name

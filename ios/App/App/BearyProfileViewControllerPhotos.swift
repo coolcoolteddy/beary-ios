@@ -242,7 +242,7 @@ extension BearyProfileViewController {
                 wallLiveVideos[photo.imageKey] = liveKey
             }
         }
-        presentImageViewer(imageKeys: allPhotos.map { $0.imageKey }, liveVideos: wallLiveVideos.isEmpty ? nil : wallLiveVideos, startIndex: startIndex, thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
+        presentImageViewer(imageKeys: allPhotos.map { $0.imageKey }, liveVideos: wallLiveVideos.nilIfEmpty, startIndex: startIndex, thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
             // 展示审计 G7-07：关场回当前照片——凭 imageKey 在实时墙里定位（后台回包重排后下标会串到别篇）；
             // 只墙上前 6 张有格，格在缓存脚部里才给矩形与焦点视图，否则返回 nil、走淡出兜底。
             // 「更多」钮是 BearyHit44Button、与照片格同级且默认 tag 0，须按类排除，免得撞上第 0 张。

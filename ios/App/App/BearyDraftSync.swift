@@ -363,7 +363,7 @@ final class BearyDraftSync {
             + (out.attachments ?? []).filter {
                 !localAttachmentIds.contains($0.id)
             }
-        out.attachments = mergedAttachments.isEmpty ? nil : mergedAttachments
+        out.attachments = mergedAttachments.nilIfEmpty
         out.deviceOnly = local.deviceOnly
         return out
     }

@@ -365,7 +365,7 @@ enum BearySnapshotCache {
                     pending[remappedKey] = value
                 }
             }
-            record.pendingStarred = pending.isEmpty ? nil : pending
+            record.pendingStarred = pending.nilIfEmpty
             record.pendingClear = (record.pendingClear == true || importedClear == true) ? true : nil
             let nowMs = Date.nowMs
             record.snapshots = pruned(merged, nowMs: nowMs)
@@ -407,7 +407,7 @@ enum BearySnapshotCache {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
         let files = names.filter { $0.hasPrefix(prefix) }.map { name -> (url: URL, modified: Date) in
             let url = base.appendingPathComponent(name)
-            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date ?? .distantPast
+            let modified = FileManager.default.modificationDate(at: url) ?? .distantPast
             return (url, modified)
         }
         guard files.count > maxFilesPerAccount else { return }

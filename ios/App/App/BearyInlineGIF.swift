@@ -242,7 +242,7 @@ enum BearyGIF {
                 return nil
             }
         }
-        return frames.isEmpty ? nil : frames
+        return frames.nilIfEmpty
     }
 
     /// 把 GIF 逐帧缩放到表情尺寸（最长边 emojiMaxSide），保住动画：

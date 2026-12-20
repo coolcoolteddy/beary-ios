@@ -54,7 +54,7 @@ extension BearyProfilePhotosViewController {
                 wallLiveVideos[photo.imageKey] = liveKey
             }
         }
-        presentImageViewer(imageKeys: keys, liveVideos: wallLiveVideos.isEmpty ? nil : wallLiveVideos, startIndex: startIndex, entryIds: photosValue.map { $0.entry.id }, thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
+        presentImageViewer(imageKeys: keys, liveVideos: wallLiveVideos.nilIfEmpty, startIndex: startIndex, entryIds: photosValue.map { $0.entry.id }, thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
             guard let self = self else { return }
             self.presentedViewer = viewer
             // C1：网格和灯箱订阅同一个分页结果——网格续拉的新页追加进灯箱；

@@ -66,8 +66,7 @@ enum BearyMarkdownExport {
             if let names = try? FileManager.default.contentsOfDirectory(atPath: tempDir.path) {
                 for name in names where name.hasPrefix("beary-markdown-") {
                     let url = tempDir.appendingPathComponent(name)
-                    let modified = (try? FileManager.default
-                        .attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                    let modified = FileManager.default.modificationDate(at: url)
                     if let modified, Date().timeIntervalSince(modified) > 3600 {
                         try? FileManager.default.removeItem(at: url)
                     }

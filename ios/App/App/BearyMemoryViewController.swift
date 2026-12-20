@@ -256,7 +256,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let today = Self.todayDayKey()
         if let cachedDate = UserDefaults.standard.string(forKey: Self.weatherCacheDateKey), cachedDate == today {
             let cached = UserDefaults.standard.string(forKey: Self.weatherCacheKeyKey) ?? ""
-            todayWeatherKey = cached.isEmpty ? nil : cached
+            todayWeatherKey = cached.nilIfEmpty
             applyWeatherDefaultIfNeeded()
             return
         }

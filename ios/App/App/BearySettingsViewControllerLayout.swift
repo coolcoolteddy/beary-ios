@@ -549,7 +549,7 @@ extension BearySettingsViewController {
     /// 经 onSessionsChanged 调 loadSessions(force:) 重拉。
     @objc func openSecuritySettingsPage() {
         let vc = BearySecuritySettingsViewController()
-        vc.sessions = accountSessions.isEmpty ? nil : accountSessions
+        vc.sessions = accountSessions.nilIfEmpty
         vc.sessionsFailed = sessionsLoadFailed
         vc.sessionsCountText = deviceCountLabel.text
         vc.sessionsLoad = accountSessionsLoad

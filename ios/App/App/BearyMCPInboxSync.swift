@@ -925,7 +925,7 @@ enum BearyMCPCommandExecutor {
                 .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         }
         if let location = string(patch, ["location_name", "locationName", "location"]) {
-            updated.locationName = location.isEmpty ? nil : location
+            updated.locationName = location.nilIfEmpty
         }
         if let pinned = bool(patch, ["pinned"]) {
             updated.pinned = pinned ? 1 : 0

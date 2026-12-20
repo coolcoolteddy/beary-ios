@@ -34,7 +34,7 @@ extension BearyComposerViewController {
     var headlineIsDark: Bool { traitCollection.userInterfaceStyle == .dark }
     /// 新建/草稿用：无标题按 nil（省略不传，服务端即 NULL）。
     var headlineForCreate: String? {
-        headlineText.isEmpty ? nil : headlineText
+        headlineText.nilIfEmpty
     }
     /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
     /// 本被删后恢复时校验不到即回未分类；编辑模式不恢复（编辑不改归属）。
