@@ -1821,6 +1821,18 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private var wordPlaceholder: UILabel?
     private var seasonWordPills: [UILabel] = []
     private var hasRebuiltForWordprint = false
+    /// 免费预览页数（2026-12-20 Li 点头专家 48 第二批第 6 条）：封面、金句、
+    /// 记录天数、点阵前 4 页免费看，第 5 页起整页模糊，完整年度报告归 Plus。
+    /// 页数不足 4 页的年份（无篇兜底只有封面／金句／结尾）全免费，不设门。
+    private static let freePageCount = 4
+    /// 当前已套用的门态；买完 Plus 返回翻转时摘模糊，不用重进页面。
+    private var appliedPlusGate: Bool?
+    private static let plusLockTag = 9201
+
+    private var isPlusLocked: Bool {
+        pages.count > Self.freePageCount
+            && !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+    }
 
     init(data: AnnualReportData, entries: [Entry], accountKey: String) {
         self.data = data
@@ -1888,6 +1900,17 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         showPage(0)
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 从 Plus 页买完返回：门态翻转即摘／套模糊，停在当前页不用重进。
+        let gate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+        if let applied = appliedPlusGate, applied != gate {
+            applyPlusLock()
+            updatePageAccessibility()
+            startPage(currentIndex)
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         // 退后台/关闭时停掉表情与数字滚动，不在离屏继续跑。
@@ -1925,6 +1948,61 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         for built in builtPages {
             for (emote, _) in built.emotes { emote.stop() }
         }
+        applyPlusLock()
+    }
+
+    /// 免费档后段模糊：第 5 页起整页盖系统厚材质模糊＋开通按钮，内容只剩
+    /// 色块轮廓、读不出数字与文字；底层控件同时关无障碍与点按，分享结尾页
+    /// 渲染到的也是模糊图。Plus（含买完返回）摘掉全部模糊层恢复原页。
+    /// 门走 BearyPlusGate 唯一口径：未登录恒非 Plus（开发者覆盖除外），
+    /// 离线宽限与 Fancy 完整回顾同一扇门，不另判。
+    private func applyPlusLock() {
+        appliedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+        for built in builtPages {
+            built.view.viewWithTag(Self.plusLockTag)?.removeFromSuperview()
+            for subview in built.view.subviews {
+                subview.accessibilityElementsHidden = false
+                subview.isUserInteractionEnabled = true
+            }
+        }
+        guard isPlusLocked else { return }
+        for (index, built) in builtPages.enumerated() where index >= Self.freePageCount {
+            for subview in built.view.subviews {
+                subview.accessibilityElementsHidden = true
+                subview.isUserInteractionEnabled = false
+            }
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+            blur.tag = Self.plusLockTag
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            built.view.addSubview(blur)
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: built.view.topAnchor),
+                blur.bottomAnchor.constraint(equalTo: built.view.bottomAnchor),
+                blur.leadingAnchor.constraint(equalTo: built.view.leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: built.view.trailingAnchor),
+            ])
+            let button = UIButton(type: .custom)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.setTitle(NSLocalizedString("annual_report.plus_unlock", comment: ""), for: .normal)
+            button.setTitleColor(BearyColors.ink, for: .normal)
+            button.titleLabel?.font = BearyDynamicType.secondaryFont()
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .center
+            button.addTarget(self, action: #selector(openPlusForAnnualReport), for: .touchUpInside)
+            blur.contentView.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.centerXAnchor.constraint(equalTo: blur.contentView.centerXAnchor),
+                button.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor),
+                button.leadingAnchor.constraint(greaterThanOrEqualTo: blur.contentView.leadingAnchor, constant: BearySpace.xxl),
+                button.trailingAnchor.constraint(lessThanOrEqualTo: blur.contentView.trailingAnchor, constant: -BearySpace.xxl),
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            ])
+        }
+    }
+
+    @objc private func openPlusForAnnualReport() {
+        BearyPlusGate.presentPlusPage(from: self)
     }
 
     private func buildTopBar() {
@@ -2172,6 +2250,8 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     private func startPage(_ index: Int) {
         guard builtPages.indices.contains(index) else { return }
+        // 模糊页不播表情／数字滚动：看不见还跑动画只费电，数字也不在模糊下滚动。
+        if isPlusLocked, index >= Self.freePageCount { return }
         let built = builtPages[index]
         for (emote, stagger) in built.emotes {
             if BearyMotion.animated(true) {
