@@ -7,8 +7,9 @@ import Security
 // 接入在后续片。密钥永不上传明文，云端只存密文（容器格式见
 // BearySyncEncryptionContainer.swift）。
 
-/// 256 位同步主密钥。只在本机生成，存放走 iCloud 钥匙串同步
-/// （kSecAttrSynchronizable），离线备份是恢复码（BearySyncRecoveryCode）。
+/// 256 位同步主密钥。只在本机生成、只存本机钥匙串，不走 iCloud
+/// 钥匙串同步（2026-12-20 Li 定）；新设备靠恢复码或 PAKE 传钥恢复，
+/// 离线备份是恢复码（BearySyncRecoveryCode）。
 struct BearySyncMasterKey {
     /// 原始 32 字节。模块内可见：容器加密、恢复码编解码都要用；
     /// 不要把这份 Data 写进日志、同步清单或任何云端文件。
@@ -57,14 +58,32 @@ extension BearySyncMasterKey {
     private static let keychainAccount = "master-key"
 
     /// 从钥匙串读主密钥；从没存过返回 nil。
-    /// 查询带 kSecAttrSynchronizableAny：本机存的与 iCloud 钥匙串同步过来的
-    /// 都能读到。
+    /// 只认本机不可同步条目。旧版存的 iCloud 钥匙串同步条目若还在，
+    /// 先把同一把钥匙落成本机条目、再删同步条目（迁移），不让钥匙
+    /// 继续随 iCloud 走；迁移失败不删旧条目，下次读再试。
     static func loadFromKeychain() throws -> BearySyncMasterKey? {
+        let local = try load(synchronizable: false)
+        let legacy = try load(synchronizable: true)
+        guard let legacy else { return local }
+        if local == nil {
+            do { try legacy.saveToKeychain() } catch { return legacy }
+        }
+        let deleteQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecAttrSynchronizable as String: true,
+        ]
+        _ = SecItemDelete(deleteQuery as CFDictionary)
+        return local ?? legacy
+    }
+
+    private static func load(synchronizable: Bool) throws -> BearySyncMasterKey? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: keychainAccount,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+            kSecAttrSynchronizable as String: synchronizable,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -80,9 +99,9 @@ extension BearySyncMasterKey {
         return key
     }
 
-    /// 存进钥匙串并走 iCloud 钥匙串同步：同 Apple ID 新设备自动拿到。
-    /// 访问控制取 AfterFirstUnlock——与 synchronizable 互斥的
-    /// ThisDeviceOnly 不能用；锁屏后首次解锁前读不到，同步轮次顺延即可。
+    /// 只存本机钥匙串（不可同步）：新设备不自动拿到，靠恢复码或
+    /// PAKE 传钥。访问控制取 AfterFirstUnlockThisDeviceOnly；
+    /// 锁屏后首次解锁前读不到，同步轮次顺延即可。
     func saveToKeychain() throws {
         let identity: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -90,8 +109,8 @@ extension BearySyncMasterKey {
             kSecAttrAccount as String: Self.keychainAccount,
         ]
         var addQuery = identity
-        addQuery[kSecAttrSynchronizable as String] = true
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        addQuery[kSecAttrSynchronizable as String] = false
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         addQuery[kSecValueData as String] = data
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus == errSecSuccess { return }
@@ -99,10 +118,10 @@ extension BearySyncMasterKey {
             throw KeychainError.status(addStatus)
         }
         var matchQuery = identity
-        matchQuery[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+        matchQuery[kSecAttrSynchronizable as String] = false
         let attributes: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         let updateStatus = SecItemUpdate(matchQuery as CFDictionary,
                                          attributes as CFDictionary)
