@@ -119,9 +119,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // Bundle 的文案刷新。不重跑冷启动锁与 deep link（锁只冷启动一次，
         // deep link 只认启动意图）；旧根的通知订阅随旧根释放而失效
         // （block 订阅捕 weak self，iOS 9 起 selector 订阅自动注销）。
-        // 注意：目前 App 文案全是硬编码中文、无 .xcstrings/.lproj，重建后
-        // 界面文案暂无可见变化（只对走 Bundle 的第三方文案生效）；完整切换
-        // 须先做全站文案抽取迁移，那是另一个项目，见 PR 正文。
+        // 文案走 Localizable.xcstrings＋Bundle 覆盖，重建根界面刷新。
         BearyAppLanguage.installBundleOverrideIfNeeded()
         NotificationCenter.default.addObserver(forName: BearyAppLanguage.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, let window = self.window else { return }
@@ -132,6 +130,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                let composer = chrome.presentedComposer() {
                 composer.flushDraftBeforeLanguageChange()
             }
+            // 已排通知正文与「写一笔」动作标题在排程／注册时写死语言：
+            // 切语言后重注册类别＋强制重算，避免旧语言最长挂一个月。
+            BearyLocalNotifications.registerCategories()
+            BearyLocalNotifications.shared.refreshAll(force: true)
             window.rootViewController = BearyChromeViewController()
             window.makeKeyAndVisible()
             // 硬蹦补：语言切换整页替换，新根整级淡入一次（只 opacity，
@@ -166,10 +168,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         }
     }
 
-    // UNUserNotificationCenterDelegate：前台收到本地通知时也显示横幅并播提示音
-    //（默认不设 delegate 时前台静默投递）。不按类别过滤、不改 badge；点按见下方 didReceive 转发。
-    // 远端私信推送同口径：前台也显示横幅＋提示音（与本地通知一致）。
+    // UNUserNotificationCenterDelegate：前台收到本地通知时显示横幅并播提示音
+    //（默认不设 delegate 时前台静默投递）；点按见下方 didReceive 转发。
+    // 例外：正在编辑器里写时，每晚写日记提醒只进通知中心、不弹横幅不响铃，
+    // 不打断写作；其余种类照常横幅＋提示音。
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let kind = notification.request.content.userInfo["kind"] as? String
+        if kind == BearyLocalNotifications.Kind.dailyReminder.rawValue,
+           findPresentedComposer() != nil {
+            completionHandler([.list])
+            return
+        }
         completionHandler([.banner, .sound])
     }
 

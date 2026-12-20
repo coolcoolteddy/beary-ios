@@ -67,8 +67,11 @@ final class BearyLocalNotifications: NSObject {
 
     private static let dailyHour = 21
     /// 每晚提醒提前排几晚：7 晚（覆盖一周）。久未打开的 App 后台刷新会被
-    /// 系统节流，只排一晚时断链即丢提醒；7 条待发送也远低于系统 64 条上限。
+    /// 系统节流，只排一晚时断链即丢提醒。
     private static let dailyReminderDays = 7
+    /// 四类合计待发送上限：系统每 App 上限 64 条，超限静默丢远期；
+    /// 裁到 60 留余量给测试／一次性通知，远期条目靠下轮重算补排。
+    private static let maxPendingRequests = 60
     private static let morningHour = 9
 
     /// 长按通知的「写一笔」动作（2026-12-19 Li 定全按建议）：每晚
@@ -77,22 +80,32 @@ final class BearyLocalNotifications: NSObject {
     /// 见 SceneDelegate；动作标题随语言，注册时取当前文案。
     static let writeActionIdentifier = "beary.local.action.write"
     private static let writeCategoryIdentifier = "beary.local.category.write"
+    /// 无动作类别：留话送达／回收站到期／一次性通知用，只为带隐藏预览
+    /// 占位文案——该占位是 UNNotificationCategory 的属性、经类别
+    /// 初始化传入，UNMutableNotificationContent 上没有此属性。
+    private static let plainCategoryIdentifier = "beary.local.category.plain"
 
     static func registerCategories() {
         let write = UNNotificationAction(
             identifier: writeActionIdentifier,
             title: NSLocalizedString("local_notifications.action.write", comment: ""),
             options: [.foreground])
+        let placeholder = NSLocalizedString("local_notifications.hidden_preview", comment: "")
         let category = UNNotificationCategory(
             identifier: writeCategoryIdentifier, actions: [write],
-            intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+            intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: placeholder,
+            options: [])
+        let plain = UNNotificationCategory(
+            identifier: plainCategoryIdentifier, actions: [],
+            intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: placeholder,
+            options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category, plain])
     }
 
     private static func categoryIdentifier(for kind: Kind) -> String {
         switch kind {
         case .dailyReminder, .pastDay: return writeCategoryIdentifier
-        case .pastSelfDelivery, .trashExpiry: return ""
+        case .pastSelfDelivery, .trashExpiry: return plainCategoryIdentifier
         }
     }
 
@@ -211,12 +224,12 @@ final class BearyLocalNotifications: NSObject {
     /// 门槛 4：首启不再问；只在用户写完第一篇日记后、由 promptAfterFirstEntryIfNeeded
     /// 经自建说明卡调一次（系统弹窗）。问过就不再问；被拒时走 onDenied（App 内引导去设置）；
     /// 弹窗出错（如被系统打断）不记已问、不走 onDenied，下次满足条件可再问。
-    /// options 默认 [.alert, .sound, .badge]（.badge 与提醒同批申请：图标未读角标用）。
+    /// options 默认 [.alert, .sound]：从不设角标，不申请 .badge。
     /// completion 在系统框出结果后（授权／拒绝／出错）与已问过直接返回时都回调，
     /// 主线程；已问过时按当前系统态回（已授权 true、其余 false）。
     /// 注意参数顺序：onDenied 必须留在最后一位，现有尾随闭包调用
     /// （设置页 force: true、首篇提示）才能继续绑定到 onDenied 而非 completion。
-    func requestAuthorizationIfNeeded(force: Bool = false, options: UNAuthorizationOptions = [.alert, .sound, .badge], completion: ((Bool) -> Void)? = nil, onDenied: (() -> Void)? = nil) {
+    func requestAuthorizationIfNeeded(force: Bool = false, options: UNAuthorizationOptions = [.alert, .sound], completion: ((Bool) -> Void)? = nil, onDenied: (() -> Void)? = nil) {
         guard force || !UserDefaults.standard.bool(forKey: Self.permissionRequestedKey) else {
             fetchAuthorizationStatus { status in
                 DispatchQueue.main.async { completion?(status == .authorized) }
@@ -325,6 +338,7 @@ final class BearyLocalNotifications: NSObject {
             content.body = NSLocalizedString("local_notifications.trash_expiry.test_body", comment: "")
         }
         content.sound = UNNotificationSound(named: UNNotificationSoundName(kind.soundFileName))
+        content.threadIdentifier = "beary.local.\(kind.rawValue)"
         // 测试通知同带类别与归属，长按「写一笔」在开发者模式可验。
         content.categoryIdentifier = Self.categoryIdentifier(for: kind)
         content.userInfo = ["kind": kind.rawValue,
@@ -352,6 +366,8 @@ final class BearyLocalNotifications: NSObject {
         let content = UNMutableNotificationContent()
         content.body = body
         content.sound = .default
+        content.threadIdentifier = "beary.local.oneshot"
+        content.categoryIdentifier = Self.plainCategoryIdentifier
         let request = UNNotificationRequest(
             identifier: identifier,
             content: content,
@@ -638,6 +654,24 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
+        // 早上三类同分钟不叠发：同触发时刻按回收站到期／留话送达／
+        // 那年今日错开 0／1／2 分钟，三条都保留、不静默丢弃任何一类。
+        let morningOrder: [Kind: Int] = [.trashExpiry: 0, .pastSelfDelivery: 1, .pastDay: 2]
+        var seenFireDates: Set<Date> = []
+        for index in desired.indices {
+            let item = desired[index]
+            guard let offset = morningOrder[item.kind], seenFireDates.contains(item.fireDate) || desired.contains(where: { $0.fireDate == item.fireDate && $0.identifier != item.identifier }) else { continue }
+            if offset > 0 {
+                desired[index].fireDate = item.fireDate.addingTimeInterval(TimeInterval(offset * 60))
+            }
+            seenFireDates.insert(item.fireDate)
+        }
+        // 四类合计裁剪：按触发时刻取最近 maxPendingRequests 条，
+        // 被裁的远期条目在下轮重算（回前台／后台刷新）时补排。
+        if desired.count > Self.maxPendingRequests {
+            desired = Array(desired.sorted { $0.fireDate < $1.fireDate }.prefix(Self.maxPendingRequests))
+        }
+
         // 第 5 项：差分提交走串行队列，提交前再验代次与账号；旧重算直接丢弃。
         // fireDate 是绝对时刻，commitDesired 拆分用的日历不改变触发时刻；
         // 本地／北京的区别只在上面推算 fireDate 时的日历。
@@ -721,6 +755,7 @@ final class BearyLocalNotifications: NSObject {
                     }
                     let content = UNMutableNotificationContent()
                     content.body = item.body
+                    content.threadIdentifier = "beary.local.\(item.kind.rawValue)"
                     content.sound = UNNotificationSound(named: UNNotificationSoundName(item.kind.soundFileName))
                     content.userInfo = item.userInfo
                     content.categoryIdentifier = Self.categoryIdentifier(for: item.kind)
@@ -764,6 +799,7 @@ final class BearyLocalNotifications: NSObject {
         guard request.content.body == item.body,
               request.content.title == expectedTitle,
               request.content.categoryIdentifier == categoryIdentifier(for: item.kind),
+              request.content.threadIdentifier == "beary.local.\(item.kind.rawValue)",
               (request.content.userInfo["accountId"] as? Int) == (item.userInfo["accountId"] as? Int),
               let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
         let wanted = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
