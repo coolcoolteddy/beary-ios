@@ -235,6 +235,12 @@ final class BearyAPI {
         let title: String?
         let updatedAt: String?
         let text: String?
+        // 2026-12-20（D13/D14）：语言与版本机制，旧服务器不下发时为 nil。
+        let lang: String?
+        let version: String?
+        let effectiveAt: String?
+        let changeSummary: String?
+        let major: Bool?
     }
 
     /// since 增量取数结果。hasGap=true 表示补拉未接上旧表头（补拉页失败，

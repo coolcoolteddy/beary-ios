@@ -68,8 +68,8 @@ extension BearyAPI {
     /// 绝不能触发 onUnauthorized 把已登录账号踢下线（原 URLSession 直调无此副作用）。
     /// 其余走统一出口：专用会话、Origin 头、BearyAppLog.api、GET 网络错重试 1 次。
     @discardableResult
-    func fetchLegalText(doc: String, completion: @escaping (Result<LegalTextResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        request("/beary/api/legal", query: ["doc": doc], suppressUnauthorized: true, completion: completion)
+    func fetchLegalText(doc: String, lang: String, completion: @escaping (Result<LegalTextResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        request("/beary/api/legal", query: ["doc": doc, "lang": lang], suppressUnauthorized: true, completion: completion)
     }
 
     /// 113 since 增量取数（含截断 gap-fill）：首发 since 一页（limit 50 封顶）；
