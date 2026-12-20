@@ -5,7 +5,7 @@ import UIKit
 extension BearySearchViewController {
 
     func runSearch(query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmed
         lastQuery = trimmed
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
         searchSeq += 1
@@ -207,7 +207,7 @@ extension BearySearchViewController {
     /// 仍开、序号未变、框仍空、未在展示其他结果，否则丢弃。
     func loadLatestSearchSnapshot() {
         guard BearySnapshotFlags.isDiskSnapshotEnabled else { return }
-        guard (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, showingResults == false else { return }
+        guard (searchField.text ?? "").trimmed.isEmpty, showingResults == false else { return }
         let seq = searchSeq
         // 身份未确认（冷启 /me 未回、或 401 后 currentUser 已清而桶提示
         // 还在）绝不用上次账号的桶渲染快照——时间线／标签页同口径
@@ -218,7 +218,7 @@ extension BearySearchViewController {
             guard let strongSelf = self else { return }
             guard BearySnapshotFlags.isDiskSnapshotEnabled,
                   seq == strongSelf.searchSeq,
-                  (strongSelf.searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (strongSelf.searchField.text ?? "").trimmed.isEmpty,
                   strongSelf.showingResults == false,
                   let snap = history.first, !snap.query.isEmpty else { return }
             strongSelf.searchField.text = snap.query

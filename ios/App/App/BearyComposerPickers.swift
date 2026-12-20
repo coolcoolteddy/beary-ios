@@ -139,7 +139,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     @objc private func searchTextChanged() {
         // 组词中不发中间态，提交后 editingChanged 再触发。
         guard searchField.markedTextRange == nil else { return }
-        let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (searchField.text ?? "").trimmed
         // 防抖 200ms：每键全量过滤＋渲染 50 行太重（07 一般 6）；
         // 清空立即回默认列表，不等防抖。
         searchDebounceWorkItem?.cancel()

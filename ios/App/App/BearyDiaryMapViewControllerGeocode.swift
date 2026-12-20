@@ -74,7 +74,7 @@ extension BearyDiaryMapViewController {
                 var names = Set<String>()
                 if let placemark = placemarks?.first {
                     for field in [placemark.name, placemark.subLocality, placemark.subAdministrativeArea, placemark.locality] {
-                        if let value = field?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                        if let value = field?.trimmed, !value.isEmpty {
                             names.insert(value)
                         }
                     }
@@ -112,7 +112,7 @@ extension BearyDiaryMapViewController {
         var seen = Set<String>()
         var districts: [String] = []
         for entry in group.entries {
-            let d = (entry.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let d = (entry.locationDistrict ?? "").trimmed
             if !d.isEmpty, seen.insert(d).inserted { districts.append(d) }
         }
         guard let district = districts.first, district != group.key else { return [group.key] }
@@ -126,7 +126,7 @@ extension BearyDiaryMapViewController {
     func expectedDistrict(for group: BearyLocationMapGroup) -> String? {
         var seen = Set<String>()
         for entry in group.entries {
-            let d = (entry.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let d = (entry.locationDistrict ?? "").trimmed
             if !d.isEmpty, seen.insert(d).inserted { return d }
         }
         return nil
@@ -142,10 +142,10 @@ extension BearyDiaryMapViewController {
     /// 当语言行政名集合——存量区级是旧语言写的，回包字段是当前语言的，两边
     /// 直接比对不上；当语言的同区行政名也算一致。仍是精确相等，不放宽。
     func placemarkMatchesDistrict(_ placemark: CLPlacemark, expectedDistrict: String?, additionalNames: Set<String> = []) -> Bool {
-        guard let expected = expectedDistrict?.trimmingCharacters(in: .whitespacesAndNewlines), !expected.isEmpty else { return true }
+        guard let expected = expectedDistrict?.trimmed, !expected.isEmpty else { return true }
         let fields = [placemark.name, placemark.subLocality, placemark.subAdministrativeArea, placemark.locality, placemark.administrativeArea]
         for field in fields {
-            guard let value = field?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { continue }
+            guard let value = field?.trimmed, !value.isEmpty else { continue }
             if value == expected || additionalNames.contains(value) { return true }
         }
         return false

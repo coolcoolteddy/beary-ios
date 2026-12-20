@@ -32,7 +32,7 @@ extension BearySearchViewController {
     }
 
     func recordRecentSearch(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmed
         if trimmed.isEmpty { return }
         var list = loadRecentSearches().filter { $0 != trimmed }
         list.insert(trimmed, at: 0)

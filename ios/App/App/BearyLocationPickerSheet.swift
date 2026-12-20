@@ -503,7 +503,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 列表刷新：搜索态为手输行＋建议行（手输行恒在首位，搜不到也能按手输
     /// 地名选定）；浏览态为附近行，空时按定位态给空态文案（正在找／无权限／没找到）。
     private func refreshList() {
-        let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (searchField.text ?? "").trimmed
         if !query.isEmpty {
             rows = [.manual(query: query)] + searchCompletions.map { Row.completion($0) }
             emptyStateView.isHidden = true
@@ -679,7 +679,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     }
 
     @objc private func searchTextChanged() {
-        let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (searchField.text ?? "").trimmed
         // 第 25 轮 27 项：改词即新操作——在途确认／解析一律过期作废（代次 +1），
         // 旧无区级提示与确认态不再显示；清空时一并清空 completer 查询片段，
         // 旧建议回包不再到达。
@@ -788,7 +788,7 @@ extension BearyLocationPickerViewController: UITextFieldDelegate {
 
     /// 键盘 Return（.search）走手输确认同款路径。
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        let query = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (textField.text ?? "").trimmed
         guard !query.isEmpty else { return false }
         confirmManual(query)
         return false

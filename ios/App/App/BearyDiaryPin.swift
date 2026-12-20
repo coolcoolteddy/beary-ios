@@ -136,8 +136,8 @@ enum BearyDiaryPin {
     static func isSameEntryAcrossIds(_ a: Entry, _ b: Entry) -> Bool {
         guard let aId = a.id, let bId = b.id, !aId.isEmpty, !bId.isEmpty, aId != bId else { return false }
         guard let aCreated = a.createdAt, aCreated == b.createdAt else { return false }
-        let aContent = (a.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let bContent = (b.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let aContent = (a.content ?? "").trimmed
+        let bContent = (b.content ?? "").trimmed
         guard aContent == bContent else { return false }
         guard (a.title ?? "") == (b.title ?? "") else { return false }
         let aImages = Set((a.images ?? []).map { ($0 as NSString).lastPathComponent })

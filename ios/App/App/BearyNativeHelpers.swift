@@ -324,7 +324,7 @@ extension BearyQuoteGate {
     static func quoteVisibility(gone: Bool?, locked: Bool?, content: String, isEffectivelyPublic: Bool, viewerIsAuthor: Bool, visibility: String?) -> Visibility {
         if gone == true { return .deleted }
         if locked == true { return .lockedPlaceholder(locked: true) }
-        if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if content.trimmed.isEmpty {
             return isEffectivelyPublic ? .deleted : .lockedPlaceholder(locked: false)
         }
         if viewerIsAuthor || isEffectivelyPublic { return .full }

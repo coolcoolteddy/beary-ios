@@ -378,7 +378,7 @@ enum BearyDiaryBookStore {
 
     @discardableResult
     static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, fixedId: String? = nil, coverFont: String? = nil) -> BearyDiaryBook? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = name.trimmed
         guard !trimmed.isEmpty else { return nil }
         guard var state = loadStateStrict(accountId: accountId) else { return nil }
         // 固定 id 已在位即视为已建（播种幂等）：回现有本，不再添一本。
@@ -516,7 +516,7 @@ enum BearyDiaryBookStore {
 
     @discardableResult
     static func renameBook(accountId: Int, bookId: String, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, coverFont: String? = nil) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = name.trimmed
         guard !trimmed.isEmpty else { return false }
         guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard let index = state.books.firstIndex(where: { $0.id == bookId }) else { return false }

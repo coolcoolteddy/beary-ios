@@ -564,3 +564,21 @@ extension String {
         return String(unicodeScalars.map { allowed.contains($0) ? Character($0) : replacement })
     }
 }
+
+// MARK: - 字符串去空白（共享入口）
+
+extension StringProtocol {
+    /// 去首尾空白与换行：原先 224 处各写
+    /// `trimmingCharacters(in: .whitespacesAndNewlines)`，收这里一处。
+    /// 字符集口径不变（.whitespacesAndNewlines）。
+    var trimmed: String {
+        trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 只去首尾空白（空格／制表等）、不去换行：原先 79 处各写
+    /// `trimmingCharacters(in: .whitespaces)`（多为单行文本／逐行处理），
+    /// 与 trimmed 的区别就在换行，勿混用。
+    var trimmedWhitespace: String {
+        trimmingCharacters(in: .whitespaces)
+    }
+}

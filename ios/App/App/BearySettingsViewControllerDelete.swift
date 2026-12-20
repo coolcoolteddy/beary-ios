@@ -97,7 +97,7 @@ extension BearySettingsViewController {
                              initialText: nil,
                              keyboardType: .numberPad,
                              emptyTextMessage: NSLocalizedString("login.email.empty_code", comment: "")) { [weak self] text in
-            let code = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let code = text.trimmed
             guard code.count == 6, code.allSatisfy({ $0.isNumber }) else {
                 self?.showToast(message: NSLocalizedString("login.email.code_placeholder", comment: ""))
                 self?.promptDeleteCode(email: email, onCode: onCode)

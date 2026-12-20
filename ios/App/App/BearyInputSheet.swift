@@ -228,7 +228,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         let text = inputField.text ?? ""
         // 审查批2-36：空名拦下不关页，说明行改报因＋读屏播报。
         if let emptyTextMessage = emptyTextMessage,
-           text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+           text.trimmed.isEmpty {
             messageLabel.text = emptyTextMessage
             messageLabel.textColor = BearyColors.destructiveText
             UIAccessibility.post(notification: .announcement, argument: emptyTextMessage)

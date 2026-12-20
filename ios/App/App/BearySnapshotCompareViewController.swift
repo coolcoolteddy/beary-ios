@@ -479,7 +479,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         case .unchanged:
             return
         }
-        pinnedTextView.text = title + "：" + body.trimmingCharacters(in: .whitespacesAndNewlines)
+        pinnedTextView.text = title + "：" + body.trimmed
         pinnedCard.isHidden = false
         // 卡高按内容撑、上限 120 内部滚动。
         let width = max(view.bounds.width - 32 - 68, 200)

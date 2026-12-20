@@ -35,7 +35,7 @@ extension APIError {
             return status == 403
         case .server(let code, let status):
             if status == 403 { return true }
-            let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normalized = code.trimmed.lowercased()
             return normalized == "dm_not_allowed" || normalized == "blocked"
         default:
             return false
@@ -49,7 +49,7 @@ extension APIError {
         case .http(let status, let snippet):
             return status == 403 && snippet?.contains("dm_not_allowed") == true
         case .server(let code, _):
-            return code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "dm_not_allowed"
+            return code.trimmed.lowercased() == "dm_not_allowed"
         default:
             return false
         }

@@ -158,7 +158,7 @@ enum BearyTranscriptStore {
     /// 搜索索引取转录文本（Entry.transcriptText 缺失时的兜底）。
     static func text(forKey key: String, accountId: Int?) -> String? {
         let text = load(forKey: key, accountId: accountId)?.transcriptText?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         return (text?.isEmpty == false) ? text : nil
     }
 
@@ -351,11 +351,11 @@ enum BearyTranscriptService {
     static func joinSegments(_ segments: [String]) -> String {
         var result = ""
         for raw in segments {
-            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            var text = raw.trimmed
             for tag in ["<|HAPPY|>", "<|SAD|>", "<|ANGRY|>", "<|NEUTRAL|>", "<|FEARFUL|>", "<|DISGUSTED|>", "<|SURPRISED|>", "<|EMO_UNKNOWN|>"] {
                 text = text.replacingOccurrences(of: tag, with: "")
             }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = text.trimmed
             guard !text.isEmpty else { continue }
             if result.isEmpty { result = text; continue }
             // 重叠去重：result 尾与 text 头最长公共段（≥2 字）只留一份。
@@ -1071,7 +1071,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     @objc private func didTapInsert() {
-        let text = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = textView.text.trimmed
         guard !text.isEmpty, !record.inserted else { return }
         record.transcriptText = textView.text
         if onInsert?(text) == true {

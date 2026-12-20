@@ -107,7 +107,7 @@ final class BearyMineSearchIndex {
         // 纯标点查询没有 FTS token（ftsPhraseQuery 为 nil），不直接判空：
         // 下面改走 LIKE 子串兜底，正文里真有该标点串时照样搜得到。
         let phrase = ftsPhraseQuery(query)
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], false) }
+        guard !query.trimmed.isEmpty else { return ([], false) }
         guard openIfNeeded(accountId: accountId) else { return ([], false) }
         // 修订号快查：修订号与上次见到的不一致时才读全量、算指纹重建，
         // 否则跳过全量读盘与全量指纹，只查 FTS + 按 id 取命中。
@@ -176,7 +176,7 @@ final class BearyMineSearchIndex {
         // 不进倒排、只用于取 id 与排序。
         // 2 字及以下查询没有 trigram 可匹配（trigram 只建 3 字子串），走 LIKE
         // 兜底查 title/body；其余走 FTS 短语匹配。排序、过期过滤、页大小不变。
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmed
             .replacingOccurrences(of: "\0", with: "")
         let shortQuery = trimmed.unicodeScalars.count < 3 || phrase == nil
         // 建索引后才过期的篇：入库时还是存活态，查询时按当前时间再挡一道。
@@ -676,7 +676,7 @@ final class BearyMineSearchIndex {
     /// 字母／数字字符（只剩标点符号）时返回 nil（FTS5 短语无 token 会报
     /// 语法错），调用方只用服务端结果。
     private func ftsPhraseQuery(_ query: String) -> String? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmed
             .replacingOccurrences(of: "\0", with: "")
         guard !trimmed.isEmpty else { return nil }
         guard trimmed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { return nil }

@@ -70,7 +70,7 @@ extension BearyDiaryCardCell {
     /// 已透传，本处只做渲染、不加模型字段）。空白/缺失标题时 text 清空且
     /// isHidden，stack 不留空行、不预留高度；卡片高度随内容。
     func updateEntryTitle(_ rawTitle: String?) {
-        let trimmed = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = rawTitle?.trimmed ?? ""
         // 上锁未揭示：标题不赋原文，只留空白行撑高，泡泡替代。
         if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
             if trimmed.isEmpty {

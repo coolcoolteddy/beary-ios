@@ -18,8 +18,8 @@ extension BearyProfileViewController {
         if entry.isPlaceholder { return false }
         if entry.isSample { return false }
         if isOwnProfile == false, entry.isPublic != true { return false }
-        let textValue = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let titleValue = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let textValue = (entry.content ?? "").trimmed
+        let titleValue = (entry.title ?? "").trimmed
         let hasImages = (entry.images ?? []).contains(where: { !$0.isEmpty })
         let hasQuote = (entry.quoteId ?? "").isEmpty == false
         return !textValue.isEmpty || !titleValue.isEmpty || hasImages || hasQuote

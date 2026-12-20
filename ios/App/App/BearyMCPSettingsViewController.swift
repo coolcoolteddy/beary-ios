@@ -616,7 +616,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
         guard !resolved else { return }
         resolved = true
         let scope = sender.tag == 0 ? "read" : "write"
-        let name = nameField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = nameField.text?.trimmed
         let handler = onCreate
         dismiss(animated: BearyMotion.animated(true)) {
             handler(name, scope)

@@ -12,9 +12,9 @@ enum BearyTagPicker {
     /// 标签归一化（与后端 normalizeEntryTags 同口径）：去空白、去开头的 #、
     /// 1–20 字；不合格回 nil（调用方 toast，不静默截断）。
     static func normalizeTag(_ raw: String) -> String? {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = raw.trimmed
             .replacingOccurrences(of: "^#+", with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         guard !t.isEmpty, t.count <= 20 else { return nil }
         return t
     }
@@ -410,7 +410,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
     @objc private func addTapped() {
         // 空输入点添加静默无事（polish-p4-22）：没写字不是超长，不误报。
-        let trimmed = (newTagField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (newTagField.text ?? "").trimmed
         guard !trimmed.isEmpty else { return }
         guard let tag = BearyTagPicker.normalizeTag(trimmed) else {
             BearyToast.show(in: view, message: NSLocalizedString("tag_picker.max_length", comment: ""))
@@ -430,7 +430,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             var knownKeys = Set<String>()
             for entry in BearyDiaryBookStore.localEntries(accountId: accountId) {
                 for entryTag in entry.tags ?? [] {
-                    let entryKey = entryTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let entryKey = entryTag.trimmed.lowercased()
                     if !entryKey.isEmpty { knownKeys.insert(entryKey) }
                 }
             }

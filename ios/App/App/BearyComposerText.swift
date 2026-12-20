@@ -304,7 +304,7 @@ extension BearyComposerViewController {
     /// P1-15：正文取数统一走已落字口径——trimmedContent 即 trim 后的已落字正文，
     /// 以排除 marked 的口径计；空判定、草稿落盘均以它为准。
     func trimmedContent() -> String {
-        return committedContent().trimmingCharacters(in: .whitespacesAndNewlines)
+        return committedContent().trimmed
     }
 
     /// 正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环/计数已删；

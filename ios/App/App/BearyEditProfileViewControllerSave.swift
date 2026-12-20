@@ -12,7 +12,7 @@ extension BearyEditProfileViewController {
         // 保存；保存钮在压缩期间已禁用（见 updateSaveButtonState），
         // 这里是同一口径的兜底。
         guard !isSaving, !isCompressingImage else { return }
-        let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let nameValue = (nameField.text ?? "").trimmed
         let handleValue = effectiveHandle // UID 不可更改，保存永不提交 handle 步
         if !nameValue.isEmpty && nameValue.utf16.count > 30 {
             presentSimpleAlert(message: NSLocalizedString("editprofile.name_too_long", comment: ""))
@@ -22,7 +22,7 @@ extension BearyEditProfileViewController {
             presentSimpleAlert(message: NSLocalizedString("editprofile.name_no_text", comment: ""))
             return
         }
-        let signatureValue = (signatureField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let signatureValue = (signatureField.text ?? "").trimmed
         if signatureValue.utf16.count > 60 {
             presentSimpleAlert(message: NSLocalizedString("editprofile.signature_too_long", comment: ""))
             return

@@ -1477,7 +1477,7 @@ enum BearyExportCollections {
     ) -> (books: Int, assignments: Int, saveFailed: Bool) {
         let importedBooks = payload.books.prefix(maxBooks).filter {
             !$0.id.isEmpty
-                && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.name.trimmed.isEmpty
         }
         let importedAssignments = Array(payload.bookAssignments.prefix(maxRecordsPerSection))
         guard !importedBooks.isEmpty || !importedAssignments.isEmpty
@@ -1640,7 +1640,7 @@ enum BearyDiaryImportAutoSplit {
         if let firstBoundary = boundaries.first, firstBoundary > 0 {
             let preamble = Array(lines[0..<firstBoundary])
             let hasContent = preamble.contains {
-                !$0.trimmingCharacters(in: .whitespaces).isEmpty
+                !$0.trimmedWhitespace.isEmpty
             }
             if hasContent {
                 let fileInfo = fileNameInfo(fileName)
@@ -1651,7 +1651,7 @@ enum BearyDiaryImportAutoSplit {
                     drafts.append(preambleDraft)
                 } else if fileInfo == nil {
                     let kept = preamble.filter {
-                        let line = $0.trimmingCharacters(in: .whitespaces)
+                        let line = $0.trimmedWhitespace
                         return !line.isEmpty && !line.hasPrefix("#")
                     }
                     if !kept.isEmpty {
@@ -1709,7 +1709,7 @@ enum BearyDiaryImportAutoSplit {
     private static func boundaryInfo(
         lines: [String], at index: Int
     ) -> BoundaryInfo? {
-        let line = lines[index].trimmingCharacters(in: .whitespaces)
+        let line = lines[index].trimmedWhitespace
         if line == "---", let block = frontMatterBlock(lines: lines, at: index),
            let dateText = frontMatterDateText(block.fields) {
             return BoundaryInfo(
@@ -1737,12 +1737,12 @@ enum BearyDiaryImportAutoSplit {
         if line.hasPrefix("#"), !isTagLine(line) {
             var next = index + 1
             while next < lines.count,
-                  lines[next].trimmingCharacters(in: .whitespaces).isEmpty {
+                  lines[next].trimmedWhitespace.isEmpty {
                 next += 1
             }
             if next < lines.count, next <= index + 2,
                let found = dateAtLineStart(
-                   lines[next].trimmingCharacters(in: .whitespaces)),
+                   lines[next].trimmedWhitespace),
                found.restTitle.count <= 20 {
                 let title = stripMarkers(line)
                 // 日期行后跟的短文字（星期／天气）不丢：记作天气。
@@ -1786,7 +1786,7 @@ enum BearyDiaryImportAutoSplit {
         // front matter 不该长过 60 行\u{FF0C}超了当正文里的分隔线。
         while index < lines.count, index <= start + 60 {
             let raw = lines[index]
-            let line = raw.trimmingCharacters(in: .whitespaces)
+            let line = raw.trimmedWhitespace
             if line == "---" || line == "..." {
                 return (fields, listTags, index - start + 1)
             }
@@ -1795,7 +1795,7 @@ enum BearyDiaryImportAutoSplit {
                 if !tag.isEmpty { listTags.append(tag) }
             } else if let colon = line.firstIndex(of: ":") {
                 let key = String(line[..<colon])
-                    .trimmingCharacters(in: .whitespaces).lowercased()
+                    .trimmedWhitespace.lowercased()
                 let value = unquote(String(line[line.index(after: colon)...]))
                 if !key.isEmpty, key.count <= 32, !key.contains(" ") {
                     fields[key] = value
@@ -1813,7 +1813,7 @@ enum BearyDiaryImportAutoSplit {
         lines: [String], boundaryDate: String?, boundaryTitle: String
     ) -> Draft? {
         guard let first = lines.firstIndex(where: {
-            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+            !$0.trimmedWhitespace.isEmpty
         }) else { return nil }
         var dateText = boundaryDate
         var title = boundaryTitle
@@ -1841,7 +1841,7 @@ enum BearyDiaryImportAutoSplit {
         }
         while index < lines.count {
             let raw = lines[index]
-            let line = raw.trimmingCharacters(in: .whitespaces)
+            let line = raw.trimmedWhitespace
             index += 1
             if line.isEmpty {
                 if !body.isEmpty { body.append("") }
@@ -1891,7 +1891,7 @@ enum BearyDiaryImportAutoSplit {
             body.append(raw)
         }
         guard let resolvedDate = dateText else { return nil }
-        while body.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+        while body.last?.trimmedWhitespace.isEmpty == true {
             body.removeLast()
         }
         var seen = Set<String>()
@@ -1900,7 +1900,7 @@ enum BearyDiaryImportAutoSplit {
         }
         return Draft(
             dateText: resolvedDate,
-            title: title.trimmingCharacters(in: .whitespaces),
+            title: title.trimmedWhitespace,
             bodyLines: body, tags: cleanTags,
             locationName: locationName, weather: weather)
     }
@@ -1913,7 +1913,7 @@ enum BearyDiaryImportAutoSplit {
             $0 == ":" || $0 == "\u{FF1A}"
         }) else { return nil }
         let key = String(stripped[..<colon])
-            .trimmingCharacters(in: .whitespaces).lowercased()
+            .trimmedWhitespace.lowercased()
         let known = dateKeys.union(titleKeys).union(tagKeys)
             .union(locationKeys).union(weatherKeys)
         guard known.contains(key) else { return nil }
@@ -1935,10 +1935,10 @@ enum BearyDiaryImportAutoSplit {
             let lower = text.lowercased()
             if lower.hasPrefix(prefix) {
                 let rest = String(text.dropFirst(prefix.count))
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmedWhitespace
                 if rest.hasPrefix(":") || rest.hasPrefix("\u{FF1A}") {
                     text = String(rest.dropFirst())
-                        .trimmingCharacters(in: .whitespaces)
+                        .trimmedWhitespace
                     break
                 }
             }
@@ -1962,7 +1962,7 @@ enum BearyDiaryImportAutoSplit {
                   isValidDate(year: groups[0], month: groups[1], day: groups[2])
             else { return nil }
             var rest = String(text[full.upperBound...])
-                .trimmingCharacters(in: .whitespaces)
+                .trimmedWhitespace
             var timeText = ""
             if let time = leadingTime(rest) {
                 timeText = time.text
@@ -2087,7 +2087,7 @@ enum BearyDiaryImportAutoSplit {
         else { return nil }
         return (String(format: "%02d:%02d", hour, minute),
                 String(rest[full.upperBound...])
-                    .trimmingCharacters(in: .whitespaces))
+                    .trimmedWhitespace)
     }
 
     private static func stripWeekday(_ text: String) -> String {
@@ -2116,10 +2116,10 @@ enum BearyDiaryImportAutoSplit {
     // MARK: 小工具
 
     private static func stripMarkers(_ line: String) -> String {
-        var text = line.trimmingCharacters(in: .whitespaces)
+        var text = line.trimmedWhitespace
         while text.hasPrefix("#") || text.hasPrefix(">") {
             text = String(text.dropFirst())
-                .trimmingCharacters(in: .whitespaces)
+                .trimmedWhitespace
         }
         return text
     }
@@ -2132,7 +2132,7 @@ enum BearyDiaryImportAutoSplit {
     }
 
     private static func splitTags(_ raw: String) -> [String] {
-        var inner = raw.trimmingCharacters(in: .whitespaces)
+        var inner = raw.trimmedWhitespace
         if inner.hasPrefix("[") && inner.hasSuffix("]") {
             inner = String(inner.dropFirst().dropLast())
         }
@@ -2144,12 +2144,12 @@ enum BearyDiaryImportAutoSplit {
     }
 
     private static func unquote(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespaces)
+        var text = raw.trimmedWhitespace
         if text.count >= 2,
            (text.hasPrefix("\"") && text.hasSuffix("\""))
             || (text.hasPrefix("'") && text.hasSuffix("'")) {
             text = String(text.dropFirst().dropLast())
         }
-        return text.trimmingCharacters(in: .whitespaces)
+        return text.trimmedWhitespace
     }
 }

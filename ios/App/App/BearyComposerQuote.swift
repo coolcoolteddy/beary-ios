@@ -834,7 +834,7 @@ extension BearyComposerViewController {
             // （点按落到 stack 本身、行钮收不到，行内出现点按无反应的半截区）；
             // 行内唯一点按目标是选引用，故头行 stack 本身不可交互，点按透传行钮。
             headerStack.isUserInteractionEnabled = false
-            if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            if let title = entry.title?.trimmed, !title.isEmpty {
                 let titleLabel = UILabel()
                 titleLabel.translatesAutoresizingMaskIntoConstraints = false
                 titleLabel.font = BearyDynamicType.cardTitleFont()
@@ -1211,10 +1211,10 @@ extension BearyComposerViewController {
     /// 无标题／无正文的段直接跳过，纯图片行仍有图片数。
     func quoteRowAccessibilityLabel(entry: Entry, imageCount: Int) -> String {
         var parts: [String] = []
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = entry.title?.trimmed, !title.isEmpty {
             parts.append(title)
         }
-        if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+        if let content = entry.content?.trimmed, !content.isEmpty {
             let flattened = content.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
             parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
         }

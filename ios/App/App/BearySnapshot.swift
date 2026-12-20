@@ -27,12 +27,12 @@ struct BearyEntrySnapshot: Codable, Equatable {
         for ch in plain {
             current.append(ch)
             if "。！？!?".contains(ch) || ch == "\n" {
-                let sentence = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sentence = current.trimmed
                 if !sentence.isEmpty { sentences.append(sentence) }
                 current = ""
             }
         }
-        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = current.trimmed
         if !tail.isEmpty { sentences.append(tail) }
         return sentences
     }

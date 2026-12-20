@@ -159,7 +159,7 @@ extension BearyProfileViewController {
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。
         // 展开列表行与去年的对话原篇栏仍用 personalTitleAttributed 作行文案（见该函数注释）。
-        let thisDayTitle = (main.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let thisDayTitle = (main.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（与本页 personalExcerptAttributed 同款 lineHeightMultiple 机制，2026-12-10 Li 定）。
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineHeightMultiple = 1.36

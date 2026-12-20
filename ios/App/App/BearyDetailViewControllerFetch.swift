@@ -178,8 +178,8 @@ extension BearyDetailViewController {
         // 社交已删、本机列表里的篇都是自己的，作者号不作门（同上）。
 
         if entry.isLocalOnlyEntry { return true }
-        let hasText = !(entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !(entry.content ?? "").trimmed.isEmpty
+            || !(entry.title ?? "").trimmed.isEmpty
         return hasText || !(entry.images ?? []).isEmpty || entry.videoKey != nil
     }
 

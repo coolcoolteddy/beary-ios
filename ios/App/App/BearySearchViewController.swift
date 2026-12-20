@@ -328,7 +328,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if searchInterruptedOnLeave {
             searchInterruptedOnLeave = false
             let query = searchField.text ?? ""
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if query.trimmed.isEmpty {
                 showInitialState()
             } else {
                 runSearch(query: query)

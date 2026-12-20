@@ -865,7 +865,7 @@ extension BearyDetailViewController {
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
         deleteButton.tintColor = BearyColors.destructiveText
-        let commentSummary = item.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let commentSummary = item.content.trimmed
         deleteButton.accessibilityLabel = commentSummary.isEmpty
             ? NSLocalizedString("detail.comments.delete", comment: "")
             : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
@@ -1046,7 +1046,7 @@ extension BearyDetailViewController {
     func confirmDeleteComment(key: String) {
         let items = commentDisplayItems
         guard let index = items.firstIndex(where: { $0.key == key }) else { return }
-        let summary = items[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = items[index].content.trimmed
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.comments.delete", comment: ""),
@@ -1081,7 +1081,7 @@ extension BearyDetailViewController {
     }
 
     func updateCommentSendButton() {
-        let hasText = !(commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !(commentInputTextView.text ?? "").trimmed.isEmpty
         let hasImage = commentPendingImage != nil
         let canSend = hasText || hasImage
         let sendVisibilityChanged = commentSendButton.isHidden == canSend
@@ -1172,7 +1172,7 @@ extension BearyDetailViewController {
     /// 只留本机篇同样本地可发（只留本机外发时过滤，不出本机）。
     func sendComment() {
         guard !commentSending, let entryId = entry.id, !entryId.isEmpty else { return }
-        let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (commentInputTextView.text ?? "").trimmed
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
         // 反馈当场给，不等压图/落盘/发送动效（2026-12-16 Li 报太慢）。
@@ -1224,7 +1224,7 @@ extension BearyDetailViewController {
         guard let record = BearyProfileAssetsStore.addComment(
             entryId: entryId, content: text, imageHash: imageHash,
             accountId: accountId, anchor: anchor) else {
-            if (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if (commentInputTextView.text ?? "").trimmed.isEmpty {
                 commentInputTextView.text = text
                 persistCommentDraft()
             }
@@ -1536,8 +1536,7 @@ extension BearyDetailViewController {
     @objc func commentKeyboardWillHide(_ note: Notification) {
         // 没写字就收键盘＝放弃这次批注，下次直写不误挂锚点。
         if pendingAnnotationAnchor != nil,
-           (commentInputTextView.text ?? "").trimmingCharacters(
-            in: .whitespacesAndNewlines).isEmpty {
+           (commentInputTextView.text ?? "").trimmed.isEmpty {
             clearPendingAnnotation()
         }
         commentKeyboardInset = 0
@@ -1831,7 +1830,7 @@ extension BearyDetailViewController {
         for record: BearyCommentSyncRecord, baseText: String
     ) -> NSRange? {
         guard let anchor = record.anchor, record.imageHash == nil,
-              !record.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              !record.content.trimmed.isEmpty
         else { return nil }
         return anchor.resolve(in: baseText)
     }
@@ -2081,7 +2080,7 @@ extension BearyDetailViewController {
         commentImageButton.alpha = 0.3
         let snippet = anchor.selectedText
             .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         commentPlaceholderLabel.text = String(
             format: NSLocalizedString("detail.annotation.pending_placeholder", comment: ""),
             String(snippet.prefix(12)))
@@ -2102,7 +2101,7 @@ extension BearyDetailViewController {
     /// 说明带批注原文摘要；无底部「取消」，抓手下滑／遮罩点按即取消。
     func confirmDeleteAnnotation(uuid: String) {
         guard let record = comments.first(where: { $0.uuid == uuid }) else { return }
-        let summary = record.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = record.content.trimmed
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.annotation.delete", comment: ""),

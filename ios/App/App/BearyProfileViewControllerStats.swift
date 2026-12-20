@@ -20,7 +20,7 @@ extension BearyProfileViewController {
     /// 再按字素簇取前 limit 字——不要先对原文截断再渲染，记号会被切一半。
     /// 超限补 "…"，与原 personalExcerpt 口径一致。
     func personalExcerptAttributed(entry: Entry, limit: Int, font: UIFont) -> NSAttributedString {
-        let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = (entry.content ?? "").trimmed
         guard !content.isEmpty else { return NSAttributedString(string: "") }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
@@ -36,7 +36,7 @@ extension BearyProfileViewController {
     /// 原篇栏在正文为空时仍需一句行文案才可点/可读，故空标题时退正文摘要；
     /// 109：无标题又无正文时返回空串（行只剩日期/副文案可读，不编造文案）。
     func personalTitleAttributed(entry: Entry, font: UIFont) -> NSAttributedString {
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = entry.title?.trimmed, !title.isEmpty {
             return BearyText.inlineAttributedText(from: title, font: font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         }
         return personalExcerptAttributed(entry: entry, limit: 40, font: font)

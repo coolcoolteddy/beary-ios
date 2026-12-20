@@ -388,12 +388,12 @@ extension BearyAPI {
         guard let data = data, !data.isEmpty else { return nil }
         if let eb = try? decoder.decode(ServerErrorBody.self, from: data) {
             for text in [eb.message, eb.error] {
-                if let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                if let t = text?.trimmed, !t.isEmpty {
                     return String(t.prefix(120))
                 }
             }
         }
-        guard let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let raw = String(data: data, encoding: .utf8)?.trimmed,
               !raw.isEmpty else { return nil }
         return String(raw.prefix(120))
     }

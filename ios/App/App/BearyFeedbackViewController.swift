@@ -870,7 +870,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     private func submitBodyText() -> String {
-        let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = textView.text.trimmed
         return description + NSLocalizedString("feedback.device_info_separator", comment: "") + deviceInfoText()
     }
 
@@ -996,7 +996,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 注意：internal 而非 private——设置页 presentSettingsPage 的 EdgeDismiss
     /// 守卫要读它（有内容时拒绝左缘右滑，改走顶栏关闭钮的放弃确认）。
     var hasFeedbackContent: Bool {
-        let hasText = !textView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !textView.text.trimmed.isEmpty
         return hasText || !attachments.isEmpty
     }
 
@@ -1072,7 +1072,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     @objc private func submitTapped() {
-        let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = textView.text.trimmed
         guard !description.isEmpty else {
             BearyToast.show(in: view, message: NSLocalizedString("feedback.description_required", comment: ""))
             BearyHaptics.rejectionWarning()
@@ -1091,7 +1091,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// B6 提交续行：正文、类别与附件在此刻定格为同一份提交数据（snapshot），
     /// 之后再选附件、再读新批、再切分段，都不再影响这次邮件组装。
     private func proceedWithSubmit() {
-        let description = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = textView.text.trimmed
         guard !description.isEmpty else {
             BearyToast.show(in: view, message: NSLocalizedString("feedback.description_required", comment: ""))
             BearyHaptics.rejectionWarning()
@@ -1223,7 +1223,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         guard view.window != nil, presentedViewController == nil else { return }
         guard MFMailComposeViewController.canSendMail() else {
             // 补缺 P3-34：复制 fallback 只复制描述文字，设备信息与附件不随复制发出，toast 明说。
-            BearyClipboard.copyLocalOnly(textView.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            BearyClipboard.copyLocalOnly(textView.text.trimmed)
             BearyToast.show(in: view, message: NSLocalizedString("feedback.no_email_copied_text_only", comment: ""))
             BearyAppLog.event("feedback mail no account copy fallback")
             return

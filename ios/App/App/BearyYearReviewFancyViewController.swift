@@ -1879,7 +1879,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 引用卡：正文走 BearyText 转换器（[mood:]/[gif:] 记号转内联图），
     /// 最多三行；点按收起本页再打开那篇日记。
     private func quoteCard(entry: Entry, meta: String) -> UIButton? {
-        guard let content = entry.content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard let content = entry.content, !content.trimmed.isEmpty else { return nil }
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.backgroundColor = FancyV12.card
@@ -2266,7 +2266,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
             // 引用卡只取写了字的篇：今年的第一篇（最早一篇）。
             // “今年的一篇”选当年最早一篇——这一年从它开始；无已定规则，见 PR 说明。
-            let contentEntries = yearEntries.filter { !$0.isFaceLocked && !(($0.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+            let contentEntries = yearEntries.filter { !$0.isFaceLocked && !(($0.content ?? "").trimmed.isEmpty) }
             firstEntryWithContent = contentEntries.min(by: { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) })
         }
     }

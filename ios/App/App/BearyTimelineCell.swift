@@ -1039,7 +1039,7 @@ final class BearyTimelineCell: UITableViewCell {
         paragraph.lineBreakStrategy = .pushOut
         let body = entry.content ?? ""
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
-        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
@@ -1055,7 +1055,7 @@ final class BearyTimelineCell: UITableViewCell {
         if locked {
             let rows = max(1, BearyDiaryLock.bubbleBodyFractions(content: body, seed: 1).count)
             contentLabel.attributedText = NSAttributedString(
-                string: body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : BearyDiaryLock.blankLines(rows),
+                string: body.trimmed.isEmpty ? "" : BearyDiaryLock.blankLines(rows),
                 attributes: [.font: BearyDynamicType.diaryBodyFont(), .paragraphStyle: paragraph])
         } else {
             contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
@@ -1088,7 +1088,7 @@ final class BearyTimelineCell: UITableViewCell {
             quoteCard.isHidden = false
         } else if let quote = entry.quote {
             // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
-            let quoteBody = (quote.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let quoteBody = (quote.content ?? "").trimmed
             switch BearyQuoteGate.quoteVisibility(quote: quote) {
             case .deleted:
                 quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
@@ -1369,8 +1369,8 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.accessibilityElementsHidden = false
             weatherLabel.accessibilityElementsHidden = false
         } else {
-            let titleText = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let bodyText = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleText = (entry.title ?? "").trimmed
+            let bodyText = (entry.content ?? "").trimmed
             var parts: [String] = []
             if entry.isPinned, !pinDateLabel.isHidden, let pinDate = pinDateLabel.text, !pinDate.isEmpty {
                 parts.append(pinDate)

@@ -487,9 +487,9 @@ class BearyEditProfileViewController: UIViewController {
     /// 批 D 签名改动判定（trim 后比较）：已拉到初值时与初值比；未拉到初值时
     /// 只有非空输入才算改动——空输入不发，避免把未知的旧签名误删成空。
     var signatureHasChange: Bool {
-        let current = (signatureField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = (signatureField.text ?? "").trimmed
         if signatureLoaded {
-            let initial = (initialSignature ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let initial = (initialSignature ?? "").trimmed
             return current != initial
         }
         return !current.isEmpty
@@ -526,7 +526,7 @@ class BearyEditProfileViewController: UIViewController {
         if avatarChanged {
             return true
         }
-        let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let nameValue = (nameField.text ?? "").trimmed
         if nameValue != (committedDisplayName ?? "") {
             return true
         }

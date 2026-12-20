@@ -72,8 +72,8 @@ enum BearyDiaryTemplateStore {
     /// 存为模板：名字与正文都按 trim 后算，任一为空即拒绝（不落空模板）。
     @discardableResult
     static func saveTemplate(accountId: Int, name: String, body: String) -> BearyDiaryTemplate? {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmed
+        let trimmedBody = body.trimmed
         guard !trimmedName.isEmpty, !trimmedBody.isEmpty else { return nil }
         guard var state = loadStateStrict(accountId: accountId) else { return nil }
         let now = Date().timeIntervalSince1970
@@ -85,7 +85,7 @@ enum BearyDiaryTemplateStore {
 
     @discardableResult
     static func renameTemplate(accountId: Int, templateId: String, name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = name.trimmed
         guard !trimmed.isEmpty else { return false }
         guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard let index = state.templates.firstIndex(where: { $0.id == templateId }) else { return false }
@@ -209,7 +209,7 @@ enum BearyDiaryTemplateStore {
 
     /// 列表副行：取正文前 3 个非空行，用 · 连起来（预置即三个小标题）。
     static func previewSubtitle(for template: BearyDiaryTemplate) -> String {
-        let lines = template.body.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let lines = template.body.components(separatedBy: .newlines).map { $0.trimmedWhitespace }.filter { !$0.isEmpty }
         return Array(lines.prefix(3)).joined(separator: " · ")
     }
 }

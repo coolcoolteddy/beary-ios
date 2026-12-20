@@ -535,13 +535,13 @@ enum BearyDiaryImport {
             let text = (raw["text"] as? String) ?? ""
             // 首行 "# …" 作标题并去掉；正文里的 dayone-moment 照片引用删掉
             // （照片另按 photos[] 附上，不留在正文里）。
-            var body = stripImageRefs(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            var body = stripImageRefs(text).trimmed
             var title = ""
             if body.hasPrefix("# ") {
                 let firstLineEnd = body.firstIndex(of: "\n") ?? body.endIndex
                 title = String(body[body.index(body.startIndex, offsetBy: 2)..<firstLineEnd])
-                    .trimmingCharacters(in: .whitespaces)
-                body = String(body[firstLineEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmedWhitespace
+                body = String(body[firstLineEnd...]).trimmed
             }
             var entrySkippedMedia = 0
             var tags: [String] = []
@@ -631,8 +631,8 @@ enum BearyDiaryImport {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var single: ImportEntry?
-        let firstNonEmpty = lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        if let first = firstNonEmpty, lines[first].trimmingCharacters(in: .whitespaces) == "---" {
+        let firstNonEmpty = lines.firstIndex { !$0.trimmedWhitespace.isEmpty }
+        if let first = firstNonEmpty, lines[first].trimmedWhitespace == "---" {
             single = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, imageFiles: imageFiles)
         }
         if single == nil {
@@ -660,7 +660,7 @@ enum BearyDiaryImport {
             let extracted = extractImages(
                 from: draft.bodyLines, fileName: fileName, imageFiles: imageFiles)
             let content = extracted.bodyLines.joined(separator: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmed
             guard !content.isEmpty || !draft.title.isEmpty
                     || !extracted.photos.isEmpty else { continue }
             var entry = ImportEntry(
@@ -679,14 +679,14 @@ enum BearyDiaryImport {
 
     /// A 写法：--- 包起来的 front matter（date 必填）＋正文。
     private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
-        guard let closeIndex = lines[(startIndex + 1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) else {
+        guard let closeIndex = lines[(startIndex + 1)...].firstIndex(where: { $0.trimmedWhitespace == "---" }) else {
             return nil
         }
         var fields: [String: String] = [:]
         for line in lines[(startIndex + 1)..<closeIndex] {
             guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
-            let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            let key = String(line[..<colon]).trimmedWhitespace.lowercased()
+            let value = String(line[line.index(after: colon)...]).trimmedWhitespace
             fields[key] = value
         }
         guard let dateRaw = fields["date"] else { return nil }
@@ -696,12 +696,12 @@ enum BearyDiaryImport {
         var skippedMedia = 0
         var tags: [String] = []
         if let tagsRaw = fields["tags"] {
-            var inner = tagsRaw.trimmingCharacters(in: .whitespaces)
+            var inner = tagsRaw.trimmedWhitespace
             if inner.hasPrefix("[") && inner.hasSuffix("]") {
                 inner = String(inner.dropFirst().dropLast())
             }
             for tag in inner.components(separatedBy: ",") {
-                let clean = tag.trimmingCharacters(in: .whitespaces)
+                let clean = tag.trimmedWhitespace
                 guard !clean.isEmpty else { continue }
                 if clean.count > maxTagLength {
                     skippedMedia += 1
@@ -713,7 +713,7 @@ enum BearyDiaryImport {
         let bodyLines = Array(lines[(closeIndex + 1)...])
         let extracted = extractImages(from: bodyLines, fileName: fileName, imageFiles: imageFiles)
         skippedMedia += extracted.skippedMedia
-        let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = extracted.bodyLines.joined(separator: "\n").trimmed
         return ImportEntry(
             createdAtMs: Int(date.timeIntervalSince1970 * 1000),
             tzName: tzName, title: fields["title"] ?? "", content: content, tags: tags,
@@ -725,21 +725,21 @@ enum BearyDiaryImport {
     /// B 写法（Beary 导出）：首行 `# 标题`（无标题时首行即日期行）、日期行、
     /// 正文、图片行、末行 `#标签1 #标签2`。无 front matter、无地点行。
     private static func parseBearyMarkdown(lines: [String], fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
-        let nonEmpty = lines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
+        let nonEmpty = lines.enumerated().filter { !$0.element.trimmedWhitespace.isEmpty }
         guard let first = nonEmpty.first else { return nil }
         let tz = TimeZone.current
         var title = ""
         var date: Date?
         var bodyStartIndex = first.offset + 1
-        let firstLine = first.element.trimmingCharacters(in: .whitespaces)
+        let firstLine = first.element.trimmedWhitespace
         if firstLine.hasPrefix("# ") {
-            let rest = String(firstLine.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            let rest = String(firstLine.dropFirst(2)).trimmedWhitespace
             if let parsed = parseDate(rest, timeZone: tz) {
                 date = parsed
             } else {
                 title = rest
                 if let second = nonEmpty.dropFirst().first,
-                   let parsed = parseDate(second.element.trimmingCharacters(in: .whitespaces), timeZone: tz) {
+                   let parsed = parseDate(second.element.trimmedWhitespace, timeZone: tz) {
                     date = parsed
                     bodyStartIndex = second.offset + 1
                 }
@@ -760,8 +760,8 @@ enum BearyDiaryImport {
         // 末行 `#标签1 #标签2` 是标签行，不是正文。
         var tags: [String] = []
         var skippedMedia = 0
-        if let lastIndex = bodyLines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-            let lastLine = bodyLines[lastIndex].trimmingCharacters(in: .whitespaces)
+        if let lastIndex = bodyLines.lastIndex(where: { !$0.trimmedWhitespace.isEmpty }) {
+            let lastLine = bodyLines[lastIndex].trimmedWhitespace
             if isTagLine(lastLine) {
                 for part in lastLine.components(separatedBy: .whitespaces) where part.hasPrefix("#") {
                     let tag = String(part.dropFirst())
@@ -777,7 +777,7 @@ enum BearyDiaryImport {
         }
         let extracted = extractImages(from: bodyLines, fileName: fileName, imageFiles: imageFiles)
         skippedMedia += extracted.skippedMedia
-        let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = extracted.bodyLines.joined(separator: "\n").trimmed
         return ImportEntry(
             createdAtMs: Int(resolvedDate.timeIntervalSince1970 * 1000),
             tzName: tz.identifier, title: title, content: content, tags: tags,
@@ -863,7 +863,7 @@ enum BearyDiaryImport {
             }
             // 行内倒序替换收集的图倒回来，保持正文出现顺序。
             photos.append(contentsOf: linePhotos.reversed())
-            if !cleaned.trimmingCharacters(in: .whitespaces).isEmpty {
+            if !cleaned.trimmedWhitespace.isEmpty {
                 bodyLines.append(cleaned)
             }
         }
@@ -872,13 +872,13 @@ enum BearyDiaryImport {
 
     /// ![](<path> "title")／![](path "title") → path 本体。
     private static func mediaPath(from raw: String) -> String {
-        var path = raw.trimmingCharacters(in: .whitespaces)
+        var path = raw.trimmedWhitespace
         if path.hasPrefix("<"), let close = path.firstIndex(of: ">") {
             path = String(path[path.index(after: path.startIndex)..<close])
         } else if let space = path.firstIndex(of: " ") {
             path = String(path[..<space])
         }
-        return path.trimmingCharacters(in: .whitespaces)
+        return path.trimmedWhitespace
     }
 
     private static func lookupMarkdownImage(path: String, fileName: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
@@ -944,18 +944,18 @@ enum BearyDiaryImport {
         if title.isEmpty {
             // 正文第一行非空行作标题，并从正文里去掉；只剩一行时不取，
             // 那行就是正文、标题留空（单行篇目不因此丢掉）。
-            let nonEmptyCount = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+            let nonEmptyCount = lines.filter { !$0.trimmedWhitespace.isEmpty }.count
             if nonEmptyCount >= 2,
-               let first = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                title = lines[first].trimmingCharacters(in: .whitespaces)
+               let first = lines.firstIndex(where: { !$0.trimmedWhitespace.isEmpty }) {
+                title = lines[first].trimmedWhitespace
                 lines.remove(at: first)
             }
-        } else if let first = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
-                  lines[first].trimmingCharacters(in: .whitespaces) == title {
+        } else if let first = lines.firstIndex(where: { !$0.trimmedWhitespace.isEmpty }),
+                  lines[first].trimmedWhitespace == title {
             // 标题已在 <title>/<h1> 里取到，正文首行又是同一句时去掉，不重复。
             lines.remove(at: first)
         }
-        let content = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = lines.joined(separator: "\n").trimmed
         guard !content.isEmpty else { return nil }
         return ImportEntry(
             createdAtMs: Int(resolvedDate.timeIntervalSince1970 * 1000),
@@ -976,7 +976,7 @@ enum BearyDiaryImport {
             return (nil, html)
         }
         let raw = String(html[contentRange])
-        let clean = decodeHTMLEntities(stripHTMLTags(raw)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = decodeHTMLEntities(stripHTMLTags(raw)).trimmed
         guard !clean.isEmpty else { return (nil, html) }
         var rest = html
         rest.replaceSubrange(fullRange, with: "")
@@ -1018,7 +1018,7 @@ enum BearyDiaryImport {
                     break
                 }
             }
-            guard let rawSrc = src?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSrc.isEmpty else {
+            guard let rawSrc = src?.trimmed, !rawSrc.isEmpty else {
                 skippedMedia += 1
                 continue
             }
@@ -1059,7 +1059,7 @@ enum BearyDiaryImport {
         // 去掉 #fragment 与 ?query（包内文件名不带它们）。
         let clean = src.components(separatedBy: "#").first?
             .components(separatedBy: "?").first?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            .trimmed ?? ""
         guard !clean.isEmpty else { return nil }
         let lowerClean = clean.lowercased()
         guard isImageFile(lowerClean) else { return nil }
@@ -1112,13 +1112,13 @@ enum BearyDiaryImport {
         for (entity, replacement) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
             text = text.replacingOccurrences(of: entity, with: replacement)
         }
-        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let lines = text.components(separatedBy: "\n").map { $0.trimmedWhitespace }
         var collapsed: [String] = []
         for line in lines {
             if line.isEmpty, collapsed.last?.isEmpty == true { continue }
             collapsed.append(line)
         }
-        return collapsed.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return collapsed.joined(separator: "\n").trimmed
     }
 
     /// 纯文本里找第一个能解出的日期串（只认 parseDate 能解的几种写法）。
@@ -1150,7 +1150,7 @@ enum BearyDiaryImport {
     private static func parseCSV(text: String) -> ParseResult? {
         let rows = parseCSVRows(text)
         guard rows.count >= 2 else { return nil }
-        let header = rows[0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        let header = rows[0].map { $0.trimmedWhitespace.lowercased() }
         // 表头匹配用 Unicode 转义写中文 token：这些是数据匹配串、不是界面文案，
         // 但源码里不留 CJK 字面量（i18n-guard 只扫源码）。token 依次是：
         // 日期／时间／标题／正文／内容／标签／地点／位置。
@@ -1173,7 +1173,7 @@ enum BearyDiaryImport {
                 skipped += 1
                 continue
             }
-            let body = row[bodyCol].trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = row[bodyCol].trimmed
             guard !body.isEmpty else {
                 skipped += 1
                 continue
@@ -1182,7 +1182,7 @@ enum BearyDiaryImport {
             var skippedMedia = 0
             if let tagsCol = tagsCol, tagsCol < row.count {
                 for tag in row[tagsCol].components(separatedBy: CharacterSet(charactersIn: ",;")) {
-                    let clean = tag.trimmingCharacters(in: .whitespaces)
+                    let clean = tag.trimmedWhitespace
                     guard !clean.isEmpty else { continue }
                     if clean.count > maxTagLength {
                         skippedMedia += 1
@@ -1194,9 +1194,9 @@ enum BearyDiaryImport {
             entries.append(ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tz.identifier,
-                title: titleCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "",
+                title: titleCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil } ?? "",
                 content: body, tags: tags,
-                locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil },
+                locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil },
                 locationDistrict: nil, locationRegion: nil, locationCountry: nil,
                 latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
         }
@@ -1259,7 +1259,7 @@ enum BearyDiaryImport {
             row.append(field)
             rows.append(row)
         }
-        return rows.filter { !$0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
+        return rows.filter { !$0.allSatisfy { $0.trimmedWhitespace.isEmpty } }
     }
 
     // MARK: - 通用猜：JSON
@@ -1290,10 +1290,10 @@ enum BearyDiaryImport {
         var skipped = 0
         for item in items {
             let titleText = (item["title"] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmed
             guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: tz) }),
                   let body = bodyKeys.compactMap({ item[$0] as? String }).first,
-                  !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  !body.trimmed.isEmpty
                     || !titleText.isEmpty else {
                 skipped += 1
                 continue
@@ -1310,7 +1310,7 @@ enum BearyDiaryImport {
                 }
             } else if let tagsString = item["tags"] as? String {
                 for tag in tagsString.components(separatedBy: ",") {
-                    let clean = tag.trimmingCharacters(in: .whitespaces)
+                    let clean = tag.trimmedWhitespace
                     guard !clean.isEmpty else { continue }
                     if clean.count > maxTagLength {
                         skippedMedia += 1
@@ -1324,8 +1324,8 @@ enum BearyDiaryImport {
             entries.append(ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName,
-                title: (item["title"] as? String ?? "").trimmingCharacters(in: .whitespaces),
-                content: body.trimmingCharacters(in: .whitespacesAndNewlines), tags: tags,
+                title: (item["title"] as? String ?? "").trimmedWhitespace,
+                content: body.trimmed, tags: tags,
                 locationName: (["location", "placeName", "place", "location_name"].compactMap { item[$0] as? String }.first),
                 locationDistrict: item["location_district"] as? String,
                 locationRegion: item["location_region"] as? String,
@@ -1430,8 +1430,8 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
-            let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = parsed.content.trimmed
+            let title = parsed.title.trimmed
             if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
                 outcome.skipped += 1
                 reportProgress()
@@ -1613,8 +1613,8 @@ enum BearyDiaryImport {
                 forecast.otherSkipped += 1
                 continue
             }
-            let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = parsed.content.trimmed
+            let title = parsed.title.trimmed
             if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
                 forecast.otherSkipped += 1
                 continue
@@ -1679,8 +1679,8 @@ enum BearyDiaryImport {
             }
             guard let createdAt = entry.createdAt,
                   let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
-            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (entry.title ?? "").trimmed
+            let content = (entry.content ?? "").trimmed
             let fingerprint = (entry.images ?? []).sorted().joined(separator: ",")
             let key = dedupeKey(dayKey: dayKey, title: title, content: content,
                                 createdAtMs: createdAt, fingerprint: fingerprint)
@@ -2282,7 +2282,7 @@ enum BearyDiaryImport {
                 guard let index = columns.firstIndex(of: field),
                       let first = rows.dropFirst().first,
                       index < first.count else { return nil }
-                let value = first[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = first[index].trimmed
                 guard !value.isEmpty else { return nil }
                 return String(value.prefix(60))
             case .json(_, let items):
@@ -2292,7 +2292,7 @@ enum BearyDiaryImport {
                 guard let kind = BearyDiaryImportDesensitize.LineKind(rawValue: field) else { return nil }
                 if kind == .bodyLine { return BearyDiaryImportDesensitize.bodyPlaceholder }
                 guard let line = lines.first(where: { BearyDiaryImportDesensitize.classify($0) == kind }) else { return nil }
-                let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = line.trimmed
                 guard !value.isEmpty else { return nil }
                 return String(value.prefix(60))
             }
@@ -2361,7 +2361,7 @@ enum BearyDiaryImport {
             if !htmlFiles.isEmpty {
                 let texts = htmlFiles.compactMap { file -> String? in
                     guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
-                    let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let plain = htmlToPlainText(raw).trimmed
                     return plain.isEmpty ? nil : plain
                 }
                 if !texts.isEmpty,
@@ -2379,7 +2379,7 @@ enum BearyDiaryImport {
             if !textishFiles.isEmpty {
                 let texts = textishFiles.compactMap { file -> String? in
                     guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
-                    let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let plain = htmlToPlainText(raw).trimmed
                     return plain.isEmpty ? nil : plain
                 }
                 if !texts.isEmpty,
@@ -2404,7 +2404,7 @@ enum BearyDiaryImport {
         if lower.hasSuffix(".html") || lower.hasSuffix(".htm")
             || lower.hasSuffix(".xml") || lower.hasSuffix(".enex") {
             guard let raw = decodeText(data) else { return nil }
-            let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            let plain = htmlToPlainText(raw).trimmed
             guard !plain.isEmpty else { return nil }
             return textStructure(text: plain, fileKind: "html")
         }
@@ -2426,7 +2426,7 @@ enum BearyDiaryImport {
     private static func csvStructure(text: String) -> UnrecognizedStructure? {
         let rows = parseCSVRows(text)
         guard rows.count >= 2 else { return nil }
-        let columns = rows[0].map { $0.trimmingCharacters(in: .whitespaces) }
+        let columns = rows[0].map { $0.trimmedWhitespace }
         guard columns.contains(where: { !$0.isEmpty }) else { return nil }
         return UnrecognizedStructure(fileKind: "csv", kind: .csv(columns: columns, rows: rows))
     }
@@ -2481,7 +2481,7 @@ enum BearyDiaryImport {
                     skipped += 1
                     continue
                 }
-                let body = row[bodyCol].trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = row[bodyCol].trimmed
                 guard !body.isEmpty else {
                     skipped += 1
                     continue
@@ -2496,9 +2496,9 @@ enum BearyDiaryImport {
                 entries.append(ImportEntry(
                     createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                     tzName: tz.identifier,
-                    title: titleCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "",
+                    title: titleCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil } ?? "",
                     content: body, tags: tags,
-                    locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil },
+                    locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil },
                     locationDistrict: nil, locationRegion: nil, locationCountry: nil,
                     latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
             }
@@ -2678,7 +2678,7 @@ enum BearyDiaryImport {
             let cleaned = BearyDiaryImportDesensitize.titleText(from: raw)
             return cleaned
         }
-        if let explicit = explicitTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+        if let explicit = explicitTitle?.trimmed, !explicit.isEmpty {
             title = cleanTitle(explicit)
         } else if let titleKind = kindFor(mapping.titleField),
                   let titleLine = lines.first(where: { kindOf($0) == titleKind }) {
@@ -2688,7 +2688,7 @@ enum BearyDiaryImport {
         let bodyKind = kindFor(mapping.bodyField) ?? .bodyLine
         let body = lines.filter { kindOf($0) == bodyKind }
             .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed
         guard !body.isEmpty else { return nil }
         // 5. 标签／地点：对应角色行里取。
         var tags: [String] = []
@@ -2698,7 +2698,7 @@ enum BearyDiaryImport {
                 let stripped = BearyDiaryImportDesensitize.stripHeadingMarkers(line)
                     .replacingOccurrences(of: "#", with: " ")
                 for part in stripped.components(separatedBy: CharacterSet(charactersIn: ",; \t")) {
-                    let tag = part.trimmingCharacters(in: .whitespaces)
+                    let tag = part.trimmedWhitespace
                     guard !tag.isEmpty else { continue }
                     if tag.count > maxTagLength {
                         skippedMedia += 1
@@ -2751,7 +2751,7 @@ enum BearyDiaryImport {
     private static func stringValue(_ value: Any?) -> String? {
         switch value {
         case let text as String:
-            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = text.trimmed
             return clean.isEmpty ? nil : clean
         case let number as NSNumber:
             return number.stringValue
@@ -2768,7 +2768,7 @@ enum BearyDiaryImport {
         var tags: [String] = []
         var skipped = 0
         for tag in raw.components(separatedBy: CharacterSet(charactersIn: separators)) {
-            let clean = tag.trimmingCharacters(in: .whitespaces)
+            let clean = tag.trimmedWhitespace
             guard !clean.isEmpty else { continue }
             if clean.count > maxTagLength {
                 skipped += 1

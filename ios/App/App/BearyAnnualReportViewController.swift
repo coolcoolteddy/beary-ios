@@ -686,7 +686,7 @@ struct AnnualReportData {
             }
             let pieces = plain.components(separatedBy: CharacterSet(charactersIn: "。！？；…!?;\n"))
             for piece in pieces {
-                let text = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = piece.trimmed
                 guard !text.isEmpty else { continue }
                 if bestSentence == nil || text.count > bestSentence!.chars {
                     bestSentence = SentenceInfo(text: text, chars: text.count)
@@ -2830,13 +2830,13 @@ private extension BearyAnnualReportViewController {
 
     /// 日记标题或首句（标题优先；首句去 [mood:]/[gif:] 记号、超 60 字截断）。
     func entryHeadline(_ entry: Entry) -> String? {
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = entry.title?.trimmed, !title.isEmpty {
             return title.count > 60 ? String(title.prefix(60)) + "…" : title
         }
         guard let content = entry.content else { return nil }
         let stripped = BearyText.plainTextWithoutInlineTokens(content)
         let first = stripped.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { $0.trimmed }
             .first(where: { !$0.isEmpty })
         guard let line = first, !line.isEmpty else { return nil }
         return line.count > 60 ? String(line.prefix(60)) + "…" : line

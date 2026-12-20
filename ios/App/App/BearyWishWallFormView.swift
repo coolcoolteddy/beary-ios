@@ -41,7 +41,7 @@ final class BearyWishWallFormView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     var titleText: String {
-        titleField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        titleField.text?.trimmed ?? ""
     }
 
     var detailText: String {

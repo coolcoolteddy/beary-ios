@@ -12,7 +12,7 @@ extension BearyDetailViewController {
 
         // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
         // 首页单行截断是唯一偏离，见文件头）。
-        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24

@@ -318,7 +318,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             BearyMotion.animateAlpha(confirmButton, to: 0.4)
         }
         // 样例抽最早一篇：标题一行（无标题时取正文前 40 字）、日期一行。
-        let rawSampleTitle = !first.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let rawSampleTitle = !first.title.trimmed.isEmpty
             ? first.title : String(first.content.prefix(40))
         sampleTitleLabel.text = rawSampleTitle
             .components(separatedBy: .whitespacesAndNewlines)

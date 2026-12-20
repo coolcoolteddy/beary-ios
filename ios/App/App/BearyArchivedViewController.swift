@@ -440,9 +440,9 @@ final class BearyArchivedViewController: UIViewController {
 
     /// 行摘要（回收站 trashSummary 同款：标题优先 → 正文 → 图片数 → 无文字）。
     private func archivedSummary(_ entry: Entry) -> String {
-        let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (entry.title ?? "").trimmed
         if !title.isEmpty { return title }
-        let body = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (entry.content ?? "").trimmed
         if !body.isEmpty { return body }
         if let count = entry.images?.count, count > 0 {
             return String(format: NSLocalizedString("diary.images_count", comment: ""), "\(count)")
@@ -464,9 +464,9 @@ final class BearyArchivedViewController: UIViewController {
     /// 读屏行标识：标题 → 净化后正文前 20 字 → 这篇日记（回收站同款命名顺序，
     /// 按钮文案本身不进读屏标识，取消归档动作由按钮角色读出）。
     private func archivedRowTitle(entry: Entry) -> String {
-        let title = (entry.title ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        let title = (entry.title ?? "").replacingOccurrences(of: "\n", with: " ").trimmedWhitespace
         if !title.isEmpty { return title }
-        let body = (entry.content ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        let body = (entry.content ?? "").replacingOccurrences(of: "\n", with: " ").trimmedWhitespace
         if body.isEmpty { return NSLocalizedString("trash.recheck.this_entry", comment: "") }
         return String(body.prefix(20))
     }
