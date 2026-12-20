@@ -26,6 +26,33 @@ extension BearyLANSync {
         // LAN serves the local store: the cloud-only knobs (since/vis/
         // forceRefresh) have no LAN meaning and are ignored here; the sync
         // loop pages with before/beforeId exactly as against the cloud.
+        // 推前先拉墓碑（2026-12-20 严重2）：首拉前先全集
+        // 交换 purge 墓碑并删本地副本，离线编辑遇墓碑不推
+        // 回；交换失败整轮失败，不带病拉取。旧对端不认
+        // 旧对端不认 syncPurges（unknown-op）时不堵日记
+        // 同步：本机墓碑过滤照常拦复活，对端升级后全集
+        // 交换自然恢复（混版本期不能整轮同步全挂）。
+        if before == nil && beforeId == nil {
+            exchangePurgesFirst { [weak self] _ in
+                guard let self else {
+                    completion(.failure(.network(URLError(.cancelled))))
+                    return
+                }
+                self.fetchEntriesAfterPurgeExchange(
+                    scope: scope, limit: limit, before: before,
+                    beforeId: beforeId, completion: completion)
+            }
+            return
+        }
+        fetchEntriesAfterPurgeExchange(
+            scope: scope, limit: limit, before: before,
+            beforeId: beforeId, completion: completion)
+    }
+
+    private func fetchEntriesAfterPurgeExchange(
+        scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
         var payload: [String: Any] = ["scope": scope.rawValue, "limit": limit]
         if let before { payload["before"] = before }
         if let beforeId { payload["beforeId"] = beforeId }
@@ -176,6 +203,49 @@ extension BearyLANSync {
         }
     }
 
+
+    func syncPurges(_ local: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncPurges local records do not encode")))))
+            return
+        }
+        sendRequest(op: Self.opSyncPurges, payload: ["purges": dicts]) { result in
+            switch result {
+            case .success(let reply):
+                guard let list = reply.decodePayload(BearyPurgeSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncPurges reply does not decode")))))
+                    return
+                }
+                completion(.success(list.purges))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    /// 首拉前墓碑全集交换：本机全集发对端，合并集落本机
+    /// （记墓碑删本地副本）后才放行日记拉取。
+    private func exchangePurgesFirst(
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        let local = BearyTombstoneStore.purgeRecords(accountId: accountId)
+        syncPurges(local) { [weak self] result in
+            guard let self else {
+                completion(.failure(.network(URLError(.cancelled))))
+                return
+            }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let merged):
+                BearyEntrySync.shared.runDiaryDiskWrite(accountId: self.accountId) {
+                    _ = BearyTombstonePropagation.applyRemotePurges(
+                        merged, accountId: self.accountId)
+                    completion(.success(()))
+                }
+            }
+        }
+    }
 
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         guard let dicts = BearyLANJSON.array(from: local) else {

@@ -522,4 +522,164 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(bookmarks, [local])
     }
 
+    /// purge 墓碑记录往返＋合并取早＋本机表播种/localOnly。
+    func testPurgeRecordRoundTripAndMerge() {
+        let purge = BearyPurgeSyncRecord(
+            entryId: "e-purge-1", purgedAt: 123456, deviceId: "dev-a")
+        let record = BearyCloudKitRecord.record(forPurge: purge)
+        XCTAssertEqual(record?.recordType, "EntryPurge")
+        XCTAssertEqual(record?.recordID.recordName, "purge-e-purge-1")
+        XCTAssertEqual(record.flatMap { BearyCloudKitRecord.purge(from: $0) }, purge)
+        let merged = BearyPurgeSyncRecord.merge(
+            local: [purge],
+            remote: [BearyPurgeSyncRecord(
+                entryId: "e-purge-1", purgedAt: 999999, deviceId: "dev-b"),
+                     BearyPurgeSyncRecord(
+                entryId: "e-purge-2", purgedAt: 222, deviceId: "dev-b")])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged.first { $0.entryId == "e-purge-1" }?.purgedAt, 123456)
+    }
+
+    func testTombstoneStoreSeedsLegacyAndKeepsLocalOnlyLocal() {
+        let accountId = -1
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer { BearyTombstoneStore.clearAll(accountId: accountId) }
+        // 旧版裸 purge 存量播种补时间戳与设备。
+        UserDefaults.standard.set(
+            ["legacy-1": "purge"], forKey: "beary.tombstone.pending.-1")
+        let seeded = BearyTombstoneStore.purgeRecords(accountId: accountId)
+        XCTAssertEqual(seeded.count, 1)
+        XCTAssertGreaterThan(seeded[0].purgedAt, 0)
+        XCTAssertFalse(seeded[0].deviceId.isEmpty)
+        XCTAssertEqual(
+            BearyTombstoneStore.ids(.purge, accountId: accountId), ["legacy-1"])
+        // 只留本机墓碑不进同步集，但仍拦复活。
+        BearyTombstoneStore.record(
+            .purge, entryId: "local-1", accountId: accountId, localOnly: true)
+        XCTAssertFalse(BearyTombstoneStore.purgeRecords(accountId: accountId)
+            .contains { $0.entryId == "local-1" })
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: accountId)
+            .contains("local-1"))
+        // 远端墓碑并入回新 id，重复并入不重复报。
+        let remote = [BearyPurgeSyncRecord(
+            entryId: "remote-1", purgedAt: 555, deviceId: "dev-b")]
+        XCTAssertEqual(
+            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId),
+            ["remote-1"])
+        XCTAssertTrue(
+            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId)
+                .isEmpty)
+        // purge 不被 delete/restore 覆盖、clear 不清 purge。
+        BearyTombstoneStore.record(.delete, entryId: "remote-1", accountId: accountId)
+        BearyTombstoneStore.clear(.purge, entryId: "remote-1", accountId: accountId)
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: accountId)
+            .contains("remote-1"))
+    }
+
+
+    /// 墓碑推判定：本地更新才推，镜像更新／相等不推
+    /// （旧墓碑不盖远端），镜像解不出推本地版修复。
+    func testShouldPushPurgeOnlyWhenLocalNewer() {
+        let local = BearyPurgeSyncRecord(
+            entryId: "e-push-1", purgedAt: 2000, deviceId: "dev-a")
+        XCTAssertTrue(BearyCloudKitSync.shouldPushPurge(
+            local: local, remote: nil))
+        XCTAssertTrue(BearyCloudKitSync.shouldPushPurge(
+            local: local,
+            remote: BearyPurgeSyncRecord(
+                entryId: "e-push-1", purgedAt: 1000, deviceId: "dev-b")))
+        XCTAssertFalse(BearyCloudKitSync.shouldPushPurge(
+            local: local,
+            remote: BearyPurgeSyncRecord(
+                entryId: "e-push-1", purgedAt: 2000, deviceId: "dev-b")))
+        XCTAssertFalse(BearyCloudKitSync.shouldPushPurge(
+            local: local,
+            remote: BearyPurgeSyncRecord(
+                entryId: "e-push-1", purgedAt: 3000, deviceId: "dev-b")))
+    }
+
+    /// 坏字段墓碑记录用 recordName 兜底，不丢 id。
+    func testPurgeFromRecordFallsBackToRecordName() {
+        let bare = CKRecord(
+            recordType: BearyCloudKitRecord.RecordType.purge,
+            recordID: CKRecord.ID(
+                recordName: "purge-e-bad-1",
+                zoneID: BearyCloudKitRecord.zoneID()))
+        XCTAssertEqual(
+            BearyCloudKitRecord.purge(from: bare),
+            BearyPurgeSyncRecord(
+                entryId: "e-bad-1", purgedAt: 0, deviceId: ""))
+        bare["purgedAt"] = 4242 as CKRecordValue
+        XCTAssertEqual(
+            BearyCloudKitRecord.purge(from: bare)?.purgedAt, 4242)
+    }
+
+    /// 空 deviceId 的远端墓碑落册时填本机 id，
+    /// 不生成解析不出的 `purge|<毫秒>|`。
+    func testApplyRemotePurgesFillsEmptyDeviceId() {
+        let accountId = -1
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer { BearyTombstoneStore.clearAll(accountId: accountId) }
+        _ = BearyTombstoneStore.applyRemotePurges(
+            [BearyPurgeSyncRecord(
+                entryId: "no-device-1", purgedAt: 777, deviceId: "")],
+            accountId: accountId)
+        let records = BearyTombstoneStore.purgeRecords(accountId: accountId)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records.first?.entryId, "no-device-1")
+        XCTAssertEqual(records.first?.purgedAt, 777)
+        XCTAssertFalse(records.first?.deviceId.isEmpty ?? true)
+        XCTAssertTrue(
+            BearyTombstoneStore.ids(.purge, accountId: accountId)
+                .contains("no-device-1"))
+    }
+
+    /// 已在册墓碑的残留副本也删：合并集全删、幂等，
+    /// 返回值仍只报新入册 id。
+    func testPropagationDeletesResidualCopyOfKnownPurge() {
+        let accountId = 987654334
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer {
+            BearyTombstoneStore.clearAll(accountId: accountId)
+            _ = BearyEntrySyncStore.removeEntry(
+                accountId: accountId, entryId: "residual-1")
+            _ = BearyTrashSyncStore.saveAll(accountId: accountId, items: [])
+        }
+        // 墓碑先在册，活篇＋回收站残留副本后到。
+        BearyTombstoneStore.record(
+            .purge, entryId: "residual-1", accountId: accountId)
+        let entry = makeEntry([
+            "id": "residual-1",
+            "content": "offline edit",
+            "createdAt": 1735689600000,
+            "updatedAt": 1735689600000,
+        ])
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(
+            accountId: accountId, entry: entry))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(
+            accountId: accountId,
+            items: [TrashItem(
+                id: "residual-1", content: "offline edit",
+                createdAt: 1735689600000, publishAt: 1735689600000,
+                deletedAt: 1735689600000, daysLeft: 30,
+                published: 0, visibility: nil, title: nil,
+                imageKeys: nil, tzName: nil,
+                isVaulted: false, isFaceLocked: false,
+                entrySnapshot: nil)]))
+        let remote = [BearyPurgeSyncRecord(
+            entryId: "residual-1", purgedAt: 555, deviceId: "dev-b")]
+        XCTAssertTrue(BearyTombstonePropagation.applyRemotePurges(
+            remote, accountId: accountId).isEmpty)
+        XCTAssertNil(BearyEntrySyncStore.loadEntries(
+            accountId: accountId, byIds: Set(["residual-1"]))?.first)
+        XCTAssertTrue(
+            (BearyTrashSyncStore.loadAll(accountId: accountId) ?? [])
+                .isEmpty)
+        // 重复应用幂等，不报错、不复活。
+        XCTAssertTrue(BearyTombstonePropagation.applyRemotePurges(
+            remote, accountId: accountId).isEmpty)
+        XCTAssertNil(BearyEntrySyncStore.loadEntries(
+            accountId: accountId, byIds: Set(["residual-1"]))?.first)
+    }
+
 }

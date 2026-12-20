@@ -640,7 +640,39 @@ enum BearyTombstonePropagation {
     static func notePurged(entryId: String, accountId: Int, propagate: Bool) {
         if propagate {
             propagatePending(accountId: accountId)
+        } else {
+            // 只留本机／本地独有篇从未出境：墓碑标 local-only，
+            // 永不进同步集（外发反而露存在）。暗格（archived）
+            // 篇照常同步，purge 同普通篇口径外发。
+            BearyTombstoneStore.markPurgeLocalOnly(
+                entryId: entryId, accountId: accountId)
         }
+    }
+
+    /// 收到远端 purge 墓碑：并入本机墓碑表（永不清理），
+    /// 合并集全部 id 对应的本机活篇／回收站条目／附件
+    /// 目录一并删掉——purge 恒胜离线编辑，删掉的本机
+    /// 副本不再推回任何一路。已在册墓碑也删：上轮删
+    /// 副本失败／副本后到时残留仍在，只删新 id 会漏。
+    /// 删除幂等（篇不在即无操作）。调用方须在推阶段
+    /// 之前调（推前先拉墓碑），且在同步串行队列上
+    /// 执行（与日记写盘互斥）。返回值仍是新入册 id 集。
+    @discardableResult
+    static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
+                                  accountId: Int) -> Set<String> {
+        let newIds = BearyTombstoneStore.applyRemotePurges(
+            remote, accountId: accountId)
+        let mergedIds = Set(remote.map { $0.entryId }
+            .filter { !$0.isEmpty }).union(newIds)
+        for entryId in mergedIds {
+            _ = BearyEntrySyncStore.removeEntry(
+                accountId: accountId, entryId: entryId)
+            _ = BearyTrashSyncStore.removeItem(
+                accountId: accountId, entryId: entryId)
+            BearyDiaryAttachmentStore.deleteEntryAttachments(
+                entryId: entryId, accountId: accountId)
+        }
+        return newIds
     }
 
     /// 传播一轮：强制同步轮次（iCloud／WebDAV 推阶段从本地墓碑
@@ -664,14 +696,9 @@ enum BearyTombstonePropagation {
 
     private static let flightLock = NSLock()
     private static var lanInFlight: Set<Int> = []
-    /// purge 墓碑永久保留，局域网 op 确认成功后本启动不再重发
-    /// （对端副本已删，重复发只是浪费；对端拉取 finalize 兜底）；
-    /// 失败不记，下次触发继续重试。
-    private static var lanPurgeAttempted: Set<String> = []
 
     private static func attemptLANPending(accountId: Int) {
         let records = BearyTombstoneStore.records(accountId: accountId)
-        guard !records.isEmpty else { return }
         // 无配对对端：delete 待办无处可发，清掉（回收站桶本身
         // 仍是墓碑，日后配对新对端靠对端拉取传播）；restore／
         // purge 记录保留（收尾保留与拦复活还要靠它们）。
@@ -690,13 +717,38 @@ enum BearyTombstonePropagation {
         }
         lanInFlight.insert(accountId)
         flightLock.unlock()
-        let pending = records.filter { entryId, kind in
-            kind != .purge || !lanPurgeAttempted.contains("\(accountId)|\(entryId)")
-        }
-        attemptLANNext(Array(pending), accountId: accountId, transport: transport) {
+        // purge 走全集交换（2026-12-20 严重2）：本机墓碑全集
+        // 发给对端、对端并集回全集，接收端记墓碑删本地副本；
+        // 逐条 delete+purge op 只删对端现存副本，对端离线
+        // 编辑后仍会推回，故不再用。每次局域网轮次都交换、
+        // 不做本启动跳过：对端有没有新墓碑只有交换了才知道，
+        // 按本机墓碑数算的跳过键必然漏掉对端新增。本机记录
+        // 为空也照样交换（收对端墓碑）。
+        let purgeSet = BearyTombstoneStore.purgeRecords(accountId: accountId)
+        let finish = {
             flightLock.lock()
             lanInFlight.remove(accountId)
             flightLock.unlock()
+        }
+        // delete／restore 待办在交换合并删除完成之后重读再推：
+        // 交换前算的旧 pending 会把已被对端墓碑覆盖的篇再
+        // 发一遍 delete／restore，且不等磁盘写完成就推会与
+        // 删副本竞态。
+        let pushPending = {
+            let pending = BearyTombstoneStore.records(accountId: accountId)
+                .filter { $0.value != .purge }
+            attemptLANNext(Array(pending), accountId: accountId,
+                           transport: transport, completion: finish)
+        }
+        transport.syncPurges(purgeSet) { result in
+            if case .success(let merged) = result {
+                BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                    _ = applyRemotePurges(merged, accountId: accountId)
+                    pushPending()
+                }
+            } else {
+                pushPending()
+            }
         }
     }
 
@@ -724,23 +776,17 @@ enum BearyTombstonePropagation {
                 next(Self.isConfirmed(result))
             }
         case .purge:
-            // 对端可能还留着活篇（删除没传播到就彻底删除了）：
-            // 先删活篇再清回收站，两步都确认才算完成；确认后才记
-            // 本启动已试（purge 记录不清、不记会每轮重发），失败
-            // 不记，下次回前台／对端连上继续重试。
+            // purge 待办已由全集交换覆盖，attemptLANPending
+            // 不再把 purge 放进 pending；此分支只作防御：
+            // 对端可能还留着活篇（删除没传播到就彻底删除
+            // 了），先删活篇再清回收站，两步都确认才算完成。
             transport.deleteEntry(id: entryId) { deleteResult in
                 guard Self.isConfirmed(deleteResult) else {
                     next(false)
                     return
                 }
                 transport.purgeTrash(id: entryId) { purgeResult in
-                    let confirmed = Self.isConfirmed(purgeResult)
-                    if confirmed {
-                        flightLock.lock()
-                        lanPurgeAttempted.insert("\(accountId)|\(entryId)")
-                        flightLock.unlock()
-                    }
-                    next(confirmed)
+                    next(Self.isConfirmed(purgeResult))
                 }
             }
         }

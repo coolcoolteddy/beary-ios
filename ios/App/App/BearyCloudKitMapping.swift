@@ -52,6 +52,7 @@ enum BearyCloudKitRecord {
     private static let plaintextIdentityFields: Set<String> = [
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
+        "purgedAt",
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
 
@@ -152,6 +153,7 @@ enum BearyCloudKitRecord {
         static let bookmark = "Bookmark"
         static let trash = "TrashEntry"
         static let profileAssets = "ProfileAssets"
+        static let purge = "EntryPurge"
     }
 
     /// 同步 zone ID（当前 iCloud 账号的私有数据库）。
@@ -167,6 +169,7 @@ enum BearyCloudKitRecord {
     static func settingRecordName(key: String) -> String { "setting-\(key)" }
     static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
     static func trashRecordName(entryId: String) -> String { "trash-\(entryId)" }
+    static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
     static let profileAssetsRecordName = "profile-assets"
@@ -668,6 +671,50 @@ enum BearyCloudKitRecord {
         item.entrySnapshot = nil
         item.isDeviceOnly = false
         return item
+    }
+
+    // MARK: - 彻底删除墓碑 EntryPurge（2026-12-20 严重2）
+
+    /// 墓碑 -> CKRecord。entryId/purgedAt 明文身份（引擎拉到
+    /// 即判恒胜，不依赖解密），deviceId 经 writeFields 整包
+    /// 加密。生产 schema 须先部署 EntryPurge 类型（与
+    /// EntryAttachment 同批），否则保存被生产环境拒。
+    static func record(forPurge purge: BearyPurgeSyncRecord,
+                       zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+        guard !purge.entryId.isEmpty else { return nil }
+        let record = CKRecord(
+            recordType: RecordType.purge,
+            recordID: CKRecord.ID(
+                recordName: purgeRecordName(entryId: purge.entryId),
+                zoneID: zoneID))
+        update(record, withPurge: purge)
+        return record
+    }
+
+    static func update(_ record: CKRecord, withPurge purge: BearyPurgeSyncRecord) {
+        guard record.recordType == RecordType.purge,
+              !purge.entryId.isEmpty else { return }
+        record["entryId"] = purge.entryId as CKRecordValue
+        record["purgedAt"] = purge.purgedAt as CKRecordValue
+        writeFields(["deviceId": purge.deviceId], into: record)
+    }
+
+    /// CKRecord -> 墓碑。deviceId 解不出不拦恒胜判定（身份
+    /// 字段明文在位即可），回空设备名。entryId／purgedAt
+    /// 字段缺失或解不出时用 recordName `purge-<entryId>`
+    /// 兜底（purgedAt 取字段或 0）：墓碑 id 绝不因坏字段
+    /// 被丢弃，丢了离线副本就会复活。
+    static func purge(from record: CKRecord) -> BearyPurgeSyncRecord? {
+        guard record.recordType == RecordType.purge else { return nil }
+        let name = record.recordID.recordName
+        let nameId = name.hasPrefix("purge-")
+            ? String(name.dropFirst("purge-".count)) : ""
+        let fieldId = string(record, "entryId") ?? ""
+        let entryId = fieldId.isEmpty ? nameId : fieldId
+        guard !entryId.isEmpty else { return nil }
+        return BearyPurgeSyncRecord(
+            entryId: entryId, purgedAt: int64(record, "purgedAt") ?? 0,
+            deviceId: string(record, "deviceId") ?? "")
     }
 
     // MARK: - profile-assets

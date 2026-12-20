@@ -209,6 +209,46 @@ struct BearyBookmarkSyncList: Codable {
     var bookmarks: [BearyBookmarkSyncRecord]
 }
 
+// MARK: - 彻底删除墓碑记录 EntryPurge
+
+/// One permanent-delete tombstone, shared by the iCloud and LAN
+/// roads. Semantics (settled 2026-12-20): purge always wins over
+/// an offline edit — a device that meets a tombstone for a local
+/// entry deletes the local copy and never pushes it back — and
+/// tombstones are never pruned, so a device offline for years
+/// still converges instead of resurrecting the entry. The record
+/// carries no diary content. `purgedAt` is milliseconds;
+/// `deviceId` names the purging device for diagnosis only and
+/// never decides the winner (any tombstone wins).
+struct BearyPurgeSyncRecord: Codable, Equatable {
+    var entryId: String
+    var purgedAt: Int64
+    var deviceId: String
+
+    /// Union of two tombstone sets; the same entry keeps the
+    /// earliest purge (the first permanent delete is the fact,
+    /// later duplicates add nothing).
+    static func merge(local: [BearyPurgeSyncRecord],
+                      remote: [BearyPurgeSyncRecord]) -> [BearyPurgeSyncRecord] {
+        var byId: [String: BearyPurgeSyncRecord] = [:]
+        for record in local + remote where !record.entryId.isEmpty {
+            if let existing = byId[record.entryId],
+               existing.purgedAt <= record.purgedAt {
+                continue
+            }
+            byId[record.entryId] = record
+        }
+        return Array(byId.values)
+    }
+}
+
+/// Wire wrapper: the LAN road moves the whole tombstone set in
+/// one message (ids only, no paging), the same shape the iCloud
+/// road reads back from its mirror.
+struct BearyPurgeSyncList: Codable {
+    var purges: [BearyPurgeSyncRecord]
+}
+
 // MARK: - 收藏同步状态 BookmarkSyncStore
 
 /// The bookmark sync state both roads read and write: the live table plus
@@ -482,6 +522,11 @@ enum BearyBookmarkSyncStore {
 ///   远端 entries／trash／zone 副本的记录，故不清（同收藏墓碑口径）。
 /// 同一篇同时只记一种：后来的意图覆盖先前的（删→恢复→删），
 /// purge 覆盖一切且不被 delete／restore 覆盖。
+/// purge 值带时间戳与设备（2026-12-20 严重2）：`purge|<毫秒>|<设备id>`，
+/// 只留本机／本地独有篇的 purge 记 `purge-local|...` 永不外发
+/// （它从未出境，外发墓碑反而露存在）；旧版裸 `purge` 存量在
+/// 首次读全集时播种补时间戳（补播时刻，本机设备）后写回。
+/// 墓碑永不清理（Li 定）：本表无任何过期删除路径。
 enum BearyTombstoneStore {
 
     enum Kind: String {
@@ -535,7 +580,49 @@ enum BearyTombstoneStore {
         return true
     }
 
+    /// This device's stable id for tombstone diagnosis (own
+    /// UUID, not the vendor id; survives in UserDefaults).
+    static func deviceId() -> String {
+        let key = "beary.device.id"
+        if let existing = UserDefaults.standard.string(forKey: key),
+           !existing.isEmpty {
+            return existing
+        }
+        let created = UUID().uuidString
+        UserDefaults.standard.set(created, forKey: key)
+        return created
+    }
+
+    private static func purgeValue(purgedAt: Int64, deviceId: String,
+                                   localOnly: Bool) -> String {
+        "\(localOnly ? "purge-local" : "purge")|\(purgedAt)|\(deviceId)"
+    }
+
+    /// Parses any purge-shaped value (legacy bare `purge`
+    /// included, timestamp 0 until seeded).
+    private static func parsePurge(_ value: String) -> (purgedAt: Int64, deviceId: String, localOnly: Bool)? {
+        if value == Kind.purge.rawValue { return (0, "", false) }
+        let parts = value.split(separator: "|", maxSplits: 2).map(String.init)
+        guard parts.count == 3, parts[0] == "purge" || parts[0] == "purge-local",
+              let purgedAt = Int64(parts[1]) else { return nil }
+        return (purgedAt, parts[2], parts[0] == "purge-local")
+    }
+
+    private static func kind(of value: String) -> Kind? {
+        if parsePurge(value) != nil { return .purge }
+        return Kind(rawValue: value)
+    }
+
     static func record(_ kind: Kind, entryId: String, accountId: Int) {
+        record(kind, entryId: entryId, accountId: accountId, localOnly: false)
+    }
+
+    /// `localOnly` only applies to purge: a device-only or
+    /// local-origin entry never left this device, so its
+    /// tombstone stays local and is excluded from every sync
+    /// set. A later syncable purge of the same id upgrades it.
+    static func record(_ kind: Kind, entryId: String, accountId: Int,
+                       localOnly: Bool) {
         guard !entryId.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -543,9 +630,112 @@ enum BearyTombstoneStore {
         // 新墓碑不丢、原表在隔离键保留；隔离失败时 save 守卫
         // 仍会中止，不整表覆盖坏值。
         var records = load(accountId: accountId)
-        if records[entryId] == Kind.purge.rawValue, kind != .purge { return }
-        records[entryId] = kind.rawValue
+        if let existing = records[entryId], let parsed = parsePurge(existing) {
+            if kind != .purge { return }
+            if !parsed.localOnly || localOnly { return }
+        }
+        if kind == .purge {
+            records[entryId] = purgeValue(
+                purgedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                deviceId: deviceId(), localOnly: localOnly)
+        } else {
+            records[entryId] = kind.rawValue
+        }
         save(accountId: accountId, records)
+    }
+
+    /// Marks an existing purge tombstone local-only (the purge
+    /// write itself does not know the entry's reach; the caller
+    /// that knows propagate=false calls this right after).
+    static func markPurgeLocalOnly(entryId: String, accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        guard let value = records[entryId],
+              let parsed = parsePurge(value), !parsed.localOnly else { return }
+        records[entryId] = purgeValue(
+            purgedAt: parsed.purgedAt > 0
+                ? parsed.purgedAt
+                : Int64(Date().timeIntervalSince1970 * 1000),
+            deviceId: parsed.deviceId.isEmpty ? deviceId() : parsed.deviceId,
+            localOnly: true)
+        save(accountId: accountId, records)
+    }
+
+    /// The full syncable purge set (local-only excluded).
+    /// Legacy bare `purge` values are seeded with a timestamp
+    /// and this device id on first read and written back, so
+    /// every tombstone that leaves the device carries both.
+    static func purgeRecords(accountId: Int) -> [BearyPurgeSyncRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        var seeded = false
+        var result: [BearyPurgeSyncRecord] = []
+        for (entryId, value) in records {
+            guard let parsed = parsePurge(value), !parsed.localOnly else { continue }
+            var purgedAt = parsed.purgedAt
+            var device = parsed.deviceId
+            if purgedAt <= 0 || device.isEmpty {
+                if purgedAt <= 0 {
+                    purgedAt = Int64(Date().timeIntervalSince1970 * 1000)
+                }
+                if device.isEmpty { device = deviceId() }
+                records[entryId] = purgeValue(
+                    purgedAt: purgedAt, deviceId: device, localOnly: false)
+                seeded = true
+            }
+            result.append(BearyPurgeSyncRecord(
+                entryId: entryId, purgedAt: purgedAt, deviceId: device))
+        }
+        if seeded { save(accountId: accountId, records) }
+        return result
+    }
+
+    /// Merges remote tombstones into the local table (union,
+    /// earliest purge kept) and returns the ids that are new
+    /// here, so the caller can delete the local copies —
+    /// purge always wins over an offline edit. A local-only
+    /// tombstone upgraded by a remote one counts as known
+    /// (the entry is already gone locally).
+    @discardableResult
+    static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
+                                  accountId: Int) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = load(accountId: accountId)
+        var newIds = Set<String>()
+        for record in remote where !record.entryId.isEmpty {
+            if let value = records[record.entryId],
+               let parsed = parsePurge(value) {
+                // purgedAt 0 是坏字段兜底的未知值，不当最早
+                // 盖掉本地真实时间；deviceId 两边都空时填
+                // 本机 id——`purge|<毫秒>|` 解析不出来，墓碑
+                // 会整条消失。
+                let localAt = parsed.purgedAt > 0 ? parsed.purgedAt : Int64.max
+                let remoteAt = record.purgedAt > 0 ? record.purgedAt : Int64.max
+                if remoteAt < localAt || parsed.localOnly {
+                    let device = !record.deviceId.isEmpty
+                        ? record.deviceId
+                        : (parsed.deviceId.isEmpty
+                            ? deviceId() : parsed.deviceId)
+                    records[record.entryId] = purgeValue(
+                        purgedAt: min(remoteAt, localAt) == Int64.max
+                            ? 0 : min(remoteAt, localAt),
+                        deviceId: device,
+                        localOnly: false)
+                }
+                continue
+            }
+            records[record.entryId] = purgeValue(
+                purgedAt: record.purgedAt,
+                deviceId: record.deviceId.isEmpty
+                    ? deviceId() : record.deviceId,
+                localOnly: false)
+            newIds.insert(record.entryId)
+        }
+        save(accountId: accountId, records)
+        return newIds
     }
 
     /// 传播确认后清待办（purge 墓碑不清，见类型注释）。
@@ -562,13 +752,14 @@ enum BearyTombstoneStore {
     static func ids(_ kind: Kind, accountId: Int) -> Set<String> {
         lock.lock()
         defer { lock.unlock() }
-        return Set(load(accountId: accountId).filter { $0.value == kind.rawValue }.keys)
+        return Set(load(accountId: accountId)
+            .filter { Self.kind(of: $0.value) == kind }.keys)
     }
 
     static func records(accountId: Int) -> [String: Kind] {
         lock.lock()
         defer { lock.unlock() }
-        return load(accountId: accountId).compactMapValues { Kind(rawValue: $0) }
+        return load(accountId: accountId).compactMapValues { Self.kind(of: $0) }
     }
 
     /// 摘掉单条记录（彻底删除写盘失败回滚 purge 记录用）。
@@ -761,6 +952,18 @@ protocol BearySyncTransport: AnyObject {
     /// tombstone wins an exact tie. All four roads implement it.
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void)
 
+    // MARK: - Purge tombstones
+
+    /// One purge-tombstone exchange: hand the transport this
+    /// device's full syncable tombstone set and get back the
+    /// merged full set; the caller merges it locally with
+    /// BearyTombstoneStore.applyRemotePurges and deletes the
+    /// local copies of newly tombstoned entries (purge always
+    /// wins). Runs before the diary leg pushes anything, so an
+    /// offline edit meeting a tombstone is deleted locally and
+    /// never pushed back. Tombstones are never pruned.
+    func syncPurges(_ local: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -852,6 +1055,13 @@ extension BearySyncTransport {
     /// (server road): fail loudly instead of dropping the set.
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "book sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that do not exchange purge
+    /// tombstones (server road): fail loudly instead of
+    /// silently dropping the set.
+    func syncPurges(_ local: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "purge sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that propagate restore through the
