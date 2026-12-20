@@ -869,6 +869,8 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 /// 权限已开才显细项（写日记提醒、那年今日、留给明年的自己、
 /// 回收站到期提醒）。偏好值本身不动，授权后按原偏好生效。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
+    /// 开关与通知种类的映射（不用 tag 索引 Kind.allCases，调序不拨错）。
+    private var notificationKindsByToggle: [ObjectIdentifier: BearyLocalNotifications.Kind] = [:]
     private var isAuthorized = false
     private var hasLoadedStatus = false
 
@@ -917,9 +919,10 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             (.trashExpiry, BearyLocalNotifications.Kind.trashExpiry.title, NSLocalizedString("local_notifications.trash_expiry.detail", comment: "")),
         ]
         var rows: [UIView] = []
-        for (index, item) in items.enumerated() {
+        notificationKindsByToggle = [:]
+        for item in items {
             let (row, toggle) = bearySettingsSwitchContent(title: item.title, detail: item.detail, isOn: BearyLocalNotifications.shared.isEnabled(item.kind), target: self, action: #selector(notificationSwitchChanged(_:)))
-            toggle.tag = index
+            notificationKindsByToggle[ObjectIdentifier(toggle)] = item.kind
             toggle.accessibilityLabel = item.title
             rows.append(row)
         }
@@ -927,9 +930,8 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
     }
 
     @objc private func notificationSwitchChanged(_ sender: UISwitch) {
-        let kinds = BearyLocalNotifications.Kind.allCases
-        guard kinds.indices.contains(sender.tag) else { return }
-        BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kinds[sender.tag])
+        guard let kind = notificationKindsByToggle[ObjectIdentifier(sender)] else { return }
+        BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
         // 细项只在已授权时可见；若权限刚在系统里被关，刷新回开权限一步。
         refreshAuthorization()
     }
