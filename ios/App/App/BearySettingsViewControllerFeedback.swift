@@ -86,7 +86,13 @@ extension BearySettingsViewController {
     }
 
     /// 许愿墙：原生底部 sheet（自带量高），不走全屏子页路。
+    /// 远程开关关停时只 toast、不打开（与旧入口 presentWishWall
+    /// 同口径）；API perform 收口再兜一层停发。
     @objc func openWishWallPage() {
+        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
+            BearyToast.show(in: view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
+            return
+        }
         BearySystemSheet.present(BearyWishWallViewController(), from: self)
     }
 

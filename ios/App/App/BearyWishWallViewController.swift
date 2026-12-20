@@ -291,9 +291,19 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 case .success(let wishes):
                     self.loadFailed = false
                     self.wishes = wishes
-                case .failure:
-                    self.loadFailed = true
-                    self.wishes = []
+                case .failure(let error):
+                    // 断网降级：已有列表不清空（发愿后重拉失败不
+                    // 把整墙抹掉），保留＋toast 明示已过期；首次
+                    // 无列表才走失败空态＋重试。关停显维护文案。
+                    if error.isDisabled {
+                        self.loadFailed = self.wishes.isEmpty
+                        BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
+                    } else if self.wishes.isEmpty {
+                        self.loadFailed = true
+                    } else {
+                        self.loadFailed = false
+                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.load_failed", comment: ""))
+                    }
                 }
                 self.refreshEmptyState()
                 self.tableView.reloadData()
@@ -353,6 +363,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                     self.loadWishes()
                 case .failure(let error):
                     switch error {
+                    case _ where error.isDisabled:
+                        // 关停停发：输入保留在表单里，只明示维护中。
+                        self.formView.showError(NSLocalizedString("common.feature_maintenance", comment: ""))
                     case .rateLimited:
                         self.formView.showError(NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
                     case .badWish:
@@ -395,6 +408,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                     self.wishes[row].upCount = prevUp
                     self.wishes[row].downCount = prevDown
                     switch error {
+                    case _ where error.isDisabled:
+                        BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
                     case .rateLimited:
                         BearyToast.show(in: self.view, message: NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
                     case .wishClosed:

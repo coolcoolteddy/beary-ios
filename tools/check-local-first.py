@@ -27,6 +27,21 @@ import subprocess
 import sys
 
 # 登记层：API 定义、同步 transport、例外功能（规范册例外表内）。
+#
+# 联网例外登记（与规范册例外表同源，改一处须同步另一处）：
+# - 许愿墙 BearyWishWallAPI（2026-12-20 补登记，入口 #3973 恢复）：
+#   为何联网：公开功能建议＋投票，与网页版共用服务端列表，天然联网，
+#   本地无从替代。发什么：匿名设备 UUID（Keychain 存、只认匿名票）、
+#   用户自填的标题／补充说明、投票值，到 teddyhn.com
+#   /beary/api/wishes 三端点；匿名 ephemeral 会话，不带账号 cookie，
+#   不发日记／账号信息。断网降级：15 秒超时不死等，列表失败空态＋
+#   重试（已有列表保留＋toast），发愿失败行内提示且输入保留，投票
+#   失败回滚＋toast。远程关停：config disabled_features 含 wishwall
+#   时入口不打开、API perform 收口停发（.disabled）；config 7 天
+#   新鲜期失效放行，游客从未拉到 config 时开关不生效（靠服务端
+#   关端点兜底，游客拉公告 #3976 落地后收窄）。白名单只登记直连
+#   URLSession 的 BearyWishWallAPI 一个文件；DeviceID／VC／Form／
+#   Cell 只调 API、不直连，不登记，将来直连须逐文件补登记。
 REGISTERED_PREFIXES = (
     "ios/App/App/BearyAPI",
     "ios/App/App/BearyMCP",

@@ -29,6 +29,22 @@ enum BearyWishWallError: Error {
     case network(Error)
     case server(Int)
     case decoding
+    /// 远程开关关停（disabled_features 含 wishwall）：perform 收口
+    /// 停发，不发请求；调用方显维护文案，不走普通失败重试口径。
+    case disabled
+
+    /// perform 以 .network(.disabled) 透传时也能认出关停，
+    /// 调用点不必逐个改映射（避 #4022 请求头 hunk）。
+    var isDisabled: Bool {
+        switch self {
+        case .disabled:
+            return true
+        case .network(let underlying):
+            return (underlying as? BearyWishWallError)?.isDisabled ?? false
+        default:
+            return false
+        }
+    }
 }
 
 private struct BearyWishListResponse: Decodable {
@@ -59,6 +75,9 @@ private struct BearyWishErrorBody: Decodable {
 /// my_vote 也会按登录票表算（与网页版匿名票对不上）。本文件用 ephemeral 会话＋
 /// httpCookieStorage = nil＋httpShouldSetCookies = false，与 BearyAPI.swift
 /// isolatedSession（:1075-1083）同款配置，不读不写任何 cookie。
+/// 联网例外登记见 tools/check-local-first.py 登记表（为何联网／发什么／
+/// 断网降级／远程关停同源对齐）：只发匿名设备 UUID＋用户自填愿望＋
+/// 投票值，不带账号 cookie、不发日记；远程开关关停时 perform 停发。
 /// 回调在 URLSession 回调队列上调起（与 BearyAPI.request 同口径），调用方自行切主线程。
 enum BearyWishWallAPI {
     private static let baseURL = URL(string: "https://teddyhn.com")!
@@ -68,6 +87,11 @@ enum BearyWishWallAPI {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
+        // 断网降级：小 JSON 端点 15 秒超时、不断网死等网络恢复
+        // （waitsForConnectivity 显式关），失败走空态／重试／回滚。
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
 
@@ -199,6 +223,12 @@ enum BearyWishWallAPI {
     }
 
     private static func perform(_ request: URLRequest, completion: @escaping (Data?, Int, Error?) -> Void) {
+        // 远程关停收口：开关关时停发（入口已拦，这里兜未来新入口
+        // 漏查与表单打开后才关停）；已发出的在途请求不追回。
+        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
+            completion(nil, 0, BearyWishWallError.disabled)
+            return
+        }
         let task = anonymousSession.dataTask(with: request) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             completion(data, status, error)
