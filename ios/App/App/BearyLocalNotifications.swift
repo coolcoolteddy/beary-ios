@@ -480,6 +480,37 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
+    /// 清除本机数据后清本地通知（第三轮审计第 15 项）：待发送与
+    /// 已送达的 beary.local. 通知 userInfo 含日记归属（entryId/
+    /// 日期/留话 id），日记已全清不得残留或再弹；测试通知不碰。
+    /// 先推进代次作废在途旧重算提交，撤完待发送再 refreshAll
+    /// 按空库重算（每晚提醒等与日记无关的期望集照常排回）。
+    /// 已送达删除不走代次守卫：重算只加待发送、不会把它写回。
+    func purgeAllAfterClearLocalData() {
+        _ = nextGeneration()
+        let center = UNUserNotificationCenter.current()
+        // 串行：先撤待发送，再查已送达（撤除窗口内刚送达的也
+        // 能捕获），最后重算；并行取两路快照会漏掉恰在窗口内
+        // 由待发送转已送达的那条（三方复核）。
+        center.getPendingNotificationRequests { [weak self] requests in
+            let ids = requests.map(\.identifier).filter {
+                $0.hasPrefix("beary.local.") && !$0.hasPrefix("beary.local.test-")
+            }
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+            center.getDeliveredNotifications { notifications in
+                let deliveredIds = notifications.map(\.request.identifier).filter {
+                    $0.hasPrefix("beary.local.") && !$0.hasPrefix("beary.local.test-")
+                }
+                if !deliveredIds.isEmpty {
+                    center.removeDeliveredNotifications(withIdentifiers: deliveredIds)
+                }
+                self?.refreshAll(force: true)
+            }
+        }
+    }
+
     /// 发布成功即撤：收到服务端返回的日记编号时，按账号与发布日（本地日）
     /// 撤掉当晚 21:00 的提醒，不等本地补拉落盘。发布成功即服务端已落库，
     /// 当天算写完，提醒不该再弹；本地同步完成后的重算再校正全量排程。
