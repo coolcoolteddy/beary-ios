@@ -1,3 +1,4 @@
+import AppIntents
 import UIKit
 import CloudKit
 import GoogleSignIn
@@ -147,6 +148,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 chrome?.flushPendingDeepLink()
                 chrome?.flushPendingOpenedFile()
             }
+            // 暖重锁解锁后同样补跑排队的深链落点（快速记录等）；
+            // onUnlocked 只在冷启动解锁跑一次，暖重锁走这一条。
+            // 按当前 root 解析（语言切换换根后旧容器已释放，
+            // 捕获旧 chrome 会让新容器的排队落点永远等不到补跑）。
+            BearyAppLockManager.shared.onEveryUnlock = { [weak self] in
+                (self?.window?.rootViewController as? BearyChromeViewController)?
+                    .flushPendingDeepLink()
+                // 标记若在锁定时才写下、回前台消费已错过，解锁时补消费
+                //（此时已解锁，落点直开编辑器；无标记时为空操作）。
+                self?.consumeQuickWriteRequest()
+            }
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
@@ -200,7 +212,24 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                     if let url = activity.webpageURL, chrome.handleDeepLink(url: url) { break }
                 }
             }
+            // 控制中心／快捷指令冷启动：消费意图留下的请求标记。
+            consumeQuickWriteRequest()
         }
+        // 意图在 App 进程内运行时（快捷指令／Siri）即时消费标记；
+        // 扩展进程（控制中心）靠 sceneDidBecomeActive 消费兜底。
+        NotificationCenter.default.addObserver(forName: BearyQuickWriteRequest.didMarkNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.consumeQuickWriteRequest()
+        }
+    }
+
+    /// 消费 AppIntent 留下的快速记录标记，走既有深链落点
+    /// （App 锁未解时 openRouteWhenReady 排队等解锁，不绕锁）。
+    private func consumeQuickWriteRequest() {
+        // 先确认落点可达再消费标记，免得 root 未就绪时标记被清掉丢落点。
+        guard let chrome = window?.rootViewController as? BearyChromeViewController,
+              let url = URL(string: "beary://editor"),
+              BearyQuickWriteRequest.consumeIfFresh() else { return }
+        _ = chrome.handleDeepLink(url: url)
     }
 
     // UNUserNotificationCenterDelegate：前台收到本地通知时显示横幅并播提示音
@@ -227,6 +256,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyAppLog.event("app foreground")
+        // 快速记录：消费意图标记。标记可能在回前台之后才由扩展
+        // 进程写下，延迟再消费一次兜底；已消费时第二次读不到
+        // 标记，无副作用。
+        consumeQuickWriteRequest()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.consumeQuickWriteRequest()
+        }
         // 圣诞帽：节日期间图标自动戴帽、过后自动摘（只在需切换时调）。
         BearyChristmasHat.applyIconIfNeeded()
         // 主屏幕小组件：回前台重算快照（登录／切号／买 Plus／写完日记回来都经此刷新）。
@@ -1345,5 +1381,22 @@ final class BearyChromeViewController: UIViewController {
             timelineDrawerVC?.close(animated: flag)
         }
         super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+}
+
+/// 快捷指令／Siri「写日记」：与控制中心共用 BearyWriteDiaryIntent，
+/// 落点同为现有编辑器。只在主 App 注册（本文件不编进小组件扩展）。
+struct BearyAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: BearyWriteDiaryIntent(),
+            // 短语须含 \(.applicationName) 占位（系统抽取校验）；
+            // 抽取后 xcstrings key 形如 ${applicationName}，译文走同名 key。
+            phrases: [
+                "Write a diary in \(.applicationName)",
+                "Write an entry with \(.applicationName)",
+            ],
+            shortTitle: "local_notifications.action.write",
+            systemImageName: "square.and.pencil")
     }
 }
