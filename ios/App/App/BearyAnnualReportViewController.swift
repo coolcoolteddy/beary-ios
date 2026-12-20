@@ -1790,7 +1790,7 @@ private func bobAnimation(stagger: TimeInterval) -> CAAnimationGroup {
 final class BearyAnnualReportViewController: UIViewController, UIScrollViewDelegate {
     private enum PageKind {
         case cover, quote, days, dots, words, bars, streak, night, photos, cities, wordsTags,
-             hours, longest, seasons, moods, monthly, firstLast, weekday, trivia, final
+             hours, longest, seasons, moods, monthly, firstLast, weekday, trivia, final, plusLocked
     }
 
     private struct BuiltPage {
@@ -1822,16 +1822,29 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private var seasonWordPills: [UILabel] = []
     private var hasRebuiltForWordprint = false
     /// 免费预览页数（2026-12-20 Li 点头专家 48 第二批第 6 条）：封面、金句、
-    /// 记录天数、点阵前 4 页免费看，第 5 页起整页模糊，完整年度报告归 Plus。
-    /// 页数不足 4 页的年份（无篇兜底只有封面／金句／结尾）全免费，不设门。
+    /// 记录天数、点阵前 4 页免费看。轻截断（同日 Li 批准预览）：第 5 页起
+    /// 不再逐页模糊，合并成一张锁定页（进度 4+1），其余锁定页免费档不建，
+    /// 完整年度报告归 Plus。页数不足 5 页的年份全免费，不设门。
     private static let freePageCount = 4
-    /// 当前已套用的门态；买完 Plus 返回翻转时摘模糊，不用重进页面。
+    /// 当前已套用的门态；买完 Plus 返回翻转时整页重建解锁，不用重进页面。
     private var appliedPlusGate: Bool?
-    private static let plusLockTag = 9201
+    /// 被合并进锁定页的真实页种（只留页种点名后面内容，不建页）。
+    private var lockedPageKinds: [PageKind] = []
 
-    private var isPlusLocked: Bool {
-        pages.count > Self.freePageCount
-            && !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+    private var isPlusLocked: Bool { pages.contains(.plusLocked) }
+
+    /// 按当前 Plus 门算可见页：免费档前 4 页＋一张合并锁定页；
+    /// Plus 或总页数不足时全页可见。门走 BearyPlusGate 唯一口径：
+    /// 未登录恒非 Plus（开发者覆盖除外），离线宽限同回顾长页一扇门。
+    private func visiblePages(excludeWordsTags: Bool = false) -> [PageKind] {
+        let raw = Self.computePages(data: data, excludeWordsTags: excludeWordsTags)
+        guard raw.count > Self.freePageCount,
+              !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            lockedPageKinds = []
+            return raw
+        }
+        lockedPageKinds = Array(raw.dropFirst(Self.freePageCount))
+        return Array(raw.prefix(Self.freePageCount)) + [.plusLocked]
     }
 
     init(data: AnnualReportData, entries: [Entry], accountKey: String) {
@@ -1878,7 +1891,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = AnnualReportPalette.paper
-        pages = Self.computePages(data: data)
+        pages = visiblePages()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.isPagingEnabled = true
         scrollView.showsHorizontalScrollIndicator = false
@@ -1902,12 +1915,12 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 从 Plus 页买完返回：门态翻转即摘／套模糊，停在当前页不用重进。
+        // 从 Plus 页买完返回：门态翻转即整页重建（锁定页换回真实页，
+        // 或反之），停在当前下标不用重进；在锁定页买完正好落到
+        // 第一张原锁定页。
         let gate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         if let applied = appliedPlusGate, applied != gate {
-            applyPlusLock()
-            updatePageAccessibility()
-            startPage(currentIndex)
+            rebuildForGateChange()
         }
     }
 
@@ -1948,56 +1961,33 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         for built in builtPages {
             for (emote, _) in built.emotes { emote.stop() }
         }
-        applyPlusLock()
+        appliedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
     }
 
-    /// 免费档后段模糊：第 5 页起整页盖系统厚材质模糊＋开通按钮，内容只剩
-    /// 色块轮廓、读不出数字与文字；底层控件同时关无障碍与点按，分享结尾页
-    /// 渲染到的也是模糊图。Plus（含买完返回）摘掉全部模糊层恢复原页。
-    /// 门走 BearyPlusGate 唯一口径：未登录恒非 Plus（开发者覆盖除外），
-    /// 离线宽限与 Fancy 完整回顾同一扇门，不另判。
-    private func applyPlusLock() {
-        appliedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-        for built in builtPages {
-            built.view.viewWithTag(Self.plusLockTag)?.removeFromSuperview()
-            for subview in built.view.subviews {
-                subview.accessibilityElementsHidden = false
-                subview.isUserInteractionEnabled = true
-            }
-        }
-        guard isPlusLocked else { return }
-        for (index, built) in builtPages.enumerated() where index >= Self.freePageCount {
-            for subview in built.view.subviews {
-                subview.accessibilityElementsHidden = true
-                subview.isUserInteractionEnabled = false
-            }
-            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
-            blur.tag = Self.plusLockTag
-            blur.translatesAutoresizingMaskIntoConstraints = false
-            built.view.addSubview(blur)
-            NSLayoutConstraint.activate([
-                blur.topAnchor.constraint(equalTo: built.view.topAnchor),
-                blur.bottomAnchor.constraint(equalTo: built.view.bottomAnchor),
-                blur.leadingAnchor.constraint(equalTo: built.view.leadingAnchor),
-                blur.trailingAnchor.constraint(equalTo: built.view.trailingAnchor),
-            ])
-            let button = UIButton(type: .custom)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.setTitle(NSLocalizedString("annual_report.plus_unlock", comment: ""), for: .normal)
-            button.setTitleColor(BearyColors.ink, for: .normal)
-            button.titleLabel?.font = BearyDynamicType.secondaryFont()
-            button.titleLabel?.adjustsFontForContentSizeCategory = true
-            button.titleLabel?.numberOfLines = 0
-            button.titleLabel?.textAlignment = .center
-            button.addTarget(self, action: #selector(openPlusForAnnualReport), for: .touchUpInside)
-            blur.contentView.addSubview(button)
-            NSLayoutConstraint.activate([
-                button.centerXAnchor.constraint(equalTo: blur.contentView.centerXAnchor),
-                button.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor),
-                button.leadingAnchor.constraint(greaterThanOrEqualTo: blur.contentView.leadingAnchor, constant: BearySpace.xxl),
-                button.trailingAnchor.constraint(lessThanOrEqualTo: blur.contentView.trailingAnchor, constant: -BearySpace.xxl),
-                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            ])
+    /// 门态翻转后整页重建：页清单按新门重算，旧页摘掉、段行重建，
+    /// 词表已到则回填新页；当前下标 clamp 后停回原位。
+    private func rebuildForGateChange() {
+        stopAllEmotes()
+        for built in builtPages { built.view.removeFromSuperview() }
+        wordRowsStack = nil
+        wordPlaceholder = nil
+        seasonWordPills = []
+        pages = visiblePages(excludeWordsTags: hasRebuiltForWordprint)
+        currentIndex = min(currentIndex, pages.count - 1)
+        targetIndex = nil
+        buildPages()
+        buildSegments()
+        lastLaidOutWidth = 0
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        scrollView.contentOffset = CGPoint(x: CGFloat(currentIndex) * scrollView.bounds.width, y: 0)
+        view.backgroundColor = pageBackgroundColor(for: pages[currentIndex])
+        updateTopBar()
+        updatePageAccessibility()
+        startPage(currentIndex)
+        if let wordprint = wordprint {
+            fillWordRows(with: wordprint)
+            fillSeasonWords(with: wordprint)
         }
     }
 
@@ -2087,7 +2077,10 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
             row.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.segHeight),
         ])
         segRow = row
-        for _ in 0..<max(pages.count - 1, 1) {
+        // 锁定档进度 4+1（预览定版）：4 段免费页走满＋1 段锁定页轨道，
+        // 停在锁定页时前 4 段亮、末段不亮；Plus 档段数＝页数−1 照旧。
+        let segmentCount = isPlusLocked ? Self.freePageCount + 1 : max(pages.count - 1, 1)
+        for _ in 0..<segmentCount {
             let track = UIView()
             track.backgroundColor = AnnualReportPalette.segTrack
             track.layer.cornerRadius = AnnualReportMetrics.segRadius
@@ -2250,8 +2243,6 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     private func startPage(_ index: Int) {
         guard builtPages.indices.contains(index) else { return }
-        // 模糊页不播表情／数字滚动：看不见还跑动画只费电，数字也不在模糊下滚动。
-        if isPlusLocked, index >= Self.freePageCount { return }
         let built = builtPages[index]
         for (emote, stagger) in built.emotes {
             if BearyMotion.animated(true) {
@@ -2311,7 +2302,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         wordRowsStack = nil
         wordPlaceholder = nil
         seasonWordPills = []
-        pages = Self.computePages(data: data, excludeWordsTags: excludingWordsTags)
+        pages = visiblePages(excludeWordsTags: excludingWordsTags)
         if let removedIndex = removedIndex, removedIndex < currentIndex {
             currentIndex -= 1
         }
@@ -2377,7 +2368,9 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     // MARK: 分享（结尾页渲染成图走系统分享；渲染失败回落文字摘要）
 
     @objc private func shareTapped(_ sender: UIButton) {
-        guard let finalView = builtPages.last?.view, finalView.bounds.width > 0, finalView.bounds.height > 0 else {
+        // 免费档末页是合并锁定页、没有分享钮；万一走到这里也只回落
+        // 文字摘要，不把锁定页（含解锁钮）渲染成分享图。
+        guard pages.last == .final, let finalView = builtPages.last?.view, finalView.bounds.width > 0, finalView.bounds.height > 0 else {
             shareTextFallback(from: sender)
             return
         }
@@ -2756,6 +2749,7 @@ private extension BearyAnnualReportViewController {
         case .weekday: return buildWeekday()
         case .trivia: return buildTrivia()
         case .final: return buildFinal()
+        case .plusLocked: return buildPlusLocked()
         }
     }
 
@@ -2866,6 +2860,118 @@ private extension BearyAnnualReportViewController {
         button.layer.shadowRadius = 11
         button.layer.shadowOffset = CGSize(width: 0, height: 10)
         return button
+    }
+
+    /// 合并锁定页（轻截断预览定版）：标题清楚，字数与月度柱图模糊
+    /// 渐隐，下面点名后面内容（按真实锁定页种过滤，没数据的类目不
+    /// 点名），墨色胶囊解锁钮收尾。其余锁定页免费档不建；底层影
+    /// 关点按与无障碍，模糊下数字不被读屏读出。
+    private func buildPlusLocked() -> BuiltPage {
+        let page = makePage()
+        let column = contentColumn(on: page, top: AnnualReportMetrics.wordsTop)
+        let kicker = kickerView(NSLocalizedString("annual_report.words_kicker", comment: ""))
+        column.addArrangedSubview(kicker)
+
+        let teaserStack = UIStackView()
+        teaserStack.translatesAutoresizingMaskIntoConstraints = false
+        teaserStack.axis = .vertical
+        let numberLabel = bignumNumberLabel(compact: true)
+        numberLabel.text = CountUpAnimator.grouped(data.totalChars)
+        teaserStack.addArrangedSubview(bignumView(
+            numberLabel: numberLabel,
+            unit: NSLocalizedString("annual_report.unit_chars", comment: ""),
+            compact: true))
+        let (barsView, animateBars) = barChartView(
+            values: data.monthCounts, areaHeight: 150, maxBarHeight: 110,
+            barWidth: AnnualReportMetrics.barWidth, showCountLabels: false, showStar: false)
+        teaserStack.addArrangedSubview(barsView)
+        teaserStack.setCustomSpacing(BearySpace.xxl, after: teaserStack.arrangedSubviews[0])
+
+        let teaserWrap = UIView()
+        teaserWrap.translatesAutoresizingMaskIntoConstraints = false
+        teaserWrap.addSubview(teaserStack)
+        NSLayoutConstraint.activate([
+            teaserStack.topAnchor.constraint(equalTo: teaserWrap.topAnchor),
+            teaserStack.bottomAnchor.constraint(equalTo: teaserWrap.bottomAnchor),
+            teaserStack.leadingAnchor.constraint(equalTo: teaserWrap.leadingAnchor),
+            teaserStack.trailingAnchor.constraint(equalTo: teaserWrap.trailingAnchor),
+        ])
+        teaserStack.isUserInteractionEnabled = false
+        teaserStack.accessibilityElementsHidden = true
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        blur.isUserInteractionEnabled = false
+        teaserWrap.addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: teaserWrap.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: teaserWrap.bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: teaserWrap.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: teaserWrap.trailingAnchor),
+        ])
+        let fade = AnnualPaperFadeView()
+        fade.translatesAutoresizingMaskIntoConstraints = false
+        teaserWrap.addSubview(fade)
+        NSLayoutConstraint.activate([
+            fade.leadingAnchor.constraint(equalTo: teaserWrap.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: teaserWrap.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: teaserWrap.bottomAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 80),
+        ])
+        column.addArrangedSubview(teaserWrap)
+        column.setCustomSpacing(BearySpace.sm, after: kicker)
+        column.setCustomSpacing(BearySpace.xxxl, after: teaserWrap)
+
+        // 点名后面内容：预览类目序，按真实锁定页种过滤。
+        let categories: [(kinds: [PageKind], key: String)] = [
+            ([.bars, .monthly], "annual_report.plus_locked_more_months"),
+            ([.streak], "annual_report.plus_locked_more_streak"),
+            ([.night], "annual_report.plus_locked_more_night"),
+            ([.photos], "annual_report.plus_locked_more_photos"),
+            ([.cities], "annual_report.plus_locked_more_cities"),
+            ([.moods], "annual_report.plus_locked_more_moods"),
+            ([.firstLast], "annual_report.plus_locked_more_first_last"),
+            ([.trivia], "annual_report.plus_locked_more_trivia"),
+        ]
+        let names = categories
+            .filter { category in category.kinds.contains { lockedPageKinds.contains($0) } }
+            .map { NSLocalizedString($0.key, comment: "") }
+        if !names.isEmpty {
+            let moreLabel = UILabel()
+            moreLabel.translatesAutoresizingMaskIntoConstraints = false
+            moreLabel.font = BearyDynamicType.annualPaperCaptionFont()
+            moreLabel.adjustsFontForContentSizeCategory = true
+            moreLabel.textColor = AnnualReportPalette.gray
+            moreLabel.textAlignment = .center
+            moreLabel.text = NSLocalizedString("annual_report.plus_locked_more_label", comment: "")
+            column.addArrangedSubview(moreLabel)
+            let moreList = UILabel()
+            moreList.translatesAutoresizingMaskIntoConstraints = false
+            moreList.font = BearyDynamicType.annualPaperSecondaryFont()
+            moreList.adjustsFontForContentSizeCategory = true
+            moreList.textColor = AnnualReportPalette.ink
+            moreList.textAlignment = .center
+            moreList.numberOfLines = 0
+            moreList.text = names.joined(separator: " · ")
+            column.addArrangedSubview(moreList)
+            column.setCustomSpacing(BearySpace.sm, after: moreLabel)
+            column.setCustomSpacing(BearySpace.xxl, after: moreList)
+        }
+
+        // 墨色胶囊（预览定版）：深色下墨翻纸白、字翻纸色，始终反差。
+        let button = makeCapsuleButton(
+            title: NSLocalizedString("annual_report.plus_unlock", comment: ""),
+            backgroundColor: AnnualReportPalette.ink,
+            foregroundColor: AnnualReportPalette.paper,
+            horizontalInset: AnnualReportMetrics.shareButtonHorizontalInset,
+            shadowColor: AnnualReportPalette.ink,
+            shadowOpacity: 0.18)
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.textAlignment = .center
+        button.addTarget(self, action: #selector(openPlusForAnnualReport), for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        button.bearyAddPressFeedback()
+        column.addArrangedSubview(button)
+        return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
     }
 
     /// 封面：明信片描边框＋4 颗装饰星＋小熊暖光＋创意年份＋波浪线＋标题＋副标题＋出发钮。
@@ -5853,6 +5959,31 @@ private final class OrbitView: UIView {
         super.layoutSubviews()
         shapeLayer.frame = bounds
         shapeLayer.path = UIBezierPath(ovalIn: bounds).cgPath
+    }
+}
+
+/// 纸面渐隐：透明 → 纸色，盖在锁定影下段，影融进纸面。
+/// 动态色在 trait 变化时重解析，深浅切换不留旧色带。
+private final class AnnualPaperFadeView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        applyColors()
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyColors()
+        }
+    }
+    private func applyColors() {
+        guard let gradient = layer as? CAGradientLayer else { return }
+        let paper = AnnualReportPalette.paper.resolvedColor(with: traitCollection)
+        gradient.colors = [paper.withAlphaComponent(0).cgColor, paper.cgColor]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
     }
 }
 
