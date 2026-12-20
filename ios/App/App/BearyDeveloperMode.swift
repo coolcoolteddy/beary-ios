@@ -177,3 +177,27 @@ final class BearyDeveloperMode {
         )
     }
 }
+
+/// 最近一次导入／导出结果（开发者模式诊断用）：只记时间与结果
+/// 摘要文案，不记日记内容与文件名。正式流程顺手写，开发者页读。
+enum BearyDevLastTransfer {
+    private static let summaryKey = "beary.dev.lastTransfer.summary"
+    private static let atKey = "beary.dev.lastTransfer.at"
+
+    static func record(_ summary: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(summary, forKey: summaryKey)
+        defaults.set(Date().timeIntervalSince1970, forKey: atKey)
+    }
+
+    static func summary() -> String? {
+        let defaults = UserDefaults.standard
+        guard let text = defaults.string(forKey: summaryKey), !text.isEmpty else { return nil }
+        let stamp = defaults.double(forKey: atKey)
+        guard stamp > 0 else { return text }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: Date(timeIntervalSince1970: stamp)) + "\n" + text
+    }
+}

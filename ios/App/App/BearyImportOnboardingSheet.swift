@@ -75,6 +75,15 @@ enum BearyImportOnboarding {
         UserDefaults.standard.removeObject(forKey: pendingKey)
     }
 
+    /// 开发者模式重弹：清已看过标记后立即呈现（不看真日记判定）。
+    @discardableResult
+    static func devReplay(from presenter: UIViewController) -> Bool {
+        UserDefaults.standard.removeObject(forKey: seenKey)
+        UserDefaults.standard.removeObject(forKey: pendingKey)
+        eligibleThisLaunch = true
+        return presentIfNeeded(from: presenter)
+    }
+
     /// 联系 Beary 团队适配：走现有反馈页，类型切「建议」、正文预填
     /// 「想导入的 App 是：」，用户填个名字就能发。引导 sheet 与识别
     /// 失败处（手动对字段页／认不出提示）共用同一入口。

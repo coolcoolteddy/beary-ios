@@ -831,6 +831,11 @@ enum BearyChristmasHat {
             || BearyFestival.festival(on: Date()) == .christmas
     }
 
+    /// 积雪层显隐：开发者积雪强制优先，其余跟随圣诞期间。
+    static var isSnowCapVisible: Bool {
+        BearyDevPreviewState.snowCapForce ?? isChristmasPeriod
+    }
+
     /// 真实圣诞期间（不含开发者强制）：当季只自动切换一次的记账
     /// 只认真实日期，开发者测试不占用当季名额。
     private static var isRealChristmas: Bool {
@@ -971,6 +976,10 @@ final class BearyChristmasSnowCapView: UIView {
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh),
             name: UserDefaults.didChangeNotification, object: nil)
+        // 开发者积雪强制只放内存，靠开发者模式广播当页刷新。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refresh),
+            name: .bearyDeveloperModeChanged, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -991,7 +1000,7 @@ final class BearyChristmasSnowCapView: UIView {
             DispatchQueue.main.async { [weak self] in self?.refresh() }
             return
         }
-        isHidden = !BearyChristmasHat.isChristmasPeriod
+        isHidden = !BearyChristmasHat.isSnowCapVisible
         if isHidden { resetDeformation() }
     }
 
