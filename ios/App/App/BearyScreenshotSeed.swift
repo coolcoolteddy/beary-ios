@@ -352,7 +352,7 @@ enum BearyScreenshotSeed {
         let restored = SessionManager.shared.restoreCachedUserFromVault()
         seedDiagnosis = "save=\(saved) restored=\(restored?.id ?? -1) current=\(SessionManager.shared.currentUser?.id ?? -1) cookie=\(SessionManager.shared.hasCachedSession)"
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
-        UserDefaults.standard.set(seedUserId, forKey: "beary.feed.lastUserId")
+        UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
         let entries = makeEntries()
         let bucket = BearyLocalBucket.bucket(userId: seedUserId)
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
@@ -384,7 +384,7 @@ enum BearyScreenshotSeed {
                 HTTPCookieStorage.shared.deleteCookie(cookie)
             }
         }
-        UserDefaults.standard.removeObject(forKey: "beary.feed.lastUserId")
+        UserDefaults.standard.removeObject(forKey: BearyLocalBucket.lastUserIdKey)
         // 注：游客模式已随本地免登撤掉（SessionManager 上不再有 isGuestMode），
         // 清保管库＋cookie＋桶提示即够。
         seedDiagnosis = "cleared current=\(SessionManager.shared.currentUser?.id ?? -1)"

@@ -788,7 +788,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_deleted", comment: ""))
                                 self.refreshPasskeys()
                             } else {
-                                BearyToast.show(in: self.view, message: resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_delete_failed", comment: ""))
+                                BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.passkey_delete_failed", comment: ""))
                             }
                         case .failure(.cancelled):
                             break
@@ -834,7 +834,7 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate
                         BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_added", comment: ""))
                         self.refreshPasskeys()
                     } else {
-                        BearyToast.show(in: self.view, message: resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
+                        BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
                     }
                 case .failure(.cancelled):
                     break

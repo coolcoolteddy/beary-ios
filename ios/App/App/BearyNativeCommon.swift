@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 import ObjectiveC
 import CryptoKit
 import ImageIO
@@ -14,6 +15,9 @@ import Network
 /// 桶名与冷启动用户提示（同 key "beary.feed.lastUserId"，与旧快照互通）。
 /// 时间线快照桶（BearyTimelineCache）仍按账号分桶，桶名即账号 id 字符串。
 enum BearyLocalBucket {
+    /// 上次已知登录用户 id 的 UserDefaults key（唯一出处；搜索/标签快照与截图种子同读同写此键）。
+    static let lastUserIdKey = "beary.feed.lastUserId"
+
     static func bucket(userId: Int?) -> String {
         // 单桶（2026-12-15）：缓存桶恒 local，不认账号。
         "local"
@@ -21,12 +25,12 @@ enum BearyLocalBucket {
 
     /// 上次已知登录用户 id（仅作冷启动桶提示）。
     static func lastKnownUserId() -> Int? {
-        let v = UserDefaults.standard.integer(forKey: "beary.feed.lastUserId")
+        let v = UserDefaults.standard.integer(forKey: lastUserIdKey)
         return v == 0 ? nil : v
     }
 
     static func forgetUserId() {
-        UserDefaults.standard.removeObject(forKey: "beary.feed.lastUserId")
+        UserDefaults.standard.removeObject(forKey: lastUserIdKey)
     }
 
     /// 账号隔离：身份确认后的缓存桶（原 BearyFeedCache.confirmedBucket 同口径）。
@@ -38,6 +42,26 @@ enum BearyLocalBucket {
     static func confirmedBucket() -> String? {
         // 单桶后身份未确认也不串桶，恒 local。
         "local"
+    }
+}
+
+/// 相机权限分流（唯一出处）：已授权直接走 authorized；未定先向系统请求，
+/// 回主线程按结果分流；已拒/受限走 denied。调用方的设备可用性守卫与
+/// 拒绝后的退路文案各异，留在调用方；此处只收两处逐字相同的 switch。
+enum BearyCameraPermission {
+    static func request(authorized: @escaping () -> Void, denied: @escaping () -> Void) {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            authorized()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted { authorized() } else { denied() }
+                }
+            }
+        default:
+            denied()
+        }
     }
 }
 

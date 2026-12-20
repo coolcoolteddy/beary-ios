@@ -22,7 +22,7 @@ enum BearySearchCache {
 
     /// 上次已知登录用户 id（冷启桶提示；key 沿用原 BearyFeedCache 的，旧安装已存的值继续用）。
     static func lastKnownUserId() -> Int? {
-        let v = UserDefaults.standard.integer(forKey: "beary.feed.lastUserId")
+        let v = UserDefaults.standard.integer(forKey: BearyLocalBucket.lastUserIdKey)
         return v == 0 ? nil : v
     }
 

@@ -1246,7 +1246,6 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
 /// 只存有效公开篇（visibleHead）；快照上限沿用原 feed 缓存的扩容口径（默认 36）。
 enum BearyTagCache {
     private static let filePrefix = "beary_feed_cache_"
-    private static let lastUserIdKey = "beary.feed.lastUserId"
 
     struct Snapshot: Codable {
         var savedAt: TimeInterval
@@ -1260,7 +1259,7 @@ enum BearyTagCache {
     }
 
     static func lastKnownUserId() -> Int? {
-        let v = UserDefaults.standard.integer(forKey: lastUserIdKey)
+        let v = UserDefaults.standard.integer(forKey: BearyLocalBucket.lastUserIdKey)
         return v == 0 ? nil : v
     }
 
