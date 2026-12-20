@@ -8,7 +8,7 @@ import UIKit
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 13 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
 // 2026-12-19 Li 定轻版）→ “把这一年，好好留下来。” →
-// 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买。
+// 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
 // 以最新截图为准；后者功能被 CTA 覆盖）。价格无划线原价（Li 2026-12-13 定）。
@@ -1024,11 +1024,19 @@ final class BearyPlusPageViewController: UIViewController {
         return separator
     }()
 
+    private let manageRefundSeparator: UILabel = {
+        let separator = BearySettingsUI.makeLegalSeparator()
+        separator.isAccessibilityElement = false
+        return separator
+    }()
+
     /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，各段可点；
     /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页，
-    /// 管理订阅→苹果订阅管理页（常显，已开通时靠它取消/改档）。
-    /// 顺序：隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅；已开通时恢复与
-    /// 其前一个分隔符一并隐藏，管理订阅与其前分隔符保留。
+    /// 管理订阅→苹果订阅管理页（常显，已开通时靠它取消/改档），
+    /// 申请退款→苹果退款页（常显，2026-12-20 Li 定移进 Plus 页：到期/取消后
+    /// 不再是 Plus 的人也要能退，不按已开通显隐）。
+    /// 顺序：隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款；
+    /// 已开通时恢复与其前一个分隔符一并隐藏，其余保留。
     private lazy var legalTermsButton = BearySettingsUI.makeLegalLinkButton(
         title: NSLocalizedString("plus.paywall.terms", comment: ""),
         target: self, action: #selector(legalTermsTapped))
@@ -1041,8 +1049,12 @@ final class BearyPlusPageViewController: UIViewController {
         title: NSLocalizedString("plus.manage_subscription", comment: ""),
         target: self, action: #selector(manageSubscriptionTapped))
 
+    private lazy var refundButton = BearySettingsUI.makeLegalLinkButton(
+        title: NSLocalizedString("plus.refund.title", comment: ""),
+        target: self, action: #selector(refundTapped))
+
     private lazy var legalLinksRow: UIStackView = {
-        let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton, restoreManageSeparator, manageSubscriptionButton])
+        let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton, restoreManageSeparator, manageSubscriptionButton, manageRefundSeparator, refundButton])
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.alignment = .center
@@ -1083,8 +1095,9 @@ final class BearyPlusPageViewController: UIViewController {
             legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             manageSubscriptionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            refundButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        for button in [legalPrivacyButton, legalTermsButton, restoreButton, manageSubscriptionButton] {
+        for button in [legalPrivacyButton, legalTermsButton, restoreButton, manageSubscriptionButton, refundButton] {
             button.titleLabel?.font = BearyDynamicType.secondaryFont()
             button.titleLabel?.numberOfLines = 0
             button.titleLabel?.lineBreakMode = .byWordWrapping
@@ -1103,6 +1116,8 @@ final class BearyPlusPageViewController: UIViewController {
         restoreButton.isEnabled = !busy
         BearyMotion.animateAlpha(manageSubscriptionButton, to: busy ? 0.6 : 1)
         manageSubscriptionButton.isEnabled = !busy
+        BearyMotion.animateAlpha(refundButton, to: busy ? 0.6 : 1)
+        refundButton.isEnabled = !busy
         if let topRestoreButton = topRestoreButton { BearyMotion.animateAlpha(topRestoreButton, to: busy ? 0.6 : 1) }
         topRestoreButton?.isEnabled = !busy
         if let closeButton = closeButton { BearyMotion.animateAlpha(closeButton, to: busy ? 0.6 : 1) }
@@ -1355,6 +1370,12 @@ final class BearyPlusPageViewController: UIViewController {
     /// 管理订阅：外跳苹果订阅管理页（取消/改档都在系统侧，App 内不做）。
     @objc private func manageSubscriptionTapped() {
         guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else { return }
+        UIApplication.shared.open(url)
+    }
+
+    /// 申请退款：外跳 Apple 退款页由 Apple 处理，不用 WebView、不承诺可退。
+    @objc private func refundTapped() {
+        guard let url = URL(string: "https://reportaproblem.apple.com/") else { return }
         UIApplication.shared.open(url)
     }
 

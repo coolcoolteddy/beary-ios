@@ -19,17 +19,23 @@ extension BearySettingsViewController {
     }
 
     /// 帮助与反馈（2026-12-15 五组版）：
-    /// 反馈置顶；常见问题独立一行。诊断日志／
+    /// 反馈置顶；许愿墙、常见问题各一行。诊断日志／
     /// 开发者模式收进组底折叠，不再与常用行同级平铺。致谢入口在页底致谢块。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
+        // 许愿墙（第四批第 9 条）：与反馈分开——许愿是功能建议投递＋投票，
+        // 反馈是带诊断信息排障。入口恢复到帮助与反馈组，点开原生许愿墙页
+        // （自有后端、非第三方页）；状态只显服务端真实列表，不做本地假状态。
+        let wishContent = makeRow(title: NSLocalizedString("wishwall.title", comment: ""), iconName: "icon_sparkles", showChevron: true)
+        let wishButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("wishwall.title", comment: "") + " · " + NSLocalizedString("wishwall.subtitle", comment: ""), target: self, action: #selector(openWishWallPage))
         let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: ""), iconName: "icon_help", showChevron: true)
         let faqButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.faq.title", comment: ""), target: self, action: #selector(openFAQPage))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
+            makeSettingsTappableRow(content: wishContent, button: wishButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)
@@ -72,6 +78,11 @@ extension BearySettingsViewController {
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
+    }
+
+    /// 许愿墙：原生底部 sheet（自带量高），不走全屏子页路。
+    @objc func openWishWallPage() {
+        BearySystemSheet.present(BearyWishWallViewController(), from: self)
     }
 
     /// 常见问题子页（子页壳自带全屏 modal + fadeRise；经 presentSettingsPage 走 EdgeDismiss）。
