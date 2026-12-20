@@ -150,7 +150,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
 
         currentCard.translatesAutoresizingMaskIntoConstraints = false
         currentCard.backgroundColor = BearyColors.surface2
-        currentCard.layer.cornerRadius = BearyCorners.single
+        currentCard.layer.cornerRadius = BearyCorners.groupedCard
         currentCard.layer.masksToBounds = true
         let cardTap = UITapGestureRecognizer(target: self, action: #selector(cardTapped))
         cardTap.delegate = self

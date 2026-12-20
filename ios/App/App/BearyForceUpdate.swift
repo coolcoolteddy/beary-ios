@@ -255,9 +255,6 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
@@ -425,9 +422,6 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.new_version_title", comment: "")

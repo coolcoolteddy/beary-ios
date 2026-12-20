@@ -44,9 +44,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
 
         buildHeader()
         buildTable()
