@@ -582,7 +582,7 @@ final class BearyDiaryLockBlurView: UIView {
         let center = NotificationCenter.default
         for name in [UIApplication.didBecomeActiveNotification,
                      UIApplication.willResignActiveNotification,
-                     Notification.Name("NSProcessInfoPowerStateDidChangeNotification"),
+                     Notification.Name.NSProcessInfoPowerStateDidChange,
                      ProcessInfo.thermalStateDidChangeNotification,
                      UIAccessibility.reduceMotionStatusDidChangeNotification] {
             center.addObserver(self, selector: #selector(driftGuardChanged),
@@ -616,9 +616,7 @@ final class BearyDiaryLockBlurView: UIView {
     private func refreshDrift() {
         let shouldDrift = window != nil && !isHidden && lockedState == true
             && !UIAccessibility.isReduceMotionEnabled
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
-            && ProcessInfo.processInfo.thermalState != .serious
-            && ProcessInfo.processInfo.thermalState != .critical
+            && !BearyPowerState.isConstrained
             && UIApplication.shared.applicationState == .active
         for (index, region) in regionViews.enumerated() {
             if shouldDrift && !region.isHidden {

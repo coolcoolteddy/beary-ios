@@ -206,7 +206,7 @@ public final class BearyEmoteView: UIView {
         // 减动效开启时连待续播意图都不记（减动效优先，关减动效不自动重播旧口径不变）。
         self.powerPaused = pausesForPowerState && animated
             && UIAccessibility.isReduceMotionEnabled == false
-            && Self.isPowerStateConstrained
+            && BearyPowerState.isConstrained
         self.isPlaying = animated && UIAccessibility.isReduceMotionEnabled == false && !self.powerPaused
         super.init(frame: .zero)
         self.fallbackImageOverride = fallbackImage
@@ -298,23 +298,10 @@ public final class BearyEmoteView: UIView {
         }
     }
 
-    /// 系统省电状态是否吃紧：低电量模式开着，或 thermalState 到 serious/critical。
-    /// 只读系统现值、不自建监测；fair 及以下照常播，正常状态行为不变。
-    private static var isPowerStateConstrained: Bool {
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { return true }
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical:
-            return true
-        case .nominal, .fair:
-            return false
-        @unknown default:
-            return false
-        }
-    }
-
-    /// 本视图当前是否被省电状态按住（非天气覆盖层恒 false）。
+    /// 本视图当前是否被省电状态按住（非天气覆盖层恒 false）；
+    /// 吃紧判定走 BearyPowerState 唯一入口（fair 及以下照常播）。
     private var isPowerConstrained: Bool {
-        pausesForPowerState && Self.isPowerStateConstrained
+        pausesForPowerState && BearyPowerState.isConstrained
     }
 
     /// 监听低电量模式与 thermalState 变化（只装一次）；变化时对全部存活的
@@ -327,10 +314,7 @@ public final class BearyEmoteView: UIView {
         }
         cacheLock.unlock()
         guard !installed else { return }
-        let names: [Notification.Name] = [
-            Notification.Name.NSProcessInfoPowerStateDidChange,
-            ProcessInfo.thermalStateDidChangeNotification,
-        ]
+        let names = BearyPowerState.changeNotificationNames
         powerStateObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 cacheLock.lock()
@@ -347,7 +331,7 @@ public final class BearyEmoteView: UIView {
     /// 恢复时只续此前被按住的，减动效开启时不续（减动效优先，且待续播意图
     /// 随减动效观察者的 stop() 一并清掉，不会在关减动效后擅自重播）。
     private func powerStateDidChange() {
-        if Self.isPowerStateConstrained {
+        if BearyPowerState.isConstrained {
             guard isPlaying || powerPaused else { return }
             powerPaused = UIAccessibility.isReduceMotionEnabled == false
             isPlaying = false
@@ -362,7 +346,7 @@ public final class BearyEmoteView: UIView {
     /// （didMoveToWindow 调用本方法），与离窗 stop 清意图的口径不冲突——离窗
     /// stop 已清掉的意图不会被这里捡回来。
     private func resumePowerPausedIfNeeded() {
-        guard powerPaused, Self.isPowerStateConstrained == false else { return }
+        guard powerPaused, BearyPowerState.isConstrained == false else { return }
         guard UIAccessibility.isReduceMotionEnabled == false else {
             powerPaused = false
             return

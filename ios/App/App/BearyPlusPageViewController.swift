@@ -1089,9 +1089,9 @@ final class BearyPlusPageViewController: UIViewController {
         let appVersion = "\(shortVersion) (\(buildVersion))"
         let systemVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
         let time = BearyFormatters.iso8601String(from: restoreNoneDate ?? Date())
-        UIPasteboard.general.string = String(
+        BearyClipboard.copyLocalOnly(String(
             format: NSLocalizedString("plus.restore.diagnosis_format", comment: ""),
-            appVersion, systemVersion, time)
+            appVersion, systemVersion, time))
         BearyToast.show(in: view, message: NSLocalizedString("common.copied", comment: ""))
     }
 

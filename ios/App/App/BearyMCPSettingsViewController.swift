@@ -309,7 +309,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             + NSLocalizedString("settings.security.mcp_send_guide_url", comment: "")
             + "\n" + keyLine
         BearyClipboard.copyLocalOnly(text)
-        let copied = UIPasteboard.general.string == text
+        let copied = BearyClipboard.copiedTextEquals(text)
         if copied { BearyHaptics.selection() }
         flashSendPill(sender, success: copied)
     }

@@ -447,9 +447,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     private func presentLocationPermissionGuide() {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.privacy.location_permission_title", comment: ""), message: NSLocalizedString("settings.privacy.location_permission_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.privacy.open_system_settings", comment: ""), style: .default, handler: {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
+                BearySystemSettings.open()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
