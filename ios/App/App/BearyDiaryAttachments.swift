@@ -482,7 +482,7 @@ enum BearyDiaryAttachmentStore {
         }
         if item.updatedAt == nil {
             let modified = url.flatMap {
-                (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date
+                FileManager.default.modificationDate(at: $0)
             }
             item.updatedAt = Int64((modified ?? Date()).timeIntervalSince1970 * 1000)
         }
@@ -1145,7 +1145,7 @@ enum BearyDiaryAttachmentStore {
         for name in names where !keep.contains(name) {
             let url = dir.appendingPathComponent(name)
             // 读属性失败时也跳过（不删），下轮再清。
-            guard let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { continue }
+            guard let modified = FileManager.default.modificationDate(at: url) else { continue }
             if now.timeIntervalSince(modified) < sweepGracePeriod {
                 continue
             }

@@ -430,7 +430,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
                 return true
             })
         }
-        contentTextView.accessibilityCustomActions = actions.isEmpty ? nil : actions
+        contentTextView.accessibilityCustomActions = actions.nilIfEmpty
     }
 
     @objc private func contentTapped(_ gesture: UIGestureRecognizer) {

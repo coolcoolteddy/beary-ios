@@ -197,7 +197,7 @@ enum BearyPendingProfileEdit {
                 }
                 switch result {
                 case .success(let response):
-                    let expected: String? = record.signature.isEmpty ? nil : record.signature
+                    let expected: String? = record.signature.nilIfEmpty
                     let confirmed = !record.signatureChanged
                         || (response.signatureKeyPresent && response.signature == expected)
                     finishWithSuccess(record, accountId: accountId, signatureConfirmed: confirmed)
@@ -212,7 +212,7 @@ enum BearyPendingProfileEdit {
         clear(accountId: accountId)
         if record.signatureChanged, signatureConfirmed {
             BearyProfileSignatureBaseline.save(
-                signature: record.signature.isEmpty ? nil : record.signature, accountId: accountId)
+                signature: record.signature.nilIfEmpty, accountId: accountId)
         }
         SessionManager.shared.applyEditedProfile(
             displayName: record.displayName, handle: record.handle, avatarDataURL: nil)

@@ -376,14 +376,14 @@ final class BearyStateView: UIView {
             : (combinedParts.first ?? "")
         if title != nil {
             titleLabel.isAccessibilityElement = true
-            titleLabel.accessibilityLabel = combinedText.isEmpty ? nil : combinedText
+            titleLabel.accessibilityLabel = combinedText.nilIfEmpty
             subtitleLabel.isAccessibilityElement = false
             subtitleLabel.accessibilityLabel = nil
         } else {
             titleLabel.isAccessibilityElement = false
             titleLabel.accessibilityLabel = nil
             subtitleLabel.isAccessibilityElement = true
-            subtitleLabel.accessibilityLabel = combinedText.isEmpty ? nil : combinedText
+            subtitleLabel.accessibilityLabel = combinedText.nilIfEmpty
         }
         if kind == .error, !combinedText.isEmpty, combinedText != lastAnnouncedErrorText {
             if window != nil {

@@ -1476,7 +1476,7 @@ enum BearyDiaryImport {
                 var dims = patched.imgDims ?? [:]
                 for (key, value) in uploaded.dims { dims[key] = value }
                 let mergedDims = dims.filter { (patched.images ?? []).contains($0.key) }
-                patched.imgDims = mergedDims.isEmpty ? nil : mergedDims
+                patched.imgDims = mergedDims.nilIfEmpty
                 // 补图是本地新编辑：updatedAt 抬到现在，同步 LWW 才把
                 // 补完的版本推出去，不被对端旧版盖回。
                 patched.updatedAt = max(Date.nowMs, (existing.updatedAt ?? 0) + 1)
@@ -2362,7 +2362,7 @@ enum BearyDiaryImport {
                 let texts = htmlFiles.compactMap { file -> String? in
                     guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
                     let plain = htmlToPlainText(raw).trimmed
-                    return plain.isEmpty ? nil : plain
+                    return plain.nilIfEmpty
                 }
                 if !texts.isEmpty,
                    let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "html") {
@@ -2380,7 +2380,7 @@ enum BearyDiaryImport {
                 let texts = textishFiles.compactMap { file -> String? in
                     guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
                     let plain = htmlToPlainText(raw).trimmed
-                    return plain.isEmpty ? nil : plain
+                    return plain.nilIfEmpty
                 }
                 if !texts.isEmpty,
                    let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "txt") {
@@ -2752,12 +2752,12 @@ enum BearyDiaryImport {
         switch value {
         case let text as String:
             let clean = text.trimmed
-            return clean.isEmpty ? nil : clean
+            return clean.nilIfEmpty
         case let number as NSNumber:
             return number.stringValue
         case let list as [String]:
             let joined = list.joined(separator: ", ")
-            return joined.isEmpty ? nil : joined
+            return joined.nilIfEmpty
         default:
             return nil
         }

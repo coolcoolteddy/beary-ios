@@ -435,7 +435,7 @@ enum BearyTranscriptService {
             }
             windows.append(sqrt(sum / Float(frames * max(1, channelCount))))
         }
-        return windows.isEmpty ? nil : windows
+        return windows.nilIfEmpty
     }
 
     // MARK: - 16k 单声道导出

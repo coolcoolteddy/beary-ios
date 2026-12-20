@@ -603,7 +603,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let fromAccount = (SessionManager.shared.currentUser?.displayName ?? "").trimmed
         if !fromAccount.isEmpty { return fromAccount }
         let handle = (SessionManager.shared.currentUser?.handle ?? "").trimmed
-        return handle.isEmpty ? nil : handle
+        return handle.nilIfEmpty
     }
 
     /// 日期：yyyy年M月d日 星期X，按本篇时区（无创建时间时不显日期行）。

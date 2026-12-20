@@ -616,3 +616,19 @@ extension String {
         count > limit ? String(prefix(limit)) + "…" : self
     }
 }
+
+extension Collection {
+    /// 空集合转 nil 唯一入口：此前 44 处各写 x.isEmpty ? nil : x
+    /// （标题/地点名/签名/liveVideos/imgDims 等空即不存）。
+    /// 语义逐字一致；DiaryLocation 等非 Collection 的 isEmpty 不走这里。
+    var nilIfEmpty: Self? { isEmpty ? nil : self }
+}
+
+extension FileManager {
+    /// 文件修改时间唯一入口：此前 8 处各写
+    /// (try? attributesOfItem)?[.modificationDate] as? Date。
+    /// 读不到回 nil，与原样板逐字一致。
+    func modificationDate(at url: URL) -> Date? {
+        (try? attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+}

@@ -86,7 +86,7 @@ extension BearyDiaryMapViewController {
                     lockedSecondary = lockedSecondary.isEmpty ? shown : "\(lockedSecondary) · \(shown)"
                     resolveSelectedEntryDisplayLine(for: entry)
                 }
-                config.secondaryText = lockedSecondary.isEmpty ? nil : lockedSecondary
+                config.secondaryText = lockedSecondary.nilIfEmpty
                 cell.contentConfiguration = config
                 cell.accessibilityLabel = [NSLocalizedString("diary.locked.accessibility_label", comment: ""), lockedSecondary]
                     .filter { !$0.isEmpty }.joined(separator: "，")
@@ -134,7 +134,7 @@ extension BearyDiaryMapViewController {
                 secondary = secondary.isEmpty ? shown : "\(secondary) · \(shown)"
                 resolveSelectedEntryDisplayLine(for: entry)
             }
-            config.secondaryText = secondary.isEmpty ? nil : secondary
+            config.secondaryText = secondary.nilIfEmpty
             cell.contentConfiguration = config
             cell.accessoryView = nil
             cell.accessoryType = .disclosureIndicator

@@ -128,7 +128,7 @@ extension BearyProfilePhotosViewController {
                                     allLiveVideos[photo.imageKey] = liveKey
                                 }
                             }
-                            viewer.syncImageKeys(newKeys, liveVideos: allLiveVideos.isEmpty ? nil : allLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: strongSelf.photosValue.map { $0.entry.id })
+                            viewer.syncImageKeys(newKeys, liveVideos: allLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: strongSelf.photosValue.map { $0.entry.id })
                         }
                         if strongSelf.photosValue.isEmpty, !appended.isEmpty {
                             strongSelf.fetchMoreWhileEmptyIfNeeded()
@@ -152,7 +152,7 @@ extension BearyProfilePhotosViewController {
                             // entryIds 须随 key 同步追加（与下方批量插格路径同口径）：
                             // 漏传时新照片 entryId 全 nil，关场回格退化为 imageKey
                             // 单一定位，同一 key 多篇引用时会串到别篇的格。
-                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
+                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
                         }
                         if strongSelf.photosValue.isEmpty, !appended.isEmpty {
                             strongSelf.fetchMoreWhileEmptyIfNeeded()
@@ -178,7 +178,7 @@ extension BearyProfilePhotosViewController {
                                     newLiveVideos[photo.imageKey] = liveKey
                                 }
                             }
-                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
+                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
                         }
                         // 分页续拉取消错峰（性能口径批 24）：新格直显。
                         // 空相册续拉：本页仍无可见照片时继续取下一页；仅当本页

@@ -324,7 +324,7 @@ extension BearyEditProfileViewController {
             // 头像本地记录已在点保存时落盘，这里只收文字步的尾。
             let signatureConfirmed: Bool
             if snapshot.signatureChanged, let response = profileResponse {
-                let expected: String? = snapshot.signatureValue.isEmpty ? nil : snapshot.signatureValue
+                let expected: String? = snapshot.signatureValue.nilIfEmpty
                 signatureConfirmed = response.signatureKeyPresent && response.signature == expected
             } else {
                 signatureConfirmed = !snapshot.signatureChanged
@@ -337,7 +337,7 @@ extension BearyEditProfileViewController {
                 // 签名基线缓存随确认值更新，离线进页按它显示与比对。
                 if let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId) {
                     BearyProfileSignatureBaseline.save(
-                        signature: snapshot.signatureValue.isEmpty ? nil : snapshot.signatureValue,
+                        signature: snapshot.signatureValue.nilIfEmpty,
                         accountId: bucketId)
                 }
             }
@@ -352,7 +352,7 @@ extension BearyEditProfileViewController {
             hideUploadProgress()
             updateSaveButtonState()
             if snapshot.signatureChanged && !signatureConfirmed {
-                verifySignatureAfterSave(expected: snapshot.signatureValue.isEmpty ? nil : snapshot.signatureValue)
+                verifySignatureAfterSave(expected: snapshot.signatureValue.nilIfEmpty)
                 return
             }
             optimisticSaveRetainer = nil

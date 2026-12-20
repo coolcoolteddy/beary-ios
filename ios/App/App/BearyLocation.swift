@@ -57,11 +57,11 @@ struct DiaryLocation: Equatable {
     init(name: String?, district: String?, latitude: Double? = nil, longitude: Double? = nil, country: String? = nil, region: String? = nil, city: String? = nil, street: String? = nil) {
         let n = (name ?? "").trimmed
         let d = (district ?? "").trimmed
-        self.name = n.isEmpty ? nil : n
-        self.district = d.isEmpty ? nil : d
+        self.name = n.nilIfEmpty
+        self.district = d.nilIfEmpty
         func clean(_ value: String?) -> String? {
             let t = (value ?? "").trimmed
-            return t.isEmpty ? nil : t
+            return t.nilIfEmpty
         }
         self.country = clean(country)
         self.region = clean(region)
@@ -130,7 +130,7 @@ enum BearyLocationDisplay {
     static func normalizedCityName(city: String?, name: String?) -> String? {
         func clean(_ value: String?) -> String? {
             let t = (value ?? "").trimmed
-            return t.isEmpty ? nil : t
+            return t.nilIfEmpty
         }
         // 标记字面量用 unicode 转义：是匹配数据不是界面文案，不进本地化目录。
         let addressMarkers = ["\u{53F7}", "\u{5F04}", "\u{5DF7}", "\u{793E}\u{533A}", "\u{5C0F}\u{533A}", "\u{6751}", "\u{5E7F}\u{573A}", "\u{5927}\u{53A6}", "\u{5546}\u{573A}", "\u{5496}\u{5561}", "\u{9152}\u{5E97}", "\u{5B66}\u{6821}", "\u{533B}\u{9662}", "\u{516C}\u{56ED}", "\u{8F66}\u{7AD9}", "\u{673A}\u{573A}"]

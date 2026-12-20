@@ -399,7 +399,7 @@ enum BearyDraftImageStore {
         for name in names {
             if !keep.contains(name) {
                 // 读属性失败时也跳过（不删），下轮再清。
-                guard let modified = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(name).path))?[.modificationDate] as? Date else { continue }
+                guard let modified = FileManager.default.modificationDate(at: dir.appendingPathComponent(name)) else { continue }
                 if now.timeIntervalSince(modified) < sweepGracePeriod {
                     continue
                 }

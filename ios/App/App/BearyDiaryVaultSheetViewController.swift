@@ -662,7 +662,7 @@ struct BearyDeviceOnlyConverter {
                 if replacements[liveKey] != nil, !applied.contains(liveKey) { applied.append(liveKey) }
                 newLive[replacements[imageKey] ?? imageKey] = replacements[liveKey] ?? liveKey
             }
-            entry.liveVideos = newLive.isEmpty ? nil : newLive
+            entry.liveVideos = newLive.nilIfEmpty
         }
         if let videoKey = entry.videoKey, let hash = replacements[videoKey] {
             entry.videoKey = hash
@@ -732,7 +732,7 @@ struct BearyDeviceOnlyConverter {
                     replacements[liveKey] = liveHash
                 }
             }
-            converted.liveVideos = newLive.isEmpty ? nil : newLive
+            converted.liveVideos = newLive.nilIfEmpty
             if let videoKey = entry.videoKey, !videoKey.isEmpty {
                 if let videoHash = Self.localVideoHash(entry: entry) {
                     converted.videoKey = videoHash

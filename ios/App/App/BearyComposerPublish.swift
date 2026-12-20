@@ -65,7 +65,7 @@ extension BearyComposerViewController {
             entryId: entryId,
             accountId: accountId,
             content: committedContent(),
-            title: headlineText.isEmpty ? nil : headlineText,
+            title: headlineText.nilIfEmpty,
             weather: selectedWeather,
             temperature: selectedTemperature,
             tags: selectedTags,
@@ -1253,9 +1253,9 @@ extension BearyComposerViewController {
             updated.serverBaselineFingerprint =
                 BearyEntrySyncStore.contentFingerprint(editingEntry)
         }
-        updated.title = headlineText.isEmpty ? nil : headlineText
+        updated.title = headlineText.nilIfEmpty
         updated.images = assembled.images
-        updated.liveVideos = assembled.liveVideos.isEmpty ? nil : assembled.liveVideos
+        updated.liveVideos = assembled.liveVideos.nilIfEmpty
         var dims = updated.imgDims ?? [:]
         for (key, value) in assembled.imgDims { dims[key] = value }
         updated.imgDims = dims.filter { assembled.images.contains($0.key) }

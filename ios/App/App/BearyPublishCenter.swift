@@ -833,8 +833,8 @@ final class BearyPublishCenter {
             locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,
             locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
             locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
-            liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
-            imgDims: runningJob.imgDims.isEmpty ? nil : runningJob.imgDims,
+            liveVideos: runningJob.liveVideos.nilIfEmpty,
+            imgDims: runningJob.imgDims.nilIfEmpty,
             visibility: snapshot.visibility,
             tags: snapshot.tags,
             date: snapshot.date,
@@ -1000,7 +1000,7 @@ final class BearyPublishCenter {
         let cutoff = Date().addingTimeInterval(-24 * 3600)
         for name in names {
             let url = dir.appendingPathComponent(name)
-            if let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+            if let modified = FileManager.default.modificationDate(at: url),
                modified < cutoff {
                 try? FileManager.default.removeItem(at: url)
             }
@@ -1113,7 +1113,7 @@ final class BearyPublishCenter {
                         newLive[oldKey] = liveKey
                     }
                 }
-                let liveArg: [String: String]? = newLive.isEmpty ? nil : newLive
+                let liveArg: [String: String]? = newLive.nilIfEmpty
                 // 静默换图：后台自动换原图只换图片 key、不改 updated_at，刚发布的日记
                 // 不凭空多出「编辑于」；编辑器保存是真编辑、不走本路。
                 transport.updateEntry(
