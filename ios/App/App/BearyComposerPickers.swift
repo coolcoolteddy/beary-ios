@@ -10,13 +10,16 @@ import UIKit
 /// 关闭一律走 onRequestClose 回编辑器（编辑器跑 setQuotePanelOpen(false)
 /// 做卸载＋状态收敛），本页不直接 dismiss、不碰编辑器状态；系统手势／点外
 /// 关掉 sheet 时经 presentationControllerDidDismiss 同样回编辑器收敛。
-final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSizing, UIAdaptivePresentationControllerDelegate, UITextFieldDelegate {
+final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSizing, UIAdaptivePresentationControllerDelegate, UITextFieldDelegate, UIScrollViewDelegate {
 
     /// 关闭请求：系统手势／点外关掉 sheet 或关闭路径调用，编辑器据此关面板。
     var onRequestClose: (() -> Void)?
     /// 搜索关键词变化（已 trim、组词中不发）：编辑器据此过滤全部日记，
     /// 空串回最近 50 篇默认列表。
     var onSearchChanged: ((String) -> Void)?
+    /// 滚动接近底部：编辑器续渲染下一批搜索结果。
+    var onLoadMore: (() -> Void)?
+    private var searchDebounceWorkItem: DispatchWorkItem?
     private let searchField = UITextField()
 
     private let headerTitle = UILabel()
@@ -76,6 +79,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
 
         panelScrollView.backgroundColor = UIColor.clear
         panelScrollView.delaysContentTouches = false
+        panelScrollView.delegate = self
 
         // 标题下搜索胶囊（2026-12-20 Li 点头预览）：默认最近 50 篇，
         // 输入搜全部日记，清空回默认。形制照主搜索胶囊，× 走系统清除钮。
@@ -132,7 +136,23 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     @objc private func searchTextChanged() {
         // 组词中不发中间态，提交后 editingChanged 再触发。
         guard searchField.markedTextRange == nil else { return }
-        onSearchChanged?((searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+        let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 防抖 200ms：每键全量过滤＋渲染 50 行太重（07 一般 6）；
+        // 清空立即回默认列表，不等防抖。
+        searchDebounceWorkItem?.cancel()
+        if query.isEmpty {
+            onSearchChanged?(query)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.onSearchChanged?(query) }
+        searchDebounceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let nearBottom = scrollView.contentOffset.y + scrollView.bounds.height
+            > scrollView.contentSize.height - 600
+        if nearBottom { onLoadMore?() }
     }
 
     private func requestClose() {

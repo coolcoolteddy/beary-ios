@@ -582,7 +582,7 @@ extension BearyComposerViewController {
         var hasRealContent = !trimmedContent().isEmpty
             || selectedWeather != nil || selectedQuote != nil
             || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil || voiceItem != nil
-            || !attachmentItems.isEmpty
+            || !attachmentItems.isEmpty || selectedDiaryDate != nil || !selectedTags.isEmpty
         if !hasRealContent {
             for item in imageItems {
                 if item.key != nil || item.localFile != nil {
@@ -598,6 +598,7 @@ extension BearyComposerViewController {
             draftClientReq = nil
             draftTimeZoneName = nil
             selectedDiaryDate = nil
+            refreshMetaRow()
             // 删篇走 deleteAsyncReporting（ioQueue 内删，完成后回主线程刷新状态与 pill，
             // 并回传成败——此前 deleteAsync 不回传，删篇失败会被关闭路径当成功关掉）。
             // 状态只在仍是空篇时清：删盘期间用户已开始写新篇（currentDraftId 已换）
@@ -1283,6 +1284,8 @@ extension BearyComposerViewController {
         // 批 E：只选了位置也算有内容（与天气/@/引用同口径），防丢弃流程把位置篇当空白扔掉。
         if selectedLocation != nil { return true }
         if !imageItems.isEmpty { return true }
+        if videoItem != nil || voiceItem != nil || !attachmentItems.isEmpty { return true }
+        if selectedDiaryDate != nil || !selectedTags.isEmpty { return true }
         return false
     }
 

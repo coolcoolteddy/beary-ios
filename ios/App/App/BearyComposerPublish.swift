@@ -36,6 +36,10 @@ extension BearyComposerViewController {
         if lockedQuote?.entryId != originalQuoteId() { return true }
         // 日期改选（选回原日期时 selectedDiaryDate 已清 nil，不判脏）。
         if selectedDiaryDate != nil { return true }
+        // 语音：移除原录音、或新录一段（voiceId 不是原篇归属 id）都判脏。
+        if editVoiceRemoved { return true }
+        if let voiceItem, voiceItem.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
+        if attachmentItems != originalAttachments { return true }
         return false
     }
 
@@ -78,6 +82,12 @@ extension BearyComposerViewController {
             mentionedUserId: editingEntry?.mentionedUserId,
             mentionCleared: false,
             diaryDate: selectedDiaryDate,
+            voice: voiceItem.map {
+                BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
+                                    fileExtension: $0.fileExtension)
+            },
+            voiceRemoved: editVoiceRemoved,
+            attachments: attachmentItems,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -188,6 +198,10 @@ extension BearyComposerViewController {
         if checkpoint.mentionedUserId != entry.mentionedUserId { return true }
         if checkpoint.mentionCleared, entry.mentionedUserId != nil { return true }
         if checkpoint.diaryDate != nil { return true }
+        if checkpoint.voiceRemoved { return true }
+        if let voice = checkpoint.voice,
+           voice.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
+        if let attachments = checkpoint.attachments, attachments != originalAttachments { return true }
         return false
     }
 
@@ -279,6 +293,17 @@ extension BearyComposerViewController {
             } else if let quoteId = checkpoint.quoteId {
                 restoreCheckpointQuote(quoteId: quoteId)
             }
+        }
+        if checkpoint.voiceRemoved {
+            editVoiceRemoved = true
+            setVoiceItem(nil)
+        } else if let voice = checkpoint.voice {
+            editVoiceRemoved = false
+            restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
+        }
+        if let attachments = checkpoint.attachments {
+            attachmentItems = attachments
+            refreshAttachmentRow()
         }
         refreshSelectedChips()
         refreshTagsRow()
@@ -656,7 +681,7 @@ extension BearyComposerViewController {
             return
         }
         let trimmed = trimmedContent()
-        if trimmed.isEmpty && !hasPublishableImage() {
+        if trimmed.isEmpty && !hasPublishableContent() {
             // 空正文安全网：按钮现为真禁用（见 updatePublishState），正常流程到不了
             // 这里；仅防启用态竞态下仍能点到，拦住不发请求。有图时放行（2026-12-11
             // Li 定去限制：只加图、不打字也能发布），无图无字才拦。
