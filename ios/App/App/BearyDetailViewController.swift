@@ -4,7 +4,7 @@
 // 全屏页（盖住底栏，fadeRise 进场，与 App 全屏页同款），顶栏只剩左上文字“关闭”；
 // 版式骨架照搬首页日记卡片 BearyDiaryCardCell（mode=.feed），唯一有意偏离是
 // 标题放开换行（首页单行截断；详情是全文页）与正文全文不折叠（首页折叠钮不出现）。
-// 单层内容列（#213 保留）：宽 ≤820 时安全区宽−32（竖屏安全区横向 inset 为 0，393 宽即 361pt 不变），宽 ≥821 时 600 居中。
+// 单层内容列（#213 保留）：栏宽 ＜632 时安全区宽−32（竖屏安全区横向 inset 为 0，393 宽即 361pt 不变），栏宽 ≥632 时 600 居中。
 // 列内（2026-11-05 日记布局统一，与卡片同一套；2026-12-06 Li 定：
 // 详情页头行只留时间一行，不要头像昵称）：@ 行 12 粗体橙 + 13 图标
 // 在时间行上方（有 @ 才显）；时间行 13 灰（日期＋时分）；标题 18 粗体
@@ -140,10 +140,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 相等即无变化、直接返回，不重建 chip；nil 表示尚未渲染过一次。
     var renderedEmoteSignature: String?
     /// 详情页重做（2026-10-30 预览定版，Li 点头）：单层内容列，两分支互斥。
-    /// 宽 ≤820：leading = view 安全区 leading＋16、trailing = view 安全区 trailing−16
+    /// 栏宽 ＜632：leading = view 安全区 leading＋16、trailing = view 安全区 trailing−16
     /// （required 等式，宽 = 安全区宽−32；竖屏横向 inset 为 0，393 宽即 361pt 不变），不靠 centerX＋
     /// 不等式护栏、不靠 750 优先级补丁等式，内容内在宽不再反推列宽。
-    /// 宽 ≥821：宽 600 居中。两组约束只激活一组，切换时在
+    /// 栏宽 ≥632：宽 600 居中（谓词与编辑器共用）。两组约束只激活一组，切换时在
     /// viewDidLayoutSubviews 里整组开关，状态不变不开关，避免布局循环。
     var columnNarrowLeading: NSLayoutConstraint?
     var columnNarrowTrailing: NSLayoutConstraint?
@@ -747,11 +747,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
-        // 仅 iPad 且宽 ≥821 用 600 居中，其余用安全区宽−32；切换时重算一次。
+        // 仅 iPad 且栏宽 ≥632 用 600 居中，其余用安全区宽−32；切换时重算一次。
         // 宽窄切换排在轮播同步之前：切换这一遍条框还是旧宽，轮播
-        // 同步跳过一遍，下一遍布局按新条宽（宽屏 600 列）算槽宽与
+        // 同步跳过一遍，下一遍布局按新条宽（600 列）算槽宽与
         // 统一高，不先按屏宽撑满一帧再收回。
-        let wantWide = BearyDesktop.isWide(view.bounds.width)
+        let wantWide = BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: view.bounds.width)
         let columnSwitched = wantWide != columnIsWide
         if columnSwitched {
             columnIsWide = wantWide

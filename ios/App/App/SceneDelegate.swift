@@ -956,14 +956,14 @@ final class BearyChromeViewController: UIViewController {
     /// 关闭经各自 onCloseRequest 回容器摘除，见 BearyChromeEntry）。
     var splitDetailVC: BearyDetailViewController?
     var splitComposerVC: BearyComposerViewController?
-    /// 左右栏分界线（贴左栏右缘，splitActive 时显）。
+    /// 左右栏分界线（贴左栏右缘；显隐见 refreshSplitDivider）。
     var splitDividerView: UIView?
-    /// 顶栏栈右缘两态：常规贴安全区右缘；分栏贴左栏右缘留边距。
-    var topStackTrailingConstraint: NSLayoutConstraint?
-    var topStackSplitTrailingConstraint: NSLayoutConstraint?
-    /// 底栏居中两态：常规屏心；分栏左栏心。
-    var bottomTabCenterConstraint: NSLayoutConstraint?
-    var bottomTabSplitCenterConstraint: NSLayoutConstraint?
+    /// chrome 层分栏约束对登记表（2026-12-20 分栏收口）：顶栏实色层／
+    /// 顶栏栈／底栏居中／底部模糊垫／同步缝线／横幅的右缘（或居中）
+    /// 常规态与分栏态成对登记，splitActive 单一开关经
+    /// applySplitChromeLayout 一次驱动全部，不再逐层开关。新增整宽
+    /// chrome 层时在此登记一对即可，不要另写分栏判断。
+    var splitChromeConstraintPairs: [(regular: NSLayoutConstraint, split: NSLayoutConstraint)] = []
     /// 悬浮＋右缘分栏态：贴左栏右缘留边距（优先于桌面列/贴边两态）。
     var composeFabSplitTrailingConstraint: NSLayoutConstraint?
 
@@ -1308,11 +1308,17 @@ final class BearyChromeViewController: UIViewController {
     /// 尺寸、底距、显隐与位移口径不动。
     func updateDesktopLayout() {
         let wantDesktop = isDesktopLayout()
-        // 两栏只在时间线页（左时间线、右详情/编辑器）；编辑器内嵌中
-        // 窗口变窄也先保持两栏到关闭，免得未保存内容被布局切换打断。
-        let wantSplit = (BearyDesktop.isSplitLayout(view.bounds.width) && currentPage == .timeline)
-            || splitComposerVC != nil
-        if wantDesktop == desktopActive && wantSplit == splitActive { return }
+        // 两栏只在时间线页（左时间线、右详情/编辑器）。编辑器不再
+        // 硬撑分栏无下限（P1-7）：变窄后右栏去向交
+        // reconcileSplitPaneAfterLayoutChange 升 modal 保活。
+        let wantSplit = BearyDesktop.isSplitLayout(view.bounds.width) && currentPage == .timeline
+        if wantDesktop == desktopActive && wantSplit == splitActive {
+            // 分栏态没变但右栏内容可能刚嵌／刚摘，分界线显隐仍要跟；
+            // 右栏去向同样复核（变窄后 splitActive 已 false 的拍）。
+            refreshSplitDivider()
+            reconcileSplitPaneAfterLayoutChange()
+            return
+        }
         desktopActive = wantDesktop
         splitActive = wantSplit
         // 各页桌面式列锁 600 宽居中，iPhone 式回全宽（首页已删，feed 列锚随之取消）。
@@ -1337,17 +1343,12 @@ final class BearyChromeViewController: UIViewController {
                 column.trailing.isActive = true
             }
         }
-        // 分栏收起（变窄/切页）时右栏详情一并关掉并上报关闭回调；
-        // 编辑器在场时 wantSplit 恒真，不会走到这里。
-        if !wantSplit && splitDetailVC != nil {
-            closeSplitDetail()
-        }
-        splitDividerView?.isHidden = !wantSplit
-        // 顶栏栈/底栏收进左栏：右缘/居中锚点分栏态与常规态互斥开关。
-        topStackTrailingConstraint?.isActive = !wantSplit
-        topStackSplitTrailingConstraint?.isActive = wantSplit
-        bottomTabCenterConstraint?.isActive = !wantSplit
-        bottomTabSplitCenterConstraint?.isActive = wantSplit
+        // 分栏收起（变窄/切页）右栏不销毁（P1-7）：切页藏起保活、
+        // 变窄升 modal，唯一裁决在 reconcileSplitPaneAfterLayoutChange。
+        // chrome 各层（顶栏实色层／栈／底栏／模糊垫／缝线／横幅）
+        // 右缘与分界线显隐由 splitActive 单一开关一次驱动。
+        applySplitChromeLayout()
+        reconcileSplitPaneAfterLayoutChange()
         // 悬浮＋右缘：分栏贴左栏右缘、桌面式贴 600 列右缘、窄屏贴
         // 安全区右缘，三态都留 BearySpace.lg；先全关再开目标锚，
         // 免一帧双锚冲突。
@@ -1361,6 +1362,32 @@ final class BearyChromeViewController: UIViewController {
         } else {
             composeFabEdgeTrailingConstraint?.isActive = true
         }
+    }
+
+    /// 登记一对 chrome 分栏约束并按当前 splitActive 立即定态
+    /// （buildChrome 各层建造时调；分栏态右缘一律贴左栏右缘
+    /// BearyDesktop.splitListWidth，层内边距由各层自己留）。
+    func registerSplitChromeConstraints(regular: NSLayoutConstraint, split: NSLayoutConstraint) {
+        splitChromeConstraintPairs.append((regular: regular, split: split))
+        regular.isActive = !splitActive
+        split.isActive = splitActive
+    }
+
+    /// splitActive 单一开关：登记表内每对只活一条（先关后开，
+    /// 免一帧双锚冲突），分界线显隐同拍刷新。悬浮＋右缘是
+    /// 分栏／桌面列／贴边三态，不进登记表，仍在
+    /// updateDesktopLayout 内单独开关。
+    func applySplitChromeLayout() {
+        for pair in splitChromeConstraintPairs {
+            if splitActive {
+                pair.regular.isActive = false
+                pair.split.isActive = true
+            } else {
+                pair.split.isActive = false
+                pair.regular.isActive = true
+            }
+        }
+        refreshSplitDivider()
     }
 
     // MARK: - 时间线左滑抽屉（空壳子）

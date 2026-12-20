@@ -38,9 +38,31 @@ private enum BearyChromeDrawerMetrics {
 
 extension BearyChromeViewController {
 
-    /// 抽屉滑出的内容位移（面板宽 × 进度）。
+    /// 抽屉滑出的内容位移（面板宽 × 进度）。分栏时抽屉宽跟随
+    /// 左栏宽（2026-12-20 分栏收口）：位移宽取
+    /// BearyDesktop.splitListWidth 常量而非抽屉自身定宽，左栏
+    /// 宽变更（如在队 320→380）变基后自动跟随；单栏／iPhone
+    /// 仍用抽屉自身宽，行为不变。
     var drawerSlideOffsetX: CGFloat {
-        (timelineDrawerVC?.drawerWidth ?? 0) * drawerSlideProgress
+        let width = splitActive
+            ? BearyDesktop.splitListWidth
+            : (timelineDrawerVC?.drawerWidth ?? 0)
+        return width * drawerSlideProgress
+    }
+
+    /// 两栏分界线显隐（2026-12-20 分栏收口）：分栏且右栏有
+    /// 内嵌内容（详情／编辑器）且抽屉关着才显——右栏空着不
+    /// 画线、抽屉打开不留线。抽屉滑动中 alpha 随进度淡出
+    /// （关着为 1、全开为 0），位移在 applyChromeContentTransforms
+    /// 里与内容同 transform 同步带走，不定死在左栏右缘。
+    /// 调用点：分栏开关（applySplitChromeLayout）、抽屉进度与
+    /// 每次布局（applyChromeContentTransforms，右栏嵌／摘后
+    /// 布局拍即刷新，不依赖内嵌侧另行通知）。
+    func refreshSplitDivider() {
+        guard let divider = splitDividerView else { return }
+        let hasSplitContent = splitDetailVC != nil || splitComposerVC != nil
+        divider.isHidden = !(splitActive && hasSplitContent) || drawerSlideProgress >= 1
+        divider.alpha = 1 - drawerSlideProgress
     }
 
     /// 抽屉是否还占着画面、开 modal 时须处置：已打开（isOpen），或
@@ -136,6 +158,10 @@ extension BearyChromeViewController {
         // 收抽屉手势仍能收到子视图上的触摸，点右侧关闭照常。
         // progress 回 0 自动关拦截，内容恢复互动。
         drawerHomeLightenView?.isUserInteractionEnabled = drawerSlideProgress > 0
+        // 两栏分界线随内容同位移（抽屉推开时线跟着内容走，
+        // 不留在左栏右缘切抽屉）；显隐／alpha 同拍刷新。
+        splitDividerView?.transform = CGAffineTransform(translationX: dx, y: 0)
+        refreshSplitDivider()
         updateDrawerHomeShadow(offsetX: dx)
     }
 

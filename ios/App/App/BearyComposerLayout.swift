@@ -76,7 +76,7 @@ extension BearyComposerViewController {
         //（个人主页同款：lazy 式成对约束、状态变化时才切换）。居中约束初始不激活。
         // 窄屏分支：左右锚横向安全区（非 view 边缘）——竖屏安全区左右 inset 为 0，
         // 故竖屏几何不变；横屏（刘海/主屏幕指示器侧边 inset）与 iPad 窄分屏时，
-        // 顶栏按钮、滚动内容、工具栏不再贴到安全区外。宽 ≥821 的居中约束不动。
+        // 顶栏按钮、滚动内容、工具栏不再贴到安全区外。栏宽 ≥632 的居中约束不动。
         topBarLeadingConstraint = topBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
         topBarTrailingConstraint = topBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         toolbarLeadingConstraint = toolbarContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
@@ -129,10 +129,11 @@ extension BearyComposerViewController {
         ])
     }
 
-    /// 整页列宽：仅 iPad 且宽 ≥821 时顶栏/滚动区 600 居中、工具栏 568 居中（与全站 600 内容列同口径），
+    /// 整页列宽：仅 iPad 且栏宽 ≥632（600＋两侧各 16）时顶栏/滚动区 600 居中、工具栏 568 居中
+    /// （与全站 600 内容列同口径，栏宽谓词与详情共用 BearyDesktop.shouldCenter），
     /// 窄屏恢复贴边；只在跨阈值时切换一次，分屏/旋转由 viewDidLayoutSubviews 的宽门驱动。
     func updateColumnConstraints() {
-        let centered = BearyDesktop.isWide(view.bounds.width)
+        let centered = BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: view.bounds.width)
         guard centered != isColumnCentered else { return }
         isColumnCentered = centered
         topBarLeadingConstraint?.isActive = !centered

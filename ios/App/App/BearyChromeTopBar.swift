@@ -208,9 +208,15 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             topTop,
             top.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            top.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topHeight,
         ])
+        // 顶栏实色层右缘两态（2026-12-20 分栏收口）：常规整宽；
+        // 分栏收进左栏贴左栏右缘，不再盖右栏顶部吞详情／编辑器
+        // 顶行触摸。登记进分栏开关表统一驱动（见 SceneDelegate）。
+        registerSplitChromeConstraints(
+            regular: top.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split: top.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
         // R9-A：logo 图-only、高仅 28（宽 79 已超 44，只扩竖向）：换 Hit44 后
         // 热区竖向扩到 44（上下各 8pt），仍落在 60 高顶栏栈内、不被裁剪；
         // 右侧为弹性 spacer，无邻钮重叠；视觉帧 79×28 不动。
@@ -296,14 +302,11 @@ extension BearyChromeViewController {
         // 顶栏栈右缘两态（2026-12-18 两栏）：常规贴安全区右缘；
         // 分栏收进左栏，贴左栏右缘（左栏宽 splitListWidth）留同边距。
         // 两条只活一条，开关随 updateDesktopLayout。
-        let topStackTrailing = topStack.trailingAnchor.constraint(
-            equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
-        let topStackSplitTrailing = topStack.trailingAnchor.constraint(
-            equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth - BearySpace.lg)
-        topStackTrailingConstraint = topStackTrailing
-        topStackSplitTrailingConstraint = topStackSplitTrailing
-        topStackTrailing.isActive = !splitActive
-        topStackSplitTrailing.isActive = splitActive
+        registerSplitChromeConstraints(
+            regular: topStack.trailingAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            split: topStack.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth - BearySpace.lg))
         NSLayoutConstraint.activate([
             topStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -322,10 +325,11 @@ extension BearyChromeViewController {
         // 回顾，选中态系统自带），不再需要自绘代理元素。
         let tabBar = buildBottomTabBar()
         // 渐变模糊垫（Li 2026-12-16 定全宽：整个屏幕底部都是，
-        // + 号橙钮区域也在渐变内）：先于底栏入层级（垫在胶囊
-        // 后方、页内容上方）；左右铺满屏宽，高 padHeight 贴屏幕
-        // 底边、底边最强向上渐弱；初始 alpha 0 随 setBarsVisible
-        // 翻转，不拦截触摸。
+        // + 号橙钮区域也在渐变内；2026-12-20 分栏收口：分栏时
+        // 右缘贴左栏右缘，不再整条盖右栏底部，单栏仍全宽）：
+        // 先于底栏入层级（垫在胶囊后方、页内容上方）；高
+        // padHeight 贴屏幕底边、底边最强向上渐弱；初始 alpha 0
+        // 随 setBarsVisible 翻转，不拦截触摸。
         let blurPad = BearyProgressiveBlur.pad(fade: .up)
         blurPad.alpha = 0
         blurPad.translatesAutoresizingMaskIntoConstraints = false
@@ -333,10 +337,13 @@ extension BearyChromeViewController {
         bottomBlurPad = blurPad
         NSLayoutConstraint.activate([
             blurPad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            blurPad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             blurPad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             blurPad.heightAnchor.constraint(equalToConstant: BearyProgressiveBlur.padHeight),
         ])
+        registerSplitChromeConstraints(
+            regular: blurPad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split: blurPad.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tabBar)
         bottomTabBar = tabBar
@@ -346,13 +353,10 @@ extension BearyChromeViewController {
         tabBar.accessibilityElementsHidden = true
         // 底栏居中两态（2026-12-18 两栏）：常规屏心；分栏左栏心
         // （左栏宽 splitListWidth 的一半）。两条只活一条。
-        let tabCenter = tabBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        let tabSplitCenter = tabBar.centerXAnchor.constraint(
-            equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth / 2)
-        bottomTabCenterConstraint = tabCenter
-        bottomTabSplitCenterConstraint = tabSplitCenter
-        tabCenter.isActive = !splitActive
-        tabSplitCenter.isActive = splitActive
+        registerSplitChromeConstraints(
+            regular: tabBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            split: tabBar.centerXAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth / 2))
         NSLayoutConstraint.activate([
             // 框底锚下移一个胶囊内缩：胶囊底距安全区 tightGap，
             // 与分段器时代一致（框底本身低于安全区底 5pt）。
@@ -433,10 +437,12 @@ extension BearyChromeViewController {
         // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
         // 两栏分界线（2026-12-18）：贴左栏右缘通高 1pt divider，
-        // 分栏时显、单栏藏；不拦截触摸，显隐随 updateDesktopLayout。
+        // 不拦截触摸。显隐（2026-12-20 分栏收口）：分栏且右栏
+        // 有内嵌内容且抽屉关着才显，见 refreshSplitDivider；
+        // 首建右栏无内容，先藏。
         let divider = BearyDividerView.makeVertical()
         divider.isUserInteractionEnabled = false
-        divider.isHidden = !splitActive
+        divider.isHidden = true
         view.addSubview(divider)
         splitDividerView = divider
         NSLayoutConstraint.activate([
@@ -487,9 +493,17 @@ extension BearyChromeViewController {
             clip.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight + 160),
             seam.topAnchor.constraint(equalTo: clip.topAnchor),
             seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            seam.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             seam.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight),
         ])
+        // 缝线右缘两态（2026-12-20 分栏收口）：常规贴安全区右缘
+        // 留 lg；分栏收进左栏贴左栏右缘留同边距，不横跨右栏。
+        // 裁剪容器透明且触摸只透传缝线本身，保持整宽，抽屉
+        // 位移时缝线不被容器右缘裁掉。
+        registerSplitChromeConstraints(
+            regular: seam.trailingAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            split: seam.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth - BearySpace.lg))
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleSyncSeamStatePublished(_:)),
             name: .bearySyncStateDidPublish, object: nil
@@ -1110,7 +1124,6 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // UI 审查二轮第 21 项：最小 36 + 右约束 + 多行，大字号随字长高。
             banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
@@ -1119,6 +1132,13 @@ extension BearyChromeViewController {
             label.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.sm),
             label.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.sm),
         ])
+        // 横幅右缘两态（2026-12-20 分栏收口，与开发者横幅同口径）：
+        // 常规整宽；分栏收进左栏贴左栏右缘，不横跨右栏。文案
+        // 右约束锚横幅自身，随宽自适应。
+        registerSplitChromeConstraints(
+            regular: banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split: banner.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
     }
 
     /// 离线横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶；开发者横幅
@@ -1200,7 +1220,6 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // UI 审查二轮第 22 项：最小 36，文案右避让「进入」钮、多行随字长高。
             banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
@@ -1217,6 +1236,13 @@ extension BearyChromeViewController {
             closeButton.widthAnchor.constraint(equalToConstant: 36),
             closeButton.heightAnchor.constraint(equalToConstant: 36),
         ])
+        // 横幅右缘两态（2026-12-20 分栏收口，与离线横幅同口径）：
+        // 常规整宽；分栏收进左栏贴左栏右缘，不横跨右栏。进入／
+        // 关闭钮右约束锚横幅自身，随宽自适应。
+        registerSplitChromeConstraints(
+            regular: banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split: banner.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
     }
 
     /// 开发者模式变化：横幅显隐＋位置＋各页内边距同步（各页的 devBannerInset 跟总开关走）。
@@ -1270,10 +1296,17 @@ extension BearyChromeViewController {
         if let clip = syncSeamView?.superview { view.bringSubviewToFront(clip) }
         if let top = topGlass { view.bringSubviewToFront(top) }
         if let banner = devBannerView { view.bringSubviewToFront(banner) }
+        // 离线横幅与开发者横幅同挂点同层序（建造序 dev 在前、
+        // offline 在后，提层同序）；此前只提 dev，offline 会被
+        // 后挂的页盖住。
+        if let banner = offlineBannerView { view.bringSubviewToFront(banner) }
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let tabBar = bottomTabBar { view.bringSubviewToFront(tabBar) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         for cap in christmasSnowCaps { view.bringSubviewToFront(cap) }
+        // 两栏分界线恒在页与 chrome 层之上、提亮层之下：层序
+        // 不再靠内嵌右栏时单独提一次（底段时有时无的根源）。
+        if let divider = splitDividerView { view.bringSubviewToFront(divider) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
         if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
         // 时间线抽屉在最下层（压在内容下面；关着时视图 hidden，不挡触摸）。

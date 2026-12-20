@@ -190,10 +190,31 @@ extension BearyChromeViewController {
     }
 #endif
 
+    /// P1-7：两栏编辑器内嵌中切页被拦的反馈——此前静默 return，
+    /// 点底栏像没反应。拒绝震动＋编辑器轻抖（additive 叠在抽屉
+    /// 位移上，同 syncSeamView.shake 口径；减动效只震不抖）。
+    /// 不新造文案 key（xcstrings 不在本支范围）。
+    private func rejectSplitComposerPageSwitch() {
+        BearyHaptics.rejectionWarning()
+        guard let composer = splitComposerVC,
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        anim.values = [0.0, -6.0, 6.0, 0.0]
+        anim.keyTimes = [0.0, 0.25, 0.75, 1.0]
+        anim.duration = 0.4 // beary-lint: allow
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        anim.isAdditive = true
+        composer.view.layer.add(anim, forKey: "splitComposerRejectShake")
+    }
+
     func showPage(_ page: ContainerPage) {
         // 两栏编辑器内嵌中不切页（2026-12-18）：等同 modal 编辑器
         // 在场时底栏不可达，先关编辑器再切，防未保存内容被切页埋掉。
-        if splitComposerVC != nil && page != currentPage { return }
+        // P1-7：拦截不再静默，给震动＋轻抖反馈（见上）。
+        if splitComposerVC != nil && page != currentPage {
+            rejectSplitComposerPageSwitch()
+            return
+        }
         // 本地免登（2026-12-07 Li 定）：时间线／我页不对未登录设门，直接进页；
         // 我页未登录不设墙：游客读本地 -1 桶语料（回顾模块照常）。
         if page == currentPage {
@@ -222,6 +243,13 @@ extension BearyChromeViewController {
         lastRetapPage = nil
         lastRetapDidScrollToTop = false
         let previousPage = currentPage
+        // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
+        // 期间右栏详情还压在入场页上；回时间线在下方
+        // updateDesktopLayout 后 restore。编辑器切页已在入口拦截，
+        // 这里实际藏的是详情（编辑器为兜底）。
+        if page != .timeline {
+            parkSplitPane()
+        }
         // 淡入复加（Li 拍板）：先记下离场页视图，暂不立即隐藏，下方与入场页做
         // 交叉淡入；减动效时仍走旧的即时显隐。M4 删的是整页滑动，2026-12-15
         // 预览④在此基础上加方向性轻位移（见下方 tabShift），不恢复整页滑。
@@ -392,6 +420,10 @@ extension BearyChromeViewController {
         // （transform 不动 contentOffset）。
         updateTabSelection()
         updateDesktopLayout()
+        // P1-7：回时间线恢复保活的右栏（分栏亮回／已变窄升
+        // modal）；非时间线页本函数自守卫不动作。须在
+        // updateDesktopLayout 定版 splitActive 之后调。
+        restoreSplitPaneOnTimelineReturn()
         // 64 包反馈修：52 批“他页恒收起无动画”决定作废——切页时顶栏收起/展开一并走
         // setHeaderVisible 的高度动效（减动效时内部直达）；页的淡入＋轻位移
         // 见上方段（不含 M4 的整页滑动）。顶栏／底栏显隐动画与页位移同为
