@@ -35,14 +35,16 @@ final class BearyI18nCatalogTests: XCTestCase {
         "app_lock.verification_failed": "验证未通过，请再试一次，也可用设备密码解锁",
     ]
 
-    private func catalogJSON() throws -> [String: Any] {
-        let testFile = URL(fileURLWithPath: #file)
-        let catalogURL = testFile
+    private func catalogURL() -> URL {
+        URL(fileURLWithPath: #file)
             .deletingLastPathComponent() // BearyI18nCatalogTests.swift
             .deletingLastPathComponent() // BearyCoreTests/ -> ios/App/
             .appendingPathComponent("App")
             .appendingPathComponent("Localizable.xcstrings")
-        let data = try Data(contentsOf: catalogURL)
+    }
+
+    private func catalogJSON() throws -> [String: Any] {
+        let data = try Data(contentsOf: catalogURL())
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         return try XCTUnwrap(json)
     }
@@ -206,5 +208,64 @@ final class BearyI18nCatalogTests: XCTestCase {
         }
         XCTAssertGreaterThan(checked, 80, "扫到的可数计数 key 太少，正则可能失效")
         XCTAssertTrue(violations.isEmpty, "英文计数缺单复数变体（1 时会显示复数形）：\(violations.sorted().joined(separator: ", "))")
+    }
+
+    /// Catalog 原文不得有重复 JSON key（2026-12-20 实证）：
+    /// settings.export.partial_message 与
+    /// trash.downgrade_prompt.message_format 的 localizations
+    /// 各有两份 "en"（旧 plural＋新 stringUnit），
+    /// JSONSerialization 与其它解析器对重复 key 取舍不一致，
+    /// 上面的单复数测试读到旧 plural 假绿，运行时却可能显示
+    /// 新文案的 "1 entries"。JSONSerialization 解析后重复 key
+    /// 已塌陷查不出来，故扫原文：逐对象记录 key 集，同一对象
+    /// 内 key 重现即违规。字符串值后不会跟冒号，据此认 key。
+    func testCatalogHasNoDuplicateJSONKeys() throws {
+        let raw = try String(contentsOf: catalogURL(), encoding: .utf8)
+        var stack: [Set<String>?] = []
+        var duplicates: [String] = []
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            let ch = raw[index]
+            if ch == "\"" {
+                var cursor = raw.index(after: index)
+                var value = ""
+                var escaped = false
+                while cursor < raw.endIndex {
+                    let c = raw[cursor]
+                    if escaped {
+                        value.append(c)
+                        escaped = false
+                    } else if c == "\\" {
+                        escaped = true
+                    } else if c == "\"" {
+                        break
+                    } else {
+                        value.append(c)
+                    }
+                    cursor = raw.index(after: cursor)
+                }
+                var look = cursor < raw.endIndex ? raw.index(after: cursor) : cursor
+                while look < raw.endIndex, raw[look] == " " || raw[look] == "\n" || raw[look] == "\t" {
+                    look = raw.index(after: look)
+                }
+                if look < raw.endIndex, raw[look] == ":",
+                   let top = stack.last, var keys = top {
+                    if keys.contains(value) { duplicates.append(value) }
+                    keys.insert(value)
+                    stack[stack.count - 1] = keys
+                }
+                index = cursor < raw.endIndex ? raw.index(after: cursor) : cursor
+                continue
+            } else if ch == "{" {
+                stack.append(Set<String>())
+            } else if ch == "[" {
+                stack.append(nil)
+            } else if ch == "}" || ch == "]" {
+                if !stack.isEmpty { stack.removeLast() }
+            }
+            index = raw.index(after: index)
+        }
+        XCTAssertTrue(stack.isEmpty, "Catalog 原文括号不平衡，扫描失效")
+        XCTAssertTrue(duplicates.isEmpty, "Catalog 有重复 JSON key（解析器取舍不一致会假绿）：\(duplicates.joined(separator: ", "))")
     }
 }
