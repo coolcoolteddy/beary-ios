@@ -172,3 +172,45 @@ final class BearySettingsSyncTests: XCTestCase {
         XCTAssertEqual(merged, [entry(languageKey, "zh", 100)])
     }
 }
+
+// ===== 游客备份提示判定单测（专家48第三批第4条）=====
+// 只覆盖纯判定 BearyGuestBackupPrompt.shouldShow，不碰 UserDefaults。
+
+final class BearyGuestBackupPromptTests: XCTestCase {
+    private func show(count: Int, dismissals: Int = 0, firstDismissedAt: Int = 0,
+                      loggedIn: Bool = false, backedUp: Bool = false) -> Bool {
+        BearyGuestBackupPrompt.shouldShow(
+            entryCount: count, dismissalCount: dismissals,
+            firstDismissedAtCount: firstDismissedAt,
+            isLoggedIn: loggedIn, iCloudBackedUp: backedUp)
+    }
+
+    func testFirstShowAtTen() {
+        XCTAssertFalse(show(count: 9))
+        XCTAssertTrue(show(count: 10))
+        XCTAssertTrue(show(count: 29))
+    }
+
+    func testSecondShowAtThirtyAfterDismissal() {
+        XCTAssertFalse(show(count: 29, dismissals: 1, firstDismissedAt: 10))
+        XCTAssertTrue(show(count: 30, dismissals: 1, firstDismissedAt: 10))
+        // 15 篇时关掉，仍是第 30 篇再现。
+        XCTAssertFalse(show(count: 29, dismissals: 1, firstDismissedAt: 15))
+        XCTAssertTrue(show(count: 30, dismissals: 1, firstDismissedAt: 15))
+    }
+
+    func testLateFirstDismissalWaitsTwentyMore() {
+        XCTAssertFalse(show(count: 69, dismissals: 1, firstDismissedAt: 50))
+        XCTAssertTrue(show(count: 70, dismissals: 1, firstDismissedAt: 50))
+    }
+
+    func testNeverAfterSecondDismissal() {
+        XCTAssertFalse(show(count: 100, dismissals: 2, firstDismissedAt: 10))
+    }
+
+    func testLoggedInOrBackedUpNeverShows() {
+        XCTAssertFalse(show(count: 10, loggedIn: true))
+        XCTAssertFalse(show(count: 10, backedUp: true))
+        XCTAssertFalse(show(count: 30, dismissals: 1, firstDismissedAt: 10, backedUp: true))
+    }
+}
