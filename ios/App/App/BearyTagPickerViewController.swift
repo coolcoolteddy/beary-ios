@@ -306,7 +306,12 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                 self.rebuildMyTags()
                 self.refreshTagList()
                 // 本地完整：标签以本地聚合为准，不发服务器请求。
-                guard !localComplete else { return }
+                // 路线门（16 主要1）：游客无完整性标记此前必打
+                // 服务器；现行非云路恒拦，本地聚合即终态。
+                guard !localComplete,
+                      let uid = SessionManager.shared.currentUser?.id,
+                      BearySyncRouter.allowsBearyServerSync(accountId: uid)
+                else { return }
                 self.fetchServerTags()
             }
         }

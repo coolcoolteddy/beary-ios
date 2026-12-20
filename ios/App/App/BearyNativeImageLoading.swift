@@ -1338,6 +1338,23 @@ final class BearyImageLoader {
             // 媒体迁移片6：内容哈希图本机无字节即未同步——绝不拿
             // 哈希 key 去服务器要图（服务器上没有、只会 404 亮失败），
             // 直接以 notSynced 交付，调用方显模糊占位等同步。
+            // 旧 server key 图游客不回源（16 一般7）：游客桶无
+            // 服务器会话，回源必 401 且泄露请求；显未同步占位。
+            // 登录态旧 key 仍可回源补字节（存量唯一副本可能
+            // 只在服务器），不整刀退役。
+            if (bucket ?? -1) <= 0,
+               url.path.contains("/beary/api/images/"),
+               BearyCloudKitSync.contentHashKey(forImageURL: url) == nil {
+                self.inFlightRawLock.lock()
+                guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
+                    self.inFlightRawLock.unlock()
+                    return
+                }
+                raw.finishing = true
+                self.inFlightRawLock.unlock()
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.notSynced))
+                return
+            }
             if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {

@@ -116,7 +116,7 @@ extension BearySettingsViewController {
             // 从未登录过（保管库无会话）才读 -1 游客桶；身份未确认
             // （冷启动 /me 未回）或登录过已退出，一律走登录门，不把
             // 游客桶冒充本人数据、也不漏读旧账号桶。
-            if SessionManager.shared.identityResolved {
+            if SessionManager.shared.identityResolved || SessionManager.shared.isConfirmedLocalGuest {
                 // 本地先行（批2 B）：单桶日记不认账号，会话过期/已退出
                 // 也能导本地主文件；账户资料/会话/服务器篇为可选附加，
                 // 未获取在文件里标 truncated，经部分导出确认后出文件。

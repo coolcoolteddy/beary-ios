@@ -96,7 +96,10 @@ final class BearyPlusBenefitsStore {
 
     /// 后台拉一次服务端配置；成功且有变化时写缓存并发通知；失败静默留旧值。
     func refresh() {
-        guard let endpoint else { return }
+        // 游客不拉权益配置（16 轻微10）：端点要登录，游客必
+        // 401；缓存/内置默认足够展示，登录后再刷新。
+        guard SessionManager.shared.currentUser != nil,
+              let endpoint else { return }
         if let at = UserDefaults.standard.object(forKey: cacheAtKey) as? Date,
            Date().timeIntervalSince(at) < Self.refreshTTL { return }
         Task {
