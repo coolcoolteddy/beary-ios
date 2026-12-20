@@ -965,11 +965,8 @@ enum BearyLegacyThirdPartySyncCleanup {
         // 都不置 done，下次启动整段重跑（各步幂等），不留无入口凭据。
         var keychainCleared = true
         for account in ["beary.webdav.password", "beary.dropbox.refresh-token"] {
-            let status = SecItemDelete([
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: "com.teddyhn.beary.account-vault",
-                kSecAttrAccount as String: account,
-            ] as CFDictionary)
+            let status = BearyKeychain.delete(
+                service: "com.teddyhn.beary.account-vault", account: account)
             if status != errSecSuccess && status != errSecItemNotFound {
                 keychainCleared = false
             }

@@ -1,3 +1,4 @@
+import Security
 import UIKit
 
 // 动态色 token（与 SceneDelegate 原生栏、网页三色制同值）。
@@ -401,5 +402,94 @@ extension FileManager {
                 }
             }
         }
+    }
+}
+
+/// Keychain 通用密码项唯一入口：原先账号保管库／登出队列／许愿墙
+/// 设备 id／同步路由清理各手写 query 字典＋SecItem 调用（15 处），
+/// 收这里一处。只覆盖本机项口径（accessibleAfterFirstUnlock
+/// ThisDeviceOnly、不走 iCloud 钥匙串同步）；E2E 主密钥的
+/// synchronizable 变体与局域网配对记录暂不走这里（分别等 #4092／
+/// #4073 落地后迁，免同文件冲突）。状态码原样返回，调用方各自的
+/// 分支（仅 duplicate 才 update／任意 add 失败都 update／失败日志）
+/// 一律保留、不在本入口里统一，行为与原样板逐字一致。
+/// 放本文件：三 target 共编，同步路由在测试 target 里也要用；
+/// 账号保管库只在 App target，放那里测试 target 编不过。
+enum BearyKeychain {
+    private static func identity(service: String, account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+    }
+
+    /// 读一项的 data；不存在／读失败一律 nil（与原各处 guard 同口径）。
+    static func data(service: String, account: String) -> Data? {
+        var query = identity(service: service, account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else {
+            return nil
+        }
+        return data
+    }
+
+    /// 某 service 下全部项的 (account, data)；读失败回空表。
+    /// account／data 缺失的项跳过，顺序与 SecItem 返回一致。
+    static func items(service: String) -> [(account: String, data: Data)] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
+              let list = items as? [[String: Any]] else {
+            return []
+        }
+        return list.compactMap { item in
+            guard let account = item[kSecAttrAccount as String] as? String,
+                  let data = item[kSecValueData as String] as? Data else {
+                return nil
+            }
+            return (account: account, data: data)
+        }
+    }
+
+    /// 新增一项（本机、首次解锁后可读）；已存在回 errSecDuplicateItem，
+    /// 要不要接着 update 由调用方定。
+    @discardableResult
+    static func add(_ data: Data, service: String, account: String) -> OSStatus {
+        var query = identity(service: service, account: account)
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] =
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(query as CFDictionary, nil)
+    }
+
+    /// 更新一项的 data。refreshAccessible 为真时连 accessible 一并
+    /// 写（add 失败转 update 的各处原口径）；为假时只写 data
+    /// （标记不可恢复／删不掉覆写空数组两处原口径）。
+    @discardableResult
+    static func update(_ data: Data, service: String, account: String,
+                       refreshAccessible: Bool = true) -> OSStatus {
+        var attributes: [String: Any] = [kSecValueData as String: data]
+        if refreshAccessible {
+            attributes[kSecAttrAccessible as String] =
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+        return SecItemUpdate(identity(service: service, account: account) as CFDictionary,
+                             attributes as CFDictionary)
+    }
+
+    /// 删一项；不存在回 errSecItemNotFound，算不算成功由调用方定。
+    @discardableResult
+    static func delete(service: String, account: String) -> OSStatus {
+        SecItemDelete(identity(service: service, account: account) as CFDictionary)
     }
 }
