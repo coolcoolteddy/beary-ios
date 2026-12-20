@@ -63,6 +63,7 @@ extension BearyDiaryCardCell {
             // 槽底色各保各的：首页 line、个人主页 surface2。
             slot.backgroundColor = cardMode == .feed ? BearyColors.line : BearyColors.surface2
             slot.contentMode = .scaleAspectFill
+            slot.accessibilityIgnoresInvertColors = true
             slot.clipsToBounds = true
             slot.layer.cornerRadius = BearyCorners.single
             slot.isUserInteractionEnabled = true

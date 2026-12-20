@@ -74,6 +74,7 @@ final class BearyAvatarView: UIView {
         clipsToBounds = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
+        imageView.accessibilityIgnoresInvertColors = true
         imageView.clipsToBounds = true
         imageView.layer.cornerRadius = diameter / 2
         imageView.layer.masksToBounds = true

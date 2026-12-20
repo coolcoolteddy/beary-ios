@@ -345,7 +345,8 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeCheckboxButton.translatesAutoresizingMaskIntoConstraints = false
         agreeCheckboxButton.addTarget(self, action: #selector(agreeCheckboxTapped), for: .touchUpInside)
         agreeCheckboxButton.bearyAddPressFeedback()
-        agreeCheckboxButton.accessibilityLabel = NSLocalizedString("login.email.agree", comment: "")
+        agreeCheckboxButton.accessibilityLabel = NSLocalizedString("login.email.agree_checkbox", comment: "")
+        agreeCheckboxButton.accessibilityUserInputLabels = [NSLocalizedString("login.email.agree_checkbox", comment: "")]
         agreeCheckboxButton.accessibilityTraits = [.button]
         agreeCheckboxBox.translatesAutoresizingMaskIntoConstraints = false
         agreeCheckboxBox.layer.cornerRadius = 6 // beary-lint: allow（22pt 勾选框微元素圆角）
@@ -606,7 +607,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeLegalLabel.font = BearyDynamicType.welcomeLegalFont()
         agreeLegalLabel.adjustsFontForContentSizeCategory = true
         agreeLegalLabel.textColor = BearyColors.gray
-        agreeLegalLabel.linkTextAttributes = [.foregroundColor: BearyColors.gray]
+        agreeLegalLabel.linkTextAttributes = [.foregroundColor: BearyColors.gray, .underlineStyle: NSUnderlineStyle.single.rawValue]
         let fullText = NSLocalizedString("login.email.agree", comment: "")
         let attributed = NSMutableAttributedString(string: fullText, attributes: [
             .font: BearyDynamicType.welcomeLegalFont(),
@@ -683,6 +684,9 @@ final class BearyEmailLoginViewController: UIViewController {
         guard hasAgreedToLegal else {
             agreeErrorLabel.text = NSLocalizedString("login.email.agree_required", comment: "")
             agreeErrorLabel.isHidden = false
+            agreeCheckboxButton.accessibilityHint = NSLocalizedString("login.email.agree_required", comment: "")
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSLocalizedString("login.email.agree_required", comment: ""))
             return
         }
         if isPasswordMode {

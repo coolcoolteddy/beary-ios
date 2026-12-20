@@ -429,7 +429,10 @@ extension BearyComposerViewController {
         headlineField.returnKeyType = .next
         headlineField.delegate = self
         headlineField.typingAttributes = [.font: headlineFont, .foregroundColor: BearyColors.ink]
+        headlineField.accessibilityLabel = NSLocalizedString("settings.import.manual_role_title", comment: "")
+        headlineField.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_title", comment: "")]
         headlinePlaceholderLabel.text = NSLocalizedString("composer.headline.placeholder", comment: "")
+        headlinePlaceholderLabel.isAccessibilityElement = false
         headlinePlaceholderLabel.font = headlinePlaceholderFont
         headlinePlaceholderLabel.textColor = BearyColors.gray
         headlinePlaceholderLabel.isUserInteractionEnabled = false
@@ -560,6 +563,8 @@ extension BearyComposerViewController {
 
     func buildTextArea() {
         buildHeadlineField()
+        textView.accessibilityLabel = NSLocalizedString("settings.import.manual_role_body", comment: "")
+        textView.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_body", comment: "")]
         textView.delegate = self
         textView.font = bodyFont
         textView.textColor = BearyColors.ink

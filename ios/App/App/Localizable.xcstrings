@@ -299,4 +299,5 @@
 "widget.stats.week":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This week"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本周篇数"}}}},
 "devmode.trigger.annual_report_force":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Force annual report entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"年度报告入口强制开"}}}},
 "devmode.trigger.annual_report_force_detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Shows the annual report entry outside December to January (in memory only, cleared when developer mode exits)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不在 12 月至次年 1 月也显示年度报告入口（仅内存，退出开发者模式即清）"}}}},
-"local_notifications.hidden_preview":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary reminder"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 提醒"}}}}},"version":"1.0"}
+"local_notifications.hidden_preview":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary reminder"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 提醒"}}}},
+"login.email.agree_checkbox":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Agree to the Privacy Policy and User Agreement"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同意《隐私政策》和《用户协议》"}}}}},"version":"1.0"}

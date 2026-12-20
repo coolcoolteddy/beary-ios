@@ -426,9 +426,14 @@ extension BearyComposerViewController {
         }
         placeholderLabel.attributedText = attributed
         placeholderLabel.isUserInteractionEnabled = true
-        placeholderLabel.accessibilityTraits = [.button]
-        placeholderLabel.accessibilityLabel = prompt
-        placeholderLabel.accessibilityHint = NSLocalizedString("composer.empty_prompt.accessibility_hint", comment: "")
+        // 占位句不再与正文框双停：读屏隐藏，填入改挂正文框自定义动作。
+        placeholderLabel.isAccessibilityElement = false
+        placeholderLabel.accessibilityElementsHidden = true
+        textView.accessibilityCustomActions = [UIAccessibilityCustomAction(name: prompt) { [weak self] _ in
+            guard let self = self, self.textView.text.isEmpty else { return false }
+            self.emptyPromptTapped()
+            return true
+        }]
         placeholderLabel.addGestureRecognizer(
             UITapGestureRecognizer(target: self, action: #selector(emptyPromptTapped))
         )

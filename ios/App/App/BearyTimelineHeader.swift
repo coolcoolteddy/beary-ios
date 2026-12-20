@@ -134,6 +134,7 @@ final class BearyTimelineDayHeaderView: UIView {
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.numberOfLines = 0
+        label.accessibilityTraits = .header
         addSubview(label)
         labelTrailingEqual = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
         labelTrailingAtMost = label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16)

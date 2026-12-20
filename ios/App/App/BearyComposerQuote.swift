@@ -34,6 +34,8 @@ extension BearyComposerViewController {
         // 移除钮是 wrap 的兄弟视图，故关卡交互不影响移除点按。
         quoteCard.isUserInteractionEnabled = false
         quoteCardRemoveButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+        quoteCardRemoveButton.accessibilityLabel = NSLocalizedString("composer.quote.remove", comment: "")
+        quoteCardRemoveButton.accessibilityUserInputLabels = [NSLocalizedString("composer.quote.remove", comment: "")]
         quoteCardRemoveButton.tintColor = BearyColors.gray
         quoteCardRemoveButton.addTarget(self, action: #selector(didTapRemoveQuote), for: .touchUpInside)
         quoteCardRemoveButton.bearyAddPressFeedback()

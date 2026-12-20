@@ -60,6 +60,7 @@ enum BearySettingsUI {
         } else {
             label.text = text
         }
+        label.accessibilityTraits = .header
         return label
     }
 
