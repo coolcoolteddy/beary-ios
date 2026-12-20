@@ -58,23 +58,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 上一帧 layoutChecks 签名（性能口径批 20）：可见行 id/视图/
     /// 右移量/选中态无变化时早退，不逐帧重排勾选圈＋bringSubview。
     private var lastLayoutSignature: Int?
-    /// 静止暂停（补修组 D）：布局签名与行 frame 活动签名连续无
-    /// 变化满 stablePauseInterval 后 refreshLink.isPaused=true，
-    /// 不再 30fps 空转取可见行比签名。行 frame 进活动签名是为
-    /// 惯性滚动：手指离屏后行还在动、布局签名却不变，只看布局
-    /// 签名会在惯性中途误暂停、新行滚入无人补勾选圈。恢复条件
-    /// 明确：host 上 pan 观察者 began/changed（滚动起手）、host
-    /// bounds KVO（旋转/分屏）、非 displayLink 的显式 layoutChecks
-    /// 调用（点选/全选/宿主主动刷新）；activate 新建 link 本就运行。
-    private var lastActivitySignature: Int?
-    private var stableSince: CFTimeInterval?
-    private static let stablePauseInterval: CFTimeInterval = 0.4
-    private var resumePan: UIPanGestureRecognizer?
-    private var hostBoundsObservation: NSKeyValueObservation?
+    /// 勾选圈标记：圈挂在可复用行内，复用后靠标记认领孤儿圈清掉。
+    private static let checkViewTag = 0xBEA12
     /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
     private final class RefreshTarget {
         weak var owner: BearyBatchSelectController?
-        @objc func tick() { owner?.layoutChecks(fromDisplayLink: true) }
+        @objc func tick() { owner?.layoutChecks() }
     }
     private let refreshTarget = RefreshTarget()
     /// 任一多选控制器是否在多选态：时间线/九宫格实况长按凭此让位，
@@ -124,13 +113,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     deinit {
         accessibilityTimer?.invalidate()
         refreshLink?.invalidate()
-        hostBoundsObservation?.invalidate()
-    }
-
-    /// 唤醒静止暂停的 refreshLink 并重新计静止时长。
-    private func resumeRefreshLink() {
-        stableSince = nil
-        refreshLink?.isPaused = false
     }
 
     /// 行内可激活元素：合并朗读元素/整行 Activate 视图。入口动作与
@@ -252,17 +234,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 漂移）；CADisplayLink .common 模式滚动中也跑，逐帧纠正右移。
         let link = CADisplayLink(target: refreshTarget, selector: #selector(RefreshTarget.tick))
         // 勾选圈挂行内随滚动同帧移动，逐帧只需纠正新滚入/复用行；
-        // 30fps 足够且静止期签名早退（性能口径批 20）。
+        // 30fps 足够且签名早退（性能口径批 20）。不做静止暂停：
+        // 暂停后靠手势唤醒不可靠，滚动复用行复位了却无人纠正，
+        // 日记回原位仍显勾选（2026-12-20 Li 真机）。多选态才跑。
         link.preferredFramesPerSecond = 30
         link.add(to: .main, forMode: .common)
         refreshLink = link
         lastLayoutSignature = nil
-        lastActivitySignature = nil
-        stableSince = nil
-        hostBoundsObservation?.invalidate()
-        hostBoundsObservation = host.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in
-            self?.resumeRefreshLink()
-        }
         updateChrome()
         // 多选操作条与容器底栏同占底部（Li 2026-12-13 真机：底栏挡住
         // 底部选择区域）：容器直属页（时间线/搜索）进多选先藏顶栏、
@@ -286,12 +264,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         orderedSelection.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
-        stableSince = nil
-        lastActivitySignature = nil
-        hostBoundsObservation?.invalidate()
-        hostBoundsObservation = nil
-        if let resumePan { host?.view.removeGestureRecognizer(resumePan) }
-        resumePan = nil
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         tapGesture = nil
         removeRowShift(animated: true)
@@ -324,6 +296,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         for view in checkViews.values { view.removeFromSuperview() }
         checkViews.removeAll()
+        // 退出清孤儿圈：淡出中被摘出字典、或随复用行串走的圈不在
+        // checkViews 里，只清字典会留勾选态在已复位的行上。
+        for (_, _, rowView) in config.visibleRows() {
+            rowView?.subviews.filter { $0.tag == Self.checkViewTag }
+                .forEach { $0.removeFromSuperview() }
+        }
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
         if host?.parent === SceneDelegate.chrome,
            SceneDelegate.chrome?.currentPage != .search {
@@ -544,30 +522,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         tap.delegate = self
         container.addGestureRecognizer(tap)
         tapGesture = tap
-        // pan 观察者只唤醒静止暂停的 refreshLink（滚动起手），
-        // 不拦触摸、不改选择：不取消/不延迟触摸、与列表滚动
-        // 同时识别（delegate 对它单独放行，见下方）。
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(resumePanChanged(_:)))
-        pan.cancelsTouchesInView = false
-        pan.delaysTouchesBegan = false
-        pan.delaysTouchesEnded = false
-        pan.delegate = self
-        container.addGestureRecognizer(pan)
-        resumePan = pan
-    }
-
-    @objc private func resumePanChanged(_ gesture: UIPanGestureRecognizer) {
-        if gesture.state == .began || gesture.state == .changed {
-            resumeRefreshLink()
-        }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // pan 观察者与滚动同时识别（只唤醒 displayLink）；
         // 入口长按、点选都不与滚动/实况长按/卡内控件手势共存：
         // 滚动一动点按即失败，不会在滑动中误选或误取消。
-        return gestureRecognizer === resumePan
+        return false
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -580,9 +541,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
         }
         guard isActive else { return false }
-        if gestureRecognizer === resumePan {
-            return true
-        }
         if gestureRecognizer === tapGesture {
             // 顶栏与操作条区域的点按交给按钮。
             return !topBar.frame.contains(point) && !actionBar.frame.contains(point)
@@ -683,11 +641,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: - 勾选圈与计数
 
-    func layoutChecks(animatedShift: Bool = false, fromDisplayLink: Bool = false) {
+    func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
-        // 非 displayLink 的显式调用（点选/全选/宿主刷新）即活动，
-        // 唤醒静止暂停的 link，后续帧继续跟随到再次停稳。
-        if !fromDisplayLink { resumeRefreshLink() }
         refreshFloatingShadows()
         // 单次取可见行（此前 applyRowShift＋本函数各取一遍，逐帧
         // 两轮 frame convert）；签名无变化早退：滚动中行 frame 的
@@ -699,14 +654,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         hasher.combine(host.view.bounds.height)
         hasher.combine(host.view.subviews.count)
         if let top = host.view.subviews.last { hasher.combine(ObjectIdentifier(top)) }
-        // 活动签名另含行 frame 位置：滚动（含惯性）中布局签名
-        // 不变、活动签名逐帧变，据此不误暂停（见 stableSince）。
-        var activityHasher = Hasher()
-        for (entryId, frame, rowView) in rows {
+        for (entryId, _, rowView) in rows {
             hasher.combine(entryId)
             hasher.combine(selected.contains(entryId))
-            activityHasher.combine(frame.minX)
-            activityHasher.combine(frame.minY)
             if let rowView {
                 hasher.combine(ObjectIdentifier(rowView))
                 hasher.combine(rowView.transform.tx)
@@ -714,30 +664,19 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             }
         }
         let signature = hasher.finalize()
-        let activitySignature = activityHasher.finalize()
-        if !animatedShift, signature == lastLayoutSignature {
-            if fromDisplayLink {
-                if activitySignature == lastActivitySignature {
-                    let now = CACurrentMediaTime()
-                    if let since = stableSince {
-                        if now - since >= Self.stablePauseInterval {
-                            refreshLink?.isPaused = true
-                        }
-                    } else {
-                        stableSince = now
-                    }
-                } else {
-                    stableSince = nil
-                }
-            }
-            lastActivitySignature = activitySignature
-            return
-        }
-        stableSince = nil
-        lastActivitySignature = activitySignature
+        if !animatedShift, signature == lastLayoutSignature { return }
         lastLayoutSignature = signature
         refreshAccessibilitySelection(rows: rows)
         applyRowShift(animated: animatedShift, rows: rows)
+        // 清孤儿圈：行复用时 prepareForReuse 复位 transform、圈却
+        // 留在行内串到新条目（日记回原位仍显勾选）。字典外的标记
+        // 圈一律摘；字典内的由下方按选中态处置。
+        let ownedChecks = Set(checkViews.values.map { ObjectIdentifier($0) })
+        for (_, _, rowView) in rows {
+            rowView?.subviews
+                .filter { $0.tag == Self.checkViewTag && !ownedChecks.contains(ObjectIdentifier($0)) }
+                .forEach { $0.removeFromSuperview() }
+        }
         let visibleIds = Set(rows.map { $0.0 })
         for (entryId, view) in checkViews
         where !visibleIds.contains(entryId) || !selected.contains(entryId) {
@@ -797,6 +736,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private func makeCheckView() -> UIView {
         // 实色圆底垫在图标下：勾选圈压时间线竖线时遮住线段，不穿线。
         let view = UIView()
+        view.tag = Self.checkViewTag
         view.backgroundColor = BearyColors.bg
         view.layer.cornerRadius = BearyCorners.single
         view.isUserInteractionEnabled = false
