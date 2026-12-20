@@ -23,9 +23,11 @@ enum BearyRoute: Equatable {
         // 此处只补解析：beary://d/<id> 与 https://teddyhn.com/beary/d/<id>
         // 同一条链路进详情；其余 beary:// 形态一律拒收。
         if url.scheme == "beary" {
-            // 小组件深链：beary://editor 进编辑器、beary://plus 进 Plus 页、
-            // beary://timeline 回时间线；其余 beary:// 形态一律拒收（与
-            // 第三轮②收窄同口径，未知 host 不放行）。
+            // 小组件／快速记录深链：beary://editor 进编辑器、beary://plus
+            // 进 Plus 页、beary://timeline 回时间线；其余形态一律拒收。
+            // scheme 无法校验来源，外部网页也能触发这三条——落点均在
+            // App 锁之后（锁未解时排队），只构成打扰、不泄露内容；
+            // 小组件与锁屏／控制中心入口依赖此 scheme，保留。
             if url.host == "editor" { return .editor }
             if url.host == "plus" { return .plus }
             if url.host == "timeline" { return .timeline }
@@ -35,8 +37,9 @@ enum BearyRoute: Equatable {
             while id.count > 1 && id.hasSuffix("/") { id.removeLast() }
             return id.isEmpty || id.contains("/") ? nil : .entry(id)
         }
-        guard url.scheme == "https",
-              url.host == "teddyhn.com" || url.host == "www.teddyhn.com" else { return nil }
+        // entitlements applinks 只声明 teddyhn.com，www 链接不会被系统
+        // 当通用链接打开；只认 teddyhn.com，不留死分支。
+        guard url.scheme == "https", url.host == "teddyhn.com" else { return nil }
         var path = url.path
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
         if path == "/beary" { return .home }

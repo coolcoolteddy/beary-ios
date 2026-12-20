@@ -41,6 +41,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.teddyhn.beary.write</string>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
