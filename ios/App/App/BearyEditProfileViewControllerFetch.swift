@@ -116,9 +116,8 @@ extension BearyEditProfileViewController {
         guard let createdAtMs = createdAtMs, createdAtMs > 0 else { return }
         let joinedDate = Date(millisecondsSince1970: createdAtMs)
         guard joinedDate <= Date() else { return }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let parts = calendar.dateComponents([.year, .month], from: joinedDate)
+        let parts = BearyBeijingDay.calendar(tzName: nil)
+            .dateComponents([.year, .month], from: joinedDate)
         guard let year = parts.year, let month = parts.month else { return }
         joinedValueLabel.text = String(
             format: NSLocalizedString("editprofile.joined_value", comment: ""),

@@ -812,10 +812,7 @@ extension BearyComposerViewController {
 
     /// 计日日历（时区同 diaryDateTimeZone）。
     var diaryDateCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = diaryDateTimeZone
-        calendar.firstWeekday = 2
-        return calendar
+        BearyBeijingDay.calendar(timeZone: diaryDateTimeZone)
     }
 
     /// 日记时区下的今天（yyyy-MM-dd，真实时间，不走开发者假日）。
