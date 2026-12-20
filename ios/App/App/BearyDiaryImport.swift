@@ -1836,7 +1836,13 @@ enum BearyDiaryImport {
                 return key
             }
         }
-        return BearyCloudKitSync.cacheMediaData(photo.data)
+        // 落盘验真（14 L1）：cacheMediaData 无失败返回，写盘
+        // 失败时哈希引用指向不存在的字节、导入篇图片真丢；
+        // 验持久副本在才接受，否则回 nil 让导入按失败处理。
+        let hashKey = BearyCloudKitSync.cacheMediaData(photo.data)
+        guard BearyCloudKitSync.ensurePersistentMedia(forKey: hashKey)
+        else { return nil }
+        return hashKey
     }
 
     // MARK: - 最小 zip 流式解压（STORED / DEFLATE → 临时文件）

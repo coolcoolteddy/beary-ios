@@ -228,22 +228,33 @@ enum BearyDiaryAttachmentStore {
     // MARK: - 发布：草稿 → 日记
 
     /// 发布成功后调用：把草稿附件搬进日记目录并写 meta.json。
-    /// 先搬文件、再写 meta；单文件搬运失败时该项跳过（不拦发布）。
-    static func adoptDraftAttachments(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
+    /// 先搬文件、再写 meta；回搬运失败项（14 L1）：调用方凭它
+    /// 保留草稿，绝不删草稿后附件字节成孤儿真丢。
+    @discardableResult
+    static func adoptDraftAttachments(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
         metaLock.lock()
         defer { metaLock.unlock() }
-        guard !items.isEmpty, let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
+        guard !items.isEmpty else { return [] }
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return items }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         var adopted: [BearyDiaryAttachment] = []
+        var failed: [BearyDiaryAttachment] = []
         for item in items {
             guard let source = draftFileURL(for: item, accountId: accountId),
-                  FileManager.default.fileExists(atPath: source.path) else { continue }
+                  FileManager.default.fileExists(atPath: source.path) else {
+                failed.append(item)
+                continue
+            }
             let dest = dir.appendingPathComponent(item.storedName)
-            guard isAllowedStoredName(item.storedName, in: dir) else { continue }
+            guard isAllowedStoredName(item.storedName, in: dir) else {
+                failed.append(item)
+                continue
+            }
             do {
                 try FileManager.moveItemReplacing(at: source, to: dest)
                 adopted.append(item)
             } catch {
+                failed.append(item)
                 continue
             }
         }
@@ -253,6 +264,7 @@ enum BearyDiaryAttachmentStore {
         let adoptedIds = Set(adopted.map { $0.id })
         saveEntryAttachments(existing.filter { !adoptedIds.contains($0.id) } + adopted,
                              entryId: entryId, accountId: accountId)
+        return failed
     }
 
     // MARK: - 日记附件（meta.json）
@@ -506,10 +518,11 @@ enum BearyDiaryAttachmentStore {
     /// current = 终态列，original = 保存前读到的列。
     /// 终态有、原列无的项从草稿目录搬过来；原列有、终态无的项连文件一起删；
     /// 两边都有的项不动。最后写 meta.json。
-    static func commitEditAttachments(current: [BearyDiaryAttachment], original: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
+    @discardableResult
+    static func commitEditAttachments(current: [BearyDiaryAttachment], original: [BearyDiaryAttachment], entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
         metaLock.lock()
         defer { metaLock.unlock() }
-        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return current }
         let originalIds = Set(original.map { $0.id })
         let currentIds = Set(current.map { $0.id })
         // 编辑期间 meta 损坏/被外部改动时，盘上现存列（自愈/
@@ -538,19 +551,34 @@ enum BearyDiaryAttachmentStore {
             }
         }
         // 再搬新增的（终态有、原列无）：草稿目录 → 日记目录。
+        // 搬失败项不进 meta（14 L1）：此前 meta 照写、文件不在，
+        // 详情显坏附件且草稿目录字节成孤儿；失败项留在草稿
+        // 目录并回调用方，meta 只记真落盘的。
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        var failed: [BearyDiaryAttachment] = []
         for item in current where !originalIds.contains(item.id) {
             guard let source = draftFileURL(for: item, accountId: accountId),
-                  FileManager.default.fileExists(atPath: source.path) else { continue }
+                  FileManager.default.fileExists(atPath: source.path) else {
+                failed.append(item)
+                continue
+            }
             let dest = dir.appendingPathComponent(item.storedName)
-            guard isAllowedStoredName(item.storedName, in: dir) else { continue }
+            guard isAllowedStoredName(item.storedName, in: dir) else {
+                failed.append(item)
+                continue
+            }
             do {
                 try FileManager.moveItemReplacing(at: source, to: dest)
             } catch {
+                failed.append(item)
                 continue
             }
         }
-        saveEntryAttachments(current + preserved, entryId: entryId, accountId: accountId)
+        let failedIds = Set(failed.map { $0.id })
+        saveEntryAttachments(
+            current.filter { !failedIds.contains($0.id) } + preserved,
+            entryId: entryId, accountId: accountId)
+        return failed
     }
 
     /// 删某篇日记的全部附件（回收站彻底删除，明确删除语义：
