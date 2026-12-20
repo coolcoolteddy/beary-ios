@@ -153,7 +153,7 @@ def main():
                 continue  # interpolated / escaped: covered by family expansion
             if not LITERAL_RE.match(literal):
                 continue
-            # Four narrow exclusions, all verified against real code:
+            # Five narrow exclusions, all verified against real code:
             # - concatenation fragment: "icon_wx_" + weatherKey is a prefix,
             #   not a set name (a complete name is never followed by +).
             # - enum raw value: case emoteChirp = "emote_chirp" is a sound
@@ -165,6 +165,10 @@ def main():
             # - URL scheme: a literal assigned to a `scheme` constant is a
             #   URL scheme, never an image set name (BearyLANPairing
             #   QR payload "beary-pair", #3934).
+            # - prefix/suffix test: a literal passed to hasPrefix/hasSuffix
+            #   is a fragment matched against other names, never a complete
+            #   image set name (BearyMarkdownExport staging-dir cleanup
+            #   hasPrefix("beary-markdown-"), #4029).
             if re.match(r"\s*\+", code[m.end() : m.end() + 8]):
                 continue
             if re.search(r"case\s+[A-Za-z0-9_]+\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
@@ -172,6 +176,8 @@ def main():
             if re.search(r"forKey:\s*$", code[max(0, m.start() - 20) : m.start()]):
                 continue
             if re.search(r"\bscheme\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
+                continue
+            if re.search(r"\bhas(?:Prefix|Suffix)\(\s*$", code[max(0, m.start() - 20) : m.start()]):
                 continue
             literal_count += 1
             required.setdefault(literal, f"literal in {path.name}")

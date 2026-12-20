@@ -1265,8 +1265,11 @@ enum BearyExportCollections {
             .filter { included($0.entryId) }
             .sorted { $0.uuid < $1.uuid }
         payload.comments = comments
-        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }) {
-            if let data = BearyProfileAssetsStore.assetData(forHash: hash) {
+        // 导出侧单图上限与导入侧对齐（10 新一般 4）：超限图导入
+        // 本就截断，收集段不再整份读入 base64 驻内存。
+        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }).sorted() {
+            if let data = BearyProfileAssetsStore.assetData(forHash: hash),
+               data.count <= maxCommentImageBytes {
                 payload.commentImageData[hash] = data.base64EncodedString()
             }
         }
@@ -1314,7 +1317,8 @@ enum BearyExportCollections {
         for book in payload.books {
             if let fileName = book.customCoverImageFileName,
                let data = BearyDiaryBookStore.loadCoverImageData(
-                   accountId: accountId, fileName: fileName) {
+                   accountId: accountId, fileName: fileName),
+               data.count <= maxCoverImageBytes {
                 payload.bookCoverImageData[book.id] = data.base64EncodedString()
             }
         }
