@@ -394,7 +394,7 @@ enum BearyWidgetSnapshotWriter {
             let existing = try? Data(contentsOf: fileURL)
             if existing != data {
                 do {
-                    try data.write(to: fileURL, options: .atomic)
+                    try data.writeAtomically(to: fileURL)
                     BearyWidgetShared.excludeFromBackup(fileURL)
                     changed = true
                 } catch {

@@ -152,7 +152,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let data = try! encoder.encode(entries)
         let url = BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: dayKey)!
         try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try! data.write(to: url, options: .atomic)
+        try! data.writeAtomically(to: url)
     }
 
     func testLoadReadableEntriesSkipsUnrecoverableDay() {
@@ -164,7 +164,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         ]))
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: testAccountId))
         let badURL = BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-02")!
-        try! Data("not json".utf8).write(to: badURL, options: .atomic)
+        try! Data("not json".utf8).writeAtomically(to: badURL)
         // 全量读盘整体 nil（任一日不可恢复即不认）；部分读盘只返回可读日。
         XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId))
         XCTAssertEqual(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId)?.map({ $0.id }), ["e1"])
@@ -236,7 +236,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         BearyEntrySyncStore.removeCompletion(accountId: localId)
         let badURL = BearyEntrySyncStore.dayFileURL(accountId: localId, dayKey: "2025-01-02")!
         try! FileManager.default.createDirectory(at: badURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try! Data("not json".utf8).write(to: badURL, options: .atomic)
+        try! Data("not json".utf8).writeAtomically(to: badURL)
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-03", entries: [BearySyncTestHelpers.makeEntry(id: "e3", createdAtMs: 1735862400000)]))
         XCTAssertFalse(BearyEntrySyncStore.isArchiveComplete(accountId: localId))
         XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: localId))
@@ -248,7 +248,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             "2025-01-01": [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)],
         ]))
         let badURL = BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01")!
-        try! Data("not json".utf8).write(to: badURL, options: .atomic)
+        try! Data("not json".utf8).writeAtomically(to: badURL)
         XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId))
         XCTAssertNil(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId))
     }
@@ -357,7 +357,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let data = try! encoder.encode(entries)
         let dir = BearyEntrySyncStore.legacyAccountDir(accountId: accountId ?? testAccountId)!
         try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try! data.write(to: dir.appendingPathComponent("\(dayKey).json"), options: .atomic)
+        try! data.writeAtomically(to: dir.appendingPathComponent("\(dayKey).json"))
     }
 
     private func purgeLegacyBucket() {
@@ -443,7 +443,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         purgeLocalBucketAndSidecars()
         purgeLegacyBucket()
         defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
-        let base = FileManager.appSupportDirectory!
+        let base = BearyPaths.appSupport!
         let targetVoice = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         let sourceVoice = base.appendingPathComponent("beary_voice_\(testAccountId)", isDirectory: true)
         try! FileManager.default.createDirectory(at: targetVoice, withIntermediateDirectories: true)
@@ -675,7 +675,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let backupDir = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
         try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
         let data = try BearyJSON.encoder.encode([backup])
-        try data.write(to: backupDir.appendingPathComponent("2025-01-01.json"), options: .atomic)
+        try data.writeAtomically(to: backupDir.appendingPathComponent("2025-01-01.json"))
         XCTAssertEqual(BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: testAccountId), 1)
         let stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
         XCTAssertEqual(stored?.images, [hashKey])
@@ -697,7 +697,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let backupDir = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
         try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
         try BearyJSON.encoder.encode([backup])
-            .write(to: backupDir.appendingPathComponent("2025-01-01.json"), options: .atomic)
+            .writeAtomically(to: backupDir.appendingPathComponent("2025-01-01.json"))
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [live]))
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.images,
                        [hashKey])
@@ -1014,7 +1014,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyEntrySyncStore.saveDay(
             accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
         // 本地语音库放一份该篇录音。
-        let base = FileManager.appSupportDirectory!
+        let base = BearyPaths.appSupport!
         let voiceDir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         try! FileManager.default.createDirectory(at: voiceDir, withIntermediateDirectories: true)
         let voiceFile = voiceDir.appendingPathComponent("v2.m4a")
@@ -1302,7 +1302,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // 无版本裸数组旧格式照常读。
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        try encoder.encode([entry]).write(to: url, options: .atomic)
+        try encoder.encode([entry]).writeAtomically(to: url)
         XCTAssertEqual(BearyEntrySyncStore.loadDay(
             accountId: testAccountId, dayKey: "2025-01-01")?.first?.id, "e1")
     }
@@ -1318,7 +1318,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             accountId: testAccountId, dayKey: "2025-01-01"))
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try data.writeAtomically(to: url)
         // 一条坏记录不拖垮整天：好篇照常读，坏条原始 JSON 进隔离文件。
         XCTAssertEqual(BearyEntrySyncStore.loadDay(
             accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id }, ["good"])
@@ -1350,7 +1350,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             accountId: testAccountId, dayKey: "2025-01-01"))
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try data.writeAtomically(to: url)
         // 只读：内容照常读；覆盖写与整盘换盘都拒绝、原文件不变。
         XCTAssertEqual(BearyEntrySyncStore.loadDay(
             accountId: testAccountId, dayKey: "2025-01-01")?.first?.id, "future")
@@ -1375,7 +1375,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             JSONSerialization.jsonObject(with: written) as? [String: Any])
         object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
         let futureData = try JSONSerialization.data(withJSONObject: object)
-        try futureData.write(to: url, options: .atomic)
+        try futureData.writeAtomically(to: url)
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.first?.id, "t1")
         XCTAssertFalse(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: []))
         XCTAssertEqual(try Data(contentsOf: url), futureData)

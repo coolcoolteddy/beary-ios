@@ -18,7 +18,7 @@ final class BearySnapshotCacheStore {
 
     /// Application Support 基目录（取不到时 nil，各调用点保留自己的 else）。
     var baseDirectory: URL? {
-        FileManager.appSupportDirectory
+        BearyPaths.appSupport
     }
 
     /// 分桶文件：<filePrefix><bucket>.json。
@@ -101,7 +101,7 @@ final class BearySnapshotCacheStore {
         }
         guard let data = try? encoder.encode(value) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        try? data.writeAtomically(to: url)
         FileManager.excludeFromBackup(url)
     }
 

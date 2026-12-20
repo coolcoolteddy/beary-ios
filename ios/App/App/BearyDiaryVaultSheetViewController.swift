@@ -835,7 +835,7 @@ struct BearyDeviceOnlyConverter {
 
     /// URLSession 下载到临时文件（视频日记可达 100MB，不进内存）。
     private static func downloadToTempFile(from url: URL) -> URL? {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-deviceonly-\(UUID().uuidString).tmp")
+        let tempURL = BearyPaths.temporary.appendingPathComponent("beary-deviceonly-\(UUID().uuidString).tmp")
         let box = BearySemaphoreBox<URL>()
         let sem = DispatchSemaphore(value: 0)
         let task = URLSession.shared.downloadTask(with: url) { location, response, _ in

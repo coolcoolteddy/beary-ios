@@ -126,7 +126,7 @@ final class BearyBookSync {
     }
 
     private static func stateFileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("beary_book_sync_\(accountId).json")
     }
 
@@ -163,7 +163,7 @@ final class BearyBookSync {
                   (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
               }),
               let data = BearyStoreSchema.encodeObject(state, encoder: BearyJSON.encoder) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? data.writeAtomically(to: url)
         BearyAuxStoreGuard.saveLastGood(data, for: url)
     }
 

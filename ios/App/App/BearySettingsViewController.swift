@@ -344,7 +344,7 @@ final class BearySettingsViewController: UIViewController {
         static func cleanStaleExportFiles() {
             DispatchQueue.global(qos: .utility).async {
                 let fileManager = FileManager.default
-                let tmp = fileManager.temporaryDirectory
+                let tmp = BearyPaths.temporary
                 guard let names = try? fileManager.contentsOfDirectory(atPath: tmp.path) else { return }
                 let now = Date()
                 for name in names where name.hasPrefix("teddyhn-data-") {

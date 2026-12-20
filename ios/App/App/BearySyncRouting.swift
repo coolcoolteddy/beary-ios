@@ -866,7 +866,7 @@ enum BearyTombstonePropagation {
     /// 已在回收站就只登记传播；两处都没有记 purge 墓碑拦复活。
     /// 迁移完删旧文件，之后再无服务端续传。
     private static func migrateLegacyPendingDeletes(accountId: Int, cleanup: ((String) -> Void)?) {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let url = base.appendingPathComponent("beary_pending_delete_\(accountId).json")
         guard let data = try? Data(contentsOf: url),
               let records = try? JSONDecoder().decode([LegacyPendingDelete].self, from: data),

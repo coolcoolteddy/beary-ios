@@ -516,7 +516,7 @@ extension BearyComposerViewController {
                     // 每收到一块就追加写盘、只记字节数，整段视频不再常驻内存；
                     // 累计超 10MB 立即取消资源请求，不等读完；临时文件只活到本次
                     // 读取结束，各出口都删。10MB 上限本身不动（仍是上传接受上限）。
-                    let videoTempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-live-\(UUID().uuidString).mov")
+                    let videoTempURL = BearyPaths.temporary.appendingPathComponent("beary-live-\(UUID().uuidString).mov")
                     guard FileManager.default.createFile(atPath: videoTempURL.path, contents: nil),
                           let videoHandle = try? FileHandle(forWritingTo: videoTempURL) else {
                         DispatchQueue.main.async {
@@ -1316,7 +1316,7 @@ extension BearyComposerViewController {
     /// 恒为 false（保留签名兼容旧调用方）；取不到/读失败 data 为 nil。
     /// 临时文件只活到本次读取结束，各出口都删。
     func fetchOriginalResourceData(_ resource: PHAssetResource, completion: @escaping (Data?, Bool) -> Void) {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-original-\(UUID().uuidString)")
+        let tempURL = BearyPaths.temporary.appendingPathComponent("beary-original-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: tempURL.path, contents: nil),
               let handle = try? FileHandle(forWritingTo: tempURL) else {
             completion(nil, false)

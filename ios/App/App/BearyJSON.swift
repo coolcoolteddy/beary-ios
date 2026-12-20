@@ -224,12 +224,12 @@ enum BearyStoreSchema {
             // 哈希撞名但内容不同：换 UUID 名另存，绝不覆盖已有隔离文件。
             let fallback = url.deletingLastPathComponent()
                 .appendingPathComponent("\(url.lastPathComponent).bad-\(UUID().uuidString).json")
-            return (try? data.write(to: fallback, options: .atomic)) != nil
+            return (try? data.writeAtomically(to: fallback)) != nil
         }
         do {
             try FileManager.default.createDirectory(
                 at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: target, options: .atomic)
+            try data.writeAtomically(to: target)
             return true
         } catch {
             return false

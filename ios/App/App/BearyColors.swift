@@ -319,12 +319,6 @@ enum BearyDividerView {
     }
 }
 
-/// Application Support 目录共享入口（可复用扫查第七遍第 7 条）：
-/// 21 处原先各写 `FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first`，
-/// 目录一旦换位置（如迁 group container）只改这里。取不到目录时返回 nil，
-/// 各调用点保留自己的 else 分支（return nil／return），不一刀切。
-/// 放本文件不放 BearyNativeCommon.swift：后者不在 BearyCoreTests target 内，
-/// EntrySyncStore／DraftFiles 两处在测试 target 里编不过（#790 同款处理）。
 extension String {
     /// URL 路径段转义唯一入口：此前 API id／图片 key／导出文件名
     /// 等 24 处各写 addingPercentEncoding(.urlPathAllowed) ?? 原值。
@@ -335,11 +329,59 @@ extension String {
     }
 }
 
-extension FileManager {
-    static var appSupportDirectory: URL? {
+/// 文件路径唯一入口：沙盒根目录只剩这里说了算。
+///
+/// 此前根目录散在各处手写：Application Support 一半走旧入口
+/// FileManager.appSupportDirectory、一半仍手写 urls(for:) 全式，
+/// Caches／Documents／Library／Temporary 全是手写，目录一旦换位置
+/// （如迁 group container）要逐处改。现全部改走本枚举，旧入口已删。
+/// 取不到目录时返回 nil，各调用点保留自己的 else 分支
+/// （return nil／return），不一刀切；Temporary 系统保证存在、非可选。
+/// 两处日志文件用 urls(for: .documentDirectory)[0] 下标取非可选值，
+/// 与 documents 的 nil 语义不等价，保留原样未迁。
+/// 放本文件不放 BearyNativeCommon.swift：后者不在 BearyCoreTests
+/// 与 BearyWidget target 内，测试与小组件两处编不过（#790 同款处理）；
+/// 本文件三 target 共编，路径与原子写入口随之三处可用。
+enum BearyPaths {
+    /// Application Support：本地库、草稿、附件等用户数据根目录。
+    static var appSupport: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }
 
+    /// Caches：可重建缓存根目录，系统可在存储紧张时清掉。
+    static var caches: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+    }
+
+    /// Documents：文稿目录。
+    static var documents: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    /// Library：偏好设置等系统目录的父目录。
+    static var library: URL? {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+    }
+
+    /// Temporary：临时文件目录，系统保证存在。
+    static var temporary: URL {
+        FileManager.default.temporaryDirectory
+    }
+}
+
+extension Data {
+    /// 原子写唯一入口：先写临时文件再改名替换，读侧不会读到半截文件。
+    /// 此前 93 处各写 write(to:options:.atomic)（含 [.atomic] 写法），
+    /// 落盘口径（文件保护、备份排除、刷盘）将来要统一只改这里。
+    /// 抛错语义与原 write 一致，调用点 try／try? 原样保留。
+    /// 带 .completeFileProtection 的一处（加密设置）与 String 的
+    /// atomically 写两处配置不等价，保留原样未迁。
+    func writeAtomically(to url: URL) throws {
+        try write(to: url, options: .atomic)
+    }
+}
+
+extension FileManager {
     /// 拷／移覆盖目标：目标已存在先删再拷／移。原先 8 处各写
     /// 「fileExists → removeItem → copyItem／moveItem」三件套，
     /// 收这里一处；抛错原样上抛，调用方各自的 catch／清理不变。
@@ -391,7 +433,7 @@ extension FileManager {
     /// 按前缀枚举补设（月历是目录，目录与内含文件都设，不假设继承）。
     /// 旧个人页缓存读写已删、无读者，存量直接删，不等退出/401 清桶。
     static func excludeRebuildableCachesFromBackup() {
-        guard let base = appSupportDirectory,
+        guard let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
         let cachePrefixes = [
             "beary_detail_cache_", "beary_search_cache_",

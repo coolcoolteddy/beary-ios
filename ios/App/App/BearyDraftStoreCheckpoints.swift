@@ -8,7 +8,7 @@ extension BearyDraftStore {
     /// 按账号分桶，与草稿 v3 文件同目录（Application Support）。
     private static func editCheckpointFileURL(entryId: String, forAccount accountId: Int?) -> URL? {
         guard !entryId.isEmpty else { return nil } // 单桶：检查点恒 -1
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
@@ -32,7 +32,7 @@ extension BearyDraftStore {
               let data = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
-            try data.write(to: tmp, options: .atomic)
+            try data.writeAtomically(to: tmp)
             try FileManager.replaceItemOrMove(at: tmp, to: url)
             // 健康检查点已落盘，旧的损坏诊断不再有效。
             if lastEditCheckpointError?.entryId == checkpoint.entryId { lastEditCheckpointError = nil }

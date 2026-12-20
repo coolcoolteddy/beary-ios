@@ -35,7 +35,7 @@ final class BearyLANMediaStore {
     private let lock = NSLock()
 
     init?() {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        guard let caches = BearyPaths.caches else {
             return nil
         }
         let directory = caches.appendingPathComponent("lan-media", isDirectory: true)
@@ -119,7 +119,7 @@ final class BearyLANMediaStore {
         }
         lock.unlock()
         do {
-            try bytes.write(to: partURL(uploadId: header.uploadId, partNumber: header.partNumber), options: .atomic)
+            try bytes.writeAtomically(to: partURL(uploadId: header.uploadId, partNumber: header.partNumber))
         } catch {
             return nil
         }
@@ -194,7 +194,7 @@ final class BearyLANMediaStore {
            let previewData = Data(base64Encoded: previewBase64) {
             let previewHash = BearyCrypto.sha256Hex(previewData)
             let previewURL = directory.appendingPathComponent(previewHash)
-            try? previewData.write(to: previewURL, options: .atomic)
+            try? previewData.writeAtomically(to: previewURL)
             _ = BearyCloudKitSync.cacheMediaData(previewData)
             // 持久副本校验通过才回 previewKey，不回悬空哈希。
             if BearyCloudKitSync.ensurePersistentMedia(forKey: previewHash) {

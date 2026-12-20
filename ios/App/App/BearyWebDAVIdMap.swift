@@ -83,7 +83,7 @@ enum BearyWebDAVIdMap {
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false

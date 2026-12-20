@@ -57,7 +57,7 @@ struct MCPKeyRevokeResponse: Decodable {
 /// 后由调用方失效，下次进页以服务端为准重拉。
 enum BearyMCPKeyMetadataCache {
     private static func fileURL(accountId: Int) -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        BearyPaths.appSupport?
             .appendingPathComponent("beary_mcp_keys_\(accountId).json")
     }
 
@@ -75,7 +75,7 @@ enum BearyMCPKeyMetadataCache {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(
                   items.filter { $0.revokedAt == nil }, encoder: JSONEncoder()) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? data.writeAtomically(to: url)
     }
 
     static func invalidate(accountId: Int?) {

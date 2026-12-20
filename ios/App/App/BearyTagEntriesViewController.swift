@@ -1312,7 +1312,7 @@ enum BearyTagCache {
     }
 
     private static func fileURL(bucket: String) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(filePrefix)\(bucket).json")
     }
 
@@ -1351,7 +1351,7 @@ enum BearyTagCache {
             encoder.keyEncodingStrategy = .convertToSnakeCase
             guard let data = try? encoder.encode(snap) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
         }
     }
 
@@ -1365,7 +1365,7 @@ enum BearyTagCache {
 
     static func purgeTagBuckets(userId: Int?) {
         let prefix = filePrefix + bucket(userId: userId) + "-tag-"
-        guard let base = FileManager.appSupportDirectory else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
         for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
             let bucketName = String(name.dropFirst(filePrefix.count).dropLast(".json".count))

@@ -127,7 +127,7 @@ enum BearyTranscriptStore {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
-            try data.write(to: url, options: [.atomic])
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -490,9 +490,9 @@ enum BearyTranscriptService {
                 Self.appendPCM16(from: tailBuffer, to: &pcm)
             }
             guard !pcm.isEmpty else { throw ExportError.failed }
-            let outputURL = FileManager.default.temporaryDirectory
+            let outputURL = BearyPaths.temporary
                 .appendingPathComponent("beary-transcript-\(UUID().uuidString).wav")
-            try Self.wavData(pcm16: pcm).write(to: outputURL, options: [.atomic])
+            try Self.wavData(pcm16: pcm).writeAtomically(to: outputURL)
             return outputURL
         }.value
     }

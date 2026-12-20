@@ -736,7 +736,7 @@ extension BearySettingsViewController {
             fmt.dateFormat = "yyyy-MM-dd-HHmmss"
             // 审计 P2：文件名加时间戳 + UUID 后缀，分享面板未收起时再导出不互相覆盖/删除。
             let fileName = "teddyhn-data-" + fmt.string(from: Date()) + "-" + String(UUID().uuidString.prefix(8)) + ".json"
-            let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+            let fileURL = BearyPaths.temporary.appendingPathComponent(fileName)
             // 第 18 轮㉓：流式写 BOM＋JSON 字节，不再经 String 中转整份复制；
             // 任何一步失败都走导出失败，不产出只含 BOM 的空文件。
             let exportWriteSucceeded: Bool = {

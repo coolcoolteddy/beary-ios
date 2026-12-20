@@ -79,7 +79,7 @@ enum BearyAuxStoreGuard {
     /// 成功写盘后存一份 last-good（尽力而为：失败不影响本次
     /// 保存已成功，下次成功保存会再存）。
     static func saveLastGood(_ data: Data, for url: URL) {
-        try? data.write(to: lastGoodURL(for: url), options: .atomic)
+        try? data.writeAtomically(to: lastGoodURL(for: url))
     }
 
     /// 隔离损坏文件：改名保留、绝不覆盖已有隔离文件（UUID
@@ -115,7 +115,7 @@ enum BearyAuxStoreGuard {
             return false
         }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -1049,8 +1049,8 @@ enum BearyProfileAssetsStore {
     /// 小资产持久目录：Application Support/profile-assets。
     /// Caches 里的媒体缓存可被系统清，这里是唯一副本的家。
     static func persistentDirectory() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.appSupport
+            ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("profile-assets", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -1078,7 +1078,7 @@ enum BearyProfileAssetsStore {
             .map { BearyCrypto.sha256Hex($0) == hash } ?? false
         if !existingOK {
             do {
-                try data.write(to: url, options: [.atomic])
+                try data.writeAtomically(to: url)
             } catch {
                 return nil
             }

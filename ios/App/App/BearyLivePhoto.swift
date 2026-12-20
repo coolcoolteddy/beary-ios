@@ -50,7 +50,7 @@ enum BearyLivePhoto {
     /// 不把带 GPS 的原始字节发出。AVAssetExportSession passthrough 只重写
     /// 容器、不重编码音视频轨。
     static func videoDataByStrippingLocation(_ data: Data) -> Data? {
-        let tmpDir = FileManager.default.temporaryDirectory
+        let tmpDir = BearyPaths.temporary
         let inputURL = tmpDir.appendingPathComponent("beary-live-strip-in-\(UUID().uuidString).mov")
         let outputURL = tmpDir.appendingPathComponent("beary-live-strip-out-\(UUID().uuidString).mov")
         defer {
@@ -58,7 +58,7 @@ enum BearyLivePhoto {
             try? FileManager.default.removeItem(at: outputURL)
         }
         do {
-            try data.write(to: inputURL, options: .atomic)
+            try data.writeAtomically(to: inputURL)
         } catch {
             return nil
         }
@@ -113,7 +113,7 @@ enum BearyLivePhoto {
               stillAspectRatio > 0 else { return nil }
         let rect = normalizedRect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard rect.width > 0.02, rect.height > 0.02 else { return nil }
-        let tmpDir = FileManager.default.temporaryDirectory
+        let tmpDir = BearyPaths.temporary
         let inputURL = tmpDir.appendingPathComponent("beary-live-crop-in-\(UUID().uuidString).mov")
         let outputURL = tmpDir.appendingPathComponent("beary-live-crop-out-\(UUID().uuidString).mov")
         defer {
@@ -121,7 +121,7 @@ enum BearyLivePhoto {
             try? FileManager.default.removeItem(at: outputURL)
         }
         do {
-            try data.write(to: inputURL, options: .atomic)
+            try data.writeAtomically(to: inputURL)
         } catch {
             return nil
         }
@@ -438,7 +438,7 @@ final class BearyLivePhotoLoader {
     }
 
     private func fileURL(key: String, ext: String, bucket: String) -> URL? {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        guard let caches = BearyPaths.caches else { return nil }
         let name = BearyCrypto.sha256Hex(key) + "." + ext
         let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
@@ -482,7 +482,7 @@ final class BearyLivePhotoLoader {
         stateLock.unlock()
         stale.forEach { $0.cancel() }
         cache.removeAllObjects()
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        let dir = BearyPaths.caches?
             .appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
         // 代次推进与目录删除在 diskWriteLock 内原子完成（见本方法注释）；
         // 写盘侧的校验＋落盘在同一锁内，两者互斥，旧写入不再重建目录。
@@ -546,7 +546,7 @@ final class BearyLivePhotoLoader {
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let oldSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        try? data.write(to: file, options: .atomic)
+        try? data.writeAtomically(to: file)
         let newSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         let delta = newSize - oldSize
         diskWriteLock.unlock()
@@ -563,7 +563,7 @@ final class BearyLivePhotoLoader {
     /// BearyDiskCacheBudget.enforceCombined），删最旧文件直至合计回落，
     /// 写回本桶淘汰后的真实总量；枚举失败时累计值保持越限、下次写重试。
     private func enforceDiskCacheCap(bucket: String, writtenDelta: Int64) {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        guard let caches = BearyPaths.caches else { return }
 
         let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
 
@@ -826,7 +826,7 @@ final class BearyLivePhotoLoader {
                 // 覆盖写回同一缓存文件：本文件只供实况组装用（图片加载器另有
                 // 自己的缓存），带标识的 JPEG 仍是同一张图的有效 JPEG，下次
                 // 加载直接复用，不用重复盖章；重复盖章同值亦无害。
-                try? stamped.write(to: stillFile, options: .atomic)
+                try? stamped.writeAtomically(to: stillFile)
             } else {
                 BearyLog.debug(tag: "BearyLivePhoto", "stamp identifier failed liveKey=%@ staticKey=%@", liveKey, staticKey)
             }

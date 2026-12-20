@@ -327,7 +327,7 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            let tmpURL = FileManager.default.temporaryDirectory
+            let tmpURL = BearyPaths.temporary
                 .appendingPathComponent("beary-video-pick-\(UUID().uuidString).mov")
             do {
                 try FileManager.default.copyItem(at: url, to: tmpURL)

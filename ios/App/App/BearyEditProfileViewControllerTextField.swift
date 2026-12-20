@@ -84,7 +84,7 @@ enum BearyEditFailureStore {
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? data.writeAtomically(to: url)
     }
 
     static func load(accountId: Int) -> Record? {
@@ -100,7 +100,7 @@ enum BearyEditFailureStore {
     }
 
     private static func fileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }

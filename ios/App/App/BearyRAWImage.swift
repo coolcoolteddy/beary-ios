@@ -134,7 +134,7 @@ enum BearyRAWImage {
         guard let data = try? Data(contentsOf: url),
               let stripped = strippedGPSData(data) else { return false }
         do {
-            try stripped.write(to: url, options: .atomic)
+            try stripped.writeAtomically(to: url)
             return true
         } catch {
             return false

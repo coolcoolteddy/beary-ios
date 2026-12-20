@@ -196,7 +196,7 @@ enum BearyScreenshotSeed {
     /// 缓存落盘检查（诊断用）：时间线／个人页快照文件是否在盘上、有多大。
     /// 只读，不写盘；失败层级里能看到种子到底写没写进去。
     static func cacheFilesDiagnosis() -> String {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "dir=?" }
+        guard let dir = BearyPaths.appSupport else { return "dir=?" }
         func size(_ name: String) -> String {
             let url = dir.appendingPathComponent(name)
             if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -219,7 +219,7 @@ enum BearyScreenshotSeed {
     /// 主线程转满 60 秒，导航被拖到测试 60 秒等待之后，24 个测试集体超时
     /// （run 48135454377 实证：pfCache=missing，导航晚到 61.5 秒）。
     static func waitForCacheFiles(timeout: TimeInterval) {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        guard let dir = BearyPaths.appSupport else { return }
         let names = ["beary_timeline_cache_\(seedUserId).json"]
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -235,7 +235,7 @@ enum BearyScreenshotSeed {
     /// 文件在但解析失败／0 篇，说明种子写盘内容有问题；文件有效但页
     /// 面仍空，说明问题在页面读快照的路径上。
     static func timelineCacheContentDiagnosis() -> String {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "tlContent=dir?" }
+        guard let dir = BearyPaths.appSupport else { return "tlContent=dir?" }
         let url = dir.appendingPathComponent("beary_timeline_cache_\(seedUserId).json")
         guard let data = try? Data(contentsOf: url) else { return "tlContent=noread" }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

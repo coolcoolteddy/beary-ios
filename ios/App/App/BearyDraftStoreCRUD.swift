@@ -191,7 +191,7 @@ extension BearyDraftStore {
                 }
             }
         }
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+        guard let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
         let prefix = "beary_edit_checkpoint_\(accountId)_"
         for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {

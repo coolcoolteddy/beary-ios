@@ -128,7 +128,7 @@ enum BearyDraftStore {
     /// 捕获账号版路径：后台写任务专用，目的目录只由入队时捕获的账号决定。
     static func fileURL(for accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
@@ -137,12 +137,12 @@ enum BearyDraftStore {
 
     /// 旧全局 v3 文件路径（仅迁移源，不再作为读写路径）。
     static func legacyGlobalFileURL() -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent(fileName)
     }
 
     static func legacyV2FileURL() -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent(legacyV2FileName)
     }
 
@@ -510,7 +510,7 @@ enum BearyDraftStore {
               let data = BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
-            try data.write(to: tmp, options: .atomic)
+            try data.writeAtomically(to: tmp)
             try FileManager.replaceItemOrMove(at: tmp, to: url)
             // B5：写盘成功即新提交版本，旧快照失效。
             noteCommittedWrite()
