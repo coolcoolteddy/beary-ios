@@ -28,7 +28,9 @@ import Foundation
 // continued-specific API is only touched behind #available(iOS 26.0, *).
 // Progress: the task reports started (0/100) at kick and finished (100/100)
 // when the combined sync state leaves .syncing; per-page progress is a
-// follow-up if the probe proves the task fires at all.
+// follow-up if the probe proves the task fires at all. Expiration is
+// handled: the handler marks the task complete (failure) so the system
+// does not kill the app for an unfinished task.
 
 enum BearyLANBackgroundSync {
 
@@ -53,6 +55,13 @@ enum BearyLANBackgroundSync {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
             if #available(iOS 26.0, *), let continued = task as? BGContinuedProcessingTask {
                 continued.progress.totalUnitCount = progressTotalUnitCount
+                // System expiry: complete the task instead of leaving it
+                // unfinished (which can get the app terminated and hurt
+                // future scheduling). The foreground round itself is
+                // unaffected; it just loses the keep-alive.
+                continued.expirationHandler = {
+                    continued.setTaskCompleted(success: false)
+                }
                 lock.lock()
                 let work = pendingWork
                 pendingWork = nil
@@ -81,6 +90,13 @@ enum BearyLANBackgroundSync {
     @discardableResult
     static func runManualSync(work: @escaping (BGTask) -> Void) -> Bool {
         lock.lock()
+        // A second manual sync must not silently overwrite the first
+        // round's pending work: refuse, caller falls back to
+        // beginBackgroundTask for that round.
+        guard pendingWork == nil else {
+            lock.unlock()
+            return false
+        }
         pendingWork = work
         lock.unlock()
         guard #available(iOS 26.0, *) else {
