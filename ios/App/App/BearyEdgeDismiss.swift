@@ -1257,12 +1257,30 @@ func presentFullscreenNav(
     if hidesNavigationBar {
         nav.isNavigationBarHidden = true
     }
-    nav.modalPresentationStyle = .fullScreen
-    let edgeDismiss = BearyEdgeDismissController()
-    edgeDismiss.pendingCoverFlight = coverFlight
-    configureEdgeDismiss?(edgeDismiss, nav)
-    edgeDismiss.attach(to: nav)
-    nav.transitioningDelegate = edgeDismiss
+    let edgeDismiss = bearyAttachFullscreenEdgeDismiss(to: nav) { edgeDismiss in
+        edgeDismiss.pendingCoverFlight = coverFlight
+        configureEdgeDismiss?(edgeDismiss, nav)
+    }
     presenter.present(nav, animated: BearyMotion.animated(true))
     return (nav, edgeDismiss)
+}
+
+// MARK: - 非 nav 全屏页 EdgeDismiss 四件套共享入口
+
+// 非 nav 全屏页同一副骨架收一处：modalPresentationStyle 全屏＋建
+// EdgeDismiss＋（可选 configure，如 shouldAllow 门，须在 attach 前接）＋
+// attach＋transitioningDelegate。调用方须把返回值存进强持有属性
+// （transitioningDelegate 弱引用，不持有则手势与动画代理失效）。
+// present 由调用方自行做（呈现方／时机各页不同，不在此收）。
+@discardableResult
+func bearyAttachFullscreenEdgeDismiss(
+    to vc: UIViewController,
+    configure: ((BearyEdgeDismissController) -> Void)? = nil
+) -> BearyEdgeDismissController {
+    vc.modalPresentationStyle = .fullScreen
+    let edgeDismiss = BearyEdgeDismissController()
+    configure?(edgeDismiss)
+    edgeDismiss.attach(to: vc)
+    vc.transitioningDelegate = edgeDismiss
+    return edgeDismiss
 }

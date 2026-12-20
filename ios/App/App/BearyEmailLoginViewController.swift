@@ -657,11 +657,7 @@ final class BearyEmailLoginViewController: UIViewController {
             return
         }
         let vc = BearyLegalTextViewController(pageTitle: title, pageText: BearyLegalServerText.displayText(for: doc), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: doc))
-        vc.modalPresentationStyle = .fullScreen
-        let legalTextEdgeDismiss = BearyEdgeDismissController()
-        legalTextEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = legalTextEdgeDismiss
-        self.legalTextEdgeDismiss = legalTextEdgeDismiss
+        self.legalTextEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
         BearyLegalServerText.refresh(doc: doc) { [weak vc] text in
             guard let vc = vc, vc.isViewLoaded else { return }

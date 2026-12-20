@@ -306,11 +306,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
             self?.isRepairing = false
             self?.render()
         }
-        vc.modalPresentationStyle = .fullScreen
-        let edgeDismiss = BearyEdgeDismissController()
-        edgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = edgeDismiss
-        repairEdgeDismiss = edgeDismiss
+        repairEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
     }
 
@@ -674,13 +670,9 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             countText: sessionsCountText,
             sharedLoad: sessionsLoad)
         vc.onSessionsChanged = { [weak self] in self?.onSessionsChanged?() }
-        vc.modalPresentationStyle = .fullScreen
         // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
         // （设置页 presentSettingsPage 同款集中口径）。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
+        self.subpageEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
     }
 
