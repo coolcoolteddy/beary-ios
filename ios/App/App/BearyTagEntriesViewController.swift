@@ -947,11 +947,15 @@ final class BearyTagEntriesViewController: UIViewController {
             if (a.pinnedAt ?? 0) != (b.pinnedAt ?? 0) { return (a.pinnedAt ?? 0) > (b.pinnedAt ?? 0) }
             return (a.createdAt ?? 0) > (b.createdAt ?? 0)
         }
-        let rest = list.filter { !$0.isPinned }.sorted { a, b in
+        // 降档口径与时间线置顶区一致：免费档只留最近置顶 3 篇在前，
+        // 超额篇保留置顶标记、回原日期位置，续费后自动恢复。
+        let shownPinned = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+            ? pinned : Array(pinned.prefix(BearyDiaryPin.maxPinnedCount))
+        let rest = (Array(pinned.dropFirst(shownPinned.count)) + list.filter { !$0.isPinned }).sorted { a, b in
             if (a.createdAt ?? 0) != (b.createdAt ?? 0) { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        return pinned + rest
+        return shownPinned + rest
     }
 
     /// 置顶／取消置顶行迁移（预览定版①，normal 档）：源行与目标位
