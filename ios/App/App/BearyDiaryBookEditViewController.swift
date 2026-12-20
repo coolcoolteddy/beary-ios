@@ -628,13 +628,9 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         return badge
     }()
     private let plusImageView: UIImageView = {
-        let viewValue = UIImageView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.image = BearyIconImages.image(named: "icon_plus", pointSize: 24)
-        viewValue.tintColor = BearyColors.ink
-        viewValue.contentMode = .scaleAspectFit
-        viewValue.isHidden = true
-        return viewValue
+        return BearyIconImageView.make(
+            image: BearyIconImages.image(named: "icon_plus", pointSize: 24),
+            tintColor: BearyColors.ink, isHidden: true)
     }()
 
     override init(frame: CGRect) {
@@ -822,13 +818,9 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     private let stackView = UIStackView()
     private let previewCoverView = BearyDiaryBookCoverView()
     private let previewPlusImageView: UIImageView = {
-        let viewValue = UIImageView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.image = BearyIconImages.image(named: "icon_plus", pointSize: 24)
-        viewValue.tintColor = BearyColors.ink
-        viewValue.contentMode = .scaleAspectFit
-        viewValue.isHidden = true
-        return viewValue
+        return BearyIconImageView.make(
+            image: BearyIconImages.image(named: "icon_plus", pointSize: 24),
+            tintColor: BearyColors.ink, isHidden: true)
     }()
     private var swatchButtons: [UIButton] = []
     private var rainbowButton: UIButton?

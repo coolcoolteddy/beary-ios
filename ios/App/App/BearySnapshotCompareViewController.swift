@@ -51,7 +51,9 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     private let contentTextView = UITextView()
     private let pinnedCard = UIView()
     private let pinnedTextView = UITextView()
-    private let pinnedCloseButton = UIButton(type: .system)
+    private let pinnedCloseButton = BearyButton.smallIconButton(
+        iconName: "icon_close", pointSize: 16, tintColor: BearyColors.gray,
+        accessibilityLabel: NSLocalizedString("common.close", comment: ""))
     private let noteLabel = UILabel()
     private var summaryHeightConstraint: NSLayoutConstraint?
     private var pinnedHeightConstraint: NSLayoutConstraint?
@@ -154,10 +156,6 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         pinnedTextView.adjustsFontForContentSizeCategory = true
         pinnedTextView.textColor = BearyColors.ink
         pinnedCard.addSubview(pinnedTextView)
-        pinnedCloseButton.translatesAutoresizingMaskIntoConstraints = false
-        pinnedCloseButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
-        pinnedCloseButton.tintColor = BearyColors.gray
-        pinnedCloseButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         pinnedCloseButton.addTarget(self, action: #selector(pinnedCloseTapped), for: .touchUpInside)
         pinnedCloseButton.bearyAddPressFeedback()
         pinnedCard.addSubview(pinnedCloseButton)
@@ -214,8 +212,6 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
             pinnedCloseButton.topAnchor.constraint(equalTo: pinnedCard.topAnchor),
             pinnedCloseButton.trailingAnchor.constraint(equalTo: pinnedCard.trailingAnchor),
-            pinnedCloseButton.widthAnchor.constraint(equalToConstant: 44),
-            pinnedCloseButton.heightAnchor.constraint(equalToConstant: 44),
 
             noteLabel.topAnchor.constraint(equalTo: pinnedCard.bottomAnchor, constant: 16),
             noteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),

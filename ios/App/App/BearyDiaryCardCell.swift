@@ -276,14 +276,9 @@ class BearyDiaryCardCell: UITableViewCell {
     // MARK: 头行
 
     // 112 视觉扫查：@ 行图标用 icon_at（编辑器/草稿箱/消息页 @ 同款），不用 icon_mail 信封。
-    let recipientIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_at", pointSize: 13)
-        v.tintColor = BearyColors.timelineIconGray
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
+    let recipientIconView: UIImageView = BearyIconImageView.make(
+        image: BearyFeedIconCache.image(named: "icon_at", pointSize: 13),
+        tintColor: BearyColors.timelineIconGray)
 
     let recipientLabel: UILabel = {
         let lb = UILabel()
@@ -306,9 +301,9 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 也只看区级（与他人视角一致），不再另附提示行。无位置、或他人视角
     /// 下无区级、或公开篇无区级时整组隐藏，不留空行。
     let locationIconView: UIImageView = {
-        let v = BearyIconImageView.make(image: BearyLocationIcon.image(pointSize: 13))
-        v.tintColor = BearyColors.timelineIconGray
-        return v
+        return BearyIconImageView.make(
+            image: BearyLocationIcon.image(pointSize: 13),
+            tintColor: BearyColors.timelineIconGray)
     }()
 
     let locationLabel: UILabel = {
@@ -423,9 +418,8 @@ class BearyDiaryCardCell: UITableViewCell {
     }()
 
     let weatherImageView: UIImageView = {
-        let v = BearyIconImageView.make(isHidden: true)
-        v.tintColor = BearyColors.timelineIconGray
-        return v
+        return BearyIconImageView.make(
+            tintColor: BearyColors.timelineIconGray, isHidden: true)
     }()
 
     /// 天气图标的 15×15 盒：图标在盒内居中；盒与气温标签同在左下角天气行。
@@ -529,12 +523,9 @@ class BearyDiaryCardCell: UITableViewCell {
     /// icon_lock，13pt 灰；build() 里插进 titleStack（时间字之后、垫片之前），
     /// configure 按锁态显隐。
     let lockIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
-        v.tintColor = BearyColors.gray
-        v.contentMode = .scaleAspectFit
-        v.isHidden = true
+        let v = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_lock", pointSize: 13),
+            isHidden: true)
         v.accessibilityLabel = NSLocalizedString("diary.locked.accessibility_label", comment: "")
         return v
     }()
@@ -707,14 +698,9 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 2026-12-05 三套审查 L5：橙 tint 白底仅 2.20:1；BearyFeedIconCache 同款缓存口径）＋ 12 semibold 文案；文案色走 deepOrangeText
     /// （文字前景 token，浅色为深橙 #C2410C、深色为预览橙 #ff9500）；非置顶整组隐藏，不留空行。
     /// 2026-11-03 Li 再纠正：置顶标识仅限个人页，广场不画（pinRow 按 cardMode 隐藏）。
-    let pinIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
-        v.tintColor = BearyColors.deepOrangeText
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
+    let pinIconView: UIImageView = BearyIconImageView.make(
+        image: BearyFeedIconCache.image(named: "icon_pin", pointSize: 15),
+        tintColor: BearyColors.deepOrangeText)
 
     let pinLabel: UILabel = {
         let l = UILabel()

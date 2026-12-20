@@ -321,11 +321,8 @@ enum BearySettingsUI {
         container.backgroundColor = BearyColors.bg
         container.layer.cornerRadius = BearyCorners.single
         container.clipsToBounds = true
-        let imageViewValue = UIImageView()
-        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
-        imageViewValue.image = BearyIconImages.image(named: iconName, pointSize: 18)
-        imageViewValue.tintColor = BearyColors.gray
-        imageViewValue.contentMode = .scaleAspectFit
+        let imageViewValue = BearyIconImageView.make(
+            image: BearyIconImages.image(named: iconName, pointSize: 18))
         container.addSubview(imageViewValue)
         onIconImageView?(imageViewValue)
         NSLayoutConstraint.activate([

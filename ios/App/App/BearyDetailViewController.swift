@@ -205,14 +205,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；纯文本展示。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。
-    let recipientIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_at", pointSize: 13)
-        v.tintColor = BearyColors.ink
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
+    let recipientIconView: UIImageView = BearyIconImageView.make(
+        image: BearyFeedIconCache.image(named: "icon_at", pointSize: 13),
+        tintColor: BearyColors.ink)
     let recipientLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false

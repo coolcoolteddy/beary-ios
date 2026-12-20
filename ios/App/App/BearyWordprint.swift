@@ -110,14 +110,10 @@ final class BearyWordprintView: UIView {
     var onSelect: ((BearyProfilePersonalLogic.WordprintItem) -> Void)?
 
     private let fingerprintImageView: UIImageView = {
-        let imageView = UIImageView()
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFit
         // 基线无 icon_fingerprint 资产时 image 为 nil，见文件头注记：图标位隐藏。
-        imageView.image = BearyIconImages.image(named: "icon_fingerprint", pointSize: 20)
-        imageView.tintColor = BearyColors.ink
-        imageView.isHidden = imageView.image == nil
-        return imageView
+        let image = BearyIconImages.image(named: "icon_fingerprint", pointSize: 20)
+        return BearyIconImageView.make(
+            image: image, tintColor: BearyColors.ink, isHidden: image == nil)
     }()
 
     private let titleLabel: UILabel = {
