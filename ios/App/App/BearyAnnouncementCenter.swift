@@ -22,6 +22,12 @@ struct BearyAnnouncement: Codable {
     let endsAt: Int?
     let targetBuild: Int?
     let createdAt: Int
+    // 可选第二按钮（D28）：action 取 update/faq/feedback/link，
+    // action_url 仅 link 必填、update 可选覆盖默认更新链接，
+    // action_label 可选覆盖默认按钮文案；缺失/非法一律只显「知道了」。
+    let action: String? = nil
+    let actionUrl: String? = nil
+    let actionLabel: String? = nil
 
     // 不写显式 CodingKeys：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 starts_at/ends_at/target_build/created_at 转成这些 camelCase
@@ -29,6 +35,18 @@ struct BearyAnnouncement: Codable {
     // createdAt 缺键会使整个非空列表解码失败（见 BearyAPI.swift 的同款注释）。
 
     var isAfterUpdate: Bool { kind == "after-update" }
+
+    /// 校验后的 action：未知值、link 缺合法 https 链接时为 nil，
+    /// 弹窗只显「知道了」，不给点了没反应的死按钮。
+    var validAction: String? {
+        guard let action = action,
+              ["update", "faq", "feedback", "link"].contains(action) else { return nil }
+        if action == "link" {
+            guard let actionUrl = actionUrl,
+                  BearyForceUpdateCenter.validatedUpdateURL(actionUrl) != nil else { return nil }
+        }
+        return action
+    }
 }
 
 private struct BearyAnnouncementListResponse: Decodable {
