@@ -2736,9 +2736,7 @@ private extension BearyAnnualReportViewController {
             return title.count > 60 ? String(title.prefix(60)) + "…" : title
         }
         guard let content = entry.content else { return nil }
-        let stripped = content
-            .replacingOccurrences(of: "\\[mood:[a-z]+\\]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\[gif:[a-z0-9]+\\]", with: "", options: .regularExpression)
+        let stripped = BearyText.plainTextWithoutInlineTokens(content)
         let first = stripped.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first(where: { !$0.isEmpty })

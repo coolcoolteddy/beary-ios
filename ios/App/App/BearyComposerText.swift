@@ -115,43 +115,6 @@ extension BearyComposerViewController {
         return BearyText.inlinePlainText(from: mutable)
     }
 
-    // MARK: - 正文仅表情放大（2026-11-18 Li 定）
-
-
-    /// 正文是否“仅含 ≤3 个表情”：除空白外只剩表情、个数 1...3。
-    /// 空白（空格/换行）不计；[mood:]/[gif:] 记号各算一个表情（2026-11-22
-    /// Li 定）：先把记号换成单个表情占位再数，正则与 inlineAttributedText
-    /// 的记号正则相同。口径与 BearyText 的同名实现一字相同（两处在表情
-    /// 放大支里同步改）；#1964 合入后两处统一到 BearyText，删本私有副本。
-    private static func isEmojiOnlyBodyText(_ plain: String) -> Bool {
-        let replaced: String
-        if let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) {
-            let ns = plain as NSString
-            replaced = regex.stringByReplacingMatches(in: plain, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "🙂")
-        } else {
-            replaced = plain
-        }
-        let meaningful = replaced.filter { !$0.isWhitespace }
-        guard (1...3).contains(meaningful.count) else { return false }
-        return meaningful.allSatisfy { isEmojiCluster($0) }
-    }
-
-    /// 一个字素簇是否表情：至少一个“表情呈现”码点（或 VS16 序列），
-    /// 且全部码点都是表情相关。Swift 的 Unicode.Scalar.Properties 没有
-    /// Emoji_Component 一项，组件类码点改按值认：ZWJ、VS15/VS16、键帽
-    /// （20E3 与 0-9/#/*）、标签字符（E0020–E007F，地区旗）。
-    /// 这样纯数字、字母、“#”等不算表情；组合表情（ZWJ 全家、肤色、❤️、1️⃣）算一个。
-    private static func isEmojiCluster(_ ch: Character) -> Bool {
-        let scalars = ch.unicodeScalars
-        guard scalars.contains(where: { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }) else { return false }
-        return scalars.allSatisfy { s in
-            s.properties.isEmoji || s.properties.isEmojiModifier
-                || s.value == 0x200D || s.value == 0xFE0F || s.value == 0xFE0E || s.value == 0x20E3
-                || (0x30...0x39).contains(s.value) || s.value == 0x23 || s.value == 0x2A
-                || (0xE0020...0xE007F).contains(s.value)
-        }
-    }
-
     /// 正文有无“无记号附件”（粘贴进来的图片）：[mood:]/[gif:] 记号转成的
     /// 附件不算在内——它们是表情；放大门只防粘贴图误触发（#2148 后记号
     /// 算表情，门须同口径，否则记号正文永远进不了放大态）。
@@ -175,7 +138,7 @@ extension BearyComposerViewController {
     /// textViewDidChange 补上。
     func updateBodyEmojiOnlyFont() {
         guard textView.markedTextRange == nil else { return }
-        let only = Self.isEmojiOnlyBodyText(committedContent()) && !Self.bodyHasNonTokenAttachment(textView.attributedText)
+        let only = BearyText.isEmojiOnlyBodyText(committedContent()) && !Self.bodyHasNonTokenAttachment(textView.attributedText)
         if only != bodyEmojiOnlyEnlarged {
             bodyEmojiOnlyEnlarged = only
             applyEffectiveBodyFont()
@@ -257,7 +220,7 @@ extension BearyComposerViewController {
     func setBodyAttributedText(_ plain: String?) {
         // 回填也按仅表情口径取字号：纯表情草稿恢复后仍放大；仅含 ≤3 个表情（含 [mood:]/[gif:] 记号）的正文同样放大。
         let text = plain ?? ""
-        bodyEmojiOnlyEnlarged = Self.isEmojiOnlyBodyText(text)
+        bodyEmojiOnlyEnlarged = BearyText.isEmojiOnlyBodyText(text)
         let font = effectiveBodyFont
         textView.attributedText = BearyText.inlineAttributedText(from: text, font: font, color: BearyColors.ink, paragraphStyle: bodyParagraphStyle(), dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames)
         textView.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]

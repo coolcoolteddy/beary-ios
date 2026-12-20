@@ -478,11 +478,8 @@ extension BearyTrashViewController {
 
     /// 读屏不读记号原文：[mood:]/[gif:] 记号（含尾部截断一半的）先去掉，换行折成空格。
     func sanitizedTrashLabelText(_ raw: String) -> String {
-        var text = raw.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        if let regex = try? NSRegularExpression(pattern: "\\[mood:[a-z]+\\]|\\[gif:[a-z0-9]+\\]|\\[(mood|gif):[a-z0-9]*$", options: []) {
-            text = regex.stringByReplacingMatches(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
-            text = text.trimmingCharacters(in: .whitespaces)
-        }
-        return text
+        let text = raw.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return BearyText.stripTrailingPartialInlineToken(BearyText.plainTextWithoutInlineTokens(text))
+            .trimmingCharacters(in: .whitespaces)
     }
 }

@@ -608,9 +608,7 @@ enum BearyText {
     /// 21:00 提醒取最新可引用的那篇，回来卡片只取最新一篇的最后一句。
     /// 过长截断约 100 字，截断处补 … 表示未完。
     static func lastSentence(of content: String) -> String? {
-        let stripped = content
-            .replacingOccurrences(of: "\\[mood:[a-z]+\\]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\[gif:[a-z0-9]+\\]", with: "", options: .regularExpression)
+        let stripped = plainTextWithoutInlineTokens(content)
         guard let regex = sentenceRegex else { return nil }
         let ns = stripped as NSString
         let sentences = regex.matches(in: stripped, options: [], range: NSRange(location: 0, length: ns.length))
@@ -709,9 +707,7 @@ enum BearyText {
     /// 空白（空格/换行）不计；[mood:]/[gif:] 记号各算一个表情（2026-11-22
     /// Li 定）：先把记号换成单个表情占位再数，正则与 inlineAttributedText
     /// 的记号正则相同。
-    /// 口径与写日记页 BearyComposerViewController 的同名私有实现一字相同
-    /// （两处在表情放大支里同步改）；#1964 合入后两处统一到这里，删作曲侧
-    /// 的私有副本。
+    /// 写日记页与卡片共用本实现（作曲侧私有副本已删）。
     static func isEmojiOnlyBodyText(_ plain: String) -> Bool {
         let replaced: String
         if let regex = inlineTokenRegex {
