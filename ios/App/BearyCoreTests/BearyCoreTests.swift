@@ -1630,4 +1630,110 @@ final class BearyDiaryImportDesensitizeTests: XCTestCase {
             XCTAssertFalse(joined.contains(leaked), "脱敏后不应含原文：\(leaked)")
         }
     }
+
+    /// 序列化完整出网载荷后断言不含原文：秘密用 ASCII 标记，
+    /// 防 JSON 转义把中文秘密藏成 \\uXXXX 造成假绿。
+    private func serializedPayload(_ payload: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        return try XCTUnwrap(String(data: data, encoding: .utf8))
+    }
+
+    func testTextPayloadDoesNotLeakSecrets() throws {
+        let desensitized = BearyDiaryImportDesensitize.desensitize(lines: [
+            "### 2026/12/9 SECRET_TITLE",
+            "时间：21:33",
+            "心情：SECRET_MOOD",
+            "地点：SECRET_PLACE",
+            "#SECRET_TAG",
+            "> SECRET_QUOTE",
+            "SECRET_BODY 13800138000",
+            "deviceOnly: SECRET_LOCAL_ONLY",
+            "",
+        ])
+        let payload = BearyDiaryImportDesensitize.requestPayload(
+            fileKind: "md", mode: "segment",
+            structure: desensitized.structure, samples: desensitized.samples)
+        let serialized = try serializedPayload(payload)
+        for leaked in ["SECRET_TITLE", "SECRET_MOOD", "SECRET_PLACE", "SECRET_TAG",
+                       "SECRET_QUOTE", "SECRET_BODY", "SECRET_LOCAL_ONLY", "13800138000"] {
+            XCTAssertFalse(serialized.contains(leaked), "出网载荷不应含原文：\(leaked)")
+        }
+        // 日期／时间是切篇必需的结构值，按现行口径原样留。
+        XCTAssertTrue(serialized.contains("21:33"))
+        XCTAssertEqual(payload["mode"] as? String, "segment")
+        let samples = payload["samples"] as? [String] ?? []
+        XCTAssertLessThanOrEqual(samples.count, 3)
+        XCTAssertTrue(samples.allSatisfy { $0.count <= 200 })
+    }
+
+    func testCSVPayloadDoesNotLeakSecrets() throws {
+        let columns = ["date", "title", "content", "score", "deviceOnly"]
+        let rows = [columns] + (0..<5).map { index in
+            ["2026-12-09", "SECRET_TITLE_\(index)", "SECRET_BODY_\(index)", "42", "true"]
+        }
+        let payload = BearyDiaryImportDesensitize.requestPayload(
+            fileKind: "csv", mode: nil,
+            structure: BearyDiaryImportDesensitize.fieldStructure(key: "columns", names: columns),
+            samples: BearyDiaryImportDesensitize.csvSamples(columns: columns, rows: rows))
+        let serialized = try serializedPayload(payload)
+        XCTAssertFalse(serialized.contains("SECRET_TITLE"))
+        XCTAssertFalse(serialized.contains("SECRET_BODY"))
+        // 日期与数字是结构特征，按现行口径原样留；文本只报字数。
+        XCTAssertTrue(serialized.contains("date=2026-12-09"))
+        XCTAssertTrue(serialized.contains("score=42"))
+        XCTAssertTrue(serialized.contains("[text "))
+        XCTAssertNil(payload["mode"])
+        XCTAssertEqual((payload["samples"] as? [String])?.count, 3)
+    }
+
+    func testJSONPayloadDoesNotLeakSecrets() throws {
+        let fixture = """
+        [{"date":"2026-12-09","title":"SECRET_TITLE","content":"SECRET_BODY",
+          "count":42,"deviceOnly":true,"tags":["SECRET_TAG"],
+          "meta":{"note":"SECRET_NOTE"}}]
+        """
+        let items = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(fixture.utf8)) as? [[String: Any]])
+        let payload = BearyDiaryImportDesensitize.requestPayload(
+            fileKind: "json", mode: nil,
+            structure: BearyDiaryImportDesensitize.fieldStructure(
+                key: "keys", names: Array(items[0].keys)),
+            samples: BearyDiaryImportDesensitize.jsonSamples(items: items))
+        let serialized = try serializedPayload(payload)
+        for leaked in ["SECRET_TITLE", "SECRET_BODY", "SECRET_TAG", "SECRET_NOTE"] {
+            XCTAssertFalse(serialized.contains(leaked), "出网载荷不应含原文：\(leaked)")
+        }
+        // 数字／布尔／数组与对象规模是结构特征，按现行口径原样留；
+        // 对象只报键名、不报值，只留本机标记只报布尔值。
+        XCTAssertTrue(serialized.contains("count=42"))
+        XCTAssertTrue(serialized.contains("deviceOnly=true"))
+        XCTAssertTrue(serialized.contains("tags=[list 1]"))
+        XCTAssertTrue(serialized.contains("meta=[object note]"))
+    }
+
+    func testSampleValueCaliber() throws {
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue("2026-12-09"), "2026-12-09")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue("42"), "42")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue("SECRET"), "[text 6 chars]")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue("  "), "[empty]")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue(nil), "[empty]")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue(["SECRET"]), "[list 1]")
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(#"{"flag":true,"n":7}"#.utf8)) as? [String: Any])
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue(parsed["flag"]), "true")
+        XCTAssertEqual(BearyDiaryImportDesensitize.sampleValue(parsed["n"]), "7")
+    }
+
+    func testPayloadClippingCaps() {
+        let payload = BearyDiaryImportDesensitize.requestPayload(
+            fileKind: String(repeating: "k", count: 100), mode: nil,
+            structure: BearyDiaryImportDesensitize.fieldStructure(
+                key: "columns", names: (0..<150).map { "col\($0)" }),
+            samples: (0..<5).map { _ in String(repeating: "s", count: 300) })
+        XCTAssertEqual((payload["fileKind"] as? String)?.count, 64)
+        XCTAssertEqual(((payload["structure"] as? [String: Any])?["columns"] as? [String])?.count, 100)
+        let samples = payload["samples"] as? [String] ?? []
+        XCTAssertEqual(samples.count, 3)
+        XCTAssertTrue(samples.allSatisfy { $0.count == 200 })
+    }
 }

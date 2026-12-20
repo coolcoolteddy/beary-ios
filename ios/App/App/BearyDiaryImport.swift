@@ -1358,22 +1358,7 @@ enum BearyDiaryImport {
     /// 接受 ISO 8601（含时区后缀）、YYYY-MM-DD HH:mm、YYYY-MM-DD 等；
     /// 无时区信息的写法按传入时区解。
     static func parseDate(_ raw: String, timeZone: TimeZone) -> Date? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        let isoFractional = ISO8601DateFormatter()
-        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = isoFractional.date(from: text) { return date }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        if let date = iso.date(from: text) { return date }
-        for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = timeZone
-            formatter.dateFormat = format
-            if let date = formatter.date(from: text) { return date }
-        }
-        return nil
+        BearyDiaryImportDesensitize.parseImportDate(raw, timeZone: timeZone)
     }
 
     /// 日期值可能是字符串，也可能是数字时间戳（毫秒／秒都认）。
@@ -2268,9 +2253,9 @@ enum BearyDiaryImport {
         var aiStructure: [String: Any] {
             switch kind {
             case .csv(let columns, _):
-                return ["columns": Array(columns.prefix(100))]
+                return BearyDiaryImportDesensitize.fieldStructure(key: "columns", names: columns)
             case .json(let keys, _):
-                return ["keys": Array(keys.prefix(100))]
+                return BearyDiaryImportDesensitize.fieldStructure(key: "keys", names: keys)
             case .text(let lines):
                 return BearyDiaryImportDesensitize.desensitize(lines: lines).structure
             }
@@ -2281,20 +2266,9 @@ enum BearyDiaryImport {
         var aiSamples: [String] {
             switch kind {
             case .csv(let columns, let rows):
-                return rows.dropFirst().prefix(3).map { row in
-                    let cells = row.enumerated().map { index, value in
-                        let name = index < columns.count ? columns[index] : "col\(index)"
-                        return "\(name)=\(BearyDiaryImport.desensitizedSampleValue(value))"
-                    }
-                    return String(cells.joined(separator: " | ").prefix(200))
-                }
+                return BearyDiaryImportDesensitize.csvSamples(columns: columns, rows: rows)
             case .json(_, let items):
-                return items.prefix(3).map { item in
-                    let cells = item.keys.sorted().map { key in
-                        "\(key)=\(BearyDiaryImport.desensitizedSampleValue(item[key]))"
-                    }
-                    return String(cells.joined(separator: " | ").prefix(200))
-                }
+                return BearyDiaryImportDesensitize.jsonSamples(items: items)
             case .text(let lines):
                 return BearyDiaryImportDesensitize.desensitize(lines: lines).samples
             }
@@ -2328,25 +2302,7 @@ enum BearyDiaryImport {
     /// AI 样本单值脱敏：日期/时间戳/数字/布尔是结构特征原样留（截断），
     /// 其余文本只报字数占位（标题与正文靠字数区分），数组/对象只报规模。
     static func desensitizedSampleValue(_ value: Any?) -> String {
-        switch value {
-        case let number as NSNumber:
-            // JSON 布尔也是 NSNumber（objCType c），与数字分开报。
-            if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
-            return String(number.stringValue.prefix(32))
-        case let text as String:
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { return "[empty]" }
-            if Double(trimmed) != nil || parseDate(trimmed, timeZone: .current) != nil {
-                return String(trimmed.prefix(32))
-            }
-            return "[text \(trimmed.count) chars]"
-        case let list as [Any]:
-            return "[list \(list.count)]"
-        case let dict as [String: Any]:
-            return "[object \(dict.keys.sorted().joined(separator: ","))]"
-        default:
-            return "[empty]"
-        }
+        BearyDiaryImportDesensitize.sampleValue(value)
     }
 
     /// 未识别文件的结构探测：单个 .csv／.json／.md，或 ZIP 里第一个
