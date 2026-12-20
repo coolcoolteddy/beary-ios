@@ -131,18 +131,37 @@ final class BearyBookSync {
     }
 
     private func loadState(accountId: Int) -> SyncState {
+        // 损坏守卫（专家审计 20 主要9）：状态文件在却解不出与
+        // 真没有严格区分——此前回空状态，pendingDeletes 墓碑
+        // 丢失且下一次 saveState 整表覆盖坏文件。损坏先隔离、
+        // last-good 自愈；双坏回空，原文件已隔离保留。
         guard let url = BearyBookSync.stateFileURL(accountId: accountId),
-              let data = try? Data(contentsOf: url),
-              let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) else {
+              FileManager.default.fileExists(atPath: url.path) else {
             return SyncState()
         }
-        return state
+        if let data = try? Data(contentsOf: url),
+           let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) {
+            return state
+        }
+        BearyAuxStoreGuard.quarantineFile(at: url)
+        if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
+            (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
+        }), let data = try? Data(contentsOf: url),
+           let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) {
+            return state
+        }
+        return SyncState()
     }
 
     private func saveState(_ state: SyncState, accountId: Int) {
         guard let url = BearyBookSync.stateFileURL(accountId: accountId),
+              // 写前守卫：现有文件损坏时隔离并中止覆盖（20 主要9）。
+              BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
+                  (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
+              }),
               let data = try? BearyJSON.encoder.encode(state) else { return }
         try? data.write(to: url, options: .atomic)
+        BearyAuxStoreGuard.saveLastGood(data, for: url)
     }
 
     // MARK: - 纯函数：时间换算 / 编解码 / 合并（可单测）
