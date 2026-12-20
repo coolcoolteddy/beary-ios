@@ -39,7 +39,7 @@ enum BearySampleDiaries {
             guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
         }
         let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId) ?? []
-        let sampleIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+        let sampleIds = Entry.sampleEntryIds
         // 已有真日记不播；只剩部分示例（上次写一半）时补齐缺的，
         // 不因桶非空永久缺篇。
         if !force {
@@ -93,7 +93,7 @@ enum BearySampleDiaries {
     @discardableResult
     static func devClearSamples() -> Int {
         var removed = 0
-        for id in ["sample-1", "sample-2", "sample-3"] {
+        for id in Entry.sampleEntryIds.sorted() {
             if BearyEntrySyncStore.removeEntry(accountId: guestAccountId, entryId: id) {
                 removed += 1
             }

@@ -750,7 +750,7 @@ enum BearyDiaryBookStore {
     /// 独有/叠新版，不能凭缺席删行。
     static func visibleLocalEntriesWithCompleteness(accountId: Int, includingFaceLocked: Bool = false) -> (entries: [Entry], complete: Bool) {
         let filter: ([Entry]) -> [Entry] = { list in
-            list.filter { !$0.isArchived && (includingFaceLocked || !$0.isFaceLocked) }
+            list.filter { includingFaceLocked ? !$0.isArchived : $0.isContentVisible }
         }
         if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
             return (filter(all), true)

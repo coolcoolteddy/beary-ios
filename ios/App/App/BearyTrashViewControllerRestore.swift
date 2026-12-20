@@ -379,7 +379,7 @@ extension BearyTrashViewController {
                     self?.renderStateViews()
                 })
         }
-        if items.contains(where: { $0.isVaulted || $0.isFaceLocked }) {
+        if items.contains(where: { !$0.isContentVisible }) {
             BearyDiaryVaultGate.requestAccess { [weak self] granted in
                 guard let self = self else { return }
                 if granted {

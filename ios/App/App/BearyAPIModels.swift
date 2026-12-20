@@ -171,19 +171,27 @@ struct Entry: Codable {
     var faceLockedAt: Int?
     /// 上锁判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isArchived 同口径）。
     var isFaceLocked: Bool { faceLocked == 1 }
-    /// 小组件内容可见（回访／那年今日／摘录／缩略图）：上锁、暗格、示例
-    /// 一律不进，内容不露（2026-12-19 补回归测，口径与写盘方原过滤一致）。
-    var isWidgetContentVisible: Bool {
-        !isFaceLocked && !isArchived && !["sample-1", "sample-2", "sample-3"].contains(id ?? "")
-    }
-    /// 小组件统计可计（热力／篇数／连续）：上锁计入只计篇数日期不露正文
-    /// （2026-12-19 Li 定），暗格、占位、示例不计。
-    var isWidgetCountable: Bool {
-        !isArchived && placeholder != true && !["sample-1", "sample-2", "sample-3"].contains(id ?? "")
-    }
-    /// 地图可计（2026-12-20 专家 S1 核实）：上锁计入只计篇数/日期/地点，
-    /// 暗格、占位、示例不进地图（与小组件统计同口径）。
-    var isMapCountable: Bool { isWidgetCountable }
+    /// 示例日记 id 唯一定义（收口 2026-12-20）：全仓只留这一处，
+    /// 播种／同步排除／统计／通知／地图等一律引它，不再各写一份集合。
+    /// 本文件双 target 编译，测试 target 也引得到（示例播种文件不在
+    /// 测试 target 里，旧注释的耦合顾虑由此消掉）。
+    static let sampleEntryIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+    /// 示例篇判定：只认示例 id 集合。
+    var isSample: Bool { Self.sampleEntryIds.contains(id ?? "") }
+    /// 私密占位判定：只认显式 true（字段声明见下方 placeholder）。
+    var isPlaceholder: Bool { placeholder == true }
+    /// 本人浏览面可见档：不在暗格、未上锁。示例／占位照旧可见
+    /// （搜索、收藏、引用、记忆等本人浏览面现行口径，行为不变）；
+    /// 与 isContentExposable 的差别只在示例／占位，选档时看清。
+    var isContentVisible: Bool { !isArchived && !isFaceLocked }
+    /// 内容可露档：暗格、上锁、示例、占位全排除。小组件内容、回顾
+    /// 统计等对外露正文处走这一档（原 isWidgetContentVisible 另不排
+    /// 占位，占位本无正文日期，收紧为全排除，内容不因此多露）。
+    var isContentExposable: Bool { isContentVisible && !isSample && !isPlaceholder }
+    /// 可计档（热力／篇数／连续／地图）：上锁计入只计篇数日期不露
+    /// 正文（2026-12-19 Li 定），暗格、占位、示例不计。
+    /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
+    var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
     /// 地图安全投影：上锁篇进地图前剥掉标题/正文/媒体/标签等内容字段，
     /// 只留 id/日期/时区/地点/锁态——地图 VC 物理上拿不到原文，
     /// 行渲染只显上锁占位。未上锁篇原样返回。

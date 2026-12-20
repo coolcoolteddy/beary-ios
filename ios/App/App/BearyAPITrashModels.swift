@@ -53,6 +53,18 @@ struct TrashItem: Codable {
     /// 过滤），不会把正文带出境。
     var entrySnapshot: Entry? = nil
 
+    /// 与 Entry 同名谓词（收口 2026-12-20）：暗格判定同 Entry.isArchived
+    /// （存储字段仍叫 isVaulted，编码键不变，只补同名读法）。
+    var isArchived: Bool { isVaulted }
+    /// 示例篇判定：与 Entry.isSample 同一 id 集合。
+    var isSample: Bool { Entry.sampleEntryIds.contains(id) }
+    /// 本人浏览面可见档：不在暗格、未上锁（与 Entry.isContentVisible 同口径）。
+    var isContentVisible: Bool { !isVaulted && !isFaceLocked }
+    /// 内容可露档：暗格、上锁、示例全排除（回收站无占位形态）。
+    var isContentExposable: Bool { isContentVisible && !isSample }
+    /// 可计档：上锁计、暗格与示例不计（与 Entry.isCountable 同口径）。
+    var isCountable: Bool { !isVaulted && !isSample }
+
     // CodingKeys 取 camelCase 名：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 created_at/publish_at/deleted_at/days_left 转成这些名再匹配；
     // 不要给它们写 snake_case rawValue，否则与策略叠加后匹配失败。

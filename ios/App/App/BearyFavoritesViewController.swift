@@ -227,7 +227,7 @@ final class BearyFavoritesViewController: UIViewController {
             for entry in loaded {
                 if let entryId = entry.id { byId[entryId] = entry }
             }
-            let ordered = orderedIds.compactMap { byId[$0] }.filter { !$0.isArchived && !$0.isFaceLocked }
+            let ordered = orderedIds.compactMap { byId[$0] }.filter { $0.isContentVisible }
             // 收藏 id 在却一篇都取不到、且盘上有文件读不出来：是读盘失败，
             // 不是真空（删篇后 id 取不到且盘可读时仍走空态）。已有可读篇
             // 时先列出，不拿失败态盖掉。

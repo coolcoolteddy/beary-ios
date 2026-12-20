@@ -407,7 +407,7 @@ enum BearyEntrySyncStore {
                 if extraDays > 2 { break }
             }
             guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
-            for entry in entries where !entry.isArchived && !entry.isFaceLocked {
+            for entry in entries where entry.isContentVisible {
                 if let excludingId, entry.id == excludingId { continue }
                 // 去重纳入计数：重复篇不占 limit 名额，防凑够后去重不足。
                 if let id = entry.id, !seenIds.insert(id).inserted { continue }
@@ -1812,7 +1812,7 @@ enum BearyEntrySyncStore {
         var merged = primary
         for entry in guest {
             guard let id = entry.id, !id.isEmpty,
-                  !sampleEntryIds.contains(id),
+                  !Entry.sampleEntryIds.contains(id),
                   !seenIds.contains(id) else { continue }
             seenIds.insert(id)
             merged.append(entry)
@@ -1852,8 +1852,7 @@ enum BearyEntrySyncStore {
             guard decision == .conflictLocalWins || decision == .conflictServerWins
             else { continue }
             let loser = decision == .conflictLocalWins ? server : local
-            let snapshotAllowed = !local.isArchived && !server.isArchived
-                && !local.isFaceLocked && !server.isFaceLocked
+            let snapshotAllowed = local.isContentVisible && server.isContentVisible
                 && !local.isDeviceOnly && !server.isDeviceOnly
             let saved = snapshotAllowed && BearySyncConflictSnapshotStore.saveConflictSnapshot(
                 accountId: accountId, entryId: entryId,
@@ -2092,10 +2091,8 @@ enum BearyEntrySyncStore {
     // 逐日直读源桶（不认完整性标记，坏日保留源、下次登录重试，
     // 其余日照常并），按日批量 saveDay 写目标（千篇量级不逐篇重写）。
 
-    /// 示例日记 id（BearySampleDiaries 的 sample-1/2/3；该文件不在
-    /// 测试 target 里不能直接引用，改示例 id 时两处同步改）。
-    /// 示例篇不并入真实账号，随清源一并清掉。
-    static let sampleEntryIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+    // 示例篇不并入真实账号，随清源一并清掉（id 集合唯一定义在
+    // Entry.sampleEntryIds，收口 2026-12-20）。
 
     /// 并入结果：mergedEntryCount = 本轮新写入／替换进目标桶的篇数
     /// （去重与冲突落败不计）；failedDayKeys = 源坏日或写目标失败的
@@ -2179,7 +2176,7 @@ enum BearyEntrySyncStore {
                     failedSourceDays.insert(sourceDayKey)
                     continue
                 }
-                if sampleEntryIds.contains(id) { continue }
+                if Entry.sampleEntryIds.contains(id) { continue }
                 var incoming = sourceEntry
                 incoming.authorId = targetAccountId
                 if let authorName = authorName { incoming.authorName = authorName }
@@ -2289,9 +2286,9 @@ enum BearyEntrySyncStore {
         // 拷贝式并入（目标已有优先），源原件只在全部成功后清，失败
         // 保留重试；重试时条目可能已清源，故三项都按源目录全量扫，
         // 不依赖本轮 mergedEntryIds（语音清源除外，见下）。
-        let booksOk = BearyDiaryBookStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
+        let booksOk = BearyDiaryBookStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: Entry.sampleEntryIds)
         let voiceOk = mergeLocalVoiceSidecars(into: targetAccountId)
-        let attachmentsOk = BearyDiaryAttachmentStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
+        let attachmentsOk = BearyDiaryAttachmentStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: Entry.sampleEntryIds)
         // 收藏／回收站／自定义模板／编辑检查点／冲突快照同为游客
         // 本地实体，此前漏并（登录后游客收藏与回收站整桶消失在
         // -1 桶里）；各自并集＋冲突保留，失败保留源重试。
@@ -2398,7 +2395,7 @@ enum BearyEntrySyncStore {
                 ok = false
                 continue
             }
-            if sampleEntryIds.contains(checkpoint.entryId) {
+            if Entry.sampleEntryIds.contains(checkpoint.entryId) {
                 try? FileManager.default.removeItem(at: sourceURL)
                 continue
             }
@@ -2432,12 +2429,12 @@ enum BearyEntrySyncStore {
                     let entry = (loadEntries(accountId: accountId, byIds: [checkpoint.entryId])
                         ?? loadReadableEntries(accountId: accountId, byIds: [checkpoint.entryId]))?
                         .first(where: { $0.id == checkpoint.entryId })
-                    if entry?.isArchived == true || entry?.isFaceLocked == true {
+                    if entry?.isContentVisible == false {
                         return true
                     }
                     let trashItem = BearyTrashSyncStore.loadAll(accountId: accountId)?
                         .first(where: { $0.id == checkpoint.entryId })
-                    return trashItem?.isVaulted == true || trashItem?.isFaceLocked == true
+                    return trashItem?.isContentVisible == false
                 }
                 if !masked && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                     accountId: targetAccountId, entryId: checkpoint.entryId,
@@ -2483,7 +2480,7 @@ enum BearyEntrySyncStore {
         var ok = true
         for name in names {
             let stem = (name as NSString).deletingPathExtension
-            if sampleEntryIds.contains(stem) { continue }
+            if Entry.sampleEntryIds.contains(stem) { continue }
             let destination = targetDir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: destination.path) { continue }
             do {
@@ -2682,7 +2679,7 @@ enum BearyEntrySyncStore {
                     failedSourceDays.insert(sourceDayKey)
                     continue
                 }
-                if sampleEntryIds.contains(id) { continue }
+                if Entry.sampleEntryIds.contains(id) { continue }
                 sourceEntryIds.insert(id)
                 var incoming = sourceEntry
                 incoming.isMine = true
@@ -2713,8 +2710,8 @@ enum BearyEntrySyncStore {
                     let incomingWins = incomingStamp > existingStamp
                     var winner = incomingWins ? incoming : existing.entry
                     let loser = incomingWins ? existing.entry : incoming
-                    let loserMasked = loser.isArchived || loser.isFaceLocked || loser.isDeviceOnly
-                        || winner.isArchived || winner.isFaceLocked || winner.isDeviceOnly
+                    let loserMasked = !loser.isContentVisible || loser.isDeviceOnly
+                        || !winner.isContentVisible || winner.isDeviceOnly
                     if !loserMasked,
                        !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                            accountId: localBucketAccountId, entryId: id,
@@ -2780,8 +2777,8 @@ enum BearyEntrySyncStore {
             }
         }
         // 附属数据并集。
-        let booksOk = BearyDiaryBookStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: sampleEntryIds)
-        let attachmentsOk = BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: sampleEntryIds)
+        let booksOk = BearyDiaryBookStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds)
+        let attachmentsOk = BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds)
         let bookmarksOk = BearyBookmarkSyncStore.mergeLegacyBookmarks(from: sourceAccountId)
         let trashOk = BearyTrashSyncStore.mergeLegacyTrash(from: sourceAccountId)
         let templatesOk = BearyDiaryTemplateStore.mergeLegacyTemplates(from: sourceAccountId)
@@ -2808,7 +2805,7 @@ enum BearyEntrySyncStore {
         var ok = true
         for name in names {
             let stem = (name as NSString).deletingPathExtension
-            if sampleEntryIds.contains(stem) { continue }
+            if Entry.sampleEntryIds.contains(stem) { continue }
             let source = sourceDir.appendingPathComponent(name)
             var destination = targetDir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: destination.path) {
@@ -2915,7 +2912,7 @@ enum BearyEntrySyncStore {
                 ok = false
                 continue
             }
-            if sampleEntryIds.contains(checkpoint.entryId) { continue }
+            if Entry.sampleEntryIds.contains(checkpoint.entryId) { continue }
             let targetName = "beary_edit_checkpoint_\(localBucketAccountId)_" + String(name.dropFirst(prefix.count))
             let targetURL = base.appendingPathComponent(targetName)
             if FileManager.default.fileExists(atPath: targetURL.path) {
@@ -2928,7 +2925,7 @@ enum BearyEntrySyncStore {
                 // 输家正文存冲突副本（暗格/上锁/deviceOnly 不存）。
                 let entry = loadReadableEntries(accountId: localBucketAccountId, byIds: [checkpoint.entryId])?
                     .first(where: { $0.id == checkpoint.entryId })
-                let masked = entry?.isArchived == true || entry?.isFaceLocked == true || entry?.isDeviceOnly == true
+                let masked = entry?.isContentVisible == false || entry?.isDeviceOnly == true
                 if !masked && existing.content != checkpoint.content,
                    !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                        accountId: localBucketAccountId, entryId: checkpoint.entryId,
@@ -3198,7 +3195,7 @@ enum BearySyncConflictSnapshotStore {
                 continue
             }
             let entryId = sourceSnapshots.first?.entryId ?? String(name.dropLast(".json".count))
-            if BearyEntrySyncStore.sampleEntryIds.contains(entryId) { continue }
+            if Entry.sampleEntryIds.contains(entryId) { continue }
             var merged = loadConflictSnapshots(accountId: BearyEntrySyncStore.localBucketAccountId, entryId: entryId)
             for snapshot in sourceSnapshots {
                 let duplicate = merged.contains {
@@ -3242,7 +3239,7 @@ enum BearySyncConflictSnapshotStore {
             }
             let entryId = guestSnapshots.first?.entryId
                 ?? String(name.dropLast(".json".count))
-            if BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+            if Entry.sampleEntryIds.contains(entryId) {
                 continue
             }
             var merged = loadConflictSnapshots(accountId: targetAccountId, entryId: entryId)
@@ -3669,7 +3666,7 @@ enum BearyTrashSyncStore {
                 || FileManager.default.fileExists(atPath: sourceBackupURL.path) else { return true }
         guard let sourceItems = loadAllFile(url: sourceURL) ?? loadAllFile(url: sourceBackupURL) else { return false }
         let incoming = sourceItems.filter {
-            !BearyEntrySyncStore.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
+            !Entry.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
         }
         if incoming.isEmpty { return true }
         if let targetURL = fileURL(accountId: localBucketAccountId),
@@ -3691,8 +3688,7 @@ enum BearyTrashSyncStore {
             let incomingWins = (incomingItem.deletedAt ?? 0) > (existing.deletedAt ?? 0)
             var winner = incomingWins ? incomingItem : existing
             let loser = incomingWins ? existing : incomingItem
-            if textDiffers && !loser.isVaulted && !loser.isFaceLocked
-                && !winner.isVaulted && !winner.isFaceLocked
+            if textDiffers && loser.isContentVisible && winner.isContentVisible
                 && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                     accountId: localBucketAccountId, entryId: incomingItem.id,
                     content: loser.content ?? "", title: loser.title) {
@@ -3724,7 +3720,7 @@ enum BearyTrashSyncStore {
         }
         guard let guestItems = loadAll(accountId: guestAccountId) else { return false }
         let incoming = guestItems.filter {
-            !BearyEntrySyncStore.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
+            !Entry.sampleEntryIds.contains($0.id) && !$0.id.isEmpty
         }
         if incoming.isEmpty {
             purgeGuestTrashSource(guestAccountId: guestAccountId)
@@ -3749,8 +3745,7 @@ enum BearyTrashSyncStore {
             let incomingWins = (incomingItem.deletedAt ?? 0) > (existing.deletedAt ?? 0)
             var winner = incomingWins ? incomingItem : existing
             let loser = incomingWins ? existing : incomingItem
-            if textDiffers && !loser.isVaulted && !loser.isFaceLocked
-                && !winner.isVaulted && !winner.isFaceLocked
+            if textDiffers && loser.isContentVisible && winner.isContentVisible
                 && !BearySyncConflictSnapshotStore.saveConflictSnapshot(
                     accountId: targetAccountId, entryId: incomingItem.id,
                     content: loser.content ?? "", title: loser.title) {

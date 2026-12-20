@@ -26,7 +26,7 @@ final class BearyMapPrivacyTests: XCTestCase {
     func testLockedProjectionStripsContentKeepsPlaceAndDate() throws {
         let projected = try entry(faceLocked: 1).mapSafeProjection
         XCTAssertTrue(projected.isFaceLocked)
-        XCTAssertTrue(projected.isMapCountable, "locked entry counts on the map (count/date/place only)")
+        XCTAssertTrue(projected.isCountable, "locked entry counts on the map (count/date/place only)")
         XCTAssertNil(projected.title)
         XCTAssertNil(projected.content)
         XCTAssertNil(projected.images)
@@ -40,13 +40,13 @@ final class BearyMapPrivacyTests: XCTestCase {
         let projected = try entry().mapSafeProjection
         XCTAssertEqual(projected.title, "secret-title")
         XCTAssertEqual(projected.content, "secret-body")
-        XCTAssertTrue(projected.isMapCountable)
+        XCTAssertTrue(projected.isCountable)
     }
 
     func testArchivedNotMapCountable() throws {
         let e = try entry(archived: 1)
-        XCTAssertFalse(e.isMapCountable, "vault entry must not enter the map")
+        XCTAssertFalse(e.isCountable, "vault entry must not enter the map")
         let both = try entry(faceLocked: 1, archived: 1)
-        XCTAssertFalse(both.isMapCountable)
+        XCTAssertFalse(both.isCountable)
     }
 }

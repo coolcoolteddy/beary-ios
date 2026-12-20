@@ -175,7 +175,7 @@ extension BearyDiaryMapViewController {
         // 暗格篇不进地图（2026-12-09 暗格）：定位是暗格内容，地图不得露。
         // 上锁篇计入但只以安全投影进（2026-12-20 专家 S1）：标题/正文/
         // 媒体已剥，行只显上锁占位，锁住的内容不经地图露出来。
-        fetchCollected = load.entries.filter { $0.isMapCountable }.map { $0.mapSafeProjection }
+        fetchCollected = load.entries.filter { $0.isCountable }.map { $0.mapSafeProjection }
         fetchResumeBefore = load.resumeBefore
         fetchResumeBeforeId = load.resumeBeforeId
         fetchResumePage = load.resumePage

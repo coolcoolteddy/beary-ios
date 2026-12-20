@@ -199,7 +199,7 @@ extension BearyTrashViewController {
         // 行高走正文统一口径、字符断行口径与原来一致。
         // 暗格遮罩（2026-12-09 暗格）：暗格篇不传图 keys——摘要已是占位，
         // 行内 GIF 覆盖层也不得把暗格图的首帧画出来。
-        let displayImageKeys: [String]? = (trashValue.isVaulted || trashValue.isFaceLocked) ? [] : trashValue.imageKeys
+        let displayImageKeys: [String]? = trashValue.isContentVisible ? trashValue.imageKeys : []
         let summaryStyle = NSMutableParagraphStyle()
         summaryStyle.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         summaryStyle.lineBreakMode = .byWordWrapping // polish-p2-1

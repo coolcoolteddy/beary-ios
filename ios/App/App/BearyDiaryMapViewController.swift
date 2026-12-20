@@ -172,7 +172,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 暗格篇不进地图（2026-12-09 暗格）：调用方传进来的旧快照也滤一道。
         // 上锁篇计入（2026-12-19 Li 定）但只以安全投影进：标题/正文/媒体
         // 已剥，地图只计篇数日期地点，行显上锁占位（2026-12-20 专家 S1）。
-        self.allEntries = initialEntries.filter { $0.isMapCountable }.map { $0.mapSafeProjection }
+        self.allEntries = initialEntries.filter { $0.isCountable }.map { $0.mapSafeProjection }
         self.onOpenEntry = onOpenEntry
         super.init(nibName: nil, bundle: nil)
         title = NSLocalizedString("map.title", comment: "")

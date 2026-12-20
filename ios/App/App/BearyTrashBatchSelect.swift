@@ -38,7 +38,7 @@ extension BearyTrashViewController {
 
     private func verifyVaultIfNeeded(items: [TrashItem], completion: @escaping (Bool) -> Void) {
         // 暗格/上锁来源按单篇规则 Face ID 一次。
-        if items.contains(where: { $0.isVaulted || $0.isFaceLocked }) {
+        if items.contains(where: { !$0.isContentVisible }) {
             BearyDiaryVaultGate.requestAccess(completion: completion)
         } else {
             completion(true)

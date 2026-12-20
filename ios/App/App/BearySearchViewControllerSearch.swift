@@ -219,7 +219,7 @@ extension BearySearchViewController {
             // 快照是旧副本：存下之后才上锁／进暗格的篇不得再露摘要，
             // 渲染前叠当前隐私态再滤一道（entries 为他人公开篇，不动）。
             let visibleMine = BearyDiaryLock.overlayLocalPrivacyState(snap.mine, accountId: BearyDiaryLock.currentAccountId)
-                .filter { !$0.isArchived && !$0.isFaceLocked && !BearyDiaryLock.isLocked(entry: $0) }
+                .filter { $0.isContentVisible && !BearyDiaryLock.isLocked(entry: $0) }
             let data = SearchResult(users: snap.users, entries: snap.entries, mine: visibleMine)
             strongSelf.renderResults(data: data, query: snap.query)
             // 重放时拉黑/过期过滤可能滤空三组：renderResults 已走无结果态，

@@ -487,10 +487,10 @@ enum BearyBookmarkSyncStore {
         let live = sourceLiveValue as? [String: Int] ?? [:]
         let removed = sourceRemovedValue as? [String: Int] ?? [:]
         var records: [BearyBookmarkSyncRecord] = []
-        for (entryId, at) in live where !BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+        for (entryId, at) in live where !Entry.sampleEntryIds.contains(entryId) {
             records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
         }
-        for (entryId, at) in removed where !BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
+        for (entryId, at) in removed where !Entry.sampleEntryIds.contains(entryId) {
             records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 1))
         }
         guard !records.isEmpty else { return true }
@@ -520,7 +520,7 @@ enum BearyBookmarkSyncStore {
         guard strictTable(forKey: key(accountId: accountId)) != nil,
               strictTable(forKey: removedKey(accountId: accountId)) != nil else { return false }
         let guestRecords = allRecords(accountId: guestAccountId)
-            .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.entryId) }
+            .filter { !Entry.sampleEntryIds.contains($0.entryId) }
         guard !guestRecords.isEmpty else { return true }
         let merged = BearyBookmarkSyncRecord.merge(
             local: allRecords(accountId: accountId), remote: guestRecords)

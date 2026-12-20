@@ -639,7 +639,7 @@ extension BearyTrashViewController {
                                                  requestAccountId: requestAccountId,
                                                  requestAuthEpoch: requestAuthEpoch)
                         }
-                        if items.contains(where: { $0.isVaulted || $0.isFaceLocked }) {
+                        if items.contains(where: { !$0.isContentVisible }) {
                             BearyDiaryVaultGate.requestAccess { granted in
                                 if granted { execute() }
                             }

@@ -189,7 +189,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     /// 上锁日记同样排除在外（2026-12-11 日记上锁）：记忆页不得露锁住的内容。
     private static func aggregate(entries: [Entry]) -> Aggregated {
         var out = Aggregated()
-        let usable = entries.filter { !$0.isArchived && !$0.isFaceLocked }
+        let usable = entries.filter { $0.isContentVisible }
         out.entries = usable.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         for entry in usable {
             if let key = entry.weather, weatherKeys.contains(key) {

@@ -21,41 +21,47 @@ final class BearyWidgetPrivacyTests: XCTestCase {
 
     func testNormalEntryVisibleAndCountable() throws {
         let e = try entry(id: "normal-1")
-        XCTAssertTrue(e.isWidgetContentVisible)
-        XCTAssertTrue(e.isWidgetCountable)
+        XCTAssertTrue(e.isContentExposable)
+        XCTAssertTrue(e.isCountable)
     }
 
     func testFaceLockedExcludedFromContentButCounted() throws {
         let e = try entry(id: "locked-1", faceLocked: 1)
-        XCTAssertFalse(e.isWidgetContentVisible, "locked entry content must not reach the widget")
-        XCTAssertTrue(e.isWidgetCountable, "locked entry still counts toward stats (count and dates only)")
+        XCTAssertFalse(e.isContentExposable, "locked entry content must not reach the widget")
+        XCTAssertTrue(e.isCountable, "locked entry still counts toward stats (count and dates only)")
     }
 
     func testArchivedExcludedFromContentAndCounts() throws {
         let e = try entry(id: "vault-1", archived: 1)
-        XCTAssertFalse(e.isWidgetContentVisible, "vault entry content must not reach the widget")
-        XCTAssertFalse(e.isWidgetCountable, "vault entry must not count toward stats")
+        XCTAssertFalse(e.isContentExposable, "vault entry content must not reach the widget")
+        XCTAssertFalse(e.isCountable, "vault entry must not count toward stats")
     }
 
     func testFaceLockedAndArchivedExcludedEverywhere() throws {
         let e = try entry(id: "both-1", faceLocked: 1, archived: 1)
-        XCTAssertFalse(e.isWidgetContentVisible)
-        XCTAssertFalse(e.isWidgetCountable)
+        XCTAssertFalse(e.isContentExposable)
+        XCTAssertFalse(e.isCountable)
     }
 
     func testSampleAndPlaceholderExcluded() throws {
         for sampleId in ["sample-1", "sample-2", "sample-3"] {
             let e = try entry(id: sampleId)
-            XCTAssertFalse(e.isWidgetContentVisible)
-            XCTAssertFalse(e.isWidgetCountable)
+            XCTAssertFalse(e.isContentExposable)
+            XCTAssertFalse(e.isCountable)
         }
         let p = try entry(id: "placeholder-1", placeholder: true)
-        XCTAssertFalse(p.isWidgetCountable, "placeholder entry must not count toward stats")
+        XCTAssertFalse(p.isCountable, "placeholder entry must not count toward stats")
+        XCTAssertFalse(p.isContentExposable, "placeholder entry content must not be exposed")
+        // 本人浏览面档与可露档的差别只在示例／占位：示例照旧可见。
+        let sample = try entry(id: "sample-1")
+        XCTAssertTrue(sample.isSample)
+        XCTAssertTrue(sample.isContentVisible)
+        XCTAssertTrue(p.isPlaceholder)
     }
 
     func testZeroFlagsAreNotLockedOrArchived() throws {
         let e = try entry(id: "zero-1", faceLocked: 0, archived: 0)
-        XCTAssertTrue(e.isWidgetContentVisible)
-        XCTAssertTrue(e.isWidgetCountable)
+        XCTAssertTrue(e.isContentExposable)
+        XCTAssertTrue(e.isCountable)
     }
 }

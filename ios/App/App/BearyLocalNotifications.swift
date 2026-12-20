@@ -553,8 +553,7 @@ final class BearyLocalNotifications: NSObject {
                 // 示例篇不算已写（首晚提醒照排）；暗格篇不算已写（与小组件
                 // countable 口径一致，暗格存在不抑制提醒、也不被提醒泄露）；
                 // 上锁篇算已写（只计不露，2026-12-19 Li 定）。
-                if entry.isArchived { return nil }
-                if let entryId = entry.id, ["sample-1", "sample-2", "sample-3"].contains(entryId) { return nil }
+                if entry.isArchived || entry.isSample { return nil }
                 guard let createdAt = entry.createdAt else { return nil }
                 let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))
                 guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
@@ -586,7 +585,7 @@ final class BearyLocalNotifications: NSObject {
         // （DiaryLock.setLocked、暗格 sheet 落盘、移出暗格），App 久未打开
         // 且状态在别处变更时残余风险为一条中性通知，不含任何日记信息。
         if enabled[.pastDay] == true {
-            let pastDayEntries = entries.filter { !$0.isArchived && !$0.isFaceLocked }
+            let pastDayEntries = entries.filter { $0.isContentVisible }
             let nextMorning = Self.nextOccurrence(hour: Self.morningHour, after: now, calendar: localCalendar)
             for offset in 0..<30 {
                 guard let morning = localCalendar.date(byAdding: .day, value: offset, to: nextMorning) else { continue }
