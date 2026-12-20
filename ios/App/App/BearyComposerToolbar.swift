@@ -897,8 +897,8 @@ extension BearyComposerViewController {
         return formatter.string(from: date)
     }
 
-    /// 点日期项弹日期选择（滚轮、上限今天——日记不写未来；
-    /// 与写一笔选日期同口径）。选定即落 selectedDiaryDate 并走
+    /// 点日期项弹日期选择（滚轮、上限今天——日记不写未来）。
+    /// 选定即落 selectedDiaryDate 并走
     /// 草稿／检查点防抖保存，保存时按新日期归档；选回原日期
     /// （编辑）或今天（新建）清改选值，不判脏、不正午化。
     @objc func didTapDateMeta() {
@@ -910,6 +910,7 @@ extension BearyComposerViewController {
             showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
             return
         }
+        guard !isClosing, !isDraftExitSaving, !editOriginFrozen else { return }
         let calendar = diaryDateCalendar
         let parts = currentDiaryDateKey().split(separator: "-").compactMap { Int($0) }
         var comps = DateComponents()
@@ -918,10 +919,23 @@ extension BearyComposerViewController {
         comps.day = parts.count == 3 ? parts[2] : calendar.component(.day, from: Date())
         comps.hour = 12
         let initialDate = calendar.date(from: comps) ?? Date()
-        // 上限今天；原篇本就是未来日（导入等）时上限放宽到原日，
+        // 上限今天；原篇本就是未来日（导入等）时上限放宽到原篇日
+        // （不是当前生效日：先改到过去后仍能选回原未来日，07 一般 9），
         // 只许往回改、不许再往未来推，点完成不误改成今天。
+        let originalKey = editingEntry?.createdAt.flatMap {
+            BearyBeijingDay.dayKey(ofMs: $0, tzName: editingEntry?.tzName)
+        }
+        let originalParts = (originalKey ?? "").split(separator: "-").compactMap { Int($0) }
+        var originalComps = DateComponents()
+        if originalParts.count == 3 {
+            originalComps.year = originalParts[0]
+            originalComps.month = originalParts[1]
+            originalComps.day = originalParts[2]
+            originalComps.hour = 12
+        }
+        let originalDate = originalParts.count == 3 ? calendar.date(from: originalComps) : nil
         let picker = BearyCalendarDatePickerSheetViewController(
-            initialDate: initialDate, maximumDate: max(Date(), initialDate), timeZone: diaryDateTimeZone)
+            initialDate: initialDate, maximumDate: max(Date(), originalDate ?? initialDate), timeZone: diaryDateTimeZone)
         picker.onPick = { [weak self] picked in
             guard let self = self else { return }
             let pickedComps = calendar.dateComponents([.year, .month, .day], from: picked)
@@ -940,9 +954,31 @@ extension BearyComposerViewController {
             } else {
                 self.selectedDiaryDate = key == self.diaryTodayKey() ? nil : key
             }
+            // 改到非今天：今天自动填的天气／地点不挂到那一天上，
+            // 在途取数作废；手动选的值保留。选回今天则重新自动填。
+            self.weatherFetchGeneration += 1
+            self.endWeatherPlaceholder()
+            if self.currentDiaryDateKey() != self.diaryTodayKey() {
+                if self.weatherIsAutoFilled {
+                    self.selectedWeather = nil
+                    self.selectedTemperature = nil
+                    self.weatherDisplayOnlyTemperature = nil
+                    self.weatherIsAutoFilled = false
+                }
+                if self.locationIsAutoFilled {
+                    self.selectedLocation = nil
+                    self.locationIsAutoFilled = false
+                    self.autoLocationFillAttempted = false
+                }
+                self.weatherRetryAvailable = false
+                self.weatherRetryCoordinates = nil
+            }
             self.refreshMetaRow(animated: true)
             self.updatePublishState()
             self.scheduleDraftSave()
+            if self.currentDiaryDateKey() == self.diaryTodayKey() {
+                self.autoFillWeatherIfNeeded()
+            }
         }
         BearySystemSheet.present(picker, from: self)
     }
@@ -957,12 +993,14 @@ extension BearyComposerViewController {
             showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
             return
         }
+        guard !isClosing, !isDraftExitSaving, !editOriginFrozen else { return }
         presentLocationPickerSheet()
     }
 
     /// 点天气 chip：重试态按存的坐标真重试；其余弹选择器手动选
     /// （识别错可改；自动识别开关在设置里）。
     @objc func didTapWeatherChip() {
+        guard !isClosing, !isDraftExitSaving, !editOriginFrozen, !isPublishing else { return }
         if weatherRetryAvailable, let coordinates = weatherRetryCoordinates {
             weatherRetryAvailable = false
             weatherRetryCoordinates = nil
@@ -980,6 +1018,7 @@ extension BearyComposerViewController {
             self.weatherRetryCoordinates = nil
             self.weatherDisplayOnlyTemperature = nil
             self.selectedWeather = key
+            self.weatherIsAutoFilled = false
             self.selectedTemperature = nil
             self.refreshMetaRow(animated: true)
             self.scheduleDraftSave()
@@ -993,6 +1032,7 @@ extension BearyComposerViewController {
         BearyLocationPicker.show(from: self, currentLocation: selectedLocation) { [weak self] location in
             guard let self = self else { return }
             self.selectedLocation = location
+            self.locationIsAutoFilled = false
             self.refreshMetaRow(animated: true)
             self.scheduleDraftSave()
             // 有坐标时天气跟新地点走（无坐标的手输地名不改天气）。
@@ -1002,6 +1042,7 @@ extension BearyComposerViewController {
         } onClear: { [weak self] in
             guard let self = self else { return }
             self.selectedLocation = nil
+            self.locationIsAutoFilled = false
             self.weatherRetryAvailable = false
             self.weatherRetryCoordinates = nil
             self.refreshMetaRow(animated: true)
@@ -1018,6 +1059,8 @@ extension BearyComposerViewController {
     /// 先走自动填位置（见 autoFillLocationIfNeeded）：新篇无已存位置时先取当前
     /// 位置，位置在途时天气让路、等位置落定后按坐标取天气，不另起一路 GPS。
     func autoFillWeatherIfNeeded() {
+        // 只给今天的日记自动填：补记过去、编辑旧篇不挂今天的天气地点。
+        guard currentDiaryDateKey() == diaryTodayKey() else { return }
         autoFillLocationIfNeeded()
         guard BearyAutoFetch.isWeatherEnabled, selectedWeather == nil else { return }
         // 选地点取数在途：不抢代次，等它落数（见 refreshWeatherForLocation）。
@@ -1097,6 +1140,7 @@ extension BearyComposerViewController {
                     return
                 }
                 self.selectedLocation = place
+                self.locationIsAutoFilled = true
                 self.refreshMetaRow(animated: true)
                 self.scheduleDraftSave()
                 self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
@@ -1234,6 +1278,7 @@ extension BearyComposerViewController {
                     }
                     self.weatherDisplayOnlyTemperature = nil
                     self.selectedWeather = key
+                    self.weatherIsAutoFilled = true
                     self.selectedTemperature = fetched.temperature
                     self.refreshMetaRow()
                     self.scheduleDraftSave()

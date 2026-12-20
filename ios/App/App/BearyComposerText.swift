@@ -469,6 +469,13 @@ extension BearyComposerViewController {
     /// 发布门：有可发布的图即算有内容——只加图、不打字也能发布（2026-12-11 Li 定去限制）。
     /// 与草稿落盘的空判定同口径（见 saveDraftNow）：已有服务端 key 或本地文件已落盘的图才算；
     /// 连本地文件都没有的内存占位项（仍在读图／编码）不算，免得点发布时中心无图可传。
+    /// 发布门内容口径与草稿空判定对齐：正文／标题／图／视频／语音／
+    /// 文件附件任一在位即可存（07 主要 5，只加语音存不了）。
+    func hasPublishableContent() -> Bool {
+        !trimmedContent().isEmpty || !headlineText.isEmpty || hasPublishableImage()
+            || videoItem != nil || voiceItem != nil || !attachmentItems.isEmpty
+    }
+
     func hasPublishableImage() -> Bool {
         for item in imageItems {
             if item.key != nil || item.localFile != nil {
@@ -499,7 +506,7 @@ extension BearyComposerViewController {
         // 任一改动即恢复可点；新建态不受此门限制。
         let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
         let editDirty = !isEditMode || isEditDirtyVsOriginal()
-        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && (!trimmedContent().isEmpty || hasPublishableImage()) && editDirty
+        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && hasPublishableContent() && editDirty
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()
@@ -542,6 +549,8 @@ extension BearyComposerViewController {
         headlineClearButton.isEnabled = !frozen
         headlineClearHitButton.isEnabled = !frozen
         locationMetaButton.isEnabled = !frozen
+        dateMetaButton.isEnabled = !frozen
+        weatherChipButton.isEnabled = !frozen
         tagMetaButton.isEnabled = !frozen
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen

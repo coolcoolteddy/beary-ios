@@ -549,6 +549,12 @@ enum BearyDraftStore {
         /// 用户改选的日记日期（yyyy-MM-dd；nil＝未改日期。老检查点
         /// 缺本键时按 nil 解码）。
         var diaryDate: String? = nil
+        /// 语音改动（07 主要 5）：新录一段随检查点恢复；移除原录音
+        /// 记 voiceRemoved。老检查点缺键按 nil／false 解码。
+        var voice: BearyDraftVoiceItem? = nil
+        var voiceRemoved: Bool = false
+        /// 文件附件终态列；老检查点缺键为 nil（不覆盖原列）。
+        var attachments: [BearyDiaryAttachment]? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、
@@ -557,6 +563,8 @@ enum BearyDraftStore {
         var isEmptyText: Bool {
             content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && images.isEmpty && voice == nil && !voiceRemoved
+                && (attachments?.isEmpty ?? true) && diaryDate == nil
         }
     }
 

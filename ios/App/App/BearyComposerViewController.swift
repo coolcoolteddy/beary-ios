@@ -503,6 +503,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var autoLocationFillAttempted = false
     /// 天气取数失败后 chip 的重试态：有坐标可重取时才亮（无坐标的 IP 回落
     /// 失败保持静默，见 noteWeatherFetchFailed）。
+    /// 当前天气／地点是否为本会话自动填入（手动选／已存值不算）：
+    /// 改到非今天时只清自动值，手动值保留（专家审计 07 主要 2）。
+    var weatherIsAutoFilled = false
+    var locationIsAutoFilled = false
     var weatherRetryAvailable = false
     /// 重试用的坐标（已选地点，或逆地理编码失败后的 GPS 坐标）。
     var weatherRetryCoordinates: (latitude: Double, longitude: Double)?
@@ -993,6 +997,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 时后台读一次、面板内复用）、上次渲染的关键词（变了行须重建刷高亮）。
     var quotePanelSearchQuery = ""
     var quotePanelAllEntries: [Entry]?
+    /// 引用搜索全部命中（新到旧）与已渲染上限：滚动到底按 50 递增，
+    /// 结果标签报真实命中数，不把前 50 说成总数（07 主要 3）。
+    var quotePanelSearchHits: [Entry] = []
+    var quotePanelRenderedLimit = 50
     var quotePanelRenderedQuery = ""
     var quotePanelSeq = 0
     var quotePanelLoading = false
@@ -1435,6 +1443,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计补漏：字号档变化时发布钮宽度重算（此前只在搭建与忙态切换时算，
         // 编辑器开着时改系统字号，pill 宽度直接过期、大字号下裁标题）。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            topTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold)) // beary-lint: allow
             refreshPublishButtonWidth()
             // meta 行定宽/图钉首行中心按字号实测，字号档变了须重算，
             // 否则 chip 宽与图钉常量过期（2026-12-20 三方复核）。

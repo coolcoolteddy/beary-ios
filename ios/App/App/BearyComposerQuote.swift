@@ -440,9 +440,13 @@ extension BearyComposerViewController {
             // 定位走底 sheet，受 presentedViewController == nil 守卫），无可收。
             quotePanelSearchQuery = ""
             quotePanelAllEntries = nil
+            quotePanelCachedEntries = nil
+            quotePanelSearchHits = []
+            quotePanelRenderedLimit = 50
             let sheet = BearyQuoteSheetViewController()
             sheet.onRequestClose = { [weak self] in self?.setQuotePanelOpen(false) }
             sheet.onSearchChanged = { [weak self] query in self?.quotePanelSearchChanged(query) }
+            sheet.onLoadMore = { [weak self] in self?.loadMoreQuoteSearchResults() }
             sheet.loadViewIfNeeded()
             installQuotePanel(into: sheet)
             quoteSheet = sheet
@@ -644,6 +648,8 @@ extension BearyComposerViewController {
         quotePanelSeq += 1
         let seq = quotePanelSeq
         if query.isEmpty {
+            quotePanelSearchHits = []
+            quotePanelRenderedLimit = 50
             if let cached = quotePanelCachedEntries {
                 renderQuotePanelRows(entries: cached)
             } else {
@@ -657,15 +663,20 @@ extension BearyComposerViewController {
             let all = cachedAll ?? (BearyEntrySyncStore.loadReadableEntries(
                 accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [])
                 .filter { !$0.isArchived && !$0.isFaceLocked && $0.id != selfId }
-            let hits = all.filter {
-                ($0.title ?? "").localizedCaseInsensitiveContains(query)
-                    || ($0.content ?? "").localizedCaseInsensitiveContains(query)
-            }
+            // 过滤与高亮同口径（大小写＋去音符）；显式新到旧排序，
+            // 不依赖加载序（07 一般 8／轻微 12）。
+            let hits = all.filter { entry in
+                [(entry.title ?? ""), (entry.content ?? "")].contains {
+                    $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                }
+            }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             DispatchQueue.main.async {
                 guard let self = self, seq == self.quotePanelSeq,
                       self.quotePanelOpen, self.quotePanelSearchQuery == query else { return }
                 self.quotePanelAllEntries = all
-                self.renderQuotePanelRows(entries: Array(hits.prefix(50)))
+                self.quotePanelSearchHits = hits
+                self.quotePanelRenderedLimit = 50
+                self.renderQuotePanelRows(entries: Array(hits.prefix(50)), totalCount: hits.count)
             }
         }
     }
@@ -701,7 +712,16 @@ extension BearyComposerViewController {
     /// 112：行内无动作行（无赞/收藏/分享入口），唯一点按目标是整行选引用；
     /// 头行 stack 与分隔线设不可交互、图条点按走同一选篇路径，行内不留
     /// 第二触摸目标（看不见又能点的半截热区）。
-    func renderQuotePanelRows(entries: [Entry]) {
+    /// 引用搜索滚动到底：再渲染下一批 50（无新控件，行自然续上）。
+    func loadMoreQuoteSearchResults() {
+        guard quotePanelOpen, !quotePanelSearchQuery.isEmpty,
+              quotePanelRenderedLimit < quotePanelSearchHits.count else { return }
+        quotePanelRenderedLimit += 50
+        renderQuotePanelRows(entries: Array(quotePanelSearchHits.prefix(quotePanelRenderedLimit)),
+                             totalCount: quotePanelSearchHits.count)
+    }
+
+    func renderQuotePanelRows(entries: [Entry], totalCount: Int? = nil) {
         // 第一轮 19：按 ID 复用行——旧行先按 id 建表；新列表同 id 且可见字段、
         // 选中态均未变者复用行视图（不重建、不重载图、不重播入场）；字段变了、
         // 选中态翻了、无 id 者重建；旧列表多余的行在循环后摘掉并停掉它的天气动效。
@@ -714,7 +734,7 @@ extension BearyComposerViewController {
         } else {
             quotePanelSectionLabel.text = NSString.localizedStringWithFormat(
                 NSLocalizedString("composer.quote.results_format", comment: "") as NSString,
-                entries.count) as String
+                totalCount ?? entries.count) as String
         }
         BearyMotion.setHidden(entries.isEmpty, on: quotePanelSectionLabel)
         var oldRowsById: [String: (button: UIButton, entry: Entry)] = [:]
