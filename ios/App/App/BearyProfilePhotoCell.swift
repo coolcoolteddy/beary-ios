@@ -48,13 +48,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     private var fullImageShownGeneration = 0
 
     private let failedLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.captionFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.textAlignment = .center
-        labelValue.numberOfLines = 2
+        let labelValue = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 2, alignment: .center, lineBreakMode: .byTruncatingTail)
         labelValue.text = NSLocalizedString("common.load_failed", comment: "")
         labelValue.isHidden = true
         return labelValue

@@ -20,11 +20,7 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
         layer.cornerRadius = BearyCorners.single
         clipsToBounds = true
 
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cardTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = NSLocalizedString("timeline.welcome_back.title", comment: "")
 
         dateLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -128,12 +124,7 @@ final class BearyGuestBackupCardView: UIView {
         iconView.contentMode = .scaleAspectFit
         iconView.isAccessibilityElement = false
 
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cardTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.numberOfLines = 0
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = NSLocalizedString("timeline.guest_backup.title", comment: "")
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false

@@ -543,22 +543,14 @@ extension BearyComposerViewController {
         playIcon.tintColor = .white
         playIcon.contentMode = .scaleAspectFit
         playBadge.addSubview(playIcon)
-        let durationLabel = UILabel()
-        durationLabel.translatesAutoresizingMaskIntoConstraints = false
-        durationLabel.font = BearyDynamicType.captionFont()
-        durationLabel.adjustsFontForContentSizeCategory = true
-        durationLabel.textColor = .white
+        let durationLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: .white, alignment: .natural, lineBreakMode: .byTruncatingTail)
         durationLabel.backgroundColor = UIColor(white: 0, alpha: 0.55)
         durationLabel.layer.cornerRadius = BearyCorners.small
         durationLabel.clipsToBounds = true
         durationLabel.textAlignment = .center
         durationLabel.text = BearyVideoDiary.formattedDuration(TimeInterval(duration))
         durationLabel.isAccessibilityElement = false
-        let statusLabel = UILabel()
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = BearyDynamicType.captionFont()
-        statusLabel.adjustsFontForContentSizeCategory = true
-        statusLabel.textColor = BearyColors.gray
+        let statusLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         statusLabel.isHidden = true
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.translatesAutoresizingMaskIntoConstraints = false

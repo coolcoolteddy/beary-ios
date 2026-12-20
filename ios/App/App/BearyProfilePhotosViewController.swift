@@ -240,13 +240,8 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 高度 0↔20 不再顶动网格；“只加载了一部分”已删，翻页失败只走
     /// toast＋尾部重试节。
     let photosStatusLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        let labelValue = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, alignment: .center, lineBreakMode: .byTruncatingTail)
         labelValue.backgroundColor = BearyColors.bg
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.textAlignment = .center
         return labelValue
     }()
 

@@ -82,14 +82,8 @@ final class BearyQuoteCardView: UIView {
     private let contentGIFOverlay = BearyInlineGIFOverlay()
 
     private let contentLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.secondaryFont()
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.ink
-        lb.numberOfLines = 3
         // P3-3：引用正文同款长串断行（字号行高不动）。
-        lb.lineBreakMode = .byCharWrapping
+        let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 3, alignment: .natural, lineBreakMode: .byCharWrapping)
         return lb
     }()
 
@@ -118,12 +112,7 @@ final class BearyQuoteCardView: UIView {
 
     /// gone/locked 失效文案：13px 灰字（网页 .quote-card.gone 口径）。
     private let goneLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.secondaryFont()
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
-        lb.numberOfLines = 0
+        let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         lb.isHidden = true
         return lb
     }()

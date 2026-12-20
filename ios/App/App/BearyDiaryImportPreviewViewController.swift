@@ -233,13 +233,8 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
         iconView.isAccessibilityElement = false
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.diaryBodyFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.ink
+        let label = BearySettingsUI.makeLabel(font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         label.text = NSLocalizedString(titleKey, comment: "")
-        label.numberOfLines = 0
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
         valueLabel.font = BearyDynamicType.secondaryFont()
         valueLabel.adjustsFontForContentSizeCategory = true

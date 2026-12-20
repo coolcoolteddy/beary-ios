@@ -522,18 +522,9 @@ extension BearyProfileViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 6 // beary-lint: allow
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.captionFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.gray
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = title
-        let bodyLabel = UILabel()
-        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.font = BearyDynamicType.captionFont()
-        bodyLabel.adjustsFontForContentSizeCategory = true
-        bodyLabel.textColor = BearyColors.ink
-        bodyLabel.numberOfLines = 0
+        let bodyLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         bodyLabel.attributedText = body
         stack.addArrangedSubview(titleLabel)
         stack.addArrangedSubview(bodyLabel)
@@ -552,12 +543,7 @@ extension BearyProfileViewController {
     }
 
     func pastSelfMetaLabel() -> UILabel {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.captionFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
+        let labelValue = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         return labelValue
     }
 
@@ -589,11 +575,7 @@ extension BearyProfileViewController {
             trashView.translatesAutoresizingMaskIntoConstraints = false
             trashView.tintColor = BearyColors.gray
             deletedRow.addArrangedSubview(trashView)
-            let deletedLabel = UILabel()
-            deletedLabel.translatesAutoresizingMaskIntoConstraints = false
-            deletedLabel.font = BearyDynamicType.sectionTitleFont()
-            deletedLabel.adjustsFontForContentSizeCategory = true
-            deletedLabel.textColor = BearyColors.ink
+            let deletedLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
             deletedLabel.text = NSLocalizedString("pastself.origin_deleted", comment: "")
             deletedRow.addArrangedSubview(deletedLabel)
             section.addArrangedSubview(deletedRow)

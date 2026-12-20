@@ -32,12 +32,7 @@ extension BearyDiaryMapViewController {
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         guard diaryMapSections[section] == .main, let selected = selectedGroup else { return nil }
         let container = UIView()
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.buttonSmallFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.numberOfLines = 0
-        titleLabel.textColor = BearyColors.ink
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonSmallFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count)
         let backButton = UIButton(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false

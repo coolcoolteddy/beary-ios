@@ -161,17 +161,9 @@ final class BearyPlusBenefitsViewController: UIViewController {
     private func groupHeader(group: BenefitGroup) -> UIView {
         let header = UIView()
         header.translatesAutoresizingMaskIntoConstraints = false
-        let nameLabel = UILabel()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.sectionTitleFont()
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.textColor = BearyColors.ink
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
         nameLabel.text = NSLocalizedString(group.nameKey, comment: "")
-        let countLabel = UILabel()
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.secondaryFont()
-        countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.textColor = BearyColors.gray
+        let countLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.group_count", comment: "") as NSString, group.items.count) as String
         header.addSubview(nameLabel)
         header.addSubview(countLabel)
@@ -250,19 +242,9 @@ final class BearyPlusBenefitsViewController: UIViewController {
         textColumn.axis = .vertical
         textColumn.spacing = 0
         textColumn.alignment = .fill
-        let nameLabel = UILabel()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.buttonCompactFont()
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.numberOfLines = 0
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonCompactFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         nameLabel.text = item.name
-        let descLabel = UILabel()
-        descLabel.translatesAutoresizingMaskIntoConstraints = false
-        descLabel.font = BearyDynamicType.plusNoteFont()
-        descLabel.adjustsFontForContentSizeCategory = true
-        descLabel.textColor = BearyColors.gray
-        descLabel.numberOfLines = 0
+        let descLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.plusNoteFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         descLabel.text = item.desc
         textColumn.addArrangedSubview(nameLabel)
         textColumn.addArrangedSubview(descLabel)
