@@ -335,9 +335,15 @@ extension BearyComposerViewController {
         // systemUltraThinMaterial）；列表栈与面板一律透明，整弹只露同一层玻璃，
         // 不再各铺 surface1、与 sheet 顶区拼色。行底同理见 renderQuotePanelRows。
         quotePanelRows.backgroundColor = .clear
+        quotePanelSectionLabel.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelSectionLabel.font = BearyDynamicType.secondaryFont()
+        quotePanelSectionLabel.adjustsFontForContentSizeCategory = true
+        quotePanelSectionLabel.textColor = BearyColors.gray
+        quotePanelSectionLabel.text = NSLocalizedString("composer.quote.recent_label", comment: "")
         contentStack.addArrangedSubview(quotePanel)
         // 通顶底 sheet：记下面板在内容栈里的原位置，关闭时插回此处。
         quotePanelStackIndex = contentStack.arrangedSubviews.firstIndex(of: quotePanel) ?? 0
+        quotePanel.addSubview(quotePanelSectionLabel)
         quotePanel.addSubview(quotePanelRows)
         quotePanel.addSubview(quotePanelStateStack)
         quotePanelStateStack.addArrangedSubview(quotePanelSpinnerWrap)
@@ -361,7 +367,10 @@ extension BearyComposerViewController {
             // 审计 R9 A：重试钮实高 44pt——命中区完整落在按钮自身 bounds
             // 内，不靠 point(inside:) 外扩越过面板底。
             quotePanelRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            quotePanelRows.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 0),
+            quotePanelSectionLabel.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 8),
+            quotePanelSectionLabel.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor, constant: 16),
+            quotePanelSectionLabel.trailingAnchor.constraint(lessThanOrEqualTo: quotePanel.trailingAnchor, constant: -16),
+            quotePanelRows.topAnchor.constraint(equalTo: quotePanelSectionLabel.bottomAnchor, constant: 4),
             quotePanelRows.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor),
             quotePanelRows.trailingAnchor.constraint(equalTo: quotePanel.trailingAnchor),
             quotePanelStateStack.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor),
@@ -429,8 +438,11 @@ extension BearyComposerViewController {
             view.endEditing(true)
             // 天气 callout 与定位 popover 在 #1985 已删（天气自动显示、
             // 定位走底 sheet，受 presentedViewController == nil 守卫），无可收。
+            quotePanelSearchQuery = ""
+            quotePanelAllEntries = nil
             let sheet = BearyQuoteSheetViewController()
             sheet.onRequestClose = { [weak self] in self?.setQuotePanelOpen(false) }
+            sheet.onSearchChanged = { [weak self] query in self?.quotePanelSearchChanged(query) }
             sheet.loadViewIfNeeded()
             installQuotePanel(into: sheet)
             quoteSheet = sheet
@@ -618,9 +630,65 @@ extension BearyComposerViewController {
         }
     }
 
+    /// 引用搜索（2026-12-20 Li 点头）：空词回最近 50 篇默认；有词搜
+    /// 全部可见日记（滤暗格/上锁/排除本篇，与默认列表同口径），
+    /// 标题或正文命中即入选、按新到旧取前 50 篇渲染。全量篇首次
+    /// 搜索后台读一次并缓存，之后敲键只在内存过滤。
+    func quotePanelSearchChanged(_ query: String) {
+        guard quotePanelOpen, query != quotePanelSearchQuery else { return }
+        quotePanelSearchQuery = query
+        quotePanelSeq += 1
+        let seq = quotePanelSeq
+        if query.isEmpty {
+            if let cached = quotePanelCachedEntries {
+                renderQuotePanelRows(entries: cached)
+            } else {
+                loadQuotePanelTab()
+            }
+            return
+        }
+        let selfId = editingEntry?.id
+        let cachedAll = quotePanelAllEntries
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = cachedAll ?? (BearyEntrySyncStore.loadReadableEntries(
+                accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [])
+                .filter { !$0.isArchived && !$0.isFaceLocked && $0.id != selfId }
+            let hits = all.filter {
+                ($0.title ?? "").localizedCaseInsensitiveContains(query)
+                    || ($0.content ?? "").localizedCaseInsensitiveContains(query)
+            }
+            DispatchQueue.main.async {
+                guard let self = self, seq == self.quotePanelSeq,
+                      self.quotePanelOpen, self.quotePanelSearchQuery == query else { return }
+                self.quotePanelAllEntries = all
+                self.renderQuotePanelRows(entries: Array(hits.prefix(50)))
+            }
+        }
+    }
+
+    /// 关键词橙字高亮：标题/正文富文本里命中段染品牌橙，其余不动。
+    func quotePanelHighlighted(_ text: NSAttributedString) -> NSAttributedString {
+        let query = quotePanelSearchQuery
+        guard !query.isEmpty else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        let haystack = result.string as NSString
+        var range = NSRange(location: 0, length: haystack.length)
+        while range.length > 0 {
+            let found = haystack.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
+            guard found.location != NSNotFound else { break }
+            result.addAttribute(.foregroundColor, value: BearyColors.orange, range: found)
+            let next = found.location + max(found.length, 1)
+            range = NSRange(location: next, length: haystack.length - next)
+        }
+        return result
+    }
+
     /// 面板行空态文案：面板只列本人日记，无 tab 之分。
     /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，空态只剩这一句。
     func quotePanelEmptyText() -> String {
+        if !quotePanelSearchQuery.isEmpty {
+            return NSLocalizedString("search.empty.no_results.title", comment: "")
+        }
         return NSLocalizedString("composer.quote.no_candidates", comment: "")
     }
 
@@ -634,8 +702,19 @@ extension BearyComposerViewController {
         // 选中态均未变者复用行视图（不重建、不重载图、不重播入场）；字段变了、
         // 选中态翻了、无 id 者重建；旧列表多余的行在循环后摘掉并停掉它的天气动效。
         // （缓存→网络交接、预览→网络补齐、取消选中重渲染三路都走这里。）
+        // 关键词变了高亮要刷新：旧行不复用，整表重建。
+        let queryChanged = quotePanelRenderedQuery != quotePanelSearchQuery
+        quotePanelRenderedQuery = quotePanelSearchQuery
+        if quotePanelSearchQuery.isEmpty {
+            quotePanelSectionLabel.text = NSLocalizedString("composer.quote.recent_label", comment: "")
+        } else {
+            quotePanelSectionLabel.text = NSString.localizedStringWithFormat(
+                NSLocalizedString("composer.quote.results_format", comment: "") as NSString,
+                entries.count) as String
+        }
+        BearyMotion.setHidden(entries.isEmpty, on: quotePanelSectionLabel)
         var oldRowsById: [String: (button: UIButton, entry: Entry)] = [:]
-        for (index, button) in quotePanelRowButtons.enumerated() where index < quotePanelRowEntries.count {
+        for (index, button) in quotePanelRowButtons.enumerated() where !queryChanged && index < quotePanelRowEntries.count {
             if let id = quotePanelRowEntries[index].id {
                 oldRowsById[id] = (button, quotePanelRowEntries[index])
             }
@@ -737,7 +816,9 @@ extension BearyComposerViewController {
                 titleLabel.textColor = BearyColors.ink
                 titleLabel.numberOfLines = 1
                 titleLabel.lineBreakMode = .byTruncatingTail
-                titleLabel.text = title
+                titleLabel.attributedText = quotePanelHighlighted(NSAttributedString(
+                    string: title,
+                    attributes: [.font: BearyDynamicType.cardTitleFont(), .foregroundColor: BearyColors.ink]))
                 titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 headerStack.addArrangedSubview(titleLabel)
             }
@@ -804,7 +885,7 @@ extension BearyComposerViewController {
             // [mood:xxx] 记号，行里直接露出原文；改走卡片／详情同款共享解析器
             // BearyText.inlineAttributedText，记号转回小熊表情（节日款走 Lottie
             // 静态帧，GIF 记号按本篇 images 找回 key、首帧占位由覆盖层播动画）。
-            contentLabel.attributedText = BearyText.inlineAttributedText(from: entry.content ?? "", font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+            contentLabel.attributedText = quotePanelHighlighted(BearyText.inlineAttributedText(from: entry.content ?? "", font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images))
             // 引用行正文内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
             let quoteRowGIFOverlay = BearyInlineGIFOverlay()
             quoteRowGIFOverlay.attach(to: contentLabel, gifKeys: entry.images ?? [])

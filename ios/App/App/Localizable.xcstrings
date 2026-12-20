@@ -249,4 +249,7 @@
 "devmode.diag.sync_section":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Sync diagnostics"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同步诊断"}}}},
 "devmode.diag.sync_summary_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Route: %@\nState: %@\nLast sync: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"当前路线：%@\n状态：%@\n上次同步：%@"}}}},
 "devmode.diag.transfer_none":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No import/export yet"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"还没有导入导出记录"}}}},
-"devmode.diag.transfer_section":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Import/export · Logs"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"导入导出 · 日志"}}}}},"version":"1.0"}
+"devmode.diag.transfer_section":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Import/export · Logs"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"导入导出 · 日志"}}}},
+"composer.quote.recent_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Latest 50 entries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"最近 50 篇"}}}},
+"composer.quote.results_format":{"localizations":{"en":{"variations":{"plural":{"one":{"stringUnit":{"state":"translated","value":"Results · %d entry"}},"other":{"stringUnit":{"state":"translated","value":"Results · %d entries"}}}}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索结果 · %d 篇"}}}},
+"composer.quote.search_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索日记"}}}}},"version":"1.0"}
