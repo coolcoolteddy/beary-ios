@@ -459,6 +459,11 @@ final class BearyChromeViewController: UIViewController {
     /// 下拉渐强震动已触发档位（0 无／1 selection／2 light／3 medium，
     /// Li 2026-12-16）：一轮下拉只升不降、每档至多震一次，松手清零。
     var syncSeamPullHapticStage = 0
+    /// 主动下拉真同步待完成震标记（2026-12-20 Li 批准）：下拉过阈值且真
+    /// 发起 syncNow（非节流假完成、非无网络）才置位，真完成（已同步/纯
+    /// 本地终态）消费震 selection 一次；失败/离线/切号清掉。自动同步与
+    /// 点缝线手动同步不置位，完成不震。
+    var syncSeamManualPullHapticPending = false
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。

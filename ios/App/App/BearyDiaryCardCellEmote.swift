@@ -395,6 +395,8 @@ extension BearyDiaryCardCell {
             updated.emotes = target
             BearyBearResponse.persist(entry: updated)
             BearyBearResponse.queueServerSyncIfAllowed(entry: updated)
+            // 小熊回应选定/取消 selection（时间线/详情同口径）：本地落地后震一次。
+            BearyHaptics.selection()
         }
         if tappedMine {
             // Removal: play the exit animation first, then leave

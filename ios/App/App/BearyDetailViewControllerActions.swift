@@ -93,6 +93,8 @@ extension BearyDetailViewController {
         if entry.isPinned {
             performPinToggle(pinning: false)
         } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: [entry]) {
+            // 置顶达上限 warning（时间线同口径）：与上限 toast 同发，只震一次。
+            BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
             performPinToggle(pinning: true)
@@ -120,6 +122,9 @@ extension BearyDetailViewController {
             // 本地独有／只留本机／游客篇只落本地，不调服务端、不进 outbox。
             pinBusy = false
             BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+            // 置顶/取消落地 selection（与收藏同档，时间线同口径）：四路终态
+            // 各震一次，失败回滚不震。
+            BearyHaptics.selection()
             return
         }
         if BearyConnectivity.isOffline {
@@ -127,6 +132,7 @@ extension BearyDetailViewController {
             // pinBusy 复位，否则置顶钮永久卡住。
             pinBusy = false
             BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+            BearyHaptics.selection()
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
             return
         }
@@ -143,12 +149,14 @@ extension BearyDetailViewController {
                     strongSelf.entry = updated
                     strongSelf.persistPinLocally(updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                    BearyHaptics.selection()
                     strongSelf.onPinChanged?(updated)
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
                         // 联网后补发最后一次。
                         BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+                        BearyHaptics.selection()
                         BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
                     } else {
                         strongSelf.entry = originalTarget
@@ -174,6 +182,7 @@ extension BearyDetailViewController {
                                     strongSelf.entry = updated
                                     strongSelf.persistPinLocally(updated)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    BearyHaptics.selection()
                                     strongSelf.onPinChanged?(updated)
                                     // 复核成功即静默保留成功态（审阅 #6「不提示」）：
                                     // 成功 toast 是正常回包路径的反馈，复核路径不补。

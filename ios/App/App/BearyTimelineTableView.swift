@@ -398,6 +398,9 @@ extension BearyTimelineViewController {
                 let updated = BearyBearResponse.applying(key: pickedKey, to: entry)
                 self.applyTimelineResponse(entry: updated)
                 BearyBearResponse.persist(entry: updated)
+                // 小熊回应选定/取消 selection（2026-12-20 Li 批准）：本地落地后震，
+                // 服务端失败回滚不补震，一动作一震。
+                BearyHaptics.selection()
                 BearyBearResponse.submit(previous: entry, updated: updated) { [weak self] rollback in
                     // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
                     // 回滚到服务端确认态（见 BearyBearResponse.submit）。

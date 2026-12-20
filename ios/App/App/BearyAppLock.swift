@@ -334,6 +334,9 @@ final class BearyAppLockManager {
             guard let self = self else { return }
             self.lockEvaluating = false
             if success {
+                // 解锁成功 selection 最轻（2026-12-20 Li 批准）；取消/失败不震。
+                // 只挂应用锁解锁，通用 evaluate 的设置/导出等验证不震。
+                BearyHaptics.selection()
                 self.unlock()
             } else {
                 // 取消/失败都停在锁屏：不撤覆盖层、不放内容；只把提示换成可重试的文案。

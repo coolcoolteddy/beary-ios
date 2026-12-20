@@ -183,13 +183,21 @@ enum BearyBatchOperations {
     /// 小组件，失败补 toast（reload 仍走，界面显真实态不谎报）。
     private static func finish(ok: Bool, host: UIViewController, reload: @escaping () -> Void,
                                done: @escaping (Bool) -> Void, exit: BatchRowExit,
-                               successMessage: String,
+                               successMessage: String, isDelete: Bool = false,
                                undo: ((@escaping (Bool) -> Void) -> Void)? = nil) {
         if ok {
             exit.restore(animated: false)
             reload()
             // 批量删除／改暗格／恢复后小组件快照同步（单篇路径已有触发，批量此前缺）。
             BearyWidgetSnapshotWriter.refresh()
+            // 批量完成一处收口震动（2026-12-20 Li 批准）：成功 selection 最轻，
+            // 批量删除确认落地改 light（不用 success），一动作一震不叠震；
+            // 撤销是另一动作，不在此补震。
+            if isDelete {
+                BearyHaptics.press()
+            } else {
+                BearyHaptics.selection()
+            }
             BearyToast.show(in: host.view, message: successMessage,
                             actionTitle: undo == nil ? nil : NSLocalizedString("common.undo", comment: ""),
                             action: undo.map { action in
@@ -207,6 +215,8 @@ enum BearyBatchOperations {
             done(true)
         } else {
             exit.restore(animated: true)
+            // 批量失败 warning（与失败 toast 同发，只震一次）。
+            BearyHaptics.rejectionWarning()
             BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)
             done(false)
         }
@@ -287,7 +297,7 @@ enum BearyBatchOperations {
                 }
             }
             finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
-                   successMessage: countMessage("batch.deleted_format", entries.count),
+                   successMessage: countMessage("batch.deleted_format", entries.count), isDelete: true,
                    undo: { completion in
                        runSequential(entries: entries, step: restoreOne, rollback: deleteOne) { ok in
                            completion(ok)
@@ -553,6 +563,9 @@ enum BearyBatchOperations {
             }
         }
         guard !targets.isEmpty else {
+            // 批量置顶全达上限 warning（单篇同口径）；部分达上限走 finish
+            // 成功 selection 一震，不在此叠 warning。
+            BearyHaptics.rejectionWarning()
             BearyToast.show(in: host.view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
             done(false)
             return
