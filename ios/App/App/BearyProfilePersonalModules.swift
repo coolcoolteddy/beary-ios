@@ -300,6 +300,10 @@ enum BearyProfilePersonalLogic {
               let todayDay = todayParts.day else { return [] }
         var byYear: [Int: [Entry]] = [:]
         for entry in entries {
+            // 隐私 a（2026-12-20）：本体 fail-closed——暗格／上锁篇永不进
+            // 那年今日（通知排程、小组件、回顾卡共用此入口，不靠调用方
+            // 先滤；调用方已滤时此处为无操作）。
+            guard !entry.isArchived, !entry.isFaceLocked else { continue }
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             // 日记时区（2026-11-21 v20 §二）：月日归属按各篇自身时区；

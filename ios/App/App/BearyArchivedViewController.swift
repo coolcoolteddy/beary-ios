@@ -500,6 +500,10 @@ final class BearyArchivedViewController: UIViewController {
                 strongSelf.unarchiveBusyIds.remove(entryId)
                 if ok {
                     BearyEntrySync.shared.kickForCurrentUser(force: true)
+                    // 隐私 a/b：移出暗格即重排通知＋重算小组件（此前两处
+                    // 都没刷，移出篇要等回前台才进那年今日／小组件口径）。
+                    BearyLocalNotifications.shared.refreshAll(force: true)
+                    BearyWidgetSnapshotWriter.refresh()
                     strongSelf.onUnarchived?(removed)
                 } else {
                     strongSelf.archivedEntries.insert(removed, at: min(removedIndex, strongSelf.archivedEntries.count))

@@ -567,6 +567,9 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             // 隐私变更即时重算小组件快照（落盘后重算，读到的已是新态）：
             // 移入暗格的今天篇摘要不得残留在主屏／锁屏。
             BearyWidgetSnapshotWriter.refresh()
+            // 隐私 a：暗格变更即重排本地通知——刚进暗格的往年篇不得再
+            // 触发那年今日通知（排程后状态变化靠此处撤除）。
+            BearyLocalNotifications.shared.refreshAll(force: true)
             completion?()
         }
     }
