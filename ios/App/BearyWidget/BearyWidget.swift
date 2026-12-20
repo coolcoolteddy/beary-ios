@@ -19,8 +19,37 @@ import WidgetKit
 /// 样式跟 App 同一套 token（BearyColors）；深色靠动态色自然跟随。
 /// 点按走 beary:// 深链（详情／时间线／Plus 页）。
 
+
+/// App 内强制语言同步到小组件（05 主要 5）：主 App 把语言档写进
+/// App Group，这里按同一档换 Bundle.main 的类，与主 App 同一机制。
+/// 跟随系统时不强制，走系统默认（developmentRegion 已与主 App 一致为 en）。
+enum BearyWidgetLanguage {
+    private static var installed = false
+    static var forcedBundle: Bundle? {
+        guard let raw = UserDefaults(suiteName: "group.com.teddyhn.beary")?.string(forKey: "beary_app_language"),
+              raw == "zh-Hans" || raw == "en",
+              let path = Bundle.main.path(forResource: raw, ofType: "lproj") else { return nil }
+        return Bundle(path: path)
+    }
+    static func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        object_setClass(Bundle.main, BearyWidgetLanguageBundle.self)
+    }
+}
+
+final class BearyWidgetLanguageBundle: Bundle {
+    override func localizedString(forKey key: String, value: String?, table tableName: String?) -> String {
+        if let forced = BearyWidgetLanguage.forcedBundle {
+            return forced.localizedString(forKey: key, value: value, table: tableName)
+        }
+        return super.localizedString(forKey: key, value: value, table: tableName)
+    }
+}
+
 @main
 struct BearyWidgetBundle: WidgetBundle {
+    init() { BearyWidgetLanguage.installIfNeeded() }
     var body: some Widget {
         BearyWidget()
     }
