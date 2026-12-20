@@ -1,7 +1,8 @@
 import UIKit
 
 // ===== 分享成图 v11（2026-12-10 Li 定版）=====
-// 详情页 ⋯ 菜单「保存为图片」：先开开关页（头像昵称／日期／logo，默认全开），
+// 详情页 ⋯ 菜单「保存为图片」：先开开关页（头像昵称／水印每次默认关、本次临时，
+// 日期记住上次选择），
 // 点「分享图片」后离屏 3 倍渲染、走系统分享；免费，不走 Plus 门。
 // 版式见 ~/workspace/tmp-checks/share-image-v9/preview-v11.html（mock，只看版式与颜色）：
 // 简洁、无白卡片；颜色按 App 详情页 token（BearyColors.bg/ink/gray，深色跟系统走）；
@@ -65,30 +66,53 @@ private enum BearyShareImageMetrics {
     static let initialFontSize: CGFloat = 17
 }
 
-/// 分享成图开关（默认全开；拨过后记住上次选择，opt-A18）。
+/// 分享成图开关（2026-12-20 Li 定）：头像昵称每次打开默认关、本次临时，
+/// 不落盘、不记本篇，关掉重开回关；水印跟作者开关（作者关时水印跟关且
+/// 置灰不可单独开，作者开时水印跟开、之后可再单独关）；日期照旧记住
+/// 上次选择（opt-A18，只日期落盘）。
 struct BearyShareImageOptions {
-    var showAuthor = true
+    var showAuthor = false
     var showDate = true
-    var showLogo = true
+    var showLogo = false
 
-    private static let authorKey = "beary.shareImage.showAuthor"
+    /// 旧版三开关共用落盘的作者／水印 key：新版不再写，只作老用户判定
+    /// （旧版拨任一开关都会把三 key 一起写下，有其一即此前拨过分享开关；
+    /// 日期 key 新版仍在写，不能拿它判老用户，否则新用户拨一次日期
+    /// 下次打开会被误判）。从未拨过开关的老用户与新用户无存值可分，
+    /// 不出现提示。
+    private static let legacyAuthorKey = "beary.shareImage.showAuthor"
+    private static let legacyLogoKey = "beary.shareImage.showLogo"
     private static let dateKey = "beary.shareImage.showDate"
-    private static let logoKey = "beary.shareImage.showLogo"
+    private static let authorDefaultHintShownKey = "beary.shareImage.authorDefaultHintShown"
 
-    /// 读上次选择；从未拨过（无存值）保持默认全开。
-    static func load() -> BearyShareImageOptions {
+    /// 老用户首次打开分享页才出现一次的默认变化轻提示；新用户不出现。
+    static var shouldShowAuthorDefaultHint: Bool {
         let defaults = UserDefaults.standard
-        func stored(_ key: String) -> Bool {
-            defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key)
-        }
-        return BearyShareImageOptions(showAuthor: stored(authorKey), showDate: stored(dateKey), showLogo: stored(logoKey))
+        let isLegacyUser = defaults.object(forKey: legacyAuthorKey) != nil
+            || defaults.object(forKey: legacyLogoKey) != nil
+        return isLegacyUser && !defaults.bool(forKey: authorDefaultHintShownKey)
     }
 
-    func save() {
+    /// 提示已出现即记下并清掉旧作者／水印存值：关掉提示、关掉分享页
+    /// 或分享后都不再出现，旧存值也不再参与判定。
+    static func markAuthorDefaultHintShown() {
         let defaults = UserDefaults.standard
-        defaults.set(showAuthor, forKey: Self.authorKey)
-        defaults.set(showDate, forKey: Self.dateKey)
-        defaults.set(showLogo, forKey: Self.logoKey)
+        defaults.set(true, forKey: authorDefaultHintShownKey)
+        defaults.removeObject(forKey: legacyAuthorKey)
+        defaults.removeObject(forKey: legacyLogoKey)
+    }
+
+    /// 每次打开：作者与水印默认关（不读旧存值），日期读上次选择
+    /// （从未拨过保持默认开）。
+    static func load() -> BearyShareImageOptions {
+        let defaults = UserDefaults.standard
+        let showDate = defaults.object(forKey: dateKey) == nil ? true : defaults.bool(forKey: dateKey)
+        return BearyShareImageOptions(showAuthor: false, showDate: showDate, showLogo: false)
+    }
+
+    /// 只落盘日期；作者与水印本次临时，绝不写盘。
+    func saveDate() {
+        UserDefaults.standard.set(showDate, forKey: Self.dateKey)
     }
 }
 
@@ -488,7 +512,8 @@ enum BearyShareImageRenderer {
 
 // MARK: - 开关页
 
-/// 分享成图开关页：三个开关（默认全开、记住上次选择）＋「分享图片」钮，走系统底 sheet（暗格页同款）。
+/// 分享成图开关页：三个开关（作者／水印每次默认关、水印跟作者，日期记住上次）
+/// ＋「分享图片」钮，走系统底 sheet（暗格页同款）。
 final class BearyShareImageOptionsViewController: UIViewController {
 
     private let entry: Entry
@@ -496,6 +521,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let nickname: String?
     private let dateString: String?
     private var options = BearyShareImageOptions.load()
+    /// 老用户默认变化轻提示是否本次出现（init 时判定，出现即记已示）。
+    private let showsAuthorDefaultHint = BearyShareImageOptions.shouldShowAuthorDefaultHint
     private var isRendering = false
     /// 缺图已提示过一次：再点分享即按缺图版继续，不把用户堵死在开关页。
     private var missingPhotosWarned = false
@@ -514,6 +541,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let dateSwitch = UISwitch()
     private let logoTitleLabel = UILabel()
     private let logoSwitch = UISwitch()
+    private let hintView = UIView()
+    private let hintLabel = UILabel()
+    private let hintCloseButton = UIButton(type: .custom)
     private let shareButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("share_image.share_button", comment: ""))
     private var lastMeasuredWidth: CGFloat = -1
     private var lastMeasuredSafeAreaBottom: CGFloat = -1
@@ -530,6 +560,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if showsAuthorDefaultHint {
+            BearyShareImageOptions.markAuthorDefaultHintShown()
+        }
         buildViews()
         buildConstraints()
         loadAvatarImage()
@@ -623,10 +656,44 @@ final class BearyShareImageOptionsViewController: UIViewController {
             toggle: logoSwitch,
             title: NSLocalizedString("share_image.logo", comment: ""),
             isOn: options.showLogo,
-            isEnabled: true,
+            isEnabled: options.showAuthor,
+            disabledHint: NSLocalizedString("share_image.logo_follows_author_hint", comment: ""),
             minHeight: BearySwitchStyle.rowMinHeight,
             target: self,
             action: #selector(logoSwitchChanged(_:))))
+
+        // 老用户轻提示（预览定版）：橙浅底一条，文案左、关闭钮右，
+        // 夹在成图预览与开关卡之间；新用户不建此条。
+        if showsAuthorDefaultHint {
+            hintView.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.12)
+            hintView.layer.cornerRadius = BearyCorners.single
+            hintView.translatesAutoresizingMaskIntoConstraints = false
+            hintLabel.text = NSLocalizedString("share_image.author_default_hint", comment: "")
+            hintLabel.font = BearyDynamicType.captionFont()
+            hintLabel.adjustsFontForContentSizeCategory = true
+            hintLabel.textColor = BearyColors.deepOrangeText
+            hintLabel.numberOfLines = 0
+            hintLabel.translatesAutoresizingMaskIntoConstraints = false
+            hintCloseButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+            hintCloseButton.tintColor = BearyColors.deepOrangeText
+            hintCloseButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+            hintCloseButton.translatesAutoresizingMaskIntoConstraints = false
+            hintCloseButton.addTarget(self, action: #selector(hintCloseTapped), for: .touchUpInside)
+            hintView.addSubview(hintLabel)
+            hintView.addSubview(hintCloseButton)
+            NSLayoutConstraint.activate([
+                hintLabel.leadingAnchor.constraint(equalTo: hintView.leadingAnchor, constant: BearySpace.md),
+                hintLabel.topAnchor.constraint(equalTo: hintView.topAnchor, constant: BearySpace.md),
+                hintLabel.bottomAnchor.constraint(equalTo: hintView.bottomAnchor, constant: -BearySpace.md),
+                hintLabel.trailingAnchor.constraint(equalTo: hintCloseButton.leadingAnchor, constant: -BearySpace.xs),
+                hintCloseButton.trailingAnchor.constraint(equalTo: hintView.trailingAnchor),
+                hintCloseButton.centerYAnchor.constraint(equalTo: hintView.centerYAnchor),
+                hintCloseButton.topAnchor.constraint(greaterThanOrEqualTo: hintView.topAnchor),
+                hintCloseButton.bottomAnchor.constraint(lessThanOrEqualTo: hintView.bottomAnchor),
+                hintCloseButton.widthAnchor.constraint(equalToConstant: 44),
+                hintCloseButton.heightAnchor.constraint(equalToConstant: 44),
+            ])
+        }
 
         previewImageView.contentMode = .scaleAspectFit
         previewImageView.backgroundColor = BearyColors.surface1
@@ -643,7 +710,11 @@ final class BearyShareImageOptionsViewController: UIViewController {
         scrollView.addSubview(contentStack)
         contentStack.addArrangedSubview(titleLabel)
         contentStack.addArrangedSubview(previewImageView)
+        if showsAuthorDefaultHint {
+            contentStack.addArrangedSubview(hintView)
+        }
         contentStack.addArrangedSubview(cardView)
+        syncLogoSwitch(animated: false)
         // 分享钮钉底不进滚动区（同 #3463 日记本保存钮口径）：总高
         // 超 detent 88% 封顶的小屏上打开也看得见分享钮，不用上滑；
         // 滚动区只滚标题／预览／开关卡。
@@ -701,22 +772,52 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     // MARK: - 开关与分享
 
+    /// 作者开关本次临时、不落盘；水印跟作者：开作者水印跟开，
+    /// 关作者水印跟关并置灰。
     @objc private func authorSwitchChanged(_ sender: UISwitch) {
         options.showAuthor = sender.isOn
-        options.save()
+        options.showLogo = sender.isOn
+        syncLogoSwitch(animated: true)
         refreshPreview()
     }
 
     @objc private func dateSwitchChanged(_ sender: UISwitch) {
         options.showDate = sender.isOn
-        options.save()
+        options.saveDate()
         refreshPreview()
     }
 
+    /// 水印只在作者开时可单独开关（作者关时开关已禁用，行身点按
+    /// 同样被 makeSwitchRow 的 isEnabled 守卫挡住；此处再兜一层）。
     @objc private func logoSwitchChanged(_ sender: UISwitch) {
+        guard options.showAuthor else {
+            syncLogoSwitch(animated: false)
+            return
+        }
         options.showLogo = sender.isOn
-        options.save()
         refreshPreview()
+    }
+
+    /// 水印行跟作者状态同步：开关值、可用态、标题置灰与读屏提示。
+    private func syncLogoSwitch(animated: Bool) {
+        logoSwitch.setOn(options.showLogo, animated: animated && BearyMotion.animated(true))
+        logoSwitch.isEnabled = options.showAuthor
+        logoTitleLabel.textColor = options.showAuthor ? BearyColors.ink : BearyColors.gray
+        logoSwitch.accessibilityHint = options.showAuthor
+            ? nil
+            : NSLocalizedString("share_image.logo_follows_author_hint", comment: "")
+        if options.showAuthor {
+            logoSwitch.accessibilityTraits.remove(.notEnabled)
+        } else {
+            logoSwitch.accessibilityTraits.insert(.notEnabled)
+        }
+    }
+
+    @objc private func hintCloseTapped() {
+        hintView.removeFromSuperview()
+        // 内容高变了：清量高缓存，让 detent 按新高重算。
+        lastMeasuredWidth = -1
+        view.setNeedsLayout()
     }
 
     /// 真头像：本篇 authorAvatar → 当前账号 avatar；先取缓存，未命中异步补下，
