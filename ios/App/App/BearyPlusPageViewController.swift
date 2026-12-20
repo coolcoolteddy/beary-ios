@@ -6,7 +6,7 @@ import UIKit
 // 结构（自上而下）：顶行（左 X 灰圆＋右恢复购买，2026-12-13 Li 定一比一复刻截图）→ 左对齐大标题＋副标题 →
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（小熊气泡＋皇冠＋Beary Plus＋
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
-// “全部 13 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
+// “全部 15 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
 // 2026-12-19 Li 定轻版）→ “把这一年，好好留下来。” →
 // 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
@@ -685,7 +685,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.save_yearly", comment: ""), formatPrice(savings, for: .yearly))
     }
 
-    // MARK: - 权益区（白底 6 格＋“全部 13 项权益 ›”居中入口）
+    // MARK: - 权益区（白底 6 格＋“全部 15 项权益 ›”居中入口）
 
     /// 权益区视图（服务端刷新时按原位重建用）。
     private var benefitSectionViews: [UIView] = []
