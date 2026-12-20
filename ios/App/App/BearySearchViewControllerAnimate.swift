@@ -84,11 +84,7 @@ extension BearySearchViewController {
     func makeSectionHeader(title: String) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 13)) // beary-lint: allow
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.gray
+        let label = BearySettingsUI.makeLabel(font: BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 13)), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail) // beary-lint: allow
         label.text = title
         wrap.addSubview(label)
         NSLayoutConstraint.activate([

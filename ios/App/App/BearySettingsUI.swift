@@ -31,9 +31,12 @@ enum BearySettingsUI {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         // P1-7：设置页正文 / 辅助 / 分组标题一律走动态字体入口（默认字号下
-        // 与原值一致，大字号档跟随系统缩放）；本工厂只产出上述三类文字。
+        // 与原值一致，大字号档跟随系统缩放）。
         // code-d：调用方直接传 BearyDynamicType 语义入口（已缩放），本工厂
         // 只接 adjusts，不再包 scaledFont，避免双倍缩放。
+        // 非设置域增量迁入同走本工厂：alignment／lineBreakMode 默认值是
+        // 设置口径（.left／.byWordWrapping），原站点为 UILabel 默认
+        // （.natural／.byTruncatingTail）时须显式传原值，行为不变。
         label.font = font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = color
@@ -83,11 +86,7 @@ enum BearySettingsUI {
 
     /// 法律链接行分隔点（caption 灰「·」）。
     static func makeLegalSeparator() -> UILabel {
-        let separator = UILabel()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.font = BearyDynamicType.captionFont()
-        separator.adjustsFontForContentSizeCategory = true
-        separator.textColor = BearyColors.gray
+        let separator = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         separator.text = "·"
         return separator
     }

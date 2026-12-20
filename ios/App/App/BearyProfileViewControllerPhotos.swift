@@ -33,11 +33,7 @@ extension BearyProfileViewController {
         }
         let container = UIView()
         container.backgroundColor = BearyColors.bg
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.titleBoldFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.titleBoldFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = NSLocalizedString("profile.photos.title", comment: "")
         let moreButton = BearyHit44Button(type: .custom)
         moreButton.translatesAutoresizingMaskIntoConstraints = false

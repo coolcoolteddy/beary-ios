@@ -32,12 +32,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
 
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.pageTitleFont(), color: BearyColors.ink, alignment: .center, lineBreakMode: .byTruncatingTail)
         titleLabel.text = NSLocalizedString("settings.diagnostics.title", comment: "")
 
         let topBar = UIView()

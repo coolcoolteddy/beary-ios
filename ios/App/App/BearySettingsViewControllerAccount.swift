@@ -80,12 +80,7 @@ extension BearySettingsViewController {
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
-        let avatarInitialLabel = UILabel()
-        avatarInitialLabel.translatesAutoresizingMaskIntoConstraints = false
-        avatarInitialLabel.font = BearyDynamicType.smallActionFont()
-        avatarInitialLabel.adjustsFontForContentSizeCategory = true
-        avatarInitialLabel.textColor = BearyColors.ink
-        avatarInitialLabel.textAlignment = .center
+        let avatarInitialLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallActionFont(), color: BearyColors.ink, alignment: .center, lineBreakMode: .byTruncatingTail)
         let title = user.displayName ?? user.email ?? "ID \(user.id ?? 0)"
         avatarInitialLabel.text = String(title.prefix(1))
         avatarContainer.addSubview(avatarImageView)
@@ -275,13 +270,7 @@ extension BearySettingsViewController {
         versionFooterWrap.addSubview(stack)
 
         func creditLabel(_ key: String) -> UILabel {
-            let label = UILabel()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = BearyDynamicType.captionFont()
-            label.adjustsFontForContentSizeCategory = true
-            label.numberOfLines = 0
-            label.textColor = BearyColors.gray
-            label.textAlignment = .center
+            let label = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, alignment: .center, lineBreakMode: .byTruncatingTail)
             label.text = NSLocalizedString(key, comment: "")
             return label
         }
@@ -309,12 +298,7 @@ extension BearySettingsViewController {
         // 品牌审查 2026-12-18：撤半透明 logo 水印，署名只留 CRAFTED BY＋泡泡字。
 
         // CRAFTED BY 普通字体、无框无字距，与下方页脚文字同大小同颜色。
-        let craftedByLabel = UILabel()
-        craftedByLabel.translatesAutoresizingMaskIntoConstraints = false
-        craftedByLabel.font = BearyDynamicType.captionFont()
-        craftedByLabel.adjustsFontForContentSizeCategory = true
-        craftedByLabel.textColor = BearyColors.gray
-        craftedByLabel.textAlignment = .center
+        let craftedByLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .center, lineBreakMode: .byTruncatingTail)
         craftedByLabel.isAccessibilityElement = false
         craftedByLabel.text = NSLocalizedString("settings.credits.crafted_by_label", comment: "")
         stack.addArrangedSubview(craftedByLabel)

@@ -136,16 +136,12 @@ extension BearySearchViewController {
     }
 
     func makeRecentHeaderRow() -> UIView {
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = NSLocalizedString("search.recent.title", comment: "")
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold)) // beary-lint: allow
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.gray
         // A7：一键清除入口（标题行右侧弱化文字钮；只清当前桶记录（登录为账号桶、未登录为 local 桶），
         // 记录机制与 8 条上限不动；清除后同步重建本区，无记录时整区隐藏）。
         // 113：钮改 BearyHit44Button（视觉帧不动，热区扩到 44）+ 标题行用
         // BearySearchRecentHeaderRow 转发扩后热区，行高不撑高。
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold)), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail) // beary-lint: allow
+        titleLabel.text = NSLocalizedString("search.recent.title", comment: "")
         let clearButton = BearyHit44Button(type: .system)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         clearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
