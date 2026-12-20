@@ -1011,8 +1011,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     let topBar = UIView()
     let cancelButton = BearyGlassButton.navCircle(type: .system)
-    // 顶栏无标题（2026-12-14 Li 定删「新日记」：右组宽时标题被挤成
-    // 省略号像裸三点，信息量为零；返回玻璃圆与保存胶囊保留）。
+    // 顶栏标题（2026-12-20 Li 定恢复，预览 v2 靠左版：贴返回圆右侧
+    // 左对齐，不居中、不与右组抢宽；2026-12-14 删标题的挤压问题靠
+    // 靠左＋右组框距收紧解决）。配置见 buildTopBar。
+    let topTitleLabel = UILabel()
     // 2026-12-13 Li 定：保存钮是「保存」文字套液态玻璃胶囊（iOS 26 玻璃
     // 工具栏按钮那种），不是裸文字、也不是对勾圆钮；可保存态橙玻璃着色、
     // 不可保存态中性玻璃置灰，形态不变。配置见 buildTopBar。
