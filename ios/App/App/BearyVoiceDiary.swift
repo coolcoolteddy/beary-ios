@@ -55,12 +55,7 @@ enum BearyVoiceStore {
     /// entryId 只留字母／数字／-／_，其余字符换成 -（与
     /// BearyDraftStore.editCheckpointFileURL 同款口径，防路径穿越）。
     static func sanitizedId(_ id: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        var safe = ""
-        for scalar in id.unicodeScalars {
-            safe.append(allowed.contains(scalar) ? Character(scalar) : "-")
-        }
-        return safe
+        id.sanitizedFileStem(replacingWith: "-")
     }
 
     /// 草稿期录音文件 URL：<voiceId>.<ext>。

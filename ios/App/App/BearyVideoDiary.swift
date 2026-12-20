@@ -247,7 +247,7 @@ enum BearyVideoDiary {
                 DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
                 return
             }
-            guard let fileSize = (try? FileManager.default.attributesOfItem(atPath: outputURL.path)[.size] as? Int), fileSize > 0 else {
+            guard let fileSize = FileManager.default.fileSize(at: outputURL).map(Int.init), fileSize > 0 else {
                 try? FileManager.default.removeItem(at: outputURL)
                 DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
                 return

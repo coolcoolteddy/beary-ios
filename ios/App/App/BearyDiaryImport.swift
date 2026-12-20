@@ -258,7 +258,7 @@ enum BearyDiaryImport {
             guard head.starts(with: Array("SQLite format 3\0".utf8)) else { return nil }
             return parseDurian(files: [ZipReader.FileEntry(name: "app_database.db", data: Data(), fileURL: url)])
         }
-        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+        let size = Int(FileManager.default.fileSize(at: url) ?? 0)
         guard size <= maxTextFileBytes,
               let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
         return parse(data: data, fileName: fileName)

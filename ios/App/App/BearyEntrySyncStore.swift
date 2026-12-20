@@ -703,11 +703,7 @@ enum BearyEntrySyncStore {
     private static func deleteLocalVoiceFile(accountId: Int, entryId: String) {
         guard let base = BearyPaths.appSupport else { return }
         let dir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        var stem = ""
-        for scalar in entryId.unicodeScalars {
-            stem.append(allowed.contains(scalar) ? Character(scalar) : "-")
-        }
+        let stem = entryId.sanitizedFileStem(replacingWith: "-")
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
         for name in names where name.hasPrefix(stem + ".") {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
@@ -2570,15 +2566,7 @@ enum BearyEntrySyncStore {
         guard let base = BearyPaths.appSupport else { return }
         let sourceDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        var stems = Set<String>()
-        for id in entryIds {
-            var safe = ""
-            for scalar in id.unicodeScalars {
-                safe.append(allowed.contains(scalar) ? Character(scalar) : "-")
-            }
-            stems.insert(safe)
-        }
+        let stems = Set(entryIds.map { $0.sanitizedFileStem(replacingWith: "-") })
         for name in names where stems.contains((name as NSString).deletingPathExtension) {
             try? FileManager.default.removeItem(at: sourceDir.appendingPathComponent(name))
         }
@@ -3132,11 +3120,7 @@ enum BearySyncConflictSnapshotStore {
     /// （与 BearyDraftStore.editCheckpointFileURL 同款消毒口径）。
     private static func fileURL(accountId: Int, entryId: String) -> URL? {
         guard let dir = directoryURL(accountId: accountId), !entryId.isEmpty else { return nil }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        var safeEntryId = ""
-        for scalar in entryId.unicodeScalars {
-            safeEntryId.append(allowed.contains(scalar) ? Character(scalar) : "-")
-        }
+        let safeEntryId = entryId.sanitizedFileStem(replacingWith: "-")
         let url = dir.appendingPathComponent("\(safeEntryId).json")
         let dirPath = dir.standardized.path
         let filePath = url.standardized.path

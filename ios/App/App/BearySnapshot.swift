@@ -153,8 +153,7 @@ enum BearySnapshotCache {
     }
 
     private static func safeEntryId(_ id: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return id.unicodeScalars.map { allowed.contains($0) ? String($0) : "_" }.joined()
+        id.sanitizedFileStem(replacingWith: "_")
     }
 
     private static func baseDirectory() -> URL? {

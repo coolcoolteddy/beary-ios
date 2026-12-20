@@ -754,7 +754,7 @@ final class BearyPublishCenter {
               let posterURL = BearyDraftImageStore.diaryVideoFileURL(for: snapshot.videoLocalFiles[1], accountId: accountId),
               let posterData = try? Data(contentsOf: posterURL), !posterData.isEmpty,
               let posterImage = UIImage(data: posterData),
-              let fileSize = (try? FileManager.default.attributesOfItem(atPath: videoURL.path))?[.size] as? NSNumber,
+              let fileSize = FileManager.default.fileSize(at: videoURL),
               let duration = snapshot.video?.duration ?? snapshot.videoDuration else {
             fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
             return
@@ -768,7 +768,7 @@ final class BearyPublishCenter {
         let mimeType = snapshot.videoLocalFiles[0].hasSuffix(".mov") ? "video/quicktime" : "video/mp4"
         transport.uploadMediaFile(
             fileURL: videoURL, mimeType: mimeType, duration: duration,
-            width: width, height: height, fileSize: fileSize.intValue, posterData: posterData,
+            width: width, height: height, fileSize: Int(fileSize), posterData: posterData,
             resume: BearyMediaResumeState(),
             progress: { _, _ in },
             onResumeState: { _ in },
@@ -1597,8 +1597,8 @@ final class BearyPublishCenter {
 
     private func fileSize(_ url: URL?) -> Int? {
         guard let url = url,
-              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { return nil }
-        return size.intValue
+              let size = FileManager.default.fileSize(at: url) else { return nil }
+        return Int(size)
     }
 
     /// 在途任务（强持有到终态；终态后从 running 摘除即释放）。
@@ -2064,7 +2064,7 @@ extension BearyPublishCenter {
     }
 
     private static func fileSize(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        FileManager.default.fileSize(at: url)
     }
 
     /// 图片加载器取字节（缓存优先、会话 cookie；后台队列上信号量等回包）。

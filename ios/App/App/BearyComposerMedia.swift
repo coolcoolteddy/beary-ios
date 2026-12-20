@@ -360,7 +360,7 @@ extension BearyComposerViewController {
             return
         }
         guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
-            let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            let fileSize = Int(FileManager.default.fileSize(at: url) ?? 0)
             BearyVideoDiary.duration(of: url) { [weak self] result in
                 guard let self = self else {
                     try? FileManager.default.removeItem(at: url)

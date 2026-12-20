@@ -12,11 +12,7 @@ extension BearyDraftStore {
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        var safeEntryId = ""
-        for scalar in entryId.unicodeScalars {
-            safeEntryId.append(allowed.contains(scalar) ? Character(scalar) : "-")
-        }
+        let safeEntryId = entryId.sanitizedFileStem(replacingWith: "-")
         let fileName = "beary_edit_checkpoint_-1_\(safeEntryId).json"
         let url = base.appendingPathComponent(fileName)
         let dirPath = base.standardized.path

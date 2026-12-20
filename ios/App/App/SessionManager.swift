@@ -627,8 +627,7 @@ final class SessionManager {
         var complete = true
         let maxBytes = 32 * 1024 * 1024
         for file in files {
-            let size = (try? fm.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
-            guard let size = size, size.intValue <= maxBytes,
+            guard let size = fm.fileSize(at: file), size <= Int64(maxBytes),
                   let data = try? Data(contentsOf: file) else {
                 complete = false
                 continue
