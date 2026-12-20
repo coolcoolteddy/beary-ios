@@ -520,7 +520,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     private func updatePreferredSheetHeight(extraBottomInset: CGFloat = 0) {
         let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let width = min(max(0, baseWidth - 44), 432)
+        let width = min(max(0, baseWidth - BearySpace.lg * 2), 432)
         let fitting = stackView.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
@@ -528,7 +528,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         )
         let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         // 顶距 lg＋内容＋钮上距 xl＋保存钮高＋钮下距 sm＋底安全区。
-        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
+        let height = fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
         if transitionCoordinator != nil {
             if abs(height - lastPreferredSheetHeight) > 0.5 {
@@ -538,20 +538,20 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             }
             return
         }
-        applySheetHeight(height)
+        applySheetHeight(height, width: baseWidth)
     }
 
-    private func applySheetHeight(_ height: CGFloat) {
+    private func applySheetHeight(_ height: CGFloat, width: CGFloat) {
         guard abs(height - lastPreferredSheetHeight) > 0.5 else { return }
         lastPreferredSheetHeight = height
-        preferredContentSize = CGSize(width: 0, height: height)
+        preferredContentSize = CGSize(width: width, height: height)
         BearySystemSheet.refreshDetentsIfNeeded(for: self)
     }
 
     private func flushPendingSheetHeight() {
         guard let height = pendingSheetHeight else { return }
         pendingSheetHeight = nil
-        applySheetHeight(height)
+        applySheetHeight(height, width: view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view))
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
@@ -1234,7 +1234,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
 
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let width = min(max(0, baseWidth - 44), 432)
+        let width = min(max(0, baseWidth - BearySpace.lg * 2), 432)
         let fitting = stackView.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
@@ -1242,11 +1242,11 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         )
         let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         // 顶距 lg＋内容＋钮上距 xl＋完成钮高＋钮下距 sm＋底安全区。
-        let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
+        let height = fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
         guard abs(height - lastPreferredSheetHeight) > 0.5 else { return }
         lastPreferredSheetHeight = height
-        preferredContentSize = CGSize(width: 0, height: height)
+        preferredContentSize = CGSize(width: baseWidth, height: height)
         BearySystemSheet.refreshDetentsIfNeeded(for: self)
     }
 }

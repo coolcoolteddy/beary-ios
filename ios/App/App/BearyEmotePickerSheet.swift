@@ -579,10 +579,10 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 6
         layout.minimumLineSpacing = 10
-        // D8：底部留白与 @ 选人 Sheet 统一为 14 + 安全区底（BearyComposerPickers
-        // 的 listBottom/bottomPad 同款公式）：collection 底已贴
-        // safeAreaLayoutGuide 底沿，sectionInset.bottom 即为安全区底沿之上的留白。
-        layout.sectionInset = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: 14, right: BearySpace.lg) // beary-lint: allow（bottom 14＝与 @ 选人 Sheet 统一的底部留白公式值，无对应 token）
+        // 底空白统一 24（2026-12-20 高度扫查，原 14＋安全区＝30）：
+        // collection 底已贴 safeAreaLayoutGuide 底沿，sectionInset
+        // .bottom 8＋有效安全区 16＝24。
+        layout.sectionInset = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
         let collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.backgroundColor = .clear

@@ -1,0 +1,183 @@
+import UIKit
+import XCTest
+
+/// 底部 sheet 量高探针（2026-12-20 高度扫查保证不再复发）：
+/// 每种形态按现行约束结构搭最小子树，断言 preferred 合成高与
+/// 内容实测高（各段 fitting＋底空白 24）差 <=2pt。真实 VC 不在
+/// 本 target（依赖链过长），探针测的是共用纯核 BearySheetSizing
+/// ＋各形态的约束形状（spacer 归零、底锚等式、整 view 去双计）。
+final class BearySheetSizingProbeTests: XCTestCase {
+
+    private let width: CGFloat = 390
+    /// 标准底空白：contentBottomPadding 8＋有效安全区 16。
+    private let bottomBlank: CGFloat = 24
+
+    private func fittingHeight(_ view: UIView, width: CGFloat) -> CGFloat {
+        view.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+    }
+
+    private func fixedRow(height: CGFloat) -> UIView {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.heightAnchor.constraint(equalToConstant: height).isActive = true
+        row.setContentHuggingPriority(.required, for: .vertical)
+        row.setContentCompressionResistancePriority(.required, for: .vertical)
+        return row
+    }
+
+    /// 分组卡形态（ConfirmSheet 多操作）：行＋弹性 spacer。
+    /// 在位 fitting 时宿主先被拉到 800 高（present 预排同款），
+    /// spacer 仍须量出 0，卡高只等于行高和。
+    func testGroupedCardSpacerMeasuresZeroInPlace() {
+        let card = UIView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.setContentHuggingPriority(.required, for: .vertical)
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.distribution = .fill
+        card.addSubview(stack)
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        BearySheetSizing.pinSpacerHeightToZeroForFitting(spacer)
+        stack.addArrangedSubview(fixedRow(height: 44))
+        stack.addArrangedSubview(fixedRow(height: 44))
+        stack.addArrangedSubview(spacer)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 800))
+        host.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: host.topAnchor),
+            card.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -16),
+            card.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -bottomBlank),
+        ])
+        host.layoutIfNeeded()
+        XCTAssertGreaterThan(spacer.bounds.height, 100, "extra height should enter spacer in place")
+        let measured = fittingHeight(card, width: width - 32)
+        XCTAssertEqual(measured, 88, accuracy: 2, "spacer must measure zero")
+        // preferred 合成：说明段 66＋卡 88＋底边距 8＋安全区 16。
+        let preferred = BearySheetSizing.composedHeight(
+            fittingHeights: [66, measured], bottomPadding: 8, safeBottom: 16
+        )
+        XCTAssertEqual(preferred, 66 + 88 + bottomBlank, accuracy: 2)
+    }
+
+    /// 单操作／纯菜单形态：滚动内容段＋单钮段，底空白 24。
+    func testSingleActionAndPureMenuHeights() {
+        let single = BearySheetSizing.composedHeight(
+            fittingHeights: [82, 52], bottomPadding: 8, safeBottom: 16
+        )
+        XCTAssertEqual(single, 82 + 52 + bottomBlank, accuracy: 2)
+        let pureMenu = BearySheetSizing.composedHeight(
+            fittingHeights: [30, 88], bottomPadding: 8, safeBottom: 16
+        )
+        XCTAssertEqual(pureMenu, 30 + 88 + bottomBlank, accuracy: 2)
+        // 进场前 extra 与进窗口真实安全区同值，量高一致不跳。
+        let preWindow = BearySheetSizing.composedHeight(
+            fittingHeights: [82, 52], bottomPadding: 8, safeBottom: 0, extraBottomInset: 16
+        )
+        XCTAssertEqual(preWindow, single, accuracy: 2)
+    }
+
+    /// 选择日期形态：标题＋滚轮＋完成钮分段合成，不再整 view
+    /// fitting 后再加 padding+safe 双计。
+    func testDatePickerComposedHeight() {
+        let preferred = BearySheetSizing.composedHeight(
+            fittingHeights: [20, 216, 52],
+            bottomPadding: 30 + 8 + 12 + 8,
+            safeBottom: 16
+        )
+        XCTAssertEqual(preferred, 30 + 20 + 8 + 216 + 12 + 52 + bottomBlank, accuracy: 2)
+    }
+
+    /// 快照列表／预览形态：整 view fitting 已含底边距＋当前
+    /// 安全区，只补差额；四种安全区情形底空白同为 24。
+    func testWholeViewFittingDoesNotDoubleCountSafeArea() {
+        // 内容 200＋底边距 8，fitting 随当前安全区变。
+        let cases: [(safe: CGFloat, extra: CGFloat)] = [
+            (0, 16),   // 进场前，extra 补齐
+            (16, 0),   // 进窗口压区生效
+            (34, 0),   // 压区未生效，减超出
+            (20, 20),  // iPad extra 封顶 16
+        ]
+        for item in cases {
+            let fitting = 200 + 8 + item.safe
+            let preferred = BearySheetSizing.wholeViewHeight(
+                fittingHeight: fitting, safeBottom: item.safe, extraBottomInset: item.extra
+            )
+            XCTAssertEqual(preferred, 200 + bottomBlank, accuracy: 2, "safe=\(item.safe) extra=\(item.extra)")
+        }
+    }
+
+    /// 语音三态形态：隐藏段不占高；录好了有防塌下限，
+    /// 过渡期量到塌陷值也不把 preferred 压到标题一条。
+    func testVoiceStatesAndRecordedFloor() {
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 16 // beary-lint: allow（探针结构间距，模拟语音栈 lg）
+        let title = fixedRow(height: 24)
+        let curve = fixedRow(height: 72)
+        let start = fixedRow(height: 52)
+        let recorded = fixedRow(height: 120)
+        for view in [title, curve, start, recorded] {
+            stack.addArrangedSubview(view)
+        }
+        // 待录：标题＋线＋开始钮。
+        recorded.isHidden = true
+        let idle = fittingHeight(stack, width: width - 48)
+        XCTAssertEqual(idle, 24 + 16 + 72 + 16 + 52, accuracy: 2)
+        // 录好了：标题＋播放卡段（线塌 0 隐藏、开始钮隐藏）。
+        curve.isHidden = true
+        start.isHidden = true
+        recorded.isHidden = false
+        let recordedHeight = fittingHeight(stack, width: width - 48)
+        XCTAssertEqual(recordedHeight, 24 + 16 + 120, accuracy: 2)
+        let preferred = BearySheetSizing.composedHeight(
+            fittingHeights: [recordedHeight],
+            bottomPadding: 32,
+            safeBottom: 16,
+            minimumHeight: 208
+        )
+        XCTAssertEqual(preferred, 24 + recordedHeight + bottomBlank, accuracy: 2)
+        // 过渡塌陷量测（只剩标题）被下限托住，不自锁成一条。
+        let collapsed = BearySheetSizing.composedHeight(
+            fittingHeights: [24],
+            bottomPadding: 32,
+            safeBottom: 16,
+            minimumHeight: 208
+        )
+        XCTAssertEqual(collapsed, 208, accuracy: 2)
+    }
+
+    /// 日记本编辑形态：顶距＋内容＋钮上距＋钮高＋钮下距＋安全区，
+    /// 不再加 safeAreaInsets.top；底空白 24。
+    func testBookEditComposedHeight() {
+        let preferred = BearySheetSizing.composedHeight(
+            fittingHeights: [400],
+            bottomPadding: 16 + 24 + 52 + 8,
+            safeBottom: 16
+        )
+        XCTAssertEqual(preferred, 16 + 400 + 24 + 52 + bottomBlank, accuracy: 2)
+    }
+
+    /// extra 封顶：iPad 窗口安全区原值进场前也不多算。
+    func testExtraBottomInsetCapped() {
+        XCTAssertEqual(BearySheetSizing.bottomSafeAreaInset(safeBottom: 0, extraBottomInset: 34), 16)
+        XCTAssertEqual(BearySheetSizing.bottomSafeAreaInset(safeBottom: 34, extraBottomInset: 0), 16)
+        XCTAssertEqual(BearySheetSizing.bottomSafeAreaInset(safeBottom: 0, extraBottomInset: 0), 0)
+    }
+}

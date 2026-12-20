@@ -697,9 +697,11 @@ enum BearyScrollAnchor {
 enum BearySheetChrome {
     /// 底 sheet 悬浮圆角（2026-12-20 Li 定 C 版，作废同日四角等大
     /// 口径）：留边 floatingMargin，上两角 37、下两角屏幕角减留边
-    /// 同心（iPhone 17 Pro 下角 62－8＝54）。只设系统单值
-    /// preferredCornerRadius＝cornerRadius（上 37），下两角靠系统
-    /// 悬浮同心固定；真机若下角也变 37，回报再定，不自绘补。
+    /// 同心（iPhone 17 Pro 下角 62－8＝54）。150 真机实测系统单值
+    /// preferredCornerRadius 四角全 37；spc.cornerConfiguration
+    /// 经 CI 编译证伪不存在，改 preferredCornerRadius=nil 宿主
+    /// 同心＋presented view 非对称 cornerConfiguration 裁内容
+    /// （见 BearySystemSheet.configure），低版本回落单值；不自绘补。
     /// 小屏／iPad 屏幕角小时上角不大于下角同心值、且不小于 28：
     /// cornerRadius＝min(37, max(屏幕角－8, 28))，SE 方角／iPad
     /// 小角取 28，查不到机型屏幕角回落 38 时取 30。不再自绘 mask
@@ -748,13 +750,14 @@ enum BearySheetChrome {
     /// 公告／输入／表情／定位／柔性更新／LAN 配对同值，统一取本常量。
     static var titleTopInset: CGFloat { grabberTop + grabberHeight + BearySpace.lg }
     /// 列表式底部 sheet 统一间距（2026-11-18 定，时间线筛选 sheet 起，见规范 §1）：
-    /// 行上下内边距 8、顶留白 6、底留白 10、行内元素间距 8、无分隔线。
+    /// 行上下内边距 8、顶留白 6、底留白 8（＋有效安全区 16＝底空白
+    /// 统一 24，2026-12-20 高度扫查）、行内元素间距 8、无分隔线。
     /// 只适用于纯选项列表型 sheet（时间线筛选、标签、快照、上传方式、@ 选人）；
     /// 抓手本身仍走 grabberTop 10 的通用 chrome——列表 sheet 的顶留白 6
     /// 指抓手到 sheet 顶边的距离，调用方按本值约束抓手顶，不改 grabberTop。
     static let listRowVerticalPadding: CGFloat = 8
     static let listTopPadding: CGFloat = 6
-    static let listBottomPadding: CGFloat = 10
+    static let listBottomPadding: CGFloat = 8
     static let listRowElementSpacing: CGFloat = 8
     /// 列表行最小高两档（2026-12-15 界面不一致第四组统一）：单行 44
     /// （标签／呼出菜单）、标题＋副行两行 56（地点／模板）；均为最小高，
@@ -763,9 +766,10 @@ enum BearySheetChrome {
     static let listRowMinHeight: CGFloat = 44
     static let listRowTwoLineMinHeight: CGFloat = 56
 
-    /// 旧入口保留（内容 VC viewDidLoad 调用）：圆角已改系统单值
-    /// preferredCornerRadius 上 37（BearySystemSheet.configure
-    /// 设），此处只统一面板底色，不再装自绘 mask。
+    /// 旧入口保留（内容 VC viewDidLoad 调用）：圆角由系统
+    /// cornerConfiguration／preferredCornerRadius 定
+    /// （BearySystemSheet.configure 设），此处只统一面板底色，
+    /// 不再装自绘 mask。
     static func applyTopCorners(to view: UIView) {
         view.backgroundColor = BearyColors.sheetBackground
     }

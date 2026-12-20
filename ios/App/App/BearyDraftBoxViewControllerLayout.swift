@@ -229,16 +229,13 @@ extension BearyDraftBoxViewController {
     }
 
     func updateBottomSpacer() {
-        // 底部留白取 spacer 16 与安全区处置的较大者，不相加防虚胖：
-        // 悬浮卡底边距屏底 floatingMargin（8），窗口安全区 34 的机型
-        // 需卡内 26 才能让末行下沿落在指示区上沿之外（8+26=34），
-        // 多条滚到底末行与垃圾桶热区不压 Home Indicator 区；
-        // 无指示区/iPad 安全区为 0 时回落 16，与其他 sheet 的
-        // floatingBottomSafeArea 口径一致。单条量高含此 spacer，
-        // detent 随之贴合，不另加一份。
+        // 底空白统一 24（2026-12-20 高度扫查，原卡内 26＋卡外 8）：
+        // 有指示区机型卡内 spacer 24，与其他 sheet 底空白同口径；
+        // 无指示区/iPad 安全区为 0 时回落 16，与 floatingBottom
+        // SafeArea 口径一致。单条量高含此 spacer，detent 随之
+        // 贴合，不另加一份。
         let windowSafeBottom = view.window?.safeAreaInsets.bottom ?? 0
-        let height = max(BearySystemSheet.floatingBottomSafeArea,
-                         windowSafeBottom - BearySheetChrome.floatingMargin)
+        let height = windowSafeBottom > 0 ? BearySpace.xxl : BearySystemSheet.floatingBottomSafeArea
         if let spacerConstraint = bottomSpacerHeight {
             if abs(spacerConstraint.constant - height) > 0.5 {
                 spacerConstraint.constant = height

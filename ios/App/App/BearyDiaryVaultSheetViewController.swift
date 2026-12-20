@@ -168,7 +168,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySheetChrome.titleTopInset),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.sm),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2),
@@ -312,7 +312,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         // 底安全区封顶悬浮口径（2026-12-20 全 App 修：压区未生效时
         // 安全区仍为 34，照单全收内容下多约 18 空白）。
-        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.lg
+        // 底空白统一 24：底距 sm 8＋有效安全区 16（原 lg 16＋16＝32）。
+        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.sm
             + BearySystemSheet.bottomSafeAreaInset(safeBottom: safeBottom)
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom

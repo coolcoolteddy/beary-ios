@@ -1,0 +1,71 @@
+import UIKit
+
+/// 底部 sheet 量高纯核（2026-12-20 高度扫查轻修）：安全区只计一次、
+/// extra 封顶、整 view fitting 去双计、弹性 spacer 量高时归零，
+/// 收一处供 BearySystemSheet 与各页共用，并编入 BearyCoreTests
+/// 做量高探针断言（每形态 preferred 与内容实测差 <=2pt）。
+/// 本文件只依赖 UIKit，不引用 App 其他类型，免测试 target 拉全链。
+enum BearySheetSizing {
+
+    /// 悬浮卡片内有效安全区底（口径见 BearySystemSheet）。
+    static let floatingBottomSafeArea: CGFloat = 16
+
+    /// 量高底安全区只计一次：真实安全区与进场前 extra 是同一份的
+    /// 进场前／后写法，取大不相加；两边都封顶 floatingBottomSafeArea
+    /// ——压区未生效时真实安全区仍为窗口值（34）不多算，iPad 进场前
+    /// extra 传窗口安全区原值也不多算，进场前后量高一致。
+    static func bottomSafeAreaInset(safeBottom: CGFloat, extraBottomInset: CGFloat = 0) -> CGFloat {
+        max(min(safeBottom, floatingBottomSafeArea), min(extraBottomInset, floatingBottomSafeArea))
+    }
+
+    /// 分段量高合成：各段 fitting 高逐段 ceil 相加＋底边距＋底安全区
+    /// （只计一次）；includesBottomSafeArea=false 只给内容底距已含在
+    /// fitting 里的 sheet。minimumHeight 给状态过渡期防塌陷下限
+    /// （语音录好了），正常内容高超过下限时以下限不生效。
+    static func composedHeight(
+        fittingHeights: [CGFloat],
+        bottomPadding: CGFloat,
+        safeBottom: CGFloat,
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0
+    ) -> CGFloat {
+        var height: CGFloat = 0
+        for fittingHeight in fittingHeights {
+            height += ceil(fittingHeight)
+        }
+        height += bottomPadding
+        if includesBottomSafeArea {
+            height += bottomSafeAreaInset(safeBottom: safeBottom, extraBottomInset: extraBottomInset)
+        }
+        return max(height, minimumHeight)
+    }
+
+    /// 整 view fitting 去双计：整 view 的底锚已把「底边距＋当前
+    /// 安全区」含进 fitting 高，再加一份 padding+safe 即双计
+    /// （选择日期实测多约 55 的一源）。只补差额：目标安全区
+    /// （封顶口径）减 fitting 已含的当前安全区——进场前安全区 0
+    /// 补 extra、进窗口压区生效补 0、压区未生效（34）减 18、
+    /// iPad 安全区超封顶减超出部分，四种情形底空白同口径。
+    static func wholeViewHeight(
+        fittingHeight: CGFloat,
+        safeBottom: CGFloat,
+        extraBottomInset: CGFloat = 0
+    ) -> CGFloat {
+        ceil(fittingHeight)
+            + bottomSafeAreaInset(safeBottom: safeBottom, extraBottomInset: extraBottomInset)
+            - safeBottom
+    }
+
+    /// 弹性 spacer 量高归零（高度扫查 A 类消欠定核心）：spacer
+    /// hugging=1 本应被 fitting 优先级 50 压到 0，但卡无固有高、
+    /// 在位 fitting 时余高全进 spacer 且自锁。加 height==0
+    /// 优先级 200——高于 fitting 50，量高时 spacer 必为 0；
+    /// 低于行内容与底锚等式（900），detent 真偏高时先断本条、
+    /// 余高仍进 spacer，行高与组间隙不动。
+    static func pinSpacerHeightToZeroForFitting(_ spacer: UIView) {
+        let zeroHeight = spacer.heightAnchor.constraint(equalToConstant: 0)
+        zeroHeight.priority = UILayoutPriority(rawValue: 200)
+        zeroHeight.isActive = true
+    }
+}

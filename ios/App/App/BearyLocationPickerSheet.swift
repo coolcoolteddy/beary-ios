@@ -232,7 +232,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             contentStack.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
             contentStack.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16),
+            contentStack.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.xxl),
             listAreaHeight,
 
             currentPinView.leadingAnchor.constraint(equalTo: currentCard.leadingAnchor, constant: 16),
@@ -283,10 +283,9 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     }
 
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（系统 sheet
-    /// 封顶 88%）。滚动区底钉 view.bottom、内容底距 16 已含在
-    /// scrollContentView fitting 里，量高不再加底安全区（2026-12-20
-    /// 全 App 修：此前又加一份，内容下恒定多 16 空白）；extra 只作
-    /// 协议兼容，不叠加。
+    /// 封顶 88%）。滚动区底钉 view.bottom、内容底距 24（底空白统一
+    /// 24，2026-12-20 高度扫查，原 16）已含在 scrollContentView
+    /// fitting 里，量高不再加底安全区；extra 只作协议兼容，不叠加。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         _ = extraBottomInset
         BearySystemSheet.applyFittingContentSize(
