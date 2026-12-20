@@ -111,20 +111,62 @@ enum BearyDiaryAttachmentStore {
         return dir
     }
 
+    /// 同步 id 共享判定（专家审计 09 主要3／20 一般5）：entryId／
+    /// attachmentId 会进本地路径与云端记录名，远端记录不可信。
+    /// 只认本机实际生成的 id 形状（数字、UUID、sample-1 一类
+    /// 字母数字与 ._-），拒绝 /、..、首点与控制字符——路径穿越
+    /// 在拼路径之前就挡掉，不靠各调用方自觉。
+    static func isValidSyncId(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 128,
+              !id.hasPrefix("."), !id.contains("..") else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            CharacterSet.alphanumerics.contains(scalar)
+                || scalar == "." || scalar == "_" || scalar == "-"
+        }
+    }
+
+    /// 远端附件记录整条校验：id 合法、活项 storedName 合白名单
+    /// 形状、哈希为 sha256 hex、大小非负。任一不合整条丢弃，
+    /// 不写 meta、不记墓碑、也不随合并集再传播给对端。
+    static func isValidSyncRecord(_ record: BearyAttachmentSyncRecord) -> Bool {
+        guard isValidSyncId(record.attachmentId),
+              isValidSyncId(record.entryId),
+              record.size >= 0 else { return false }
+        if record.deleted == 0 {
+            guard isValidStoredNameShape(record.storedName),
+                  record.contentHash.count == 64,
+                  record.contentHash.allSatisfy({ $0.isHexDigit })
+            else { return false }
+        } else if !record.storedName.isEmpty {
+            guard isValidStoredNameShape(record.storedName) else { return false }
+        }
+        return true
+    }
+
     /// 单篇日记的附件目录（根目录/<entryId>/；不存在时不建，由写入方建）。
+    /// entryId 先过 isValidSyncId，再 standardized 前缀复核，双重兜底。
     static func entryDirectory(entryId: String, accountId: Int?) -> URL? {
-        guard let root = entryRootDirectory(forAccount: accountId), !entryId.isEmpty else { return nil }
-        return root.appendingPathComponent(entryId, isDirectory: true)
+        guard let root = entryRootDirectory(forAccount: accountId),
+              isValidSyncId(entryId) else { return nil }
+        let dir = root.appendingPathComponent(entryId, isDirectory: true)
+        guard dir.standardized.path.hasPrefix(root.standardized.path + "/")
+        else { return nil }
+        return dir
     }
 
     /// 磁盘文件名白名单：UUID + 允许的扩展名；其余（含 ../、/ 等路径穿越名）一律拒绝。
     /// 另校验最终路径仍在所属目录内（standardized 前缀比对），双重兜底。
-    static func isAllowedStoredName(_ name: String, in directory: URL) -> Bool {
+    /// storedName 形状白名单（无目录上下文时用，如远端记录校验）。
+    static func isValidStoredNameShape(_ name: String) -> Bool {
         guard !name.contains("/") else { return false }
         let ext = (name as NSString).pathExtension.lowercased()
         guard allowedExtensions.contains(ext) else { return false }
         let stem = (name as NSString).deletingPathExtension
-        guard UUID(uuidString: stem) != nil else { return false }
+        return UUID(uuidString: stem) != nil
+    }
+
+    static func isAllowedStoredName(_ name: String, in directory: URL) -> Bool {
+        guard isValidStoredNameShape(name) else { return false }
         let url = directory.appendingPathComponent(name)
         let dirPath = directory.standardized.path
         let filePath = url.standardized.path
@@ -584,6 +626,8 @@ enum BearyDiaryAttachmentStore {
 
     static func recordAttachmentTombstone(
         _ item: BearyDiaryAttachment, entryId: String) {
+        // 非法 id 不记墓碑：墓碑会同步传播，毒记录不进表。
+        guard isValidSyncId(item.id), isValidSyncId(entryId) else { return }
         // 读-改-写全程同一把锁：并发删除各读旧快照再写回
         // 会互相覆盖丢墓碑，已删附件同步后复活。
         tombstoneLock.lock()
@@ -621,7 +665,7 @@ enum BearyDiaryAttachmentStore {
         if let root = entryRootDirectory(forAccount: accountId),
            let entryIds = try? FileManager.default
             .contentsOfDirectory(atPath: root.path) {
-            for entryId in entryIds where !excludedEntryIds.contains(entryId) {
+            for entryId in entryIds where isValidSyncId(entryId) && !excludedEntryIds.contains(entryId) {
                 let items = entryAttachments(
                     entryId: entryId, accountId: accountId)
                 guard !items.isEmpty else { continue }
@@ -646,7 +690,7 @@ enum BearyDiaryAttachmentStore {
             }
         }
         records += attachmentTombstones()
-            .filter { !excludedEntryIds.contains($0.entryId) }
+            .filter { isValidSyncRecord($0) && !excludedEntryIds.contains($0.entryId) }
         return BearyAttachmentSyncRecord.merge(local: records, remote: [])
     }
 
@@ -665,7 +709,8 @@ enum BearyDiaryAttachmentStore {
             accountId: accountId, excludedEntryIds: excludedEntryIds)
         let merged = BearyAttachmentSyncRecord.merge(
             local: local, remote: remote.filter {
-                !excludedEntryIds.contains($0.entryId)
+                isValidSyncRecord($0)
+                    && !excludedEntryIds.contains($0.entryId)
             })
         // 墓碑表全量覆盖时保留排除篇的本地墓碑：它们不
         // 外发但永不清理，删了取消排除后远端附件会复活。
