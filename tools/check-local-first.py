@@ -49,7 +49,7 @@ REGISTERED_PREFIXES = (
 ALLOWED_HOSTS = {
     "teddyhn.com", "api.teddyhn.com", "hibeary.me",
     "api.open-meteo.com", "open-meteo.com",
-    "apple.com", "www.apple.com", "apps.apple.com",
+    "apple.com", "www.apple.com", "apps.apple.com", "testflight.apple.com",
     "icloud.com",
 }
 GATE_TOKENS = ("allowsBearyServerSync", "pastSelfAllowsServerSync",

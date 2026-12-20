@@ -65,12 +65,12 @@ enum BearyLocalizedDate {
         TimeZone(identifier: "Asia/Shanghai") ?? gmt8
     }
 
-    /// 一周首日（1=周日 … 7=周六），跟 region 走：语言行
-    /// “中国大陆”固定周一（2）；否则取设备日历的首日（美国 1=周日，
-    /// 欧洲多数地区 2=周一）。只影响时间线周条／月历的列对齐，不动时区口径。
+    /// 一周首日（1=周日 … 7=周六），跟系统地区走，不受语言档影响
+    /// （本地化规范 §五：中国大陆档下也不固定周一）。取设备日历的
+    /// 首日（美国 1=周日，欧洲多数地区 2=周一）。只影响时间线周条／
+    /// 月历的列对齐，不动时区口径。
     static var firstWeekday: Int {
-        if BearyAppLanguage.mode == .mainland { return 2 }
-        return Calendar.current.firstWeekday
+        Calendar.current.firstWeekday
     }
 
     /// 星期单字头（veryShortWeekdaySymbols），按首日起排，供月历表头用：
