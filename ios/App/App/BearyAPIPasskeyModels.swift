@@ -24,7 +24,7 @@ struct PasskeyRegistration {
 
 /// Passkey 登录 options 回包（POST /api/account/passkey/login-options）。
 /// challenge 与凭证 id 一律 base64url，调用方先解成 Data 再喂给平台验证器。
-struct PasskeyLoginOptionsResponse: Decodable {
+struct PasskeyLoginOptionsResponse: BearyOKEnvelope {
     var ok: Bool?
     var options: PasskeyLoginOptions?
     var error: String?
@@ -46,7 +46,7 @@ struct PasskeyCredentialDescriptor: Decodable {
 }
 
 /// Passkey 注册 options 回包（POST /api/account/passkey/register-options）。
-struct PasskeyRegisterOptionsResponse: Decodable {
+struct PasskeyRegisterOptionsResponse: BearyOKEnvelope {
     var ok: Bool?
     var options: PasskeyRegisterOptions?
     var error: String?
@@ -88,7 +88,7 @@ struct PasskeyAuthenticatorSelection: Decodable {
 }
 
 /// Passkey 注册回包（POST /api/account/passkey/register）。
-struct PasskeyRegisterResponse: Decodable {
+struct PasskeyRegisterResponse: BearyOKEnvelope {
     var ok: Bool?
     var credential: PasskeyCredentialInfo?
     var error: String?
@@ -102,7 +102,7 @@ struct PasskeyCredentialInfo: Decodable {
 }
 
 /// Passkey 列表回包（GET /api/account/passkey/list）。
-struct PasskeyListResponse: Decodable {
+struct PasskeyListResponse: BearyOKEnvelope {
     var ok: Bool?
     var credentials: [PasskeyCredentialItem]?
     var error: String?
@@ -117,7 +117,7 @@ struct PasskeyCredentialItem: Decodable {
 }
 
 /// Passkey 删除回包（POST /api/account/passkey/delete）。
-struct PasskeyDeleteResponse: Decodable {
+struct PasskeyDeleteResponse: BearyOKEnvelope {
     var ok: Bool?
     var error: String?
     var message: String?
