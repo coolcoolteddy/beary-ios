@@ -305,10 +305,12 @@ final class BearyLANRoutingTests: XCTestCase {
             failed.fulfill()
         }
         defer { NotificationCenter.default.removeObserver(observer) }
-        sync.reportLegStarted(.drafts, accountId: accountId, runId: 424242)
+        sync.reportLegStarted(.drafts, accountId: accountId, runId: 424242, roadKind: .iCloud)
         sync.reportLegFinished(.drafts, accountId: accountId, runId: 424242, succeeded: false)
         wait(for: [failed], timeout: 5)
         XCTAssertEqual(sync.publishedSyncStates[accountId], .failed)
+        // iCloud 路的失败不进局域网页快照（2026-12-20 设置未完成误显）。
+        XCTAssertEqual(sync.publishedLANFailedLegTitles[accountId] ?? [], [])
         // 旧轮次迟到成功不把失败改回去。
         sync.reportLegFinished(.drafts, accountId: accountId, runId: 424241, succeeded: true)
         sync.queue.sync {}

@@ -39,16 +39,20 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     /// 状态行直读引擎按账号存的发布快照（游客 -1 单独成键）：守卫后的
     /// currentSyncState 游客永远更新不到、且无账号标记会串号，不再读它。
     /// 还没发布过即 usingLocal，与首启未同步的口径一致。
+    /// 只认走局域网路的腿：组合态不分路，iCloud 路的失败
+    /// （如设置腿）不该在本页显成局域网未完成。
     private var displaySyncState: BearySyncState {
-        BearyEntrySync.shared.publishedSyncStates[viewModel.effectiveAccountId] ?? .usingLocal
+        if !displayFailedLegTitles.isEmpty { return .failed }
+        if !displaySyncingLegTitles.isEmpty { return .syncing }
+        return .usingLocal
     }
 
     private var displayFailedLegTitles: [String] {
-        BearyEntrySync.shared.publishedFailedLegTitles[viewModel.effectiveAccountId] ?? []
+        BearyEntrySync.shared.publishedLANFailedLegTitles[viewModel.effectiveAccountId] ?? []
     }
 
     private var displaySyncingLegTitles: [String] {
-        BearyEntrySync.shared.publishedSyncingLegTitles[viewModel.effectiveAccountId] ?? []
+        BearyEntrySync.shared.publishedLANSyncingLegTitles[viewModel.effectiveAccountId] ?? []
     }
 
     private var displaySyncStartedAt: Date? {
@@ -244,15 +248,14 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         updateSyncElapsedTimer(isSyncing: isEnabled && hasPaired && isSyncing && viewModel.isPeerOnline)
     }
 
-    private func renderStepLabel(isEnabled: Bool, hasPaired: Bool, isSyncing: Bool) {
+    private func renderStepLabel(isEnabled: Bool, hasPaired: Bool, isSyncing _: Bool) {
         let step: Int?
         if !isEnabled {
             step = 1
         } else if !hasPaired {
             step = 2
-        } else if isSyncing {
-            step = 4
         } else {
+            // 同步中不显步号（Li 2026-12-20 定：第 4 步不要）。
             step = nil
         }
         guard let step else { return }

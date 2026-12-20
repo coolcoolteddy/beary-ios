@@ -255,7 +255,7 @@ final class BearySettingsSync {
             self.runCounter += 1
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
-            BearyEntrySync.shared.reportLegStarted(.settings, accountId: userId, runId: runId)
+            BearyEntrySync.shared.reportLegStarted(.settings, accountId: userId, runId: runId, roadKind: road.kind)
             self.runSync(userId: userId, runId: runId, transport: transport)
         }
     }
@@ -396,7 +396,7 @@ final class BearySettingsSync {
                         self.runCounter += 1
                         self.currentRunId = self.runCounter
                         let nextRunId = self.currentRunId
-                        BearyEntrySync.shared.reportLegStarted(.settings, accountId: currentId, runId: nextRunId)
+                        BearyEntrySync.shared.reportLegStarted(.settings, accountId: currentId, runId: nextRunId, roadKind: road.kind)
                         self.runSync(userId: currentId, runId: nextRunId, transport: transport)
                         return
                     }

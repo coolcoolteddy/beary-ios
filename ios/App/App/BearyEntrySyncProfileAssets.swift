@@ -93,7 +93,7 @@ extension BearyEntrySync {
             let epoch = BearySyncRouter.epoch(for: road.kind)
             let identity = BearySyncTaskIdentity(epoch: epoch, generation: self.profileAssetsSyncGeneration)
             self.profileAssetsSyncIdentity[uid] = identity
-            self.noteLegStartedOnQueue(.profileAssets, accountId: uid, runId: identity.generation)
+            self.noteLegStartedOnQueue(.profileAssets, accountId: uid, runId: identity.generation, roadKind: road.kind)
             self.runProfileAssetsLeg(accountId: uid, identity: identity, transportKind: road.kind, transport: road.transport)
         }
     }
