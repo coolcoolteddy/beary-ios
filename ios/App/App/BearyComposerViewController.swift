@@ -615,6 +615,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 草稿创建时取一次、之后全程复用（与 clientReq/draftId 同款“创建时生成”口径）；
     /// 从箱内/恢复打开时取草稿存下的值，无记录的旧草稿为 nil、发布时取设备时区回落。
     var draftTimeZoneName: String?
+    /// 用户在编辑器里选定的日记日期（yyyy-MM-dd，按日记时区计日）；
+    /// nil＝未改（新建按发布当天、编辑按原篇日期）。随草稿／编辑
+    /// 检查点落盘，保存时据此归档（见 currentDiaryDateKey）。
+    var selectedDiaryDate: String? {
+        didSet {
+            // 值未变不增版本：恢复／重置时同值赋值不是用户
+            // 改动，不造假脏。
+            if oldValue != selectedDiaryDate { editorEditVersion += 1 }
+        }
+    }
     /// 当前正在写的草稿篇 id（v3 多槽键）：恢复/从箱打开时取该篇 draftId，
     /// 首次保存时生成；发布成功与丢弃只删这一篇，不碰其他篇。
     var currentDraftId: String?
@@ -844,7 +854,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let identity = BearyGuestPublishPolicy.snapshotIdentity(
             isLoggedIn: SessionManager.shared.isLoggedIn,
             currentAccountId: currentAccountIdForPublish())
-        return PublishSnapshot(
+        var snapshot = PublishSnapshot(
             content: trimmed,
             weather: selectedWeather,
             temperature: selectedTemperature,
@@ -889,6 +899,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             videoFileSize: videoItem?.fileSize ?? 0,
             videoWidth: videoItem?.width ?? 0,
             videoHeight: videoItem?.height ?? 0)
+        // 选了非今天的日期才带 date（发布中心按该日正午盖
+        // createdAt 归档）；选今天／未选不带，仍按发布时间盖戳，
+        // 当天内排序不被正午化打乱。
+        if let selectedDiaryDate = selectedDiaryDate,
+           selectedDiaryDate != diaryTodayKey() {
+            snapshot.date = selectedDiaryDate
+        }
+        return snapshot
     }
     var didAutoFocus = false
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
@@ -1215,6 +1233,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var locationMetaIconCenterYConstraint: NSLayoutConstraint?
     var weatherChipWidthConstraint: NSLayoutConstraint?
     var tagMetaWidthConstraint: NSLayoutConstraint?
+    var dateMetaWidthConstraint: NSLayoutConstraint?
     // C1：已选中项轻量 Chip 行（内容栈底部，定位行下方）：写给一枚，点 chip 打开对应选择条；
     // 天气已移到底部元信息行（见 buildMetaRow），只展示、不可点。
     let selectedChipsRow = UIStackView()
@@ -1228,6 +1247,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 元信息行标签 chip（2026-12-14：标签工具移出工具栏进元信息行，
     /// 无标签显「添加标签」、有标签显首枚 +N，点按弹标签选择器）。
     let tagMetaButton = BearyHit44Button(type: .system)
+    /// 元信息行日期项（专家48第二批第5条，2026-12-20 Li 定 A 版
+    /// 无外框）：行首显本篇日期，点按弹日期选择改日，改完按新
+    /// 日期归档；与位置同款轻量灰字，无底色无边框。
+    let dateMetaButton = BearyHit44Button(type: .system)
     /// 打 # 浮最近标签（2026-12-15 Li 定）：键盘上方浮条装最近标签 chips，
     /// 与删图撤销条同住 transientBarStack（工具栏上方浮层）。
     let tagHashBar = UIView()
