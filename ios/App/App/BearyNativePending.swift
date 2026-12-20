@@ -21,8 +21,10 @@ private enum BearyInflightPersistIO {
     }
 
     static func save<T: Encodable>(_ value: T, name: String, accountId: Int) {
+        // D23：高版本文件只读不写；对象型落盘带 schemaVersion。
         guard let url = fileURL(name: name, accountId: accountId),
-              let data = try? JSONEncoder().encode(value) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(value, encoder: JSONEncoder()) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
@@ -33,7 +35,8 @@ private enum BearyInflightPersistIO {
     }
 
     static func remove(name: String, accountId: Int) {
-        guard let url = fileURL(name: name, accountId: accountId) else { return }
+        guard let url = fileURL(name: name, accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 }

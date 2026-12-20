@@ -124,7 +124,8 @@ enum BearyTranscriptStore {
         guard let url = fileURL(forKey: key, accountId: accountId) else { return false }
         var record = record
         record.updatedAt = Date().timeIntervalSince1970
-        guard let data = try? JSONEncoder().encode(record) else { return false }
+        guard BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
             try data.write(to: url, options: [.atomic])
             return true
@@ -134,7 +135,8 @@ enum BearyTranscriptStore {
     }
 
     static func delete(forKey key: String, accountId: Int?) {
-        guard let url = fileURL(forKey: key, accountId: accountId) else { return }
+        guard let url = fileURL(forKey: key, accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 

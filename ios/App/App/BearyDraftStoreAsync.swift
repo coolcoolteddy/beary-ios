@@ -95,9 +95,13 @@ extension BearyDraftStore {
     /// 个别条目坏、整体仍是合法数组的“部分损坏”由读取侧的部分恢复处理，
     /// 不归清除管——此处只认“整库解不出”。
     private static func isCorruptStoreFile(at url: URL) -> Bool {
+        // D23：高版本文件不是损坏，绝不许清库路径删掉。
         guard let data = try? Data(contentsOf: url),
-              (try? JSONDecoder().decode([BearyDraft].self, from: data)) != nil else {
-            return true
+              BearyStoreSchema.mayWrite(defaultsData: data),
+              BearyStoreSchema.decodeArrayStrict(
+                  BearyDraft.self, from: data, decoder: JSONDecoder()) != nil else {
+            return BearyStoreSchema.mayWrite(
+                defaultsData: try? Data(contentsOf: url))
         }
         return false
     }

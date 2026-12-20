@@ -71,16 +71,16 @@ extension BearyDraftStore {
                     migrated = true
                 } catch {
                     if let data = try? Data(contentsOf: legacyURL),
-                       let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data),
+                       let drafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: data, decoder: JSONDecoder()),
                        saveAll(drafts, forAccount: accountId) {
                         try? FileManager.default.removeItem(at: legacyURL)
                         migrated = true
                     }
                 }
             } else if let legacyData = try? Data(contentsOf: legacyURL),
-                      let legacyDrafts = try? JSONDecoder().decode([BearyDraft].self, from: legacyData),
+                      let legacyDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: legacyData, decoder: JSONDecoder()),
                       let targetData = try? Data(contentsOf: targetURL),
-                      let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData),
+                      let targetDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: targetData, decoder: JSONDecoder()),
                       saveAll(mergedDrafts(target: targetDrafts, incoming: legacyDrafts), forAccount: accountId) {
                 // 目标已有草稿时旧全局文件此前 stranded 不动、永不并入；
                 // 与游客桶同口径并集＋冲突副本，写成才删旧源。
@@ -165,13 +165,13 @@ extension BearyDraftStore {
         var ok = true
         if FileManager.default.fileExists(atPath: sourceURL.path) {
             guard let sourceData = try? Data(contentsOf: sourceURL),
-                  let sourceDrafts = try? JSONDecoder().decode([BearyDraft].self, from: sourceData) else { return false }
+                  let sourceDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: sourceData, decoder: JSONDecoder()) else { return false }
             if !sourceDrafts.isEmpty {
                 var targetDrafts: [BearyDraft] = []
                 if let targetURL = fileURL(for: SessionManager.localAccountId),
                    FileManager.default.fileExists(atPath: targetURL.path) {
                     guard let targetData = try? Data(contentsOf: targetURL),
-                          let decoded = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+                          let decoded = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: targetData, decoder: JSONDecoder()) else { return false }
                     targetDrafts = decoded
                 }
                 guard saveAll(mergedDrafts(target: targetDrafts, incoming: sourceDrafts),
@@ -211,7 +211,7 @@ extension BearyDraftStore {
               FileManager.default.fileExists(atPath: localURL.path),
               let targetURL = fileURL(for: accountId) else { return false }
         guard let localData = try? Data(contentsOf: localURL),
-              let localDrafts = try? JSONDecoder().decode([BearyDraft].self, from: localData),
+              let localDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: localData, decoder: JSONDecoder()),
               !localDrafts.isEmpty else { return false }
         if !FileManager.default.fileExists(atPath: targetURL.path) {
             do {
@@ -222,7 +222,7 @@ extension BearyDraftStore {
             } catch {
                 // 移入失败时回落到解码合并（目标可能刚被并发写出）。
                 guard let targetData = try? Data(contentsOf: targetURL),
-                      let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+                      let targetDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: targetData, decoder: JSONDecoder()) else { return false }
                 guard saveAll(mergedDrafts(target: targetDrafts, incoming: localDrafts), forAccount: accountId) else { return false }
                 noteCommittedWrite()
                 try? FileManager.default.removeItem(at: localURL)
@@ -231,7 +231,7 @@ extension BearyDraftStore {
             }
         }
         guard let targetData = try? Data(contentsOf: targetURL),
-              let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+              let targetDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: targetData, decoder: JSONDecoder()) else { return false }
         guard saveAll(mergedDrafts(target: targetDrafts, incoming: localDrafts), forAccount: accountId) else { return false }
         noteCommittedWrite()
         try? FileManager.default.removeItem(at: localURL)

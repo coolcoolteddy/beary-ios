@@ -632,6 +632,8 @@ enum BearyProfileAssetsStore {
             return .empty
         }
         guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else {
+            // D23：高版本解不出不隔离、不自愈覆盖，原值保留只读。
+            if BearyStoreSchema.isNewerThanSupported(data) { return nil }
             BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
             guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
                 (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
@@ -665,8 +667,10 @@ enum BearyProfileAssetsStore {
     /// 本次写入（回 false），不整表覆盖；写成功后存 last-good。
     @discardableResult
     private static func save(_ set: BearyProfileAssetsSet, accountId: Int) -> Bool {
-        guard let data = try? JSONEncoder().encode(set) else { return false }
         let storeKey = key(accountId: accountId)
+        // D23：高版本评论/批注/头像集只读不写（先于损坏守卫判）。
+        guard BearyStoreSchema.mayWrite(defaultsData: UserDefaults.standard.data(forKey: storeKey)),
+              let data = BearyStoreSchema.encodeObject(set, encoder: JSONEncoder()) else { return false }
         guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(forKey: storeKey, validate: {
             (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
         }) else { return false }

@@ -57,7 +57,9 @@ enum BearySyncStateStore {
     static func save(stateURL: URL?, status: String, itemCount: Int) -> Bool {
         guard let url = stateURL else { return false }
         let state = BearySyncStateRecord(status: status, updatedAt: Date().timeIntervalSince1970, itemCount: itemCount)
-        guard let data = encodeShared(state) else { return false }
+        // D23：高版本状态文件只读不写，不剥未知字段覆盖。
+        guard BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(state, encoder: sharedEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -194,7 +196,29 @@ enum BearyEntrySyncStore {
         guard let dir = directory else { return nil }
         let url = dir.appendingPathComponent("\(dayKey).json")
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? BearyJSON.decoder.decode([Entry].self, from: data)
+        // D23：逐条容错——一条坏记录只隔离该条原始 JSON
+        // （同目录 .bad-<哈希>.json），其余照常读；全条皆坏
+        // 才按整日损坏回 nil（调用方走 .bak 回落／修复口径）。
+        guard let decoded = BearyStoreSchema.decodeArray(
+            Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+        if !decoded.badRawItems.isEmpty {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
+            if decoded.items.isEmpty { return nil }
+        }
+        return decoded.items
+    }
+
+    /// D23：活盘任一日文件（或完整性标记）版本高于当前版时整盘只读：
+    /// 换盘／清理类整盘写一律拒绝，原文件原样保留等升级。
+    private static func liveArchiveIsNewerSchema(accountId: Int) -> Bool {
+        if let markerURL = completionMarkerURL(accountId: accountId),
+           !BearyStoreSchema.mayWrite(to: markerURL) { return true }
+        guard let dir = accountDir(accountId: accountId) else { return false }
+        for dayKey in dayKeys(in: dir) {
+            if !BearyStoreSchema.mayWrite(
+                to: dir.appendingPathComponent("\(dayKey).json")) { return true }
+        }
+        return false
     }
 
     /// 读某日落盘：命中返回数组（含空数组文件），缺失/损坏返回 nil（调用方走网络）。
@@ -524,7 +548,9 @@ enum BearyEntrySyncStore {
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
     static func saveDay(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
-        guard dayFileURL(accountId: accountId, dayKey: dayKey) != nil else { return false }
+        guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
+        // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
+        guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
         let oldEntries = loadDay(accountId: accountId, dayKey: dayKey)
         let oldCount = oldEntries?.count ?? 0
         // 只留本机是纯本地标记（服务端没有这列）：入盘版 deviceOnly 为 nil
@@ -692,7 +718,7 @@ enum BearyEntrySyncStore {
     /// 标记只在发布成功后由 commitFullSync / finishDiaryRun 统一写）。
     private static func saveDayToDirectory(dayKey: String, entries: [Entry], directory: URL?) -> Bool {
         guard let dir = directory else { return false }
-        guard let data = try? BearyJSON.encoder.encode(entries) else { return false }
+        guard let data = BearyStoreSchema.encodeArray(entries, encoder: BearyJSON.encoder) else { return false }
         let url = dir.appendingPathComponent("\(dayKey).json")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -803,7 +829,8 @@ enum BearyEntrySyncStore {
             entryCount: entryCount,
             syncedAtMs: Date.nowMs
         )
-        guard let data = encodePlain(marker) else { return false }
+        guard BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -816,6 +843,8 @@ enum BearyEntrySyncStore {
     /// 删完整性标记（收尾任一步失败时调；半截盘不认完整）。
     static func removeCompletion(accountId: Int) {
         guard let url = completionMarkerURL(accountId: accountId) else { return }
+        // D23：高版本标记不删（只读不写含删除）。
+        guard BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -827,7 +856,8 @@ enum BearyEntrySyncStore {
         marker.entryCount = max(0, marker.entryCount + delta)
         marker.syncedAtMs = Date.nowMs
         guard let url = completionMarkerURL(accountId: accountId),
-              let data = encodePlain(marker) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return }
         do {
             try data.write(to: url, options: .atomic)
         } catch {
@@ -903,7 +933,9 @@ enum BearyEntrySyncStore {
         defer { revisionLock.unlock() }
         let next = max(archiveRevision(accountId: accountId) + 1, Int(Date().timeIntervalSince1970 * 1000))
         guard let url = revisionMarkerURL(accountId: accountId),
-              let data = encodePlain(ArchiveRevision(revision: next)) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(
+                ArchiveRevision(revision: next), encoder: sharedPlainEncoder) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try data.write(to: url, options: .atomic)
@@ -960,6 +992,8 @@ enum BearyEntrySyncStore {
     /// 标记只在换盘成功后写（总数 = 本批总篇数），失败时删标记。
     @discardableResult
     static func commitFullSync(accountId: Int, grouped: [String: [Entry]]) -> Bool {
+        // D23：活盘是高版本写的整盘只读，不换盘、不删标记。
+        guard !liveArchiveIsNewerSchema(accountId: accountId) else { return false }
         recoverIfNeeded(accountId: accountId)
         guard let liveDir = accountDir(accountId: accountId),
               let staging = stagingDir(accountId: accountId),
@@ -1415,6 +1449,8 @@ enum BearyEntrySyncStore {
     static func finalizeDay(accountId: Int, dayKey: String, entryIds: Set<String>, preservedIds: Set<String> = []) -> Bool {
         guard let url = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         if entryIds.isEmpty && preservedIds.isEmpty {
+            // D23：高版本日文件不删。
+            guard BearyStoreSchema.mayWrite(to: url) else { return false }
             if FileManager.default.fileExists(atPath: url.path) {
                 do { try FileManager.default.removeItem(at: url) } catch { return false }
                 // 空日文件删了：活盘内容变了，记一次修订号。
@@ -1473,6 +1509,11 @@ enum BearyEntrySyncStore {
                     }
                     continue
                 }
+            }
+            // D23：高版本日文件不删，记失败下次重跑（等升级）。
+            guard BearyStoreSchema.mayWrite(to: dir.appendingPathComponent(name)) else {
+                ok = false
+                continue
             }
             do {
                 try FileManager.default.removeItem(at: dir.appendingPathComponent(name))
@@ -1900,7 +1941,8 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func saveDiaryProgress(accountId: Int, progress: DiarySyncProgress) -> Bool {
         guard let url = diaryProgressURL(accountId: accountId),
-              let data = encodePlain(progress) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -1909,7 +1951,8 @@ enum BearyEntrySyncStore {
     }
 
     static func clearDiaryProgress(accountId: Int) {
-        guard let url = diaryProgressURL(accountId: accountId) else { return }
+        guard let url = diaryProgressURL(accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -1946,15 +1989,21 @@ enum BearyEntrySyncStore {
     static func loadPendingPublishRefetch(accountId: Int) -> [PendingPublishRefetch] {
         guard let url = publishRefetchURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let items = decodePlain([PendingPublishRefetch].self, from: data) else { return [] }
-        return items
+              let decoded = BearyStoreSchema.decodeArray(
+                PendingPublishRefetch.self, from: data, decoder: sharedPlainDecoder)
+        else { return [] }
+        if !decoded.badRawItems.isEmpty {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
+        }
+        return decoded.items
     }
 
     /// 存发布后补拉待办（空数组即清待办；写失败返回 false）。
     @discardableResult
     static func savePendingPublishRefetch(accountId: Int, items: [PendingPublishRefetch]) -> Bool {
         guard let url = publishRefetchURL(accountId: accountId),
-              let data = encodePlain(items) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -2448,7 +2497,8 @@ enum BearyEntrySyncStore {
                 }
             }
             checkpoint.accountId = targetAccountId
-            guard let encoded = try? JSONEncoder().encode(checkpoint) else {
+            guard BearyStoreSchema.mayWrite(to: targetURL),
+                  let encoded = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else {
                 ok = false
                 continue
             }
@@ -2630,9 +2680,10 @@ enum BearyEntrySyncStore {
     }
 
     private static func saveSingleBucketReport(_ report: SingleBucketMigrationReport) {
-        if let data = try? JSONEncoder().encode(report) {
-            UserDefaults.standard.set(data, forKey: singleBucketReportKey)
-        }
+        guard BearyStoreSchema.mayWrite(
+            defaultsData: UserDefaults.standard.data(forKey: singleBucketReportKey)),
+              let data = BearyStoreSchema.encodeObject(report, encoder: JSONEncoder()) else { return }
+        UserDefaults.standard.set(data, forKey: singleBucketReportKey)
     }
 
     /// 单个存量账号桶并入单桶。任一步失败整桶判负、源保留重试。
@@ -2876,11 +2927,16 @@ enum BearyEntrySyncStore {
     private static func mergeLegacyPastSelf(from sourceAccountId: Int) -> Bool {
         let sourceKey = "beary.pastSelf.v1.\(sourceAccountId)"
         guard let sourceData = UserDefaults.standard.data(forKey: sourceKey) else { return true }
-        guard let source = try? JSONDecoder().decode([PastSelfMessage].self, from: sourceData) else { return false }
+        guard let source = BearyStoreSchema.decodeArrayStrict(
+            PastSelfMessage.self, from: sourceData, decoder: JSONDecoder())
+        else { return false }
         let targetKey = "beary.pastSelf.v1.\(localBucketAccountId)"
         var target: [PastSelfMessage] = []
         if let targetData = UserDefaults.standard.data(forKey: targetKey) {
-            guard let decoded = try? JSONDecoder().decode([PastSelfMessage].self, from: targetData) else { return false }
+            guard BearyStoreSchema.mayWrite(defaultsData: targetData),
+                  let decoded = BearyStoreSchema.decodeArray(
+                    PastSelfMessage.self, from: targetData, decoder: JSONDecoder())?.items
+            else { return false }
             target = decoded
         }
         var byId: [String: PastSelfMessage] = [:]
@@ -2895,7 +2951,7 @@ enum BearyEntrySyncStore {
             }
         }
         let merged = byId.values.sorted { $0.createdAtMs < $1.createdAtMs }
-        guard let data = try? JSONEncoder().encode(merged) else { return false }
+        guard let data = BearyStoreSchema.encodeArray(merged, encoder: JSONEncoder()) else { return false }
         UserDefaults.standard.set(data, forKey: targetKey)
         return UserDefaults.standard.data(forKey: targetKey) == data
     }
@@ -2935,7 +2991,8 @@ enum BearyEntrySyncStore {
                 }
             }
             checkpoint.accountId = localBucketAccountId
-            guard let encoded = try? JSONEncoder().encode(checkpoint) else {
+            guard BearyStoreSchema.mayWrite(to: targetURL),
+                  let encoded = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else {
                 ok = false
                 continue
             }
@@ -3028,17 +3085,14 @@ enum BearySyncConflictSnapshotStore {
     /// 读改写不互相覆盖、不复活已删文件（Muse 核对 P0-4）。
     private static let queue = DispatchQueue(label: "beary.sync.conflict-snapshots")
 
-    /// 容错解码：单个元素损坏只丢该条，不整文件作废（入口不因坏元素误藏）。
-    private struct FailableSnapshot: Decodable {
-        let value: BearyEntrySnapshot?
-        init(from decoder: Decoder) throws {
-            value = try? BearyEntrySnapshot(from: decoder)
+    private static func decodeSnapshots(_ data: Data, beside url: URL? = nil) -> [BearyEntrySnapshot] {
+        // D23：信封／裸数组兼容＋逐条容错，坏条原始 JSON 隔离保留。
+        guard let decoded = BearyStoreSchema.decodeArray(
+            BearyEntrySnapshot.self, from: data, decoder: BearyJSON.decoder) else { return [] }
+        if !decoded.badRawItems.isEmpty, let url {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
         }
-    }
-
-    private static func decodeSnapshots(_ data: Data) -> [BearyEntrySnapshot] {
-        guard let wrapped = try? BearyJSON.decoder.decode([FailableSnapshot].self, from: data) else { return [] }
-        return wrapped.compactMap { $0.value }
+        return decoded.items
     }
 
     private static func directoryURL(accountId: Int) -> URL? {
@@ -3087,7 +3141,8 @@ enum BearySyncConflictSnapshotStore {
         if snapshots.count > maxSnapshotsPerEntry {
             snapshots.removeLast(snapshots.count - maxSnapshotsPerEntry)
         }
-        guard let data = try? BearyJSON.encoder.encode(snapshots) else { return false }
+        guard BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(snapshots, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -3105,7 +3160,7 @@ enum BearySyncConflictSnapshotStore {
     private static func loadConflictSnapshotsLocked(accountId: Int, entryId: String) -> [BearyEntrySnapshot] {
         guard let url = fileURL(accountId: accountId, entryId: entryId),
               let data = try? Data(contentsOf: url) else { return [] }
-        return decodeSnapshots(data).sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        return decodeSnapshots(data, beside: url).sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
     }
 
     /// 读该账号全部冲突副本（枚举目录每篇一文件，合并后 created_at 倒序；
@@ -3117,7 +3172,7 @@ enum BearySyncConflictSnapshotStore {
             var all: [BearyEntrySnapshot] = []
             for name in names where name.hasSuffix(".json") {
                 guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { continue }
-                all.append(contentsOf: decodeSnapshots(data))
+                all.append(contentsOf: decodeSnapshots(data, beside: dir.appendingPathComponent(name)))
             }
             return all.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         }
@@ -3135,11 +3190,13 @@ enum BearySyncConflictSnapshotStore {
                 $0.createdAt == snapshot.createdAt && $0.content == snapshot.content && $0.title == snapshot.title
             }) else { return true }
             snapshots.remove(at: index)
+            guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 if snapshots.isEmpty {
                     try FileManager.default.removeItem(at: url)
                 } else {
-                    let data = try BearyJSON.encoder.encode(snapshots)
+                    guard let data = BearyStoreSchema.encodeArray(
+                        snapshots, encoder: BearyJSON.encoder) else { return false }
                     try data.write(to: url, options: .atomic)
                 }
                 return true
@@ -3157,6 +3214,7 @@ enum BearySyncConflictSnapshotStore {
 
     private static func clearConflictSnapshotsLocked(accountId: Int, entryId: String) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
+        guard BearyStoreSchema.mayWrite(to: url) else { return false }
         guard FileManager.default.fileExists(atPath: url.path) else { return true }
         do {
             try FileManager.default.removeItem(at: url)
@@ -3190,7 +3248,8 @@ enum BearySyncConflictSnapshotStore {
         for name in names where name.hasSuffix(".json") {
             let sourceURL = sourceDir.appendingPathComponent(name)
             guard let data = try? Data(contentsOf: sourceURL),
-                  let sourceSnapshots = try? BearyJSON.decoder.decode([BearyEntrySnapshot].self, from: data) else {
+                  let sourceSnapshots = BearyStoreSchema.decodeArray(
+                    BearyEntrySnapshot.self, from: data, decoder: BearyJSON.decoder)?.items else {
                 ok = false
                 continue
             }
@@ -3205,7 +3264,8 @@ enum BearySyncConflictSnapshotStore {
             }
             merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             guard let targetURL = fileURL(accountId: BearyEntrySyncStore.localBucketAccountId, entryId: entryId),
-                  let encoded = try? BearyJSON.encoder.encode(merged) else {
+                  BearyStoreSchema.mayWrite(to: targetURL),
+                  let encoded = BearyStoreSchema.encodeArray(merged, encoder: BearyJSON.encoder) else {
                 ok = false
                 continue
             }
@@ -3232,8 +3292,8 @@ enum BearySyncConflictSnapshotStore {
         for name in names where name.hasSuffix(".json") {
             let sourceURL = guestDir.appendingPathComponent(name)
             guard let data = try? Data(contentsOf: sourceURL),
-                  let guestSnapshots = try? BearyJSON.decoder.decode(
-                    [BearyEntrySnapshot].self, from: data) else {
+                  let guestSnapshots = BearyStoreSchema.decodeArray(
+                    BearyEntrySnapshot.self, from: data, decoder: BearyJSON.decoder)?.items else {
                 ok = false
                 continue
             }
@@ -3254,7 +3314,8 @@ enum BearySyncConflictSnapshotStore {
             }
             merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             guard let targetURL = fileURL(accountId: targetAccountId, entryId: entryId),
-                  let encoded = try? BearyJSON.encoder.encode(merged) else {
+                  BearyStoreSchema.mayWrite(to: targetURL),
+                  let encoded = BearyStoreSchema.encodeArray(merged, encoder: BearyJSON.encoder) else {
                 ok = false
                 continue
             }
@@ -3332,7 +3393,14 @@ enum BearyTrashSyncStore {
 
     private static func loadAllFile(url: URL?) -> [TrashItem]? {
         guard let url = url, let data = try? Data(contentsOf: url) else { return nil }
-        return try? BearyJSON.decoder.decode([TrashItem].self, from: data)
+        // D23：逐条容错同日文件（坏条隔离、全坏回 nil 走 .bak）。
+        guard let decoded = BearyStoreSchema.decodeArray(
+            TrashItem.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+        if !decoded.badRawItems.isEmpty {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
+            if decoded.items.isEmpty { return nil }
+        }
+        return decoded.items
     }
 
     /// 读整桶：命中返回数组（含空数组），缺失/损坏返回 nil（调用方走网络）。
@@ -3424,7 +3492,8 @@ enum BearyTrashSyncStore {
     private static func writeTrashFile(accountId: Int, items: [TrashItem], noteWrite: Bool) -> Bool {
         if noteWrite { noteTrashWrite() }
         guard let url = fileURL(accountId: accountId),
-              let data = try? BearyJSON.encoder.encode(items) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(items, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -3444,7 +3513,8 @@ enum BearyTrashSyncStore {
     /// 中间写仍走直接写盘；提交/进桶/清桶走这里（与原来 saveAll 同款）。
     private static func publishTrashFileAtomically(accountId: Int, items: [TrashItem]) -> Bool {
         guard let url = fileURL(accountId: accountId),
-              let data = try? BearyJSON.encoder.encode(items) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(items, encoder: BearyJSON.encoder) else { return false }
         let dir = url.deletingLastPathComponent()
         let tmpURL = dir.appendingPathComponent("trash.json.tmp.\(UUID().uuidString)")
         do {
@@ -3456,7 +3526,8 @@ enum BearyTrashSyncStore {
         }
         // 写盘校验：回读 tmp 解码成功才发布。
         guard let checkData = try? Data(contentsOf: tmpURL),
-              (try? BearyJSON.decoder.decode([TrashItem].self, from: checkData)) != nil else {
+              BearyStoreSchema.decodeArray(
+                TrashItem.self, from: checkData, decoder: BearyJSON.decoder) != nil else {
             try? FileManager.default.removeItem(at: tmpURL)
             return false
         }
@@ -3632,7 +3703,8 @@ enum BearyTrashSyncStore {
     @discardableResult
     static func saveTrashProgress(accountId: Int, progress: TrashSyncProgress) -> Bool {
         guard let url = trashProgressURL(accountId: accountId),
-              let data = encodePlain(progress) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -3641,7 +3713,8 @@ enum BearyTrashSyncStore {
     }
 
     static func clearTrashProgress(accountId: Int) {
-        guard let url = trashProgressURL(accountId: accountId) else { return }
+        guard let url = trashProgressURL(accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 

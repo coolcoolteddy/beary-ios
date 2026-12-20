@@ -573,7 +573,7 @@ final class BearyPastSelfTests: XCTestCase {
         XCTAssertNil(suite.data(forKey: "beary.pastSelf.v1.-1.bak"))
         XCTAssertNotNil(store.add(originEntryId: "b_3", body: "第二句", createdAtMs: created, calendar: calendar))
         // 第二次写入前，上一份好数据（只有第一句）已进备份 key。
-        let backup = try JSONDecoder().decode([PastSelfMessage].self, from: suite.data(forKey: "beary.pastSelf.v1.-1.bak")!)
+        let backup = try XCTUnwrap(BearyStoreSchema.decodeArrayStrict(PastSelfMessage.self, from: suite.data(forKey: "beary.pastSelf.v1.-1.bak")!, decoder: JSONDecoder()))
         XCTAssertEqual(backup.map { $0.id }, [first.id])
         // 主 key 损坏 → 从备份恢复，回到上一份好数据；损坏后新写被拒，备份不被坏数据污染。
         suite.set(Data("坏了".utf8), forKey: "beary.pastSelf.v1.-1")
@@ -932,7 +932,7 @@ final class BearyDraftBackupTests: XCTestCase {
         }
         XCTAssertEqual(backupURLs.count, 1)
         XCTAssertEqual(try Data(contentsOf: backup), original)
-        let rewritten = try JSONDecoder().decode([BearyDraft].self, from: Data(contentsOf: storeURL))
+        let rewritten = try XCTUnwrap(BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: Data(contentsOf: storeURL), decoder: JSONDecoder()))
         XCTAssertEqual(rewritten.count, 1)
         XCTAssertEqual(rewritten.first?.draftId, "d_good")
     }

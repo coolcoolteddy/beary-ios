@@ -28,7 +28,8 @@ extension BearyDraftStore {
     /// 同步写检查点（原子替换，调用方在 ioQueue 上调；false = 编码/写盘失败）。
     static func saveEditCheckpoint(_ checkpoint: BearyEditCheckpoint, forAccount accountId: Int?) -> Bool {
         guard let url = editCheckpointFileURL(entryId: checkpoint.entryId, forAccount: accountId),
-              let data = try? JSONEncoder().encode(checkpoint) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.write(to: tmp, options: .atomic)
@@ -72,6 +73,8 @@ extension BearyDraftStore {
     @discardableResult
     static func clearEditCheckpoint(entryId: String, forAccount accountId: Int?) -> Bool {
         guard let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId) else { return false }
+        // D23：高版本检查点不删（本版读不懂其未知字段，保留等升级）。
+        guard BearyStoreSchema.mayWrite(to: url) else { return false }
         if !FileManager.default.fileExists(atPath: url.path) {
             if lastEditCheckpointError?.entryId == entryId { lastEditCheckpointError = nil }
             return true

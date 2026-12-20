@@ -155,11 +155,14 @@ final class BearyBookSync {
 
     private func saveState(_ state: SyncState, accountId: Int) {
         guard let url = BearyBookSync.stateFileURL(accountId: accountId),
-              // 写前守卫：现有文件损坏时隔离并中止覆盖（20 主要9）。
+              // D23 高版本只读先判，免得把高版本当损坏隔离；再走
+              // 损坏守卫：现有文件损坏时隔离并中止覆盖（20 主要9）。
+              // 对象信封只并入 schemaVersion 键，SyncState 解码照常。
+              BearyStoreSchema.mayWrite(to: url),
               BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
                   (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
               }),
-              let data = try? BearyJSON.encoder.encode(state) else { return }
+              let data = BearyStoreSchema.encodeObject(state, encoder: BearyJSON.encoder) else { return }
         try? data.write(to: url, options: .atomic)
         BearyAuxStoreGuard.saveLastGood(data, for: url)
     }

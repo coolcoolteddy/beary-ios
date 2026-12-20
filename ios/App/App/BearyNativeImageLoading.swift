@@ -386,7 +386,8 @@ enum BearyOwnMediaStore {
         var keys: Set<String> = []
         if let url = registryURL(accountId: accountId),
            let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+           let decoded = BearyStoreSchema.decodeArray(
+               String.self, from: data, decoder: JSONDecoder())?.items {
             keys = Set(decoded)
         }
         registryCache[accountId] = keys
@@ -398,7 +399,8 @@ enum BearyOwnMediaStore {
               let url = registryURL(accountId: accountId) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let keys = Array(registryCache[accountId] ?? []).sorted()
-        if let data = try? JSONEncoder().encode(keys) {
+        if BearyStoreSchema.mayWrite(to: url),
+           let data = BearyStoreSchema.encodeArray(keys, encoder: JSONEncoder()) {
             try? data.write(to: url, options: .atomic)
         }
     }

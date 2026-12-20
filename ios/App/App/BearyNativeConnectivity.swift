@@ -207,13 +207,18 @@ enum BearyOfflineOutbox {
     private static func load(accountId: Int) -> [QueuedWrite] {
         guard let url = fileURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let list = try? JSONDecoder().decode([QueuedWrite].self, from: data) else { return [] }
-        return list
+              let decoded = BearyStoreSchema.decodeArray(
+                  QueuedWrite.self, from: data, decoder: JSONDecoder()) else { return [] }
+        if !decoded.badRawItems.isEmpty {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
+        }
+        return decoded.items
     }
 
     private static func save(_ list: [QueuedWrite], accountId: Int) {
         guard let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(list) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(list, encoder: JSONEncoder()) else { return }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.write(to: tmp, options: .atomic)

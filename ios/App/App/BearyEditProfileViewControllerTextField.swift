@@ -82,7 +82,8 @@ enum BearyEditFailureStore {
     static func record(field: String, code: String, value: String, accountId: Int) {
         let record = Record(field: field, code: code, value: value, accountId: accountId, atMs: Int(Date().timeIntervalSince1970 * 1000))
         guard let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(record) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
@@ -93,7 +94,8 @@ enum BearyEditFailureStore {
     }
 
     static func clear(accountId: Int) {
-        guard let url = fileURL(accountId: accountId) else { return }
+        guard let url = fileURL(accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
