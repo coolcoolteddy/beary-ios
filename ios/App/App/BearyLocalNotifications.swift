@@ -49,6 +49,8 @@ final class BearyLocalNotifications: NSObject {
 
     private static let permissionRequestedKey = "beary.localNotifications.permissionRequested"
     private static let firstEntryPromptShownKey = "beary.localNotifications.firstEntryPromptShown"
+    /// 首篇通知卡下滑误关次数：误关最多再来一次（D6，与导入卡同口径）。
+    private static let firstEntryPromptDismissCountKey = "beary.localNotifications.firstEntryPromptDismissCount"
     private static let legacyDefaultMigrationDoneKey = "beary.localNotifications.legacyDefaultMigrated"
     /// 每晚提醒按本地日分条排程：标识 = 前缀 + 本地日（YYYY-MM-DD），
     /// 每天一条独立标识；旧的单条固定标识 beary.local.daily-reminder
@@ -268,6 +270,7 @@ final class BearyLocalNotifications: NSObject {
                 BearyConfirmSheet.show(from: presenter, title: NSLocalizedString("local_notifications.first_entry_prompt.title", comment: ""), message: NSLocalizedString("local_notifications.first_entry_prompt.message", comment: ""), actions: [
                     BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.first_entry_prompt.confirm", comment: ""), style: .default) { [weak self, weak presenter] in
                         guard let self = self, let presenter = presenter else { return }
+                        UserDefaults.standard.set(true, forKey: Self.firstEntryPromptShownKey)
                         // 只开刚答应的写作提醒一项；其余三项不动（默认关，设置里按需开）。
                         self.setEnabled(true, for: .dailyReminder)
                         self.requestAuthorizationIfNeeded {
@@ -276,11 +279,17 @@ final class BearyLocalNotifications: NSObject {
                             }
                         }
                     }
-                ])
-                // show() 在已有弹窗时直接返回：以实际弹出为准记状态。
-                if presenter.presentedViewController != nil {
-                    UserDefaults.standard.set(true, forKey: Self.firstEntryPromptShownKey)
-                }
+                ], onDismissWithoutAction: {
+                    // 下滑误关最多再来一次（D6）：第一次不记已展示，
+                    // 下次写完日记再问；第二次记已展示永不再问。
+                    let defaults = UserDefaults.standard
+                    let count = defaults.integer(forKey: Self.firstEntryPromptDismissCountKey) + 1
+                    if count >= 2 {
+                        defaults.set(true, forKey: Self.firstEntryPromptShownKey)
+                    } else {
+                        defaults.set(count, forKey: Self.firstEntryPromptDismissCountKey)
+                    }
+                })
             }
         }
     }

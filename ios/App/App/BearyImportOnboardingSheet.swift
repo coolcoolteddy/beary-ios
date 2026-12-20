@@ -8,11 +8,14 @@ import UIKit
 
 enum BearyImportOnboarding {
 
-    private static let seenKey = "beary.importOnboarding.seen"
+    static let seenKey = "beary.importOnboarding.seen"
     /// 已判定为新用户、引导还没真弹出来（被锁屏／已有 modal 挡下，
     /// 或进程在呈现前被杀）：持久标记，下次启动凭它继续待弹，不被
     /// 示例播种的 seededKey 误判成老用户永失（专家 r3 第 9 位）。
     private static let pendingKey = "beary.importOnboarding.pending"
+    /// 下滑误关次数：误关最多再来一次，第二次误关记已看过（D6，
+    /// 与首篇通知卡同口径）。
+    private static let dismissCountKey = "beary.importOnboarding.dismissCount"
 
     /// 本进程启动时判定为新用户、待呈现。判定必须在示例播种／单桶迁移
     /// 之前做（captureLaunchEligibility 由 chrome viewDidLoad 早段调用），
@@ -51,9 +54,9 @@ enum BearyImportOnboarding {
         eligibleThisLaunch = true
     }
 
-    /// veil 揭开后调用：弹出来不记已看过——误关（下滑收起）下次
-    /// 启动还能再弹，只有主动点导入／联系／先逛逛才记（见
-    /// markSeen，2026-12-19 专家待定第 4 条）；被锁屏／已有 modal
+    /// veil 揭开后调用：弹出来不记已看过——误关（下滑收起）最多
+    /// 再来一次，第二次误关记已看过（D6）；主动点导入／联系／
+    /// 先逛逛当场记（见 markSeen）；被锁屏／已有 modal
     /// 挡下时不记，下次 viewDidAppear 还能再试。返回是否已呈现
     /// （调用方据此决定本轮还查不查公告，避免叠弹）。
     @discardableResult
@@ -68,11 +71,23 @@ enum BearyImportOnboarding {
         return true
     }
 
-    /// 主动关引导（导入／联系／先逛逛）才记已看过并清待弹标记；
-    /// 下滑误关不走这里，下次启动凭 pendingKey 再弹。
+    /// 主动关引导（导入／联系／先逛逛）记已看过并清待弹标记。
     static func markSeen() {
         UserDefaults.standard.set(true, forKey: seenKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
+        UserDefaults.standard.removeObject(forKey: dismissCountKey)
+    }
+
+    /// 下滑误关记一次：第一次凭 pendingKey 下次启动再来一次，
+    /// 第二次记已看过永不再弹（D6，与首篇通知卡同口径）。
+    static func noteSwipeDismiss() {
+        let defaults = UserDefaults.standard
+        let count = defaults.integer(forKey: dismissCountKey) + 1
+        if count >= 2 {
+            markSeen()
+        } else {
+            defaults.set(count, forKey: dismissCountKey)
+        }
     }
 
     /// 开发者模式重弹：清已看过标记后立即呈现（不看真日记判定）。
@@ -80,6 +95,7 @@ enum BearyImportOnboarding {
     static func devReplay(from presenter: UIViewController) -> Bool {
         UserDefaults.standard.removeObject(forKey: seenKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
+        UserDefaults.standard.removeObject(forKey: dismissCountKey)
         eligibleThisLaunch = true
         return presentIfNeeded(from: presenter)
     }
@@ -236,6 +252,15 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
         dismiss(animated: BearyMotion.animated(true)) {
             guard let host = host else { return }
             BearyImportOnboarding.presentContactFeedback(from: host)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 下滑误关：主动点按钮都先 markSeen，只有误关时还没记。
+        if isBeingDismissed,
+           !UserDefaults.standard.bool(forKey: BearyImportOnboarding.seenKey) {
+            BearyImportOnboarding.noteSwipeDismiss()
         }
     }
 
