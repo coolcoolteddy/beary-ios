@@ -62,13 +62,15 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ]
         NSLayoutConstraint.activate(sheetConstraints)
-        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+        updatePreferredContentSize(extraBottomInset: 0)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // 首帧后才有真实 contentSize：高度变了就同步一次 detent。
-        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+        // extra 只认 present 进场前传的那份（见量高公式），布局轮次
+        // 传 0、读真实安全区封顶，不把安全区再当 extra 叠一份。
+        updatePreferredContentSize(extraBottomInset: 0)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -85,9 +87,10 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     }
 
     /// 内容高＝顶留白（含抓手避让 6＋4＋16）＋状态行高＋8 间距＋列表内容高
-    /// ＋10 底边距＋安全区底边（BearySystemSheet 单 detent 取
-    /// preferredContentSize 高，封顶 88% 容器高；tableView 自身不滚动，
-    /// 整张 sheet 按内容长）。
+    /// ＋10 底边距＋底安全区（只计一次封顶，见
+    /// BearySystemSheet.bottomSafeAreaInset；BearySystemSheet 单
+    /// detent 取 preferredContentSize 高，封顶 88% 容器高；
+    /// tableView 自身不滚动，整张 sheet 按内容长）。
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         tableView.layoutIfNeeded()
         var listHeight = tableView.contentSize.height
@@ -112,7 +115,13 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
             + BearySpace.sm
             + listHeight
             + BearySheetChrome.listBottomPadding
-        let newSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
+        let newSize = CGSize(
+            width: view.bounds.width,
+            height: contentHeight + BearySystemSheet.bottomSafeAreaInset(
+                safeBottom: view.safeAreaInsets.bottom,
+                extraBottomInset: extraBottomInset
+            )
+        )
         // r7 test26：只在尺寸真变时写 preferredContentSize——viewDidLayoutSubviews
         // 每轮布局都调本方法，无条件写回会让 custom detent 反复重算、sheet 反复
         // 布局，主线程转圈、截图查询 30s 超时（r7 实证：快照请求挂住 30 秒）。

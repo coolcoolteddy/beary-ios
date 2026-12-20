@@ -374,7 +374,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
             height += fittingHeight(notesContentView, target) + 24
         }
         height += fittingHeight(buttonStack, labelTarget) + 16
-            + view.safeAreaInsets.bottom + extraBottomInset
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
@@ -525,7 +525,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         }
         height += fittingHeight(buttonStack, labelTarget)
             + 16
-            + view.safeAreaInsets.bottom + extraBottomInset
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 

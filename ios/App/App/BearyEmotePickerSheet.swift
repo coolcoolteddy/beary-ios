@@ -645,7 +645,11 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // 胶囊在时预留胶囊高＋底距（内容不足时胶囊落在内容之下、不盖末行）；
         // 内容超高封顶时由底 contentInset 兜底（末行可滚到胶囊上方）。
         let capsuleSpace: CGFloat = capsuleBar == nil ? 0 : BearyEmoteCapsuleBarView.reservedBottomInset
-        let height = min(headerHeight + contentHeight + capsuleSpace + view.safeAreaInsets.bottom + extraBottomInset, maxSheetHeight)
+        let height = min(
+            headerHeight + contentHeight + capsuleSpace
+                + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset),
+            maxSheetHeight
+        )
         let preferred = CGSize(width: view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view), height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred

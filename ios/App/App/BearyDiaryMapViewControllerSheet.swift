@@ -57,7 +57,9 @@ extension BearyDiaryMapViewController {
     func refreshListSheetSizing() {
         guard let sheet = listSheetViewController, sheet.isViewLoaded else { return }
         let oldHeight = sheet.preferredContentSize.height
-        sheet.updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+        // extra 只认 present 进场前传的那份；刷新时传 0、由 sheet
+        // 读自身真实安全区封顶，不把地图页安全区（可达 34）叠进量高。
+        sheet.updatePreferredContentSize(extraBottomInset: 0)
         if sheet.preferredContentSize.height != oldHeight {
             BearySystemSheet.refreshDetentsIfNeeded(for: sheet)
         }

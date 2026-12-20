@@ -526,7 +526,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         )
-        let bottomInset = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
+        let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         // 顶距 lg＋内容＋钮上距 xl＋保存钮高＋钮下距 sm＋底安全区。
         let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset
@@ -1240,7 +1240,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         )
-        let bottomInset = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
+        let bottomInset = BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         // 顶距 lg＋内容＋钮上距 xl＋完成钮高＋钮下距 sm＋底安全区。
         let height = view.safeAreaInsets.top + fitting.height + BearySpace.lg + BearySpace.xxl
             + BearyButtonStyle.primaryPill(.ink).height + BearySpace.sm + bottomInset

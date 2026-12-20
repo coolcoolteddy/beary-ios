@@ -271,7 +271,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let buttonsHeight = buttonStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySheetChrome.listBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
+        let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySheetChrome.listBottomPadding
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
         BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 

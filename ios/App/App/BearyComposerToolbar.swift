@@ -1903,6 +1903,14 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         dismissPicker()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 进窗口后以 extra=0 重算、读真实安全区封顶并刷新 detent
+        // （2026-12-20 全 App 修：此前只在 present 前量一次，进窗口
+        // 安全区变化不跟，压区未生效时网格行被均摊拉高）。
+        updatePreferredContentSize(extraBottomInset: 0)
+    }
+
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         let width = view.bounds.width > 0 ? view.bounds.width : 390
         // 按约束链实算内容高，不再写死 480：旧值比内容高约 70pt，
@@ -1916,7 +1924,8 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         let height = BearySheetChrome.titleTopInset + titleHeight
             + BearySpace.lg + gridHeight
             + BearySpace.lg + 52
-            + BearySpace.lg + extraBottomInset
-        preferredContentSize = CGSize(width: width, height: height)
+            + BearySpace.lg
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 }
