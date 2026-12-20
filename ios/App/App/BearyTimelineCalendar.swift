@@ -462,11 +462,11 @@ final class BearyCalendarDayButton: UIButton {
         // 淡入、圈瞬现，两者时钟不一致显拖沓。
         numberLabel.alpha = 1
         numberLabel.text = String(day.day)
-        // 节日角标：写过才标，今天是节日没写也标（可新建），空日／未来日／
-        // 跨月占位格不标。读屏合并报日期＋节日名＋篇数（弱项三节无视觉
-        // 角标也报节日名，同日多节日全报）；大字号 AX 档视觉隐藏角标，
-        // 读屏口径不变。
-        let festivalBadge = (!day.isOffMonth && !day.isFuture && (day.published + day.unpublished > 0 || day.isToday))
+        // 节日角标：本月节日正日一律标（未来日／空日也标，Li 2026-12-20
+        // 真机：12/25 圣诞在未来被旧条件挡掉），只跨月占位格不标。
+        // 读屏合并报日期＋节日名＋篇数（弱项三节无视觉角标也报节日名，
+        // 同日多节日全报）；大字号 AX 档视觉隐藏角标，读屏口径不变。
+        let festivalBadge = !day.isOffMonth
             ? BearyCalendarFestivalBadge.badge(year: day.year, month: day.month, day: day.day)
             : nil
         let festivalNames = festivalBadge?.nameKeys
