@@ -351,15 +351,27 @@ extension BearyComposerViewController {
     /// 气温，仅展示、不可点）＋尾部弹性空位（两项左对齐）。无地点时天气
     /// chip 在左下角；有地点时天气 chip 在定位右边（见 refreshMetaRow）。
     func buildMetaRow() {
-        metaRowStack.axis = .horizontal
+        metaRowStack.axis = .vertical
         metaRowStack.spacing = BearySpace.sm // beary-lint: allow
+        for row in [metaRowFirstStack, metaRowSecondStack, metaRowThirdStack] {
+            row.axis = .horizontal
+            row.spacing = BearySpace.sm // beary-lint: allow
+            row.alignment = .center
+            row.distribution = .fill
+            row.translatesAutoresizingMaskIntoConstraints = false
+        }
+        metaRowStack.addArrangedSubview(metaRowFirstStack)
+        metaRowStack.addArrangedSubview(metaRowSecondStack)
+        metaRowStack.addArrangedSubview(metaRowThirdStack)
+        metaRowSecondStack.isHidden = true
+        metaRowThirdStack.isHidden = true
         // alignment .center＋行高下限（2026-12-20 Li 真机复发修）：
         // .fill 把地址钮拉满 32 行高，地址标签 top/bottom 钉满钮，
         // 字形在标签框内垂直居中，图钉却钉标签框顶边，图钉中心
         // 比字形中心高约 4pt（截图实测）。改 .center：地址钮高＝
         // 标签行高、chip 高 32 定行高，三项各自居中；行高仍由
         // 下方 ≥32 约束与地址换行高共同定，不再欠定。
-        metaRowStack.alignment = .center
+        metaRowStack.alignment = .fill
         metaRowStack.distribution = .fill
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
@@ -475,14 +487,19 @@ extension BearyComposerViewController {
             chipMinWidth.priority = UILayoutPriority(998)
             chipMinWidth.isActive = true
         }
-        metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
-        metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        metaRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        metaRowStack.addArrangedSubview(dateMetaButton)
-        metaRowStack.addArrangedSubview(locationMetaButton)
-        metaRowStack.addArrangedSubview(weatherChipButton)
-        metaRowStack.addArrangedSubview(tagMetaButton)
-        metaRowStack.addArrangedSubview(metaRowSpacer)
+        for spacer in [metaRowSpacer, metaRowSecondSpacer, metaRowThirdSpacer] {
+            spacer.translatesAutoresizingMaskIntoConstraints = false
+            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        }
+        metaRowFirstStack.addArrangedSubview(dateMetaButton)
+        metaRowFirstStack.addArrangedSubview(locationMetaButton)
+        metaRowFirstStack.addArrangedSubview(weatherChipButton)
+        metaRowFirstStack.addArrangedSubview(tagMetaButton)
+        metaRowFirstStack.addArrangedSubview(metaRowSpacer)
+        metaRowSecondStack.addArrangedSubview(metaRowSecondSpacer)
+        metaRowThirdStack.addArrangedSubview(metaRowThirdSpacer)
         // 行高与三项定宽硬钉（2026-12-18 Li 真机：地址在、天气/标签
         // 仍不显示）：行只锚底边时高与滚动区二分欠定；地址容器无
         // intrinsic，与 spacer 同为自由变量，fill 分布下地址可吃满
@@ -492,7 +509,6 @@ extension BearyComposerViewController {
         metaRowStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 最小高 32 同值）
         metaRowStack.setContentHuggingPriority(.required, for: .vertical)
         metaRowStack.setContentCompressionResistancePriority(.required, for: .vertical)
-        metaRowSpacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
         locationMetaWidthConstraint = locationMetaButton.widthAnchor.constraint(equalToConstant: 44) // beary-lint: allow（热区下限，refresh 按文案更新）
         weatherChipWidthConstraint = weatherChipButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
         tagMetaWidthConstraint = tagMetaButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
@@ -552,12 +568,12 @@ extension BearyComposerViewController {
         // chip 换宽 FLIP：先记各钮旧中心，换字落位后按位移反向
         // transform 再动画归零，后排 chip 滑过去不跳位。
         let flipViews: [UIView] = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
-        let flipOldCenters: [ObjectIdentifier: CGFloat] = {
+        let flipOldCenters: [ObjectIdentifier: CGPoint] = {
             guard BearyMotion.animated(true), metaRowStack.window != nil else { return [:] }
             metaRowStack.layoutIfNeeded()
-            var centers: [ObjectIdentifier: CGFloat] = [:]
+            var centers: [ObjectIdentifier: CGPoint] = [:]
             for view in flipViews where !view.isHidden {
-                centers[ObjectIdentifier(view)] = view.center.x
+                centers[ObjectIdentifier(view)] = metaRowStack.convert(view.center, from: view.superview)
             }
             return centers
         }()
@@ -659,55 +675,25 @@ extension BearyComposerViewController {
         tagMetaButton.isHidden = false
         tagMetaButton.alpha = 1
         tagMetaButton.transform = .identity
-        // 定宽改文字实测（2026-12-20 Li 真机复发：149 仍只有地址）：
-        // 旧口径拿 label/button 的 intrinsicContentSize 定宽——多行
-        // label 设了 preferredMaxLayoutWidth 后 intrinsic 宽随之
-        // 撑满、首帧回退宽又可能按 regular trait 取 600 列宽，
-        // 地址定宽吃满整行，两 chip 被挤出右缘（截图右半边纯黑、
-        // 连 pill 底色都没有，alpha/显隐硬保证全在末尾落定，
-        // 排除隐藏/透明，几何是唯一解释）。改按标题文字实测宽
-        // 定三项宽，三项＋间距数学上必然装得下行宽；回退宽封顶
-        // 屏幕宽，首帧 trait 未定也不虚报行宽。
+        // 流式换行（2026-12-20 Li 定）：四项各按完整文案实测定宽，
+        // 不再互相挤压截断；顺序贪心排，放不下整项换第二行。
+        // 单项超行宽只封顶到行宽（地址在内换行完整显示）。
         let rowWidth = metaRowStack.bounds.width > 0
             ? metaRowStack.bounds.width
             : min(bearyFallbackWidth(for: view), UIScreen.main.bounds.width) - BearySpace.lg * 2
-        // 两 chip 先定宽（长标签/长天气名封顶，超了标题截尾，
-        // 入口本身不许被挤没）；地址吃剩余，超了在定宽内换行。
-        // 极窄行宽时 chip 下限随行宽降（最低 44 热区），行宽
-        // 足够时四项＋间距仍装得下，不靠 solver 破 999 猜。
-        let spacingTotal = BearySpace.sm * 4 // beary-lint: allow（四段间距）
-        let locationMinWidth: CGFloat = 44 // beary-lint: allow（热区下限）
-        let chipFloor = min(76, max(44, (rowWidth - spacingTotal - locationMinWidth) / 3)) // beary-lint: allow（四字入口下限/热区下限）
-        func chipWidth(_ button: UIButton, floor: CGFloat? = nil) -> CGFloat {
+        func naturalWidth(_ button: UIButton, floor: CGFloat) -> CGFloat {
             let title = button.title(for: .normal) ?? ""
             let font = button.titleLabel?.font ?? BearyDynamicType.secondaryFont()
             let textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
             let iconWidth: CGFloat = button.image(for: .normal) == nil ? 0 : 20 // beary-lint: allow（图标 15＋titleEdgeInsets 5）
-            return max(floor ?? chipFloor, textWidth + button.contentEdgeInsets.left + button.contentEdgeInsets.right + iconWidth)
+            return min(max(floor, rowWidth - BearySpace.sm), max(floor, textWidth + button.contentEdgeInsets.left + button.contentEdgeInsets.right + iconWidth))
         }
-        // 日期无外框：宽按文字实测，不吃 pill 的 76 下限留空，
-        // 只保 44 热区下限（与位置项同口径）。
-        var dateWidth = chipWidth(dateMetaButton, floor: locationMinWidth)
-        var weatherWidth = chipWidth(weatherChipButton)
-        var tagWidth = chipWidth(tagMetaButton)
-        let chipMaxTotal = max(chipFloor * 3, rowWidth - spacingTotal - locationMinWidth)
-        if dateWidth + weatherWidth + tagWidth > chipMaxTotal {
-            // 让步顺序：标签先截、天气次之、日期最后（日期是本篇
-            // 归档日，截掉年月日最误导）。
-            var excess = dateWidth + weatherWidth + tagWidth - chipMaxTotal
-            let tagCut = min(excess, max(0, tagWidth - chipFloor))
-            tagWidth -= tagCut
-            excess -= tagCut
-            let weatherCut = min(excess, max(0, weatherWidth - chipFloor))
-            weatherWidth -= weatherCut
-            excess -= weatherCut
-            dateWidth = max(locationMinWidth, dateWidth - excess)
-        }
-        let locationMaxWidth = max(locationMinWidth, rowWidth - spacingTotal - dateWidth - weatherWidth - tagWidth)
+        let dateWidth = naturalWidth(dateMetaButton, floor: 44) // beary-lint: allow（热区下限）
+        let weatherWidth = naturalWidth(weatherChipButton, floor: 76) // beary-lint: allow（四字入口下限）
+        let tagWidth = naturalWidth(tagMetaButton, floor: 76) // beary-lint: allow（四字入口下限）
         let locationTextWidth = ceil(((locationMetaLabel.text ?? "") as NSString)
             .size(withAttributes: [.font: locationMetaLabel.font as Any]).width)
-        let locationWidth = min(locationMaxWidth,
-                                max(locationMinWidth, 16 + BearySpace.iconTextGap + locationTextWidth)) // beary-lint: allow（图钉 16 同值）
+        let locationWidth = min(max(44, rowWidth - BearySpace.sm), max(44, 16 + BearySpace.iconTextGap + locationTextWidth)) // beary-lint: allow（热区下限/图钉 16）
         locationMetaLabel.preferredMaxLayoutWidth = max(
             BearySpace.iconTextGap,
             locationWidth - 16 - BearySpace.iconTextGap) // beary-lint: allow（图钉 16 同值）
@@ -716,6 +702,33 @@ extension BearyComposerViewController {
         locationMetaWidthConstraint?.constant = locationWidth
         weatherChipWidthConstraint?.constant = weatherWidth
         tagMetaWidthConstraint?.constant = tagWidth
+        let items: [(UIView, CGFloat)] = [(dateMetaButton, dateWidth), (locationMetaButton, locationWidth),
+                                           (weatherChipButton, weatherWidth), (tagMetaButton, tagWidth)]
+        var rows: [[UIView]] = [[], [], []]
+        var used: [CGFloat] = [0, 0, 0]
+        for (item, width) in items {
+            var placed = false
+            for r in 0..<3 where !placed {
+                let needed = rows[r].isEmpty ? width : used[r] + BearySpace.sm + width
+                if needed + BearySpace.sm <= rowWidth || (rows[r].isEmpty && r == 2) {
+                    rows[r].append(item); used[r] = needed; placed = true
+                }
+            }
+        }
+        let rowStacks = [metaRowFirstStack, metaRowSecondStack, metaRowThirdStack]
+        let wasHidden = rowStacks.map(\.isHidden)
+        for (r, rowItems) in rows.enumerated() {
+            for item in rowItems where item.superview !== rowStacks[r] {
+                rowStacks[r].insertArrangedSubview(item, at: rowStacks[r].arrangedSubviews.count - 1)
+            }
+            rowStacks[r].isHidden = rowItems.isEmpty
+        }
+        if wasHidden != rowStacks.map(\.isHidden), metaRowStack.window != nil, BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.view.layoutIfNeeded()
+            }
+        }
         locationMetaIconCenterYConstraint?.constant = locationMetaLabel.font.lineHeight / 2
         updatePreferredContentSize()
         updateTextViewHeight()
@@ -752,16 +765,18 @@ extension BearyComposerViewController {
         metaRowStack.layoutIfNeeded()
         // FLIP 落位：位移超过 1pt 的钮反向偏移后 micro 滑回；
         // 新出现/消失的钮不参与（显隐由 setHidden 承接）。
-        var flipped = false
+        var flippedViews: Set<ObjectIdentifier> = []
         for view in flipViews {
             guard let oldCenter = flipOldCenters[ObjectIdentifier(view)], !view.isHidden else { continue }
-            let delta = oldCenter - view.center.x
-            if abs(delta) >= 1 {
-                view.transform = CGAffineTransform(translationX: delta, y: 0)
-                flipped = true
+            let newCenter = metaRowStack.convert(view.center, from: view.superview)
+            let dx = oldCenter.x - newCenter.x
+            let dy = oldCenter.y - newCenter.y
+            if abs(dx) >= 1 || abs(dy) >= 1 {
+                view.transform = CGAffineTransform(translationX: dx, y: dy)
+                flippedViews.insert(ObjectIdentifier(view))
             }
         }
-        if flipped {
+        if !flippedViews.isEmpty {
             UIView.animate(withDuration: BearyMotion.micro, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
@@ -774,20 +789,20 @@ extension BearyComposerViewController {
         // 每次刷新末尾落定，动效残留不许把入口藏掉。
         tagMetaButton.isHidden = false
         tagMetaButton.alpha = 1
-        tagMetaButton.transform = .identity
+        if !flippedViews.contains(ObjectIdentifier(tagMetaButton)) { tagMetaButton.transform = .identity }
         tagMetaButton.setTitleColor(BearyColors.ink, for: .normal)
         tagMetaButton.backgroundColor = BearyColors.surface2
         weatherChipButton.isHidden = false
         weatherChipButton.alpha = 1
-        weatherChipButton.transform = .identity
+        if !flippedViews.contains(ObjectIdentifier(weatherChipButton)) { weatherChipButton.transform = .identity }
         weatherChipButton.backgroundColor = BearyColors.surface2
         dateMetaButton.isHidden = false
         dateMetaButton.alpha = 1
-        dateMetaButton.transform = .identity
+        if !flippedViews.contains(ObjectIdentifier(dateMetaButton)) { dateMetaButton.transform = .identity }
         dateMetaButton.setTitleColor(BearyColors.gray, for: .normal)
         dateMetaButton.backgroundColor = .clear
         // 清掉可能卡住的呈现层动画（模型值已是终值，呈现层残留仍会藏入口）。
-        for chip in [dateMetaButton, weatherChipButton, tagMetaButton] {
+        for chip in [dateMetaButton, weatherChipButton, tagMetaButton] where !flippedViews.contains(ObjectIdentifier(chip)) {
             chip.layer.removeAllAnimations()
             chip.titleLabel?.alpha = 1
             chip.imageView?.alpha = 1

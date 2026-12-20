@@ -192,7 +192,33 @@ final class BearyScreenshotTests: XCTestCase {
         waitForHittable(app, weatherChip, name: "16-composer-weather-chip", timeout: 30)
         XCTAssertTrue(weatherChip.frame.width >= 70 && app.frame.contains(weatherChip.frame),
                       "天气 chip 须完整在窗口内，frame=\(weatherChip.frame) window=\(app.frame)")
+        // 四项全显（流式换行）：日期/位置入口同须完整在窗口内。
+        for label in ["添加位置"] {
+            let item = app.buttons[label]
+            waitForHittable(app, item, name: "16-composer-meta", timeout: 30)
+            XCTAssertTrue(app.frame.contains(item.frame), "meta 项须完整在窗口内，frame=\(item.frame)")
+        }
+        let dateItem = app.buttons.matching(NSPredicate(format: "label CONTAINS '月' AND label CONTAINS '日'")).firstMatch
+        waitForHittable(app, dateItem, name: "16-composer-date", timeout: 30)
+        XCTAssertTrue(app.frame.contains(dateItem.frame), "日期须完整在窗口内，frame=\(dateItem.frame)")
         capture(app, name: "16-composer")
+    }
+
+    func test57ComposerAX3Meta() {
+        let app = launch(page: "composer", seeded: true, ax3: true)
+        waitFor(app, textContaining(app, "写一点，留一点"), name: "57-composer-ax3", timeout: 60)
+        for label in ["添加位置", "添加标签"] {
+            let item = app.buttons[label]
+            waitForHittable(app, item, name: "57-composer-ax3-meta", timeout: 30)
+            XCTAssertTrue(app.frame.contains(item.frame), "大字号 meta 项须完整在窗口内，frame=\(item.frame)")
+        }
+        let weatherChip = app.buttons.matching(NSPredicate(format: "label CONTAINS '天气' OR label == '重试'")).firstMatch
+        waitForHittable(app, weatherChip, name: "57-composer-ax3-weather", timeout: 30)
+        XCTAssertTrue(app.frame.contains(weatherChip.frame), "大字号天气须完整在窗口内，frame=\(weatherChip.frame)")
+        let dateItem = app.buttons.matching(NSPredicate(format: "label CONTAINS '月' AND label CONTAINS '日'")).firstMatch
+        waitForHittable(app, dateItem, name: "57-composer-ax3-date", timeout: 30)
+        XCTAssertTrue(app.frame.contains(dateItem.frame), "大字号日期须完整在窗口内，frame=\(dateItem.frame)")
+        capture(app, name: "57-composer-ax3")
     }
 
     func test17DraftBox() {
