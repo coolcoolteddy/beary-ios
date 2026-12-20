@@ -81,6 +81,31 @@ enum BearyBeijingDay {
         return "\(year)-\(pad2(month))-\(pad2(day))"
     }
 
+    /// 日 key（yyyy-MM-dd）拆年月日唯一入口：此前时间线日历／
+    /// 日面板／编辑器改日／通知排程等 14 处各写一遍
+    /// split("-")＋count==3＋Int 转换。语义与原样板逐字一致：
+    /// 三段且每段可转 Int 才回值（不验月日范围、不验位数，
+    /// 调用方原有范围校验保留）；只取年月或只取日的三处
+    /// （热力图首月／月历目标月／锚点日）不走这里——它们不要求
+    /// 其余段可转 Int，口径不同。
+    static func parseDayKey(_ key: String) -> (year: Int, month: Int, day: Int)? {
+        let parts = key.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        else { return nil }
+        return (year, month, day)
+    }
+
+    /// 归档文件名是否为日 key（yyyy-MM-dd.json 去后缀后）：
+    /// 严格 4-2-2 位纯数字，与 parseDayKey 的宽口径不同——
+    /// 扫归档目录认日文件此前两处各写一遍同一校验。
+    static func isDayKey(_ key: String) -> Bool {
+        let parts = key.split(separator: "-")
+        return parts.count == 3
+            && parts[0].count == 4 && parts[1].count == 2 && parts[2].count == 2
+            && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
+    }
+
     /// 毫秒时间戳 → 北京年月日。
     static func components(ofMs ms: Int) -> (year: Int, month: Int, day: Int)? {
         let date = Date(millisecondsSince1970: ms)

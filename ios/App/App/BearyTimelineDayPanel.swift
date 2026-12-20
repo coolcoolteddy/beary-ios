@@ -85,9 +85,8 @@ extension BearyTimelineViewController {
         // 点选同步 calendarAnchor（网页周视图点选口径；此前点选不更新
         // 锚点是 bug：翻周基点会落在旧锚点而非点选日）。解析失败时不动锚点。
         // 重复点选同日也同步（修锚点漂移后重拍即回正）。
-        let keyParts = key.split(separator: "-")
-        if keyParts.count == 3, let year = Int(keyParts[0]), let month = Int(keyParts[1]), let day = Int(keyParts[2]) {
-            calendarAnchor = (year, month, day)
+        if let anchor = BearyBeijingDay.parseDayKey(key) {
+            calendarAnchor = anchor
         }
         if key == selectedDayKey {
             renderCalendar()
@@ -619,8 +618,7 @@ extension BearyTimelineViewController {
     /// 不写缓存），下次切日走正常正向路径。
     /// 缓存语义与 #116 日缓存一致：先显示、切日静默刷新再对齐。
     func adjacentDayKeys(for key: String) -> [String] {
-        let parts = key.split(separator: "-")
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key),
               let base = BearyBeijingDay.date(year: year, month: month, day: day) else { return [] }
         var keys: [String] = []
         for delta in [-1, 1] {
@@ -716,8 +714,7 @@ extension BearyTimelineViewController {
     /// 让正在看的那天自带年月，与日历标题一眼分清；在当前日历视图内时仍
     /// 写短式（“11 月 18 日”），不加噪音。
     func dayPanelTitleParts(key: String) -> (head: String, suffix: String, failed: Bool) {
-        let parts = key.split(separator: "-")
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return (key, "", false) }
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return (key, "", false) }
         var weekdayText = ""
         var head = key
         if let date = BearyBeijingDay.date(year: year, month: month, day: day) {

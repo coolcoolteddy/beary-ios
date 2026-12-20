@@ -1173,13 +1173,12 @@ extension BearyComposerViewController {
     /// 选日期的 localOnlyCreatedAtMs 同口径）。日期串不合法回 nil，
     /// 调用方中止保存并保留改选，不把篇挪到猜的日子。
     static func diaryDateMovedMs(dayKey: String, originalMs: Int?, tzName: String?) -> Int? {
-        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(dayKey) else { return nil }
         let calendar = BearyBeijingDay.calendar(tzName: tzName)
         var comps = DateComponents()
-        comps.year = parts[0]
-        comps.month = parts[1]
-        comps.day = parts[2]
+        comps.year = year
+        comps.month = month
+        comps.day = day
         if let originalMs = originalMs {
             let time = calendar.dateComponents([.hour, .minute, .second, .nanosecond],
                                                from: Date(millisecondsSince1970: originalMs))
@@ -1194,7 +1193,7 @@ extension BearyComposerViewController {
         // 回读年月日防溢出归一（2026-02-31 被 Calendar 顺延到 3 月）：
         // 与选定日对不上即不挪。
         let back = calendar.dateComponents([.year, .month, .day], from: date)
-        guard back.year == parts[0], back.month == parts[1], back.day == parts[2] else { return nil }
+        guard back.year == year, back.month == month, back.day == day else { return nil }
         // 四舍五入转毫秒：截断会让浮点误差把整点时刻落到
         // 前一毫秒，午夜时分甚至跨到前一天。
         return Int((date.timeIntervalSince1970 * 1000).rounded())
