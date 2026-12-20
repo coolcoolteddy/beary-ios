@@ -1735,6 +1735,8 @@ private final class CountUpAnimator {
         label.text = Self.formatter.string(from: 0)
         startTime = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        // count-up 限 30fps（18 新轻微 3）：数字滚动视觉无差，省逐帧格式化。
+        link.preferredFramesPerSecond = 30
         link.add(to: .main, forMode: .common)
         displayLink = link
     }

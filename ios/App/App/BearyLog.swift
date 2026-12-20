@@ -24,3 +24,33 @@ enum BearyLog {
         logger.notice("[\(tag, privacy: .public)] \(message, privacy: .private)")
     }
 }
+
+/// 性能测量尺子（专家审计第二轮第 2 组，18 主要 1）：同步/搜索/
+/// 导出热点区间的 signpost 唯一入口。只记固定区间名，不带账号/
+/// 条目/正文任何标识；Instruments 里按 subsystem 过滤即可分腿量
+/// 时。区间名登记在此处，新增热点先在此登记再埋点，防各写各的。
+enum BearyPerf {
+    private static let signposter = OSSignposter(
+        subsystem: "com.teddyhn.beary", category: "performance")
+
+    /// 区间句柄：begin 后必须 end（defer 里调，失败/取消路径同样收尾）。
+    struct Interval {
+        fileprivate let state: OSSignpostIntervalState
+        fileprivate let name: StaticString
+    }
+
+    static func begin(_ name: StaticString) -> Interval {
+        Interval(state: signposter.beginInterval(name), name: name)
+    }
+
+    static func end(_ interval: Interval) {
+        signposter.endInterval(interval.name, interval.state)
+    }
+
+    /// 同步块计时：返回值透传，抛错也收尾。
+    static func measure<T>(_ name: StaticString, _ body: () throws -> T) rethrows -> T {
+        let interval = begin(name)
+        defer { end(interval) }
+        return try body()
+    }
+}

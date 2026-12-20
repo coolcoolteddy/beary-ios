@@ -567,6 +567,8 @@ final class BearyMineSearchIndex {
     /// 返回索引是否已是这批快照的最新态；失败返回 false——调用方
     /// 不记修订号，下次搜索重试。
     private func rebuildIfNeeded(entries: [Entry]) -> Bool {
+        let interval = BearyPerf.begin("search.index.rebuild")
+        defer { BearyPerf.end(interval) }
         let fingerprint = fingerprint(entries: entries)
         guard fingerprint != storedFingerprint() || storedSchemaVersion() != currentSchemaVersion || indexedCountMismatch() else { return true }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
