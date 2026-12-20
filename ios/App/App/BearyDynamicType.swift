@@ -286,215 +286,223 @@ extension BearyDynamicType {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 18)))
     }
 
+    /// 年报纸面字号封顶（2026-12-20 竖排 bug）：年报是固定构图纸面，
+    /// AX 大字号档不封顶时备注 13→31pt、金句 40→94pt，几字一行整页
+    /// 看着竖排。缩放上限为定版值的 1.35 倍（约 XXXL 档），默认与
+    /// 常规大字号档显示不变，只截 AX 档。
+    static func annualScaledFont(for base: UIFont) -> UIFont {
+        cappedFont(for: base, maximumPointSize: base.pointSize * 1.35)
+    }
+
     // MARK: - 年报纸面例外（2026-12-14 字阶整档升定版例外：纸面版式不动）
 
     /// 语义：年报／年度回顾纸面次要字。定版值：13 regular，scaled
     /// （整档升前 secondaryFont 的值；纸面固定构图不随 secondary 升 15，
     /// 与 annualReportNoteBoldFont 13 bold 同行配对。页眉标题不走本入口）。
     static func annualPaperSecondaryFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
     /// 语义：年报／年度回顾纸面元信息字。定版值：12 regular，scaled
     /// （整档升前 captionFont 的值；纸面固定构图不随 caption 升 13）。
     static func annualPaperCaptionFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 12))
     }
 
     // MARK: - 年度报告（2026-12-10 Li 定做；预览 v5 逐页对齐，字号全部走本入口）
 
     /// 年度报告标题行。定版值：16 bold，scaled（预览 v5 .kicker）。
     static func annualReportKickerFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
     }
 
     /// 年度报告大数字。定版值：96 衬线 semibold，scaled（预览 v5 .bignum）。
     static func annualReportBignumFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 96, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 96, weight: .semibold)))
     }
 
     /// 年度报告大数字（紧凑版，字数页用）。定版值：64 衬线 semibold，scaled。
     static func annualReportBignumCompactFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 64, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 64, weight: .semibold)))
     }
 
     /// 年度报告大数字单位。定版值：30 衬线常规，scaled（随大数字走衬线）。
     static func annualReportUnitFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 30)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 30)))
     }
 
     /// 年度报告大数字单位（紧凑版）。定版值：26 衬线常规，scaled。
     static func annualReportUnitCompactFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26)))
     }
 
     /// 年度报告备注加粗段。定版值：13 bold，scaled（备注数字橙色加粗）。
     static func annualReportNoteBoldFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
     }
 
     /// 年度报告节标题。定版值：16 bold，scaled（预览 v5 .sec-title）。
     static func annualReportSectionTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
     }
 
     /// 年度报告封面创意年份数字（按位尺寸）。定版值：衬线 600，scaled
     ///（预览 v5 .y2026 .yd；0 换笑脸小太阳，不走本入口）。
     static func annualReportCoverYearDigitFont(pointSize: CGFloat) -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: pointSize, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: pointSize, weight: .semibold)))
     }
 
     /// 年度报告封面标题「年度报告」。定版值：28 semibold，scaled（预览 v5
     /// .cover-title，无衬线、字距 10 由调用方配）。
     static func annualReportCoverTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
     }
 
     /// 年度报告金句正文。定版值：40 衬线 semibold，scaled（预览 v5 金句页）。
     static func annualReportQuoteFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 40, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 40, weight: .semibold)))
     }
 
     /// 年度报告金句大引号。定版值：96 衬线 semibold，scaled（预览 v5 金句页大引号）。
     static func annualReportQuoteMarkFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 96, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 96, weight: .semibold)))
     }
 
     /// 年度报告金句脚注标记 *。定版值：26 衬线 semibold，scaled（预览 v5 * 标记）。
     static func annualReportQuoteFootnoteMarkFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
     }
 
     /// 年度报告城市名。定版值：62 衬线 semibold，scaled（预览 v5 .city）。
     static func annualReportCityFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 62, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 62, weight: .semibold)))
     }
 
     /// 年度报告城市单位（· N 篇）。定版值：20 regular，scaled。
     static func annualReportCityUnitFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 20))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 20))
     }
 
     /// 年度报告坐标轴标签（折线月份／小时轴／峰值标签）。定版值：10 regular，scaled。
     static func annualReportAxisFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 10))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 10))
     }
 
     /// 年度报告小时峰值标签（21 点）。定版值：10 bold，scaled。
     static func annualReportPeakLabelFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 10, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 10, weight: .bold))
     }
 
     /// 年度报告月份字（柱状图／照片格月份）。定版值：11 regular，scaled。
     static func annualReportMonthFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 11))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 11))
     }
 
     /// 年度报告月柱顶篇数标签。定版值：12 bold，scaled（预览 v5 P16 柱顶标签）。
     static func annualReportMonthCountFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 12, weight: .bold))
     }
 
     /// 年度报告季篇数。定版值：40 衬线 semibold，scaled（预览 v5 .s-num）。
     static func annualReportSeasonNumFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 40, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 40, weight: .semibold)))
     }
 
     /// 年度报告季篇数单位（篇）。定版值：15 regular，scaled。
     static func annualReportSeasonNumSmallFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 15))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15))
     }
 
     /// 年度报告季名。定版值：17 bold，scaled（预览 v5 .s-name）。
     static func annualReportSeasonNameFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
     }
 
     /// 年度报告当季词胶囊。定版值：13 bold，scaled（预览 v5 .s-word）。
     static func annualReportSeasonWordFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
     }
 
     /// 年度报告票根日期。定版值：26 衬线 semibold，scaled（预览 v5 票根卡日期）。
     static func annualReportTicketDateFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
     }
 
     /// 年度报告结尾句。定版值：30 衬线 semibold，scaled（预览 v5 .final-line）。
     static func annualReportFinalLineFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 30, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 30, weight: .semibold)))
     }
 
     /// 年度报告心情次数（×N）。定版值：26 衬线 semibold，scaled（预览 v5 .m-cnt）。
     static func annualReportMoodCountFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 26, weight: .semibold)))
     }
 
     /// 年度报告心情名。定版值：16 bold，scaled（预览 v5 .m-name）。
     static func annualReportMoodNameFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
     }
 
     /// 年度报告书页数（约 N 页）。定版值：32 衬线 semibold，scaled（预览 v5 书页卡）。
     static func annualReportBookNumFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 32, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 32, weight: .semibold)))
     }
 
     /// 年度报告书页数单位（页）。定版值：17 regular，scaled。
     static func annualReportBookNumSmallFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 17))
     }
 
     /// 年度报告底带数字。定版值：34 衬线 semibold，scaled（预览 v5 .band-num）。
     static func annualReportBandNumFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 34, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 34, weight: .semibold)))
     }
 
     /// 年度报告底带数字单位（篇）。定版值：17 regular，scaled。
     static func annualReportBandNumSmallFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 17))
     }
 
     /// 年度报告常写的词。定版值：15 semibold，scaled（预览 v5 词行）。
     static func annualReportWordFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
     /// 年度报告标签。定版值：15 bold，scaled（预览 v5 标签行）。
     static func annualReportTagFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
     }
 
     /// 年度报告出现次数（×N）。定版值：13 bold，scaled（预览 v5 .occ）。
     static func annualReportOccFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 13, weight: .bold))
     }
 
     /// 年度报告节日名。定版值：12 regular，scaled（预览 v5 节日行名字）。
     static func annualReportFestNameFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 12))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 12))
     }
 
     /// 年度报告按钮（出发／分享）。定版值：17 bold，scaled（预览 v5 .btn）。
     static func annualReportButtonFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
     }
 
     /// 年度报告城市 chip。定版值：17 bold，scaled（预览 v5 .chip）。
     static func annualReportChipFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
     }
 
     /// 年度报告冷知识大字。定版值：34 衬线 semibold，scaled（预览 v6 .fact-big；
     /// 感叹号用 44，调用方传 pointSize）。
     static func annualReportFactBigFont(pointSize: CGFloat = 34) -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: pointSize, weight: .semibold)))
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: pointSize, weight: .semibold)))
     }
 
     /// 年度报告冷知识引文（最长句卡片）。定版值：14 系统字常规，scaled
     /// （品牌审查 2026-12-18：小字阅读位不用衬线，年报大标题衬线保留）。
     static func annualReportFactQuoteFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 14))
+        annualScaledFont(for: UIFont.systemFont(ofSize: 14))
     }
 
 
