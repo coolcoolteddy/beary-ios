@@ -23,8 +23,10 @@ extension BearyAPI {
     /// 调用方直接展示即可；网络失败为 .network，取消为 .cancelled。
     /// 完成回调不在主线程发（与本文件其他方法同口径），调用方碰 UI 前自行回主线程。
     @discardableResult
-    func sendCode(email: String, completion: @escaping (Result<Void, APIError>) -> Void) -> URLSessionDataTask? {
-        return perform("/api/account/send-code", method: "POST", jsonBody: ["email": email]) { [weak self] data, status, error in
+    func sendCode(email: String, purpose: String? = nil, completion: @escaping (Result<Void, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["email": email]
+        if let purpose = purpose { body["purpose"] = purpose }
+        return perform("/api/account/send-code", method: "POST", jsonBody: body) { [weak self] data, status, error in
             guard let self = self else { return }
             if let apiErr = self.accountActionError(status, data: data, error: error, fallback: NSLocalizedString("account.send_failed", comment: "")) {
                 completion(.failure(apiErr))

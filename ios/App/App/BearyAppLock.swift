@@ -112,6 +112,12 @@ enum BearyAppLockSettings {
         return (false, reason)
     }
 
+    /// 设备验证是否可用（生物识别或设备密码任一）：都没设时 evaluate 必失败，
+    /// 注销等再验证流程据此改走邮箱验证码，不让用户撞死胡同（2026-12-20 D19）。
+    static var canEvaluateDeviceOwnerAuth: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
+
     /// 通用验证入口（设置页开关操作复用）：生物识别或设备密码均可，取消/失败返回 false。
     static func evaluate(reason: String, completion: @escaping (Bool) -> Void) {
         let context = LAContext()
