@@ -47,6 +47,11 @@ enum BearyPlusPurchaseResult {
     case success
     case cancelled
     case pending
+    /// 交易已完成但 Plus 权益未到账（CustomerInfo 里 plus 未激活，
+    /// 重查 RevenueCat 与 /me 后仍未确认）：调用方只给「已购买，
+    /// 正在确认」态，不演解锁、不当已开通。权益晚到时经
+    /// bearyPlusStatusChanged 广播翻转。
+    case confirming
     case failure(BearyRevenueCatError)
 }
 
@@ -365,8 +370,11 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         cachedSKProducts[Self.freeLifetimeProductID]
     }
 
-    /// 买一件商品。成功后刷新权益并触发 /me（服务端 webhook 也会同步，
-    /// 这里立即刷新是为了 Plus 页当场变态，不等 webhook）。
+    /// 买一件商品。交易完成不等于权益到账：须校验 CustomerInfo 里
+    /// plus 权益 isActive（或统一门并集已确认 Plus）才回 .success；
+    /// 未到账先 refreshEntitlement／refreshMe 重查一轮，仍未确认回
+    /// .confirming，调用方不演解锁。服务端 webhook 晚到时权益经
+    /// delegate／/me 翻转广播。
     func purchase(_ product: Product, completion: @escaping (BearyPlusPurchaseResult) -> Void) {
         Task {
             guard let storeProduct = self.cachedProducts[product.id] else {
@@ -384,9 +392,28 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     await MainActor.run { completion(.pending) }
                     return
                 }
-                await MainActor.run { _ = self.applyCustomerInfo(result.customerInfo) }
-                SessionManager.shared.refreshMe()
-                await MainActor.run { completion(.success) }
+                let active = await MainActor.run { self.applyCustomerInfo(result.customerInfo) }
+                if active {
+                    SessionManager.shared.refreshMe()
+                    await MainActor.run { completion(.success) }
+                    return
+                }
+                // 交易在、权益未激活（后台权益未挂／同步延迟等）：
+                // 重查 RevenueCat 权益，再查 /me（webhook 可能已落
+                // 服务端）；任一确认 Plus 才算成功，都没有回
+                // .confirming，不把未到账演成已解锁。
+                self.refreshEntitlement { refreshedActive in
+                    DispatchQueue.main.async {
+                        if refreshedActive || SessionManager.shared.isPlus {
+                            SessionManager.shared.refreshMe()
+                            completion(.success)
+                            return
+                        }
+                        SessionManager.shared.refreshMe { _ in
+                            completion(SessionManager.shared.isPlus ? .success : .confirming)
+                        }
+                    }
+                }
             } catch {
                 let code = (error as NSError).asErrorCode
                 await MainActor.run {
@@ -400,7 +427,10 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
-    /// 恢复购买：有 Plus 权益回 1（Plus 页按“已恢复”提示），无回 0。
+    /// 恢复购买：确认 Plus 回 1（Plus 页按“已恢复”提示），无回 0。
+    /// 判定与购买／统一门同口径（并集）：RevenueCat plus 权益
+    /// isActive，或服务端 /me 已确认 Plus（后台授予／webhook 已落
+    /// 服务端而 CustomerInfo 未激活时不误报没找到）。
     func restorePurchases(completion: @escaping (Result<Int, BearyRevenueCatError>) -> Void) {
         Task {
             do {
@@ -408,8 +438,14 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                 let active = await MainActor.run { self.applyCustomerInfo(info) }
                 if active {
                     SessionManager.shared.refreshMe()
+                    await MainActor.run { completion(.success(1)) }
+                    return
                 }
-                await MainActor.run { completion(.success(active ? 1 : 0)) }
+                await MainActor.run {
+                    SessionManager.shared.refreshMe { _ in
+                        completion(.success(SessionManager.shared.isPlus ? 1 : 0))
+                    }
+                }
             } catch {
                 await MainActor.run { completion(.failure(.unknown)) }
             }

@@ -60,6 +60,10 @@ final class BearyPlusPageViewController: UIViewController {
     private var introEligibleByPlan: [BearyPlusProduct: Bool] = [:]
     private var isPurchasing = false
     private var isRestoring = false
+    /// 已购买但权益未到账、正在确认：CTA 显「已购买，正在确认」
+    /// 并禁用（防重复购买），不演解锁；权益晚到经
+    /// bearyPlusStatusChanged 广播翻成已开通才演解锁。
+    private var isConfirmingEntitlement = false
     private var unlockGlowView: UIView?
 
     /// 价格卡皇冠图（解锁动效锚点）。
@@ -168,6 +172,8 @@ final class BearyPlusPageViewController: UIViewController {
                 self, selector: #selector(persistentAnimationGateChanged),
                 name: name, object: nil)
         }
+        // 购买确认中权益晚到翻已开通（确认态专用，见 plusStatusDidChange）。
+        NotificationCenter.default.addObserver(self, selector: #selector(plusStatusDidChange(_:)), name: .bearyPlusStatusChanged, object: nil)
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
         benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
@@ -215,6 +221,23 @@ final class BearyPlusPageViewController: UIViewController {
         } else {
             glow.layer.removeAnimation(forKey: "breathe")
             glow.layer.opacity = 0.35
+        }
+    }
+
+    /// 权益晚到（确认中 → 已开通）：只在确认态响应，正常购买成功
+    /// 仍由购买回调演解锁，不重复播。广播可能来自后台线程，
+    /// 回主线程再动 UI。
+    @objc private func plusStatusDidChange(_ notification: Notification) {
+        guard (notification.userInfo?["isPlus"] as? Bool) == true else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isConfirmingEntitlement else { return }
+            // 已由恢复等路径翻成已开通时只清确认态，不重复演解锁。
+            if self.isPlusValue {
+                self.isConfirmingEntitlement = false
+                self.applyMainButtonState()
+            } else {
+                self.applyPurchasedState()
+            }
         }
     }
 
@@ -393,7 +416,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func segmentTapped(plan: BearyPlusProduct) {
-        guard !isPurchasing, !isRestoring else { return }
+        guard !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
         selectPlan(plan)
     }
 
@@ -1298,7 +1321,13 @@ final class BearyPlusPageViewController: UIViewController {
         topRestoreButton?.isHidden = isPlusValue
         priceBubbleView?.isHidden = isPlusValue
         applyBusyState()
-        if isPlusValue {
+        if isConfirmingEntitlement && !isPlusValue {
+            mainButton.setAttributedTitle(nil, for: .normal)
+            mainButton.setTitle(NSLocalizedString("plus.purchase.confirming", comment: ""), for: .normal)
+            mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
+            mainButton.backgroundColor = BearyColors.orange
+            mainButton.isEnabled = false
+        } else if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
             mainButton.setTitle(NSLocalizedString("plus.cta.subscribed_manage", comment: ""), for: .normal)
             mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
@@ -1520,7 +1549,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func purchaseButtonTapped() {
-        guard !isPurchasing, !isRestoring else { return }
+        guard !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
         // 已开通 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，不触发购买。
         if isPlusValue {
             manageSubscriptionTapped()
@@ -1566,7 +1595,16 @@ final class BearyPlusPageViewController: UIViewController {
             self.isPurchasing = false
             switch result {
             case .success:
-                self.applyPurchasedState(purchasedPlan: plan)
+                // 成功须权益真到账才演解锁：RevenueCat plus 激活
+                // 或统一门并集已确认 Plus；两边都没有按确认中处理
+                // （购买层已重查过，此处是页面侧最后一道核对）。
+                if BearyRevenueCat.shared.isPlusActive || SessionManager.shared.isPlus {
+                    self.applyPurchasedState(purchasedPlan: plan)
+                } else {
+                    self.applyConfirmingState()
+                }
+            case .confirming:
+                self.applyConfirmingState()
             case .cancelled:
                 self.applyMainButtonState()
                 self.showPurchaseToast(key: "plus.purchase.cancelled")
@@ -1659,11 +1697,37 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
+    /// 已购买、权益未到账：进确认态（CTA 文案＋禁用）并再重查
+    /// RevenueCat 权益与 /me；到账经广播翻已开通（见
+    /// plusStatusDidChange），未到账不演解锁、isPlusValue 不动。
+    private func applyConfirmingState() {
+        isConfirmingEntitlement = true
+        applyMainButtonState()
+        showPurchaseToast(key: "plus.purchase.confirming")
+        // 重查结果显式处理，不只靠广播（广播只在并集翻转时发）；
+        // 仍未到账保持确认态，关闭与恢复购买仍可用，不锁死整页。
+        BearyRevenueCat.shared.refreshEntitlement { [weak self] active in
+            DispatchQueue.main.async {
+                guard let self, self.isConfirmingEntitlement, !self.isPlusValue else { return }
+                if active || SessionManager.shared.isPlus {
+                    self.applyPurchasedState()
+                }
+            }
+        }
+        SessionManager.shared.refreshMe()
+    }
+
     /// 购买／恢复成功后变态。purchasedPlan 只在刚买完时传所买档；
     /// 恢复传 nil，订阅档以 refreshOwnedSubscriptionPlan 核实际
     /// 权益为准，不拿选中页签推断。买完永久入口即撤；买完订阅
     /// 入口随即出现（订阅中可买永久，与进页已开通态一致）。
     private func applyPurchasedState(purchasedPlan: BearyPlusProduct? = nil) {
+        isConfirmingEntitlement = false
+        // 幂等：重查回调与广播同时到账只演一次解锁。
+        guard !isPlusValue else {
+            applyMainButtonState()
+            return
+        }
         isPlusValue = true
         ownedPlanGeneration += 1
         switch purchasedPlan {
