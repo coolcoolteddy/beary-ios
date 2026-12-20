@@ -22,6 +22,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let countLabel = UILabel()
     private let rangeLabel = UILabel()
     private let forecastLabel = UILabel()
+    private let sampleLabel = UILabel()
     private let sampleTitleLabel = UILabel()
     private let sampleDateLabel = UILabel()
     private let forecastCard = UIView()
@@ -113,6 +114,13 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             forecastLabel.bottomAnchor.constraint(equalTo: forecastCard.bottomAnchor, constant: -16),
         ])
 
+        // 小字标注：这一篇是识别到的最早一篇日记，不冒充将导入的全部。
+        sampleLabel.translatesAutoresizingMaskIntoConstraints = false
+        sampleLabel.font = BearyDynamicType.captionFont()
+        sampleLabel.adjustsFontForContentSizeCategory = true
+        sampleLabel.textColor = BearyColors.gray
+        sampleLabel.numberOfLines = 1
+        sampleLabel.text = NSLocalizedString("settings.import.preview_sample_label", comment: "")
         sampleTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         sampleTitleLabel.font = BearyDynamicType.cardTitleFont()
         sampleTitleLabel.adjustsFontForContentSizeCategory = true
@@ -124,11 +132,12 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         sampleDateLabel.adjustsFontForContentSizeCategory = true
         sampleDateLabel.textColor = BearyColors.gray
         sampleDateLabel.numberOfLines = 1
-        let sampleStack = UIStackView(arrangedSubviews: [sampleTitleLabel, sampleDateLabel])
+        let sampleStack = UIStackView(arrangedSubviews: [sampleLabel, sampleTitleLabel, sampleDateLabel])
         sampleStack.translatesAutoresizingMaskIntoConstraints = false
         sampleStack.axis = .vertical
         sampleStack.spacing = BearySpace.md
         sampleStack.alignment = .fill
+        sampleStack.setCustomSpacing(BearySpace.sm, after: sampleLabel)
         sampleCard.addSubview(sampleStack)
         NSLayoutConstraint.activate([
             sampleStack.topAnchor.constraint(equalTo: sampleCard.topAnchor, constant: 16),
@@ -308,6 +317,8 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             String(format: NSLocalizedString("settings.import.confirm_count", comment: ""), forecast.willImport),
             for: .normal)
         if forecast.willImport == 0 {
+            // 将导入 0 篇（全是重复）：藏样例卡，不拿一篇不会导的当样例。
+            BearyMotion.setHidden(true, on: sampleCard)
             confirmButton.isEnabled = false
             BearyMotion.animateAlpha(confirmButton, to: 0.4)
         }

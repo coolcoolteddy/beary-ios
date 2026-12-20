@@ -293,4 +293,5 @@
 "year_review.fancy.plus_locked_more":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"More ahead: writing rhythm, late nights, seasonal words, and more"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"后面还有写字的节奏、深夜、四季的词等"}}}},
 "announcement.action.open_link":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Open Link"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开链接"}}}},
 "settings.share_beary.message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary Diary — keep your days here."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 日记——把日子留在这里。"}}}},
-"settings.share_beary.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Beary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享 Beary"}}}}},"version":"1.0"}
+"settings.share_beary.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Beary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享 Beary"}}}},
+"settings.import.preview_sample_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Earliest diary found"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"识别到的最早一篇日记"}}}}},"version":"1.0"}
