@@ -175,6 +175,76 @@ extension BearyAPI {
         }
     }
 
+    /// 公开只读请求（游客公告）：只发写死路径的 GET，不带 query／body，
+    /// 走隔离会话（ephemeral＋无共享 cookie 存储＋不存取 cookie，见
+    /// BearyAPI.isolatedSession），请求本身再关 httpShouldHandleCookies
+    /// 双保险——不带账号 cookie、不带设备标识、回包 Set-Cookie 也不落盘。
+    /// 显式头只有 Origin（与 perform 同口径）；系统默认头（User-Agent 等）
+    /// 由 URLSession 自带，不另加任何标识。401 只回 .unauthorized，
+    /// 永不触发 onUnauthorized（公开接口与登录态无关）。
+    /// 网络错重试 1 次（与 request 的 GET 口径一致，保已登录公告
+    /// 可靠性不回退）；HTTP 错不重试，失败由调用方静默兜底。
+    func requestPublic<T: Decodable>(
+        _ path: String,
+        timeout: TimeInterval = 10,
+        completion: @escaping (Result<T, APIError>) -> Void
+    ) {
+        // 开发者模式网络模拟与 request 同口径：断网／500 直接失败不发包，
+        // 弱网把最终回包延迟 2.5 秒再调。
+        switch BearyDevPreviewState.networkSimulation {
+        case .offline:
+            completion(.failure(.network(URLError(.notConnectedToInternet))))
+            return
+        case .serverError:
+            completion(.failure(.http(500, nil)))
+            return
+        case .slow, .normal:
+            break
+        }
+        let outerCompletion = completion
+        let completion: (Result<T, APIError>) -> Void = BearyDevPreviewState.networkSimulation == .slow
+            ? { result in DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { outerCompletion(result) } }
+            : outerCompletion
+        guard let url = URL(string: path, relativeTo: Self.baseURL)?.absoluteURL else {
+            completion(.failure(.http(0, nil)))
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = timeout
+        req.httpShouldHandleCookies = false
+        req.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
+        // 首发＋网络错重试共用同一请求构造（无 cookie 口径不漂移）；
+        // 重试不经返回值返回，调用方只等最终回包。
+        func attempt(retriesLeft: Int) {
+            let task = Self.isolatedSession.dataTask(with: req) { [weak self] data, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                // 反馈日志与 perform 同口径：只记方法＋path＋状态码。
+                BearyAppLog.api(method: "GET", path: path, status: status)
+                guard let self = self else { return }
+                if let apiErr = self.mapStatus(status, data: data, error: error, suppressUnauthorized: true) {
+                    if retriesLeft > 0, case .network = apiErr {
+                        attempt(retriesLeft: retriesLeft - 1)
+                        return
+                    }
+                    completion(.failure(apiErr))
+                    return
+                }
+                guard let data = data else {
+                    completion(.failure(.http(status, nil)))
+                    return
+                }
+                do {
+                    completion(.success(try self.decoder.decode(T.self, from: data)))
+                } catch {
+                    completion(.failure(.decoding(error)))
+                }
+            }
+            task.resume()
+        }
+        attempt(retriesLeft: 1)
+    }
+
     /// /me 回包共享处理：fetchMe 与 fetchMeWithToken 共用。不经通用 mapStatus
     /// （它会丢 401 体、不做 2xx 解码）；401 语义原样保留：带 reason 透传
     /// .authFailure、无 reason 回 .success(nil)，且不触发 onUnauthorized。
