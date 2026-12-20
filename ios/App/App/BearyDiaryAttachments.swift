@@ -913,14 +913,7 @@ enum BearyDiaryAttachmentStore {
             let temp = dir.appendingPathComponent(
                 ".install-\(UUID().uuidString)")
             try FileManager.default.copyItem(at: source, to: temp)
-            // 目标不存在时 replaceItemAt 必失败（首次接收
-            // 即此路）：不存在 move、存在才 replace。
-            if FileManager.default.fileExists(atPath: url.path) {
-                _ = try FileManager.default.replaceItemAt(
-                    url, withItemAt: temp)
-            } else {
-                try FileManager.default.moveItem(at: temp, to: url)
-            }
+            try FileManager.default.replaceOrMoveItem(at: url, withItemAt: temp)
             return true
         } catch {
             return false

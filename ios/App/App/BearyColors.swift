@@ -301,6 +301,20 @@ enum BearyCorners {
 /// 放本文件不放 BearyNativeCommon.swift：后者不在 BearyCoreTests target 内，
 /// EntrySyncStore／DraftFiles 两处在测试 target 里编不过（#790 同款处理）。
 extension FileManager {
+    /// 临时文件换到目标位唯一入口：目标存在走 replaceItemAt 原子
+    /// 替换（读路径不见缺文件窗口），不存在（首次落盘）走
+    /// moveItem——replaceItemAt 对不存在的目标必失败。此前 8 处
+    /// 各写一遍同一 if/else。带 backupItemName 留 .bak 的回收站
+    /// 一处口径不同，不走这里。失败原样抛出，调用方清理临时
+    /// 文件的既有 catch 不变。
+    func replaceOrMoveItem(at destination: URL, withItemAt temporary: URL) throws {
+        if fileExists(atPath: destination.path) {
+            _ = try replaceItemAt(destination, withItemAt: temporary)
+        } else {
+            try moveItem(at: temporary, to: destination)
+        }
+    }
+
     static var appSupportDirectory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }

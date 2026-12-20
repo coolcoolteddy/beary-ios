@@ -545,11 +545,7 @@ enum BearyOwnMediaStore {
             let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
             do {
                 try FileManager.default.moveItem(at: tempURL, to: staging)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: staging)
-                } else {
-                    try FileManager.default.moveItem(at: staging, to: dest)
-                }
+                try FileManager.default.replaceOrMoveItem(at: dest, withItemAt: staging)
             } catch {
                 try? FileManager.default.removeItem(at: staging)
             }
