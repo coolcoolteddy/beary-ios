@@ -703,10 +703,7 @@ final class BearyLocalNotifications: NSObject {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
             for name in names where name.hasSuffix(".json") {
                 let dayKey = String(name.dropLast(".json".count))
-                let parts = dayKey.split(separator: "-")
-                guard parts.count == 3,
-                      parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
-                      parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { continue }
+                guard BearyBeijingDay.isDayKey(dayKey) else { continue }
                 dayKeys.insert(dayKey)
             }
         }
@@ -836,9 +833,7 @@ final class BearyLocalNotifications: NSObject {
     }
 
     private static func dateOf(dayKey: String, hour: Int, calendar: Calendar) -> Date? {
-        let parts = dayKey.split(separator: "-")
-        guard parts.count == 3,
-              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(dayKey) else { return nil }
         var comps = DateComponents()
         comps.year = year
         comps.month = month

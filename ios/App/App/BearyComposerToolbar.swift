@@ -836,12 +836,11 @@ extension BearyComposerViewController {
     /// 日期项文案：同年只显月日、跨年带年，格式走地区模板。
     func diaryDateDisplayText() -> String {
         let key = currentDiaryDateKey()
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return key }
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return key }
         var comps = DateComponents()
-        comps.year = parts[0]
-        comps.month = parts[1]
-        comps.day = parts[2]
+        comps.year = year
+        comps.month = month
+        comps.day = day
         comps.hour = 12
         let calendar = diaryDateCalendar
         guard let date = calendar.date(from: comps) else { return key }
@@ -849,7 +848,7 @@ extension BearyComposerViewController {
         formatter.locale = Locale.current
         formatter.timeZone = diaryDateTimeZone
         let thisYear = calendar.component(.year, from: Date())
-        formatter.setLocalizedDateFormatFromTemplate(parts[0] == thisYear ? "MMMd" : "yyyyMMMd")
+        formatter.setLocalizedDateFormatFromTemplate(year == thisYear ? "MMMd" : "yyyyMMMd")
         return formatter.string(from: date)
     }
 
@@ -868,11 +867,11 @@ extension BearyComposerViewController {
         }
         guard !isClosing, !isDraftExitSaving, !editOriginFrozen else { return }
         let calendar = diaryDateCalendar
-        let parts = currentDiaryDateKey().split(separator: "-").compactMap { Int($0) }
+        let parsed = BearyBeijingDay.parseDayKey(currentDiaryDateKey())
         var comps = DateComponents()
-        comps.year = parts.count == 3 ? parts[0] : calendar.component(.year, from: Date())
-        comps.month = parts.count == 3 ? parts[1] : calendar.component(.month, from: Date())
-        comps.day = parts.count == 3 ? parts[2] : calendar.component(.day, from: Date())
+        comps.year = parsed?.year ?? calendar.component(.year, from: Date())
+        comps.month = parsed?.month ?? calendar.component(.month, from: Date())
+        comps.day = parsed?.day ?? calendar.component(.day, from: Date())
         comps.hour = 12
         let initialDate = calendar.date(from: comps) ?? Date()
         // 上限今天；原篇本就是未来日（导入等）时上限放宽到原篇日
@@ -881,15 +880,15 @@ extension BearyComposerViewController {
         let originalKey = editingEntry?.createdAt.flatMap {
             BearyBeijingDay.dayKey(ofMs: $0, tzName: editingEntry?.tzName)
         }
-        let originalParts = (originalKey ?? "").split(separator: "-").compactMap { Int($0) }
+        let originalParsed = originalKey.flatMap(BearyBeijingDay.parseDayKey)
         var originalComps = DateComponents()
-        if originalParts.count == 3 {
-            originalComps.year = originalParts[0]
-            originalComps.month = originalParts[1]
-            originalComps.day = originalParts[2]
+        if let (year, month, day) = originalParsed {
+            originalComps.year = year
+            originalComps.month = month
+            originalComps.day = day
             originalComps.hour = 12
         }
-        let originalDate = originalParts.count == 3 ? calendar.date(from: originalComps) : nil
+        let originalDate = originalParsed != nil ? calendar.date(from: originalComps) : nil
         let picker = BearyCalendarDatePickerSheetViewController(
             initialDate: initialDate, maximumDate: max(Date(), originalDate ?? initialDate), timeZone: diaryDateTimeZone)
         picker.onPick = { [weak self] picked in

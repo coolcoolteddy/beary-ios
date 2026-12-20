@@ -492,9 +492,8 @@ extension BearyTimelineViewController {
         case .month:
             targetMode = .week
             if let selected = selectedDayKey {
-                let parts = selected.split(separator: "-")
-                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
-                    targetAnchor = (year, month, day)
+                if let anchor = BearyBeijingDay.parseDayKey(selected) {
+                    targetAnchor = anchor
                 }
             } else if let displayed = calendarDisplayedMonth, let today = BearyBeijingDay.todayComponents(timeZone: .current), today.year == displayed.year && today.month == displayed.month {
                 targetAnchor = today
@@ -597,8 +596,7 @@ extension BearyTimelineViewController {
             pendingFixSelCheck = false
             return false
         }
-        let parts = key.split(separator: "-")
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else {
             pendingFixSelCheck = false
             return false
         }
@@ -638,8 +636,7 @@ extension BearyTimelineViewController {
             pendingEntryJumpCheck = false
             return false
         }
-        let parts = key.split(separator: "-")
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else {
             pendingEntryJumpCheck = false
             return false
         }
@@ -676,9 +673,8 @@ extension BearyTimelineViewController {
             // 时才回落 calendarAnchor）。
             var base = calendarAnchor
             if let selected = selectedDayKey {
-                let parts = selected.split(separator: "-")
-                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
-                    base = (year, month, day)
+                if let parsed = BearyBeijingDay.parseDayKey(selected) {
+                    base = parsed
                 }
             }
             guard let base = base else { return nil }
@@ -739,8 +735,7 @@ extension BearyTimelineViewController {
         if let title = titleYearMonth {
             var day = calendarAnchor?.day ?? today.day
             if let selected = selectedDayKey {
-                let parts = selected.split(separator: "-")
-                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let selectedDay = Int(parts[2]),
+                if let (year, month, selectedDay) = BearyBeijingDay.parseDayKey(selected),
                    year == title.year, month == title.month {
                     day = selectedDay
                 }
