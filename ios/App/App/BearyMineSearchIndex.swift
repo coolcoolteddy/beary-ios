@@ -352,12 +352,21 @@ final class BearyMineSearchIndex {
             CREATE VIRTUAL TABLE IF NOT EXISTS mine_fts \
             USING fts5(entry_id UNINDEXED, title, body, created_at UNINDEXED, tokenize='trigram');
             CREATE TABLE IF NOT EXISTS mine_meta(key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS mine_entry_fp(entry_id TEXT PRIMARY KEY, fp TEXT);
             """
         guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
             sqlite3_close(handle)
             db = nil
             openAccountId = nil
             return false
+        }
+        // 索引可由本地归档重建，不进备份（10 轻微 13）：库文件与
+        // WAL/SHM 边车一并排除，免备份里存一份正文索引。
+        for suffix in ["", "-wal", "-shm"] {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var fileURL = URL(fileURLWithPath: url.path + suffix)
+            try? fileURL.setResourceValues(values)
         }
         // 分词方案升级（unicode61 → trigram）：FTS 表的分词器建表时定死，
         // CREATE IF NOT EXISTS 改不了旧表；版本对不上就删表重建，并清掉指纹
@@ -369,6 +378,7 @@ final class BearyMineSearchIndex {
             let dropped = sqlite3_exec(db, "DROP TABLE IF EXISTS mine_fts", nil, nil, nil) == SQLITE_OK
             let created = dropped && sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK
             if created {
+                sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil)
                 sqlite3_exec(db, "DELETE FROM mine_meta WHERE key IN ('fingerprint', 'revision', 'partial_archive', 'indexed_count')", nil, nil, nil)
                 storeSchemaVersion(currentSchemaVersion)
             }
@@ -519,43 +529,106 @@ final class BearyMineSearchIndex {
         return Int(sqlite3_column_int64(stmt, 0)) != stored
     }
 
-    /// 指纹覆盖 id／created_at／标题／正文：任一改动都触发重建；指纹不变不重建。
-    /// 返回索引是否已是这批快照的最新态（指纹本就一致，或重建成功并已存指纹）；
-    /// 重建失败返回 false——调用方不记修订号，下次搜索重试。
+    /// 单篇指纹（增量索引比对用）：覆盖 id/created_at/标题/正文/转录。
+    private func entryFingerprint(_ entry: Entry) -> String {
+        fingerprint(entries: [entry])
+    }
+
+    private func storedEntryFingerprints() -> [String: String] {
+        var result: [String: String] = [:]
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT entry_id, fp FROM mine_entry_fp", -1, &stmt, nil) == SQLITE_OK,
+              let stmt = stmt else { return result }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let id = sqlite3_column_text(stmt, 0),
+               let fp = sqlite3_column_text(stmt, 1) {
+                result[String(cString: id)] = String(cString: fp)
+            }
+        }
+        return result
+    }
+
+    /// 指纹覆盖 id／created_at／标题／正文：任一改动都触发更新；
+    /// 指纹不变不更新。增量化（10 主要 3）：存量索引有逐篇指纹时
+    /// 只删/插变化篇，不再整表删建；无逐篇指纹（旧版索引）或行数
+    /// 对不上时全量重建一次并补逐篇指纹。
+    /// 返回索引是否已是这批快照的最新态；失败返回 false——调用方
+    /// 不记修订号，下次搜索重试。
     private func rebuildIfNeeded(entries: [Entry]) -> Bool {
         let fingerprint = fingerprint(entries: entries)
-        // 分词方案变了也重建（兜底：正常流程由 openIfNeeded 的删表重建＋清指纹
-        // 触发；这里不记版本——版本只在删表重建成功后记，否则会把旧分词的
-        // 表误标成新版本）。
         guard fingerprint != storedFingerprint() || storedSchemaVersion() != currentSchemaVersion || indexedCountMismatch() else { return true }
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
-        var ok = sqlite3_exec(db, "DELETE FROM mine_fts", nil, nil, nil) == SQLITE_OK
-        if ok {
-            let sql = "INSERT INTO mine_fts(entry_id, title, body, created_at) VALUES (?, ?, ?, ?)"
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
+            value.withCString { sqlite3_bind_text(stmt, index, $0, -1, transient) }
+        }
+        func prepare(_ sql: String) -> OpaquePointer? {
             var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt {
-                defer { sqlite3_finalize(stmt) }
-                let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-                for entry in entries {
-                    guard let id = entry.id else { continue }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            return stmt
+        }
+        var newFingerprints: [String: String] = [:]
+        var entryById: [String: Entry] = [:]
+        for entry in entries {
+            guard let id = entry.id else { continue }
+            newFingerprints[id] = entryFingerprint(entry)
+            entryById[id] = entry
+        }
+        let stored = storedEntryFingerprints()
+        let fullRebuild = stored.isEmpty && storedFingerprint() != nil
+            || indexedCountMismatch()
+            || storedSchemaVersion() != currentSchemaVersion
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+        var ok = true
+        if fullRebuild {
+            ok = sqlite3_exec(db, "DELETE FROM mine_fts", nil, nil, nil) == SQLITE_OK
+                && sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil) == SQLITE_OK
+        }
+        // 删：已消失或指纹变化的篇（全量时表已空，跳过）。
+        if ok, !fullRebuild,
+           let deleteStmt = prepare("DELETE FROM mine_fts WHERE entry_id = ?"),
+           let deleteFpStmt = prepare("DELETE FROM mine_entry_fp WHERE entry_id = ?") {
+            for (id, fp) in stored where newFingerprints[id] != fp {
+                for stmt in [deleteStmt, deleteFpStmt] {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
-                    id.withCString { sqlite3_bind_text(stmt, 1, $0, -1, transient) }
-                    (entry.title ?? "").withCString { sqlite3_bind_text(stmt, 2, $0, -1, transient) }
-                    searchableBody(for: entry).withCString { sqlite3_bind_text(stmt, 3, $0, -1, transient) }
-                    sqlite3_bind_int64(stmt, 4, Int64(entry.createdAt ?? 0))
-                    if sqlite3_step(stmt) != SQLITE_DONE {
-                        ok = false
-                        break
-                    }
+                    bindText(stmt, 1, id)
+                    if sqlite3_step(stmt) != SQLITE_DONE { ok = false }
                 }
-            } else {
-                ok = false
+                if !ok { break }
             }
+            sqlite3_finalize(deleteStmt)
+            sqlite3_finalize(deleteFpStmt)
+        } else if ok, !fullRebuild {
+            ok = false
+        }
+        // 插：新篇或指纹变化的篇，并记逐篇指纹。
+        if ok,
+           let insertStmt = prepare("INSERT INTO mine_fts(entry_id, title, body, created_at) VALUES (?, ?, ?, ?)"),
+           let fpStmt = prepare("INSERT OR REPLACE INTO mine_entry_fp(entry_id, fp) VALUES (?, ?)") {
+            for (id, fp) in newFingerprints where fullRebuild || stored[id] != fp {
+                guard let entry = entryById[id] else { continue }
+                sqlite3_reset(insertStmt)
+                sqlite3_clear_bindings(insertStmt)
+                bindText(insertStmt, 1, id)
+                bindText(insertStmt, 2, entry.title ?? "")
+                bindText(insertStmt, 3, searchableBody(for: entry))
+                sqlite3_bind_int64(insertStmt, 4, Int64(entry.createdAt ?? 0))
+                if sqlite3_step(insertStmt) != SQLITE_DONE { ok = false; break }
+                sqlite3_reset(fpStmt)
+                sqlite3_clear_bindings(fpStmt)
+                bindText(fpStmt, 1, id)
+                bindText(fpStmt, 2, fp)
+                if sqlite3_step(fpStmt) != SQLITE_DONE { ok = false; break }
+            }
+            sqlite3_finalize(insertStmt)
+            sqlite3_finalize(fpStmt)
+        } else if ok {
+            ok = false
         }
         if ok, sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK {
             storeFingerprint(fingerprint)
-            storeIndexedCount(entries.reduce(0) { $0 + ($1.id != nil ? 1 : 0) })
+            storeIndexedCount(newFingerprints.count)
             return true
         } else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
