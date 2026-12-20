@@ -3,6 +3,9 @@ import UIKit
 // ===== App 公告栏（2026-11-08）：App 端公告单独一批，不与网页横幅共用 =====
 // 后端 GET /beary/api/app-announcements（公开，不用登录）：只返回 site='app'
 // 且当前有效的公告（event 在时间窗内；after-update 带 target_build）。
+// 游客（未登录且从未登录）同样拉：走无 cookie 隔离会话（requestPublic），
+// 不带账号／设备标识／Cookie，已读只记本机、不回传；同回包的远程 config
+// 纯游客不存不用（只弹公告，不弹更新提示、不吃远程开关）。
 // 触发只做两种：更新后（构建号变了且跨过目标构建号）、特殊活动（时间窗内）。
 // “有更新了”（发现新版本）不做：无版本比较、无更新提示。
 // 每条公告只弹一次（已展示 id 记 UserDefaults）；拉取失败静默，不拦启动。
@@ -82,6 +85,14 @@ final class BearyAnnouncementCenter {
     /// 本进程是否已后台刷新过：落盘缓存再新，冷启动也后台拉一次
     /// （新强制更新 config 不等 6 小时 TTL），一进程只拉这一次。
     private var didBackgroundRefreshThisProcess = false
+    /// 纯游客期间拉到的 config 被丢弃（不存不用）；本进程内随后登录／
+    /// 恢复会话时，靠它强制补拉一次把 config 补上，不等 6 小时 TTL。
+    private var configPendingAccountFetch = false
+    /// 纯游客：未登录且从未在本设备登录过（保管库为空）。
+    /// 已登录／曾登录（会话过期未清库）不算游客，config 照常存用。
+    private var isPureGuest: Bool {
+        !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession
+    }
     private var cacheIsStale: Bool {
         guard let cachedAt = cachedAt else { return true }
         return Date().timeIntervalSince(cachedAt) > 6 * 60 * 60
@@ -197,7 +208,9 @@ final class BearyAnnouncementCenter {
         if let completion = completion {
             fetchWaiters.append(completion)
         }
-        BearyAPI.shared.request("/beary/api/app-announcements", suppressUnauthorized: true) { [weak self] (result: Result<BearyAnnouncementListResponse, APIError>) in
+        // 公开公告走无 cookie 隔离会话：已登录也不带账号 cookie，
+        // 服务端无从把这次拉取关联到账号；无设备标识、无已读回传。
+        BearyAPI.shared.requestPublic("/beary/api/app-announcements") { [weak self] (result: Result<BearyAnnouncementListResponse, APIError>) in
             guard let self = self else { return }
             // BearyAPI 回调不在主线程：缓存读写统一走主线程，免得与主线程
             // 的调用抢 cachedList/fetchInFlight。
@@ -212,8 +225,20 @@ final class BearyAnnouncementCenter {
                         waiting.forEach { $0(effective) }
                         return
                     }
-                    if let config = response.config {
-                        BearyForceUpdateCenter.shared.store(config: config)
+                    // 纯游客只取公告：config 不存不用（更新提示与远程
+                    // 开关不进游客态）；登录后靠 pending 标记补拉。
+                    // 回包时已登录／曾登录则照常存（拉取途中登录也算）；
+                    // 非游客成功拉到即清 pending，哪怕本回包没带 config，
+                    // 免得标记残留让每次回主界面都补拉。
+                    if self.isPureGuest {
+                        if response.config != nil {
+                            self.configPendingAccountFetch = true
+                        }
+                    } else {
+                        if let config = response.config {
+                            BearyForceUpdateCenter.shared.store(config: config)
+                        }
+                        self.configPendingAccountFetch = false
                     }
                     let effective = self.droppingExpired(response.list)
                     let fetchedAt = Date()
@@ -253,9 +278,16 @@ final class BearyAnnouncementCenter {
     /// 拉取每进程只发一次，重复调用直接用缓存再试呈现）。
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
     func checkOnLaunch(from presenter: UIViewController) {
-        // 纯游客冷启动不拉公告／config（纯本地定版）；已登录／
-        // 曾登录照常，远程配置只做提示、不锁本地读写。
-        guard SessionManager.shared.isLoggedIn || SessionManager.shared.hasPriorSession else { return }
+        // 主界面出现后才调用（veil 揭开／viewDidAppear，见调用方），
+        // 拉取全程异步、失败静默，不挡启动。纯游客同样拉公告（无 cookie
+        // 公开请求），但只弹公告：config 不存不用、更新提示不弹
+        // （presentUpdateOrAnnouncement 内分流）；已登录／曾登录照常，
+        // 远程配置只做提示、不锁本地读写。
+        if isPureGuest {
+            // 曾登录清库回游客：旧 config 当场失效，远程开关／更新
+            // 提示不沿用旧账号配置（新拉的 config 纯游客也不存）。
+            BearyForceUpdateCenter.shared.clearStoredConfig()
+        }
         if let list = cachedList {
             // 有缓存（含冷启动刚从盘上载入的）先按缓存呈现、不等网络：
             // 强制/柔性更新优先，弹了更新就不弹公告。
@@ -264,7 +296,8 @@ final class BearyAnnouncementCenter {
             // 再试呈现一次（更新仍优先）；已有 modal 在上时两边
             // 守卫都会拦下，不叠弹。失败回旧缓存同样再试——首试
             // 被冷启动锁/modal 挡下时这是第二次机会。
-            if canRetryFetch && (cacheIsStale || !didBackgroundRefreshThisProcess) {
+            if canRetryFetch && (cacheIsStale || !didBackgroundRefreshThisProcess
+                || (configPendingAccountFetch && !isPureGuest)) {
                 didBackgroundRefreshThisProcess = true
                 fetchList(forceRefresh: true) { [weak self, weak presenter] refreshed in
                     guard let self = self, let presenter = presenter,
@@ -279,7 +312,10 @@ final class BearyAnnouncementCenter {
             guard let list = list else {
                 // 弱网/失败静默：公告不弹、不记状态，下次启动再拉；但强制/柔性
                 // 更新按上次拉到的 config 离线判断（从没拉到过则放行）。
-                BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: self.cachedList ?? [])
+                // 纯游客不吃 config，失败即静默结束，连离线更新提示也不弹。
+                if !self.isPureGuest {
+                    BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: self.cachedList ?? [])
+                }
                 return
             }
             // 在线拉到（含刚存下的新 config）：先试强制/柔性更新，
@@ -292,6 +328,8 @@ final class BearyAnnouncementCenter {
     /// 呈现优先级统一入口：强制/柔性更新 > 公告。tryPresentUpdate
     /// 返回 true（已弹出更新 UI）时不再弹公告；被冷启动锁/modal
     /// 挡下返回 false 时公告侧守卫同样会拦，不记状态、下次再试。
+    /// 纯游客跳过更新提示、只弹公告（config 本就不存，离线旧值
+    /// 也不许在游客态生效——如退出登录并清库后回到纯游客）。
     private func presentUpdateOrAnnouncement(list: [BearyAnnouncement], from presenter: UIViewController) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self, weak presenter] in
@@ -300,7 +338,8 @@ final class BearyAnnouncementCenter {
             }
             return
         }
-        if BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: list) {
+        if !isPureGuest,
+           BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: list) {
             return
         }
         tryPresent(list: list, from: presenter)

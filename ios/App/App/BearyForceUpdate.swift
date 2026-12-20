@@ -95,6 +95,18 @@ final class BearyForceUpdateCenter {
         defaults.set(Date().timeIntervalSince1970, forKey: fetchedAtKey)
     }
 
+    /// 纯游客清旧 config：曾登录清库回游客后，旧更新提示／远程开关
+    /// 不得在游客态继续生效（游客拉公告时 config 本就不存，见
+    /// BearyAnnouncementCenter）。只清 config 本体键；softShown／
+    /// forceDismissed 是本机提醒去重账，保留不清。重复调用无害。
+    func clearStoredConfig() {
+        let defaults = UserDefaults.standard
+        for key in [minBuildKey, latestBuildKey, disabledFeaturesKey,
+                    updateURLKey, forceMessageKey, fetchedAtKey] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     /// 远程配置只做提示（2026-12-17 纯本地定版）：缓存超 7 天即失效
     /// 放行，离线/服务器永久不可用不得锁本地读写。无拉取时间的旧
     /// 缓存同样按过期计。
