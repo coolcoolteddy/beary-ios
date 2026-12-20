@@ -76,7 +76,7 @@ extension BearyEditProfileViewController {
         // 当前输入框滚到距键盘顶 ≥24（统一口径，原只留 8）。
         var fieldRect: CGRect?
         if keyboardFrameInView != nil {
-            for field in [nameField, handleField, signatureField] where field.isFirstResponder {
+            for field in [nameField, signatureField] where field.isFirstResponder {
                 fieldRect = field.convert(field.bounds, to: view)
                 break
             }

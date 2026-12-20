@@ -38,7 +38,7 @@ extension BearyEntrySync {
                 case .failure(let error):
                     // 中止记失败态＋大白话原因供同步页展示，不弹提示，下次触发重跑。
                     self.abandonTrashRun(run, failed: true,
-                                         reason: Self.plainSyncFailureReason(error))
+                                         reason: Self.plainSyncFailureReason(error, kind: run.transportKind))
                 case .success(let page):
                     // LAN piece 2：已调和过的 lan id 先改写成云端 id 再合并，
                     // 免得 peer 的陈旧 lan 副本与云端副本并存。

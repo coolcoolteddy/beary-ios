@@ -27,13 +27,7 @@ extension BearyEditProfileViewController {
             presentSimpleAlert(message: NSLocalizedString("editprofile.signature_too_long", comment: ""))
             return
         }
-        if handleValue != effectiveHandle {
-            if !isValidHandle(handleValue) {
-                presentSimpleAlert(message: NSLocalizedString("editprofile.handle_invalid", comment: ""))
-                return
-            }
-        }
-        // 本地化批3支12：文字／用户名／签名离线不再直接 toast 丢弃——
+        // 本地化批3支12：文字／UID／签名离线不再直接 toast 丢弃——
         // 先写 pending（queued）＋乐观本地快照，联网自动提交（见
         // BearyPendingProfileEdit.resumeIfNeeded）；handle 联网冲突时
         // 回滚快照并提示。只改头像仍是纯本地保存，无网照常存。
@@ -113,7 +107,7 @@ extension BearyEditProfileViewController {
                 accountId: bucketId,
                 atMs: Date.nowMs,
                 queued: queueOffline,
-                handleSubmitted: submittedHandle == handleValue && snapshot.handleChanged ? true : nil))
+                handleSubmitted: nil))
         }
         if queueOffline {
             // 离线：乐观本地快照即时生效并关页，pending 已落盘等联网
@@ -128,16 +122,11 @@ extension BearyEditProfileViewController {
         }
         isSaving = true
         updateSaveButtonState()
-        handleRetryUsed = false
         profileRetryUsed = false
         // 乐观保存：先把新值写进 currentUser 快照并调 onSaved，个人页立刻变新；
         // 旧值已留进 optimisticBackup，失败写回（见 finishSavingWithError）。
         applyOptimisticProfile(snapshot: snapshot)
-        if snapshot.handleChanged {
-            requestHandleChange(handleValue: handleValue, snapshot: snapshot)
-        } else {
-            saveProfile(snapshot: snapshot)
-        }
+        saveProfile(snapshot: snapshot)
     }
 
     /// 乐观写点：先把新值写进 SessionManager.currentUser 快照并调 onSaved。
@@ -188,44 +177,9 @@ extension BearyEditProfileViewController {
         }
     }
 
-    /// 第一步改名（POST /api/account/handle）：抽出来供 5xx/超时重试复用。
-    /// 同 handle 重发安全（服务端已是该 handle 时直接回 ok）。
-    func requestHandleChange(handleValue: String, snapshot: SaveSnapshot) {
-        BearyAPI.shared.request("/api/account/handle", method: "POST", jsonBody: ["handle": handleValue]) { [weak self] (result: Result<BearyHandleUpdateResponse, APIError>) in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                switch result {
-                case .success:
-                    // G3：handle 成功后立即记下已提交 handle；第二步资料失败时
-                    // 重试以它为准，跳过已成功的 handle 步，不再重发同一 handle。
-                    strongSelf.submittedHandle = handleValue
-                    // pending 同步记 handle 已提交：资料步断网转 queued
-                    // 后续传跳过 handle 步，不重发已成功的改名。
-                    if let bucketId = BearyPendingProfileEdit.bucketId(
-                        isGuest: strongSelf.isGuestProfile, accountId: strongSelf.currentAccountId),
-                       var pending = BearyPendingProfileEdit.load(accountId: bucketId) {
-                        pending.handleSubmitted = true
-                        BearyPendingProfileEdit.record(pending)
-                    }
-                    strongSelf.saveProfile(snapshot: snapshot)
-                case .failure(let err):
-                    if strongSelf.isRetryableSaveError(err: err), !strongSelf.handleRetryUsed {
-                        strongSelf.handleRetryUsed = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                            guard let strongSelf = self, strongSelf.isSaving else { return }
-                            strongSelf.requestHandleChange(handleValue: handleValue, snapshot: snapshot)
-                        }
-                    } else {
-                        strongSelf.finishSavingWithError(message: strongSelf.handleErrorMessage(err: err), err: err)
-                    }
-                }
-            }
-        }
-    }
-
     /// M14 改（1-8）：保存进行态标题恒为“保存”，只加左侧圈转指示；
     /// 旧“保存中…”4 字在 44 宽钮内会被裁字，故不再改标题，另加禁用。
-    /// 三件套第 2 项冻结：保存期间除保存钮外，名字 / 签名 / 用户名输入框
+    /// 三件套第 2 项冻结：保存期间除保存钮外，名字 / 签名输入框
     /// 与头像换图入口一并禁用（旧口径只禁保存钮，弱网等待中继续
     /// 编辑会与快照脱节）；关闭钮不禁用，点按走统一退出判断（保存中弹提示，
     /// 见 requestExit），不静默无反应。
@@ -235,7 +189,6 @@ extension BearyEditProfileViewController {
         saveButton.setTitle(NSLocalizedString("books.save", comment: ""), for: .normal)
         nameField.isEnabled = !isSaving
         signatureField.isEnabled = !isSaving
-        handleField.isEnabled = false // UID 只读
         avatarTapButton.isEnabled = !isSaving
         if isSaving {
             savingSpinner.startSpinning()
@@ -323,14 +276,7 @@ extension BearyEditProfileViewController {
                             strongSelf.requestProfileSave(body: body, snapshot: snapshot)
                         }
                     } else {
-                        // 审计-个人页设置：两步保存分裂态提示区分——handle 步已成功、
-                        // 资料步失败时明示用户名已保存，重试不再重发 handle（G3 已跳过），
-                        // 避免用户误以为两步全失败而重复改名。
-                        var message = strongSelf.profileErrorMessage(err: err)
-                        if let snapshot = strongSelf.savingSnapshot, snapshot.handleChanged,
-                           strongSelf.submittedHandle == snapshot.handle {
-                            message += NSLocalizedString("editprofile.handle_saved_suffix", comment: "")
-                        }
+                        let message = strongSelf.profileErrorMessage(err: err)
                         // 失败态持久化（数据同步审阅 #10）：记下 {字段，服务端码，
                         // 提交值}，回到编辑页时在字段旁内联复现原因。
                         if let snapshot = strongSelf.savingSnapshot {
@@ -358,7 +304,7 @@ extension BearyEditProfileViewController {
             BearyEditFailureStore.clear(accountId: accountId)
         }
         // 三件套第 3 项：先把已提交快照写进 SessionManager.currentUser
-        // 统一快照（名字 / 用户名 / 头像），再走 onSaved 通知容器刷新个人页
+        // 统一快照（名字 / UID / 头像），再走 onSaved 通知容器刷新个人页
         // 与信息流——下次打开编辑资料的初值即新值，不再是旧值。
         // 快照缺失时（理论上到不了：两步入口都先置快照）只做原有成功路径。
         // 审计-个人页设置（签名诚实口径；后端 PUT 回包原样 echo 提交值）：
@@ -459,7 +405,7 @@ extension BearyEditProfileViewController {
     func finishSavingWithError(message: String, err: APIError? = nil) {
         // 在线保存中途断网（传输层失败）：pending 转 queued、乐观快照
         // 保留不回滚，联网自动提交；与离线保存同一口径，不再把已改
-        // 的名字／用户名／签名打回旧值。
+        // 的名字／UID／签名打回旧值。
         if let err = err, case .network = err,
            let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId),
            var pending = BearyPendingProfileEdit.load(accountId: bucketId) {
@@ -515,22 +461,6 @@ extension BearyEditProfileViewController {
         BearyIconMotion.playDenyShake(on: button, key: "bearyDenyShake")
     }
 
-    func handleErrorMessage(err: APIError) -> String {
-        switch err {
-        case .unauthorized:
-            onRequireLogin?()
-            return BearyRepeatedCopy.sessionExpiredRelogin
-        case .server(let code, _):
-            switch code {
-            case "taken": return NSLocalizedString("editprofile.handle_taken", comment: "")
-            case "bad_handle": return NSLocalizedString("editprofile.handle_invalid", comment: "")
-            default: return NSLocalizedString("editprofile.handle_change_failed", comment: "")
-            }
-        default:
-            return NSLocalizedString("editprofile.handle_change_failed", comment: "")
-        }
-    }
-
     func profileErrorMessage(err: APIError) -> String {
         switch err {
         case .unauthorized:
@@ -548,9 +478,6 @@ extension BearyEditProfileViewController {
             // 旧口径没映射这两个码，一律只显示“保存失败，请重试”。
             case "avatar_upload_failed": return NSLocalizedString("editprofile.avatar_upload_failed", comment: "")
             case "invalid_avatar": return NSLocalizedString("editprofile.avatar_invalid", comment: "")
-            // 存储已满（服务端 413 storage_quota_exceeded）：头像
-            // 上传被拦，文案与各上传入口共用同一 key（草稿，待 Li 定稿）。
-            case "storage_quota_exceeded": return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")
             default: return NSLocalizedString("composer.save_failed_retry", comment: "")
             }
         default:
@@ -558,9 +485,4 @@ extension BearyEditProfileViewController {
         }
     }
 
-    func isValidHandle(_ value: String) -> Bool {
-        guard value.count >= 3, value.count <= 20 else { return false }
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_")
-        return value.unicodeScalars.allSatisfy { allowed.contains($0) }
-    }
 }

@@ -43,7 +43,7 @@ private enum BearyInflightPersistIO {
 
 
 /// 改资料在途／离线 pending 落盘：保存开始时先记一份文字快照（名字／
-/// 用户名／签名＋改动标记＋提交前基线），不记图片 dataURL；只有保存
+/// UID／签名＋改动标记＋提交前基线），不记图片 dataURL；只有保存
 /// 成功（或确定性冲突裁决）才清。离线保存记 queued=true 并乐观写本地
 /// 快照，联网／回前台／登录确认后 resumeIfNeeded 自动提交；在线保存
 /// 中途断网同样转 queued，不回滚乐观值。进页恢复与自动提交共用同一套
@@ -154,10 +154,7 @@ enum BearyPendingProfileEdit {
                         clear(accountId: accountId)
                         SessionManager.shared.applyEditedProfile(
                             displayName: serverName, handle: serverHandle, avatarDataURL: nil)
-                        let handleConflict = latest.handleChanged
-                            && serverHandle != latest.baseHandle && serverHandle != latest.handle
-                        showToast(message: NSLocalizedString(
-                            handleConflict ? "editprofile.handle_taken" : "composer.save_failed_retry", comment: ""))
+                        showToast(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
                         resuming = false
                         return
                     }
@@ -205,7 +202,7 @@ enum BearyPendingProfileEdit {
                         || (response.signatureKeyPresent && response.signature == expected)
                     finishWithSuccess(record, accountId: accountId, signatureConfirmed: confirmed)
                 case .failure(let err):
-                    finishWithFailure(err, record: record, accountId: accountId, isHandleStep: false)
+                    finishWithFailure(err, record: record, accountId: accountId)
                 }
             }
         }
@@ -222,22 +219,16 @@ enum BearyPendingProfileEdit {
         resuming = false
     }
 
-    private static func finishWithFailure(_ err: APIError, record: Record, accountId: Int, isHandleStep: Bool) {
+    private static func finishWithFailure(_ err: APIError, record: Record, accountId: Int) {
         resuming = false
         if isRetryLater(err) {
             return
         }
         // 确定性失败：handle 冲突清记录（意图已不可能落地）；其余保留
         // 记录供进页填回重试，但不再自动提交，避免回前台反复弹错。
-        var messageKey = isHandleStep ? "editprofile.handle_change_failed" : "composer.save_failed_retry"
+        var messageKey = "composer.save_failed_retry"
         if case .server(let code, _) = err {
             switch code {
-            case "taken":
-                messageKey = "editprofile.handle_taken"
-                clear(accountId: accountId)
-            case "bad_handle":
-                messageKey = "editprofile.handle_invalid"
-                clear(accountId: accountId)
             case "name_taken":
                 messageKey = "editprofile.name_taken_hint"
             case "signature_too_long":
@@ -251,18 +242,14 @@ enum BearyPendingProfileEdit {
             kept.queued = false
             BearyInflightPersistIO.save(kept, name: fileName, accountId: accountId)
         }
-        // 回滚乐观快照：handle 步已成功时用户名已落库，只回滚名字；
-        // 否则名字／用户名都回基线。签名无 currentUser 快照，基线缓存
+        // 回滚乐观快照：handle 步已成功时UID已落库，只回滚名字；
+        // 否则名字／UID都回基线。签名无 currentUser 快照，基线缓存
         // 仍是服务端旧值，进页按缓存显示。
         SessionManager.shared.applyEditedProfile(
             displayName: record.baseDisplayName,
             handle: record.handleSubmitted == true ? record.handle : record.baseHandle,
             avatarDataURL: nil)
-        var message = NSLocalizedString(messageKey, comment: "")
-        if !isHandleStep, record.handleSubmitted == true {
-            message += NSLocalizedString("editprofile.handle_saved_suffix", comment: "")
-        }
-        showToast(message: message)
+        showToast(message: NSLocalizedString(messageKey, comment: ""))
     }
 
     /// 稍后再续：传输层失败、鉴权失效、取消、5xx——保留 queued。

@@ -38,7 +38,7 @@ extension BearyEntrySync {
                     // 中止记失败态＋大白话原因供同步页展示，不弹提示，
                     // 下次触发重跑；已落盘的有效页保留，进度文件在可续跑。
                     self.abandonDiaryRun(run, failed: true,
-                                         reason: Self.plainSyncFailureReason(error))
+                                         reason: Self.plainSyncFailureReason(error, kind: run.transportKind))
                 case .success(let list):
                     // 第四轮增量 04：entries 缺字段绝不能等同于空列表——服务端
                     // 恒下发数组（worker listPayload），nil 说明回包形状异常，

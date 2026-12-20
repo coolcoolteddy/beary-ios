@@ -2,10 +2,10 @@ import UIKit
 
 // O-2 拆分：UITextFieldDelegate（自 BearyEditProfileViewController.swift 纯搬移，零行为变化）
 
-// MARK: - UITextFieldDelegate（U3：名字 Return 切到 handle，handle Return 收键盘）
+// MARK: - UITextFieldDelegate（U3：名字 Return 切到签名，签名 Return 收键盘）
 
 extension BearyEditProfileViewController: UITextFieldDelegate {
-    /// F13：网页 maxlength 口径——打字即截断（名字 30、签名 60、用户名 20；输入法
+    /// F13：网页 maxlength 口径——打字即截断（名字 30、签名 60；输入法
     /// 组字中不截断，组字结束后的超长部分在下一次输入时截断）。
     /// 计数单位与服务端一致：服务端用 JS `.length`（UTF-16 码元）判上限，
     /// 故这里也按 `utf16.count` 计；截断按字素簇累加，绝不拆开一个表情或
@@ -30,8 +30,6 @@ extension BearyEditProfileViewController: UITextFieldDelegate {
             maxLength = 30
         } else if textField === signatureField {
             maxLength = 60
-        } else if textField === handleField {
-            maxLength = 20
         } else {
             return true
         }
@@ -55,8 +53,6 @@ extension BearyEditProfileViewController: UITextFieldDelegate {
         if textField === nameField {
             signatureField.becomeFirstResponder()
         } else if textField === signatureField {
-            handleField.becomeFirstResponder()
-        } else if textField === handleField {
             textField.resignFirstResponder()
         }
         return true
