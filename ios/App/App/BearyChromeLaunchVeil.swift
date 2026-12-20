@@ -48,14 +48,19 @@ extension BearyChromeViewController {
         guard launchVeilView == nil else { return }
         let veil = UIView()
         veil.backgroundColor = BearyColors.bg
-        // 启动 veil 穿透修复：veil 铺满全屏，旧口径 isUserInteractionEnabled = false
-        // （88 包 H4，为解决“挡住点击”而关掉）会让动画期间的点按穿透到底层
-        // 底栏／列表——画面上还是启动动画，手指已能点中看不见的按钮，
-        // 可能误建日记或误触入口。故 veil 必须可交互以截住点按，但不能长期
-        // 拦截：点按即跳过（见 handleLaunchVeilTap），第一次点击只结束 veil，
-        // 不触发底层任何操作；veil 清掉后手势随视图移除，之后点按正常落到底层。
-        veil.isUserInteractionEnabled = true
-        veil.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleLaunchVeilTap)))
+        // 第四批第 1 条（2026-12-20 定）：根界面在 viewDidLoad 已首帧挂载
+        // （showPage(.timeline) 在 installLaunchVeil 之前），veil 只是盖在
+        // 上面的纯视觉动画层，不吃点击——isUserInteractionEnabled = false，
+        // 动画期间点按直达底层真实控件（新建／底栏／列表），不睡等、
+        // 不驱动导航。双击防重靠既有守卫（presentComposer 的
+        // isComposerPresented、showPage 同页 retap），veil 不再截点跳过。
+        // 读屏不读动画层：整棵 veil 子树对辅助功能隐藏；veil 不透明
+        // 盖住期间底层根界面对读屏同样隐藏（焦点不能落在看不见的
+        // 控件上），removeLaunchVeil 退场时恢复。触摸穿透不受影响，
+        // modal（编辑器／锁屏）是独立呈现层、不在容器 view 子树内。
+        veil.isUserInteractionEnabled = false
+        veil.accessibilityElementsHidden = true
+        view.accessibilityElementsHidden = true
         veil.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(veil)
         NSLayoutConstraint.activate([
@@ -100,6 +105,7 @@ extension BearyChromeViewController {
             slogan = imageView
         }
         slogan.isUserInteractionEnabled = false
+        slogan.isAccessibilityElement = false
         slogan.translatesAutoresizingMaskIntoConstraints = false
         veil.addSubview(slogan)
         NSLayoutConstraint.activate([
@@ -135,6 +141,7 @@ extension BearyChromeViewController {
                     animationView.contentMode = .scaleAspectFit
                     animationView.translatesAutoresizingMaskIntoConstraints = false
                     animationView.isUserInteractionEnabled = false
+                    animationView.isAccessibilityElement = false
                     placeholder.removeFromSuperview()
                     veil.addSubview(animationView)
                     NSLayoutConstraint.activate([
@@ -231,8 +238,10 @@ extension BearyChromeViewController {
             return
         }
         // 审查 G16 L15：冷启动 veil 缩至 ≤1 秒——Lottie 以 5 倍速播（89 帧 @30fps
-        // 约 2.97 秒 → 约 0.59 秒）＋0.38 秒淡出揭开，总计约 0.97 秒；veil 本身
-        // 保留，点按跳过与减动效跳过（见本函数开头的减动效早退与 handleLaunchVeilTap）不动。
+        // 约 2.97 秒 → 约 0.59 秒）＋0.38 秒淡出揭开，总计约 0.97 秒。
+        // 第四批第 1 条核实：这 0.97 秒是写死时长（动画帧数÷帧率÷倍速＋淡出），
+        // 不等任何初始化——本地数据首帧已在 veil 下挂载，动画只是纯视觉层，
+        // 点按穿透到底层（见 installLaunchVeil），减动效走上方早退直出。
         // 107 修复：起播显式归零 + 从动画首帧播起（旧代码只传了 fromFrame: 0，
         // 未显式复位 currentFrame/速度；任一残留态都会让逐笔描出从中断帧开始或
         // 以非提速跑完，用户侧即“没看到描出”）。
@@ -256,70 +265,22 @@ extension BearyChromeViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + playDuration + 1.4, execute: timeout)
     }
 
-    /// 启动 veil 点按跳过：第一次点击只结束 veil，绝不穿透到底层。
-    /// veil 可交互（见 installLaunchVeil），点按命中 veil 自身而非底层按钮；
-    /// 此处不直接 remove，而是走与自然播完／起播兜底同一条 reveal→remove
-    /// 解锁流程（0.38s 淡出、引导补触发），
-    /// 不另起一条跳过路径。揭开进行中再次点按由 reveal 的
-    /// launchVeilRevealing 守卫挡下（0.38s 淡出内点按仍被 veil 截住，不穿透）；
-    /// veil 清掉后手势随视图移除，之后点按正常落到底层。
-    /// 起播前点按（viewDidAppear 未到）同样走 reveal：remove 会取消两路兜底，
-    /// 且 launchVeilView 已空使后续 runLaunchVeilIfNeeded no-op，不会重播。
-    @objc func handleLaunchVeilTap() {
-        guard let veil = launchVeilView else { return }
-        revealHomeWithLaunchVeil(veil: veil)
-    }
-
-    /// 审计第二阶段推荐 A：veil 原地淡出 0.38s＋主页首次揭开错峰。
-    /// 淡出完成 → removeLaunchVeil。
-    /// 揭开时机按时间走，绝不为等内容加载而延长 veil：内容未到时快照为空，
-    /// 只淡 veil，不延迟。错峰只做首次揭开：快照只取揭开瞬间已渲染的首屏
-    /// 卡片行（按纵向排序，自上而下错峰），后续加载的行不在快照里、正常出现
-    /// 不补动效；本函数只随 runLaunchVeilIfNeeded 跑一次，刷新／切 tab 不重播。
-    /// 接线收敛在本文件内：时间线的 tableView 为私有，不改时间线渲染链路，
-    /// 只在 timelineVC 视图子树里找 UITableView、取其 visibleCells 快照。
+    /// 第四批第 1 条：揭开只淡 veil 本身（0.38s），不碰底层根界面——
+    /// 旧口径揭开时把首屏卡片藏起再错峰淡入、顶栏 logo 先藏后显，
+    /// 在 veil 不挡点击后会与用户动画期间的操作打架（已滚动／已开
+    /// 编辑器时卡片被藏起闪烁）。根界面首帧即完整挂载，动画层
+    /// 退场不驱动任何底层状态。减动效直出终值、不播淡出。
     func revealHomeWithLaunchVeil(veil: UIView) {
         // 107 修复：起播完成回调与起播相对兜底只揭开一次（见 launchVeilRevealing）。
         guard !launchVeilRevealing else { return }
         launchVeilRevealing = true
-        // 审计动效组：点按跳过同样走减动效门控——减动效时直出终值，不播
-        // 0.38s 淡出与卡片错峰（自然起播路径已有减动效早退，此处补点按路径）。
-        // 卡片此前未被藏起（藏起在下方才做），故终值即现状；音效不门控减动效。
         if UIAccessibility.isReduceMotionEnabled {
-            topLogoButton?.alpha = 1
             removeLaunchVeil()
             return
         }
-        var cards: [UIView] = []
-        if let timelineView = timelineVC?.view, let table = findTableView(in: timelineView) {
-            cards = table.visibleCells.compactMap { $0 as? BearyDiaryCardCell }
-                .sorted { $0.frame.minY < $1.frame.minY }
-        }
-        let logoButton = topLogoButton
-        logoButton?.alpha = 0
-        for card in cards {
-            card.alpha = 0
-            card.transform = CGAffineTransform(translationX: 0, y: 10)
-        }
         UIView.animate(withDuration: BearyMotion.screen, delay: 0, options: [.curveEaseOut], animations: {
             veil.alpha = 0
-            logoButton?.alpha = 1
         }) { [weak self] _ in self?.removeLaunchVeil() }
-        for (i, card) in cards.enumerated() {
-            UIView.animate(withDuration: BearyMotion.screen, delay: 0.05 + Double(i) * 0.05, options: [.curveEaseOut], animations: {
-                card.alpha = 1
-                card.transform = .identity
-            })
-        }
-    }
-
-    /// 在视图子树里找第一张 UITableView（仅供 revealHomeWithLaunchVeil 快照首屏行）。
-    func findTableView(in root: UIView) -> UITableView? {
-        if let table = root as? UITableView { return table }
-        for sub in root.subviews {
-            if let table = findTableView(in: sub) { return table }
-        }
-        return nil
     }
 
     func removeLaunchVeil() {
@@ -332,11 +293,24 @@ extension BearyChromeViewController {
         launchVeilRevealing = false
         launchVeilView?.removeFromSuperview()
         launchVeilView = nil
+        // veil 退场恢复底层根界面的读屏可见（install 时隐藏，见彼处）。
+        view.accessibilityElementsHidden = false
         launchVeilSloganView = nil
         launchVeilSloganAnimation = nil
-        // veil 完成点（正常揭开／减动效／兜底三路汇合）：新用户导入引导
-        // 先弹，弹了本轮不查公告防叠弹；没弹才走公告栏（拉取每进程
-        // 只发一次、重复调用走缓存）。
+        tryPresentLaunchPrompts()
+    }
+
+    /// 启动提示（新用户导入引导／公告）只在 veil 退场后、用户仍停在
+    /// 时间线且无弹层时触发一次。veil 不挡点击后，用户可能已在动画
+    /// 期间开编辑器／切页——此时本轮直接跳过、不在用户操作中途或
+    /// 回页时补弹打断（引导有 pending 标记下次启动再弹，公告下次
+    /// 启动再查）。veil 还在／不在窗内时不消费待触发标记，等
+    /// removeLaunchVeil 或 viewDidAppear 再试。
+    func tryPresentLaunchPrompts() {
+        guard launchPromptsPending, launchVeilView == nil, view.window != nil else { return }
+        launchPromptsPending = false
+        guard currentPage == .timeline, presentedViewController == nil,
+              splitComposerVC == nil, splitDetailVC == nil else { return }
         if !BearyImportOnboarding.presentIfNeeded(from: self) {
             BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
         }

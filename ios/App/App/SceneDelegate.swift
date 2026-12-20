@@ -545,8 +545,9 @@ final class BearyChromeViewController: UIViewController {
     /// 89 帧约 2.97s（入场 0–47、停留 48–59、退场 60–88，末两帧空白）；
     /// 减动效与 Lottie 加载失败时用同目录 keep_v3_hold_light/dark.png（停留帧 53 的渲染，
     /// 绝不用末帧 89——末帧是空白）。中文手绘 v3 仅设计稿、未转 Lottie，本批不接。
-    /// 时序：Lottie 播完 → veil 原地淡出 0.38s 露主页（同时顶栏 logo 淡入、首屏卡片
-    /// 上滑＋淡入错峰）；减动效下静态直出。只冷启动播一次，热启动不播。
+    /// 时序：Lottie 播完 → veil 原地淡出 0.38s 露主页；减动效下静态直出。
+    /// 只冷启动播一次，热启动不播。第四批第 1 条：veil 是纯视觉层、
+    /// 不吃点击，根界面首帧已挂载在它下面，动画期间点按直达底层。
     var launchVeilView: UIView?
     var launchVeilSloganView: UIView?
     var launchVeilSloganAnimation: LottieAnimationView?
@@ -563,6 +564,10 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilPlayTimeout: DispatchWorkItem?
     /// 107 修复：最后一道兜底（install 里建，仅 viewDidAppear 始终没来时清 veil）。
     var launchVeilLastResort: DispatchWorkItem?
+    /// 启动提示（导入引导／公告）待触发标记：veil 退场后由
+    /// tryPresentLaunchPrompts 消费一次；用户已在动画期间导航离开
+    /// 时间线则本轮跳过（见 BearyChromeLaunchVeil）。
+    var launchPromptsPending = true
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     enum ContainerPage {
         case timeline, memory, me, search, user
@@ -885,25 +890,18 @@ final class BearyChromeViewController: UIViewController {
         // scheduleDeferredStartupMe 调度（首屏信号或 3 秒兜底，见下方两方法）。
         // 原审计 P1-7 的原因 toast 逻辑原样移到 fireStartupMeIfNeeded 的 completion 里。
         // 文字启动图 veil（v3 接线）：viewDidLoad 挂画面（Lottie 未起播时停在第 0 帧，
-        // 减动效则直接挂停留帧 53 静帧），viewDidAppear 起播 Lottie → 播完 veil 淡出＋
-        // 主页首次揭开错峰；只播一次，modal 回落与热启动不重播。
+        // 减动效则直接挂停留帧 53 静帧），viewDidAppear 起播 Lottie → 播完 veil 淡出。
+        // 只播一次，modal 回落与热启动不重播；veil 不吃点击（第四批第 1 条）。
         installLaunchVeil()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // 引导时序（v3 接线）：旧顺序先弹引导、后跑 veil——引导虽为 modal 不会被
-        // veil 子视图盖住，但 veil 揭开动画会在引导层下空跑；现改为 veil 优先：
-        // veil 仍在时由 removeLaunchVeil 完成时触发自动引导，veil 已不在时
-        // （已播过／兜底已清）直接触发。
+        // 启动提示时序：veil 仍在时由 removeLaunchVeil 退场时触发；
+        // veil 已不在时（减动效直出／兜底已清）在此触发。只消费一次，
+        // 用户已导航离开时间线则本轮跳过（见 tryPresentLaunchPrompts）。
         runLaunchVeilIfNeeded()
-        if launchVeilView == nil {
-            // 新用户导入引导优先于公告：弹了引导本轮不查公告，防叠弹。
-            if !BearyImportOnboarding.presentIfNeeded(from: self) {
-                // App 公告栏：veil 已去后检查；拉取失败静默。
-                BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
-            }
-        }
+        tryPresentLaunchPrompts()
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
