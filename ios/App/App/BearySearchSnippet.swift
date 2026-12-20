@@ -17,15 +17,20 @@ enum BearySearchSnippet {
     /// 命中词前后各留约 40 字作上下文；单句过长时不整句吞进窗口。
     private static let contextBeforeHit = 40
 
-    static func snippet(for text: String, query: String) -> String {
+    /// limit/context 可调：引用搜索行传更短窗口，让命中段居中（5A）；
+    /// 默认值即主搜索现行口径，调用方不传时行为不变。
+    static func snippet(for text: String, query: String,
+                        limit: Int = maxLength,
+                        context: Int = contextBeforeHit) -> String {
         let collapsed = collapseWhitespace(text)
         guard !collapsed.isEmpty else { return "" }
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedQuery.isEmpty else { return prefixSnippet(collapsed) }
+        guard !trimmedQuery.isEmpty else { return prefixSnippet(collapsed, maxLength: limit) }
         guard let hitRange = firstHitRange(in: collapsed, query: trimmedQuery) else {
-            return prefixSnippet(collapsed)
+            return prefixSnippet(collapsed, maxLength: limit)
         }
-        return windowSnippet(collapsed, hitRange: hitRange)
+        return windowSnippet(collapsed, hitRange: hitRange,
+                             maxLength: limit, contextBeforeHit: context)
     }
 
     // MARK: - 内部
@@ -54,13 +59,14 @@ enum BearySearchSnippet {
         return earliest
     }
 
-    private static func prefixSnippet(_ text: String) -> String {
+    private static func prefixSnippet(_ text: String, maxLength: Int) -> String {
         let units = visibleUnits(in: text)
         guard units.count > maxLength else { return text }
         return units.prefix(maxLength).map { String(text[$0]) }.joined() + "…"
     }
 
-    private static func windowSnippet(_ text: String, hitRange: Range<String.Index>) -> String {
+    private static func windowSnippet(_ text: String, hitRange: Range<String.Index>,
+                                      maxLength: Int, contextBeforeHit: Int) -> String {
         let units = visibleUnits(in: text)
         // 命中词所在的可见单元；命中词落在记号里时命中单元即该记号本身。
         let hitUnit = units.firstIndex(where: { $0.contains(hitRange.lowerBound) }) ?? 0

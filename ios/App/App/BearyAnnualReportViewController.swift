@@ -1854,6 +1854,19 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         return Array(raw.prefix(Self.freePageCount)) + [.plusLocked]
     }
 
+    /// 往年年报（5H）：文案里的「今年」只在看往年时换成带年份的版本，
+    /// 看今年时原样不动。当前年按回顾口径日历（最新一篇时区）算。
+    private var isPastYear: Bool {
+        data.year < data.reviewCalendar.component(.year, from: Date())
+    }
+
+    /// 无参数文案的往年版：pastKey 的格式串带一个 %d（年份）。
+    private func annualText(_ key: String, pastKey: String) -> String {
+        isPastYear
+            ? String(format: NSLocalizedString(pastKey, comment: ""), data.year)
+            : NSLocalizedString(key, comment: "")
+    }
+
     init(data: AnnualReportData, entries: [Entry], accountKey: String) {
         self.data = data
         self.entries = entries
@@ -2046,7 +2059,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
             titleRow.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.topBarRowHeight),
         ])
         topBarTitle.translatesAutoresizingMaskIntoConstraints = false
-        topBarTitle.font = BearyDynamicType.pageTitleFont()
+        topBarTitle.font = BearyDynamicType.annualCappedPageTitleFont()
         topBarTitle.adjustsFontForContentSizeCategory = true
         topBarTitle.textAlignment = .center
         topBarTitle.text = String(format: NSLocalizedString("annual_report.topbar_title", comment: ""), data.year)
@@ -2404,18 +2417,20 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     @objc private func shareTapped(_ sender: UIButton) {
         // 免费档末页是合并锁定页、没有分享钮；万一走到这里也只回落
-        // 文字摘要，不把锁定页（含解锁钮）渲染成分享图。
-        guard pages.last == .final, let finalView = builtPages.last?.view, finalView.bounds.width > 0, finalView.bounds.height > 0 else {
+        // 文字摘要，专用卡绝不绕过 Plus 门把锁定内容渲成清晰图。
+        guard !isPlusLocked, pages.last == .final else {
             shareTextFallback(from: sender)
             return
         }
-        // 页面视图本身透明（底色由根视图提供），分享成图前先按末页底色垫底。
-        let finalBackground = pageBackgroundColor(for: pages.last ?? .final)
-        let renderer = UIGraphicsImageRenderer(size: finalView.bounds.size)
+        // 5G 专用分享卡：只渲卡面本身（小熊＋年份标题＋篇数摘要＋
+        // 结尾句＋页脚），不带分享/再次显示按钮；成图进系统分享面板，
+        // 面板顶部即预览，用户看清卡面再决定发不发。
+        let card = makeAnnualShareCard()
+        card.frame = CGRect(x: 0, y: 0, width: 360, height: 520)
+        card.layoutIfNeeded()
+        let renderer = UIGraphicsImageRenderer(size: card.bounds.size)
         let image = renderer.image { context in
-            finalBackground.setFill()
-            context.fill(CGRect(origin: .zero, size: finalView.bounds.size))
-            finalView.drawHierarchy(in: finalView.bounds, afterScreenUpdates: true)
+            card.layer.render(in: context.cgContext)
         }
         guard let cgImage = image.cgImage, cgImage.width > 0, cgImage.height > 0 else {
             shareTextFallback(from: sender)
@@ -2425,8 +2440,82 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
     }
 
+    /// 分享专用卡（离屏渲染，不进页面层级）：明信片描边＋小熊＋
+    /// 年份标题＋篇数摘要＋结尾句＋页脚，无任何按钮。卡面恒浅纸面，
+    /// 深色模式下分享出去也是同一张纸卡。
+    private func makeAnnualShareCard() -> UIView {
+        let card = UIView()
+        card.backgroundColor = AnnualReportPalette.paper
+        let border = PostcardBorderView()
+        border.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(border)
+        let column = UIStackView()
+        column.translatesAutoresizingMaskIntoConstraints = false
+        column.axis = .vertical
+        column.alignment = .center
+        column.spacing = BearySpace.lg
+        card.addSubview(column)
+        let bear = UIImageView(image: BearImage.image)
+        bear.translatesAutoresizingMaskIntoConstraints = false
+        bear.contentMode = .scaleAspectFit
+        let title = UILabel()
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.font = BearyDynamicType.annualReportCoverTitleFont()
+        title.textColor = AnnualReportPalette.ink
+        title.textAlignment = .center
+        title.numberOfLines = 0
+        title.text = String(format: NSLocalizedString("annual_report.topbar_title", comment: ""), data.year)
+        let summary = UILabel()
+        summary.translatesAutoresizingMaskIntoConstraints = false
+        summary.font = BearyDynamicType.annualPaperSecondaryFont()
+        summary.textColor = AnnualReportPalette.gray
+        summary.textAlignment = .center
+        summary.numberOfLines = 0
+        summary.text = shareSummaryText()
+        let finalLine = UILabel()
+        finalLine.translatesAutoresizingMaskIntoConstraints = false
+        finalLine.font = BearyDynamicType.annualReportFinalLineFont()
+        finalLine.textColor = AnnualReportPalette.ink
+        finalLine.textAlignment = .center
+        finalLine.numberOfLines = 0
+        finalLine.text = NSLocalizedString("annual_report.final_line", comment: "")
+        let foot = UILabel()
+        foot.translatesAutoresizingMaskIntoConstraints = false
+        foot.font = BearyDynamicType.annualPaperSecondaryFont()
+        foot.textColor = AnnualReportPalette.gray
+        foot.textAlignment = .center
+        foot.text = String(data.year) + NSLocalizedString("annual_report.final_foot_suffix", comment: "")
+        for arranged in [bear, title, summary, finalLine, foot] {
+            column.addArrangedSubview(arranged)
+        }
+        NSLayoutConstraint.activate([
+            border.topAnchor.constraint(equalTo: card.topAnchor, constant: AnnualReportMetrics.postcardInset),
+            border.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -AnnualReportMetrics.postcardInset),
+            border.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: AnnualReportMetrics.postcardInset),
+            border.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -AnnualReportMetrics.postcardInset),
+            column.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 36),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -36),
+            bear.widthAnchor.constraint(equalToConstant: 118),
+            bear.heightAnchor.constraint(equalToConstant: 118 * 204 / 189),
+            title.widthAnchor.constraint(equalTo: column.widthAnchor),
+            summary.widthAnchor.constraint(equalTo: column.widthAnchor),
+            finalLine.widthAnchor.constraint(equalTo: column.widthAnchor),
+            foot.widthAnchor.constraint(equalTo: column.widthAnchor),
+        ])
+        column.setCustomSpacing(28, after: summary)
+        return card
+    }
+
+    /// 分享摘要一句（卡面与文字回落共用）：往年版不说「今年」。
+    private func shareSummaryText() -> String {
+        String(format: NSLocalizedString(
+            isPastYear ? "annual_report.share_fallback_past" : "annual_report.share_fallback",
+            comment: ""), data.year, data.total, data.writtenDays.count)
+    }
+
     private func shareTextFallback(from sender: UIButton) {
-        let summary = String(format: NSLocalizedString("annual_report.share_fallback", comment: ""), data.year, data.total, data.writtenDays.count)
+        let summary = shareSummaryText()
         let activity = UIActivityViewController(activityItems: [summary], applicationActivities: nil)
         BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
     }
@@ -3224,7 +3313,7 @@ private extension BearyAnnualReportViewController {
     private func buildDays() -> BuiltPage {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
-        column.addArrangedSubview(kickerView(NSLocalizedString("annual_report.days_kicker", comment: "")))
+        column.addArrangedSubview(kickerView(annualText("annual_report.days_kicker", pastKey: "annual_report.days_kicker_past")))
         let numberLabel = bignumNumberLabel()
         column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("year_review.fancy.unit_days", comment: "")))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
@@ -3295,7 +3384,7 @@ private extension BearyAnnualReportViewController {
             festRow.translatesAutoresizingMaskIntoConstraints = false
             festRow.axis = .vertical
             festRow.spacing = AnnualReportMetrics.festLineTop
-            let festLabel = noteLabel(NSLocalizedString("annual_report.fest_row_label", comment: ""))
+            let festLabel = noteLabel(annualText("annual_report.fest_row_label", pastKey: "annual_report.fest_row_label_past"))
             festRow.addArrangedSubview(festLabel)
             let festLine = UIStackView()
             festLine.translatesAutoresizingMaskIntoConstraints = false
@@ -3385,7 +3474,7 @@ private extension BearyAnnualReportViewController {
     private func buildWords() -> BuiltPage {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.wordsTop)
-        column.addArrangedSubview(kickerView(NSLocalizedString("annual_report.words_kicker", comment: "")))
+        column.addArrangedSubview(kickerView(annualText("annual_report.words_kicker", pastKey: "annual_report.words_kicker_past")))
         let numberLabel = bignumNumberLabel(compact: true)
         column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("annual_report.unit_chars", comment: ""), compact: true))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
@@ -3780,7 +3869,11 @@ private extension BearyAnnualReportViewController {
         ])
         column.addArrangedSubview(nightNum)
         column.setCustomSpacing(14, after: column.arrangedSubviews[2])
-        let note = noteLabel(String(format: NSLocalizedString("annual_report.night_note", comment: ""), monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone), lateNight.lateDays), color: AnnualReportPalette.nightPaper.withAlphaComponent(0.75))
+        let nightDate = monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone)
+        let note = noteLabel(isPastYear
+            ? String(format: NSLocalizedString("annual_report.night_note_past", comment: ""), nightDate, data.year, lateNight.lateDays)
+            : String(format: NSLocalizedString("annual_report.night_note", comment: ""), nightDate, lateNight.lateDays),
+            color: AnnualReportPalette.nightPaper.withAlphaComponent(0.75))
         column.addArrangedSubview(note)
         NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: nightNum)
@@ -4078,7 +4171,7 @@ private extension BearyAnnualReportViewController {
     private func buildWordsTags() -> BuiltPage {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
-        let wordsTitle = sectionTitle(NSLocalizedString("year_review.fancy.top_words_title", comment: ""))
+        let wordsTitle = sectionTitle(annualText("year_review.fancy.top_words_title", pastKey: "year_review.fancy.top_words_title_past"))
         wordsTitle.tag = 9101
         column.addArrangedSubview(wordsTitle)
         let rowsStack = UIStackView()
@@ -4537,7 +4630,7 @@ private extension BearyAnnualReportViewController {
         }
         let ellipsis = UILabel()
         ellipsis.translatesAutoresizingMaskIntoConstraints = false
-        ellipsis.font = BearyDynamicType.secondaryFont()
+        ellipsis.font = BearyDynamicType.annualCappedSecondaryFont()
         ellipsis.adjustsFontForContentSizeCategory = true
         ellipsis.textColor = AnnualReportPalette.gray
         let ellipsisText = NSMutableAttributedString(string: "……")
@@ -4896,7 +4989,7 @@ private extension BearyAnnualReportViewController {
         guard let first = data.firstEntry, let last = data.lastEntry else { return buildQuote() }
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
-        column.addArrangedSubview(kickerView(NSLocalizedString("annual_report.first_last_kicker", comment: "")))
+        column.addArrangedSubview(kickerView(annualText("annual_report.first_last_kicker", pastKey: "annual_report.first_last_kicker_past")))
         let tickets = UIStackView()
         tickets.translatesAutoresizingMaskIntoConstraints = false
         tickets.axis = .vertical
@@ -4913,7 +5006,7 @@ private extension BearyAnnualReportViewController {
         mid.addArrangedSubview(dash1)
         let midLabel = UILabel()
         midLabel.translatesAutoresizingMaskIntoConstraints = false
-        midLabel.font = BearyDynamicType.secondaryFont()
+        midLabel.font = BearyDynamicType.annualCappedSecondaryFont()
         midLabel.adjustsFontForContentSizeCategory = true
         midLabel.textColor = AnnualReportPalette.gray
         midLabel.text = NSLocalizedString("annual_report.first_last_mid", comment: "")
@@ -4976,7 +5069,7 @@ private extension BearyAnnualReportViewController {
             let quote = UILabel()
             quote.translatesAutoresizingMaskIntoConstraints = false
             quote.numberOfLines = 0
-            quote.font = BearyDynamicType.secondaryFont()
+            quote.font = BearyDynamicType.annualCappedSecondaryFont()
             quote.adjustsFontForContentSizeCategory = true
             quote.textColor = AnnualReportPalette.ink
             quote.text = String(format: NSLocalizedString("annual_report.quote_wrap_format", comment: ""), headline)
@@ -5128,7 +5221,7 @@ private extension BearyAnnualReportViewController {
         let page = makePage()
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         column.addArrangedSubview(kickerView(NSLocalizedString("annual_report.trivia_title", comment: "")))
-        let sub2 = noteLabel(NSLocalizedString("annual_report.trivia_sub", comment: ""))
+        let sub2 = noteLabel(annualText("annual_report.trivia_sub", pastKey: "annual_report.trivia_sub_past"))
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(14, after: column.arrangedSubviews[0])
         let facts = UIStackView()
@@ -5141,7 +5234,7 @@ private extension BearyAnnualReportViewController {
         func factLine(_ text: String) -> UILabel {
             let label = UILabel()
             label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = BearyDynamicType.secondaryFont()
+            label.font = BearyDynamicType.annualCappedSecondaryFont()
             label.adjustsFontForContentSizeCategory = true
             label.textColor = AnnualReportPalette.ink
             label.numberOfLines = 0
@@ -5188,7 +5281,9 @@ private extension BearyAnnualReportViewController {
             fact.axis = .vertical
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [("！", true, 44)]))
-            fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_exclaim", comment: "") as NSString, data.exclamationCount) as String))
+            fact.addArrangedSubview(factLine(isPastYear
+                ? String(format: NSLocalizedString("annual_report.trivia_exclaim_past", comment: ""), data.year, data.exclamationCount)
+                : NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_exclaim", comment: "") as NSString, data.exclamationCount) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
         }
@@ -5200,7 +5295,9 @@ private extension BearyAnnualReportViewController {
             fact.axis = .vertical
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [(monthDayString(for: most.date, timeZone: data.reviewCalendar.timeZone), true, 34)]))
-            fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_most_day", comment: "") as NSString, most.count) as String))
+            fact.addArrangedSubview(factLine(isPastYear
+                ? String(format: NSLocalizedString("annual_report.trivia_most_day_past", comment: ""), most.count, data.year)
+                : NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_most_day", comment: "") as NSString, most.count) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
         }
@@ -5397,7 +5494,7 @@ private extension BearyAnnualReportViewController {
         ghostConfig.contentInsets = NSDirectionalEdgeInsets(top: AnnualReportMetrics.ghostButtonInset, leading: AnnualReportMetrics.ghostButtonInset, bottom: AnnualReportMetrics.ghostButtonInset, trailing: AnnualReportMetrics.ghostButtonInset)
         ghostConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = BearyDynamicType.secondaryFont()
+            outgoing.font = BearyDynamicType.annualCappedSecondaryFont()
             outgoing.foregroundColor = AnnualReportPalette.gray
             return outgoing
         }

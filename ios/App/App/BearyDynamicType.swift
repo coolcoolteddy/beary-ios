@@ -309,6 +309,45 @@ extension BearyDynamicType {
         annualScaledFont(for: UIFont.systemFont(ofSize: 12))
     }
 
+    /// 年报／完整回顾内原走通用入口的字号（5B）：基值与通用入口逐一相同，
+    /// 只把缩放封顶到定版值的 1.35 倍，固定构图页在 AX 档不溢出/不竖排；
+    /// 默认与常规大字号档显示不变。
+    static func annualCappedSecondaryFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15))
+    }
+
+    static func annualCappedPageTitleFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold))
+    }
+
+    static func annualCappedSectionTitleFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
+    }
+
+    static func annualCappedSmallSemiboldFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
+    }
+
+    static func annualCappedButtonCompactFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+    }
+
+    static func annualCappedButtonSmallFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
+    }
+
+    static func annualCappedHeroNameFont() -> UIFont {
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 24, weight: .heavy)))
+    }
+
+    static func annualCappedYearReviewStatFont() -> UIFont {
+        annualScaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
+    }
+
+    static func annualCappedYearReviewQuoteFont() -> UIFont {
+        annualScaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 18)))
+    }
+
     // MARK: - 年度报告（2026-12-10 Li 定做；预览 v5 逐页对齐，字号全部走本入口）
 
     /// 年度报告标题行。定版值：16 bold，scaled（预览 v5 .kicker）。

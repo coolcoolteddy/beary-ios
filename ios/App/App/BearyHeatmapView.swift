@@ -93,6 +93,17 @@ final class BearyHeatmapView: UIView {
         return label
     }()
 
+    /// 图例（5D）：少 → 多，点大小/透明度与画布点同档；零篇态藏起。
+    private let legendStack: UIStackView = {
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = BearySpace.sm
+        return stack
+    }()
+    private var legendHeightConstraint: NSLayoutConstraint?
+
     private let canvas = BearyHeatmapCanvasView()
     private var dayCounts: [String: Int] = [:]
     /// 显示月份（首篇月 → 当前月，至多近 12 个月）；空数组＝零篇涟漪态。
@@ -155,6 +166,35 @@ final class BearyHeatmapView: UIView {
 
         addSubview(titleLabel)
         addSubview(summaryLabel)
+        // 图例行：少＋四档点＋多，靠右贴画布下方。
+        let lessLabel = UILabel()
+        lessLabel.translatesAutoresizingMaskIntoConstraints = false
+        lessLabel.font = BearyDynamicType.captionFont()
+        lessLabel.adjustsFontForContentSizeCategory = true
+        lessLabel.textColor = BearyColors.gray
+        lessLabel.text = NSLocalizedString("profile.heatmap.legend_less", comment: "")
+        legendStack.addArrangedSubview(lessLabel)
+        for (size, alpha) in [(CGFloat(4), CGFloat(0.18)), (6, 0.55), (8, 0.70), (10, 0.78)] {
+            let dot = UIView()
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.backgroundColor = BearyColors.alpha(BearyColors.ink, alpha)
+            dot.layer.cornerRadius = size / 2
+            dot.widthAnchor.constraint(equalToConstant: size).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: size).isActive = true
+            legendStack.addArrangedSubview(dot)
+        }
+        let moreLabel = UILabel()
+        moreLabel.translatesAutoresizingMaskIntoConstraints = false
+        moreLabel.font = BearyDynamicType.captionFont()
+        moreLabel.adjustsFontForContentSizeCategory = true
+        moreLabel.textColor = BearyColors.gray
+        moreLabel.text = NSLocalizedString("profile.heatmap.legend_more", comment: "")
+        legendStack.addArrangedSubview(moreLabel)
+        legendStack.isAccessibilityElement = true
+        legendStack.accessibilityLabel = lessLabel.text.map { less in
+            moreLabel.text.map { less + " – " + $0 } ?? less
+        }
+        addSubview(legendStack)
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -184,8 +224,12 @@ final class BearyHeatmapView: UIView {
             canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            canvas.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            canvas.bottomAnchor.constraint(equalTo: legendStack.topAnchor, constant: -BearySpace.sm),
+            legendStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            legendStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
+        legendHeightConstraint = legendStack.heightAnchor.constraint(equalToConstant: 20)
+        legendHeightConstraint?.isActive = true
         canvasHeightConstraint = canvas.heightAnchor.constraint(
             equalToConstant: adaptiveCanvasHeight(monthCount: 0))
         canvasHeightConstraint?.isActive = true
@@ -316,6 +360,8 @@ final class BearyHeatmapView: UIView {
         } else {
             singleMonthRows = 4
         }
+        legendStack.isHidden = monthsList.isEmpty
+        legendHeightConstraint?.constant = monthsList.isEmpty ? 0 : 20
         if monthsList.isEmpty {
             summaryLabel.text = nil
         } else {
@@ -697,11 +743,17 @@ final class BearyHeatmapView: UIView {
         } else {
             monthIndex = Int((point.y / geo.blockHeight).rounded(.down))
             guard monthsList.indices.contains(monthIndex) else { return }
-            let blockY = point.y - CGFloat(monthIndex) * geo.blockHeight
-            let row = min(max(Int((blockY / geo.rowPitch).rounded(.down)), 0), rowsPerMonth - 1)
-            let column = Int(((point.x - geo.originX) / geo.pitchX).rounded())
-            guard (0..<columnsPerRow).contains(column) else { return }
-            day = row * columnsPerRow + column + 1
+            // 5D 月首热区放大：月份名区（首列左侧）整块算月首，
+            // 不再只有首点左侧半个 pitch；不向右/下扩，免抢邻日。
+            if point.x < geo.originX {
+                day = 1
+            } else {
+                let blockY = point.y - CGFloat(monthIndex) * geo.blockHeight
+                let row = min(max(Int((blockY / geo.rowPitch).rounded(.down)), 0), rowsPerMonth - 1)
+                let column = Int(((point.x - geo.originX) / geo.pitchX).rounded())
+                guard (0..<columnsPerRow).contains(column) else { return }
+                day = row * columnsPerRow + column + 1
+            }
         }
         let ref = monthsList[monthIndex]
         guard day >= 1, day <= daysInMonth(ref), !isFuture(ref, day: day),
