@@ -123,8 +123,13 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         let next = Self.deriveState()
         lock.withLock { cachedState = next }
         if notify {
-            NotificationCenter.default.post(
-                name: .bearySyncEncryptionStateDidChange, object: nil)
+            // 本控制器非隔离，async 方法在协作池执行；观察者收到
+            // 通知会直接重建界面，广播必须回主线程发，否则后台
+            // 线程动 Auto Layout 直接闪退（150 真机实证）。
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: .bearySyncEncryptionStateDidChange, object: nil)
+            }
         }
     }
 
