@@ -425,7 +425,7 @@ extension BearyDraftBoxViewController {
         // 读屏名保留全信息（标题／摘要／时间／状态），视觉减法不减无障碍。
         var nameParts = [NSLocalizedString("settings.data_status.drafts", comment: "")]
         if !titleText.isEmpty { nameParts.append(titleText) }
-        let nameSummary = summary.count > 80 ? String(summary.prefix(80)) + "…" : summary
+        let nameSummary = summary.truncated(to: 80)
         nameParts.append(nameSummary)
         nameParts.append(draftTimeText(updatedAtSeconds: draftValue.updatedAt))
         if let failureMessage = draftValue.lastPublishFailure {

@@ -76,7 +76,7 @@ private enum AnnualReportPalette {
     /// 两色按进度插值（0 = from，1 = to）：先按当前 trait 解析动态色再取 RGBA 分量。
     /// 任一分量取不到时回落到 to（调色板全是 RGB 色，正常不会走到）。
     static func interpolatedColor(from: UIColor, to: UIColor, fraction: CGFloat, traitCollection: UITraitCollection) -> UIColor {
-        let t = min(max(fraction, 0), 1)
+        let t = fraction.clampedToUnit
         var fr: CGFloat = 0, fg: CGFloat = 0, fb: CGFloat = 0, fa: CGFloat = 0
         var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, ta: CGFloat = 0
         guard from.resolvedColor(with: traitCollection).getRed(&fr, green: &fg, blue: &fb, alpha: &fa),
@@ -1754,7 +1754,7 @@ private final class CountUpAnimator {
 
     @objc private func tick(_ link: CADisplayLink) {
         let elapsed = CACurrentMediaTime() - startTime
-        let progress = min(max(elapsed / duration, 0), 1)
+        let progress = (elapsed / duration).clampedToUnit
         let eased = 1 - pow(1 - progress, 3)
         label.text = Self.formatter.string(from: NSNumber(value: Int((Double(target) * eased).rounded())))
         if progress >= 1 { stop() }
@@ -2831,7 +2831,7 @@ private extension BearyAnnualReportViewController {
     /// 日记标题或首句（标题优先；首句去 [mood:]/[gif:] 记号、超 60 字截断）。
     func entryHeadline(_ entry: Entry) -> String? {
         if let title = entry.title?.trimmed, !title.isEmpty {
-            return title.count > 60 ? String(title.prefix(60)) + "…" : title
+            return title.truncated(to: 60)
         }
         guard let content = entry.content else { return nil }
         let stripped = BearyText.plainTextWithoutInlineTokens(content)
@@ -2839,7 +2839,7 @@ private extension BearyAnnualReportViewController {
             .map { $0.trimmed }
             .first(where: { !$0.isEmpty })
         guard let line = first, !line.isEmpty else { return nil }
-        return line.count > 60 ? String(line.prefix(60)) + "…" : line
+        return line.truncated(to: 60)
     }
 
     /// “M 月 d 日”（按该篇自身时区）。
@@ -5315,7 +5315,7 @@ private extension BearyAnnualReportViewController {
                 (" " + NSLocalizedString("annual_report.unit_chars", comment: ""), false, 18),
             ]))
             fact.addArrangedSubview(factLine(NSLocalizedString("annual_report.trivia_sentence_line", comment: "")))
-            let quoteText = sentence.text.count > 30 ? String(sentence.text.prefix(30)) + "…" : sentence.text
+            let quoteText = sentence.text.truncated(to: 30)
             let quote = UILabel()
             quote.translatesAutoresizingMaskIntoConstraints = false
             quote.numberOfLines = 0
@@ -5670,7 +5670,7 @@ private extension BearyAnnualReportViewController {
         fill.backgroundColor = color
         fill.layer.cornerRadius = AnnualReportMetrics.fillBarRadius
         track.addSubview(fill)
-        let clamped = min(max(fraction, 0), 1)
+        let clamped = fraction.clampedToUnit
         let target = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: clamped)
         NSLayoutConstraint.activate([
             fill.topAnchor.constraint(equalTo: track.topAnchor),
@@ -5703,7 +5703,7 @@ private extension BearyAnnualReportViewController {
         container.clipsToBounds = true
         container.layer.cornerRadius = AnnualReportMetrics.fillDualBarHeight / 2
         NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.fillDualBarHeight)])
-        let clamped = min(max(leftFraction, 0), 1)
+        let clamped = leftFraction.clampedToUnit
         if clamped <= 0 || clamped >= 1 {
             container.backgroundColor = clamped >= 1 ? leftColor : rightColor
             return (container, {})

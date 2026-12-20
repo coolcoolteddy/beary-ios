@@ -128,7 +128,7 @@ final class BearySharedHeroFlight {
     init(elements: [Element]) { self.elements = elements }
 
     private func localFrame(_ element: Element, at progress: CGFloat) -> CGRect {
-        let t = min(max(progress, 0), 1)
+        let t = progress.clampedToUnit
         let target = element.targetFrame
         let source = element.sourceLocalFrame
         return CGRect(
@@ -143,9 +143,9 @@ final class BearySharedHeroFlight {
     /// 动画块终态共用；动画块内调用即被 UIView 动画插值）。
     func apply(progress: CGFloat) {
         self.progress = progress
-        let t = min(max(progress, 0), 1)
+        let t = progress.clampedToUnit
         // 交叉淡化只走中段：两端定格纯源／纯目标排版，落地不跳变。
-        let fade = min(max((t - 0.3) / 0.4, 0), 1)
+        let fade = ((t - 0.3) / 0.4).clampedToUnit
         for element in elements {
             element.container.frame = localFrame(element, at: t)
             if element.targetFly != nil {
@@ -593,7 +593,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         let translationX = pan.translation(in: referenceView).x
         // .began 时尚无本次基线（progress 不用）；其余状态有效偏移含基线。
         let effectiveOffset = pan.state == .began ? translationX : dragBaselineOffset + translationX
-        let progress = min(max(effectiveOffset / width, 0), 1)
+        let progress = (effectiveOffset / width).clampedToUnit
         switch pan.state {
         case .began:
             if let shouldAllow = shouldAllowInteractiveDismiss, !shouldAllow() {
@@ -754,14 +754,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     private func freezeTitleAtBaseline(width: CGFloat) {
         guard onApplyTitleProgress != nil else { return }
         onFreezeTitleProgress?()
-        onApplyTitleProgress?(min(max(dragBaselineOffset / width, 0), 1))
+        onApplyTitleProgress?((dragBaselineOffset / width).clampedToUnit)
     }
 
     /// 后页视差／遮罩同步到基线进度（停其复位动画，不与跟手打架）。
     private func syncParallaxToBaseline(width: CGFloat) {
         guard !UIAccessibility.isReduceMotionEnabled,
               underlyingViewPrepared, let underlying = preparedUnderlyingView else { return }
-        let progress = min(max(dragBaselineOffset / width, 0), 1)
+        let progress = (dragBaselineOffset / width).clampedToUnit
         let shift = underlyingShift(for: width)
         underlying.layer.removeAllAnimations()
         underlying.transform = CGAffineTransform(translationX: -shift * (1 - progress), y: 0)
@@ -786,7 +786,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 }
                 element.container.layer.removeAllAnimations()
             }
-            flight.apply(progress: min(max(dragBaselineOffset / width, 0), 1))
+            flight.apply(progress: (dragBaselineOffset / width).clampedToUnit)
             return
         }
         guard let sources = sharedHeroSourceProvider?(), !sources.isEmpty,
@@ -800,7 +800,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         let detailOrigin = CGPoint(x: presented.view.frame.origin.x - presented.view.transform.tx, y: presented.view.frame.origin.y)
         guard let flight = bearyMakeSharedFlight(sources: sources, targets: targets, sourceRestFrames: restFrames, detailOrigin: detailOrigin, pageWidth: width) else { return }
         activeFlight = flight
-        flight.begin(in: presented.view, at: min(max(dragBaselineOffset / width, 0), 1))
+        flight.begin(in: presented.view, at: (dragBaselineOffset / width).clampedToUnit)
     }
 
     /// 取消／未过阈值：页／飞图／后页／压暗同一弹簧块原路飞回，跑完同帧

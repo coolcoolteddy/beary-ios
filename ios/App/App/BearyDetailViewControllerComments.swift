@@ -940,14 +940,14 @@ extension BearyDetailViewController {
                 $0 == "opacity" || $0.hasPrefix("position") || $0.hasPrefix("bounds")
             }
             if settleInFlight, let deletePresentation = deleteButton.layer.presentation() {
-                presentedAlpha = min(max(CGFloat(deletePresentation.opacity), 0), 1)
+                presentedAlpha = CGFloat(deletePresentation.opacity).clampedToUnit
             } else if deleteButton.isHidden {
                 presentedAlpha = presentedTx > 0
-                    ? min(max(1 - presentedTx / revealWidth, 0), 1)
-                    : min(max(-presentedTx / revealWidth, 0), 1)
+                    ? (1 - presentedTx / revealWidth).clampedToUnit
+                    : (-presentedTx / revealWidth).clampedToUnit
             } else {
                 presentedAlpha = presentedTx > 0
-                    ? min(max(1 - presentedTx / revealWidth, 0), 1)
+                    ? (1 - presentedTx / revealWidth).clampedToUnit
                     : 1
             }
             row.layer.removeAllAnimations()
@@ -984,7 +984,7 @@ extension BearyDetailViewController {
             }
             // alpha 从抓取呈现值起随位移增减：静止起手与旧公式
             // 等值，落位中途抓取时首帧不跳到公式值。
-            deleteButton.alpha = min(max(row.swipeStartAlpha - (offset - row.swipeStartOffset) / revealWidth, 0), 1)
+            deleteButton.alpha = (row.swipeStartAlpha - (offset - row.swipeStartOffset) / revealWidth).clampedToUnit
             row.transform = CGAffineTransform(translationX: offset, y: 0)
         case .ended, .cancelled, .failed:
             let rawOffset = row.swipeStartOffset + translation.x

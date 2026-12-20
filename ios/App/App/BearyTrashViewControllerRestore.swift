@@ -150,7 +150,7 @@ extension BearyTrashViewController {
             return
         }
         let summary = trashSummary(trashValue)
-        let shortSummary = summary.count > 60 ? String(summary.prefix(60)) + "…" : summary
+        let shortSummary = summary.truncated(to: 60)
         // 审计 r16 第 16 项：改走共享确认底 sheet（原系统 UIAlertController
         // .alert，标题/正文/按钮文案一字不动；“彻底删除”为危险动作红底）。
         // 叉叉/遮罩/下滑关闭与点“取消”同义（不发请求）。

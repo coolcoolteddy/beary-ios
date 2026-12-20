@@ -148,7 +148,7 @@ final class BearyHeatmapView: UIView {
 
     @objc private func lineAnimationTick(_ link: CADisplayLink) {
         let elapsed = link.timestamp - lineAnimationStart
-        let raw = min(max(elapsed / BearyMotion.inkLineDraw, 0), 1)
+        let raw = (elapsed / BearyMotion.inkLineDraw).clampedToUnit
         lineProgress = CGFloat(1 - pow(1 - raw, 3))
         canvas.setNeedsDisplay()
         if raw >= 1 {
@@ -614,7 +614,7 @@ final class BearyHeatmapView: UIView {
                 let segmentStart = totalSegments > 0 ? CGFloat(segmentIndex) / CGFloat(totalSegments) : 0
                 guard lineProgress > segmentStart else { continue }
                 let segmentFraction = totalSegments > 0
-                    ? min(max((lineProgress - segmentStart) * CGFloat(totalSegments), 0), 1) : 1
+                    ? ((lineProgress - segmentStart) * CGFloat(totalSegments)).clampedToUnit : 1
                 let a = center(monthIndex: index, day: day, geo: geo)
                 let b = center(monthIndex: index, day: day + 1, geo: geo)
                 let end = CGPoint(x: a.x + (b.x - a.x) * segmentFraction, y: a.y + (b.y - a.y) * segmentFraction)

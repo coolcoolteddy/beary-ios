@@ -600,3 +600,19 @@ extension UserDefaults {
         object(forKey: key) as? Bool ?? defaultValue
     }
 }
+
+extension FloatingPoint {
+    /// 钳到 [0, 1] 唯一入口：此前进度/透明度/阻尼等 23 处
+    /// 各写 min(max(x, 0), 1)。实现即原表达式，NaN 等边界
+    /// 语义逐字一致。
+    var clampedToUnit: Self { min(max(self, 0), 1) }
+}
+
+extension String {
+    /// 超长截断加省略号唯一入口：此前 7 处各写
+    /// count > N ? prefix(N) + "…" : 原文。按 Character 计数，
+    /// 与原样板逐字一致。
+    func truncated(to limit: Int) -> String {
+        count > limit ? String(prefix(limit)) + "…" : self
+    }
+}

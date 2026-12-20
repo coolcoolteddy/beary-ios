@@ -611,7 +611,7 @@ enum BearyText {
             .map { ns.substring(with: $0.range).trimmed }
             .filter { !$0.isEmpty }
         guard var last = sentences.last else { return nil }
-        if last.count > 100 { last = String(last.prefix(100)) + "…" }
+        last = last.truncated(to: 100)
         return last
     }
     static let inlineMoodKeyAttribute = NSAttributedString.Key(rawValue: "BearyInlineMoodKey")

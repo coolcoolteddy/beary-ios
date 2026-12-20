@@ -247,7 +247,7 @@ enum BearyMotion {
             completion?(true)
             return
         }
-        let resolvedDamping = min(max(damping ?? (velocity == 0 ? springDampingCalm : springDamping), 0), 1)
+        let resolvedDamping = (damping ?? (velocity == 0 ? springDampingCalm : springDamping)).clampedToUnit
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: resolvedDamping, initialSpringVelocity: velocity, options: options, animations: animations, completion: completion)
     }
 
@@ -1166,7 +1166,7 @@ final class BearyProgressiveBlurView: UIView {
         // CALayer.mask 只认 alpha：强度写进 RGBA 的 alpha 通道（预乘白）。
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         func smoothstep(_ t: Double) -> Double {
-            let x = min(max(t, 0), 1)
+            let x = t.clampedToUnit
             return x * x * (3 - 2 * x)
         }
         for row in 0..<height {

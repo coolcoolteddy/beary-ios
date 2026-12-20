@@ -667,7 +667,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             topCenterLabel.transform = .identity
             return
         }
-        let clamped = min(max(p, 0), 1)
+        let clamped = p.clampedToUnit
         topCenterLabel.alpha = 1 - clamped
         topCenterLabel.transform = CGAffineTransform(translationX: 0, y: 10 * clamped)
     }
