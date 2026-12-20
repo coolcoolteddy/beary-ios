@@ -1,0 +1,167 @@
+// Beary CloudKit schema - container iCloud.com.teddyhn.beary
+// Generated from ios/App/App/BearyCloudKitMapping.swift + BearyCloudKitSync.swift (main, 2026-12-18).
+// Private database only (custom zone BearySync): no GRANT clauses on purpose -
+// GRANTs govern the PUBLIC database; granting _world/_icloud would expose types publicly.
+// No QUERYABLE/SORTABLE/SEARCHABLE indexes: code reads via CKSyncEngine zone changes
+// + in-memory mirror, never CKQuery/NSPredicate (BearyCloudKitSync.swift:16).
+// System fields (___recordID etc.) are implicit and intentionally omitted.
+
+DEFINE SCHEMA
+
+    RECORD TYPE DiaryEntry (
+        entryId STRING,
+        createdAt INT64,
+        updatedAt INT64,
+        content STRING,
+        title STRING,
+        tags LIST<STRING>,
+        weather STRING,
+        temperatureC INT64,
+        locationName STRING,
+        locationDistrict STRING,
+        locationLatitude DOUBLE,
+        locationLongitude DOUBLE,
+        locationCountry STRING,
+        locationRegion STRING,
+        locationCity STRING,
+        locationStreet STRING,
+        quoteId STRING,
+        tzName STRING,
+        images LIST<STRING>,
+        imageDims STRING,
+        liveVideos STRING,
+        videoKey STRING,
+        videoPosterHash STRING,
+        videoDuration INT64,
+        voiceKey STRING,
+        voiceDuration INT64,
+        voiceFileExtension STRING,
+        archived INT64,
+        archivedAt INT64,
+        faceLocked INT64,
+        faceLockedAt INT64,
+        originalPending INT64,
+        encPayload BYTES,
+        image0 ASSET,
+        image1 ASSET,
+        image2 ASSET,
+        image3 ASSET,
+        image4 ASSET,
+        image5 ASSET,
+        image6 ASSET,
+        image7 ASSET,
+        image8 ASSET,
+        image9 ASSET,
+        image10 ASSET,
+        image11 ASSET,
+        live0 ASSET,
+        live1 ASSET,
+        live2 ASSET,
+        live3 ASSET,
+        live4 ASSET,
+        live5 ASSET,
+        live6 ASSET,
+        live7 ASSET,
+        live8 ASSET,
+        live9 ASSET,
+        live10 ASSET,
+        live11 ASSET,
+        video0 ASSET,
+        poster0 ASSET,
+        voice0 ASSET
+    );
+
+    RECORD TYPE Draft (
+        draftId STRING,
+        updatedAt INT64,
+        deleted INT64,
+        content STRING,
+        payload STRING,
+        title STRING,
+        encPayload BYTES
+    );
+
+    RECORD TYPE DiaryBook (
+        bookId STRING,
+        updatedAt INT64,
+        deleted INT64,
+        name STRING,
+        coverTheme STRING,
+        sortOrder INT64,
+        coverFont STRING,
+        coverImageKey STRING,
+        coverColorHex STRING,
+        coverHash STRING,
+        coverAsset ASSET,
+        encPayload BYTES
+    );
+
+    RECORD TYPE BookAssignment (
+        entryId STRING,
+        updatedAt INT64,
+        deleted INT64,
+        bookId STRING,
+        encPayload BYTES
+    );
+
+    RECORD TYPE Setting (
+        key STRING,
+        updatedAtMs INT64,
+        value STRING,
+        encPayload BYTES
+    );
+
+    RECORD TYPE Bookmark (
+        entryId STRING,
+        bookmarkedAt INT64,
+        deleted INT64,
+        encPayload BYTES
+    );
+
+    RECORD TYPE TrashEntry (
+        entryId STRING,
+        deletedAt INT64,
+        payload STRING,
+        encPayload BYTES
+    );
+
+    RECORD TYPE ProfileAssets (
+        payload STRING,
+        avatarHash STRING,
+        avatarUpdatedAt INT64,
+        emojiHashes LIST<STRING>,
+        commentHashes LIST<STRING>,
+        avatarAsset ASSET,
+        emojiAssets LIST<ASSET>,
+        commentAssets LIST<ASSET>,
+        encPayload BYTES
+    );
+
+    // 2026-12-20 专家严重2/3 同批新增（部署前备份 backup-20261220/）：
+    // EntryPurge 彻底删除墓碑（恒胜离线编辑、永不清理）；
+    // EntryAttachment 文件附件独立记录（字节挂 asset 内容寻址）；
+    // DiaryBook 封面四字段为代码已写、生产 schema 缺失的补齐。
+    // 身份字段明文（entryId/purgedAt、attachmentId/entryId/
+    // contentHash/size/updatedAt/deleted），其余经 writeFields
+    // 整包加密进 encPayload，与现行 8 类型同口径。
+
+    RECORD TYPE EntryPurge (
+        entryId STRING,
+        purgedAt INT64,
+        deviceId STRING,
+        encPayload BYTES
+    );
+
+    RECORD TYPE EntryAttachment (
+        attachmentId STRING,
+        entryId STRING,
+        contentHash STRING,
+        fileName STRING,
+        storedName STRING,
+        size INT64,
+        mimeType STRING,
+        updatedAt INT64,
+        deleted INT64,
+        asset ASSET,
+        encPayload BYTES
+    );
