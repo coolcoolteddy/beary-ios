@@ -38,6 +38,42 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
             }
+            // 空间预检（10 主要 4）：本地媒体字节合计估 zip 量级，
+            // 可用空间明显不够开工即失败，不做到一半写盘失败才发现。
+            // 远端图大小未知不估，预检只拦确定不够的情形。
+            var estimatedBytes: Int64 = 0
+            var estimatedKeys = Set<String>()
+            for entry in entries {
+                for key in (entry.images ?? []) + [entry.videoKey, entry.videoPosterKey, entry.voiceKey].compactMap({ $0 })
+                where estimatedKeys.insert(key).inserted {
+                    if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
+                       let size = (try? FileManager.default
+                           .attributesOfItem(atPath: url.path))?[.size] as? NSNumber {
+                        estimatedBytes += size.int64Value
+                    }
+                }
+            }
+            if estimatedBytes > 0,
+               let available = try? FileManager.default.temporaryDirectory
+                   .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                   .volumeAvailableCapacityForImportantUsage,
+               available < estimatedBytes {
+                DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
+                return
+            }
+            // 暂存残留清扫：上次导出被杀留下的 beary-markdown-* 暂存
+            // 目录超 1 小时删掉，不占盘到系统清理。
+            let tempDir = FileManager.default.temporaryDirectory
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: tempDir.path) {
+                for name in names where name.hasPrefix("beary-markdown-") {
+                    let url = tempDir.appendingPathComponent(name)
+                    let modified = (try? FileManager.default
+                        .attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                    if let modified, Date().timeIntervalSince(modified) > 3600 {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            }
             Builder(entries: entries, accountId: accountId, keepOriginalPhotos: keepOriginalPhotos).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
@@ -99,8 +135,12 @@ enum BearyMarkdownExport {
             }
             requestedImageKeys = Set(keys)
             let group = DispatchGroup()
+            // 并发上限（10 主要 4）：图片＋视频共用 4 路信号量，
+            // 大库导出不再全部原图同时驻内存等写盘。
+            let mediaSlots = DispatchSemaphore(value: 4)
             for key in keys {
                 guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
+                mediaSlots.wait()
                 group.enter()
                 // 回调持有 self 直至收尾跑完，不存在中途释放导致 completion 丢包。
                 BearyImageLoader.shared.loadImageData(url: url) { result in
@@ -118,6 +158,7 @@ enum BearyMarkdownExport {
                                 }
                             }
                         }
+                        mediaSlots.signal()
                         group.leave()
                     }
                 }
@@ -139,6 +180,7 @@ enum BearyMarkdownExport {
                 }
             }
             for job in videoJobs {
+                mediaSlots.wait()
                 group.enter()
                 Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
                     self.ioQueue.async {
@@ -156,6 +198,7 @@ enum BearyMarkdownExport {
                             }
                             self.videoFileByKey[job.key] = (relativePath: "videos/" + name, fileURL: sourceURL)
                         }
+                        mediaSlots.signal()
                         group.leave()
                     }
                 }
