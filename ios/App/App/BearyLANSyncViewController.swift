@@ -605,11 +605,15 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("settings.lan_sync.same_account_confirm_title", comment: ""),
+            // 说清确认后开始同步的路径与剩余确认时间（批3 6E）：
+            // 剩余秒数按弹窗出现时算（重试等 sheet 清空的几拍也
+            // 扣掉），至少留 1 秒不显 0/负数。
             message: String(
                 format: NSLocalizedString(
                     "settings.lan_sync.same_account_confirm_message", comment: ""
                 ),
-                name, request.sas
+                name, request.sas,
+                max(1, Int(ceil(request.deadline.timeIntervalSinceNow)))
             ),
             actions: [
                 BearyConfirmSheet.Action(

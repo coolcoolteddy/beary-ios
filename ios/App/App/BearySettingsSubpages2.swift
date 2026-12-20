@@ -857,9 +857,10 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 
 // MARK: - 通知子页
 
-/// 通知：权限没开／被拒时只显开权限一步，四个开关不显假开状态；
-/// 权限已开才显细项（写日记提醒、那年今日、留给明年的自己、
-/// 回收站到期提醒）。偏好值本身不动，授权后按原偏好生效。
+/// 通知：权限没开／被拒时开权限行在上，四个细项开关（写日记
+/// 提醒、那年今日、留给明年的自己、回收站到期提醒）照常显示
+/// 可拨（批3 6C）——拨动只存偏好、不发通知，授权后按所选
+/// 偏好生效；脚注说清这一层，不显假开状态。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
     /// 开关与通知种类的映射（不用 tag 索引 Kind.allCases，调序不拨错）。
     private var notificationKindsByToggle: [ObjectIdentifier: BearyLocalNotifications.Kind] = [:]
@@ -898,11 +899,10 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        guard isAuthorized else {
+        if !isAuthorized {
             let hintButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("local_notifications.permission_off_title", comment: ""), accessibilityValue: NSLocalizedString("local_notifications.permission_off_detail", comment: ""), target: self, action: #selector(hintTapped))
             let hintRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
             contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [hintRow]))
-            return
         }
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
@@ -919,12 +919,18 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             rows.append(row)
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+        if !isAuthorized {
+            let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+            footnote.text = NSLocalizedString("local_notifications.permission_off_footnote", comment: "")
+            contentStack.addArrangedSubview(footnote)
+        }
     }
 
     @objc private func notificationSwitchChanged(_ sender: UISwitch) {
         guard let kind = notificationKindsByToggle[ObjectIdentifier(sender)] else { return }
+        // 未授权时拨动只存偏好（setEnabled 落偏好、排程在授权后
+        // refresh 时按偏好生效）；已授权照常即时生效（批3 6C）。
         BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
-        // 细项只在已授权时可见；若权限刚在系统里被关，刷新回开权限一步。
         refreshAuthorization()
     }
 

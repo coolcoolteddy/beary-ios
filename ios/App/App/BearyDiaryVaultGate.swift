@@ -46,8 +46,14 @@ enum BearyDiaryVaultGate {
             return
         }
         evaluating = true
-        BearyAppLockSettings.evaluate(
-            reason: NSLocalizedString("vault.unlock.reason", comment: "")) { granted in
+        BearyAppLockSettings.evaluateOutcome(
+            reason: NSLocalizedString("vault.unlock.reason", comment: "")) { outcome in
+            let granted = outcome == .granted
+            // 真失败轻提示一句、主动取消静默（批3 6B）；排队等结论
+            // 的连点只提示一次（本回调即唯一结论点）。
+            if outcome == .failed {
+                BearyAppLockSettings.showVerificationFailedToast()
+            }
             evaluating = false
             if granted {
                 lastVerifiedAt = ContinuousClock().now

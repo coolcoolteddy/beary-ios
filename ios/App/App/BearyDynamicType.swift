@@ -614,6 +614,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .bold))
     }
 
+    /// 语义：同步缝线状态字。定版值：11 semibold，scaled 跟系统字号
+    /// （2026-12-20 批3 1F：旧写死 11pt 不缩放；基准值不变，
+    /// 大字号下随系统放大，缝线 36 高内单行居中）。
+    static func syncSeamFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold))
+    }
+
     /// 语义：微型辅助字（表情名、头像下小名）。定版值：11 regular，scaled。
     /// 本批新立：11 regular 此前无角色；固定构图页 1 处留原写法。
     static func tinyCaptionFont() -> UIFont {

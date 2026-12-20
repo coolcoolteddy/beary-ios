@@ -539,7 +539,8 @@ final class BearyTimelineCell: UITableViewCell {
         cardTopConstraint?.isActive = true
         cardStackTopConstraint?.isActive = true
         NSLayoutConstraint.activate([
-            // 对称分割线式：卡片左右贴齐（轮播出血用）＋栈左 16／右 -32，正文几何不变；
+            // 对称分割线式：卡片左右贴齐（轮播出血用）＋栈左右各 16（右缘 -16 与左缘、
+            // 分割线右缘同线，2026-12-20 批3 1A 收口旧 -32 不对称）；
             // 2026-12-18 空距收紧（Li 定）：内容到线 14 → 10（栈底 6 + 列底 4）、
             // 线到下一行首 20 → 14（行首 6 + 栈顶 8）；分割线钉 cell 底缘、
             // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -4 定）。
@@ -552,7 +553,7 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
-            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -32),
+            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
             // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
             // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方

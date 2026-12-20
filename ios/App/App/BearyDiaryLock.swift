@@ -236,8 +236,13 @@ enum BearyDiaryLock {
         if let id = entry.id, !id.isEmpty {
             accessInFlight[id] = []
         }
-        BearyAppLockSettings.evaluate(
-            reason: NSLocalizedString("diary.lock.view_reason", comment: "")) { granted in
+        BearyAppLockSettings.evaluateOutcome(
+            reason: NSLocalizedString("diary.lock.view_reason", comment: "")) { outcome in
+            let granted = outcome == .granted
+            // 真失败轻提示、主动取消静默（批3 6B，与暗格同口径）。
+            if outcome == .failed {
+                BearyAppLockSettings.showVerificationFailedToast()
+            }
             if granted { markRevealed(entry: entry) }
             completion(granted)
             if let id = entry.id, let queued = accessInFlight.removeValue(forKey: id) {
@@ -284,9 +289,13 @@ enum BearyDiaryLock {
     /// 改锁态前验锁：上锁与取消上锁都要验（应用锁开关同款：防别人在已解锁
     /// 的手机上改状态），通过调 completion(true)，取消／失败调 completion(false)。
     static func requestAccessToChange(entry: Entry, completion: @escaping (Bool) -> Void) {
-        BearyAppLockSettings.evaluate(
-            reason: NSLocalizedString("diary.lock.change_reason", comment: ""),
-            completion: completion)
+        BearyAppLockSettings.evaluateOutcome(
+            reason: NSLocalizedString("diary.lock.change_reason", comment: "")) { outcome in
+            if outcome == .failed {
+                BearyAppLockSettings.showVerificationFailedToast()
+            }
+            completion(outcome == .granted)
+        }
     }
 
     /// 写锁态：日文件就地改 faceLocked／faceLockedAt，并把 updatedAt bump 到

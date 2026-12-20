@@ -44,11 +44,27 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         NotificationCenter.default.removeObserver(self)
     }
 
+    /// 系统 iCloud 账号可用态（批3 6A）：nil 未探明（不先吓用户），
+    /// 探明不可用且开关开着时云同步组下脚注说清不会同步。
+    private var iCloudAccountAvailable: Bool?
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // 从子页回来即刷新行尾状态，不留进页时的旧快照。
         render()
         startElapsedTimerIfNeeded()
+        probeICloudAccount()
+    }
+
+    private func probeICloudAccount() {
+        BearyCloudKitSync.probeAccountAvailability { [weak self] available in
+            guard let self, self.iCloudAccountAvailable != available else { return }
+            self.iCloudAccountAvailable = available
+            if self.isViewLoaded, self.view.window != nil {
+                // 签名含账号态，直设重刷不整页交叉淡化闪一下。
+                self.renderSyncStateDirect()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -126,6 +142,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             String(describing: sync.currentRoadKind),
             onOffDetail(isOn: BearyLANSyncEnabled.isEnabled),
             String(BearyCloudKitSync.isEnabled),
+            String(describing: iCloudAccountAvailable),
             encryption.detailText,
             String(encryption.showsRecoveryCodeRow),
             String(conflictCount),
@@ -237,6 +254,22 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             title: NSLocalizedString("settings.sync.cloud_group", comment: ""),
             rows: [iCloudRow]
         ))
+        // iCloud 未开启说清（批3 6A）：开关关、或开关开但系统
+        // iCloud 账号不可用，组下脚注各说一句后果与下一步；
+        // 可用／未探明不加字，页面保持安静。
+        let iCloudFootnoteKey: String?
+        if !BearyCloudKitSync.isEnabled {
+            iCloudFootnoteKey = "settings.sync.icloud_off_footnote"
+        } else if iCloudAccountAvailable == false {
+            iCloudFootnoteKey = "settings.sync.icloud_unavailable_footnote"
+        } else {
+            iCloudFootnoteKey = nil
+        }
+        if let iCloudFootnoteKey {
+            let iCloudFootnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+            iCloudFootnote.text = NSLocalizedString(iCloudFootnoteKey, comment: "")
+            contentStack.addArrangedSubview(iCloudFootnote)
+        }
         // 设备之间：局域网同步单独一组，和 iCloud 同步分开。
         let lanDetail = onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)
         let lanRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: lanDetail), accessibilityLabel: NSLocalizedString("settings.lan_sync.title", comment: ""), accessibilityValue: lanDetail, target: self, action: #selector(lanRowTapped), pressStyle: .buttonAlpha)
@@ -412,6 +445,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         }
         BearyEntrySync.shared.kickForCurrentUser()
         render()
+        // 刚打开开关时账号态可能还没探明，补探一次让脚注及时出现。
+        probeICloudAccount()
     }
 
     @objc private func lanRowTapped() {
