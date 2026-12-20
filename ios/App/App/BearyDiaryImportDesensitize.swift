@@ -244,6 +244,106 @@ enum BearyDiaryImportDesensitize {
         return !inner.isEmpty && !inner.contains("]")
     }
 
+    // MARK: - 出网载荷组装（AI 导入／映射）
+    //
+    // 以下组装原先散在 BearyDiaryImport（aiStructure／aiSamples／
+    // desensitizedSampleValue）与 BearyDiaryImportAnalyze.post，两文件
+    // 都进不了单测 target，出网载荷零断言（专家审计 14 主要 3）。
+    // 纯组装收口到本文件（App＋单测双 target），调用方只委托，
+    // 行为与上限不变；单测对序列化后的完整载荷断言不含原文。
+
+    /// 出网样本上限：至多 3 条、各至多 200 字（Analyze 同口径）。
+    static let maxPayloadSamples = 3
+    static let maxPayloadSampleLength = 200
+
+    /// CSV／JSON 结构描述：只含字段名，字段过多只发前 100 个。
+    static func fieldStructure(key: String, names: [String]) -> [String: Any] {
+        [key: Array(names.prefix(100))]
+    }
+
+    /// CSV 样本：跳过表头行，至多 3 行，逐格脱敏后截到 200 字。
+    static func csvSamples(columns: [String], rows: [[String]]) -> [String] {
+        rows.dropFirst().prefix(maxPayloadSamples).map { row in
+            let cells = row.enumerated().map { index, value in
+                let name = index < columns.count ? columns[index] : "col\(index)"
+                return "\(name)=\(sampleValue(value))"
+            }
+            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+        }
+    }
+
+    /// JSON 样本：至多 3 条，键名排序逐项脱敏后截到 200 字。
+    static func jsonSamples(items: [[String: Any]]) -> [String] {
+        items.prefix(maxPayloadSamples).map { item in
+            let cells = item.keys.sorted().map { key in
+                "\(key)=\(sampleValue(item[key]))"
+            }
+            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+        }
+    }
+
+    /// AI 样本单值脱敏：日期／时间戳／数字／布尔是结构特征原样留
+    /// （截断 32 字），其余文本只报字数占位（标题与正文靠字数
+    /// 区分），数组／对象只报规模（对象只报键名，不报值）。
+    static func sampleValue(_ value: Any?) -> String {
+        switch value {
+        case let number as NSNumber:
+            // JSON 布尔也是 NSNumber（objCType c），与数字分开报。
+            if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
+            return String(number.stringValue.prefix(32))
+        case let text as String:
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return "[empty]" }
+            if Double(trimmed) != nil || parseImportDate(trimmed, timeZone: .current) != nil {
+                return String(trimmed.prefix(32))
+            }
+            return "[text \(trimmed.count) chars]"
+        case let list as [Any]:
+            return "[list \(list.count)]"
+        case let dict as [String: Any]:
+            return "[object \(dict.keys.sorted().joined(separator: ","))]"
+        default:
+            return "[empty]"
+        }
+    }
+
+    /// 导入日期解析（原 BearyDiaryImport.parseDate，收口到本文件
+    /// 供样本脱敏共用一份格式表）：接受 ISO 8601（含时区后缀）、
+    /// YYYY-MM-DD HH:mm、YYYY-MM-DD 等；无时区信息按传入时区解。
+    static func parseImportDate(_ raw: String, timeZone: TimeZone) -> Date? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let isoFractional = ISO8601DateFormatter()
+        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = isoFractional.date(from: text) { return date }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: text) { return date }
+        for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+
+    /// 出网请求体：fileKind 截 64 字、样本至多 3 条各截 200 字，
+    /// mode 为 nil 时不发该键（map 模式老契约）。
+    static func requestPayload(fileKind: String, mode: String?,
+                               structure: [String: Any],
+                               samples: [String]) -> [String: Any] {
+        var body: [String: Any] = [
+            "fileKind": String(fileKind.prefix(64)),
+            "structure": structure,
+            "samples": samples.prefix(maxPayloadSamples)
+                .map { String($0.prefix(maxPayloadSampleLength)) },
+        ]
+        if let mode = mode { body["mode"] = mode }
+        return body
+    }
+
     /// 样本：脱敏后前 10 行拼起来截到 200 字，只含结构与占位，不含正文。
     private static func sampleLines(from desensitized: [String]) -> [String] {
         let head = desensitized.prefix(10).joined(separator: "\n")

@@ -47,8 +47,8 @@ enum BearyDiaryImportAnalyze {
         UserDefaults.standard.set(true, forKey: "beary_import_ai_consent_\(accountId)")
     }
 
-    static let maxSamples = 3
-    static let maxSampleLength = 200
+    static let maxSamples = BearyDiaryImportDesensitize.maxPayloadSamples
+    static let maxSampleLength = BearyDiaryImportDesensitize.maxPayloadSampleLength
     /// 低于此置信度不采信 AI 建议，改走纯手动对字段。
     static let lowConfidenceThreshold = 0.7
 
@@ -158,15 +158,8 @@ enum BearyDiaryImportAnalyze {
             completion(.failure(.unauthorized))
             return
         }
-        let clippedSamples = samples
-            .prefix(maxSamples)
-            .map { String($0.prefix(maxSampleLength)) }
-        var body: [String: Any] = [
-            "fileKind": String(fileKind.prefix(64)),
-            "structure": structure,
-            "samples": clippedSamples,
-        ]
-        if let mode = mode { body["mode"] = mode }
+        let body = BearyDiaryImportDesensitize.requestPayload(
+            fileKind: fileKind, mode: mode, structure: structure, samples: samples)
         // perform 返回的 task 不需要保留：请求已 resume，回调里收结果。
         _ = BearyAPI.shared.perform(
             "/api/import/analyze", method: "POST", jsonBody: body, timeout: 20
