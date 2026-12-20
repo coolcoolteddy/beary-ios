@@ -172,7 +172,7 @@ enum BearyBearResponse {
         guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return false }
         let names = FileManager.default.fileNames(in: dir)
         for name in names where name.hasSuffix(".json") {
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard var entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
             guard entries.contains(where: { $0.id == entryId }) else { continue }
             for index in entries.indices where entries[index].id == entryId {

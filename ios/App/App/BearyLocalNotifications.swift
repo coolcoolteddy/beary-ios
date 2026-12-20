@@ -702,7 +702,7 @@ final class BearyLocalNotifications: NSObject {
             guard let dir = dir else { continue }
             let names = FileManager.default.fileNames(in: dir)
             for name in names where name.hasSuffix(".json") {
-                let dayKey = String(name.dropLast(".json".count))
+                let dayKey = name.droppingJSONSuffix
                 guard BearyBeijingDay.isDayKey(dayKey) else { continue }
                 dayKeys.insert(dayKey)
             }

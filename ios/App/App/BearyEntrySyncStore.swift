@@ -188,7 +188,7 @@ enum BearyEntrySyncStore {
     private static func dayKeys(in directory: URL) -> [String] {
         let names = FileManager.default.fileNames(in: directory)
         return names.filter { $0.hasSuffix(".json") }
-            .map { String($0.dropLast(".json".count)) }
+            .map { $0.droppingJSONSuffix }
             .filter { isDayKey($0) }
     }
 
@@ -256,7 +256,7 @@ enum BearyEntrySyncStore {
         let names = FileManager.default.fileNames(in: dir)
         var merged: [Entry] = []
         for name in names where name.hasSuffix(".json") {
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard isDayKey(dayKey) else { continue }
             guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { return nil }
             merged.append(contentsOf: entries)
@@ -298,7 +298,7 @@ enum BearyEntrySyncStore {
         var seenIds = Set<String>()
         var count = 0
         for name in names where name.hasSuffix(".json") {
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard isDayKey(dayKey) else { continue }
             guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { return false }
             for entry in entries {
@@ -1499,7 +1499,7 @@ enum BearyEntrySyncStore {
         var removedAny = false
         for name in names {
             guard name.hasSuffix(".json") else { continue }
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard isDayKey(dayKey), !seenDayKeys.contains(dayKey) else { continue }
             if !preservedIds.isEmpty {
                 guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else {
@@ -2069,7 +2069,7 @@ enum BearyEntrySyncStore {
         let names = FileManager.default.fileNames(in: dir)
         var ok = true
         for name in names where name.hasSuffix(".json") {
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard var entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
             let beforeCount = entries.count
             entries.removeAll { $0.id == entryId }
@@ -2087,7 +2087,7 @@ enum BearyEntrySyncStore {
         guard let dir = accountDir(accountId: accountId) else { return false }
         let names = FileManager.default.fileNames(in: dir)
         for name in names where name.hasSuffix(".json") {
-            let dayKey = String(name.dropLast(".json".count))
+            let dayKey = name.droppingJSONSuffix
             guard var entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
             guard entries.contains(where: { $0.id == entryId }) else { continue }
             for index in entries.indices where entries[index].id == entryId {
@@ -3261,7 +3261,7 @@ enum BearySyncConflictSnapshotStore {
                 ok = false
                 continue
             }
-            let entryId = sourceSnapshots.first?.entryId ?? String(name.dropLast(".json".count))
+            let entryId = sourceSnapshots.first?.entryId ?? name.droppingJSONSuffix
             if Entry.sampleEntryIds.contains(entryId) { continue }
             var merged = loadConflictSnapshots(accountId: BearyEntrySyncStore.localBucketAccountId, entryId: entryId)
             for snapshot in sourceSnapshots {
@@ -3306,7 +3306,7 @@ enum BearySyncConflictSnapshotStore {
                 continue
             }
             let entryId = guestSnapshots.first?.entryId
-                ?? String(name.dropLast(".json".count))
+                ?? name.droppingJSONSuffix
             if Entry.sampleEntryIds.contains(entryId) {
                 continue
             }
