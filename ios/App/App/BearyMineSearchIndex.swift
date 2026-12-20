@@ -91,7 +91,7 @@ final class BearyMineSearchIndex {
                 partial = false
             }
             guard let loaded = loaded else { return false }
-            let visible = loaded.filter { $0.isContentVisible }
+            let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
             sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
             guard rebuildIfNeeded(entries: visible) else { return false }
             storeRevision(BearyEntrySyncStore.archiveRevision(accountId: accountId))
@@ -136,7 +136,7 @@ final class BearyMineSearchIndex {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
-                let visibleEntries = entries.filter { $0.isContentVisible }
+                let visibleEntries = entries.filter { $0.isContentVisible && !$0.isSample }
                 if rebuildIfNeeded(entries: visibleEntries) {
                     storeRevision(revision)
                     storePartialArchive(false)
@@ -151,7 +151,7 @@ final class BearyMineSearchIndex {
                 // fail-closed。
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引（与完整态同口径）。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）。
-                let visiblePartialEntries = partialEntries.filter { $0.isContentVisible }
+                let visiblePartialEntries = partialEntries.filter { $0.isContentVisible && !$0.isSample }
                 if rebuildIfNeeded(entries: visiblePartialEntries) {
                     storeRevision(revision)
                     storePartialArchive(true)
@@ -256,7 +256,7 @@ final class BearyMineSearchIndex {
                     // 还留着放进暗格前的行，查询时再挡一道；不占 offset 名额。
                     // 上锁篇同样不进搜索结果（2026-12-11 日记上锁）：锁后索引
                     // 重建前，陈旧索引里的行由这道挡住。
-                    if !entry.isContentVisible { continue }
+                    if !entry.isContentVisible || entry.isSample { continue }
                     // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
                     if seenIds.contains(id) { continue }
                     // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。
@@ -279,10 +279,10 @@ final class BearyMineSearchIndex {
             var scanPartial = partialArchive
             if scanVisible == nil {
                 if markerComplete, let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
-                    scanVisible = all.filter { $0.isContentVisible }
+                    scanVisible = all.filter { $0.isContentVisible && !$0.isSample }
                     scanPartial = false
                 } else if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
-                    scanVisible = readable.filter { $0.isContentVisible }
+                    scanVisible = readable.filter { $0.isContentVisible && !$0.isSample }
                     scanPartial = true
                 }
             }

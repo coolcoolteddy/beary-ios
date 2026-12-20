@@ -33,7 +33,7 @@ enum BearyMarkdownExport {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
             let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
-                .filter { lockedVerified ? !$0.isArchived : $0.isContentVisible }
+                .filter { !$0.isSample && (lockedVerified ? !$0.isArchived : $0.isContentVisible) }
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
@@ -85,7 +85,7 @@ enum BearyMarkdownExport {
     /// 绕过上锁。同步读盘，调用方须在后台队列调。
     static func lockedCount(accountId: Int) -> Int {
         BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { !$0.isArchived && $0.isFaceLocked }.count
+            .filter { !$0.isArchived && !$0.isSample && $0.isFaceLocked }.count
     }
 
     /// 一次导出的构建状态机：图片下载（异步）→ 写 .md → 打包 → 清暂存。

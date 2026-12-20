@@ -2328,6 +2328,13 @@ extension BearyCloudKitSync {
         // 只留本机篇的云端附件记录同批删（09 主要2）。
         enqueueDeleteAttachments(entryIds: Set(
             local.filter { $0.isDeviceOnly }.compactMap { $0.id }))
+        // 示例篇已推上云的存量副本同批删 zone 记录（08 R2），
+        // 不再扩散到其他设备；本机示例篇本身保留展示。
+        for entry in local where entry.isSample {
+            if let entryId = entry.id, mirrorRecord(for: entryId) != nil {
+                enqueueDelete(entryId: entryId)
+            }
+        }
         try await sendPending()
         try await pullLatest()
     }
@@ -3155,7 +3162,11 @@ extension BearyCloudKitSync {
     /// 这道门一处拦、处处拦。归档（archived）的篇照常同步，标记随
     /// mapping 走（见 BearyCloudKitMapping）；LAN 同款口径（见
     /// BearyLANSync serveFetchEntries 的 filter）。
-    static func shouldPushEntry(_ entry: Entry) -> Bool { !entry.isDeviceOnly }
+    static func shouldPushEntry(_ entry: Entry) -> Bool {
+        // 示例篇不外发（08 R2）：此前只拦只留本机，示例篇照常
+        // 推上 iCloud、其他设备出现假日记。
+        !entry.isDeviceOnly && !entry.isSample
+    }
 
     /// 建待发记录：镜像里已有（编辑／重推）就地改——带 server change
     /// token，否则每次编辑都报 serverRecordChanged；没有才建新的。
