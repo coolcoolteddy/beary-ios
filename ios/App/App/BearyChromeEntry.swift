@@ -316,6 +316,128 @@ extension BearyChromeViewController {
         updateDesktopLayout()
     }
 
+    /// P1-5（2026-12-20 iPad 分栏审计）：modal 盖着时详情／编辑器
+    /// 不许嵌进 modal 下面的右栏——嵌了像没反应，关掉 modal 又突然
+    /// 冒出来。presented 为 nil 才嵌右栏，否则一律走 modal 呈现
+    /// （presentDetail／presentComposerForEdit 原走 topmost，
+    /// presentComposer 本次一并改 topmost，见该处）。单栏／iPhone
+    /// splitActive 恒 false，本门不改变原 modal 路径。
+    var canEmbedInSplitPane: Bool {
+        splitActive && presentedViewController == nil
+    }
+
+    // MARK: - P1-7 右栏保活（变窄／切页不销毁）
+
+    /// 切离时间线页：右栏详情／编辑器只藏不摘（child 与状态原样
+    /// 保活），回时间线由 restoreSplitPaneOnTimelineReturn 恢复；
+    /// 不再切过去就销毁。编辑器正常切页被 showPage 拦截（带反馈），
+    /// 这里藏编辑器只是其他路径改页时的兜底。
+    func parkSplitPane() {
+        splitDetailVC?.view.isHidden = true
+        splitComposerVC?.view.isHidden = true
+    }
+
+    /// 回到时间线页：仍是分栏态直接亮回右栏；已变窄成单栏则把
+    /// 保活的详情／编辑器升为全屏 modal（内容不丢），而不是静默
+    /// 销毁或留一块隐藏的 child 压在单栏下面。showPage 切页后调。
+    func restoreSplitPaneOnTimelineReturn() {
+        guard currentPage == .timeline else { return }
+        if splitActive {
+            splitDetailVC?.view.isHidden = false
+            splitComposerVC?.view.isHidden = false
+        } else if splitDetailVC != nil || splitComposerVC != nil {
+            promoteSplitPaneToModal()
+        }
+    }
+
+    /// 布局变化后右栏去向的唯一裁决（SceneDelegate 的
+    /// updateDesktopLayout 在 splitActive 定版后无条件调本函数，
+    /// 替代旧的「!wantSplit 就 closeSplitDetail」）：
+    /// 分栏且在时间线 → 亮回；不在时间线 → 藏起保活；
+    /// 在时间线但已变窄 → 升 modal。编辑器不再靠
+    /// wantSplit 恒真硬撑无下限，变窄同样升 modal 全宽。
+    /// 幂等：无右栏、或已在目标态时重复调无副作用。
+    func reconcileSplitPaneAfterLayoutChange() {
+        guard splitDetailVC != nil || splitComposerVC != nil else { return }
+        if currentPage != .timeline {
+            parkSplitPane()
+        } else if splitActive {
+            splitDetailVC?.view.isHidden = false
+            splitComposerVC?.view.isHidden = false
+        } else {
+            promoteSplitPaneToModal()
+        }
+    }
+
+    /// 右栏详情／编辑器升全屏 modal 保活（同一实例，滚动位／
+    /// 未保存内容／回调全保留；onCloseRequest 清掉后 dismiss 回
+    /// 系统 modal 路，详情 onDismissed 由 viewDidDisappear 的
+    /// isBeingDismissed 照常上报，与单栏关闭同口径）。
+    /// 升 modal 延到下一 runloop：本函数会被 viewDidLayoutSubviews
+    /// 里的 updateDesktopLayout 调到，布局回调里直接 present 会撞
+    /// appearance 不平衡；延一拍后先复核——宽度已弹回分栏就留在
+    /// 右栏不升，用户已切走就藏起保活不弹到别的页上，右栏已被
+    /// 关掉／换掉就放弃。重复调安全（复核 split 引用认领）。
+    func promoteSplitPaneToModal() {
+        if let detail = splitDetailVC {
+            schedulePromoteSplitPaneToModal(detail, isCurrent: { [weak self] in
+                self?.splitDetailVC === detail
+            }, detach: { [weak self] in
+                self?.splitDetailVC = nil
+                detail.onCloseRequest = nil
+            })
+        } else if let composer = splitComposerVC {
+            schedulePromoteSplitPaneToModal(composer, isCurrent: { [weak self] in
+                self?.splitComposerVC === composer
+            }, detach: { [weak self] in
+                self?.splitComposerVC = nil
+                composer.onCloseRequest = nil
+            })
+        }
+    }
+
+    private func schedulePromoteSplitPaneToModal(
+        _ vc: UIViewController,
+        isCurrent: @escaping () -> Bool,
+        detach: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async { [weak self, weak vc] in
+            guard let self = self, let vc = vc, isCurrent() else { return }
+            if self.currentPage != .timeline {
+                vc.view.isHidden = true
+                return
+            }
+            if self.splitActive && self.presentedViewController == nil {
+                vc.view.isHidden = false
+                return
+            }
+            detach()
+            self.removeFromSplitPane(vc)
+            vc.view.isHidden = false
+            vc.view.alpha = 1
+            // 抽屉位移是 child 时 applyChromeContentTransforms 写的
+            // transform，升 modal 前归位，免得全屏页带着右移落位。
+            vc.view.transform = .identity
+            self.clearSplitDrawerMask(vc.view)
+            // 无动画落位：变窄是布局切换不是进页，不重播视差滑入；
+            // 其上有 modal 时叠在最上层，不埋进 modal 下面。
+            self.topmostViewController().present(vc, animated: false)
+        }
+    }
+
+    /// 摘掉抽屉给 child 挂的左缘轮廓遮罩（BearyChromeDrawer 的
+    /// applyDrawerContentCorner，mask 名 bearyDrawerHomeMask）：
+    /// 遮罩路径按内嵌时 origin（左栏右缘）算，升 modal 全宽后
+    /// 不摘会把右半截裁掉。自有遮罩只摘挂在其 mask 上的抽屉层，
+    /// 不动页面自己的遮罩。
+    private func clearSplitDrawerMask(_ view: UIView) {
+        if view.layer.mask?.name == "bearyDrawerHomeMask" {
+            view.layer.mask = nil
+        } else if view.layer.mask?.mask?.name == "bearyDrawerHomeMask" {
+            view.layer.mask?.mask = nil
+        }
+    }
+
     @discardableResult
     func presentDetail(entry: Entry, source: DetailReturnSource? = nil) -> BearyDetailViewController? {
         // 开发者模式假日记（仅内存）：点进详情被拦截——假篇没有真实后端记录，详情页的点赞等互动会发带假 id 的请求。
@@ -432,7 +554,9 @@ extension BearyChromeViewController {
         // 两栏：详情嵌右栏不走全屏 modal（左时间线常驻可连点切换，
         // 旧详情静默换掉不报 onDismissed，锚点上下文已由新篇重记）；
         // 编辑器内嵌中点卡不抢右栏。单栏走原 modal+视差/共享转场。
-        if splitActive && splitComposerVC == nil {
+        // P1-5：modal 盖着时不嵌（canEmbedInSplitPane），详情叠到
+        // modal 之上呈现，右栏旧详情／编辑器原样保留不被换掉。
+        if canEmbedInSplitPane && splitComposerVC == nil {
             if let old = splitDetailVC {
                 splitDetailVC = nil
                 old.onCloseRequest = nil
@@ -613,9 +737,14 @@ extension BearyChromeViewController {
         configureComposerPresentation(c, forEdit: false)
         // 临时诊断（86 包，定根因后删除）：present 调用之前。
         DiagFile.mark("presentComposer-willPresent")
+        // P1-5 关联：modal 路径改从 topmost present（与详情／编辑
+        // 同口径）——旧 self.present 在已有 modal 时视图不在窗口
+        // 层级、呈现被系统吞掉；无 modal 时 topmost 即 self，
+        // iPhone／单栏行为不变。
         // 两栏：编辑器嵌右栏（右栏详情先关，编辑优先占右栏）；
         // 草稿载入/引用预挂在内嵌完成后同口径执行。单栏走原 modal。
-        if splitActive {
+        // P1-5：modal 盖着时不嵌，编辑器叠 modal 之上，右栏详情保留。
+        if canEmbedInSplitPane {
             closeSplitDetail()
             c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
             splitComposerVC = c
@@ -629,7 +758,7 @@ extension BearyChromeViewController {
             DiagFile.mark("present-returned")
             return
         }
-        present(c, animated: BearyMotion.animated(true)) { [weak c] in
+        topmostViewController().present(c, animated: BearyMotion.animated(true)) { [weak c] in
             // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
             if let draft = openingDraft {
                 c?.openDraftFromBox(draft)
@@ -799,7 +928,9 @@ extension BearyChromeViewController {
         }
         configureComposerPresentation(c, forEdit: true)
         // 两栏：编辑器嵌右栏（详情已由 onEdit 先关）；单栏走原 modal。
-        if splitActive {
+        // P1-5：modal 盖着时不嵌（canEmbedInSplitPane），编辑器叠
+        // modal 之上；右栏旧详情保留，关编辑器后仍在原位。
+        if canEmbedInSplitPane {
             closeSplitDetail()
             c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
             splitComposerVC = c

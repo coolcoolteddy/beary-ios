@@ -60,7 +60,7 @@ enum BearySystemSheet {
     /// 自动跟随，进场前 extraBottomInset 传本值与进窗口后一致。
     static let floatingBottomSafeArea: CGFloat = BearySheetSizing.floatingBottomSafeArea
 
-    /// 标准弹出：按 presenter 宽算 sheet 宽并预排一次内容高，再配系统 sheet 并 present。
+    /// 标准弹出：按 window 宽算 sheet 宽并预排一次内容高，再配系统 sheet 并 present。
     /// 调用方 show() 原有的 loadViewIfNeeded／frame／layout／updatePreferredContentSize
     /// 由本方法统一做，不再各写一套。completion 在 present 完成回调里调
     /// （草稿箱编辑器侧的 isDraftBoxPresenting 防重入旗靠它复位，见调用点）。
@@ -86,8 +86,12 @@ enum BearySystemSheet {
         // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         sheet.view.backgroundColor = BearyColors.sheetBackground
         sheet.loadViewIfNeeded()
-        let presenterWidth = presenter.view.bounds.width
-        let sheetWidth: CGFloat = presenterWidth >= 821 ? min(BearyDesktop.columnWidth, presenterWidth - 32) : presenterWidth
+        // sheet 贴 window 呈现、宽按 window 算：两栏时 presenter 可能
+        // 只是左栏（320），按栏宽算会把宽屏 sheet 误判成手机宽全宽铺；
+        // 未挂窗时回退 presenter 宽（原口径）。
+        let windowWidth = presenter.view.window?.bounds.width ?? 0
+        let sheetBaseWidth = windowWidth > 0 ? windowWidth : presenter.view.bounds.width
+        let sheetWidth: CGFloat = sheetBaseWidth >= 821 ? min(BearyDesktop.columnWidth, sheetBaseWidth - 32) : sheetBaseWidth
         sheet.view.frame = CGRect(x: 0, y: 0, width: max(sheetWidth, 1), height: 800)
         sheet.view.setNeedsLayout()
         sheet.view.layoutIfNeeded()
@@ -97,7 +101,7 @@ enum BearySystemSheet {
         // sheet 不贴屏幕底，不压。量高 extra 传有效值，进场前后一致。
         let windowSafeBottom = presenter.view.window?.safeAreaInsets.bottom
             ?? presenter.view.safeAreaInsets.bottom
-        let isPhoneWidth = presenterWidth < 821
+        let isPhoneWidth = sheetBaseWidth < 821
         if let sizing = sheet as? BearySystemSheetSizing {
             sizing.updatePreferredContentSize(
                 extraBottomInset: isPhoneWidth ? floatingBottomSafeArea : windowSafeBottom

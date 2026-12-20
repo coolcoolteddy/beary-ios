@@ -146,7 +146,7 @@ enum BearyDesktop {
 
     /// 两栏最小窗宽：左栏 380＋右内容列 600＋两侧留白 32；
     /// 不足此宽收回单栏现行布局（iPad 竖屏/分屏窄窗不进两栏）。
-    static let splitMinWidth: CGFloat = 1012
+    static var splitMinWidth: CGFloat { splitListWidth + columnWidth + 32 }
 
     static func isSplitLayout(_ width: CGFloat) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && width >= splitMinWidth
@@ -160,6 +160,16 @@ enum BearyDesktop {
 
     static func isWide(_ width: CGFloat) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && width >= 821
+    }
+
+    /// 内容列居中谓词（栏宽口径，编辑／详情／邮箱登录共用一份）：
+    /// 传本页实际占的栏宽（两栏右栏、整页即整窗），不是整窗宽——
+    /// 右栏 632–820 时整窗早已 ≥821，旧 isWide 拿整窗断点比栏宽
+    /// 永不居中、全宽铺。栏宽 ≥ 列宽＋两侧各 16（600 列即 ≥632、
+    /// 432 登录列即 ≥464）即居中；iPhone 仍恒假、横屏全宽不变。
+    static func shouldCenter(columnWidth: CGFloat, inPaneWidth paneWidth: CGFloat) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+            && paneWidth >= columnWidth + BearySpace.lg * 2
     }
 }
 

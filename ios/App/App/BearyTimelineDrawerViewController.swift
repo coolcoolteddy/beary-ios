@@ -141,11 +141,16 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     /// 与 onOpenTrash 同口径，本文件只定义回调，不做页面跳转）。
     var onOpenSettings: (() -> Void)?
 
-    /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%）。
+    /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%；
+    /// 两栏宽下跟随左栏宽 splitListWidth，2026-12-20 分栏收口，
+    /// 左栏宽变更变基后自动跟随，内容列与宿主位移同宽）。
     var drawerWidth: CGFloat {
         let boundsWidth = view.bounds.width
         guard boundsWidth > BearyTimelineDrawerMetrics.progressClosed else {
             return BearyTimelineDrawerMetrics.phoneWidth
+        }
+        if BearyDesktop.isSplitLayout(boundsWidth) {
+            return BearyDesktop.splitListWidth
         }
         let cap: CGFloat
         if UIDevice.current.userInterfaceIdiom == .pad {

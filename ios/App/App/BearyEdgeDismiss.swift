@@ -571,6 +571,17 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 
     @objc private func handleEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let presented = presentedVC, let view = pan.view else { return }
+        // P1-6（2026-12-20 iPad 分栏审计）：本控制器只接全屏 modal
+        // （见文件头）。两栏右栏内嵌的详情／编辑器是容器 child、
+        // presentingViewController 为 nil，其左缘手势与容器负一屏
+        // 抽屉手势同触摸双开：抽屉 applyChromeContentTransforms
+        // 给全部 child 写 transform、本手势 .changed 又直写同一
+        // view.transform，两边互相盖。最小根本改法是内嵌态根本
+        // 不启动本手势（全状态早退，连复位都不写 transform），
+        // 抽屉成为唯一写者；右栏关闭走返回／取消钮的
+        // onCloseRequest。同一实例升 modal 后 presenting 非 nil，
+        // 左滑返回自动恢复；iPhone／单栏恒为 modal，不受影响。
+        guard presented.presentingViewController != nil else { return }
         let width = view.bounds.width
         guard width > 0 else { return }
         // 130 扫 bug：translation/velocity 必须在不动的坐标系里量。
