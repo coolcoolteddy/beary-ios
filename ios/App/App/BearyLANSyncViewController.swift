@@ -1238,14 +1238,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         view.addSubview(buttonStack)
 
         // 亮码态不跟键盘；输码态的按钮组由 keyboardAvoidance 按停靠键盘顶升。
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, lift in
             guard let self = self else { return }
-            let lift: CGFloat
-            if let top = keyboardTop {
-                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - top)
-            } else {
-                lift = 0
-            }
             self.buttonStackBottomConstraint?.constant = -BearySpace.sm - lift
             // 同通用输入弹窗：顶升只抬按钮组会压矮滚动视口，输码框在内容
             // 里可能被裁出视口；落位后把输码框整框滚入可见区（回调在键盘

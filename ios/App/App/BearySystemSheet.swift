@@ -832,15 +832,19 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
 /// 输入型 sheet 的停靠键盘顶升（只跟停靠键盘，浮动/分屏键盘不动；
 /// 判定口径照抄旧键盘跟随 presentation 控制器：帧须与视图相交且触到视图底边）。
 /// 拥有方在 viewDidLoad 建一个、强持有；随页释放时自动反注册。
-/// 回调给停靠键盘顶边（视图坐标），无停靠键盘时为 nil；回调在键盘动画块内
-/// 执行，调用方只改约束常量（按钮组底边／滚动区底边），布局由本类统一推。
+/// 回调给停靠键盘顶边（视图坐标，无停靠键盘时为 nil）与贴底钮抬升量 lift
+///（键盘盖住安全区底边的部分，转调 KeyboardInset.occlusionAboveSafeArea，
+/// 公式只一份，收口第 7 项；无停靠键盘时为 0）。贴安全区底的按钮组直接用
+/// lift；滚动区底钉 view 底、inset 须含安全区那截的页（地点选择／许愿墙）
+/// 用键盘顶边自算，不用 lift。回调在键盘动画块内执行，调用方只改约束
+/// 常量（按钮组底边／滚动区底边），布局由本类统一推。
 final class BearySheetKeyboardAvoidance {
 
     private weak var view: UIView?
-    private let onKeyboardTopChange: (CGFloat?) -> Void
+    private let onKeyboardTopChange: (CGFloat?, CGFloat) -> Void
     private var tokens: [NSObjectProtocol] = []
 
-    init(view: UIView, onKeyboardTopChange: @escaping (CGFloat?) -> Void) {
+    init(view: UIView, onKeyboardTopChange: @escaping (CGFloat?, CGFloat) -> Void) {
         self.view = view
         self.onKeyboardTopChange = onKeyboardTopChange
         let center = NotificationCenter.default
@@ -868,28 +872,30 @@ final class BearySheetKeyboardAvoidance {
               frameInView.maxY >= bounds.maxY - 1,
               frameInView.intersects(bounds) else {
             // 键盘不再贴底（iPad 悬浮/分屏／已移出屏幕）：顶升清零。
-            apply(keyboardTop: nil, note: note)
+            apply(keyboardTop: nil, lift: 0, note: note)
             return
         }
-        apply(keyboardTop: frameInView.minY, note: note)
+        apply(keyboardTop: frameInView.minY,
+              lift: KeyboardInset.occlusionAboveSafeArea(forKeyboardFrame: frameInView, in: view),
+              note: note)
     }
 
     private func keyboardHidden(_ note: Notification) {
-        apply(keyboardTop: nil, note: note)
+        apply(keyboardTop: nil, lift: 0, note: note)
     }
 
-    private func apply(keyboardTop: CGFloat?, note: Notification) {
+    private func apply(keyboardTop: CGFloat?, lift: CGFloat, note: Notification) {
         guard let view = view else { return }
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
         let options = UIView.AnimationOptions(rawValue: curveRaw << 16)
         if UIAccessibility.isReduceMotionEnabled {
-            onKeyboardTopChange(keyboardTop)
+            onKeyboardTopChange(keyboardTop, lift)
             view.layoutIfNeeded()
             return
         }
         UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState]) { [weak self] in
-            self?.onKeyboardTopChange(keyboardTop)
+            self?.onKeyboardTopChange(keyboardTop, lift)
             self?.view?.layoutIfNeeded()
         }
     }
@@ -939,22 +945,19 @@ final class BearySheetCardView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 往卡里加一行。首行不加分隔线，其后每行先在行顶挂一条 1px 分隔线
+    /// 往卡里加一行。首行不加分隔线，其后每行先在行顶挂一条分隔线
     ///（divider 色、左缩 49、右缘贴卡边）；分隔线是行视图的子视图——直接
     /// 放进 stack 会与 stack 的 cross-axis 约束冲突。左缩 49 与新分组卡统一。
     /// height 传 nil 时行高走内容自高（如开关行靠上下内边距撑开）。
     func addRow(_ row: UIView, height: CGFloat? = nil) {
         row.translatesAutoresizingMaskIntoConstraints = false
         if rowCount > 0 {
-            let separator = UIView()
-            separator.translatesAutoresizingMaskIntoConstraints = false
-            separator.backgroundColor = BearyColors.divider
+            let separator = BearyDividerView.make()
             row.addSubview(separator)
             NSLayoutConstraint.activate([
                 separator.topAnchor.constraint(equalTo: row.topAnchor),
                 separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
                 separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             ])
         }
         row.setContentHuggingPriority(.required, for: .vertical)

@@ -405,9 +405,11 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                 rows.append(sessionRow(session: session))
             }
         } else {
-            let emptyLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
-            emptyLabel.text = NSLocalizedString("settings.devices.empty", comment: "")
-            rows.append(emptyLabel)
+            let emptyStateView = BearyStateView()
+            emptyStateView.configure(kind: .empty,
+                                     title: NSLocalizedString("settings.devices.empty", comment: ""),
+                                     subtitle: nil, iconName: nil, actionTitle: nil)
+            rows.append(emptyStateView)
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
         // 2026-11-19 七组版：退出其他设备钮放列表下方（仅当还有非当前

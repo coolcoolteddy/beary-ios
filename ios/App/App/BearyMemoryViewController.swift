@@ -866,15 +866,13 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         private let dateLabel = UILabel()
         private let titleLabel = UILabel()
         private let excerptLabel = UILabel()
-        private let divider = UIView()
+        private let divider = BearyDividerView.make()
 
         override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
             super.init(style: style, reuseIdentifier: reuseIdentifier)
             // 不走系统选中灰底，按压反馈由 setHighlighted 的内容淡化承担。
             selectionStyle = .none
             backgroundColor = BearyColors.bg
-            divider.backgroundColor = BearyColors.divider
-            divider.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(divider)
             dateLabel.font = BearyDynamicType.buttonRegularFont()
             dateLabel.adjustsFontForContentSizeCategory = true
@@ -895,7 +893,6 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 divider.topAnchor.constraint(equalTo: contentView.topAnchor),
                 divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
                 divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
-                divider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                 stack.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: BearySpace.md),
                 stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
                 stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),

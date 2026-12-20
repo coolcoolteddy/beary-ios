@@ -55,16 +55,6 @@ extension BearyEditProfileViewController {
         return wrap
     }
 
-    func makeFormSeparator() -> UIView {
-        let separator = UIView()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = BearyColors.divider
-        NSLayoutConstraint.activate([
-            separator.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
-        ])
-        return separator
-    }
-
     func buildLayout() {
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
@@ -140,13 +130,13 @@ extension BearyEditProfileViewController {
         formStack.axis = .vertical
         formStack.spacing = 0
         formStack.alignment = .fill
-        formStack.addArrangedSubview(makeFormSeparator())
+        formStack.addArrangedSubview(BearyDividerView.make())
         formStack.addArrangedSubview(makeFormRowWrap(nameRow))
         formStack.addArrangedSubview(nameHintWrapValue)
-        formStack.addArrangedSubview(makeFormSeparator())
+        formStack.addArrangedSubview(BearyDividerView.make())
         formStack.addArrangedSubview(makeFormRowWrap(signatureRow))
         formStack.addArrangedSubview(signatureHintWrapValue)
-        formStack.addArrangedSubview(makeFormSeparator())
+        formStack.addArrangedSubview(BearyDividerView.make())
         // UID 挪设置页底部（2026-12-17 Li 定）：编辑资料不再显 UID 行。
         // 加入日期只读行（2026-12-14 Li 定）：表单底部，58 标签＋灰值，
         // 只到月；值未拉到前整行隐藏（stack 收起），不显占位。
@@ -159,7 +149,7 @@ extension BearyEditProfileViewController {
         joinedWrapValue.isHidden = true
         joinedRowWrap = joinedWrapValue
         formStack.addArrangedSubview(joinedWrapValue)
-        let joinedSeparator = makeFormSeparator()
+        let joinedSeparator = BearyDividerView.make()
         joinedSeparator.isHidden = true
         joinedSeparatorView = joinedSeparator
         formStack.addArrangedSubview(joinedSeparator)

@@ -383,11 +383,9 @@ extension BearyDraftBoxViewController {
             swipeDeleteIcon.heightAnchor.constraint(equalToConstant: 44),
         ])
 
-        let divider = UIView()
+        let divider = BearyDividerView.make()
         divider.isHidden = isLast
         divider.accessibilityIdentifier = "draftDivider"
-        divider.backgroundColor = BearyColors.divider
-        divider.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(divider)
         NSLayoutConstraint.activate([
             textColumn.leadingAnchor.constraint(equalTo: card.leadingAnchor),
@@ -397,7 +395,6 @@ extension BearyDraftBoxViewController {
             divider.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            divider.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             card.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowTwoLineMinHeight),
         ])
         // 左滑删除跟手（口径不变）：横滑接管、竖滑放行滚动。

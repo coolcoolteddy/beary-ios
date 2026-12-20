@@ -54,8 +54,6 @@ private enum BearyTimelineDrawerMetrics {
     static let dashPattern: [NSNumber] = [6, 4]
     /// 分组卡与内容左右边距（与标题左 16 对齐）。
     static let sideMargin: CGFloat = BearySpace.lg
-    /// 分组卡内分隔线高（跟全站 dividerHeight，2026-12-20 脆式 0.5pt）。
-    static let separatorHeight: CGFloat = BearyColors.dividerHeight
     /// 选中波浪线（2026-12-15 Li 定预览 v3）：线宽约 4pt 圆头、
     /// 整条 2.5 个缓波、微歪不均匀；高含线宽与振幅余量。
     static let wavyLineWidth: CGFloat = 4
@@ -1006,9 +1004,9 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         card.translatesAutoresizingMaskIntoConstraints = false
         var rows: [UIView] = [
             makeGroupRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
-            makeGroupSeparator(),
+            BearyDividerView.make(),
             makeGroupRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
-            makeGroupSeparator(),
+            BearyDividerView.make(),
             makeGroupRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
         ]
         let stack = UIStackView(arrangedSubviews: rows)
@@ -1031,14 +1029,6 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             card.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
         ])
         return wrapper
-    }
-
-    private func makeGroupSeparator() -> UIView {
-        let line = UIView()
-        line.backgroundColor = BearyColors.divider
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.separatorHeight).isActive = true
-        return line
     }
 
     /// 分组卡行：图标＋名称＋chevron（官方手绘包图标，逐个不撞形）。

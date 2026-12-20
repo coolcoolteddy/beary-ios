@@ -573,14 +573,8 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             cardBottom,
         ])
 
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, lift in
             guard let self = self else { return }
-            let lift: CGFloat
-            if let keyboardTop = keyboardTop {
-                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - keyboardTop)
-            } else {
-                lift = 0
-            }
             self.cardBottomConstraint?.constant = -BearySystemSheet.contentBottomPadding - lift
             guard keyboardTop != nil, let fieldContainer = self.fieldContainer else { return }
             self.view.layoutIfNeeded()

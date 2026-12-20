@@ -1253,13 +1253,11 @@ final class BearyYearReviewViewController: UIViewController {
         let yearEntriesValue = BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: selectedYear, calendar: calendar)
         guard !yearEntriesValue.isEmpty else {
             dynamicStack.addArrangedSubview(bearyMakeWordprintScopeBadge())
-            let emptyLabel = UILabel()
-            emptyLabel.numberOfLines = 0
-            emptyLabel.font = BearyDynamicType.secondaryFont()
-            emptyLabel.adjustsFontForContentSizeCategory = true
-            emptyLabel.textColor = BearyColors.gray
-            emptyLabel.text = NSLocalizedString("profile.year_review.empty_year", comment: "")
-            dynamicStack.addArrangedSubview(emptyLabel)
+            let emptyStateView = BearyStateView()
+            emptyStateView.configure(kind: .empty,
+                                     title: NSLocalizedString("profile.year_review.empty_year", comment: ""),
+                                     subtitle: nil, iconName: nil, actionTitle: nil)
+            dynamicStack.addArrangedSubview(emptyStateView)
             // 空年同样恢复该年上次的位置（无聚合结果可缓存，只恢复偏移）。
             restoreYearScrollOffset()
             return

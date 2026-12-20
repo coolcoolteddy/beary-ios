@@ -169,14 +169,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         ])
 
         // 停靠键盘顶升按钮组（只跟停靠键盘，浮动/分屏不动；顶升量＝键盘盖住安全区底边的部分）。
-        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, lift in
             guard let self = self else { return }
-            let lift: CGFloat
-            if let top = keyboardTop {
-                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - top)
-            } else {
-                lift = 0
-            }
             self.buttonStackBottomConstraint?.constant = -16 - lift
             // 顶升只抬按钮组会把滚动视口压矮，输入框在内容底部可能被裁出
             // 视口：落位后把输入框整框滚入可见区（回调在键盘动画块内，

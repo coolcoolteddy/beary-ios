@@ -68,7 +68,6 @@ final class BearyBubbleMenuView: UIView {
     private static let verticalPadding: CGFloat = BearySheetChrome.listRowVerticalPadding
     private static let horizontalPadding: CGFloat = 0
     private static let rowHeight: CGFloat = BearySheetChrome.listRowMinHeight
-    private static let separatorHeight: CGFloat = BearyColors.dividerHeight
 
     /// 气泡底走 surface3（2026-11-11 视觉审计第 9 项：旧硬编码值深 #26262c／浅 white 0.96
     /// 已随 surface 单值废止，改走 surface3 token）。
@@ -206,13 +205,9 @@ final class BearyBubbleMenuView: UIView {
         }
         for (index, row) in rows.enumerated() {
             if index > 0 {
-                let separator = UIView()
-                // 分隔线走全站 divider（2026-12-19 统一 1pt）：旧 line 在
+                // 分隔线走全站 divider（2026-12-19 统一）：旧 line 在
                 // surface3 气泡底上太淡曾改 gray 实色，新 divider 色已可见。
-                separator.backgroundColor = BearyColors.divider
-                separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.heightAnchor.constraint(equalToConstant: Self.separatorHeight).isActive = true
-                stackView.addArrangedSubview(separator)
+                stackView.addArrangedSubview(BearyDividerView.make())
             }
             let rowView = RowView(key: row.key, title: row.title)
             rowView.translatesAutoresizingMaskIntoConstraints = false

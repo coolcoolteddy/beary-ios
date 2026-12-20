@@ -112,9 +112,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// （无边线、无阴影、无圆角、底色即页面底 bg）；行间分隔只靠底缘的
     /// dividerView 横线——左起正文左线 16pt、右沿屏边减 16pt。
     private let dividerView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.backgroundColor = BearyColors.divider
+        let v = BearyDividerView.make()
         v.isUserInteractionEnabled = false
         return v
     }()
@@ -561,7 +559,6 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            dividerView.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -32),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),

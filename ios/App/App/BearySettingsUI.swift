@@ -165,16 +165,14 @@ enum BearySettingsUI {
         var separators: [UIView] = []
         for (index, row) in rows.enumerated() {
             if index > 0 {
-                let separator = UIView()
-                separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.backgroundColor = BearyColors.divider
+                let separator = BearyDividerView.make()
                 // 左缩 49 与选项弹窗分组卡统一：包一层容器承接缩进，
-                // 分隔线本体 1pt 高、右缘贴卡边；显隐按容器走。
+                // 分隔线本体 dividerHeight 高、右缘贴卡边；显隐按容器走，
+                // 容器高由线本身上下钉满撑起。
                 let separatorWrap = UIView()
                 separatorWrap.translatesAutoresizingMaskIntoConstraints = false
                 separatorWrap.addSubview(separator)
                 NSLayoutConstraint.activate([
-                    separatorWrap.heightAnchor.constraint(equalToConstant: BearyColors.dividerHeight),
                     separator.topAnchor.constraint(equalTo: separatorWrap.topAnchor),
                     separator.leadingAnchor.constraint(equalTo: separatorWrap.leadingAnchor, constant: 49),
                     separator.trailingAnchor.constraint(equalTo: separatorWrap.trailingAnchor),
