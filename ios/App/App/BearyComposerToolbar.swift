@@ -1016,8 +1016,10 @@ extension BearyComposerViewController {
             fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
             return
         }
-        // 开关关了：不发 GPS 请求，天气直接走 IP 回落（见 BearyAutoFetch 的开关口径）。
-        guard BearyAutoFetch.isLocationEnabled else {
+        // 开关关了或还没问过定位权限：不发 GPS 请求，天气直接走 IP
+        // 回落。首次授权等用户点地点时再问（D5），进编辑器不弹框。
+        guard BearyAutoFetch.isLocationEnabled,
+              CLLocationManager.authorizationStatus() != .notDetermined else {
             fetchWeatherWith(latitude: nil, longitude: nil, generation: generation)
             return
         }
@@ -1040,7 +1042,10 @@ extension BearyComposerViewController {
     /// 位置落定后按坐标走现有天气路径；被拒/失败/逆地理编码失败都静默，
     /// 不留行、不 toast（失败时天气走原有回落）。
     func autoFillLocationIfNeeded() {
+        // 还没问过定位权限时不自动填（D5）：首次授权等用户点地点
+        // 打开选择器时再问，进编辑器不弹系统框；已授权照旧自动填。
         guard !isEditMode, selectedLocation == nil, BearyAutoFetch.isLocationEnabled,
+              CLLocationManager.authorizationStatus() != .notDetermined,
               !autoLocationFillInFlight, !autoLocationFillAttempted else { return }
         autoLocationFillAttempted = true
         autoLocationFillInFlight = true
