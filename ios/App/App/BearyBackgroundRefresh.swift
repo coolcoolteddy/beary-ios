@@ -13,9 +13,10 @@ import UserNotifications
 enum BearyBackgroundRefresh {
     static let taskIdentifier = "com.teddyhn.beary.app-refresh"
 
-    /// 排程下限：最早 15 分钟后（系统按电量/使用习惯自行节流，实际
-    /// 频率由系统定；本值只是最早可跑时间）。
-    private static let refreshInterval: TimeInterval = 15 * 60
+    /// 排程下限：最早 4 小时后（10 一般 11）。后台只剩重算
+    /// 21:00 提醒一件事，15 分钟唤醒全量重算是固定税；4 小时
+    /// 一轮足够在提醒前对齐，系统仍按电量/习惯自行节流。
+    private static let refreshInterval: TimeInterval = 4 * 3600
     /// 后台任务预算约 30 秒：25 秒看门狗，超时即标记失败收尾，不挂起。
     private static let watchdogInterval: TimeInterval = 25
 

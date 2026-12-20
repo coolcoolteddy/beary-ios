@@ -44,9 +44,26 @@ enum BearyStorageMeter {
         var result = Measurement()
         let fileManager = FileManager.default
         guard let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else { return result }
-        // 媒体：图片缓存＋实况缓存（各账号桶合计）。
-        result.media += directorySize(caches.appendingPathComponent("BearyImageCache"))
-        result.media += directorySize(caches.appendingPathComponent("BearyLiveCache"))
+        // Caches 一次枚举分类（10 轻微 14）：媒体两目录计 media，
+        // 其余计 other，不再整棵树枚举三遍。
+        let mediaPrefixes = ["BearyImageCache", "BearyLiveCache"].map {
+            caches.appendingPathComponent($0).path + "/"
+        }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        if let enumerator = fileManager.enumerator(
+            at: caches, includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]) {
+            for case let fileURL as URL in enumerator {
+                guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
+                      values.isRegularFile == true else { continue }
+                let size = Int64(values.fileSize ?? 0)
+                if mediaPrefixes.contains(where: { fileURL.path.hasPrefix($0) }) {
+                    result.media += size
+                } else {
+                    result.other += size
+                }
+            }
+        }
         // 数据：应用支持目录＋文稿目录＋偏好设置（用户数据，只量不清除）。
         if let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             result.data += directorySize(support)
@@ -57,9 +74,6 @@ enum BearyStorageMeter {
         if let library = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first {
             result.data += directorySize(library.appendingPathComponent("Preferences"))
         }
-        // 其他：Caches 其余内容（媒体两目录除外）。
-        let cachesTotal = directorySize(caches)
-        result.other = max(cachesTotal - result.media, 0)
         // 设备总容量与剩余（home 目录文件系统属性）。
         if let attributes = try? fileManager.attributesOfFileSystem(forPath: NSHomeDirectory()) {
             result.deviceTotal = (attributes[.systemSize] as? NSNumber)?.int64Value ?? 0

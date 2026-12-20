@@ -575,6 +575,7 @@ final class BearyDiaryLockBlurView: UIView {
         for name in [UIApplication.didBecomeActiveNotification,
                      UIApplication.willResignActiveNotification,
                      Notification.Name("NSProcessInfoPowerStateDidChangeNotification"),
+                     ProcessInfo.thermalStateDidChangeNotification,
                      UIAccessibility.reduceMotionStatusDidChangeNotification] {
             center.addObserver(self, selector: #selector(driftGuardChanged),
                                name: name, object: nil)
@@ -608,6 +609,8 @@ final class BearyDiaryLockBlurView: UIView {
         let shouldDrift = window != nil && !isHidden && lockedState == true
             && !UIAccessibility.isReduceMotionEnabled
             && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && ProcessInfo.processInfo.thermalState != .serious
+            && ProcessInfo.processInfo.thermalState != .critical
             && UIApplication.shared.applicationState == .active
         for (index, region) in regionViews.enumerated() {
             if shouldDrift && !region.isHidden {
@@ -627,6 +630,12 @@ final class BearyDiaryLockBlurView: UIView {
     private static var dotImageCache: [String: [UIImage]] = [:]
     /// 缓存淘汰序（旧→新）：超限只淘汰最旧，不整表清空防滚动重画风暴。
     private static var dotImageCacheOrder: [String] = []
+    /// 字节预算（10 一般 10）：条数封顶外再按估算字节封顶
+    /// 24MB（宽×高×4×3 组），大尺寸圆点图不再 60 条全驻留；
+    /// 内存警告整表清。估算字节随条目记账。
+    private static var dotImageCacheBytes: [String: Int] = [:]
+    private static var dotImageCacheTotalBytes = 0
+    private static var dotCacheMemoryObserverInstalled = false
 
     /// 确定性伪随机（LCG）：同尺寸同种子画同一张，复用不闪变；
     /// 不读真实文字，簇长／段尾全是假的。
@@ -656,6 +665,17 @@ final class BearyDiaryLockBlurView: UIView {
                           fractions: [CGFloat] = [], titleFirstRow: Bool = false) -> [UIImage] {
         let fracKey = fractions.map { String(Int(($0 * 100).rounded())) }.joined(separator: ",")
         let cacheKey = "\(kind)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(dark)-\(seed)-\(fracKey)-\(titleFirstRow)"
+        if !dotCacheMemoryObserverInstalled {
+            dotCacheMemoryObserverInstalled = true
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil, queue: .main) { _ in
+                dotImageCache = [:]
+                dotImageCacheOrder = []
+                dotImageCacheBytes = [:]
+                dotImageCacheTotalBytes = 0
+            }
+        }
         if let cached = dotImageCache[cacheKey] {
             dotImageCacheOrder.removeAll { $0 == cacheKey }
             dotImageCacheOrder.append(cacheKey)
@@ -779,8 +799,15 @@ final class BearyDiaryLockBlurView: UIView {
         }
         dotImageCache[cacheKey] = images
         dotImageCacheOrder.append(cacheKey)
-        while dotImageCacheOrder.count > 60 {
-            dotImageCache.removeValue(forKey: dotImageCacheOrder.removeFirst())
+        let estimatedBytes = Int(size.width * size.height) * 4 * images.count
+        dotImageCacheBytes[cacheKey] = estimatedBytes
+        dotImageCacheTotalBytes += estimatedBytes
+        while dotImageCacheOrder.count > 60
+                || dotImageCacheTotalBytes > 24 * 1024 * 1024 {
+            let evicted = dotImageCacheOrder.removeFirst()
+            dotImageCache.removeValue(forKey: evicted)
+            dotImageCacheTotalBytes -= dotImageCacheBytes.removeValue(forKey: evicted) ?? 0
+            if dotImageCacheOrder.isEmpty { break }
         }
         return images
     }
