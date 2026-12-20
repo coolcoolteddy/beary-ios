@@ -3,6 +3,15 @@ import UIKit
 
 // O-2 拆分：请求引擎（perform／request／错误映射）（自 BearyAPI.swift 纯搬移，零行为变化）
 
+/// ok 信封回包：{ok, message?, error?, ...}。登录／Passkey／MCP 管理
+/// 这路端点先解信封再判成败（见 performOKEnvelope），与通用路
+/// mapAPIError 先判状态码取 error 码的口径不同，两路不合并。
+protocol BearyOKEnvelope: Decodable {
+    var ok: Bool? { get }
+    var error: String? { get }
+    var message: String? { get }
+}
+
 extension BearyAPI {
 
     // 原始请求：只负责发请求，不做业务映射。
@@ -327,6 +336,69 @@ extension BearyAPI {
         if let bid = beforeId, !bid.isEmpty { q["before_id"] = bid }
         if let aid = scope.authorId { q["author_id"] = "\(aid)" }
         requestWithToken("/beary/api/entries", query: q, token: token, timeout: timeout, completion: completion)
+    }
+
+    /// ok 信封请求共享入口（账户登录／Passkey／MCP key 管理 13 处 +
+    /// mcpCallList 变体收口，行为逐字沿旧骨架）：
+    /// 取消 → .cancelled；网络错 → .network；先解信封（不看状态码），
+    /// 成功条件成立回 transform(信封)（缺省原样回信封）；否则
+    /// .server(message ?? error ?? fallback, nil)（第一值是展示文案、
+    /// 状态传 nil）；信封解不出且非 2xx → .http(status, errorSnippet)；
+    /// 兜底 .decoding(BearyAPI/-1)。全程不走 mapAPIError、不触发
+    /// onUnauthorized（登录请求不该清用户态，MCP 管理同口径）。
+    /// 差异只走参数：fallback 为各端点失败文案（loginPassword 沿旧
+    /// 口径传空串）；isSuccess 缺省 ok == true，mcpCallList 另含
+    /// calls/items 非空；transform 供 mcpKeyList 成功前过滤落缓存、
+    /// mcpCallList 抽取数组，第一参传 self 供取 authAccountId，
+    /// 不让调用方闭包强捕获 self（旧骨架 weak self 守卫不变：
+    /// self 已释放时不回 completion）。
+    @discardableResult
+    func performOKEnvelope<T: BearyOKEnvelope>(
+        _ path: String,
+        method: String = "GET",
+        jsonBody: [String: Any]? = nil,
+        fallback: String,
+        completion: @escaping (Result<T, APIError>) -> Void
+    ) -> URLSessionDataTask? {
+        performOKEnvelope(path, method: method, jsonBody: jsonBody, fallback: fallback,
+                          transform: { _, resp in resp }, completion: completion)
+    }
+
+    @discardableResult
+    func performOKEnvelope<T: BearyOKEnvelope, U>(
+        _ path: String,
+        method: String = "GET",
+        jsonBody: [String: Any]? = nil,
+        fallback: String,
+        isSuccess: ((T) -> Bool)? = nil,
+        transform: @escaping (BearyAPI, T) -> U,
+        completion: @escaping (Result<U, APIError>) -> Void
+    ) -> URLSessionDataTask? {
+        perform(path, method: method, jsonBody: jsonBody) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(T.self, from: data) {
+                if isSuccess?(resp) ?? (resp.ok == true) {
+                    completion(.success(transform(self, resp)))
+                    return
+                }
+                let message = resp.message ?? resp.error ?? fallback
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
     }
 
     /// 服务端错误映射共享入口（mapStatus 与 accountActionError 共用骨架）：

@@ -6,7 +6,7 @@ import UIKit
 // 完整 key 只在新建回包里出现一次，调用方只拿去当页展示，不记日志、不落盘。
 
 /// MCP key 列表回包（GET /mcp/api/keys）。
-struct MCPKeyListResponse: Decodable {
+struct MCPKeyListResponse: BearyOKEnvelope {
     var ok: Bool?
     var keys: [MCPKeyItem]?
     var error: String?
@@ -31,7 +31,7 @@ struct MCPKeyItem: Codable {
 }
 
 /// MCP key 新建回包（POST /mcp/api/keys）：完整 key 只在这里出现一次。
-struct MCPKeyCreateResponse: Decodable {
+struct MCPKeyCreateResponse: BearyOKEnvelope {
     var ok: Bool?
     var id: Int?
     var key: String?
@@ -44,7 +44,7 @@ struct MCPKeyCreateResponse: Decodable {
 }
 
 /// MCP key 作废回包（POST /mcp/api/keys/revoke）：不存在的 id 也回 ok。
-struct MCPKeyRevokeResponse: Decodable {
+struct MCPKeyRevokeResponse: BearyOKEnvelope {
     var ok: Bool?
     var error: String?
     var message: String?
@@ -89,36 +89,18 @@ extension BearyAPI {
     /// MCP key 列表：GET /mcp/api/keys（需登录；按 created_at 倒序）。
     @discardableResult
     func mcpKeyList(completion: @escaping (Result<MCPKeyListResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        return perform("/mcp/api/keys", method: "GET") { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, var resp = try? self.decoder.decode(MCPKeyListResponse.self, from: data) {
-                if resp.ok == true {
-                    // 已作废的不再列表显示（2026-12-17 Li 定）：服务端
-                    // 旧版仍回作废行时本机先滤，计数与缓存同口径。
-                    resp.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
-                    // 元数据落盘（完整 key 不在列表回包里，永不落盘）。
-                    BearyMCPKeyMetadataCache.save(items: resp.keys ?? [], accountId: self.authAccountId)
-                    completion(.success(resp))
-                    return
-                }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_list_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/mcp/api/keys", method: "GET",
+                                   fallback: NSLocalizedString("settings.security.mcp_list_failed", comment: ""),
+                                   transform: { (api: BearyAPI, resp: MCPKeyListResponse) in
+                                       var resp = resp
+                                       // 已作废的不再列表显示（2026-12-17 Li 定）：服务端
+                                       // 旧版仍回作废行时本机先滤，计数与缓存同口径。
+                                       resp.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
+                                       // 元数据落盘（完整 key 不在列表回包里，永不落盘）。
+                                       BearyMCPKeyMetadataCache.save(items: resp.keys ?? [], accountId: api.authAccountId)
+                                       return resp
+                                   },
+                                   completion: completion)
     }
 
     /// MCP key 新建：POST /mcp/api/keys {name, scope}（需登录；name 可空，
@@ -129,55 +111,17 @@ extension BearyAPI {
     func mcpKeyCreate(name: String?, scope: String = "read", completion: @escaping (Result<MCPKeyCreateResponse, APIError>) -> Void) -> URLSessionDataTask? {
         var body: [String: Any] = ["scope": scope == "write" ? "write" : "read"]
         if let name = name, !name.isEmpty { body["name"] = name }
-        return perform("/mcp/api/keys", method: "POST", jsonBody: body) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(MCPKeyCreateResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_create_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/mcp/api/keys", method: "POST", jsonBody: body,
+                                   fallback: NSLocalizedString("settings.security.mcp_create_failed", comment: ""),
+                                   completion: completion)
     }
 
     /// MCP key 作废：POST /mcp/api/keys/revoke {id}（需登录；不存在的 id 也回 ok）。
     @discardableResult
     func mcpKeyRevoke(id: Int, completion: @escaping (Result<MCPKeyRevokeResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        return perform("/mcp/api/keys/revoke", method: "POST", jsonBody: ["id": id]) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(MCPKeyRevokeResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_delete_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/mcp/api/keys/revoke", method: "POST", jsonBody: ["id": id],
+                                   fallback: NSLocalizedString("settings.security.mcp_delete_failed", comment: ""),
+                                   completion: completion)
     }
 }
 
@@ -280,7 +224,7 @@ struct MCPCallItem: Decodable {
     }
 }
 
-private struct MCPCallListResponse: Decodable {
+private struct MCPCallListResponse: BearyOKEnvelope {
     var ok: Bool?
     var calls: [MCPCallItem]?
     var items: [MCPCallItem]?
@@ -293,31 +237,11 @@ extension BearyAPI {
     /// MCP 调用记录：GET /mcp/api/calls（需登录；最近在前）。
     @discardableResult
     func mcpCallList(completion: @escaping (Result<[MCPCallItem], APIError>) -> Void) -> URLSessionDataTask? {
-        return perform("/mcp/api/calls", method: "GET") { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(MCPCallListResponse.self, from: data) {
-                if resp.ok == true || resp.calls != nil || resp.items != nil {
-                    completion(.success(resp.calls ?? resp.items ?? []))
-                    return
-                }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_calls_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/mcp/api/calls", method: "GET",
+                                   fallback: NSLocalizedString("settings.security.mcp_calls_failed", comment: ""),
+                                   isSuccess: { (resp: MCPCallListResponse) in resp.ok == true || resp.calls != nil || resp.items != nil },
+                                   transform: { (_: BearyAPI, resp: MCPCallListResponse) in resp.calls ?? resp.items ?? [] },
+                                   completion: completion)
     }
 }
 

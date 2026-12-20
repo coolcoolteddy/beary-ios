@@ -75,28 +75,9 @@ extension BearyAPI {
         if !appVersion.isEmpty { body["app_version"] = appVersion }
         let osVersion = UIDevice.current.systemVersion
         if !osVersion.isEmpty { body["os_version"] = osVersion }
-        return perform("/api/account/verify", method: "POST", jsonBody: body) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("account.verify_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/api/account/verify", method: "POST", jsonBody: body,
+                                   fallback: NSLocalizedString("account.verify_failed", comment: ""),
+                                   completion: completion)
     }
 
     /// 密码登录（demo 账号专用）：POST /api/account/login-password {email, password, dev?}。
@@ -109,28 +90,9 @@ extension BearyAPI {
     func loginPassword(email: String, password: String, dev: [String: Any]?, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
         var body: [String: Any] = ["email": email, "password": password]
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
-        return perform("/api/account/login-password", method: "POST", jsonBody: body) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? ""
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/api/account/login-password", method: "POST", jsonBody: body,
+                                   fallback: "",
+                                   completion: completion)
     }
 
     /// Apple 登录：POST /api/account/apple-login {identity_token, nonce, full_name?, email?, dev?}。
@@ -143,27 +105,8 @@ extension BearyAPI {
         if let fullName = fullName, !fullName.isEmpty { body["full_name"] = fullName }
         if let email = email, !email.isEmpty { body["email"] = email }
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
-        return perform("/api/account/apple-login", method: "POST", jsonBody: body) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? NSLocalizedString("login.welcome.apple_failed", comment: "")
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
+        return performOKEnvelope("/api/account/apple-login", method: "POST", jsonBody: body,
+                                   fallback: NSLocalizedString("login.welcome.apple_failed", comment: ""),
+                                   completion: completion)
     }
 }

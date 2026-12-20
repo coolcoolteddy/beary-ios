@@ -378,7 +378,7 @@ struct MeResponse: Decodable {
 /// 成功：ok=true，另带 isNew；失败体：error/message 由本文件
 /// verify() 转成 .server(展示文案)，不走通用 mapStatus（避免 401 清用户态）。
 
-struct VerifyResponse: Decodable {
+struct VerifyResponse: BearyOKEnvelope {
     var ok: Bool?
     var isNew: Bool?
     var error: String?
