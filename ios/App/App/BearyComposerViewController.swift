@@ -971,6 +971,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，面板只列本人日记，无 tab。
     var quotePanelOpen = false
     var quotePanelCachedEntries: [Entry]?
+    /// 引用搜索：当前关键词（空=最近 50 篇默认）、全量可见篇缓存（首次搜索
+    /// 时后台读一次、面板内复用）、上次渲染的关键词（变了行须重建刷高亮）。
+    var quotePanelSearchQuery = ""
+    var quotePanelAllEntries: [Entry]?
+    var quotePanelRenderedQuery = ""
     var quotePanelSeq = 0
     var quotePanelLoading = false
     var quotePanelFailed = false
@@ -1299,6 +1304,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let quotePanelEmptyLabel = UILabel()
     let quotePanelRetryButton = BearyHit44Button(type: .system)
     let quotePanelRows = UIStackView()
+    let quotePanelSectionLabel = UILabel()
     /// 审计 R9 A：三态（加载／空／失败）互斥状态容器——有数据时行栈撑高，
     /// 三态时状态容器撑高；失败区与消息同处一区、有缓存行时落到行下方，
     /// 不再绝对定位覆盖行。

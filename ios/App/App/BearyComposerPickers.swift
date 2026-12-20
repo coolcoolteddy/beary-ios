@@ -10,10 +10,14 @@ import UIKit
 /// 关闭一律走 onRequestClose 回编辑器（编辑器跑 setQuotePanelOpen(false)
 /// 做卸载＋状态收敛），本页不直接 dismiss、不碰编辑器状态；系统手势／点外
 /// 关掉 sheet 时经 presentationControllerDidDismiss 同样回编辑器收敛。
-final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSizing, UIAdaptivePresentationControllerDelegate {
+final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSizing, UIAdaptivePresentationControllerDelegate, UITextFieldDelegate {
 
     /// 关闭请求：系统手势／点外关掉 sheet 或关闭路径调用，编辑器据此关面板。
     var onRequestClose: (() -> Void)?
+    /// 搜索关键词变化（已 trim、组词中不发）：编辑器据此过滤全部日记，
+    /// 空串回最近 50 篇默认列表。
+    var onSearchChanged: ((String) -> Void)?
+    private let searchField = UITextField()
 
     private let headerTitle = UILabel()
     /// 面板滚动区：编辑器把 quotePanel 挂进来，内容高由面板内在高定。
@@ -73,23 +77,62 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
         panelScrollView.backgroundColor = UIColor.clear
         panelScrollView.delaysContentTouches = false
 
-        for v in [headerTitle, panelScrollView] {
+        // 标题下搜索胶囊（2026-12-20 Li 点头预览）：默认最近 50 篇，
+        // 输入搜全部日记，清空回默认。形制照主搜索胶囊，× 走系统清除钮。
+        BearySearchField.configure(
+            searchField,
+            placeholder: NSLocalizedString("composer.quote.search_placeholder", comment: ""),
+            pointSize: 16,
+            scaling: .scaled,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(searchTextChanged))
+        searchField.clearButtonMode = .whileEditing
+        searchField.backgroundColor = BearyColors.surface2
+        searchField.layer.cornerRadius = 22 // beary-lint: allow（规范 §5 搜索胶囊半高，与主搜索同形）
+        searchField.layer.masksToBounds = true
+        if let icon = BearyIconImages.image(named: "icon_search", pointSize: 16) {
+            let iconWrap = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+            let iconView = UIImageView(image: icon)
+            iconView.tintColor = BearyColors.gray
+            iconView.contentMode = .scaleAspectFit
+            iconView.frame = CGRect(x: 14, y: 2, width: 16, height: 16)
+            iconWrap.addSubview(iconView)
+            searchField.leftView = iconWrap
+            searchField.leftViewMode = .always
+        }
+
+        for v in [headerTitle, searchField, panelScrollView] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         view.addSubview(headerTitle)
+        view.addSubview(searchField)
         view.addSubview(panelScrollView)
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 14）：系统抓手占顶区，标题位置不动；一律不要 ×。
             headerTitle.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 14),
             headerTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             headerTitle.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-            // 2026-12-06 本地优先收窄：tab 条已删（赞过／收藏 tab 随社交死），
-            // 滚动区直接接标题下方，不留 tab 条的 36pt 空位。
-            panelScrollView.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 12),
+            searchField.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 12),
+            searchField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            searchField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            searchField.heightAnchor.constraint(equalToConstant: 44),
+            panelScrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
             panelScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             panelScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panelScrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
         ])
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    @objc private func searchTextChanged() {
+        // 组词中不发中间态，提交后 editingChanged 再触发。
+        guard searchField.markedTextRange == nil else { return }
+        onSearchChanged?((searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func requestClose() {
