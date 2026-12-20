@@ -59,17 +59,12 @@ enum BearyPlusGate {
     /// 调用方不得直接判非 Plus。
     /// 永久 Plus 阈值（2100-01-01 毫秒）：plusUntil 达到即永久档，
     /// 不按到期收回。保管库快照恢复的到期判断共用本值。
-    static let permanentPlusUntilMs = 4102444800000
+    static let permanentPlusUntilMs = BearyPlusGateLogic.permanentPlusUntilMs
 
     static func realPlusState(user: MeUser?) -> Bool? {
-        if user?.plus == true { return true }
-        if user?.plusFree == true { return true }
-        if let until = user?.plusUntil {
-            let now = Date.nowMs
-            return until >= permanentPlusUntilMs || until > now
-        }
-        if user?.plus == false { return false }
-        return nil
+        BearyPlusGateLogic.realPlusState(
+            plus: user?.plus, plusFree: user?.plusFree, plusUntil: user?.plusUntil,
+            nowMs: Date.nowMs)
     }
 
     /// 展示用真实 Plus（皇冠等）：未确认按 false 计；开发者模式覆盖仍走
@@ -101,26 +96,16 @@ enum BearyPlusGate {
     /// 功能（视频时长、第二本日记本、附件大小、标签数等）。
     /// 7 天足够覆盖出差断网，又不让已取消订阅长期白用；到期
     /// 判定仍以 plusUntil 为准，宽限只补「状态未确认」这一格。
-    static let offlineGraceDays = 7
+    static let offlineGraceDays = BearyPlusGateLogic.offlineGraceDays
 
     /// 保管库快照是否在宽限内确认过 Plus：plusSavedAtMs 在宽限
     /// 期内，且快照本身为 Plus（plus／plusFree 为 true，或
     /// plusUntil 未过期／永久）。无保存时刻（旧记录）不宽限。
     static func snapshotWithinGrace(plus: Bool?, plusUntil: Int?, plusFree: Bool?,
                                     plusSavedAtMs: Double?, nowMs: Double) -> Bool {
-        // plusUntil 未过期／永久：到期时间本身就是确认，不看
-        // 快照年龄（年付／终身用户断网超 7 天不误杀）。与
-        // plus／plusFree 是或的关系（注释口径）：plusUntil 已过期
-        // 但限免／授予仍在时不得短路成非 Plus，继续走下面的
-        // 快照年龄判定（2026-12-19 专家待定第 4 条）。
-        if let until = plusUntil,
-           until >= permanentPlusUntilMs || Double(until) > nowMs {
-            return true
-        }
-        guard let savedAt = plusSavedAtMs,
-              nowMs - savedAt <= Double(offlineGraceDays) * 24 * 3600 * 1000,
-              savedAt <= nowMs else { return false }
-        return plus == true || plusFree == true
+        BearyPlusGateLogic.snapshotWithinGrace(
+            plus: plus, plusUntil: plusUntil, plusFree: plusFree,
+            plusSavedAtMs: plusSavedAtMs, nowMs: nowMs)
     }
 
     /// 当前会话是否落在宽限内：只给「会话未确认／断网」——
@@ -155,19 +140,20 @@ enum BearyPlusGate {
     static func canUsePlusFeature(user: MeUser?) -> Bool {
         // 开发者模式强制关 Plus：离线宽限也不放行，免费态测得干净。
         if BearyDeveloperMode.isPlusForcedOff { return false }
-        if openAllFeaturesForLaunch { return true }
-        if isRealPlus(user: user) { return true }
-        return withinOfflineGrace(user: user)
+        return BearyPlusGateLogic.canUsePlusFeature(
+            openAll: openAllFeaturesForLaunch,
+            isRealPlus: isRealPlus(user: user),
+            withinOfflineGrace: withinOfflineGrace(user: user))
     }
 
     /// 免费档上限（2026-12-11 Li 定版 12 项）：标签 10 个、日记本默认本外
     /// 1 本、单份附件 10MB、回收站 30 天（Plus 90 天）。超额只冻结新增，
     /// 存量不删、不改（到期降级同口径）。
-    static let freeTagLimit = 10
-    static let freeDiaryBookLimit = 1
-    static let freeAttachmentMaxBytes: Int64 = 10 * 1024 * 1024
-    static let freeTrashRetentionDays = 30
-    static let plusTrashRetentionDays = 90
+    static let freeTagLimit = BearyPlusGateLogic.freeTagLimit
+    static let freeDiaryBookLimit = BearyPlusGateLogic.freeDiaryBookLimit
+    static let freeAttachmentMaxBytes: Int64 = BearyPlusGateLogic.freeAttachmentMaxBytes
+    static let freeTrashRetentionDays = BearyPlusGateLogic.freeTrashRetentionDays
+    static let plusTrashRetentionDays = BearyPlusGateLogic.plusTrashRetentionDays
 
     /// 回收站保留天数（门控口径唯一出处）：Plus 90 天、免费（含游客）30 天。
     /// 倒计时显示、本地过期清理、删帖进桶的 daysLeft 快照、回收站到期
@@ -181,12 +167,11 @@ enum BearyPlusGate {
     static func trashRetentionDays(user: MeUser?) -> Int {
         // 开发者模式强制关 Plus 只改门控判定，绝不按免费档真删回收站：
         // 强制关期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
-        if BearyDeveloperMode.isPlusForcedOff { return plusTrashRetentionDays }
-        if canUsePlusFeature(user: user) { return plusTrashRetentionDays }
-        if user != nil, realPlusState(user: user) == nil {
-            return plusTrashRetentionDays
-        }
-        return freeTrashRetentionDays
+        return BearyPlusGateLogic.trashRetentionDays(
+            canUsePlus: canUsePlusFeature(user: user),
+            isLoggedIn: user != nil,
+            realStateUnknown: user != nil && realPlusState(user: user) == nil,
+            plusForcedOff: BearyDeveloperMode.isPlusForcedOff)
     }
 
     /// Plus 已过期证据：服务端 plusUntil 是过去时刻（非永久档），且当前
@@ -195,10 +180,10 @@ enum BearyPlusGate {
     /// 后者仍按免费 30 天正常清理。plusUntil 缺失（从未开通／未知态）
     /// 不算过期证据，未知态保留天数已 fail-safe 90 天不真删。
     static func hasExpiredPlus(user: MeUser?) -> Bool {
-        guard let user = user, let until = user.plusUntil,
-              until < permanentPlusUntilMs else { return false }
-        let now = Date.nowMs
-        return until <= now && canUsePlusFeature(user: user) == false
+        BearyPlusGateLogic.hasExpiredPlus(
+            plusUntil: user?.plusUntil,
+            nowMs: Date.nowMs,
+            canUsePlus: canUsePlusFeature(user: user))
     }
 
     /// 呈现链顶：presenter 已有 modal 时改走链顶呈现，不静默吞点按（opt-B13）。

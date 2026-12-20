@@ -1840,10 +1840,13 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     /// 按当前 Plus 门算可见页：免费档前 4 页＋一张合并锁定页；
     /// Plus 或总页数不足时全页可见。门走 BearyPlusGate 唯一口径：
     /// 未登录恒非 Plus（开发者覆盖除外），离线宽限同回顾长页一扇门。
+    /// 锁不锁的纯判定走 BearyPlusGateLogic（进单测 target）。
     private func visiblePages(excludeWordsTags: Bool = false) -> [PageKind] {
         let raw = Self.computePages(data: data, excludeWordsTags: excludeWordsTags)
-        guard raw.count > Self.freePageCount,
-              !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+        guard BearyPlusGateLogic.isAnnualReportLocked(
+            pageCount: raw.count, freePageCount: Self.freePageCount,
+            canUsePlus: BearyPlusGate.canUsePlusFeature(
+                user: SessionManager.shared.currentUser)) else {
             lockedPageKinds = []
             return raw
         }

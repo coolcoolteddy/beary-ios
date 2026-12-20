@@ -1,0 +1,97 @@
+import Foundation
+
+/// Plus 门纯判定（2026-12-20 专家审计 15 主要 3／6）：
+/// BearyPlusGate 本体依赖 RevenueCat／保管库／会话／Plus 页，
+/// 进不了无宿主单测 target，测试里只能放恒免费替身，Plus 侧
+/// （不限、过期降档、登出非 Plus、7 天离线宽限、年度门）全无
+/// 守卫。本文件把不碰外部状态的判定抽出来（只依赖
+/// Foundation，进 App＋单测 target），BearyPlusGate 逐项转发，
+/// 行为一字不变；外部状态（登录、权益同步、快照读取、开发者
+/// 覆盖）仍在 BearyPlusGate 组装后传入。
+enum BearyPlusGateLogic {
+    /// 永久 Plus 阈值（2100-01-01 毫秒）：plusUntil 达到即永久档。
+    static let permanentPlusUntilMs = 4102444800000
+
+    /// 离线宽限天数：上次确认的 Plus 状态 7 天内可作宽限。
+    static let offlineGraceDays = 7
+
+    /// 免费档上限（2026-12-11 Li 定版）：标签 10 个、日记本默认
+    /// 本外 1 本、单份附件 10MB、回收站 30 天（Plus 90 天）。
+    static let freeTagLimit = 10
+    static let freeDiaryBookLimit = 1
+    static let freeAttachmentMaxBytes: Int64 = 10 * 1024 * 1024
+    static let freeTrashRetentionDays = 30
+    static let plusTrashRetentionDays = 90
+
+    /// 真实 Plus 三态：true 已确认 Plus；false 已确认不是；
+    /// nil 未确认（三字段都缺失，调用方不得直接判非 Plus）。
+    static func realPlusState(plus: Bool?, plusFree: Bool?,
+                              plusUntil: Int?, nowMs: Int) -> Bool? {
+        if plus == true { return true }
+        if plusFree == true { return true }
+        if let until = plusUntil {
+            return until >= permanentPlusUntilMs || until > nowMs
+        }
+        if plus == false { return false }
+        return nil
+    }
+
+    /// 保管库快照是否在宽限内确认过 Plus：plusUntil 未过期／永久
+    /// 本身就是确认，不看快照年龄；否则快照须在宽限期内且本身
+    /// 为 Plus。无保存时刻（旧记录）不宽限，保存时刻在未来
+    /// （时钟错乱）不宽限。
+    static func snapshotWithinGrace(plus: Bool?, plusUntil: Int?, plusFree: Bool?,
+                                    plusSavedAtMs: Double?, nowMs: Double) -> Bool {
+        if let until = plusUntil,
+           until >= permanentPlusUntilMs || Double(until) > nowMs {
+            return true
+        }
+        guard let savedAt = plusSavedAtMs,
+              nowMs - savedAt <= Double(offlineGraceDays) * 24 * 3600 * 1000,
+              savedAt <= nowMs else { return false }
+        return plus == true || plusFree == true
+    }
+
+    /// 功能门组合：全开期恒放行；真实 Plus 放行；其余只认离线
+    /// 宽限。登出／过期在组装侧已判非 Plus 且不宽限。
+    static func canUsePlusFeature(openAll: Bool, isRealPlus: Bool,
+                                  withinOfflineGrace: Bool) -> Bool {
+        openAll || isRealPlus || withinOfflineGrace
+    }
+
+    /// 回收站保留天数：强制关 Plus 恒 Plus 档（绝不按免费真删）；
+    /// 可用 Plus 90 天；已登录但状态未知 fail-safe 90 天；
+    /// 游客与已确认免费 30 天。
+    static func trashRetentionDays(canUsePlus: Bool, isLoggedIn: Bool,
+                                   realStateUnknown: Bool,
+                                   plusForcedOff: Bool) -> Int {
+        if plusForcedOff { return plusTrashRetentionDays }
+        if canUsePlus { return plusTrashRetentionDays }
+        if isLoggedIn && realStateUnknown { return plusTrashRetentionDays }
+        return freeTrashRetentionDays
+    }
+
+    /// Plus 已过期证据：plusUntil 是过去时刻（非永久档）且当前
+    /// 已确认非 Plus。plusUntil 缺失不算过期证据。
+    static func hasExpiredPlus(plusUntil: Int?, nowMs: Int,
+                               canUsePlus: Bool) -> Bool {
+        guard let until = plusUntil, until < permanentPlusUntilMs else { return false }
+        return until <= nowMs && !canUsePlus
+    }
+
+    /// 置顶上限：Plus 不限；免费满上限（目标篇除外计数由调用方
+    /// 给）即拦。免费上限 3 篇由 BearyDiaryPin.maxPinnedCount 定。
+    static func isAtPinLimit(pinnedCountExcludingTarget: Int,
+                             maxPinnedCount: Int, canUsePlus: Bool) -> Bool {
+        if canUsePlus { return false }
+        return pinnedCountExcludingTarget >= maxPinnedCount
+    }
+
+    /// 年度报告门：页数超过免费页数且非 Plus 才锁；页数不足
+    /// 免费页数（无篇年份）全免费，不设门。免费页数现行 4 页
+    /// （BearyAnnualReportViewController.freePageCount）。
+    static func isAnnualReportLocked(pageCount: Int, freePageCount: Int,
+                                     canUsePlus: Bool) -> Bool {
+        pageCount > freePageCount && !canUsePlus
+    }
+}

@@ -102,8 +102,10 @@ enum BearyDiaryPin {
     /// 上限接统一门（2026-12-11 Li 定）：1.0 全开期不限；Plus 正式开启后
     /// 免费 3 篇、Plus 不限，toast「最多置顶 3 篇」只在真拦时弹。
     static func isAtPinLimit(excluding entryId: String, in entries: [Entry]) -> Bool {
-        if BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) { return false }
-        return pinnedCount(excluding: entryId, in: entries) >= maxPinnedCount
+        BearyPlusGateLogic.isAtPinLimit(
+            pinnedCountExcludingTarget: pinnedCount(excluding: entryId, in: entries),
+            maxPinnedCount: maxPinnedCount,
+            canUsePlus: BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser))
     }
 
     /// 是否需要同步服务端置顶（与批量置顶同口径）：已登录且非
