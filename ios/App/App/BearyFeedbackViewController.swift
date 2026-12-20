@@ -247,6 +247,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private let attachmentLoadLock = NSLock()
     private var zipURL: URL?
     private var zipReady = false
+    /// 反馈包文件清单（第 13 条）：生成时定格，分享 / 仅发送前预览明示。
+    private var zipManifest: [String] = []
     /// 审计反馈分享防重：zip 生成进行中标记与排队回调。ensureZip 已在途时
     /// 后续调用只排队、不另起生成任务，生成完成时按序回放同一结果。
     private var zipInFlight = false
@@ -880,18 +882,16 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - zip 生成（进页时生成一次；分享 / 仅发送日志按需重生成）
 
-    private func generateZip(completion: @escaping (URL?) -> Void) {
+    private func generateZip(completion: @escaping (URL?, [String]) -> Void) {
+        // 权益布尔在主线程定格；组装在后台只读篇数标记与本地诊断记录。
+        let isPlus = BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser)
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let infoData = BearyFeedbackDeviceInfo.text().data(using: .utf8) ?? Data()
-            var files: [(name: String, data: Data)] = [("device-info.txt", infoData)]
-            if let appData = BearyAppLog.readData() {
-                files.append(("beary-app.log", appData))
-            }
-            if let diagData = try? Data(contentsOf: DiagFile.url) {
-                files.append(("beary-diag.log", diagData))
-            }
+            // 第 13 条白名单：只含诊断文本与脱敏 MetricKit，不打包旧日志
+            // （含条目 / 账号标识与路径）、数据库与照片。
+            let files = BearyFeedbackPackage.files(isPlus: isPlus)
+            let manifest = files.map { $0.name }
             guard let zipData = BearyZipBuilder.build(files: files) else {
-                DispatchQueue.main.async { completion(nil) }
+                DispatchQueue.main.async { completion(nil, []) }
                 return
             }
             // 第七轮审计 04：每次生成用唯一文件名。固定名会被串行的下一次
@@ -911,10 +911,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                         try? FileManager.default.removeItem(at: url)
                         return
                     }
-                    completion(url)
+                    completion(url, manifest)
                 }
             } catch {
-                DispatchQueue.main.async { completion(nil) }
+                DispatchQueue.main.async { completion(nil, []) }
             }
         }
     }
@@ -926,6 +926,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         zipURL = nil
         zipReady = false
+        zipManifest = []
         refreshSubmitHint()
     }
 
@@ -934,12 +935,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 不重叠；各写唯一文件名，旧文件不再被新文件覆盖，必须显式删掉，
     /// 否则旧文件成孤儿。分享/邮件流程不受影响：分享面板打开期间
     /// zipReady 为真、ensureZip 不重生成；邮件附件是读进内存的数据副本。
-    private func replaceZipURL(_ url: URL) {
+    private func replaceZipURL(_ url: URL, manifest: [String]) {
         if let old = zipURL, old != url {
             try? FileManager.default.removeItem(at: old)
         }
         zipURL = url
         zipReady = true
+        zipManifest = manifest
     }
 
     private func ensureZip(completion: @escaping (Bool) -> Void) {
@@ -955,11 +957,11 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         zipInFlight = true
         pendingZipCompletions.append(completion)
-        generateZip { [weak self] url in
+        generateZip { [weak self] url, manifest in
             guard let self = self else { return }
             let ready: Bool
             if let urlValue = url {
-                self.replaceZipURL(urlValue)
+                self.replaceZipURL(urlValue, manifest: manifest)
                 self.setStatusTextFaded(NSLocalizedString("feedback.data_ready", comment: ""))
                 self.showStatusBadgeFaded()
                 ready = true
@@ -1135,6 +1137,30 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
+    /// 导出前预览清单（第 13 条）：明示包内文件与不含正文照片，
+    /// 且不承诺当场有系统诊断（隔天回递）。确认后才走分享 / 邮件。
+    private func confirmPackageExport(actionTitle: String, proceed: @escaping () -> Void) {
+        let fileLines = zipManifest.map { name -> String in
+            if name == BearyFeedbackPackage.metricKitFileName {
+                return NSLocalizedString("feedback.package_file_metrickit", comment: "")
+            }
+            return NSLocalizedString("feedback.package_file_diagnostics", comment: "")
+        }
+        let message = String(
+            format: NSLocalizedString("feedback.package_preview_message_format", comment: ""),
+            fileLines.joined(separator: "\n")
+        )
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("feedback.package_preview_title", comment: ""),
+            message: message,
+            actions: [
+                BearyConfirmSheet.Action(title: actionTitle, style: .default, handler: proceed),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in self?.pendingMailKind = .submit }),
+            ]
+        )
+    }
+
     @objc private func shareTapped() {
         setShareButtonsBusy(true)
         ensureZip { [weak self] ready in
@@ -1148,11 +1174,14 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                 self.playDenyShake(on: self.shareButton)
                 return
             }
-            // 分享内容只含日志包 zip 一个文件，不含描述与图片 / 视频。
-            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-            BearyShareSheet.present(sheet, from: self, sourceView: self.shareButton, sourceRect: self.shareButton.bounds) { [weak self] _, completed, _, _ in
-                BearyAppLog.event(completed ? "feedback share completed" : "feedback share cancelled")
-                self?.cleanupZip()
+            self.confirmPackageExport(actionTitle: NSLocalizedString("feedback.share_diagnostics", comment: "")) { [weak self] in
+                guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
+                // 分享内容只含反馈包 zip 一个文件，不含描述与图片 / 视频。
+                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                BearyShareSheet.present(sheet, from: self, sourceView: self.shareButton, sourceRect: self.shareButton.bounds) { [weak self] _, completed, _, _ in
+                    BearyAppLog.event(completed ? "feedback share completed" : "feedback share cancelled")
+                    self?.cleanupZip()
+                }
             }
         }
     }
@@ -1172,7 +1201,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             }
             self.pendingMailKind = .logOnly
             if MFMailComposeViewController.canSendMail() {
-                self.presentLogOnlyComposer()
+                self.confirmPackageExport(actionTitle: NSLocalizedString("feedback.send_log_only", comment: "")) { [weak self] in
+                    guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
+                    self.presentLogOnlyComposer()
+                }
             } else {
                 // 仅发送日志无文字可复制，不走复制 fallback：toast 明说两条出路。
                 BearyToast.show(in: self.view, message: NSLocalizedString("feedback.email_not_configured_action", comment: ""))

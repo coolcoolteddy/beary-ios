@@ -38,6 +38,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyWidgetSnapshotWriter.startObserving()
         // 临时诊断（81 包，定根因后删除）：冷启动先记一行 launch，供下次启动判断上次是否卡在打开流程。
         DiagFile.mark("launch")
+        // MetricKit 本地收集（第 8 条）：只收 crash/hang/launch 落本机，
+        // 无上传路径；用户导出反馈包时才外发。开关关闭时不写入。
+        BearyMetricKitCollector.start()
         // 反馈日志：生命周期只记固定事件名（不含任何用户内容）。
         BearyAppLog.event("app launch")
         // 埋点停发（纯本地定版）：不再上报 app_open，本地日志保留。
