@@ -80,8 +80,9 @@ enum BearyStateMood {
 
 final class BearyStateView: UIView {
 
-    /// 整页空态光学中心：规范 §9 整体上移 40（屏中再上移，非顶部堆叠）。
-    static let opticalCenterYOffset: CGFloat = -40
+    /// 整页空态光学偏上（Li 2026-12-20 定）：中心上移 96，
+    /// 落在屏高上三分之一一带；评论区等局部空态不走本值，区内居中。
+    static let opticalCenterYOffset: CGFloat = -96
 
     private let stack = UIStackView()
     private let iconWrap = UIView()

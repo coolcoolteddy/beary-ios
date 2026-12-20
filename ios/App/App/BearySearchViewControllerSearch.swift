@@ -69,6 +69,16 @@ extension BearySearchViewController {
 
     // MARK: - 状态渲染（网页 srchStateHtml 四态口径）
 
+    /// 无结果空态光学居中（Li 2026-12-20 批准预览）：wrap 撑满视口、
+    /// 栈居中上移 40；其余态切回贴顶原样。离开无结果态（结果／失败／
+    /// 加载藏起 wrap）必须关掉视口高约束，否则与栈内隐藏塌高打架。
+    func setNoneStateCentered(_ centered: Bool) {
+        stateStackTopConstraint?.isActive = !centered
+        stateStackBottomConstraint?.isActive = !centered
+        stateStackCenterYConstraint?.isActive = centered
+        stateWrapViewportHeightConstraint?.isActive = centered
+    }
+
     func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool, emptyActionTitle: String? = nil, onEmptyAction: (() -> Void)? = nil) {
         // 8-6：非错误态一律藏起错误 wrap（stack arranged subview，隐藏即塌掉）。
         errorStateWrap.isHidden = true
@@ -94,6 +104,7 @@ extension BearySearchViewController {
         // 无结果空态：CTA 在时藏起 56 圆，改亮 72 圆底放大镜＋小物件＋CTA；
         // 其余态 CTA 与空态图恒藏。
         let isNoneState = emptyActionTitle != nil
+        setNoneStateCentered(isNoneState)
         stateCircle.isHidden = isNoneState
         stateEmptyIconWrap.isHidden = !isNoneState
         if isNoneState { startEmptyDecorAnimation() } else { stopEmptyDecorAnimation() }
