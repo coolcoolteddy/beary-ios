@@ -4,11 +4,11 @@ import WidgetKit
 /// beary 主屏幕小组件「回顾」三尺寸（WidgetKit，静态配置，无配置页）。
 ///
 /// 内容只读共享快照（BearyWidgetShared.readSnapshot），不调网络、不读 App 沙盒：
-/// - 小号免费：写作热力近 35 天手绘点（等级深浅、今天橙圈）＋连写天数
+/// - 小号免费：写作热力近 35 天手绘点（等级深浅、今天橙圈）＋本周篇数主位、连写次要
 ///   ＋本周篇数／今天写没写；
 /// - 中号 Plus：记忆回访卡（日期／标题／摘录两行／右侧 72 缩略图）
 ///   ＋最近四周节奏 28 迷你点；
-/// - 大号 Plus：标题「回顾」＋统计小块（本月篇数／当前连续／今年篇数）
+/// - 大号 Plus：标题「回顾」＋统计小块（本周／本月／今年篇数）＋连续灰字次要行
 ///   ＋那年今日（缺席回落记忆回访）＋写作热力＋最近四周。
 /// 非 Plus 中／大号是骨架轮廓（灰块点阵示意）＋开通 Plus 入口，
 /// 绝不模糊真实卡片——快照源头已剥离付费字段，这里也没有真实内容可露。
@@ -158,7 +158,7 @@ struct BearyWidgetEntryView: View {
                     .foregroundColor(Color(BearyColors.ink))
                 Spacer()
                 if let snapshot = snapshot {
-                    Text(String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak))
+                    Text(String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount))
                         .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundColor(Color(BearyColors.orange))
@@ -181,24 +181,31 @@ struct BearyWidgetEntryView: View {
         .accessibilityLabel(smallAccessibilityLabel)
     }
 
+    /// 连写次要文案：连着显连写天数，断链显最长连续，不显连写 0 天。
+    private func streakLine(snapshot: BearyWidgetSnapshot) -> String {
+        if snapshot.currentStreak > 0 {
+            return String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak)
+        }
+        return String(format: NSLocalizedString("widget.longest_streak.format", comment: ""), snapshot.longestStreak)
+    }
+
     private func smallFooter(snapshot: BearyWidgetSnapshot) -> String {
-        let week = String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount)
         if staleDays > 0 {
             // 降级：连写／本周是快照那天的口径，标截至日期，不冒充今天。
             let asOf = String(format: NSLocalizedString("widget.as_of.format", comment: ""),
                               Self.displayDateLabel(dayKey: snapshot.dayKey))
-            return "\(week) · \(asOf)"
+            return "\(streakLine(snapshot: snapshot)) · \(asOf)"
         }
         let today = NSLocalizedString(snapshot.wroteToday ? "widget.today.written" : "widget.today.not_written", comment: "")
-        return "\(week) · \(today)"
+        return "\(streakLine(snapshot: snapshot)) · \(today)"
     }
 
     private var smallAccessibilityLabel: String {
         guard let snapshot = entry.snapshot else {
             return NSLocalizedString("widget.heatmap.title", comment: "")
         }
-        let streak = String(format: NSLocalizedString("widget.streak.format", comment: ""), snapshot.currentStreak)
-        return "\(NSLocalizedString("widget.heatmap.title", comment: "")), \(streak), \(smallFooter(snapshot: snapshot))"
+        let week = String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount)
+        return "\(NSLocalizedString("widget.heatmap.title", comment: "")), \(week), \(smallFooter(snapshot: snapshot))"
     }
 
     /// 热力串按过期天数滚动：丢最旧、尾部补未知灰点（'0'），窗口恒 35。
@@ -304,10 +311,13 @@ struct BearyWidgetEntryView: View {
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             HStack(spacing: 10) {
+                statBlock(value: snapshot.weekCount, label: NSLocalizedString("widget.stats.week", comment: ""))
                 statBlock(value: snapshot.monthCount, label: NSLocalizedString("widget.stats.month", comment: ""))
-                statBlock(value: snapshot.currentStreak, label: NSLocalizedString("widget.stats.streak", comment: ""))
                 statBlock(value: snapshot.yearCount, label: NSLocalizedString("widget.stats.year", comment: ""))
             }
+            Text(streakLine(snapshot: snapshot))
+                .font(.caption)
+                .foregroundColor(Color(BearyColors.gray))
             largeHistorySection(snapshot: snapshot)
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("widget.heatmap.title", comment: ""))
@@ -399,9 +409,10 @@ struct BearyWidgetEntryView: View {
 
     private func largeAccessibilityLabel(snapshot: BearyWidgetSnapshot) -> String {
         let stats = [
+            "\(NSLocalizedString("widget.stats.week", comment: "")) \(snapshot.weekCount)",
             "\(NSLocalizedString("widget.stats.month", comment: "")) \(snapshot.monthCount)",
-            "\(NSLocalizedString("widget.stats.streak", comment: "")) \(snapshot.currentStreak)",
             "\(NSLocalizedString("widget.stats.year", comment: "")) \(snapshot.yearCount)",
+            streakLine(snapshot: snapshot),
         ].joined(separator: ", ")
         return "\(NSLocalizedString("widget.review.title", comment: "")), \(stats)"
     }

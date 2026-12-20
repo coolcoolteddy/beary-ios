@@ -217,6 +217,15 @@ enum BearyWidgetSnapshotWriter {
             streak += 1
             cursor = current - 1
         }
+        // 最长连续：日序号集合里最长的一段连续日（断链时次要展示）。
+        var longestStreak = 0
+        var run = 0
+        var previousDay: Int?
+        for day in dayCounts.keys.sorted() {
+            run = (previousDay == day - 1) ? run + 1 : 1
+            longestStreak = max(longestStreak, run)
+            previousDay = day
+        }
 
         var thumbnailFileNames: Set<String> = []
         var thumbnailChanged = false
@@ -250,6 +259,7 @@ enum BearyWidgetSnapshotWriter {
             rhythm: isPlus ? levelString(days: 28) : "",
             monthCount: isPlus ? monthCount : 0,
             currentStreak: streak,
+            longestStreak: longestStreak,
             yearCount: isPlus ? yearCount : 0,
             weekCount: weekCount,
             wroteToday: (dayCounts[todayNumber] ?? 0) > 0,
