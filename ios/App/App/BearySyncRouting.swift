@@ -244,6 +244,12 @@ enum BearySyncRouter {
         transportLock.lock()
         if let existing = iCloudTransports[accountId] {
             transportLock.unlock()
+            // 不可用时顺手重探（探针内节流）：离线／账号刚恢复时
+            // 不必等 transport 重建才发现 iCloud 回来了；指纹门
+            // 待确认时不重探，确认弹窗已挂着等用户选（D22）。
+            if !existing.isAvailable && !BearyICloudAccountGate.isPending {
+                existing.refreshAvailability()
+            }
             return existing
         }
         transportLock.unlock()
@@ -262,8 +268,9 @@ enum BearySyncRouter {
             }
         }
         transport.onAccountChange = {
-            // Apple ID 变了：在途 iCloud 轮次作废，丢弃本 transport，
-            // 下一轮 kick 重建（新账号的全量拉起）。
+            // Apple ID 变了：在途 iCloud 轮次作废，丢弃本 transport。
+            // 下一轮 kick 重建时探针先过指纹门（D22）：指纹对不上
+            // 停同步弹确认，用户确认前旧日记不进新账号。
             invalidateICloudRuns()
             dropICloudTransport(for: accountId)
         }

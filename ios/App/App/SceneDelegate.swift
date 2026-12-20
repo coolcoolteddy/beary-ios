@@ -1,4 +1,5 @@
 import UIKit
+import CloudKit
 import GoogleSignIn
 import Lottie
 import UserNotifications
@@ -15,6 +16,13 @@ private func bearyUserInterfaceStyle(forThemeMode mode: String) -> UIUserInterfa
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
+
+    /// D22 指纹门确认弹窗状态：已弹出／本次前台已划掉（回前台
+    /// 再弹）／锁屏等待重试已排。同步在确认前一直停着，弹窗
+    /// 只是把选择递到用户面前，不弹也不丢待确认态。
+    private var iCloudGateSheetShowing = false
+    private var iCloudGateDismissedThisForeground = false
+    private var iCloudGateRetryScheduled = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         // 前台通知横幅：未设 UNUserNotificationCenter delegate 时，iOS 对前台本地通知
@@ -64,6 +72,22 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyScreenshotSeed.prepareIfNeeded()
         window?.rootViewController = BearyChromeViewController()
         window?.makeKeyAndVisible()
+        // D22 指纹门：换 Apple ID／删 iCloud 数据检出时弹确认
+        // （现行确认底 sheet，不新设计）；冷启动探针在建窗后才
+        // 回包，钩子先挂好不丢检出。
+        BearyICloudAccountGate.onGateNeeded = { [weak self] _ in
+            self?.presentICloudGateIfNeeded()
+        }
+        // Apple ID 在系统设置里换掉即停引擎丢 transport，不等
+        // CKSyncEngine 的 accountChange 事件慢慢到；下一轮 kick
+        // 重建探针过指纹门，确认前不推不拉（D22）。
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.CKAccountChanged, object: nil,
+            queue: .main) { _ in
+            BearySyncRouter.invalidateICloudRuns()
+            BearySyncRouter.dropAllICloudTransports()
+            BearyEntrySync.shared.kickForCurrentUser()
+        }
         // 附属 store 损坏提示（2026-12-20 Li 定）：隔离发生时
         // 弹一次「部分数据读取失败，已保留原文件」；建窗前
         // 已检测到的挂在 pending 里，建窗后补弹。
@@ -342,6 +366,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 同步一个入口：回前台整轮七条腿共用一次选路（内部去重
         // 已覆盖已同步/在途；设置腿身份未确认时不跑）。
         BearyEntrySync.shared.kickAllForCurrentUser(reason: .launch)
+        // D22：指纹门待确认而上次划掉弹窗的，回前台再弹（同步
+        // 仍停着，直到用户选继续／仅本地／清空本地）。
+        iCloudGateDismissedThisForeground = false
+        presentICloudGateIfNeeded()
         // MCP 收编（本地化批4支20）：回前台拉中转队列（在途不重复）。
         BearyMCPInboxSync.shared.kickForCurrentUser()
         // 离线 outbox（审阅 #3）：回前台补发排队意图（在线变化已自动补发，
@@ -361,6 +389,180 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         }
         // 登出队列补发（数据同步审阅 #8）：回前台再续一次未落定的登出。
         BearyLogoutQueue.flush()
+    }
+
+    // MARK: - iCloud 指纹门确认（D22）
+
+    /// 弹指纹门确认（现行 BearyConfirmSheet 底 sheet）：锁屏中／
+    /// 不在前台／已弹出／本次前台已划掉时不弹——锁屏等解锁后
+    /// 重试（0.5 秒一探，待确认解除即停），划掉的回前台再弹。
+    /// 确认前 iCloud 同步一直停着（指纹门），不弹不等于放行。
+    func presentICloudGateIfNeeded() {
+        guard let reason = BearyICloudAccountGate.pendingReason,
+              BearyCloudKitSync.isEnabled,
+              !iCloudGateSheetShowing,
+              !iCloudGateDismissedThisForeground,
+              UIApplication.shared.applicationState == .active,
+              let chrome = window?.rootViewController as? BearyChromeViewController
+        else { return }
+        guard !BearyAppLockManager.shared.isLocked else {
+            guard !iCloudGateRetryScheduled else { return }
+            iCloudGateRetryScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.iCloudGateRetryScheduled = false
+                self?.presentICloudGateIfNeeded()
+            }
+            return
+        }
+        iCloudGateSheetShowing = true
+        let title: String
+        let message: String
+        let continueTitle: String
+        switch reason {
+        case .firstSync:
+            title = NSLocalizedString("settings.icloud_gate.first_sync_title", comment: "")
+            message = NSLocalizedString("settings.icloud_gate.first_sync_message", comment: "")
+            continueTitle = NSLocalizedString("settings.icloud_gate.continue_current_account", comment: "")
+        case .accountChanged:
+            title = NSLocalizedString("settings.icloud_gate.account_changed_title", comment: "")
+            message = NSLocalizedString("settings.icloud_gate.account_changed_message", comment: "")
+            continueTitle = NSLocalizedString("settings.icloud_gate.continue_new_account", comment: "")
+        case .zoneDeleted:
+            title = NSLocalizedString("settings.icloud_gate.zone_deleted_title", comment: "")
+            message = NSLocalizedString("settings.icloud_gate.zone_deleted_message", comment: "")
+            continueTitle = NSLocalizedString("settings.icloud_gate.continue_reupload", comment: "")
+        }
+        BearyConfirmSheet.show(from: chrome, title: title, message: message, actions: [
+            BearyConfirmSheet.Action(title: continueTitle, style: .default, handler: { [weak self] in
+                self?.iCloudGateSheetShowing = false
+                self?.acceptICloudGateAndSync()
+            }),
+            BearyConfirmSheet.Action(
+                title: NSLocalizedString("settings.icloud_gate.local_only", comment: ""),
+                style: .default, handler: { [weak self] in
+                    self?.iCloudGateSheetShowing = false
+                    self?.keepICloudGateLocalOnly()
+                }),
+            BearyConfirmSheet.Action(
+                title: NSLocalizedString("settings.icloud_gate.clear_local", comment: ""),
+                style: .destructive, handler: { [weak self] in
+                    self?.iCloudGateSheetShowing = false
+                    self?.verifyThenClearLocalForICloudGate()
+                }),
+            BearyConfirmSheet.Action(
+                title: NSLocalizedString("settings.icloud_gate.later", comment: ""),
+                style: .cancel, handler: { [weak self] in
+                    self?.iCloudGateSheetShowing = false
+                    self?.iCloudGateDismissedThisForeground = true
+                }),
+        ], onDismissWithoutAction: { [weak self] in
+            self?.iCloudGateSheetShowing = false
+            self?.iCloudGateDismissedThisForeground = true
+        })
+    }
+
+    /// 确认后整轮强制同步：force 清掉「本启动已同步」标记，
+    /// 不然换账号前跑过的轮次会把确认后的首轮挡下。
+    private func kickAllForceForICloudGate() {
+        let uid = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        BearyEntrySync.shared.kickAll(
+            userId: uid, force: true,
+            settingsAccountId: BearyEntrySync.shared.displayAccountId)
+    }
+
+    /// 继续同步到当前账号：指纹更新、允许建区，在途轮次作废后
+    /// 整轮重跑（本机日记含暗格按用户确认上传）。
+    private func acceptICloudGateAndSync() {
+        // 继续同步即打开开关：用户可能先在同步页关掉、回前台
+        // 又在弹窗选继续，开关与选择保持一致。
+        BearyCloudKitSync.isEnabled = true
+        BearyICloudAccountGate.acceptCurrentAccount()
+        BearySyncRouter.invalidateICloudRuns()
+        BearySyncRouter.dropAllICloudTransports()
+        kickAllForceForICloudGate()
+    }
+
+    /// 仅本地：关 iCloud 开关（指纹保留，日后重开再确认），
+    /// 整轮改走局域网／本地。
+    private func keepICloudGateLocalOnly() {
+        BearyICloudAccountGate.dismissPending()
+        BearyCloudKitSync.isEnabled = false
+        BearySyncRouter.invalidateICloudRuns()
+        BearySyncRouter.dropAllICloudTransports()
+        kickAllForceForICloudGate()
+    }
+
+    /// 清空本地再拉：照设置页「清除本机数据」口径——先验证
+    /// （Face ID／设备密码）、再二次确认；任一步取消都回到
+    /// 指纹门弹窗，不默认任何选择。
+    private func verifyThenClearLocalForICloudGate() {
+        guard let chrome = window?.rootViewController as? BearyChromeViewController else { return }
+        let reason = String(
+            format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""),
+            BearyAppLockSettings.biometryName)
+        BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
+            guard let self = self else { return }
+            guard success else {
+                if let window = self.window {
+                    BearyToast.show(in: window, message: NSLocalizedString(
+                        "settings.clear_local_data.verify_failed", comment: ""))
+                }
+                self.presentICloudGateIfNeeded()
+                return
+            }
+            BearyConfirmSheet.show(
+                from: chrome,
+                title: NSLocalizedString("settings.clear_local_data.confirm_again_title", comment: ""),
+                message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""),
+                actions: [
+                    BearyConfirmSheet.Action(
+                        title: NSLocalizedString("common.clear", comment: ""),
+                        style: .destructive, handler: { [weak self] in
+                            self?.performClearLocalForICloudGate()
+                        }),
+                    BearyConfirmSheet.Action(
+                        title: NSLocalizedString("common.cancel", comment: ""),
+                        style: .cancel, handler: { [weak self] in
+                            self?.presentICloudGateIfNeeded()
+                        }),
+                ], onDismissWithoutAction: { [weak self] in
+                    self?.presentICloudGateIfNeeded()
+                })
+        }
+    }
+
+    /// 执行清空：先停引擎防在途推拉与清除交错；清完才接受指纹
+    /// 并整轮拉取。有残留没清掉时不接受、不拉取——残留旧日记
+    /// 不能借「清空再拉」进新账号，回弹窗让用户再选。
+    private func performClearLocalForICloudGate() {
+        BearySyncRouter.invalidateICloudRuns()
+        BearySyncRouter.dropAllICloudTransports()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let failures = BearySettingsViewController.clearSingleBucketLocalData()
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                // 清后刷新走现有广播（同设置页清除口径）：时间线／
+                // 收藏／头像资产／小组件不留旧内容。
+                NotificationCenter.default.post(
+                    name: .bearySyncDidComplete, object: nil,
+                    userInfo: ["accountId": SessionManager.localAccountId,
+                               "diaryFailed": false])
+                NotificationCenter.default.post(
+                    name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
+                NotificationCenter.default.post(
+                    name: BearyProfileAssetsStore.changedName, object: nil)
+                BearyWidgetSnapshotWriter.refresh()
+                guard failures == 0 else {
+                    if let window = self.window {
+                        BearyToast.show(in: window, message: NSLocalizedString(
+                            "settings.clear_local_data.failed", comment: ""))
+                    }
+                    self.presentICloudGateIfNeeded()
+                    return
+                }
+                self.acceptICloudGateAndSync()
+            }
+        }
     }
 
     /// 栏显隐查找（#47 修正）：setChromeHidden 在容器 VC 上，不在 SceneDelegate 上；
