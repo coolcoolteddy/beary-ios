@@ -1503,6 +1503,46 @@ extension BearyChromeViewController {
         return true
     }
 
+    // D12 第一刀：外部打开 .zip／.md（SceneDelegate 分流 file URL）。
+    // 直接进现有导入协调器（识别→预览→确认，不开选择器）；冷启动
+    // 锁未解、modal／编辑器在栈、或已有导入在途时排队重试，
+    // 不强关草稿、不叠页、不静默吞文件。系统只送声明过的类型，
+    // 这里不再按扩展名过滤，认不出由导入链照常 toast。
+    func handleOpenedFile(url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        if BearyAppLockManager.shared.isColdLocked
+            || presentedViewController != nil
+            || isComposerPresented()
+            || !BearyDiaryImportCoordinator.startImport(from: self, fileURL: url) {
+            if let pending = pendingOpenedFileURL, pending.path != url.path {
+                try? FileManager.default.removeItem(at: pending)
+            }
+            pendingOpenedFileURL = url
+            schedulePendingOpenedFileRetry()
+        }
+        return true
+    }
+
+    /// 解锁后／栈空后执行排队的打开文件（只留最新一条）。
+    func flushPendingOpenedFile() {
+        guard let url = pendingOpenedFileURL else { return }
+        pendingOpenedFileURL = nil
+        _ = handleOpenedFile(url: url)
+    }
+
+    private func schedulePendingOpenedFileRetry() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self = self, self.pendingOpenedFileURL != nil else { return }
+            if BearyAppLockManager.shared.isColdLocked
+                || self.presentedViewController != nil
+                || self.isComposerPresented() {
+                self.schedulePendingOpenedFileRetry()
+            } else {
+                self.flushPendingOpenedFile()
+            }
+        }
+    }
+
     /// 深链／通知落点门：冷启动锁未解先排队、解锁后执行（SceneDelegate
     /// onUnlocked 调 flushPendingDeepLink）；已有 modal 时先收起再落点，
     /// 不叠页、不静默吞。编辑器在栈时不强关（草稿在写）：排队等它
