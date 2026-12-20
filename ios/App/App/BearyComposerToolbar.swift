@@ -480,9 +480,8 @@ extension BearyComposerViewController {
             chip.setContentHuggingPriority(.required, for: .vertical)
             chip.setContentCompressionResistancePriority(.required, for: .vertical)
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 字高＋上下内边距）
-            // 最小宽 998：极窄行宽（分屏/浮窗）时 refreshMetaRow 的
-            // 999 定宽可把 chip 压到 76 以下截尾保全行装得下，
-            // 正常行宽下限照旧 76。
+            // 最小宽 998：chip 完整文案定宽（999）之下的下限 76，
+            // 放不下整项换行，不再压窄截尾。
             let chipMinWidth = chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76) // beary-lint: allow（四字入口＋左右内边距下限）
             chipMinWidth.priority = UILayoutPriority(998)
             chipMinWidth.isActive = true
@@ -500,12 +499,9 @@ extension BearyComposerViewController {
         metaRowFirstStack.addArrangedSubview(metaRowSpacer)
         metaRowSecondStack.addArrangedSubview(metaRowSecondSpacer)
         metaRowThirdStack.addArrangedSubview(metaRowThirdSpacer)
-        // 行高与三项定宽硬钉（2026-12-18 Li 真机：地址在、天气/标签
-        // 仍不显示）：行只锚底边时高与滚动区二分欠定；地址容器无
-        // intrinsic，与 spacer 同为自由变量，fill 分布下地址可吃满
-        // 整行把两 chip 挤出右缘。前几轮 alpha/压缩/最小尺寸都救
-        // 不回欠定几何，这次把行高下限与三项宽全部定死：宽常量由
-        // refreshMetaRow 按实测更新，999 优先让极窄屏先压地址换行。
+        // 行高下限＋四项定宽（999）：地址容器无 intrinsic，宽由
+        // refreshMetaRow 按完整文案实测更新，流式换行按此宽贪心排；
+        // 单项超行宽封顶行宽，地址在定宽内换行完整显示。
         metaRowStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（chip 最小高 32 同值）
         metaRowStack.setContentHuggingPriority(.required, for: .vertical)
         metaRowStack.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -549,11 +545,8 @@ extension BearyComposerViewController {
     /// 展示审计 G5-07：天气 chip 只留静态图标＋气温，不再叠加动态 Lottie
     /// 表情（引用面板行的天气 Lottie 不动）；定位切换时的位移保留。
     func refreshMetaRow(animated: Bool = false) {
-        // 天气显隐只在状态变化时走动画：已可见重复 setHidden(false) 会把
-        // alpha 重置为 0 再淡入（审计 setHidden 根），刷新频繁时整行闪、
-        // 标签 chip 跟着 crossfade 看不清；已可见只落终值 alpha=1。
-        // 天气入口直接落终值，不走 setHidden 淡入状态机（入口常驻，
-        // 淡入残留只会把入口藏掉；2026-12-16 Li 真机能点看不见）。
+        // 天气入口常驻：五态都直接落终值显隐/alpha，不走淡入
+        // （淡入残留只会把入口藏掉；2026-12-16 Li 真机能点看不见）。
         let showWeatherChip = {
             self.weatherChipButton.isHidden = false
             self.weatherChipButton.alpha = 1
@@ -562,9 +555,6 @@ extension BearyComposerViewController {
         // 改完后变了的项淡入；同值不重播。旧实现末尾 crossfade 时
         // 文案已换完、快照拍的是新画面，等于没动画。
         let oldLocationText = locationMetaLabel.text
-        let oldWeatherTitle = weatherChipButton.title(for: .normal)
-        let oldWeatherHidden = weatherChipButton.isHidden
-        let oldTagTitle = tagMetaButton.title(for: .normal)
         // chip 换宽 FLIP：先记各钮旧中心，换字落位后按位移反向
         // transform 再动画归零，后排 chip 滑过去不跳位。
         let flipViews: [UIView] = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
@@ -733,29 +723,23 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
         updateTextViewHeight()
         _ = animated
-        // 变了的项渐显（normal 档，只动 opacity；减动效/未进窗口
-        // animateAlpha 直达终值）。地址只淡文字不淡图钉；天气隐藏→
-        // 显示已由 setHidden 淡入，只补可见状态下换字，防两套 alpha
-        // 打架；标签同理只补换字。淡入中再刷新不从 0 重播：alpha
-        // 已在动画中时只续到 1。
-        var fadeTargets: [UIView] = []
-        if locationMetaLabel.text != oldLocationText { fadeTargets.append(locationMetaLabel) }
-        // 天气/标签入口都不参与淡入（2026-12-16 Li 真机：能点到看不到，
-        // 淡入 alpha 残留把入口藏掉）；换字直接落终值。
-        _ = oldWeatherHidden
-        _ = oldWeatherTitle
-        _ = oldTagTitle
-        for target in fadeTargets where target.alpha >= 1 {
-            target.alpha = 0
+        // 地址文案变了才渐显文字（不淡图钉；normal 档只动 opacity，
+        // 减动效/未进窗口直达终值）。天气/标签入口不参与淡入
+        // （2026-12-16 Li 真机能点看不见），换字直接落终值。
+        // 淡入中再刷新不从 0 重播：alpha 已在动画中时只续到 1。
+        if locationMetaLabel.text != oldLocationText, locationMetaLabel.alpha >= 1 {
+            locationMetaLabel.alpha = 0
         }
-        if fadeTargets.isEmpty || !BearyMotion.animated(true) || metaRowStack.window == nil {
-            fadeTargets.forEach { $0.alpha = 1 }
+        if locationMetaLabel.text == oldLocationText {
+            metaRowStack.layoutIfNeeded()
+        } else if !BearyMotion.animated(true) || metaRowStack.window == nil {
+            locationMetaLabel.alpha = 1
             metaRowStack.layoutIfNeeded()
         } else {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
-                               fadeTargets.forEach { $0.alpha = 1 }
+                               self.locationMetaLabel.alpha = 1
                                self.metaRowStack.layoutIfNeeded()
                            })
         }
@@ -784,28 +768,6 @@ extension BearyComposerViewController {
             })
         } else {
             for view in flipViews { view.transform = .identity }
-        }
-        // 终值硬保证：标签/天气入口 alpha、transform、颜色、底色
-        // 每次刷新末尾落定，动效残留不许把入口藏掉。
-        tagMetaButton.isHidden = false
-        tagMetaButton.alpha = 1
-        if !flippedViews.contains(ObjectIdentifier(tagMetaButton)) { tagMetaButton.transform = .identity }
-        tagMetaButton.setTitleColor(BearyColors.ink, for: .normal)
-        tagMetaButton.backgroundColor = BearyColors.surface2
-        weatherChipButton.isHidden = false
-        weatherChipButton.alpha = 1
-        if !flippedViews.contains(ObjectIdentifier(weatherChipButton)) { weatherChipButton.transform = .identity }
-        weatherChipButton.backgroundColor = BearyColors.surface2
-        dateMetaButton.isHidden = false
-        dateMetaButton.alpha = 1
-        if !flippedViews.contains(ObjectIdentifier(dateMetaButton)) { dateMetaButton.transform = .identity }
-        dateMetaButton.setTitleColor(BearyColors.gray, for: .normal)
-        dateMetaButton.backgroundColor = .clear
-        // 清掉可能卡住的呈现层动画（模型值已是终值，呈现层残留仍会藏入口）。
-        for chip in [dateMetaButton, weatherChipButton, tagMetaButton] where !flippedViews.contains(ObjectIdentifier(chip)) {
-            chip.layer.removeAllAnimations()
-            chip.titleLabel?.alpha = 1
-            chip.imageView?.alpha = 1
         }
     }
 
@@ -1074,10 +1036,8 @@ extension BearyComposerViewController {
             fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
             return
         }
-        // 开关关了或还没问过定位权限：不发 GPS 请求，天气直接走 IP
-        // 回落。首次授权等用户点地点时再问（D5），进编辑器不弹框。
-        guard BearyAutoFetch.isLocationEnabled,
-              CLLocationManager.authorizationStatus() != .notDetermined else {
+        // 开关关了：不发 GPS 请求，天气直接走 IP 回落（见 BearyAutoFetch 的开关口径）。
+        guard BearyAutoFetch.isLocationEnabled else {
             fetchWeatherWith(latitude: nil, longitude: nil, generation: generation)
             return
         }
@@ -1100,10 +1060,7 @@ extension BearyComposerViewController {
     /// 位置落定后按坐标走现有天气路径；被拒/失败/逆地理编码失败都静默，
     /// 不留行、不 toast（失败时天气走原有回落）。
     func autoFillLocationIfNeeded() {
-        // 还没问过定位权限时不自动填（D5）：首次授权等用户点地点
-        // 打开选择器时再问，进编辑器不弹系统框；已授权照旧自动填。
         guard !isEditMode, selectedLocation == nil, BearyAutoFetch.isLocationEnabled,
-              CLLocationManager.authorizationStatus() != .notDetermined,
               !autoLocationFillInFlight, !autoLocationFillAttempted else { return }
         autoLocationFillAttempted = true
         autoLocationFillInFlight = true
