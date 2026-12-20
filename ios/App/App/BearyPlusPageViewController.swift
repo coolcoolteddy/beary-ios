@@ -1472,7 +1472,7 @@ private final class DashedVerticalLineView: UIView {
         backgroundColor = .clear
         lineLayer.fillColor = UIColor.clear.cgColor
         lineLayer.strokeColor = BearyColors.divider.cgColor
-        lineLayer.lineWidth = 1
+        lineLayer.lineWidth = BearyColors.dividerHeight
         lineLayer.lineDashPattern = [4, 4]
         layer.addSublayer(lineLayer)
     }

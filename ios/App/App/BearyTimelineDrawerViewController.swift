@@ -54,8 +54,8 @@ private enum BearyTimelineDrawerMetrics {
     static let dashPattern: [NSNumber] = [6, 4]
     /// 分组卡与内容左右边距（与标题左 16 对齐）。
     static let sideMargin: CGFloat = BearySpace.lg
-    /// 分组卡内分隔线高（全站统一 1pt，BearyColors.divider）。
-    static let separatorHeight: CGFloat = 1
+    /// 分组卡内分隔线高（跟全站 dividerHeight，2026-12-20 脆式 0.5pt）。
+    static let separatorHeight: CGFloat = BearyColors.dividerHeight
     /// 选中波浪线（2026-12-15 Li 定预览 v3）：线宽约 4pt 圆头、
     /// 整条 2.5 个缓波、微歪不均匀；高含线宽与振幅余量。
     static let wavyLineWidth: CGFloat = 4
