@@ -37,6 +37,8 @@ struct BearyWidgetSnapshot: Codable, Equatable {
     var monthCount: Int
     /// 当前连续天数（今天或昨天起连续；小号免费，与 Plus 无关）。
     var currentStreak: Int
+    /// 最长连续天数（断链时次要展示，不显连写 0 天；与 currentStreak 同口径）。
+    var longestStreak: Int
     /// 今年篇数（可见篇）；非 Plus 为 0。
     var yearCount: Int
     /// 本周篇数（周一起，小号免费）。
@@ -72,6 +74,7 @@ struct BearyWidgetSnapshot: Codable, Equatable {
         copy.rhythm = ""
         copy.monthCount = 0
         copy.currentStreak = 0
+        copy.longestStreak = 0
         copy.yearCount = 0
         copy.weekCount = 0
         copy.wroteToday = false
@@ -110,10 +113,10 @@ struct BearyWidgetHistoryEntry: Codable, Equatable {
 enum BearyWidgetShared {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     static let snapshotFileName = "beary-widget-snapshot.json"
-    // v3（2026-12-20 隐私 b）：新增 appLockRedactAfterMs；旧版快照
+    // v4（2026-12-20 连写降次要）：新增 longestStreak。旧版快照
     // 读到即丢弃，升级后小组件先占位、App 首次写盘后恢复，不残留
     // 旧版含摘录／篇数的缓存渲染。
-    static let snapshotVersion = 3
+    static let snapshotVersion = 4
     /// 缩略图文件名前缀（清理时只删此前缀的 .jpg，不碰容器内其他文件）。
     static let thumbnailPrefix = "widget-thumb-"
 
