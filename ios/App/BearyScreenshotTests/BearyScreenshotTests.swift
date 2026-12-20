@@ -552,6 +552,25 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(timeline.isSelected == false && review.isSelected, "点回顾后应选中回顾")
     }
 
+    /// 核心流程冒烟（专家审计 15 主要 2）：新建写字→保存→
+    /// 时间线出现。种子离线会话本地保存，不碰后端；其余两条
+    /// （编辑保存、删进回收站恢复）待本条在截图 workflow 跑稳
+    /// 后同法补，不一次堆三条未验的交互。
+    func test57ComposerTypeAndSaveSmoke() {
+        let app = launch(page: "composer", seeded: true)
+        let placeholder = textContaining(app, "写一点，留一点")
+        waitFor(app, placeholder, name: "57-composer-smoke", timeout: 60)
+        placeholder.tap()
+        app.typeText("smoke diary entry")
+        let save = app.buttons["保存"]
+        waitForHittable(app, save, name: "57-composer-save", timeout: 30)
+        XCTAssertTrue(save.isEnabled, "输入正文后保存钮应可用")
+        save.tap()
+        waitFor(app, textContaining(app, "smoke diary entry"),
+                name: "57-composer-saved", timeout: 60)
+        capture(app, name: "57-composer-saved")
+    }
+
     /// 失联诊断：应用已退出（state=notRunning）时，XCUIScreen 截全屏
     /// （不依赖应用进程），把退出时间＋最后一次心跳附进 xcresult。
     /// diagnose() 此时跑不了（它要查应用层级），不要调它。
