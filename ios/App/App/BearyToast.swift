@@ -744,7 +744,7 @@ final class BearyPublishPillView: BearyFloatingBar {
     /// 单次大跳变只播报所到的最高节点，不逐字节播报。
     func setProgress(_ value: Double, animated: Bool) {
         guard superview != nil, !dismissed else { return }
-        progress = min(max(value, 0), 1)
+        progress = value.clampedToUnit
         let crossedMilestone = [25, 50, 75]
             .filter { Double($0) / 100 <= progress && $0 > lastAnnouncedMilestone }
             .max()

@@ -38,7 +38,7 @@ enum BearyLivePhoto {
     static let livePhotoLoadTimeout: TimeInterval = 5
 
     static func videoDataURL(_ data: Data) -> String {
-        return "data:video/quicktime;base64," + data.base64EncodedString()
+        return BearyImagePrep.dataURL(data, mimeType: "video/quicktime")
     }
 
     /// R12C：上传前清掉实况视频里的 GPS 位置元数据。拍摄时开了定位，

@@ -1216,7 +1216,7 @@ extension BearyComposerViewController {
         }
         if let content = entry.content?.trimmed, !content.isEmpty {
             let flattened = content.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-            parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
+            parts.append(flattened.truncated(to: 60))
         }
         if !quotePanelSearchQuery.isEmpty {
             let matchedTags = (entry.tags ?? []).filter {

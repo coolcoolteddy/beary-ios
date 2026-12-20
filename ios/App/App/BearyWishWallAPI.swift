@@ -80,7 +80,6 @@ private struct BearyWishErrorBody: Decodable {
 /// 投票值，不带账号 cookie、不发日记；远程开关关停时 perform 停发。
 /// 回调在 URLSession 回调队列上调起（与 BearyAPI.request 同口径），调用方自行切主线程。
 enum BearyWishWallAPI {
-    private static let baseURL = URL(string: "https://teddyhn.com")!
 
     /// 隔离会话：ephemeral＋不接共享 cookie 存储＋不自动存取 cookie。
     private static let anonymousSession: URLSession = {
@@ -101,7 +100,7 @@ enum BearyWishWallAPI {
     /// X-Beary-Device-Id，不进查询串（查询串会进服务端与代理访问日志、
     /// 缓存键）；服务端同步认此头，旧 query 方式保留兼容网页版。
     static func fetchWishes(completion: @escaping (Result<[BearyWish], BearyWishWallError>) -> Void) {
-        guard let url = URL(string: "/beary/api/wishes", relativeTo: baseURL)?.absoluteURL else {
+        guard let url = URL(string: "/beary/api/wishes", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
         }
@@ -138,7 +137,7 @@ enum BearyWishWallAPI {
     /// 发愿：POST /beary/api/wishes {title, detail, device_id}（匿名分支，作者匿名，不走 Plus 门）。
     /// 成功时服务端回新建行 id（60 秒内同设备同标题去重命中时直接回既有行）。
     static func createWish(title: String, detail: String, completion: @escaping (Result<Int, BearyWishWallError>) -> Void) {
-        guard let url = URL(string: "/beary/api/wishes", relativeTo: baseURL)?.absoluteURL else {
+        guard let url = URL(string: "/beary/api/wishes", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
         }
@@ -180,7 +179,7 @@ enum BearyWishWallAPI {
     /// 投票／改投／取消：POST /beary/api/wishes/:id/vote {vote: 1|-1|0, device_id}。
     /// 回权威计数 {ok, up, down, my_vote}，调用方以它覆盖本地乐观值。
     static func vote(wishId: Int, vote: Int, completion: @escaping (Result<BearyWishVoteResponse, BearyWishWallError>) -> Void) {
-        guard let url = URL(string: "/beary/api/wishes/\(wishId)/vote", relativeTo: baseURL)?.absoluteURL else {
+        guard let url = URL(string: "/beary/api/wishes/\(wishId)/vote", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
         }
