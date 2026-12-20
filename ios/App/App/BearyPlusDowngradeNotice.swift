@@ -30,11 +30,14 @@ enum BearyPlusDowngradeNotice {
     /// 是否有待弹的降档提示（到期候选存在且未告知过）。
     /// 游客备份卡等低优先级提示呈现前查本值：为真时延后，
     /// 等降档提示弹完（或确认已续费、候选消失）再出现。
+    /// 开发者模式强制关 Plus（测免费态）期间不弹、不烧已告知标记：
+    /// 强制关会让功能门判免费、hasExpiredPlus 误成候选，退出强制关
+    /// 后真实到期仍可正常弹（原内存降级预览守卫同口径）。
     static var hasPendingNotice: Bool {
         guard let user = SessionManager.shared.currentUser,
               let userId = user.id, let eventMs = user.plusUntil,
               BearyPlusGate.hasExpiredPlus(user: user),
-              !BearyDevPreviewState.plusDowngradePreview else { return false }
+              !BearyDeveloperMode.isPlusForcedOff else { return false }
         return !hasShown(userId: userId, eventMs: eventMs)
     }
 
