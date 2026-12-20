@@ -48,7 +48,8 @@ REGISTERED_PREFIXES = (
 )
 ALLOWED_HOSTS = {
     "teddyhn.com", "api.teddyhn.com", "hibeary.me",
-    "api.open-meteo.com", "open-meteo.com",
+    # open-meteo 已移除（16 一般8）：天气走自有 Worker，
+    # 预授权直连域名只会给将来直连开绿灯。
     "apple.com", "www.apple.com", "apps.apple.com", "testflight.apple.com",
     "icloud.com",
 }
@@ -61,6 +62,13 @@ SDK_RE = re.compile(
     r"^\s*import\s+(Firebase\w*|Amplitude\w*|Mixpanel\w*|Sentry\w*|"
     r"PostHog\w*|Crashlytics\w*|Bugsnag\w*|Segment\w*|AppsFlyer\w*|"
     r"Adjust\w*|OneSignal\w*)\b")
+# 系统联网面（16 一般8）：新引入地理编码/地图搜索/内购/
+# CloudKit/裸网络连接同样是外发面，登记层外新出现即拦。
+SYSTEM_NET_RE = re.compile(
+    r"\b(CLGeocoder|MKLocalSearch|Purchases|CKContainer|NWConnection)\b")
+# 数据驱动 URL（16 主要3 教训）：videoUrl/posterUrl 直拼
+# URL(string:) 是同步数据直连任意 host，须过 allowedMediaURL。
+DATA_URL_RE = re.compile(r"URL\(string:\s*[^)]*(videoUrl|videoPosterUrl)")
 ALLOW_RE = re.compile(r"//\s*local-first:\s*allow\s+\S")
 
 
@@ -125,7 +133,11 @@ def check(files, root, base):
             continue
         registered = path.startswith(REGISTERED_PREFIXES)
         widget = path.startswith("ios/App/BearyWidget/")
-        gate_added = any(tok in raw for _, raw in added for tok in GATE_TOKENS)
+        # 路线门只豁免其附近（±30 行）的联网行（16 一般8）：
+        # 此前同文件 diff 任意处加门即整文件豁免，门与调用
+        # 毫无关系也能放行。
+        gate_lines = [lineno for lineno, raw in added
+                      if any(tok in raw for tok in GATE_TOKENS)]
         old = base_content(root, base, path)
         had_api = bool(old and API_RE.search(old))
         had_session = bool(old and SESSION_RE.search(old))
@@ -148,7 +160,15 @@ def check(files, root, base):
             if widget and (API_RE.search(code) or SESSION_RE.search(code)):
                 report("widget", "小组件只读本地快照，不许联网")
                 continue
-            if registered or gate_added:
+            if SYSTEM_NET_RE.search(code) and not registered \
+                    and not (old and SYSTEM_NET_RE.search(old)):
+                report("system-net", "新引入系统联网面：先登记 docs/local-first.md 例外清单")
+                continue
+            if DATA_URL_RE.search(code):
+                report("data-url", "数据驱动媒体 URL 须过 BearyImageURLs.allowedMediaURL 白名单")
+                continue
+            gate_near = any(abs(lineno - g) <= 30 for g in gate_lines)
+            if registered or gate_near:
                 continue
             if API_RE.search(code) and not had_api:
                 report("api", "新文件/新面直连 BearyAPI：先过 allowsBearyServerSync 路线门，"
