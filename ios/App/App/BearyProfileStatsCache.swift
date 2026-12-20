@@ -45,6 +45,8 @@ enum BearyProfileStatsCache {
         /// 与最早一篇时间戳；旧文件无此键时为空，热力图按旧口径不画。
         var dayCounts: [String: Int] = [:]
         var earliestMs: Int? = nil
+        /// 快照热力「今天」口径时区（回顾日历）；旧快照缺键为 nil。
+        var reviewTimeZoneId: String? = nil
     }
 
     /// 读取：账号 id 与会话代次双重校验——任一不符即弃用，不递出旧号/旧会话快照。

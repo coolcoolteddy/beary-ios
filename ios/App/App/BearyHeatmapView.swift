@@ -247,13 +247,13 @@ final class BearyHeatmapView: UIView {
             : NSString.localizedStringWithFormat(NSLocalizedString("profile.heatmap.day_count_format", comment: "") as NSString, count) as String
     }
 
-    /// 全量按回顾口径日计数（最新一篇时区）：供统计卡快照与年度回顾小热力共用。
+    /// 全量按各篇自身时区定日计数（与时间线日组同口径，08 R3）：
+    /// 供统计卡快照与年度回顾小热力共用。
     static func allDayCounts(from entries: [Entry]) -> [String: Int] {
-        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
         var counts: [String: Int] = [:]
         for entry in entries {
             guard let createdAt = entry.createdAt else { continue }
-            counts[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: calendar), default: 0] += 1
+            counts[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: entry.diaryCalendar), default: 0] += 1
         }
         return counts
     }
@@ -704,7 +704,8 @@ final class BearyHeatmapView: UIView {
             day = row * columnsPerRow + column + 1
         }
         let ref = monthsList[monthIndex]
-        guard day >= 1, day <= daysInMonth(ref), !isFuture(ref, day: day) else { return }
+        guard day >= 1, day <= daysInMonth(ref), !isFuture(ref, day: day),
+              count(ref, day: day) > 0 else { return }
         onSelectDay?(BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day))
     }
 

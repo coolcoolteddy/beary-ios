@@ -407,6 +407,8 @@ struct AnnualReportData {
     let writtenDays: Set<Date>
     let dayCounts: [Date: Int]
     let daysInYear: Int
+    /// 今年已过天数（往年=全年）：覆盖率分母（08 R4）。
+    let elapsedDaysInYear: Int
     let longestStreak: Int
     let longestGap: Int?
     let averageDaysPerEntry: Double
@@ -469,8 +471,7 @@ struct AnnualReportData {
         var days = Set<Date>()
         var counts: [Date: Int] = [:]
         for entry in yearEntries {
-            guard let createdAt = entry.createdAt,
-                  let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) else { continue }
+            guard let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
             days.insert(day)
             counts[day, default: 0] += 1
         }
@@ -486,6 +487,7 @@ struct AnnualReportData {
             daysInYear = 365
         }
         let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar)
+        elapsedDaysInYear = elapsedDays
         averageDaysPerEntry = total > 0 ? Double(elapsedDays) / Double(total) : 0
 
         // 最久一次没写：相邻两个写的日子之间最大间隔（天数差 - 1）；少于 2 天不显示。
@@ -3257,7 +3259,7 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(14, after: months)
         // 小数据：全年覆盖率＋平均每个写作日篇数（覆盖不足 1% 隐藏）。
         if data.total > 0, !data.writtenDays.isEmpty,
-           let coverage = AnnualReportFillLogic.smallPercent(part: data.writtenDays.count, total: data.daysInYear) {
+           let coverage = AnnualReportFillLogic.smallPercent(part: data.writtenDays.count, total: data.elapsedDaysInYear) {
             addSmallNote(String(format: NSLocalizedString("annual_report.small_days_coverage", comment: ""),
                                 coverage, oneDecimalString(Double(data.total) / Double(data.writtenDays.count))), to: column)
         }

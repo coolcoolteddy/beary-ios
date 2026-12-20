@@ -75,7 +75,8 @@ extension BearyProfileViewController {
             return
         }
         heatmapView.isHidden = false
-        heatmapView.configure(dayCounts: snap.dayCounts, earliestMs: snap.earliestMs)
+        let timeZone = snap.reviewTimeZoneId.flatMap { TimeZone(identifier: $0) } ?? TimeZone.current
+        heatmapView.configure(dayCounts: snap.dayCounts, earliestMs: snap.earliestMs, timeZone: timeZone)
     }
 
     /// 快照渲染统计数字（不含词汇指纹：词行须等新语料重算，快照不带词表，先藏，不留旧年词）。
@@ -84,14 +85,18 @@ extension BearyProfileViewController {
             statsCard.isHidden = true
             return
         }
+        // 跨日旧快照：当前连续/本月/节奏是快照那天的口径，
+        // 不冒充今天，先置零等新语料重算（08 R12）。
+        let snapshotIsToday = (snap.deviceDate ?? snap.beijingDate)
+            == Self.deviceDateString(from: Date())
         let stats = BearyProfilePersonalLogic.WritingStats(
             total: snap.total,
             totalChars: snap.totalChars,
             bestSlotStartHour: snap.bestSlotStartHour,
             longestStreakDays: snap.longestStreakDays,
-            currentStreakDays: snap.currentStreakDays,
-            thisMonthCount: snap.thisMonthCount,
-            rhythmDaysPerWeek: snap.rhythmDaysPerWeek,
+            currentStreakDays: snapshotIsToday ? snap.currentStreakDays : 0,
+            thisMonthCount: snapshotIsToday ? snap.thisMonthCount : 0,
+            rhythmDaysPerWeek: snapshotIsToday ? snap.rhythmDaysPerWeek : 0,
             topMoodKey: snap.topMoodKey,
             topWeatherKey: snap.topWeatherKey
         )
@@ -163,7 +168,8 @@ extension BearyProfileViewController {
             thisDayYear: history?.year,
             thisDayEntries: history?.entries ?? [],
             dayCounts: BearyHeatmapView.allDayCounts(from: countable),
-            earliestMs: countable.compactMap({ $0.createdAt }).min()
+            earliestMs: countable.compactMap({ $0.createdAt }).min(),
+            reviewTimeZoneId: BearyProfilePersonalLogic.reviewCalendar(entries: countable).timeZone.identifier
         )
         BearyProfileStatsCache.save(bucket: bucket, snapshot: snap)
     }

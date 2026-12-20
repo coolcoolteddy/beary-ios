@@ -117,6 +117,17 @@ enum BearyProfilePersonalLogic {
         return calendar.startOfDay(for: date)
     }
 
+    /// 按各篇自身时区定日，再落到传入日历的同名日期起点：
+    /// 热力／连续／写作天数与时间线日组同口径，不被最新一篇
+    /// 时区整体平移（08 R3）。
+    static func entryDayStart(_ entry: Entry, calendar: Calendar) -> Date? {
+        guard let createdAt = entry.createdAt else { return nil }
+        let parts = entry.diaryCalendar.dateComponents(
+            [.year, .month, .day], from: Date(millisecondsSince1970: createdAt))
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        return calendar.date(from: DateComponents(year: year, month: month, day: day))
+    }
+
     // MARK: - 写作统计
 
     struct WritingStats {
@@ -156,7 +167,7 @@ enum BearyProfilePersonalLogic {
             slotCounts[(hour / 2) * 2, default: 0] += 1
             if !entry.isFaceLocked, let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
             if !entry.isFaceLocked, let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
-            if let dayStart = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
+            if let dayStart = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) {
                 writtenDays.insert(dayStart)
             }
         }
@@ -260,10 +271,12 @@ enum BearyProfilePersonalLogic {
 
     /// 本月篇数：按传入 calendar 的当前年月数 createdAt 落在本月的篇。
     static func thisMonthCount(entries: [Entry], now: Date, calendar: Calendar) -> Int {
-        let nowParts = calendar.dateComponents([.year, .month], from: now)
+        _ = calendar
         return entries.filter { entry in
             guard let createdAt = entry.createdAt else { return false }
-            let parts = calendar.dateComponents([.year, .month], from: Date(millisecondsSince1970: createdAt))
+            let entryCalendar = entry.diaryCalendar
+            let parts = entryCalendar.dateComponents([.year, .month], from: Date(millisecondsSince1970: createdAt))
+            let nowParts = entryCalendar.dateComponents([.year, .month], from: now)
             return parts.year == nowParts.year && parts.month == nowParts.month
         }.count
     }
@@ -305,8 +318,12 @@ enum BearyProfilePersonalLogic {
             // 日记时区（2026-11-21 v20 §二）：月日归属按各篇自身时区；
             // “今天”仍走传入日历（调用方传查看设备日历）。
             let parts = entry.diaryCalendar.dateComponents([.year, .month, .day], from: date)
+            // 2月29日篇在非闰年落到2月28日翻到，不再三年消失（08 R9）。
+            let leapDayFallback = todayMonth == 2 && todayDay == 28
+                && parts.month == 2 && parts.day == 29
+                && calendar.range(of: .day, in: .month, for: today)?.count == 28
             guard let year = parts.year, year < todayYear,
-                  parts.month == todayMonth, parts.day == todayDay else { continue }
+                  (parts.month == todayMonth && parts.day == todayDay) || leapDayFallback else { continue }
             byYear[year, default: []].append(entry)
         }
         return byYear.keys.sorted(by: >).map { year in
@@ -328,13 +345,18 @@ enum BearyProfilePersonalLogic {
         } else {
             candidates = pool
         }
-        guard !candidates.isEmpty else { return nil }
+        // 未来篇不进回访池（导入未来日不冒充旧篇，08 R13）。
+        let pastCandidates = candidates.filter {
+            guard let createdAt = $0.createdAt else { return false }
+            return Date(millisecondsSince1970: createdAt) <= now
+        }
+        guard !pastCandidates.isEmpty else { return nil }
         func ageDays(_ entry: Entry) -> Double {
             guard let createdAt = entry.createdAt else { return 0 }
             return now.timeIntervalSince(Date(millisecondsSince1970: createdAt)) / 86400 // beary-lint: allow —— 年龄权重换算，非日界判定
         }
-        let old = candidates.filter { ageDays($0) >= 30 }
-        let weighted = old.isEmpty ? candidates : old
+        let old = pastCandidates.filter { ageDays($0) >= 30 }
+        let weighted = old.isEmpty ? pastCandidates : old
         let weights = weighted.map { sqrt(max(min(ageDays($0), 1095), 1)) }
         let totalWeight = weights.reduce(0, +)
         guard totalWeight > 0 else { return weighted.first }
@@ -458,9 +480,11 @@ enum BearyProfilePersonalLogic {
             // 词汇指纹月份按篇时区（2026-11-21 v20 §二）。
             let month = entry.diaryCalendar.component(.month, from: date)
             var entryCounts: [String: Int] = [:]
-            tokenizer.string = content
-            tokenizer.enumerateTokens(in: content.startIndex..<content.endIndex) { range, _ in
-                let rawToken = String(content[range])
+            // 先剔 [mood:]/[gif:] 等内联记号再分词（08 R10）。
+            let plain = BearyText.plainTextWithoutInlineTokens(content)
+            tokenizer.string = plain
+            tokenizer.enumerateTokens(in: plain.startIndex..<plain.endIndex) { range, _ in
+                let rawToken = String(plain[range])
                 // 纯 ASCII 词折叠大小写再计（The/the 同词）；中文不变。
                 let token = rawToken.allSatisfy({ $0.isASCII }) ? rawToken.lowercased() : rawToken
                 order += 1
@@ -543,6 +567,9 @@ enum BearyProfilePersonalLogic {
             hasher.combine(entry.content)
             hasher.combine(entry.isPublic)
             hasher.combine(entry.placeholder)
+            hasher.combine(entry.isFaceLocked)
+            hasher.combine(entry.isArchived)
+            hasher.combine(entry.tzName)
         }
         return hasher.finalize()
     }
@@ -643,6 +670,9 @@ enum BearyProfilePersonalLogic {
             hasher.combine(entry.isPublic)
             hasher.combine(entry.visibility)
             hasher.combine(entry.placeholder)
+            hasher.combine(entry.isFaceLocked)
+            hasher.combine(entry.isArchived)
+            hasher.combine(entry.tzName)
         }
         return hasher.finalize()
     }

@@ -2009,14 +2009,29 @@ final class BearyYearReviewFancyViewController: UIViewController {
             // 写作天数／最长连续：回顾口径日去重，与最小版年报同口径。
             var days = Set<Date>()
             for entry in yearEntries {
-                guard let createdAt = entry.createdAt,
-                      let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) else { continue }
+                guard let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
                 days.insert(day)
             }
             writtenDays = days
             longestStreak = BearyProfilePersonalLogic.longestStreak(writtenDays: days, calendar: calendar)
 
-            let prevCount = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year - 1, calendar: calendar).count
+            // 同比同口径（08 R4）：今年未走完时，去年只数到去年同月同日，
+            // 不拿今年迄今比去年全年。
+            let prevEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year - 1, calendar: calendar)
+            let prevCount: Int
+            if calendar.component(.year, from: Date()) == year {
+                let todayParts = calendar.dateComponents([.month, .day], from: Date())
+                prevCount = prevEntries.filter { entry in
+                    guard let createdAt = entry.createdAt else { return false }
+                    let parts = entry.diaryCalendar.dateComponents(
+                        [.month, .day], from: Date(millisecondsSince1970: createdAt))
+                    guard let month = parts.month, let day = parts.day,
+                          let todayMonth = todayParts.month, let todayDay = todayParts.day else { return false }
+                    return month < todayMonth || (month == todayMonth && day <= todayDay)
+                }.count
+            } else {
+                prevCount = prevEntries.count
+            }
             prevYearTotal = prevCount > 0 ? prevCount : nil
 
             // 小时分布：按各篇自身时区（用户写下那篇时的本地时间）。
@@ -2027,7 +2042,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 hours[entry.diaryCalendar.component(.hour, from: date)] += 1
             }
             hourCounts = hours
-            bestHour = (hours.max() ?? 0) > 0 ? hours.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset }) : nil
+            // 与统计卡 bestSlot 同门槛（08 R8）：至少2篇且严格领先，
+            // 单篇/并列不宣称「最常写在X点」。
+            let sortedHours = hours.sorted(by: >)
+            if let top = sortedHours.first, top >= 2,
+               sortedHours.count < 2 || sortedHours[1] < top {
+                bestHour = hours.firstIndex(of: top)
+            } else {
+                bestHour = nil
+            }
 
             // 平均每 N 天写一篇：今年已过天数 / 篇数，往年全年 / 篇数。
             let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar)
@@ -2036,8 +2059,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             // 写得最多的一天：回顾口径日计数；平手取最早一天。
             var dayCounts: [Date: Int] = [:]
             for entry in yearEntries {
-                guard let createdAt = entry.createdAt,
-                      let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) else { continue }
+                guard let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
                 dayCounts[day, default: 0] += 1
             }
             if let best = dayCounts.max(by: { a, b in
@@ -2066,7 +2088,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 let hour = entry.diaryCalendar.component(.hour, from: date)
                 guard hour < 5 else { continue }
                 let minutes = hour * 60 + entry.diaryCalendar.component(.minute, from: date)
-                if let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
+                if let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) {
                     lateDaySet.insert(day)
                 }
                 if !entry.isFaceLocked, let current = latest {
@@ -2159,6 +2181,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             mostPhotosEntry = mostPhotos
             var monthly: [Int: MonthPhoto] = [:]
             var emptyMonths: [Int] = []
+            // 未到月份不算「没照片」（08 R4）。
+            let currentMonth = calendar.component(.year, from: Date()) == year
+                ? calendar.component(.month, from: Date()) : 12
             for month in 1...12 {
                 let monthEntries = yearEntries.filter { entry in
                     guard let createdAt = entry.createdAt else { return false }
@@ -2167,7 +2192,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 }.sorted { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }
                 if let first = monthEntries.first(where: { !$0.isFaceLocked && ($0.images?.count ?? 0) > 0 }) {
                     monthly[month] = MonthPhoto(entry: first, imageKey: first.images?.first)
-                } else {
+                } else if month <= currentMonth {
                     emptyMonths.append(month)
                 }
             }
