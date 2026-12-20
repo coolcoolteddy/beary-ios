@@ -204,15 +204,15 @@ enum BearyIconImages {
 
 
 /// 图标 image view 工厂（可复用扫查第九遍第 4 条）：小图标 UIImageView 的懒构造
-/// 五件套——关 autoresizing＋配图＋灰 tint＋scaleAspectFit，10 处共用。
+/// 五件套——关 autoresizing＋配图＋tint＋scaleAspectFit。
 /// 尺寸由各处约束定，不在构造内；配图各处自己传（无图时不传，之后再配）；
-/// 初始隐藏的 3 处（详情／卡片天气、引用失效态）传 isHidden: true。
+/// tint 默认灰（原写死值），非灰处传 tintColor；初始隐藏传 isHidden: true。
 enum BearyIconImageView {
-    static func make(image: UIImage? = nil, isHidden: Bool = false) -> UIImageView {
+    static func make(image: UIImage? = nil, tintColor: UIColor = BearyColors.gray, isHidden: Bool = false) -> UIImageView {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.image = image
-        v.tintColor = BearyColors.gray
+        v.tintColor = tintColor
         v.contentMode = .scaleAspectFit
         v.isHidden = isHidden
         return v

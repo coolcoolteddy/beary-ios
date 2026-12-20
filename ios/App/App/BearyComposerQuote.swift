@@ -869,11 +869,8 @@ extension BearyComposerViewController {
             }
             headerStack.addArrangedSubview(dateLabel)
             if let weather = entry.weather {
-                let weatherView = UIImageView()
-                weatherView.translatesAutoresizingMaskIntoConstraints = false
-                weatherView.image = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
-                weatherView.tintColor = BearyColors.gray
-                weatherView.contentMode = .scaleAspectFit
+                let weatherView = BearyIconImageView.make(
+                    image: BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15))
                 weatherView.setContentCompressionResistancePriority(.required, for: .horizontal)
                 headerStack.addArrangedSubview(weatherView)
                 NSLayoutConstraint.activate([
@@ -932,11 +929,9 @@ extension BearyComposerViewController {
                 checkView.isUserInteractionEnabled = false
                 // r21-A13 跟进：引用行选中徽标改官方 icon_check，不再用文字“✓”
                 //（与通知复选同口径：底是 ink、对勾取反色 bg）。
-                let checkImageView = UIImageView()
-                checkImageView.translatesAutoresizingMaskIntoConstraints = false
-                checkImageView.contentMode = .scaleAspectFit
-                checkImageView.tintColor = BearyColors.bg
-                checkImageView.image = BearyIconImages.image(named: "icon_check", pointSize: 14)
+                let checkImageView = BearyIconImageView.make(
+                    image: BearyIconImages.image(named: "icon_check", pointSize: 14),
+                    tintColor: BearyColors.bg)
                 checkView.addSubview(checkImageView)
                 rowButton.addSubview(checkView)
                 NSLayoutConstraint.activate([

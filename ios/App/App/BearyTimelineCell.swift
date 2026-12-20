@@ -126,10 +126,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// meta 行天气图标（2026-12-11 Li 定：天气回 meta 行、跟在时间后面；
     /// 底层静态 icon_wx_* 图作回退，上面盖彩色 Lottie 层）。
     private let metaWeatherIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.tintColor = BearyColors.gray
-        v.contentMode = .scaleAspectFit
+        let v = BearyIconImageView.make()
         // 组显隐由外层 metaWeatherStack 管；只有气温、无图标时图标单独藏、不占宽。
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -236,11 +233,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// 置顶标识行（卡片最上方，卡片同款）：官方 icon_pin 15（模板图＋deepOrangeText tint）
     /// ＋ 12 semibold 文案“置顶”；非置顶整组隐藏，不留空行（UIStackView 自动塌掉）。
     private let pinIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
-        v.tintColor = BearyColors.deepOrangeText
-        v.contentMode = .scaleAspectFit
+        let v = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_pin", pointSize: 15),
+            tintColor: BearyColors.deepOrangeText)
         // 固定 15 框＋高抗拉：横向栈的 slack 只许 spacer 吃，图标框
         // 不被 fill 撑宽（撑宽时图钉居中漂到行中、与「置顶」分家）。
         v.widthAnchor.constraint(equalToConstant: 15).isActive = true
@@ -298,12 +293,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// 上锁标识（2026-12-11 日记上锁）：时间行时间字右侧的小锁，包内现成
     /// icon_lock，13pt 灰；configure 按锁态显隐，复用时随 metaStack 全清。
     private let lockIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
-        v.tintColor = BearyColors.gray
-        v.contentMode = .scaleAspectFit
-        v.isHidden = true
+        let v = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_lock", pointSize: 13),
+            isHidden: true)
         v.accessibilityLabel = NSLocalizedString("diary.locked.accessibility_label", comment: "")
         return v
     }()

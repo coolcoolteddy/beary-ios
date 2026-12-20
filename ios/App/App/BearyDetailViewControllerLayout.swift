@@ -420,18 +420,14 @@ extension BearyDetailViewController {
             contentStack.addArrangedSubview(sizeLabel)
             row.addArrangedSubview(contentStack)
             if isAuthor {
-                let removeButton = UIButton(type: .system)
-                removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
-                removeButton.tintColor = BearyColors.gray
-                removeButton.accessibilityLabel = String(
-                    format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
-                    item.fileName
-                )
+                let removeButton = BearyButton.smallIconButton(
+                    iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
+                    accessibilityLabel: String(
+                        format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
+                        item.fileName
+                    ))
                 removeButton.tag = index
                 removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
-                removeButton.translatesAutoresizingMaskIntoConstraints = false
-                removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-                removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
                 row.addArrangedSubview(removeButton)
             }
             detailAttachmentRowsStack.addArrangedSubview(row)

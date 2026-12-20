@@ -504,12 +504,9 @@ class BearyProfileViewController: UIViewController {
     /// 独立留话行行尾 chevron（官方 icon_chevron_right，与地图行同款）；
     /// 卡内留话形态隐藏，独立行形态显示。
     let pastSelfEntryChevronView: UIImageView = {
-        let imageView = UIImageView()
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.image = BearyIconImages.image(named: "icon_chevron_right", pointSize: 16)
-        imageView.tintColor = BearyColors.gray
-        imageView.contentMode = .scaleAspectFit
-        imageView.isHidden = true
+        let imageView = BearyIconImageView.make(
+            image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16),
+            isHidden: true)
         NSLayoutConstraint.activate([
             imageView.widthAnchor.constraint(equalToConstant: 16),
             imageView.heightAnchor.constraint(equalToConstant: 16),
@@ -570,16 +567,9 @@ class BearyProfileViewController: UIViewController {
     /// 与编辑器草稿“已保存”状态组同口径）；文案只留文字，不再拼“✓”。
     /// 资产缺失时图标隐藏，状态行只剩文案，不留空位。
     let pastSelfWaitingStatusIconView: UIImageView = {
-        let imageView = UIImageView()
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFit
-        imageView.tintColor = BearyColors.ink
-        if let check = BearyIconImages.image(named: "icon_check", pointSize: 15) {
-            imageView.image = check
-        } else {
-            imageView.isHidden = true
-        }
-        return imageView
+        let check = BearyIconImages.image(named: "icon_check", pointSize: 15)
+        return BearyIconImageView.make(
+            image: check, tintColor: BearyColors.ink, isHidden: check == nil)
     }()
     let pastSelfWaitingStatusRow: UIStackView = {
         let stackValue = UIStackView()
@@ -847,14 +837,9 @@ class BearyProfileViewController: UIViewController {
         return viewValue
     }()
 
-    let mapEntryIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyLocationIcon.image(pointSize: 20)
-        v.tintColor = BearyColors.ink
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
+    let mapEntryIconView: UIImageView = BearyIconImageView.make(
+        image: BearyLocationIcon.image(pointSize: 20),
+        tintColor: BearyColors.ink)
 
     let mapEntryLabel: UILabel = {
         let lb = UILabel()

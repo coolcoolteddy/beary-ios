@@ -250,11 +250,9 @@ class BearyEditProfileViewController: UIViewController {
         badge.layer.cornerRadius = 13.5
         badge.clipsToBounds = true
         badge.isUserInteractionEnabled = false
-        let icon = UIImageView()
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.image = BearyIconImages.image(named: "icon_camera", pointSize: 14)
-        icon.tintColor = BearyColors.bg
-        icon.contentMode = .scaleAspectFit
+        let icon = BearyIconImageView.make(
+            image: BearyIconImages.image(named: "icon_camera", pointSize: 14),
+            tintColor: BearyColors.bg)
         badge.addSubview(icon)
         NSLayoutConstraint.activate([
             icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
