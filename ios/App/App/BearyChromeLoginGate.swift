@@ -24,19 +24,34 @@ extension BearyChromeViewController {
     /// 是目标态而非飞行态，toast 至多一瞬偏高／偏低，不会被挡。
     /// 调用方（BearyToast）只在容器页是 Chrome 子页时调本方法；模态页
     /// 的 parent 链到不了 Chrome，走 -32 回落，不读这里。
-    func toastObstructionTop(in container: UIView) -> CGFloat? {
-        guard let chromeWindow = view.window, container.window === chromeWindow else { return nil }
-        let candidates: [UIView?] = [bottomTabBar]
-        for candidate in candidates {
-            guard let chromeView = candidate,
-                  chromeView.isUserInteractionEnabled,
-                  chromeView.alpha > 0,
-                  chromeView.bounds.width > 0,
-                  chromeView.bounds.height > 0 else { continue }
-            return chromeView.convert(chromeView.bounds, to: container).minY
+    /// includingHiddenBar 只给发布 pill 保留栏位：栏藏起（alpha 0＋
+    /// 下移 transform）时按栏的 layout 顶沿算（center／bounds 不受
+    /// transform 影响），pill 悬在栏将回到的位置上方；toast／撤销条
+    /// 传 false，栏不可见即回 nil 落 -32，与旧行为一致。
+    func toastObstructionTop(in container: UIView, includingHiddenBar: Bool = false) -> CGFloat? {
+        guard let chromeWindow = view.window, container.window === chromeWindow,
+              let bar = bottomTabBar, let barSuperview = bar.superview,
+              bar.bounds.width > 0, bar.bounds.height > 0 else { return nil }
+        if includingHiddenBar {
+            let layoutTop = CGPoint(x: 0, y: bar.center.y - bar.bounds.height / 2)
+            return container.convert(layoutTop, from: barSuperview).y
                 + BearyChromeMetrics.bottomBarCapsuleInset
         }
-        return nil
+        guard bar.isUserInteractionEnabled, bar.alpha > 0 else { return nil }
+        return bar.convert(bar.bounds, to: container).minY
+            + BearyChromeMetrics.bottomBarCapsuleInset
+    }
+
+    /// 发布 pill 保留栏位的几何回落：栏在但几何暂不可得（无
+    /// window／未布局）时按栏指标算落点——胶囊底距安全区
+    /// tightGap、胶囊高为框高减两倍内缩、pill 底在胶囊顶上 12，
+    /// 与旧固定常数同值，底栏几何变时自动跟。栏未建回 nil，
+    /// 调用方落 -32，与旧存在性判断回落一致。
+    func floatingReserveBottomConstant() -> CGFloat? {
+        guard bottomTabBar != nil else { return nil }
+        let capsuleHeight = BearyChromeMetrics.bottomBarHeight
+            - BearyChromeMetrics.bottomBarCapsuleInset * 2
+        return -(BearySpace.tightGap + capsuleHeight + 12)
     }
 
     /// Toast 右端避让右下 ＋钮用：＋钮可见时回 container 右缘到
@@ -54,14 +69,6 @@ extension BearyChromeViewController {
         guard fabFrame.minX > container.bounds.width / 2 else { return nil }
         let inset = container.bounds.width - fabFrame.minX + BearySpace.sm
         return inset > 20 ? inset : nil
-    }
-
-    /// 发布 pill 的底锚：底栏顶沿的 layout 锚点（2026-11-14 盖底栏修；FAB 已取消，
-    /// 只锚底栏）。锚点是 layout 位置，不受藏栏 transform 影响——栏藏起时锚点
-    /// 仍在栏将回到的位置上，pill 永远悬在栏上方 12pt。底栏未建好时返回 nil，
-    /// 调用方回落旧的安全区常数。
-    func publishPillObstructionTopAnchor() -> NSLayoutYAxisAnchor? {
-        return bottomTabBar?.topAnchor
     }
 
     func wireProfileVC(_ vc: BearyProfileViewController) {
