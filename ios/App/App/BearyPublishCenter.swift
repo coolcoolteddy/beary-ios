@@ -872,10 +872,15 @@ final class BearyPublishCenter {
         // 先搬才不会把刚发布的附件当孤儿清掉（见 BearyDraftFiles.delete）。
         // 搬运在主线程同步做（同盘 moveItem，不堵）、且在删草稿派发之前，
         // 删草稿是异步派发，不存在先删后搬的竞态。
+        var attachmentMoveFailed = false
         if !snapshot.attachments.isEmpty {
-            BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: snapshot.accountId)
+            attachmentMoveFailed = !BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: snapshot.accountId).isEmpty
         }
-        if let draftIdValue = snapshot.draftId {
+        // 附件搬运失败保留草稿（14 L1）：日记已发布，草稿留
+        // 草稿箱可找回附件字节，不删草稿清掉唯一副本。
+        if attachmentMoveFailed {
+            // 不删草稿与本地图，其余成功收尾照常。
+        } else if let draftIdValue = snapshot.draftId {
             BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: snapshot.accountId) { deleted in
                 guard deleted else { return }
                 BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
