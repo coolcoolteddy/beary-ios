@@ -172,8 +172,7 @@ enum BearySnapshotCache {
             var record: Record?
             if let url = fileURL(accountId: accountId, entryId: entryId),
                let data = try? Data(contentsOf: url) {
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoder = BearyJSON.decoder
                 record = try? decoder.decode(Record.self, from: data)
             }
             let result = capturedGeneration == generation(for: accountId) ? record : nil
@@ -187,8 +186,7 @@ enum BearySnapshotCache {
         ioQueue.async {
             guard capturedGeneration == generation(for: accountId),
                   let url = fileURL(accountId: accountId, entryId: entryId) else { return }
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let encoder = BearyJSON.encoder
             // D23：高版本快照文件只读不写；落盘带 schemaVersion。
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
@@ -221,8 +219,7 @@ enum BearySnapshotCache {
                 // 文件在却读不出／解不出：不按空记录覆盖写回丢原
                 // 快照与待同步账，本次不生成。
                 guard let data = try? Data(contentsOf: url) else { return }
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoder = BearyJSON.decoder
                 guard let existing = try? decoder.decode(Record.self, from: data)
                 else { return }
                 record = existing
@@ -245,8 +242,7 @@ enum BearySnapshotCache {
             snapshot.starred = 0
             record.snapshots = pruned([snapshot] + sorted, nowMs: nowMs)
             record.savedAt = Date().timeIntervalSince1970
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let encoder = BearyJSON.encoder
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
             try? FileManager.default.createDirectory(
@@ -271,8 +267,7 @@ enum BearySnapshotCache {
             var result: [(entryId: String, record: Record)] = []
             for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(".json") {
                 guard let data = try? Data(contentsOf: base.appendingPathComponent(name)) else { continue }
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoder = BearyJSON.decoder
                 guard let record = try? decoder.decode(Record.self, from: data),
                       let entryId = record.snapshots.compactMap({ $0.entryId }).first,
                       !entryId.isEmpty else { continue }
@@ -302,8 +297,7 @@ enum BearySnapshotCache {
                 // 文件在却读不出／解不出：不按空记录覆盖写回丢原
                 // 数据，直接失败（调用方计未恢复）。
                 guard let data = try? Data(contentsOf: url) else { return -1 }
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoder = BearyJSON.decoder
                 guard let existing = try? decoder.decode(Record.self, from: data)
                 else { return -1 }
                 record = existing
@@ -378,8 +372,7 @@ enum BearySnapshotCache {
             record.snapshots = pruned(merged, nowMs: nowMs)
                 .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             record.savedAt = Date().timeIntervalSince1970
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let encoder = BearyJSON.encoder
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return -1 }
             do {

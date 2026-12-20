@@ -593,8 +593,7 @@ enum BearyTranscriptService {
             // 登录态走共享 cookie 存储（与 BearyAPI 同口径）。
             let (responseData, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let decoder = BearyJSON.decoder
             let decoded = try? decoder.decode(TranscribeResponse.self, from: responseData)
             if let remainingSec = decoded?.quota?.remainingSec {
                 // 服务端按秒回剩余量；向下取整成分钟给预判，不假放行。
