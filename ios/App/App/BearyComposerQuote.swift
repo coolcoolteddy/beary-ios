@@ -665,12 +665,14 @@ extension BearyComposerViewController {
             let all = cachedAll ?? (BearyEntrySyncStore.loadReadableEntries(
                 accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [])
                 .filter { $0.isContentVisible && $0.id != selfId }
-            // 过滤与高亮同口径（大小写＋去音符）；显式新到旧排序，
-            // 不依赖加载序（07 一般 8／轻微 12）。
+            // 标题／正文／标签同口径命中（过滤与高亮同为大小写＋去音符，
+            // 搜得到就高亮得到）；标签命中在行内显标签名，见
+            // renderQuotePanelRows。显式新到旧排序，不依赖加载序。
             let hits = all.filter { entry in
-                [(entry.title ?? ""), (entry.content ?? "")].contains {
-                    $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                }
+                let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+                return (entry.title ?? "").range(of: query, options: options) != nil
+                    || (entry.content ?? "").range(of: query, options: options) != nil
+                    || (entry.tags ?? []).contains { $0.range(of: query, options: options) != nil }
             }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             DispatchQueue.main.async {
                 guard let self = self, seq == self.quotePanelSeq,
@@ -896,7 +898,11 @@ extension BearyComposerViewController {
             // 非倒计时）；私密与公开行此前无 pill，现按真实可见性补齐三态。
             let contentLabel = UILabel()
             contentLabel.translatesAutoresizingMaskIntoConstraints = false
-            contentLabel.numberOfLines = 0
+            // 5A 搜索行摘录：有词时正文最多 3 行、命中段居中摘录
+            // （BearySearchSnippet 与主搜索同口径）；最近列表仍全文。
+            let isSearchRow = !quotePanelSearchQuery.isEmpty
+            contentLabel.numberOfLines = isSearchRow ? 3 : 0
+            contentLabel.lineBreakMode = isSearchRow ? .byTruncatingTail : .byWordWrapping
             contentLabel.font = BearyDynamicType.diaryBodyFont()
             contentLabel.textColor = BearyColors.ink
             let panelParagraph = NSMutableParagraphStyle()
@@ -905,17 +911,50 @@ extension BearyComposerViewController {
             // [mood:xxx] 记号，行里直接露出原文；改走卡片／详情同款共享解析器
             // BearyText.inlineAttributedText，记号转回小熊表情（节日款走 Lottie
             // 静态帧，GIF 记号按本篇 images 找回 key、首帧占位由覆盖层播动画）。
-            contentLabel.attributedText = quotePanelHighlighted(BearyText.inlineAttributedText(from: entry.content ?? "", font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images))
+            let rowContent = isSearchRow
+                ? BearySearchSnippet.snippet(for: entry.content ?? "", query: quotePanelSearchQuery, limit: 90, context: 42)
+                : (entry.content ?? "")
+            contentLabel.attributedText = quotePanelHighlighted(BearyText.inlineAttributedText(from: rowContent, font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images))
             // 引用行正文内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
             let quoteRowGIFOverlay = BearyInlineGIFOverlay()
             quoteRowGIFOverlay.attach(to: contentLabel, gifKeys: entry.images ?? [])
             quotePanelRowGIFOverlays[ObjectIdentifier(rowButton)] = quoteRowGIFOverlay
+            // 5A 标签命中显标签名：只显命中的标签（#名，命中段橙字），
+            // 不可交互，点按透传行钮选引用。
+            let matchedTags = isSearchRow
+                ? (entry.tags ?? []).filter {
+                    $0.range(of: quotePanelSearchQuery, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                  }
+                : []
+            var matchedTagsLabel: UILabel?
+            if !matchedTags.isEmpty {
+                let tagLabel = UILabel()
+                tagLabel.translatesAutoresizingMaskIntoConstraints = false
+                tagLabel.font = BearyDynamicType.secondaryFont()
+                tagLabel.adjustsFontForContentSizeCategory = true
+                tagLabel.textColor = BearyColors.gray
+                tagLabel.numberOfLines = 1
+                tagLabel.lineBreakMode = .byTruncatingTail
+                tagLabel.isUserInteractionEnabled = false
+                tagLabel.attributedText = quotePanelHighlighted(NSAttributedString(
+                    string: matchedTags.map { "#\($0)" }.joined(separator: "  "),
+                    attributes: [.font: BearyDynamicType.secondaryFont(), .foregroundColor: BearyColors.gray]))
+                matchedTagsLabel = tagLabel
+            }
             let separator = BearyDividerView.make()
             // 112：同头行 stack——普通 UIView 默认可交互，2pt 分隔线带会截留点按；
             // 行内唯一点按目标是选引用，分隔线不可交互，点按透传行钮。
             separator.isUserInteractionEnabled = false
             rowButton.addSubview(headerStack)
             rowButton.addSubview(contentLabel)
+            if let matchedTagsLabel {
+                rowButton.addSubview(matchedTagsLabel)
+                NSLayoutConstraint.activate([
+                    matchedTagsLabel.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: BearySpace.xs),
+                    matchedTagsLabel.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
+                    matchedTagsLabel.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: isSelectedRow ? -48 : -16),
+                ])
+            }
             // 22:44 引用闪退真因：separator 此前只创建未挂载，约束却锚向 rowButton 子树，
             // 无公共祖先致 activate 在首行当场抛错（与条目内容、Plus、天气、图片全无关）；
             // 必须先挂载再激活，否则每渲染必崩。
@@ -943,7 +982,7 @@ extension BearyComposerViewController {
                     checkImageView.centerYAnchor.constraint(equalTo: checkView.centerYAnchor),
                 ])
             }
-            var lastBottomAnchor: NSLayoutYAxisAnchor = contentLabel.bottomAnchor
+            var lastBottomAnchor: NSLayoutYAxisAnchor = matchedTagsLabel?.bottomAnchor ?? contentLabel.bottomAnchor
             var lastBottomConstant: CGFloat = 14
             let entryImages = entry.images ?? []
             if !entryImages.isEmpty {
@@ -984,7 +1023,7 @@ extension BearyComposerViewController {
                     imageView.heightAnchor.constraint(equalToConstant: 118).isActive = true
                 }
                 NSLayoutConstraint.activate([
-                    imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: BearySpace.compactInset),
+                    imagesScrollView.topAnchor.constraint(equalTo: matchedTagsLabel?.bottomAnchor ?? contentLabel.bottomAnchor, constant: BearySpace.compactInset),
                     imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                     imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -16),
                     imagesScrollView.heightAnchor.constraint(equalToConstant: 118),
@@ -1070,6 +1109,7 @@ extension BearyComposerViewController {
             || old.images != new.images
             || old.imgDims != new.imgDims
             || old.weather != new.weather
+            || old.tags != new.tags
             || old.createdAt != new.createdAt
             || old.visibility != new.visibility
             || old.isPublic != new.isPublic
@@ -1177,6 +1217,14 @@ extension BearyComposerViewController {
         if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
             let flattened = content.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
             parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
+        }
+        if !quotePanelSearchQuery.isEmpty {
+            let matchedTags = (entry.tags ?? []).filter {
+                $0.range(of: quotePanelSearchQuery, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+            if !matchedTags.isEmpty {
+                parts.append(matchedTags.map { "#\($0)" }.joined(separator: " "))
+            }
         }
         if imageCount > 0 {
             parts.append(NSString.localizedStringWithFormat(NSLocalizedString("composer.quote.image_count", comment: "") as NSString, imageCount) as String)
