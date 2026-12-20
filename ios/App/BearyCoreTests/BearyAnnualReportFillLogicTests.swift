@@ -160,6 +160,23 @@ final class BearyAnnualReportFillLogicTests: XCTestCase {
                        [Int](repeating: 0, count: 7))
     }
 
+    // MARK: - 入口季节
+
+    func testSeasonYearBoundaries() {
+        let calendar = beijingCalendar()
+        func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+        }
+        // 12 月 1 日至次年 1 月 31 日可见：12 月指当年，1 月指上年。
+        XCTAssertNil(AnnualReportFillLogic.seasonYear(now: date(2026, 11, 30), calendar: calendar))
+        XCTAssertEqual(AnnualReportFillLogic.seasonYear(now: date(2026, 12, 1), calendar: calendar), 2026)
+        XCTAssertEqual(AnnualReportFillLogic.seasonYear(now: date(2026, 12, 31), calendar: calendar), 2026)
+        XCTAssertEqual(AnnualReportFillLogic.seasonYear(now: date(2027, 1, 1), calendar: calendar), 2026)
+        XCTAssertEqual(AnnualReportFillLogic.seasonYear(now: date(2027, 1, 31), calendar: calendar), 2026)
+        XCTAssertNil(AnnualReportFillLogic.seasonYear(now: date(2027, 2, 1), calendar: calendar))
+        XCTAssertNil(AnnualReportFillLogic.seasonYear(now: date(2026, 6, 15), calendar: calendar))
+    }
+
     func testMostFrequentNightHourTieAndEmpty() {
         var hours = [Int](repeating: 0, count: 24)
         hours[22] = 9

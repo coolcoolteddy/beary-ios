@@ -112,6 +112,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 词汇指纹在途代次：每次 render / 切年即 +1；过期回调（旧年）到达时凭此丢弃。
     private var contentWidthCap: NSLayoutConstraint?
+    /// 标题右避让两态：胶囊在时避胶囊，胶囊藏时避顶栏边（不占位）。
+    private var titleTrailingToCapsule: NSLayoutConstraint?
+    private var titleTrailingToEdge: NSLayoutConstraint?
     private var contentColumnIsWide = false
     private var wordprintRequest = 0
     /// 词汇指纹加载／失败占位（审查 G16 L13）：两节加载中先显「正在统计…」，不再直接
@@ -192,7 +195,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 年度报告入口（Li 2026-12-13 定 v3）：回顾页不再单独一块，
     /// 改本页右上角液态玻璃胶囊；只本人可见（与原入口卡同口径，
-    /// 无 Plus 门），点按按当前选中年进全屏故事式年度报告。
+    /// 无 Plus 门）。季节（2026-12-20 Li 定）：12 月 1 日至次年
+    /// 1 月 31 日可见，12 月进当年报告（算到今天）、1 月进上年
+    /// 全年；其余月份隐藏不占位。开发者模式强开时按当前选中年进。
     private let annualReportButton: BearyGlassButton = {
         let button = BearyGlassButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -261,6 +266,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        updateAnnualReportEntry()
         let gate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         if let last = lastRenderedPlusGate, last != gate {
             render()
@@ -328,8 +334,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         topBar.addSubview(switcherStack)
         // 年份切换器挪左上角（Li 2026-12-13 定 v3）：右上角让给
         // 年度报告玻璃胶囊。胶囊视觉高 36、热区由 BearyHit44Button
-        // 扩到 44；只本人可见，非本人整钮隐藏不占位。
-        annualReportButton.isHidden = !isOwnFlag
+        // 扩到 44；只本人且在季节内（或开发者强开）可见，
+        // 其余整钮隐藏不占位（显隐与标题避让见 updateAnnualReportEntry）。
         annualReportButton.addTarget(self, action: #selector(annualReportTapped), for: .touchUpInside)
         topBar.addSubview(annualReportButton)
         NSLayoutConstraint.activate([
@@ -346,24 +352,76 @@ final class BearyYearReviewFancyViewController: UIViewController {
             annualReportButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: switcherStack.trailingAnchor, constant: BearySpace.sm),
         ])
-        // 非本人胶囊隐藏：标题右避让改对顶栏边，不被隐藏钮占位挤窄。
-        if isOwnFlag {
-            titleLabel.trailingAnchor.constraint(
-                lessThanOrEqualTo: annualReportButton.leadingAnchor, constant: -BearySpace.sm).isActive = true
-        } else {
-            titleLabel.trailingAnchor.constraint(
-                lessThanOrEqualTo: topBar.trailingAnchor, constant: -BearySpace.lg).isActive = true
-        }
+        // 胶囊藏时标题右避让改对顶栏边，不被隐藏钮占位挤窄；
+        // 两态约束都建好，updateAnnualReportEntry 按显隐切换。
+        titleTrailingToCapsule = titleLabel.trailingAnchor.constraint(
+            lessThanOrEqualTo: annualReportButton.leadingAnchor, constant: -BearySpace.sm)
+        titleTrailingToEdge = titleLabel.trailingAnchor.constraint(
+            lessThanOrEqualTo: topBar.trailingAnchor, constant: -BearySpace.lg)
+        updateAnnualReportEntry()
     }
 
-    /// 年度报告：按当前选中年进全屏故事式年度报告（只本人；免费前 4 页、
+    /// 年度报告入口指向的年份；nil = 入口隐藏。
+    /// 开发者强开（开发者模式开着且强开开关开）按当前选中年；
+    /// 季节内按季节年（12 月当年、1 月上年），与当前选中年无关，
+    /// 切年看往年回顾时胶囊仍进当季报告。指向年无篇时隐藏，
+    /// 不留点不开的死入口（12 月只算到今天，未来日期篇不算）。
+    private func annualReportTargetYear(now: Date = Date()) -> Int? {
+        guard isOwnFlag else { return nil }
+        if BearyDeveloperMode.shared.isEnabled,
+           BearyDevPreviewState.annualReportForcePreview {
+            // 强开按选中年全年（假日记含未来日期，不截）；选中年无篇隐藏。
+            let hasEntry = filteredEntries.contains { entry in
+                guard let createdAt = entry.createdAt else { return false }
+                return entry.diaryCalendar.component(
+                    .year, from: Date(millisecondsSince1970: createdAt)) == selectedYear
+            }
+            return hasEntry ? selectedYear : nil
+        }
+        guard let seasonYear = AnnualReportFillLogic.seasonYear(
+            now: now, calendar: BearyBeijingDay.deviceCalendar) else { return nil }
+        let hasEntry = filteredEntries.contains { entry in
+            guard let createdAt = entry.createdAt else { return false }
+            let date = Date(millisecondsSince1970: createdAt)
+            guard entry.diaryCalendar.component(.year, from: date) == seasonYear else { return false }
+            // 12 月当年只算到今天；1 月上年已是全年，不截。
+            return seasonYear < BearyBeijingDay.deviceCalendar.component(.year, from: now)
+                || date <= now
+        }
+        return hasEntry ? seasonYear : nil
+    }
+
+    /// 按季节／强开刷新胶囊显隐与标题右避让（原位置不变，
+    /// 藏时不占位）。setupTopBar 与 viewWillAppear 各调一次，
+    /// 跨 12 月 1 日／2 月 1 日或改强开开关后回本页即对齐。
+    private func updateAnnualReportEntry() {
+        let visible = annualReportTargetYear() != nil
+        annualReportButton.isHidden = !visible
+        titleTrailingToCapsule?.isActive = visible
+        titleTrailingToEdge?.isActive = !visible
+    }
+
+    /// 年度报告：按入口指向年进全屏故事式年度报告（只本人；免费前 4 页、
     /// 第 5 页起模糊，完整版归 Plus，门在报告页内统一判；语料已是
-    /// visibleEntries 过滤后的本人可见集）。选中年无篇时不打开
-    /// （切换器只给有篇年，正常走不到，仅兜底）。
+    /// visibleEntries 过滤后的本人可见集）。12 月当年只算到今天：
+    /// 未来日期篇不进报告；1 月上年与开发者强开的选中年算全年。
+    /// 指向年无篇时不打开（入口已按此隐藏，仅兜底）。
     @objc private func annualReportTapped() {
-        guard isOwnFlag, presentedViewController == nil else { return }
+        let now = Date()
+        guard presentedViewController == nil,
+              let targetYear = annualReportTargetYear(now: now) else { return }
+        let devForced = BearyDeveloperMode.shared.isEnabled
+            && BearyDevPreviewState.annualReportForcePreview
+        let isCurrentYearSeason = !devForced
+            && targetYear == BearyBeijingDay.deviceCalendar.component(.year, from: now)
+        let reportEntries = isCurrentYearSeason
+            ? filteredEntries.filter { entry in
+                guard let createdAt = entry.createdAt else { return false }
+                return Date(millisecondsSince1970: createdAt) <= now
+            }
+            : filteredEntries
         let yearEntries = BearyProfilePersonalLogic.yearEntries(
-            entries: filteredEntries, year: selectedYear, calendar: reviewCalendar)
+            entries: reportEntries, year: targetYear, calendar: reviewCalendar)
         guard !yearEntries.isEmpty else { return }
         let accountKey: String
         if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
@@ -371,8 +429,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         } else {
             accountKey = "own:unknown"
         }
-        let data = AnnualReportData(entries: filteredEntries, year: selectedYear)
-        let report = BearyAnnualReportViewController(data: data, entries: filteredEntries, accountKey: accountKey)
+        let data = AnnualReportData(entries: reportEntries, year: targetYear)
+        let report = BearyAnnualReportViewController(data: data, entries: reportEntries, accountKey: accountKey)
         report.modalPresentationStyle = .fullScreen
         present(report, animated: BearyMotion.animated(true), completion: nil)
     }

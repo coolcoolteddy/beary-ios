@@ -196,6 +196,22 @@ enum AnnualReportFillLogic {
         return counts
     }
 
+    // MARK: - 入口季节
+
+    /// 年度报告入口季节（2026-12-20 Li 定）：12 月 1 日至次年 1 月 31 日
+    /// 入口可见，其余月份隐藏不占位。返回入口指向的报告年份：
+    /// 12 月为当年（算到今天），次年 1 月为上年（全年）；不在季节内 nil。
+    /// 日历由调用方定（入口显隐走查看设备时区，与那年今日同口径）。
+    static func seasonYear(now: Date, calendar: Calendar) -> Int? {
+        let parts = calendar.dateComponents([.year, .month], from: now)
+        guard let year = parts.year, let month = parts.month else { return nil }
+        switch month {
+        case 12: return year
+        case 1: return year - 1
+        default: return nil
+        }
+    }
+
     /// 夜里最常写的时段：21→22→23→0→1→2→3→4 顺序取最大，平手取较早时段。
     /// hourCounts 须为 24 项；全零或长度不对 nil。
     static func mostFrequentNightHour(hourCounts: [Int]) -> (hour: Int, count: Int)? {
