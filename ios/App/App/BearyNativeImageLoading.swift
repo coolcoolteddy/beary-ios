@@ -110,6 +110,18 @@ enum BearyImageURLs {
         return h == "teddyhn.com" || h.hasSuffix(".teddyhn.com")
     }
 
+    /// 数据驱动媒体 URL 共享白名单（16 主要3）：条目里的
+    /// videoUrl/videoPosterUrl 是同步数据、不可信，此前卡片/
+    /// 详情/导出直连任意 host 下载。只认 https＋本站 host，
+    /// 与图片入口/重定向守门同口径；不合回 nil，调用方显
+    /// 占位/跳过，不发请求。
+    static func allowedMediaURL(_ string: String?) -> URL? {
+        guard let string, let url = URL(string: string),
+              url.scheme?.lowercased() == "https",
+              isAllowedImageHost(url.host) else { return nil }
+        return url
+    }
+
     /// 日记图：key 是 R2 key（含 /）；thumb=true 取 key+'_t' 缩略图。
     static func imageURL(key: String, thumb: Bool) -> URL? {
         let full = thumb ? (key + "_t") : key
@@ -503,7 +515,9 @@ enum BearyOwnMediaStore {
     /// 已落盘／在途不重复下；失败不留半截文件，下次渲染再试（签名
     /// 已过期时由播放失败路径重拉条目换新签名，见视频视图）。
     static func persistVideo(videoKey: String, remoteURL: URL, accountId: Int?) {
-        guard let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
+        // 中央门（16 主要3）：调用方漏检也下载不了站外地址。
+        guard BearyImageURLs.allowedMediaURL(remoteURL.absoluteString) != nil,
+              let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
               videoFileURL(videoKey: videoKey, accountId: accountId) == nil,
               let dest = fileURL(key: videoKey, thumb: false, accountId: accountId) else { return }
         let flightKey = "\(accountId)|\(videoKey)"

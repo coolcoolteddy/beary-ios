@@ -307,8 +307,10 @@ enum BearyLocationDisplayNames {
     }
 
     private static func diskURL(accountId: Int) -> URL? {
+        // 按账号分桶（16 一般9）：此前参数被忽略、恒写 -1 文件，
+        // 精确坐标作键的地名缓存跨账号共享，注释口径与实现不符。
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("beary_geocode_cache_-1.json")
+            .appendingPathComponent("beary_geocode_cache_\(accountId).json")
     }
 
     /// 按当前账号桶载入落盘缓存（调用方须在主线程，与本枚举既有口径
