@@ -37,17 +37,21 @@ enum BearyPlusGate {
     /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
     static let openAllFeaturesForLaunch = false
 
-    /// 测试版判定：渠道非 appstore（beta／缺失，本地／模拟器／侧载）即测试版；
-    /// 渠道 appstore 是 App Store 分发链路、同一构建先经 ASC 上 TestFlight 再上
-    /// 商店（二进制不变，2026-12-19 渠道断言口径），光看渠道分不出 TF 与商店版——
-    /// 150 包因此把 TF 判成商店版、开发者模式入口恒关（2026-12-20 Li 真机反馈）。
-    /// appstore 渠道再看收据：TF 的收据是 sandboxReceipt，商店版是 receipt。
-    /// 渠道由构建配置注入、不要手改 Info.plist；打包后
-    /// tools/check-distribution-channel.py 断言产物渠道，不符打包直接失败。
+    /// 测试版判定（fail-closed，2026-12-20 专家审计第 7 组
+    /// ＋同日 TF 收据判定合并）：显式 beta（本地／模拟器／
+    /// 侧载）即测试版；appstore 是 App Store 分发链路、同一
+    /// 构建先经 ASC 上 TestFlight 再上商店（二进制不变），
+    /// 光看渠道分不出 TF 与商店版——150 包因此把 TF 判成
+    /// 商店版、开发者模式入口恒关（Li 真机反馈），故
+    /// appstore 再看收据：sandboxReceipt 是 TF、receipt
+    /// 是商店版。缺失／拼错／未展开一律商店版，漏注入的
+    /// 商店包不带开发者模式与 Plus 本机解锁。渠道由构建
+    /// 配置注入、不要手改 Info.plist；打包后
+    /// tools/check-distribution-channel.py 断言产物渠道，
+    /// 不符打包直接失败。判定本体在
+    /// BearyDistributionChannel（进单测 target 钉口径）。
     static var isTestFlight: Bool {
-        let channel = Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String
-        if channel != "appstore" { return true }
-        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        BearyDistributionChannel.isCurrentTestFlight
     }
 
     /// 真实 Plus（三态）：true 已确认是 Plus；false 已确认不是；

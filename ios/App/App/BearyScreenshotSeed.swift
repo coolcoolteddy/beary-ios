@@ -9,17 +9,18 @@ import UIKit
 /// 种子账号是本地假账号（id 90001），不走 demo 账号、不碰真实登录、不发
 /// 任何网络请求：网络模拟切 `.offline`，全部页面只读本地种子缓存。
 /// 每个 UI 测试启动一次 App 进程，种子每次重写（幂等）。
+///
+/// 整文件只进 DEBUG（2026-12-20 专家审计 15 主要 5）：假账号
+/// 会话＋清 cookie 的种子不进 TestFlight／商店包；截图测试跑
+/// Debug 构建，不受影响。调用点（SceneDelegate／ChromePages）
+/// 同样以 #if DEBUG 包裹。
 enum BearyScreenshotPage: String {
     case timeline
     case login
-    case dmList
-    case dmChat
     case detail
     case tag
     case profile
     // r6：Li 2026-12-04 15:49 追加——所有页都截。新增页按页名排。
-    case notif
-    case friends
     case search
     case settings
     case plus
@@ -28,17 +29,13 @@ enum BearyScreenshotPage: String {
     case draftbox
     case editprofile
     case userprofile
-    case blindbox
     case yearreview
     case map
     case wishwall
     case feedback
     case plusbenefits
     case snapshotlist
-    case dmphotopicker
     case profilephotos
-    case profilesetup
-    case letter
     case tagpicker
     case devmode
     case settingsDevices
@@ -50,6 +47,7 @@ enum BearyScreenshotPage: String {
     case settingsNotif
 }
 
+#if DEBUG
 enum BearyScreenshotSeed {
     static let seedUserId = 90001
     static let seedToken = "screenshot-seed-token"
@@ -390,3 +388,10 @@ enum BearyScreenshotSeed {
         seedDiagnosis = "cleared current=\(SessionManager.shared.currentUser?.id ?? -1)"
     }
 }
+#else
+/// Release 桩：种子本体不进生产包，各页只读 isSeedEnabled 恒
+/// false（时间线／标签页的种子跳过分支在生产恒不触发）。
+enum BearyScreenshotSeed {
+    static var isSeedEnabled: Bool { false }
+}
+#endif

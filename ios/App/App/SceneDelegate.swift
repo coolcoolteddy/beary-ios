@@ -72,7 +72,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 里按 currentUser 定桶，种子晚到一步首载就按游客走了，之后 /me 成功
         // 也不重载（见 BearyScreenshotSeed.prepareIfNeeded）；导航仍在建窗后
         // 由 applyIfNeeded 负责。无参数时 prepareIfNeeded 直接返回，生产不动。
+        #if DEBUG
         BearyScreenshotSeed.prepareIfNeeded()
+        #endif
         window?.rootViewController = BearyChromeViewController()
         window?.makeKeyAndVisible()
         // D22 指纹门：换 Apple ID／删 iCloud 数据检出时弹确认
@@ -104,9 +106,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         }
         // 截图测试种子（仅 -BearyScreenshotPage 启动参数在位时生效）：
         // 离线种子数据＋测试导航；无参数时生产行为一字不动。
+        #if DEBUG
         if let chrome = window?.rootViewController as? BearyChromeViewController {
             BearyScreenshotSeed.applyIfNeeded(chrome: chrome)
         }
+        #endif
         // 本地墓碑传播重试＋旧 PendingDelete 迁移（批1止血支3）：
         // 迁移写完墓碑后的界面清理走 Chrome 的 cleanupResumedDelete
         // （本方法是 SceneDelegate 的，清理 helper 在 Chrome 上，

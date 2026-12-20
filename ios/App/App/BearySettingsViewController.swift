@@ -395,6 +395,9 @@ final class BearySettingsViewController: UIViewController {
     var versionTapWindowStart: Date?
 
     @objc func versionFooterTapped() {
+        // 商店版恒不存在入口（渠道 fail-closed 后缺失渠道也走这里）：
+        // 连点不计数、不开总开关、不开开发者模式页。
+        guard BearyDeveloperMode.isAvailable else { return }
         let now = Date()
         if let start = versionTapWindowStart, now.timeIntervalSince(start) > 2.0 {
             versionTapCount = 0

@@ -1161,6 +1161,9 @@
 		4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */; };
 		A12207040000000000000002 /* BearyMigrationCorpusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207040000000000000001 /* BearyMigrationCorpusTests.swift */; };
 		A12207050000000000000002 /* legacy-entries-2025.json in Resources */ = {isa = PBXBuildFile; fileRef = A12207050000000000000001 /* legacy-entries-2025.json */; };
+		A12207010000000000000002 /* BearyDistributionChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000001 /* BearyDistributionChannel.swift */; };
+		A12207010000000000000003 /* BearyDistributionChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000001 /* BearyDistributionChannel.swift */; };
+		A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000004 /* BearyDistributionChannelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2251,6 +2254,8 @@
 		B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotSeed.swift; sourceTree = "<group>"; };
 		A12207040000000000000001 /* BearyMigrationCorpusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMigrationCorpusTests.swift; sourceTree = "<group>"; };
 		A12207050000000000000001 /* legacy-entries-2025.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Fixtures/legacy-entries-2025.json; sourceTree = "<group>"; };
+		A12207010000000000000001 /* BearyDistributionChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDistributionChannel.swift; sourceTree = "<group>"; };
+		A12207010000000000000004 /* BearyDistributionChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDistributionChannelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2664,6 +2669,7 @@
 				8756AE63A53D4C389EF89B85 /* BearyDiaryImportPreviewViewController.swift */,
 				6CF4DCA24133417896ED241D /* BearyDiaryImportAnalyze.swift */,
 				8358C7E879AA484EBE9B32CD /* BearyDiaryImportDesensitize.swift */,
+				A12207010000000000000001 /* BearyDistributionChannel.swift */,
 				247DC6CA3CA74789B552A7C3 /* BearyDiaryImportManualMappingViewController.swift */,
 				D72F1E7BC3284454909D0099 /* BearySettingsViewControllerImport.swift */,
 				AE1004189D604B60D3CDB019 /* BearyIconMotion.swift */,
@@ -3343,6 +3349,7 @@
 				EA2145202C9D4AC0B60A0438 /* BearyWidgetPrivacyTests.swift */,
 				A12207050000000000000001 /* legacy-entries-2025.json */,
 				A12207040000000000000001 /* BearyMigrationCorpusTests.swift */,
+				A12207010000000000000004 /* BearyDistributionChannelTests.swift */,
 				5500521FA763A0E4F786B9BC /* BearyMapPrivacyTests.swift */,
 				F1214E36869542C6A612EBB2 /* BearyBookSyncTests.swift */,
 				BA281F841D514C3290442AC0 /* BearyEntrySyncIncrementalTests.swift */,
@@ -4564,6 +4571,7 @@
 				7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */,
 				2F5028A6CB68E668DCB324F3 /* BearyLANBackgroundSync.swift in Sources */,
 				4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */,
+				A12207010000000000000002 /* BearyDistributionChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4703,6 +4711,8 @@
 				0B85EF06C5DCEDF6AEE27CCA /* BearyCloudKitSpikeTests.swift in Sources */,
 				E1219C000000000000000001 /* BearyDiaryImportDesensitize.swift in Sources */,
 				A12207040000000000000002 /* BearyMigrationCorpusTests.swift in Sources */,
+				A12207010000000000000003 /* BearyDistributionChannel.swift in Sources */,
+				A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
