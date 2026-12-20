@@ -261,6 +261,12 @@ enum BearyCalendarFestivalBadge {
     private static var missCache: Set<Int> = []
 
     static func badge(year: Int, month: Int, day: Int) -> Badge? {
+        // 缓存有界（08 N4）：逐月翻历只增不淘汰会无界增长，
+        // 超限整表清掉重算（单条计算便宜）。
+        if cache.count + missCache.count > 4000 {
+            cache.removeAll()
+            missCache.removeAll()
+        }
         let cacheKey = year * 10000 + month * 100 + day
         if let cached = cache[cacheKey] { return cached }
         if missCache.contains(cacheKey) { return nil }
