@@ -88,6 +88,8 @@ extension BearyDraftStore {
                 }
                 return true
             }
+            // D23：高版本草稿文件不删。
+            guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 try FileManager.default.removeItem(at: url)
                 // B5：删空清文件即一次提交，旧快照失效。
@@ -138,6 +140,7 @@ extension BearyDraftStore {
                 noteCommittedWrite()
                 return true
             }
+            guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 try FileManager.default.removeItem(at: url)
                 noteCommittedWrite()
@@ -152,7 +155,7 @@ extension BearyDraftStore {
     /// 整库清空（删全部草稿文件）：日常丢弃与发布成功只用 delete(draftId:)，
     /// 不要用它清单篇，否则会误删其他篇。
     static func clear() {
-        guard let url = fileURL() else { return }
+        guard let url = fileURL(), BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
         // B5：整库文件已删即一次提交，旧快照失效。
         noteCommittedWrite()

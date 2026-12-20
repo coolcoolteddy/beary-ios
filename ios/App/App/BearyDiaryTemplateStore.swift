@@ -49,8 +49,10 @@ enum BearyDiaryTemplateStore {
     /// 不整表覆盖坏文件；写成功后存一份 last-good 供自愈。
     @discardableResult
     static func saveState(accountId: Int, state: State) -> Bool {
+        // D23：高版本文件只读不写（先于损坏守卫判，免得把高版本当损坏隔离）。
         guard let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(state) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(state, encoder: JSONEncoder()) else { return false }
         guard BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil
         }) else { return false }
@@ -112,6 +114,10 @@ enum BearyDiaryTemplateStore {
            let state = try? JSONDecoder().decode(State.self, from: data) {
             return state
         }
+        // D23：高版本文件解不出是版本问题不是损坏：不隔离、不自愈覆盖，
+        // 原文件保留，写路径由 saveState 守卫拒绝（只读）。
+        if let data = try? Data(contentsOf: url),
+           BearyStoreSchema.isNewerThanSupported(data) { return nil }
         BearyAuxStoreGuard.quarantineFile(at: url)
         guard BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil

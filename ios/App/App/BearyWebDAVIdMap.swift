@@ -79,7 +79,8 @@ enum BearyWebDAVIdMap {
     @discardableResult
     static func save(accountId: Int, record: Record) -> Bool {
         guard let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(record) else { return false }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)

@@ -268,6 +268,18 @@ enum BearyDiaryAttachmentStore {
         return dir.appendingPathComponent("meta.json")
     }
 
+    /// D23：meta 解码收口——信封／裸数组兼容、逐条容错；
+    /// 有坏条时隔离原始 JSON，全坏回 nil 走原隔离／自愈口径。
+    private static func decodeMetaItems(_ data: Data, beside url: URL?) -> [BearyDiaryAttachment]? {
+        guard let decoded = BearyStoreSchema.decodeArray(
+            BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) else { return nil }
+        if !decoded.badRawItems.isEmpty {
+            if let url { BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url) }
+            if decoded.items.isEmpty { return nil }
+        }
+        return decoded.items
+    }
+
     /// 读某篇日记的附件列。无目录回空；meta 在却解不出时先
     /// 隔离原 meta、再用 last-good 自愈；双坏（meta 与
     /// last-good 都解不出）或 meta 缺失但目录里有文件时，
@@ -278,14 +290,20 @@ enum BearyDiaryAttachmentStore {
               let url = entryMetaURL(entryId: entryId, accountId: accountId) else { return [] }
         if FileManager.default.fileExists(atPath: url.path) {
             if let data = try? Data(contentsOf: url),
-               let items = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+               let items = decodeMetaItems(data, beside: url) {
                 return items
+            }
+            // D23：高版本 meta 解不出不隔离、不自愈覆盖，只读保留；
+            // 按目录重建只读展示，写路径由 writeMeta 守卫拒绝。
+            if let data = try? Data(contentsOf: url),
+               BearyStoreSchema.isNewerThanSupported(data) {
+                return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
             }
             BearyAuxStoreGuard.quarantineFile(at: url)
             if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
-                (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: $0)) != nil
+                decodeMetaItems($0, beside: nil) != nil
             }), let data = try? Data(contentsOf: url),
-               let healed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+               let healed = decodeMetaItems(data, beside: url) {
                 return healed
             }
             return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
@@ -295,9 +313,9 @@ enum BearyDiaryAttachmentStore {
         // 不让字节成无主文件；目录不存在/无文件才是真空。
         guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
         if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
-            (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: $0)) != nil
+            decodeMetaItems($0, beside: nil) != nil
         }), let data = try? Data(contentsOf: url),
-           let healed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+           let healed = decodeMetaItems(data, beside: url) {
             return healed
         }
         return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
@@ -341,7 +359,8 @@ enum BearyDiaryAttachmentStore {
     private static func writeMeta(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) -> Bool {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId),
               let metaURL = entryMetaURL(entryId: entryId, accountId: accountId),
-              let data = try? JSONEncoder().encode(items) else { return false }
+              BearyStoreSchema.mayWrite(to: metaURL),
+              let data = BearyStoreSchema.encodeArray(items, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
             try data.write(to: metaURL, options: .atomic)
@@ -349,7 +368,7 @@ enum BearyDiaryAttachmentStore {
             return false
         }
         guard let roundTripped = try? Data(contentsOf: metaURL),
-              (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: roundTripped)) != nil
+              decodeMetaItems(roundTripped, beside: nil) != nil
         else { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: metaURL)
         return true
@@ -371,6 +390,10 @@ enum BearyDiaryAttachmentStore {
         metaLock.lock()
         defer { metaLock.unlock() }
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
+        // D23：高版本 meta 整篇只读——记墓碑／删字节／写 meta 一律不做，
+        // 免得 meta 没改、墓碑先把对端附件删了。
+        if let metaURL = entryMetaURL(entryId: entryId, accountId: accountId),
+           !BearyStoreSchema.mayWrite(to: metaURL) { return }
         // 先判原始 meta 可不可信（读守卫一跑就会隔离/自愈/
         // 重建并写回 meta，事后分不清）：meta 或 last-good
         // 解得出、或 meta 缺失且目录无附件字节，才是可信列；
@@ -379,7 +402,7 @@ enum BearyDiaryAttachmentStore {
         let rawMetaURL = entryMetaURL(entryId: entryId, accountId: accountId)
         func decodable(_ url: URL?) -> Bool {
             guard let url, let data = try? Data(contentsOf: url) else { return false }
-            return (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data)) != nil
+            return decodeMetaItems(data, beside: nil) != nil
         }
         let metaExists = rawMetaURL.map {
             FileManager.default.fileExists(atPath: $0.path)
@@ -409,7 +432,7 @@ enum BearyDiaryAttachmentStore {
             guard let metaURL = entryMetaURL(entryId: entryId, accountId: accountId) else { return }
             if FileManager.default.fileExists(atPath: metaURL.path),
                let data = try? Data(contentsOf: metaURL),
-               let listed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+               let listed = decodeMetaItems(data, beside: metaURL) {
                 // meta 本就解得出：空终态是用户明确删光，只删
                 // meta 列出的文件；目录里未列出的字节与隔离
                 // 文件一律保留（未列出字节下次读按重建找回）。
@@ -425,6 +448,8 @@ enum BearyDiaryAttachmentStore {
                 let onDisk = entryAttachments(entryId: entryId, accountId: accountId)
                 guard onDisk.isEmpty else { return }
             }
+            // D23：高版本 meta 不删（只读不写含删除）。
+            guard BearyStoreSchema.mayWrite(to: metaURL) else { return }
             try? FileManager.default.removeItem(at: metaURL)
             try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
             let remaining = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
@@ -569,26 +594,38 @@ enum BearyDiaryAttachmentStore {
     /// 全程持锁靠这组 Locked 助手避免重入死锁）。
     private static func attachmentTombstonesLocked()
         -> [BearyAttachmentSyncRecord] {
-        // 损坏守卫（专家审计 20 主要9）：键在却解不出与真没有
+        // 损坏守卫（专家审计 20 主要9）：键在却整份解不出与真没有
         // 严格区分——此前回空后下一次记墓碑整表覆盖，已删附件
-        // 墓碑全丢、远端活项复活。损坏先隔离、last-good 自愈；
+        // 墓碑全丢、远端活项复活。整份损坏先隔离、last-good 自愈；
         // 双坏回空但原值已隔离保留，写侧 mayOverwrite 拦覆盖。
+        // D23：解码走 decodeArray（信封／裸数组兼容、逐条容错），
+        // 好墓碑不被一条坏拖垮；全条皆坏按整份损坏走隔离，
+        // 不 salvage 成空表。
         guard UserDefaults.standard.object(forKey: tombstoneKey) != nil
         else { return [] }
         if let data = UserDefaults.standard.data(forKey: tombstoneKey),
-           let records = try? JSONDecoder().decode(
-            [BearyAttachmentSyncRecord].self, from: data) {
-            return records
+           let decoded = BearyStoreSchema.decodeArray(
+            BearyAttachmentSyncRecord.self, from: data, decoder: JSONDecoder()),
+           !(decoded.items.isEmpty && !decoded.badRawItems.isEmpty) {
+            return decoded.items
+        }
+        // D23 高版本墓碑表解不出是版本问题不是损坏：不隔离、
+        // 不自愈覆盖，原值保留，写侧 mayWrite 拒绝（只读）。
+        if let data = UserDefaults.standard.data(forKey: tombstoneKey),
+           BearyStoreSchema.isNewerThanSupported(data) {
+            return []
         }
         BearyAuxStoreGuard.quarantineDefaultsValue(forKey: tombstoneKey)
         if BearyAuxStoreGuard.restoreDefaultsLastGood(
             forKey: tombstoneKey, validate: {
-                (try? JSONDecoder().decode(
-                    [BearyAttachmentSyncRecord].self, from: $0)) != nil
+                guard let decoded = BearyStoreSchema.decodeArray(
+                    BearyAttachmentSyncRecord.self, from: $0, decoder: JSONDecoder())
+                else { return false }
+                return !(decoded.items.isEmpty && !decoded.badRawItems.isEmpty)
             }),
            let data = UserDefaults.standard.data(forKey: tombstoneKey),
-           let records = try? JSONDecoder().decode(
-            [BearyAttachmentSyncRecord].self, from: data) {
+           let records = BearyStoreSchema.decodeArray(
+            BearyAttachmentSyncRecord.self, from: data, decoder: JSONDecoder())?.items {
             return records
         }
         return []
@@ -605,18 +642,25 @@ enum BearyDiaryAttachmentStore {
     @discardableResult
     private static func saveAttachmentTombstonesLocked(
         _ records: [BearyAttachmentSyncRecord]) -> Bool {
+        // D23：高版本墓碑表只读不写（含清空删除）。
+        guard BearyStoreSchema.mayWrite(
+            defaultsData: UserDefaults.standard.data(forKey: tombstoneKey)) else { return false }
         if records.isEmpty {
             UserDefaults.standard.removeObject(forKey: tombstoneKey)
             BearyAuxStoreGuard.clearDefaultsGuard(forKey: tombstoneKey)
             return true
         }
-        // 写前守卫：现有值损坏时隔离并中止本次覆盖（20 主要9）。
+        // 写前守卫：现有值整份损坏时隔离并中止本次覆盖
+        // （20 主要9）；校验走 decodeArray 认信封格式，
+        // 逐条可 salvage 的不算整份损坏、放行写回。
         guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(
             forKey: tombstoneKey, validate: {
-                (try? JSONDecoder().decode(
-                    [BearyAttachmentSyncRecord].self, from: $0)) != nil
+                guard let decoded = BearyStoreSchema.decodeArray(
+                    BearyAttachmentSyncRecord.self, from: $0, decoder: JSONDecoder())
+                else { return false }
+                return !(decoded.items.isEmpty && !decoded.badRawItems.isEmpty)
             }),
-              let data = try? JSONEncoder().encode(records) else {
+              let data = BearyStoreSchema.encodeArray(records, encoder: JSONEncoder()) else {
             return false
         }
         UserDefaults.standard.set(data, forKey: tombstoneKey)
@@ -768,6 +812,7 @@ enum BearyDiaryAttachmentStore {
             // 空了才删；目录本不存在即已达终态。
             guard FileManager.default.fileExists(atPath: dir.path)
             else { return true }
+            guard BearyStoreSchema.mayWrite(to: metaURL) else { return false }
             try? FileManager.default.removeItem(at: metaURL)
             try? FileManager.default.removeItem(
                 at: BearyAuxStoreGuard.lastGoodURL(for: metaURL))

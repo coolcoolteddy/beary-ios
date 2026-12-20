@@ -189,7 +189,9 @@ enum BearySnapshotCache {
                   let url = fileURL(accountId: accountId, entryId: entryId) else { return }
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
-            guard let data = try? encoder.encode(record) else { return }
+            // D23：高版本快照文件只读不写；落盘带 schemaVersion。
+            guard BearyStoreSchema.mayWrite(to: url),
+                  let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
             enforceLimit(accountId: accountId)
@@ -245,7 +247,8 @@ enum BearySnapshotCache {
             record.savedAt = Date().timeIntervalSince1970
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
-            guard let data = try? encoder.encode(record) else { return }
+            guard BearyStoreSchema.mayWrite(to: url),
+                  let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
@@ -377,7 +380,8 @@ enum BearySnapshotCache {
             record.savedAt = Date().timeIntervalSince1970
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
-            guard let data = try? encoder.encode(record) else { return -1 }
+            guard BearyStoreSchema.mayWrite(to: url),
+                  let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return -1 }
             do {
                 try FileManager.default.createDirectory(
                     at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

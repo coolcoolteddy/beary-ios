@@ -101,7 +101,12 @@ enum BearySyncOutbox {
     private static func loadLocked(accountId: Int) -> [Item] {
         guard let url = fileURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
+              let decoded = BearyStoreSchema.decodeArray(
+                  Item.self, from: data, decoder: JSONDecoder()) else { return [] }
+        if !decoded.badRawItems.isEmpty {
+            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
+        }
+        let items = decoded.items
         // 同 id 重复只认首条（写侧恒去重，这里防手工改坏的文件）。
         var seen = Set<String>()
         return items.filter { !$0.entryId.isEmpty && seen.insert($0.entryId).inserted }
@@ -111,7 +116,8 @@ enum BearySyncOutbox {
     private static func saveLocked(accountId: Int, items: [Item]) -> Bool {
         guard let url = fileURL(accountId: accountId) else { return false }
         let sorted = items.sorted { $0.entryId < $1.entryId }
-        guard let data = try? JSONEncoder().encode(sorted) else { return false }
+        guard BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(sorted, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)

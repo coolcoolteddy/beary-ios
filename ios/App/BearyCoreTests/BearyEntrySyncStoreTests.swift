@@ -1287,4 +1287,97 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             noDate, retentionDays: 30, deviceOnlyOnly: false,
             nowMs: deletedAt + 365 * dayMs))
     }
+
+
+    // MARK: - D23：schema 版本与逐条容错
+
+    func testSaveDayWritesSchemaVersionAndLegacyBareArrayStillLoads() throws {
+        let entry = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(
+            accountId: testAccountId, dayKey: "2025-01-01"))
+        let written = try Data(contentsOf: url)
+        XCTAssertEqual(BearyStoreSchema.version(in: written), BearyStoreSchema.currentVersion)
+        // 无版本裸数组旧格式照常读。
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        try encoder.encode([entry]).write(to: url, options: .atomic)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.first?.id, "e1")
+    }
+
+    func testLoadDaySalvagesGoodEntriesAndQuarantinesBadItem() throws {
+        let entry = BearySyncTestHelpers.makeEntry(id: "good", createdAtMs: 1735689600000)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let goodObject = try JSONSerialization.jsonObject(with: encoder.encode(entry))
+        let bad: [String: Any] = ["__notAnEntry": true, "created_at": "not-a-number"]
+        let data = try JSONSerialization.data(withJSONObject: [goodObject, bad])
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(
+            accountId: testAccountId, dayKey: "2025-01-01"))
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        // 一条坏记录不拖垮整天：好篇照常读，坏条原始 JSON 进隔离文件。
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id }, ["good"])
+        let names = try FileManager.default.contentsOfDirectory(
+            atPath: url.deletingLastPathComponent().path)
+        let quarantined = names.filter { $0.hasPrefix("2025-01-01.json.bad-") }
+        XCTAssertEqual(quarantined.count, 1)
+        let quarantineData = try Data(contentsOf:
+            url.deletingLastPathComponent().appendingPathComponent(quarantined[0]))
+        XCTAssertTrue(String(decoding: quarantineData, as: UTF8.self).contains("__notAnEntry"))
+        // 重复读不重复隔离（内容寻址）。
+        _ = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")
+        let namesAgain = try FileManager.default.contentsOfDirectory(
+            atPath: url.deletingLastPathComponent().path)
+        XCTAssertEqual(namesAgain.filter { $0.hasPrefix("2025-01-01.json.bad-") }.count, 1)
+    }
+
+    func testNewerSchemaDayFileIsReadOnly() throws {
+        let entry = BearySyncTestHelpers.makeEntry(id: "future", createdAtMs: 1735689600000)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let itemObject = try JSONSerialization.jsonObject(with: encoder.encode(entry))
+        let envelope: [String: Any] = [
+            "schemaVersion": BearyStoreSchema.currentVersion + 1,
+            "items": [itemObject],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(
+            accountId: testAccountId, dayKey: "2025-01-01"))
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        // 只读：内容照常读；覆盖写与整盘换盘都拒绝、原文件不变。
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.first?.id, "future")
+        XCTAssertFalse(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: []))
+        XCTAssertFalse(BearyEntrySyncStore.commitFullSync(
+            accountId: testAccountId, grouped: ["2025-01-01": []]))
+        XCTAssertFalse(BearyEntrySyncStore.finalizeDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entryIds: []))
+        XCTAssertEqual(try Data(contentsOf: url), data)
+    }
+
+    func testNewerSchemaTrashFileIsReadOnly() throws {
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(
+            accountId: testAccountId,
+            items: [BearySyncTestHelpers.makeTrashItem(id: "t1", deletedAtMs: 1735689600000)]))
+        let url = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let written = try Data(contentsOf: url)
+        XCTAssertEqual(BearyStoreSchema.version(in: written), BearyStoreSchema.currentVersion)
+        // 模拟新版写的回收站：版本 +1 后本版只读不写。
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: written) as? [String: Any])
+        object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureData = try JSONSerialization.data(withJSONObject: object)
+        try futureData.write(to: url, options: .atomic)
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.first?.id, "t1")
+        XCTAssertFalse(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: []))
+        XCTAssertEqual(try Data(contentsOf: url), futureData)
+    }
 }

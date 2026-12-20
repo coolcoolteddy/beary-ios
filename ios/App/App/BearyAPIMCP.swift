@@ -64,14 +64,17 @@ enum BearyMCPKeyMetadataCache {
     static func load(accountId: Int?) -> [MCPKeyItem]? {
         guard let accountId = accountId, let url = fileURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([MCPKeyItem].self, from: data) else { return nil }
+              let items = BearyStoreSchema.decodeArray(
+                  MCPKeyItem.self, from: data, decoder: JSONDecoder())?.items else { return nil }
         // 已作废的不再显示（2026-12-17 Li 定）：存量缓存里的作废行读时滤掉。
         return items.filter { $0.revokedAt == nil }
     }
 
     static func save(items: [MCPKeyItem], accountId: Int?) {
         guard let accountId = accountId, let url = fileURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(items.filter { $0.revokedAt == nil }) else { return }
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(
+                  items.filter { $0.revokedAt == nil }, encoder: JSONEncoder()) else { return }
         try? data.write(to: url, options: .atomic)
     }
 

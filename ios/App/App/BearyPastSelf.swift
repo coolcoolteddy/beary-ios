@@ -272,7 +272,7 @@ final class PastSelfStore {
     /// 读盘并区分空与损坏（写路径一律走它，不走 loadAll）。
     func loadOutcome() -> LoadOutcome {
         guard let data = defaults.data(forKey: storageKey) else { return .empty }
-        guard let decoded = try? JSONDecoder().decode([PastSelfMessage].self, from: data) else { return .corrupt }
+        guard let decoded = BearyStoreSchema.decodeArrayStrict(PastSelfMessage.self, from: data, decoder: JSONDecoder()) else { return .corrupt }
         return .loaded(decoded)
     }
 
@@ -287,8 +287,9 @@ final class PastSelfStore {
     /// 备份不存在或同样解码失败时返回 false，主 key 原样不动。
     @discardableResult
     func restoreFromBackup() -> Bool {
-        guard let data = defaults.data(forKey: backupKey),
-              (try? JSONDecoder().decode([PastSelfMessage].self, from: data)) != nil else { return false }
+        guard BearyStoreSchema.mayWrite(defaultsData: defaults.data(forKey: storageKey)),
+              let data = defaults.data(forKey: backupKey),
+              (BearyStoreSchema.decodeArrayStrict(PastSelfMessage.self, from: data, decoder: JSONDecoder())) != nil else { return false }
         defaults.set(data, forKey: storageKey)
         return true
     }
@@ -297,7 +298,7 @@ final class PastSelfStore {
     /// 写路径禁止用它判断，必须走 loadOutcome。
     func loadAll() -> [PastSelfMessage] {
         guard let data = defaults.data(forKey: storageKey) else { return [] }
-        guard let decoded = try? JSONDecoder().decode([PastSelfMessage].self, from: data) else { return [] }
+        guard let decoded = BearyStoreSchema.decodeArrayStrict(PastSelfMessage.self, from: data, decoder: JSONDecoder()) else { return [] }
         return decoded
     }
 
@@ -380,12 +381,14 @@ final class PastSelfStore {
         } else {
             lastTrimmedCount = 0
         }
-        guard let data = try? JSONEncoder().encode(capped) else { return }
+        // D23：高版本留话只读不写；落盘带 schemaVersion 信封。
+        guard BearyStoreSchema.mayWrite(defaultsData: defaults.data(forKey: storageKey)),
+              let data = BearyStoreSchema.encodeArray(capped, encoder: JSONEncoder()) else { return }
         // 审计新一轮 05：覆盖主 key 之前，先把当前能解码的原始数据存进
         // 独立备份 key（上一份好数据）；损坏的原始数据不进备份，它原样
         // 留在主 key 里——save 只在写路径确认存储未损坏后才被调用。
         if let old = defaults.data(forKey: storageKey),
-           (try? JSONDecoder().decode([PastSelfMessage].self, from: old)) != nil {
+           BearyStoreSchema.decodeArrayStrict(PastSelfMessage.self, from: old, decoder: JSONDecoder()) != nil {
             defaults.set(old, forKey: backupKey)
         }
         defaults.set(data, forKey: storageKey)

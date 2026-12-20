@@ -227,26 +227,27 @@ enum BearyDraftStore {
             return .success(sortedNormalized(cached, forAccount: accountId))
         }
         if let url = fileURL(for: accountId), FileManager.default.fileExists(atPath: url.path) {
+            // D23：信封／裸数组兼容解码；整份无坏条直读成功。
             if let data = try? Data(contentsOf: url),
-               let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data) {
-                storeCachedRawDrafts(drafts, forAccount: accountId, readVersion: readVersion)
+               let decoded = BearyStoreSchema.decodeArray(
+                   BearyDraft.self, from: data, decoder: JSONDecoder()),
+               decoded.badRawItems.isEmpty {
+                storeCachedRawDrafts(decoded.items, forAccount: accountId, readVersion: readVersion)
                 lastLoadError = nil
-                return .success(sortedNormalized(drafts, forAccount: accountId))
+                return .success(sortedNormalized(decoded.items, forAccount: accountId))
             }
-            // 单条坏数据不再拖垮整库：整库解码失败时逐条解码，好的留下、
-            // 坏的跳过；原文件先备份、好数据立即回写，坏数据只留在备份里。
+            // 单条坏数据不再拖垮整库：逐条容错，好的留下、坏的隔离；
+            // 原文件先备份、好数据立即回写，坏数据只留在备份与隔离文件里。
             // 回写失败或备份失败则落回原损坏路径（原文件与备份都在，不丢数据）。
+            // 高版本文件回写被 saveAll 守卫拒绝，走 partialSaveFailed 预览、
+            // 原文件原样保留（只读不写）。
             if let data = try? Data(contentsOf: url),
-               let rawArray = try? JSONSerialization.jsonObject(with: data) as? [Any],
-               !rawArray.isEmpty {
-                let decoder = JSONDecoder()
-                var good: [BearyDraft] = []
-                var skipped = 0
-                for item in rawArray {
-                    guard let itemData = try? JSONSerialization.data(withJSONObject: item),
-                          let draft = try? decoder.decode(BearyDraft.self, from: itemData) else { skipped += 1; continue }
-                    good.append(draft)
-                }
+               let decoded = BearyStoreSchema.decodeArray(
+                   BearyDraft.self, from: data, decoder: JSONDecoder()),
+               !decoded.badRawItems.isEmpty {
+                let good = decoded.items
+                let skipped = decoded.badRawItems.count
+                BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
                 if !good.isEmpty {
                     // 第九轮 03：备份是部分恢复的前提——备份失败时绝不以部分
                     // 数据覆盖原文件（被跳过草稿的原始数据只在备份里才有）。
@@ -284,7 +285,8 @@ enum BearyDraftStore {
         // 回失败，不以空数组冒充无草稿。
         if let legacyURL = legacyGlobalFileURL(), FileManager.default.fileExists(atPath: legacyURL.path) {
             if let data = try? Data(contentsOf: legacyURL),
-               let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data) {
+               let drafts = BearyStoreSchema.decodeArrayStrict(
+                   BearyDraft.self, from: data, decoder: JSONDecoder()) {
                 lastLoadError = nil
                 return .success(sortedNormalized(drafts, forAccount: accountId))
             }
@@ -502,7 +504,10 @@ enum BearyDraftStore {
     }
 
     static func saveAll(_ drafts: [BearyDraft], forAccount accountId: Int?) -> Bool {
-        guard let url = fileURL(for: accountId), let data = try? JSONEncoder().encode(drafts) else { return false }
+        // D23：高版本草稿文件只读不写；落盘带 schemaVersion 信封。
+        guard let url = fileURL(for: accountId),
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.write(to: tmp, options: .atomic)
