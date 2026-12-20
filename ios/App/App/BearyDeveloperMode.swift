@@ -36,27 +36,50 @@ final class BearyDeveloperMode {
         Self.isAvailable && UserDefaults.standard.bool(forKey: Self.enabledKey)
     }
 
-    private static let plusOverrideKey = "beary_developer_mode_plus_override"
-
-    /// Plus 权限覆盖（开发测试用，持久化在 UserDefaults；只在本机生效，
-    /// 不动服务端、不影响真实 Plus 状态；关掉即恢复真实状态）。
-    /// 退出开发者模式后不生效（见 effectivePlus），重进开发者模式恢复。
-    var plusOverride: Bool {
-        Self.isAvailable && UserDefaults.standard.bool(forKey: Self.plusOverrideKey)
+    /// Plus 三态覆盖（2026-12-20 Li 定：开发者模式能关 Plus 测免费态）：
+    /// 跟随真实／强制开／强制关，持久化在本机，不动服务端与真实权益；
+    /// 退出开发者模式即不生效（见 effectivePlus），重进恢复选择。
+    /// 商店版 isAvailable 恒假，三态一律不生效。
+    enum PlusOverrideMode: String {
+        case followReal
+        case forceOn
+        case forceOff
     }
 
-    func setPlusOverride(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: Self.plusOverrideKey)
+    private static let plusOverrideModeKey = "beary_developer_mode_plus_override_mode"
+    /// 旧版只有强制开布尔键；新键缺失时按它迁移（开过 = 强制开）。
+    private static let legacyPlusOverrideKey = "beary_developer_mode_plus_override"
+
+    var plusOverrideMode: PlusOverrideMode {
+        guard Self.isAvailable else { return .followReal }
+        if let raw = UserDefaults.standard.string(forKey: Self.plusOverrideModeKey),
+           let mode = PlusOverrideMode(rawValue: raw) {
+            return mode
+        }
+        return UserDefaults.standard.bool(forKey: Self.legacyPlusOverrideKey) ? .forceOn : .followReal
+    }
+
+    func setPlusOverrideMode(_ mode: PlusOverrideMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.plusOverrideModeKey)
         postChange(kind: "plus")
     }
 
-    /// 把真实 Plus 值换成本机生效值：真实已开通保持开通；覆盖开着且
-    /// 开发者模式开着时一律按开通（本机所有 Plus 判定都走这里）。
+    /// 强制关是否正在生效（开发者模式开着且选了强制关）。
+    /// 功能门离线宽限与回收站保留天数凭它守卫，见 BearyPlusGate。
+    static var isPlusForcedOff: Bool {
+        shared.isEnabled && shared.plusOverrideMode == .forceOff
+    }
+
+    /// 把真实 Plus 值换成本机生效值（本机所有 Plus 判定都走这里）：
+    /// 开发者模式开着时强制开恒开通、强制关恒免费（压过真实权益，
+    /// 测免费态用）；其余跟随真实值。
     static func effectivePlus(_ real: Bool) -> Bool {
-        // 到期降级预览（开发者模式难触发）：全 App 按免费档判，
-        // 压过真实 Plus 与本机覆盖；退出开发者模式即清预览态恢复。
-        if shared.isEnabled && BearyDevPreviewState.plusDowngradePreview { return false }
-        return real || (shared.isEnabled && shared.plusOverride)
+        guard shared.isEnabled else { return real }
+        switch shared.plusOverrideMode {
+        case .followReal: return real
+        case .forceOn: return true
+        case .forceOff: return false
+        }
     }
 
     /// 横幅条高度（开着 36pt，关着 0）；各页 applyHeaderTopInset 叠加此值。

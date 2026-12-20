@@ -97,9 +97,8 @@ enum BearyDevPreviewState {
 
     // MARK: - 难触发状态预览（2026-12-15 Li 定：开发者模式加难触发开关）
 
-    /// Plus 到期降级预览：全 App 按免费档判（见 BearyDeveloperMode.effectivePlus）；
-    /// 回收站保留天数另有 fail-safe，不按免费档真删（见 BearyPlusGate）。
-    static var plusDowngradePreview = false
+    // Plus 强制关已收进 BearyDeveloperMode 三态覆盖（持久化），
+    // 不再是内存预览态。
 
     /// 同步失败预览：展示态强制失败（见 BearyEntrySync.displaySyncState）。
     static var syncFailedPreview = false
@@ -154,7 +153,6 @@ enum BearyDevPreviewState {
         forcedTrash = .none
         forcedSearch = .none
         forcedMap = .none
-        plusDowngradePreview = false
         syncFailedPreview = false
         staleSyncPreview = false
         unsyncedPreview = false

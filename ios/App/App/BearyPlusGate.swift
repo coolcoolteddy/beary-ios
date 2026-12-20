@@ -149,6 +149,8 @@ enum BearyPlusGate {
     /// 宽限外按非 Plus 计；明确登出／过期不宽限（见
     /// withinOfflineGrace）。展示皇冠 isRealPlus 不走宽限。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
+        // 开发者模式强制关 Plus：离线宽限也不放行，免费态测得干净。
+        if BearyDeveloperMode.isPlusForcedOff { return false }
         if openAllFeaturesForLaunch { return true }
         if isRealPlus(user: user) { return true }
         return withinOfflineGrace(user: user)
@@ -173,9 +175,9 @@ enum BearyPlusGate {
     /// 按真实档位清，只晚清、不误删。游客（user 为 nil）与已确认免费
     /// 仍 30 天。
     static func trashRetentionDays(user: MeUser?) -> Int {
-        // 到期降级预览只改门控展示，绝不按免费档真删回收站：
-        // 预览期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
-        if BearyDevPreviewState.plusDowngradePreview { return plusTrashRetentionDays }
+        // 开发者模式强制关 Plus 只改门控判定，绝不按免费档真删回收站：
+        // 强制关期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
+        if BearyDeveloperMode.isPlusForcedOff { return plusTrashRetentionDays }
         if canUsePlusFeature(user: user) { return plusTrashRetentionDays }
         if user != nil, realPlusState(user: user) == nil {
             return plusTrashRetentionDays

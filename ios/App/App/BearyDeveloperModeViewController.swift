@@ -37,8 +37,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.plus_section", comment: ""), rows: [
-            switchRow(title: NSLocalizedString("devmode.plus_override", comment: ""), detail: NSLocalizedString("devmode.plus_override_detail", comment: ""), isOn: BearyDeveloperMode.shared.plusOverride) { isOn in
-                BearyDeveloperMode.shared.setPlusOverride(isOn)
+            segmentedRow(title: NSLocalizedString("devmode.plus_override", comment: ""), options: [NSLocalizedString("devmode.plus_mode_follow", comment: ""), NSLocalizedString("devmode.plus_mode_force_on", comment: ""), NSLocalizedString("devmode.plus_mode_force_off", comment: "")], selected: Self.plusModeIndex(BearyDeveloperMode.shared.plusOverrideMode)) { index in
+                BearyDeveloperMode.shared.setPlusOverrideMode(Self.plusMode(index))
             },
         ]))
 
@@ -188,10 +188,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_plus", comment: ""), rows: [
-            switchRow(title: NSLocalizedString("devmode.trigger.plus_downgrade", comment: ""), detail: NSLocalizedString("devmode.trigger.plus_downgrade_detail", comment: ""), isOn: BearyDevPreviewState.plusDowngradePreview) { isOn in
-                BearyDevPreviewState.plusDowngradePreview = isOn
-                BearyDeveloperMode.shared.postChange(kind: "plus")
-            },
             actionRow(title: NSLocalizedString("devmode.trigger.plus_gate", comment: "")) { [weak self] in
                 self?.triggerPlusGate()
             },
@@ -483,6 +479,22 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         case .slow: return 2
         case .serverError: return 3
         case .normal: return 0
+        }
+    }
+
+    private static func plusMode(_ index: Int) -> BearyDeveloperMode.PlusOverrideMode {
+        switch index {
+        case 1: return .forceOn
+        case 2: return .forceOff
+        default: return .followReal
+        }
+    }
+
+    private static func plusModeIndex(_ mode: BearyDeveloperMode.PlusOverrideMode) -> Int {
+        switch mode {
+        case .followReal: return 0
+        case .forceOn: return 1
+        case .forceOff: return 2
         }
     }
 
