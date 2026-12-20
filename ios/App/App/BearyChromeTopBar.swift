@@ -20,6 +20,16 @@ enum BearyChromeMetrics {
     /// 胶囊底／顶与分段器时代一致（底距安全区 tightGap）；
     /// ＋钮锚胶囊顶相对位置恢复现行；雪帽改锚框顶（见上）。
     static let bottomBarHeight: CGFloat = 80
+    /// 可见胶囊高：栏框高减上下内缩（80 - 2×11 = 58）。
+    static var bottomBarCapsuleHeight: CGFloat {
+        bottomBarHeight - bottomBarCapsuleInset * 2
+    }
+    /// 底部浮层（toast／发布 pill／删除撤销条）同族基线：胶囊顶
+    /// 之上 12pt，即安全区底上 tightGap(6) + 胶囊高(58) + 12 = 76。
+    /// 三处共用本值，底栏藏起时也不回落压胶囊的 -32（批3 1B）。
+    static var bottomOverlayBottomConstant: CGFloat {
+        -(BearySpace.tightGap + bottomBarCapsuleHeight + BearySpace.md)
+    }
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
     /// 同步缝线覆盖浮层高（Li 2026-12-18 覆盖式：不占位、不推列表）。
@@ -1876,8 +1886,9 @@ final class BearySyncSeamView: UIControl {
         layer.addSublayer(backdrop)
         isAccessibilityElement = true
         accessibilityTraits = .button
-        // 11pt semibold、字距 .02em（+.22pt）、单行（Gemini 基准）。
-        label.font = .systemFont(ofSize: 11, weight: .semibold) // beary-lint: allow 规格 11pt semibold
+        // 11pt semibold scaled 跟系统字号（批3 1F）、字距 .02em、单行。
+        label.font = BearyDynamicType.syncSeamFont()
+        label.adjustsFontForContentSizeCategory = true
         label.textAlignment = .center
         label.numberOfLines = 1
         label.translatesAutoresizingMaskIntoConstraints = false

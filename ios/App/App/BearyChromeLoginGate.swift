@@ -14,44 +14,30 @@ extension BearyChromeViewController {
         presentLogin()
     }
 
-    /// Toast 落点用：当前可见的底部 chrome（底栏胶囊）在 container
-    /// 坐标系中的顶边；底栏不可见时返回 nil。定位一律按胶囊算、
-    /// 栏框只作容器（BearyChromeMetrics.bottomBarCapsuleInset）：
-    /// 框顶比胶囊顶高一个内缩，按框算 toast 会比发布 pill 高 11pt。
-    /// 可见性判据与
-    /// setBarsVisible 的同步口径一致：isUserInteractionEnabled 在动画外
-    /// 同步改，alpha 动画中读到的是目标态；动画中途（≤0.26s）读到的
-    /// 是目标态而非飞行态，toast 至多一瞬偏高／偏低，不会被挡。
+    /// Toast 落点用：底栏胶囊在 container 坐标系中的 layout 顶边。
+    /// 定位一律按胶囊算、栏框只作容器。底栏滚动藏起时也回 layout
+    /// 位置（与发布 pill 固定基线同口径，批3 1B）：旧版藏栏回 nil、
+    /// toast 回落 -32，栏一回来就压住胶囊上半截。藏栏 transform
+    /// 会移 frame，故不读 frame，按栏 center／bounds 的 layout
+    /// 顶沿加胶囊内缩算（center／bounds 不受 transform 影响）。
     /// 调用方（BearyToast）只在容器页是 Chrome 子页时调本方法；模态页
     /// 的 parent 链到不了 Chrome，走 -32 回落，不读这里。
-    /// includingHiddenBar 只给发布 pill 保留栏位：栏藏起（alpha 0＋
-    /// 下移 transform）时按栏的 layout 顶沿算（center／bounds 不受
-    /// transform 影响），pill 悬在栏将回到的位置上方；toast／撤销条
-    /// 传 false，栏不可见即回 nil 落 -32，与旧行为一致。
-    func toastObstructionTop(in container: UIView, includingHiddenBar: Bool = false) -> CGFloat? {
+    func toastObstructionTop(in container: UIView) -> CGFloat? {
         guard let chromeWindow = view.window, container.window === chromeWindow,
               let bar = bottomTabBar, let barSuperview = bar.superview,
               bar.bounds.width > 0, bar.bounds.height > 0 else { return nil }
-        if includingHiddenBar {
-            let layoutTop = CGPoint(x: 0, y: bar.center.y - bar.bounds.height / 2)
-            return container.convert(layoutTop, from: barSuperview).y
-                + BearyChromeMetrics.bottomBarCapsuleInset
-        }
-        guard bar.isUserInteractionEnabled, bar.alpha > 0 else { return nil }
-        return bar.convert(bar.bounds, to: container).minY
+        let layoutTop = CGPoint(x: 0, y: bar.center.y - bar.bounds.height / 2)
+        return container.convert(layoutTop, from: barSuperview).y
             + BearyChromeMetrics.bottomBarCapsuleInset
     }
 
-    /// 发布 pill 保留栏位的几何回落：栏在但几何暂不可得（无
-    /// window／未布局）时按栏指标算落点——胶囊底距安全区
-    /// tightGap、胶囊高为框高减两倍内缩、pill 底在胶囊顶上 12，
-    /// 与旧固定常数同值，底栏几何变时自动跟。栏未建回 nil，
-    /// 调用方落 -32，与旧存在性判断回落一致。
+    /// 底部浮层保留栏位的几何回落：栏在但几何暂不可得（无
+    /// window／未布局）时按栏指标算落点（胶囊顶上 12，与
+    /// bottomOverlayBottomConstant 同值，底栏几何变时自动跟）。
+    /// 栏未建回 nil，调用方落 -32，与旧存在性判断回落一致。
     func floatingReserveBottomConstant() -> CGFloat? {
         guard bottomTabBar != nil else { return nil }
-        let capsuleHeight = BearyChromeMetrics.bottomBarHeight
-            - BearyChromeMetrics.bottomBarCapsuleInset * 2
-        return -(BearySpace.tightGap + capsuleHeight + 12)
+        return BearyChromeMetrics.bottomOverlayBottomConstant
     }
 
     /// Toast 右端避让右下 ＋钮用：＋钮可见时回 container 右缘到

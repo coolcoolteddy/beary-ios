@@ -86,6 +86,21 @@ enum BearyToast {
     /// 去重只认仍在屏上的那条（opt-B19）：弱引用，旧条消失即失效。
     private static weak var lastShownToast: BearyToastView?
 
+    /// 无宿主视图时的轻提示（暗格／上锁验证失败等，批3 6B）：挂
+    /// 前台 key window，resolvedContainer 再解析到 Chrome 主页面
+    /// 档（胶囊上方同基线）或模态档；无前台窗口时静默不弹。
+    static func showInForegroundWindow(message: String) {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        // 多场景（iPad 分屏）时 key window 可能不在首个 scene，
+        // 逐 scene 找；都无 key 时退首个前台窗口，不漏弹。
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow }
+            ?? scenes.first?.windows.first
+        guard let window else { return }
+        show(in: window, message: message)
+    }
+
     static func show(in rawContainer: UIView, message: String,
                      actionTitle: String? = nil, action: (() -> Void)? = nil) {
         let container = resolvedContainer(rawContainer)
@@ -234,23 +249,19 @@ enum BearyToast {
     /// 落点计算：只认“容器页是 Chrome 子页”这一条——模态页的 parent 链
     /// 到不了 Chrome，落 -32；Chrome 子页则读 Chrome 当前 chrome 态。
     /// 未布局（高为 0）或无 window 时回落 -32，不产野值。
-    /// fileprivate：发布 pill 与 toast 同落点。reserveBottomBarSpace
-    /// 只给发布 pill：栏藏起（alpha 0＋下移 transform）时也按栏的
-    /// layout 顶沿留位，pill 悬在栏将回到的位置上方、不落进底栏带
+    /// fileprivate：toast／发布 pill／删除撤销条同落点同基线
+    /// （批3 1B）：栏藏起（alpha 0＋下移 transform）时也按栏的
+    /// layout 顶沿留位，浮层悬在栏将回到的位置上方、不落进底栏带
     /// （旧固定常数落点的语义，改由同一函数按实际栏几何算）；几何
     /// 暂不可得（无 window／未布局／栏 bounds 为 0）但 Chrome 与栏
     /// 都在时，按栏几何指标回落保留位，不落 -32 压进底栏带，与旧
-    /// 存在性判断落固定常数的语义一致。toast／撤销条不留位，栏
-    /// 藏起时落 -32 回落，与旧行为一致。
-    fileprivate static func bottomConstant(for container: UIView,
-                                           reserveBottomBarSpace: Bool = false) -> CGFloat {
+    /// 存在性判断落固定常数的语义一致。
+    fileprivate static func bottomConstant(for container: UIView) -> CGFloat {
         let fallback: CGFloat = -32
         guard let chrome = chromeViewController(for: container) else { return fallback }
-        let reserveFallback = reserveBottomBarSpace
-            ? chrome.floatingReserveBottomConstant() : nil
+        let reserveFallback = chrome.floatingReserveBottomConstant()
         guard container.bounds.height > 0, container.window != nil,
-              let top = chrome.toastObstructionTop(in: container,
-                                                   includingHiddenBar: reserveBottomBarSpace) else {
+              let top = chrome.toastObstructionTop(in: container) else {
             return reserveFallback ?? fallback
         }
         let safeBottomY = container.bounds.height - container.safeAreaInsets.bottom
@@ -587,15 +598,14 @@ enum BearyPublishPill {
         let pill = BearyPublishPillView()
         container.addSubview(pill)
         container.bringSubviewToFront(pill)
-        // 落点与 toast 同一函数（bottomConstant），reserveBottomBarSpace
-        // 保留栏位：栏藏起时仍按栏 layout 顶沿留位、悬在栏将回到的
+        // 落点与 toast 同一函数（bottomConstant）同基线：栏藏起时
+        // 仍按栏 layout 顶沿留位、悬在栏将回到的
         // 位置上方 12pt，不落进底栏带（旧固定常数落点的语义，现按
         // 实际栏几何算，底栏几何变时自动跟）；找不到 Chrome／栏未建
         // 时回落 -32，与旧回落一致。＋钮相邻：右内缩走 installFloating
         // 的 toast 同口径避让，长失败文案左移／换行不压钮。
         pill.installFloating(in: container,
-                                 bottomConstant: BearyToast.bottomConstant(for: container,
-                                                                           reserveBottomBarSpace: true))
+                                 bottomConstant: BearyToast.bottomConstant(for: container))
         UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
         pill.alpha = 0
         pill.bearyFadeIn()

@@ -118,12 +118,44 @@ enum BearyAppLockSettings {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
+    /// 验证结论（批3 6B）：主动取消与真失败分开——取消静默、
+    /// 失败轻提示。系统取消（来电打断等）与 App 主动取消同归
+    /// cancelled，不怪用户；其余未通过（没认出来、密码错、
+    /// 锁定、未录入等）归 failed。
+    enum EvaluateOutcome {
+        case granted
+        case cancelled
+        case failed
+    }
+
     /// 通用验证入口（设置页开关操作复用）：生物识别或设备密码均可，取消/失败返回 false。
     static func evaluate(reason: String, completion: @escaping (Bool) -> Void) {
+        evaluateOutcome(reason: reason) { completion($0 == .granted) }
+    }
+
+    static func evaluateOutcome(reason: String,
+                                completion: @escaping (EvaluateOutcome) -> Void) {
         let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
-            DispatchQueue.main.async { completion(success) }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
+            let outcome: EvaluateOutcome
+            if success {
+                outcome = .granted
+            } else if let laError = error as? LAError,
+                      laError.code == .userCancel
+                        || laError.code == .systemCancel
+                        || laError.code == .appCancel {
+                outcome = .cancelled
+            } else {
+                outcome = .failed
+            }
+            DispatchQueue.main.async { completion(outcome) }
         }
+    }
+
+    /// 暗格／上锁验证失败的统一轻提示（批3 6B）：取消不调本方法。
+    static func showVerificationFailedToast() {
+        BearyToast.showInForegroundWindow(
+            message: NSLocalizedString("app_lock.verification_failed_short", comment: ""))
     }
 }
 

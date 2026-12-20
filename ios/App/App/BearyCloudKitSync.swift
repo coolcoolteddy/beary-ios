@@ -213,6 +213,20 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: enabledDefaultsKey) }
     }
 
+    /// 系统 iCloud 账号是否可用（同步页说清「未开启」用，批3 6A）：
+    /// 与实例探针 refreshAvailability 同口径——无 ubiquity token
+    /// 即不可用且不调 CloudKit API（测试进程安全）；有 token 才问
+    /// accountStatus。回调恒在主线程。
+    static func probeAccountAvailability(completion: @escaping (Bool) -> Void) {
+        guard FileManager.default.ubiquityIdentityToken != nil else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
+        CKContainer(identifier: containerIdentifier).accountStatus { status, _ in
+            DispatchQueue.main.async { completion(status == .available) }
+        }
+    }
+
     // MARK: - BearySyncTransport
 
     let accountId: Int

@@ -318,6 +318,9 @@ final class BearyLANDiscoveryService {
         var peerDeviceName: String
         var sas: String
         var isInitiator: Bool
+        /// Handshake timeout deadline, so the confirm sheet can say
+        /// how long is left to answer (batch3 6E).
+        var deadline: Date
     }
 
     enum Event {
@@ -566,6 +569,7 @@ final class BearyLANDiscoveryService {
         var confirmRequested = false
         var finished = false
         var timeoutWorkItem: DispatchWorkItem?
+        var deadline = Date.distantFuture
 
         init(isInitiator: Bool, connection: BearyLANConnection, epoch: Int, key: Data) {
             self.isInitiator = isInitiator
@@ -651,6 +655,8 @@ final class BearyLANDiscoveryService {
             )
         }
         handshake.timeoutWorkItem = timeout
+        handshake.deadline = Date().addingTimeInterval(
+            BearyLANDiscoveryCrypto.handshakeTimeoutSeconds)
         queue.asyncAfter(
             deadline: .now() + BearyLANDiscoveryCrypto.handshakeTimeoutSeconds,
             execute: timeout
@@ -825,7 +831,8 @@ final class BearyLANDiscoveryService {
         let request = ConfirmRequest(
             peerDeviceName: handshake.peerDeviceName ?? "",
             sas: code,
-            isInitiator: handshake.isInitiator
+            isInitiator: handshake.isInitiator,
+            deadline: handshake.deadline
         )
         DispatchQueue.main.async { [weak self, weak handshake] in
             guard let self, let handshake else { return }
