@@ -273,7 +273,7 @@ enum BearyLivePhoto {
 
     /// 视频文件里的 Live Photo content identifier（文件级与轨级都扫，
     /// 与加载器组装时读法同口径）。
-    private static func contentIdentifier(of asset: AVAsset) -> String? {
+    static func contentIdentifier(of asset: AVAsset) -> String? {
         let wanted = AVMetadataIdentifier.quickTimeMetadataContentIdentifier.rawValue
         let candidates: [[AVMetadataItem]] = [asset.metadata] + asset.tracks.map { $0.metadata }
         for items in candidates {
@@ -768,17 +768,7 @@ final class BearyLivePhotoLoader {
             defer { semaphore.signal() }
             var error: NSError?
             guard asset.statusOfValue(forKey: "metadata", error: &error) == .loaded else { return }
-            let wanted = AVMetadataIdentifier.quickTimeMetadataContentIdentifier.rawValue
-            let candidates: [[AVMetadataItem]] = [asset.metadata] + asset.tracks.map { $0.metadata }
-            for items in candidates {
-                for item in items {
-                    let key = item.identifier?.rawValue ?? (item.key as? String) ?? ""
-                    if key == wanted, let value = item.stringValue, !value.isEmpty {
-                        identifier = value
-                        return
-                    }
-                }
-            }
+            identifier = BearyLivePhoto.contentIdentifier(of: asset)
         }
         _ = semaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout)
         return identifier

@@ -632,3 +632,10 @@ extension FileManager {
         (try? attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }
+
+extension String {
+    /// 去掉 .json 后缀唯一入口：此前 11 处各写
+    /// String(name.dropLast(".json".count))，调用方均已先筛
+    /// hasSuffix(".json")。实现即原表达式，不另做校验。
+    var droppingJSONSuffix: String { String(dropLast(".json".count)) }
+}
