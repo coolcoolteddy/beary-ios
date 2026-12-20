@@ -528,7 +528,11 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private var missingPhotosWarned = false
     private var avatarImage: UIImage?
     private var previewGeneration = 0
-    private let previewImageView = UIImageView()
+    private let previewImageView: UIImageView = {
+        let view = UIImageView()
+        view.accessibilityIgnoresInvertColors = true
+        return view
+    }()
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()

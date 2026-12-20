@@ -112,7 +112,10 @@ extension BearyComposerViewController {
             sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             let removeButton = BearyButton.smallIconButton(
                 iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
-                accessibilityLabel: NSLocalizedString("attachment.delete", comment: ""))
+                accessibilityLabel: String(
+                    format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
+                    item.fileName))
+            removeButton.accessibilityUserInputLabels = [NSLocalizedString("attachment.delete", comment: "")]
             removeButton.tag = index
             removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
             // 内容段（图标＋文件名＋大小）点开系统预览，详情页同款；

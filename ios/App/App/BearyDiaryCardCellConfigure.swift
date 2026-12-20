@@ -52,6 +52,7 @@ extension BearyDiaryCardCell {
         } else {
             timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: entry.createdAt ?? 0, timeZone: entry.diaryTimeZone)
         }
+        refreshMoreAccessibility()
 
         // F10：天气图标 15px（icon_wx_<weatherKey>，取不到图时隐藏、不留空）。
         // 上锁未揭示天气不赋文本不加载图标（refreshLocationRow 再统一藏底行）。
@@ -169,6 +170,7 @@ extension BearyDiaryCardCell {
         } else {
             timeLabel.text = nil
         }
+        refreshMoreAccessibility()
         // 本人已选黄脸：动态层盖静态图播（Li 2026-12-18）。
         if BearyAvatarLocal.isOwnEntry(entry), let slug = BearyAvatarLocal.ownDoodlesSlug() {
             avatarInitialLabel.isHidden = true
@@ -299,6 +301,14 @@ extension BearyDiaryCardCell {
     var isLockFoamActive: Bool {
         guard let entry = currentEntry else { return false }
         return entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
+    }
+
+    /// ••• 同名多钮：标签拼日期上下文，语音控制留短名。
+    func refreshMoreAccessibility() {
+        let moreName = NSLocalizedString("detail.more_actions", comment: "")
+        moreButton.accessibilityLabel = (timeLabel.text?.isEmpty == false)
+            ? moreName + ", " + (timeLabel.text ?? "") : moreName
+        moreButton.accessibilityUserInputLabels = [moreName]
     }
 
     func applyLockAppearance(entry: Entry) {

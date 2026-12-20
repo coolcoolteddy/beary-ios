@@ -975,6 +975,11 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.text = ""
         }
         metaStack.addArrangedSubview(timeLabel)
+        // ••• 同名多钮：标签拼时间上下文（上锁不拼标题正文），语音控制留短名。
+        let moreName = NSLocalizedString("detail.more_actions", comment: "")
+        moreButton.accessibilityLabel = (timeLabel.text?.isEmpty == false)
+            ? moreName + ", " + (timeLabel.text ?? "") : moreName
+        moreButton.accessibilityUserInputLabels = [moreName]
         // 日记上锁（2026-12-11）：时间字右侧小锁；未上锁时不进栈、不占位。
         lockIconView.isHidden = !entry.isFaceLocked
         if entry.isFaceLocked {
@@ -1161,6 +1166,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 读屏：整图按钮元素（第几张共几张），双击与点按同路进灯箱；
             // 下标与总数在 configure 时定格，复用重建不残留。
             imageView.isAccessibilityElement = true
+            imageView.accessibilityIgnoresInvertColors = true
             imageView.accessibilityTraits = .button
             imageView.accessibilityLabel = String(format: NSLocalizedString("diary.image.accessibility_label_total", comment: ""), thumbIndex + 1, imageKeys.count)
             imageView.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
@@ -1376,6 +1382,9 @@ final class BearyTimelineCell: UITableViewCell {
             let titleText = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let bodyText = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             var parts: [String] = []
+            if entry.isPinned, !pinDateLabel.isHidden, let pinDate = pinDateLabel.text, !pinDate.isEmpty {
+                parts.append(pinDate)
+            }
             if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
             if !metaWeatherStack.isHidden, let weatherText = weatherLabel.text, !weatherText.isEmpty {
                 parts.append(weatherText)
