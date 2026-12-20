@@ -1478,16 +1478,23 @@ extension BearyDetailViewController {
         row.alpha = 1
         let rowFrame = row.convert(row.bounds, to: view)
         let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-        let delta = bottomOffset - scrollView.contentOffset.y
+        // 用户正在拖／惯性滚动时飞卡不抢滚动：不自动滚到底，卡落
+        // 新行当前位淡出；自动滚动走系统 setContentOffset 动画，
+        // 用户中途抓列表即打断它（旧写法在 UIView 动画里直写
+        // contentOffset，动画期间与用户拖动互相顶）。
+        let userIsScrolling = scrollView.isDragging || scrollView.isDecelerating || scrollView.isTracking
+        let delta = userIsScrolling ? 0 : bottomOffset - scrollView.contentOffset.y
         let targetFrame = rowFrame.offsetBy(dx: 0, dy: -delta)
             .insetBy(dx: -BearySpace.md, dy: -BearySpace.sm)
         UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, // beary-lint: allow（发送动效收短不挡上屏）
                        initialSpringVelocity: 0.4,
-                       options: [.curveEaseOut, .allowUserInteraction], animations: {
+                       options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
             card.frame = targetFrame
-            self.scrollView.contentOffset.y = bottomOffset
         })
-        UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: { // beary-lint: allow（飞卡随行同步淡出）
+        if !userIsScrolling {
+            scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: true)
+        }
+        UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: { // beary-lint: allow（飞卡随行同步淡出）
             card.alpha = 0
             row.alpha = 1
         }, completion: { _ in

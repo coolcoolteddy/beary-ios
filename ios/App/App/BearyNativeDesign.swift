@@ -173,6 +173,22 @@ enum BearyShadow {
 /// 减动效时一律返回 false，present/dismiss 即瞬时落终值。
 enum BearyMotion {
     static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }
+
+    /// 常驻无限动画统一门控：减动效或低电量任一开即不播（落雪／
+    /// 同步 boil／年报 bob／Plus 呼吸光／信封摇晃共用此判据，不再
+    /// 各写一份、有的漏低电量）。有限入场／进度动画不走此门，
+    /// 仍只看减动效（animated）。门状态变化通知见下，正在播的
+    /// 常驻动画在变化时自停／自续。
+    static var allowsPersistentAnimation: Bool {
+        !UIAccessibility.isReduceMotionEnabled
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// allowsPersistentAnimation 可能翻转的两个系统通知。
+    static let persistentAnimationGateNotifications: [Notification.Name] = [
+        UIAccessibility.reduceMotionStatusDidChangeNotification,
+        Notification.Name.NSProcessInfoPowerStateDidChange,
+    ]
     /// 三档动效 token（规范 §6，第十轮定版）：micro 0.16s（性能口径批 22 独立成档，
     /// 此前与 normal 合并 0.25s 偏慢）——图标切换、
     /// 选中态、局部状态、数字淡变、图片 crossfade、chip 出入、点赞／收藏爆点；

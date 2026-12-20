@@ -141,6 +141,12 @@ final class BearyPlusPageViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
         // 权益快照变化（取消续费、试用转正等）刷新 CTA 下到期行。
         NotificationCenter.default.addObserver(self, selector: #selector(entitlementSnapshotDidUpdate), name: BearyRevenueCat.entitlementSnapshotDidUpdateNotification, object: nil)
+        // 常驻呼吸光门控变化即停／续（光晕静态保留）。
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(persistentAnimationGateChanged),
+                name: name, object: nil)
+        }
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
         benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
@@ -170,8 +176,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: BearyRevenueCat.entitlementSnapshotDidUpdateNotification, object: nil)
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -179,6 +184,16 @@ final class BearyPlusPageViewController: UIViewController {
         // 每次露面刷一次快照：从系统订阅设置取消续费回来时
         // 页面不重建，到期行靠这里跟上 willRenew 变化。
         refreshEntitlementSnapshot()
+    }
+
+    @objc private func persistentAnimationGateChanged() {
+        guard let glow = unlockGlowView else { return }
+        if BearyMotion.allowsPersistentAnimation {
+            addUnlockGlowBreathe(to: glow)
+        } else {
+            glow.layer.removeAnimation(forKey: "breathe")
+            glow.layer.opacity = 0.35
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1578,6 +1593,14 @@ final class BearyPlusPageViewController: UIViewController {
             glow.heightAnchor.constraint(equalToConstant: 96),
         ])
         glow.layer.opacity = 0.35
+        unlockGlowView = glow
+        addUnlockGlowBreathe(to: glow)
+    }
+
+    /// 呼吸光无限循环唯一入口：常驻动画统一门控（减动效／低电量
+    /// 只留静态光晕）；有限的皇冠轻跳／星星飘散不受此门影响。
+    private func addUnlockGlowBreathe(to glow: UIView) {
+        guard BearyMotion.allowsPersistentAnimation else { return }
         let breathe = CABasicAnimation(keyPath: "opacity")
         breathe.fromValue = 0.35
         breathe.toValue = 0.9
@@ -1585,7 +1608,6 @@ final class BearyPlusPageViewController: UIViewController {
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
         glow.layer.add(breathe, forKey: "breathe")
-        unlockGlowView = glow
     }
 
     /// 96×96 径向光晕图：圆心橙 35% → 半径 48 处透明，边缘收尽不留硬边。

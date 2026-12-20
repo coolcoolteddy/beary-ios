@@ -987,7 +987,7 @@ extension BearyComposerViewController {
             imageDragStartX = gesture.location(in: imageStackView).x
             imageScrollView.isScrollEnabled = false
             imageStackView.bringSubviewToFront(container)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            BearyHaptics.medium()
             UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
                 container.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
             }
@@ -1018,7 +1018,7 @@ extension BearyComposerViewController {
             imageDragStartX += slotDelta
             container.transform = CGAffineTransform(translationX: translation.x - slotDelta, y: 0)
                 .scaledBy(x: 1.06, y: 1.06)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            BearyHaptics.press()
         case .ended, .cancelled, .failed:
             guard draggingImageItem === item else { return }
             draggingImageItem = nil
