@@ -1428,6 +1428,31 @@ extension BearyCloudKitSync {
         }
     }
 
+    /// 云端附件孤儿清理（专家审计 09 主要2）：篇已 purge／转
+    /// 只留本机后，zone 里该篇的 EntryAttachment 记录（含
+    /// CKAsset 字节）此前无人删，永久留在 iCloud。只删镜像
+    /// 里确实存在的记录（从未上传的只留本机篇不发删除请求、
+    /// 不泄露存在），待发保存一并摘掉。只入队不发送，发送
+    /// 归调用方 sendPending。
+    private func enqueueDeleteAttachments(entryIds: Set<String>) {
+        guard !entryIds.isEmpty else { return }
+        let records = stateLock.withLock { Array(attachmentMirror.values) }
+        var ids: [CKRecord.ID] = []
+        for record in records {
+            guard let decoded = BearyCloudKitRecord.attachment(from: record),
+                  entryIds.contains(decoded.entryId) else { continue }
+            ids.append(record.recordID)
+        }
+        guard !ids.isEmpty else { return }
+        stateLock.withLock {
+            for id in ids {
+                pendingSaves.removeValue(forKey: id)
+                pendingDeletes.insert(id)
+            }
+            engine?.state.add(pendingRecordZoneChanges: ids.map { .deleteRecord($0) })
+        }
+    }
+
     /// 镜像墓碑全集。字段坏的记录由 purge(from:) 用
     /// recordName 兜底构造，不丢 id（丢墓碑＝副本复活）。
     private func mirrorPurges() -> [BearyPurgeSyncRecord] {
@@ -1468,6 +1493,10 @@ extension BearyCloudKitSync {
                 enqueueDeleteTrash(entryId: purge.entryId)
             }
         }
+        // purge 篇的云端附件记录一并删（09 主要2），不留孤儿字节。
+        enqueueDeleteAttachments(entryIds: Set(
+            BearyTombstoneStore.purgeRecords(accountId: accountId)
+                .map { $0.entryId }))
     }
 
     func syncPurges(_ local: [BearyPurgeSyncRecord],
@@ -1520,6 +1549,10 @@ extension BearyCloudKitSync {
                     remote: remote.filter {
                         !excluded.contains($0.entryId)
                     })
+                // 排除集（只留本机／本地独有／已 purge）篇的云端
+                // 附件记录删掉（09 主要2）：此前只过滤不删，字节
+                // 永久留在 zone。只删镜像已有记录。
+                enqueueDeleteAttachments(entryIds: excluded)
                 // 落远端字节：合并后仍活、本机缺字节的项。
                 let missing = BearyDiaryAttachmentStore.missingByteRecords(
                     merged, accountId: accountId)
@@ -1643,13 +1676,19 @@ extension BearyCloudKitSync {
                                 droppedIds.map { .saveRecord($0) })
                     }
                 }
+                // 发送前新排除的篇同样删云端附件记录（飞行期转
+                // 只留本机），与上面摘待发同批发送。
+                enqueueDeleteAttachments(entryIds: excludedBeforeSend)
                 try await sendPending()
                 try await pullLatest()
                 let finalRemote = stateLock.withLock {
                     Array(attachmentMirror.values)
                 }.compactMap { BearyCloudKitRecord.attachment(from: $0) }
+                    .filter { !excludedBeforeSend.contains($0.entryId) }
                 completion(.success(BearyAttachmentSyncRecord.merge(
-                    local: merged, remote: finalRemote)))
+                    local: merged.filter {
+                        !excludedBeforeSend.contains($0.entryId)
+                    }, remote: finalRemote)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -1705,6 +1744,9 @@ extension BearyCloudKitSync {
                 enqueueDelete(entryId: entryId)
             }
         }
+        // 只留本机篇的云端附件记录同批删（09 主要2）。
+        enqueueDeleteAttachments(entryIds: Set(
+            local.filter { $0.isDeviceOnly }.compactMap { $0.id }))
         try await sendPending()
         try await pullLatest()
     }
