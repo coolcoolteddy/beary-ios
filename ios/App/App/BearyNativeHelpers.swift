@@ -61,15 +61,6 @@ enum BearyHaptics {
         if notificationGenerator == nil { notificationGenerator = UINotificationFeedbackGenerator() }
         return notificationGenerator!
     }
-    /// 高频触发点按下时调用：点赞确认、投票确认的轻震低延迟。
-    static func prepareLike() { guard isEnabled else { return }; light().prepare() }
-    /// 投票按下时调用：轻震与失败 warning 均先 prepare。
-    static func prepareVote() { guard isEnabled else { return }; light().prepare(); notification().prepare() }
-    /// 点赞 tap 瞬间（配描边先行画出的那一刻）；失败回滚时不调用。
-    static func likeTap() {
-        guard isEnabled else { return }
-        light().impactOccurred()
-    }
     /// 通用按压轻震（80 包 W6 全量推广）：与点赞 tap 同款 .light，不自创档位；
     /// 菜单/批量删除确认落地同走此档（不用 success）。
     /// 不拿减动效门控（见本 enum 头注释：震动与减动效不是一回事）。

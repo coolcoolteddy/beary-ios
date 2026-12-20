@@ -1,7 +1,7 @@
 import UIKit
 
 /// 粒子炸开的独立 overlay 层：透明、不接手势、锚在触发按钮上。
-/// 粒子飞完自清；取消点赞／复用时由 BearyBurstParticles.clear(from:) 清掉。
+/// 粒子飞完自清；复用时由 BearyBurstParticles.clear(from:) 清掉。
 /// 与按压层（按钮 transform）与图标层（imageView.layer 的 pop）互不干扰：
 /// overlay 插在按钮下面、按按钮 center 定位，粒子从图标背后飞出来，
 /// 图标始终盖在最上面；按钮缩放不影响粒子。
@@ -17,7 +17,7 @@ final class BearyBurstOverlayView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-/// 点赞液体炸开／收藏炸星星的共用粒子 helper（卡片与详情共用，不各写一份）。
+/// 收藏炸星星的粒子 helper（卡片与详情共用，不各写一份）。
 /// 每次全随机：每颗方向全随机、每轮颗数／大小／飞距／时长都重新随机，
 /// 按一次换一个样子；无涟漪圈；只走 transform / opacity；减动效门控走 BearyMotion。
 enum BearyBurstParticles {
@@ -35,14 +35,6 @@ enum BearyBurstParticles {
         let stretch: CGFloat
     }
 
-    /// 点赞红液滴：每轮 6–9 滴、4–7pt、16–30pt、450–680ms、沿飞行方向拉伸 1.3、
-    /// 不旋转、末段下坠，像液体溅开。
-    /// 颜色只用点按后填色本体（likeRed #ff3b30，单色），不配浅色渐变。
-    private static let likeStyle = Style(
-        colors: [BearyColors.likeRed],
-        countRange: 6...9, sizeMin: 4, sizeMax: 7, distMin: 16, distMax: 30,
-        durMin: 0.45, durMax: 0.68, spin: false, stretch: 1.3)
-
     /// 收藏星星：每轮 6–9 颗、2.5–4.5pt、10–18pt、500–720ms、旋转更明显、
     /// 飞行中闪烁一次再淡出，像星星散开。
     /// 颜色只用点按后填色本体（收藏金 #FFCC00，单色），不配浅色渐变。
@@ -51,17 +43,12 @@ enum BearyBurstParticles {
         countRange: 6...9, sizeMin: 2.5, sizeMax: 4.5, distMin: 10, distMax: 18,
         durMin: 0.50, durMax: 0.72, spin: true, stretch: 1.0)
 
-    /// 点赞变红时炸（只在变红时调；取消点赞调 clear(from:)）。
-    static func burstLike(from button: UIButton) {
-        burst(from: button, style: likeStyle, star: false)
-    }
-
     /// 收藏变金时炸（只在变金时调；取消收藏不调）。
     static func burstStar(from button: UIButton) {
         burst(from: button, style: starStyle, star: true)
     }
 
-    /// 清掉该按钮在飞的粒子（取消点赞、复用时调；无粒子时无害）。
+    /// 清掉该按钮在飞的粒子（复用时调；无粒子时无害）。
     static func clear(from button: UIButton) {
         guard let host = button.superview else { return }
         for view in host.subviews {

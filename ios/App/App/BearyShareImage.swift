@@ -155,8 +155,8 @@ enum BearyShareImageRenderer {
         // 照片：只取缓存里已有的（不走网络）；示例日记走 bundle 图；内联图不进照片区。
         let photos = photoImages(for: entry, contentWidth: contentWidth)
 
-        // logo：官方大写 Beary 版；资产缺失时整区不占位。
-        let logoImage = UIImage(named: BearyAssets.logoHorizontal)
+        // logo：官方大写 Beary 原版（不带圣诞帽，与年报同口径）；资产缺失时整区不占位。
+        let logoImage = UIImage(named: "LogoHorizontal")
         let logoHeight: CGFloat = {
             guard let logo = logoImage, logo.size.width > 0 else { return 0 }
             return BearyShareImageMetrics.logoWidth * logo.size.height / logo.size.width

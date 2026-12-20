@@ -5,23 +5,7 @@ import UIKit
 /// 三层叠加口径（预览 v3 定版）：按压缩放走按钮层（pressDownVisual/pressUp 的
 /// button.transform）、pop 走图标层（imageView.layer）、粒子走独立 overlay 层
 /// （BearyBurstParticles，挂按钮 superview），三层互不抢 transform。
-/// 旧 7 滴按钮 sublayer 粒子层已整删（见 playLikeBurst 注释）；clearLikeBurst 里
-/// 按 name 认领的微粒层清理保留为旧轮兜底。
 enum BearyIconMotion {
-
-    /// 点赞反馈（ChatGPT 视觉清单已定设计第 1 项，取代 2026-10-27 爆点规格）：
-    /// 只保留官方爱心原图的短暂缩放（见 playLikeBurst）；粒子炸开改走
-    /// BearyBurstParticles 独立 overlay，不再是按钮 sublayer。
-    /// fixall-cell 6-12：清点赞缩放动画残留；按 name 认领的微粒层清理保留为
-    /// 无害兜底（旧规格的按钮 sublayer 粒子如有残留仍会被清掉）。
-    /// cell 复用时调（prepareForReuse），新一轮反馈开始前也先清。
-    static func clearLikeBurst(on button: UIButton) {
-        button.imageView?.layer.removeAnimation(forKey: "bearyLikeBurstPop")
-        guard let sublayers = button.layer.sublayers else { return }
-        for layer in sublayers where layer.name == "bearyLikeBurstDrop" {
-            layer.removeFromSuperlayer()
-        }
-    }
 
     /// fixall-cell 6-12：清填充淡入残留——移除在途淡入动画并把图标
     /// alpha 复位为 1，防止中途换图/复用时图标停在半透明淡入态。
@@ -31,27 +15,6 @@ enum BearyIconMotion {
             imageView.alpha = 1
         }
     }
-
-    /// 点赞反馈只保留官方爱心原图的短暂缩放：1 → 1.18 → 1，motion.fast 0.14s。
-    /// 只在点赞（填色）的那一刻播，与填色同起（调用方在点按确认时与填色
-    /// 一起播，不再等服务端回包）；取消点赞不播。点亮色仍为点赞红
-    /// BearyColors.likeRed（#ff3b30）。减动效不播。粒子炸开不在此播，
-    /// 由调用方另调 BearyBurstParticles.burstLike（独立 overlay 层）。
-    /// 点赞状态、颜色、请求与回滚时机一律不动（调用方原样）。
-    static func playLikeBurst(on button: UIButton) {
-        guard BearyMotion.animated(true) else { return }
-        guard let imageView = button.imageView else { return }
-        // 先清上一轮缩放动画残留（快速连点不再多轮堆叠）。
-        clearLikeBurst(on: button)
-        // 爱心先轻微放大再回弹（1 → 1.18 → 1，motion.fast 0.14s）。
-        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [1, 1.18, 1]
-        pop.keyTimes = [0, 0.45, 1]
-        pop.duration = BearyMotion.fast
-        pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
-        imageView.layer.add(pop, forKey: "bearyLikeBurstPop")
-    }
-
 
     /// 收藏弹一下（视觉清单第 9 项：峰值由 1.3 收到 1.12、再收到 1.10、时长由 .28s 收到 .16s，
     /// 曲线与回弹终态不变，作用于图标本身）。星星炸开不在此播，由调用方
@@ -66,19 +29,6 @@ enum BearyIconMotion {
         pop.duration = BearyMotion.fast
         pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
         imageView.layer.add(pop, forKey: "bearyBmPop")
-    }
-
-    /// 图标缩放（取消点赞 pre-unlike .8 / 恢复 1；按压已改走按钮层
-    /// pressDownVisual/pressUp，不再用本方法；默认走 motion.fast 0.14s
-    /// （原网页 svg transition .13s 同款，已随三档 token 收敛）。
-    static func animateIconScale(on button: UIButton, to scale: CGFloat, duration: TimeInterval = BearyMotion.fast) {
-        guard let imageView = button.imageView else { return }
-        let transform = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
-        if UIAccessibility.isReduceMotionEnabled {
-            imageView.transform = transform
-            return
-        }
-        UIView.animate(withDuration: duration, animations: { imageView.transform = transform })
     }
 
     /// 通用按压反馈（80 包 W6 全量推广）：按下缩 0.95，松手弹簧回 1。（2026-11-19 震动精简：轻震去掉）

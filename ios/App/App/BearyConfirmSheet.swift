@@ -292,7 +292,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                     button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
                     button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
                 }
-            } else if let iconName = only.iconName, let icon = BearyIconImages.image(named: iconName, pointSize: 21) {
+            } else if let iconName = only.iconName, let icon = BearyIconImages.image(named: iconName, pointSize: 24) {
                 // 行首图标（收藏项单操作分支）：与选中态的 icon_check 互斥。
                 button.setImage(icon, for: .normal)
                 button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpace.iconTextGap)

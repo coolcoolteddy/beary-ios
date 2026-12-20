@@ -130,7 +130,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 首屏骨架（无缓存桶网络首拉时出；有缓存先读本地秒显、再静默重拉，不出骨架）。
     /// 回收站是 stack 列表、无 tableView，BearySkeletonCell（UITableViewCell）
     /// 没法直接复用；此处按真实回收站行结构拼骨架行，扫光走共享
-    /// BearySkeletonShimmerView（私信／通知骨架行同款口径）。
+    /// BearySkeletonShimmerView（搜索／回收站骨架行同款口径）。
     let skeletonStack = UIStackView()
     // 空态走 BearyStateView（contentStack 的 arranged subview）。
     let emptyStateView = BearyStateView()
