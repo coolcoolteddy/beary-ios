@@ -847,6 +847,9 @@ enum BearyText {
 /// 统一行为取详情版：已有覆盖层须仍挂在图标视图上且同 key 才重播；
 /// 图标无底层静态图（fallback 为 nil）时不建覆盖层；无天气 key 或图标
 /// 隐藏时停掉旧层。映射走 BearyText.weatherLottieKey（卡片原私有副本已删）。
+/// 天气覆盖层带 pausesForPowerState：低电量模式或 thermalState serious/critical
+/// 时停静态帧、恢复自动续播（播放器内口径，减动效优先）；时间线逐行、卡片、
+/// 详情、编辑器天气选择器共用此入口，一并生效，不提示。
 enum BearyWeatherLottie {
     /// 播：天气 key 非空且图标可见时建／重播覆盖层；否则停旧层。
     static func play(weatherKey: String?, iconView: UIImageView, overlay: inout BearyEmoteView?) {
@@ -861,7 +864,7 @@ enum BearyWeatherLottie {
         }
         stop(overlay: &overlay)
         guard let fallback = iconView.image else { return }
-        let view = BearyEmoteView(key: lottieKey, animated: true, fallbackImage: fallback)
+        let view = BearyEmoteView(key: lottieKey, animated: true, fallbackImage: fallback, pausesForPowerState: true)
         view.isUserInteractionEnabled = false
         view.translatesAutoresizingMaskIntoConstraints = false
         iconView.addSubview(view)
