@@ -117,3 +117,55 @@ extension BearySyncTransportKind {
         }
     }
 }
+
+// MARK: - 游客备份提示
+
+/// 游客备份提示轻卡判定（专家48第三批第4条，Li 2026-12-20 定版）：
+/// 未登录且 iCloud 同步未真正开着（开关关，或设备没登 iCloud 账号）
+/// 时，本地写满 10 篇在时间线顶部轻提示一次；关掉后到第 30 篇再现
+/// 一次，第二次关掉永不再现（最多两次）。已登录或 iCloud 已在同步
+/// 则不出现。纯判定与关闭记录都在这里，卡片与评估在时间线表头。
+enum BearyGuestBackupPrompt {
+    static let firstThreshold = 10
+    static let secondThreshold = 30
+    /// 首次关闭时已远超 30 篇（如后来才关 iCloud）：第二次至少再隔
+    /// 20 篇，不关完立刻又弹。
+    static let secondGapAfterLateDismissal = 20
+
+    private static let dismissalCountKey = "beary.guestBackupPrompt.dismissalCount"
+    private static let firstDismissedAtCountKey = "beary.guestBackupPrompt.firstDismissedAtCount"
+
+    static var dismissalCount: Int {
+        UserDefaults.standard.integer(forKey: dismissalCountKey)
+    }
+
+    static var firstDismissedAtCount: Int {
+        UserDefaults.standard.integer(forKey: firstDismissedAtCountKey)
+    }
+
+    /// 关掉一次记一次；首次关闭同时记下当时篇数，供第二次阈值用。
+    static func recordDismissal(entryCount: Int) {
+        let next = dismissalCount + 1
+        UserDefaults.standard.set(next, forKey: dismissalCountKey)
+        if next == 1 {
+            UserDefaults.standard.set(entryCount, forKey: firstDismissedAtCountKey)
+        }
+    }
+
+    static func shouldShow(entryCount: Int, dismissalCount: Int,
+                           firstDismissedAtCount: Int,
+                           isLoggedIn: Bool, iCloudBackedUp: Bool) -> Bool {
+        guard !isLoggedIn, !iCloudBackedUp else { return false }
+        switch dismissalCount {
+        case 0:
+            return entryCount >= firstThreshold
+        case 1:
+            let threshold = firstDismissedAtCount >= secondThreshold
+                ? firstDismissedAtCount + secondGapAfterLateDismissal
+                : secondThreshold
+            return entryCount >= threshold
+        default:
+            return false
+        }
+    }
+}

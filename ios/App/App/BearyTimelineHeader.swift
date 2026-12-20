@@ -104,6 +104,97 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
 }
 
 
+/// 游客备份提示轻卡（专家48第三批第4条，Li 2026-12-20 定版）：
+/// 未登录、iCloud 未在同步、写满阈值时放时间线表头（留灯卡下方），
+/// 云图标＋标题＋正文＋「开启 iCloud 同步」直达同步页（不用登录
+/// Beary 账号），右上角 × 关掉。样式与留灯卡同档（surface2 底、
+/// BearyCorners.single），图标用官方 icon_cloud，不自画。
+/// 无障碍：标题正文为静态文本，开启与关闭是两个独立按钮。
+final class BearyGuestBackupCardView: UIView {
+    var onOpenSync: (() -> Void)?
+    var onDismiss: (() -> Void)?
+
+    private let bodyLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = BearyColors.surface2
+        layer.cornerRadius = BearyCorners.single
+        clipsToBounds = true
+
+        let iconView = UIImageView(image: BearyIconImages.image(named: "icon_cloud", pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.orange
+        iconView.contentMode = .scaleAspectFit
+        iconView.isAccessibilityElement = false
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        titleLabel.text = NSLocalizedString("timeline.guest_backup.title", comment: "")
+
+        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        bodyLabel.font = BearyDynamicType.secondaryFont()
+        bodyLabel.adjustsFontForContentSizeCategory = true
+        bodyLabel.textColor = BearyColors.gray
+        bodyLabel.numberOfLines = 0
+
+        let openButton = UIButton(type: .system)
+        openButton.translatesAutoresizingMaskIntoConstraints = false
+        openButton.setTitle(NSLocalizedString("timeline.guest_backup.open_sync", comment: ""), for: .normal)
+        openButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        openButton.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
+        openButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        openButton.contentHorizontalAlignment = .leading
+        openButton.addTarget(self, action: #selector(openTapped), for: .touchUpInside)
+
+        let closeButton = BearyHit44Button(type: .system)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        closeButton.tintColor = BearyColors.gray
+        closeButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+
+        let titleRow = UIStackView(arrangedSubviews: [iconView, titleLabel])
+        titleRow.translatesAutoresizingMaskIntoConstraints = false
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = BearySpace.sm
+
+        let textStack = UIStackView(arrangedSubviews: [titleRow, bodyLabel, openButton])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.sm
+        addSubview(textStack)
+        addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            textStack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            textStack.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            openButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(entryCount: Int) {
+        bodyLabel.text = String(format: NSLocalizedString("timeline.guest_backup.body", comment: ""), entryCount)
+    }
+
+    @objc private func openTapped() { onOpenSync?() }
+    @objc private func closeTapped() { onDismiss?() }
+}
+
 /// 时间线日期组头（真实组头与吸顶条共用同一组件、同一套指标，单源防漂）：
 /// 日期组上 12／下 2（2026-12-18 空距收紧 18 → 12）、当日面板上 BearySpace.sm／下 4，左缩进 16 与正文
 /// 左线对齐，15 粗体灰（daySectionHeaderFont），多行不截断，不透明底。
@@ -506,6 +597,14 @@ extension BearyTimelineViewController {
         }
         welcomeBackCard.onDismiss = { [weak self] in self?.hideWelcomeBackCard() }
         welcomeBackCardView = welcomeBackCard
+        // 游客备份提示轻卡：默认隐藏，评估见 refreshGuestBackupCard；
+        // 排在留灯卡下方，两卡同现时不叠（预览定版）。
+        let guestBackupCard = BearyGuestBackupCardView()
+        guestBackupCard.translatesAutoresizingMaskIntoConstraints = false
+        guestBackupCard.isHidden = true
+        guestBackupCard.onOpenSync = { [weak self] in self?.onOpenSyncSettings?() }
+        guestBackupCard.onDismiss = { [weak self] in self?.dismissGuestBackupCard() }
+        guestBackupCardView = guestBackupCard
         // 标签筛选条（2026-12-13 v8）：#标签 · 正在筛选＋清除钮，筛选态
         // 显示并藏日历卡（见 updateTagFilterBar）；微明度底、圆角卡。
         tagFilterBar.backgroundColor = BearyColors.surface1
@@ -539,11 +638,12 @@ extension BearyTimelineViewController {
             tagFilterClearButton.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
             tagFilterClearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, tagFilterBar, calendarCard])
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, guestBackupCard, tagFilterBar, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(12, after: welcomeBackCard)
+        stack.setCustomSpacing(12, after: guestBackupCard)
         stack.setCustomSpacing(12, after: tagFilterBar)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -785,6 +885,7 @@ extension BearyTimelineViewController {
 
     @objc func handlePublishedEntryLanded() {
         refreshWelcomeBackCard()
+        refreshGuestBackupCard()
     }
 
     private func showWelcomeBackCard(entry: Entry, date: Date) {
@@ -815,6 +916,82 @@ extension BearyTimelineViewController {
         guard welcomeBackCardView?.isHidden == false else { return }
         welcomeBackCardView?.isHidden = true
         welcomeBackEntry = nil
+        refreshHeaderHeight()
+    }
+
+
+    // MARK: - 游客备份提示轻卡
+
+    /// 评估是否显示游客备份卡：未登录（登录态未知／有缓存会话时不按
+    /// 游客处理，与 SessionManager 口径一致）、iCloud 未真正开着
+    /// （开关开且设备登了 iCloud 账号才算已备份；开关默认开但没登
+    /// iCloud 账号时日记仍只在本机，照样提示）、本地篇数到阈值。
+    /// 篇数口径与小组件统计一致（isCountable：上锁计、暗格／
+    /// 示例／占位不计；回收站不在日文件里，本就不计）。
+    /// 防叠弹：有 modal 在场（如降档 sheet）时延后不评估，回页时
+    /// viewWillAppear 再评；卡本身在表头里，不与 sheet 叠。
+    /// 入口：viewDidLoad、viewWillAppear、发布落盘后。
+    /// 窗口根的呈现链上是否有 modal（降档 sheet 等由容器呈现，
+    /// 不挂在时间线自己的 presentedViewController 上，故查根链）。
+    private var hasModalPresented: Bool {
+        view.window?.rootViewController?.presentedViewController != nil
+    }
+
+    @objc func refreshGuestBackupCard() {
+        let session = SessionManager.shared
+        guard session.currentUser == nil, !session.authUnknown, !session.hasCachedSession else {
+            hideGuestBackupCard()
+            return
+        }
+        let iCloudBackedUp = BearyCloudKitSync.isEnabled
+            && FileManager.default.ubiquityIdentityToken != nil
+        guard !iCloudBackedUp else {
+            hideGuestBackupCard()
+            return
+        }
+        guard BearyGuestBackupPrompt.dismissalCount < 2 else {
+            hideGuestBackupCard()
+            return
+        }
+        guard !hasModalPresented else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let entries = BearyEntrySyncStore.loadReadableEntries(
+                accountId: SessionManager.localAccountId,
+                requireCompletionMarker: false) else { return }
+            let count = entries.filter { $0.isCountable }.count
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // 后台读盘期间登录态／呈现态可能已变，显示前再核一遍。
+                let session = SessionManager.shared
+                guard session.currentUser == nil, !session.authUnknown,
+                      !self.hasModalPresented else { return }
+                if BearyGuestBackupPrompt.shouldShow(
+                    entryCount: count,
+                    dismissalCount: BearyGuestBackupPrompt.dismissalCount,
+                    firstDismissedAtCount: BearyGuestBackupPrompt.firstDismissedAtCount,
+                    isLoggedIn: false, iCloudBackedUp: false) {
+                    self.guestBackupEntryCount = count
+                    self.guestBackupCardView?.configure(entryCount: count)
+                    if self.guestBackupCardView?.isHidden == true {
+                        self.guestBackupCardView?.isHidden = false
+                        self.refreshHeaderHeight()
+                    }
+                } else {
+                    self.hideGuestBackupCard()
+                }
+            }
+        }
+    }
+
+    /// × 关掉：记一次关闭（最多两次，见 BearyGuestBackupPrompt），收卡。
+    func dismissGuestBackupCard() {
+        BearyGuestBackupPrompt.recordDismissal(entryCount: guestBackupEntryCount)
+        hideGuestBackupCard()
+    }
+
+    func hideGuestBackupCard() {
+        guard guestBackupCardView?.isHidden == false else { return }
+        guestBackupCardView?.isHidden = true
         refreshHeaderHeight()
     }
 

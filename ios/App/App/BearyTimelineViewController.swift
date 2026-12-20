@@ -38,6 +38,9 @@ class BearyTimelineViewController: UIViewController {
     var onOpenTag: ((String) -> Void)?
     /// 未登录：首拉 401 时调用一次（另附“请先登录”空态内的“去登录”按钮可再次触发）。
     var onRequireLogin: (() -> Void)?
+    /// 游客备份卡「开启 iCloud 同步」点按（容器接线：直达同步页，
+    /// 不用登录 Beary 账号；呈现形态在容器侧，与设置页同口径）。
+    var onOpenSyncSettings: (() -> Void)?
     /// TL-3 私密行编辑/删除/引用卡点按（容器接线，未接线时点按无动作）：
     /// 编辑 → 打开编辑器；删除 → 先按网页 confirmDelete 文案弹确认再删；
     /// 引用卡 → 打开被引用的日记（gone/locked 卡不可点，不触发）。
@@ -664,6 +667,11 @@ class BearyTimelineViewController: UIViewController {
     var welcomeBackEntry: Entry?
     /// 留灯卡首评是否已同步完成（布局跳动批 9：首评同步定版，见 refreshWelcomeBackCard）。
     var welcomeBackFirstEvaluated = false
+    /// 游客备份提示轻卡（视图见 BearyTimelineHeader.BearyGuestBackupCardView，
+    /// 评估见 refreshGuestBackupCard）；guestBackupEntryCount 是上次评估
+    /// 的本地篇数，× 关闭时记给第二次阈值用。
+    var guestBackupCardView: BearyGuestBackupCardView?
+    var guestBackupEntryCount = 0
     /// 同步完成时正在滚动：挂起自动刷新，停稳后消费一次。
     var pendingSyncRefresh = false
     /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
@@ -710,6 +718,9 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
+        // 游客备份卡：在同步页开了 iCloud 后关页不走 viewWillAppear，
+        // 靠同步状态发布重评估收卡（判定前置检查便宜，不读盘）。
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshGuestBackupCard), name: .bearySyncStateDidPublish, object: nil)
         // MCP 收编（本地化批4支20）：中转队列落本地／退役置位后刷新首屏。
         NotificationCenter.default.addObserver(self, selector: #selector(handleMCPInboxDidLand), name: BearyMCPInboxSync.didLandNotification, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
@@ -722,6 +733,7 @@ class BearyTimelineViewController: UIViewController {
         initialLoadStarted = true
         loadTimelineCachedOrRefresh()
         refreshWelcomeBackCard()
+        refreshGuestBackupCard()
         installBatchSelect()
         // 节日飘落点按淡出：覆盖层本身穿透，点按靠这个手势感知；
         // 不取消原触摸、与列表手势同时识别，不挡点开日记。
@@ -791,6 +803,9 @@ class BearyTimelineViewController: UIViewController {
         }
         // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
         refreshWelcomeBackCard()
+        // 游客备份卡：回页重评估（从同步页回来开了 iCloud 即收起；
+        // modal 在场时延后的评估也在此补上）。
+        refreshGuestBackupCard()
         // 节日飘落回页触发（2026-12-16 Li 报开发者开关没飘：原先只挂
         // 切页钩子 pageDidEnter，关设置/详情回时间线不走钩子就不飘；
         // 正常节日当天已飘有记录挡重复，开发者指定每次回页都飘）。

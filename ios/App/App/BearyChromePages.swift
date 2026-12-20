@@ -656,6 +656,8 @@ extension BearyChromeViewController {
             self?.presentTagPage(tag: tag)
         }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
+        // 游客备份卡直达同步页（不用登录 Beary 账号即可开 iCloud）。
+        vc.onOpenSyncSettings = { [weak self] in self?.presentSyncSettings() }
         addPageVC(vc, page: .timeline)
         timelineVC = vc
         vc.applyHeaderTopInset(visible: true)

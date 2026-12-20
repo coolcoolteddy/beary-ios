@@ -186,4 +186,32 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 同步页直达（游客备份卡「开启 iCloud 同步」）：与设置页同款
+    /// 全屏 EdgeDismiss 呈现，不用登录 Beary 账号即可开 iCloud；
+    /// 子页返回钮自带 dismiss。已有 modal 在场时不叠呈现。
+    func presentSyncSettings() {
+        guard topmostViewController().presentedViewController == nil else { return }
+        let vc = BearySyncSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.loadViewIfNeeded()
+        let topView = topmostViewController().view
+        vc.view.frame = topView?.window?.bounds ?? topView?.bounds ?? .zero
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+        let syncEdgeDismiss = BearyEdgeDismissController()
+        syncEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = syncEdgeDismiss
+        self.settingsEdgeDismiss = syncEdgeDismiss
+        topmostViewController().present(vc, animated: BearyMotion.animated(true)) { [weak vc] in
+            guard let vc = vc, let window = vc.view.window else { return }
+            let bounds = window.bounds
+            if vc.view.frame != bounds || !vc.view.transform.isIdentity {
+                vc.view.transform = .identity
+                vc.view.frame = bounds
+                vc.view.setNeedsLayout()
+                vc.view.layoutIfNeeded()
+            }
+        }
+    }
+
 }
