@@ -247,6 +247,9 @@ extension BearySettingsViewController {
                 NotificationCenter.default.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
                 NotificationCenter.default.post(name: BearyProfileAssetsStore.changedName, object: nil)
                 BearyWidgetSnapshotWriter.refresh()
+                // 本地通知待发送/已送达含日记归属信息（entryId/日期），
+                // 清后显式撤掉再按空库重算，不等下次重算差分。
+                BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
                 self.refreshSyncStatusRow()
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let measured = BearyStorageMeter.measure()
@@ -310,12 +313,20 @@ extension BearySettingsViewController {
             "beary.v2.bookmarks.-1",
             "beary.v2.bookmarks.removed.-1",
             "beary.v2.profileAssets.-1",
-            "bearyRecentSearches_local",
             "beary.lastUsedBookId.-1",
         ] {
             defaults.removeObject(forKey: key)
         }
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("beary.pastSelf.v1.-1") {
+        // 用户文字残留键（第三轮审计第 15 项）：评论草稿按篇存明文、
+        // MCP 去重记录含日记衍生标识（删后外部重试同指令可能重执行，
+        // 清除本机即接受此代价）、最近搜索含 legacy/guest/旧账号桶、
+        // 留话含旧账号桶与 .bak。MCP key 元数据是账号资产的本地
+        // 缓存，账号不在清除范围，注销时才失效，不在此清。
+        for key in Array(defaults.dictionaryRepresentation().keys)
+        where key.hasPrefix("beary.commentDraft.")
+            || key.hasPrefix("beary.mcp.executed.")
+            || key.hasPrefix("bearyRecentSearches")
+            || key.hasPrefix("beary.pastSelf.v1.") {
             defaults.removeObject(forKey: key)
         }
         // 附属 store 损坏隔离副本与 last-good（评论/收藏/迁移
