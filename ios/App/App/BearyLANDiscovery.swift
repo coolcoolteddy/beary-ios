@@ -68,7 +68,7 @@ struct BearyLANDiscoveryResponse: Decodable {
             if let seconds = Double(text) {
                 expiresAt = Date(timeIntervalSince1970: seconds)
             } else {
-                expiresAt = ISO8601DateFormatter().date(from: text)
+                expiresAt = BearyFormatters.iso8601DefaultDate(from: text)
             }
         } else {
             expiresAt = nil

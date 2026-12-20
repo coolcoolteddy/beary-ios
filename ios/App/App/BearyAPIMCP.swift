@@ -273,16 +273,10 @@ struct MCPCallItem: Decodable {
         if let number = Int64(text) {
             return number < 100_000_000_000 ? number * 1000 : number
         }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: text) {
-            return Int64(date.timeIntervalSince1970 * 1000)
+        guard let date = BearyFormatters.iso8601Date(from: text, fractionalSeconds: true) else {
+            return nil
         }
-        formatter.formatOptions = [.withInternetDateTime]
-        if let date = formatter.date(from: text) {
-            return Int64(date.timeIntervalSince1970 * 1000)
-        }
-        return nil
+        return Int64(date.timeIntervalSince1970 * 1000)
     }
 }
 

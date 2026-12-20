@@ -127,6 +127,8 @@ let sign = cents < 0 ? "-" : ""
 let absCents = abs(cents)
 let yuan = absCents / 100
 let fen = absCents % 100
+// 不走 BearyFormatters：此处写死 groupingSeparator ","，
+// 与默认 locale 分组符不等价，保留原样。
 let formatter = NumberFormatter()
 formatter.numberStyle = .decimal
 formatter.groupingSeparator = ","

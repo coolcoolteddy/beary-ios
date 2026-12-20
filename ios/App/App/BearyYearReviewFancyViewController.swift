@@ -1122,17 +1122,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     private func decimalString(_ value: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        BearyFormatters.decimalString(value) ?? "\(value)"
     }
 
     private func oneDecimalString(_ value: Double) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 1
-        formatter.maximumFractionDigits = 1
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        BearyFormatters.oneDecimalString(value) ?? "\(value)"
     }
 
     /// 本地化月份名：中文“7月”，英文“July”。

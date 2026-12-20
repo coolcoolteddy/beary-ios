@@ -791,12 +791,8 @@ final class BearyPlusPageViewController: UIViewController {
             let years = (lifetime as NSDecimalNumber).doubleValue / (yearly as NSDecimalNumber).doubleValue
             let yearsText = NumberFormatter.localizedString(from: NSNumber(value: years), number: .decimal)
             // 一位小数：localizedString 默认至多三位，手动定格式保「2.7」。
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .decimal
-            formatter.minimumFractionDigits = 1
-            formatter.maximumFractionDigits = 1
             priceSaveLabel.isAccessibilityElement = true
-            priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.lifetime_years", comment: ""), formatter.string(from: NSNumber(value: years)) ?? yearsText)
+            priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.lifetime_years", comment: ""), BearyFormatters.oneDecimalString(years) ?? yearsText)
             return
         }
         let savings: Decimal
@@ -1092,7 +1088,7 @@ final class BearyPlusPageViewController: UIViewController {
         let buildVersion = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         let appVersion = "\(shortVersion) (\(buildVersion))"
         let systemVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
-        let time = ISO8601DateFormatter().string(from: restoreNoneDate ?? Date())
+        let time = BearyFormatters.iso8601String(from: restoreNoneDate ?? Date())
         UIPasteboard.general.string = String(
             format: NSLocalizedString("plus.restore.diagnosis_format", comment: ""),
             appVersion, systemVersion, time)

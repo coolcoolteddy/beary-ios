@@ -133,9 +133,7 @@ extension BearyProfileViewController {
     func applyStatsLabels(_ stats: BearyProfilePersonalLogic.WritingStats) {
         statsCard.isHidden = false
         statsTotalValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.total_value", comment: "") as NSString, stats.total) as String
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        let charsText = formatter.string(from: NSNumber(value: stats.totalChars)) ?? "\(stats.totalChars)"
+        let charsText = BearyFormatters.decimalString(stats.totalChars) ?? "\(stats.totalChars)"
         statsCharsValueLabel.text = charsText
         statsMonthValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.total_value", comment: "") as NSString, stats.thisMonthCount) as String
         statsStreakValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.longest_streak_value", comment: "") as NSString, stats.currentStreakDays) as String
