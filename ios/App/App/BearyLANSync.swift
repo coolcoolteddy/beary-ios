@@ -72,6 +72,8 @@ final class BearyLANSync: BearySyncTransport {
     static let opSyncDrafts = "syncDrafts"
     static let opSyncBooks = "syncBooks"
     static let opSyncPurges = "syncPurges"
+    static let opSyncAttachments = "syncAttachments"
+    static let opFetchAttachmentBytes = "fetchAttachmentBytes"
     static let opFetchProfileAsset = "fetchProfileAsset"
     static let opMediaInit = "media-init"
     static let opMediaComplete = "media-complete"

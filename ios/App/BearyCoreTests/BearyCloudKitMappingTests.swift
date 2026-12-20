@@ -682,4 +682,44 @@ final class BearyCloudKitMappingTests: XCTestCase {
             accountId: accountId, byIds: Set(["residual-1"]))?.first)
     }
 
+    /// 附件记录往返（身份明文＋meta 整包）。
+    func testAttachmentRecordRoundTrip() {
+        let attachment = BearyAttachmentSyncRecord(
+            attachmentId: "a1", entryId: "e1",
+            contentHash: String(repeating: "a", count: 64),
+            fileName: "f.pdf", storedName: "s.pdf", size: 42,
+            mimeType: "application/pdf", updatedAt: 777, deleted: 0)
+        let record = BearyCloudKitRecord.record(forAttachment: attachment)
+        XCTAssertEqual(record?.recordType, "EntryAttachment")
+        XCTAssertEqual(record?.recordID.recordName, "attach-a1")
+        XCTAssertEqual(
+            record.flatMap { BearyCloudKitRecord.attachment(from: $0) },
+            attachment)
+    }
+
+    /// 活项字段非法不降级：空哈希 live 不建记录；云端
+    /// live 缺字段解不出回 nil，墓碑缺省仍可判删。
+    func testAttachmentLiveFieldsValidated() {
+        var bad = BearyAttachmentSyncRecord(
+            attachmentId: "a1", entryId: "e1", contentHash: "",
+            fileName: "f.pdf", storedName: "s.pdf", size: 42,
+            mimeType: nil, updatedAt: 777, deleted: 0)
+        XCTAssertNil(BearyCloudKitRecord.record(forAttachment: bad))
+        bad.deleted = 1
+        let tombstone = BearyCloudKitRecord.record(forAttachment: bad)
+        XCTAssertNotNil(tombstone)
+        XCTAssertEqual(
+            tombstone.flatMap {
+                BearyCloudKitRecord.attachment(from: $0)
+            }?.deleted, 1)
+        let bare = CKRecord(
+            recordType: "EntryAttachment",
+            recordID: CKRecord.ID(recordName: "attach-a2"))
+        bare["attachmentId"] = "a2" as CKRecordValue
+        bare["entryId"] = "e1" as CKRecordValue
+        bare["updatedAt"] = Int64(777) as CKRecordValue
+        bare["deleted"] = Int64(0) as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.attachment(from: bare))
+    }
+
 }

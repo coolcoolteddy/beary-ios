@@ -249,6 +249,78 @@ struct BearyPurgeSyncList: Codable {
     var purges: [BearyPurgeSyncRecord]
 }
 
+// MARK: - 文件附件同步记录 EntryAttachment
+
+/// One file-attachment state, shared by the iCloud and LAN
+/// roads (2026-12-20 severe 3). Bytes are content-addressed
+/// by `contentHash` (sha256 hex) and ride each road's media
+/// leg; this record is the meta. `deleted` is 1 for an
+/// attachment tombstone, kept durably like the purge
+/// tombstones so a deleted attachment is not resurrected by
+/// a device that still holds it. Large attachments show
+/// progress only through the existing sync bar (the leg is
+/// in flight until bytes land) — no dialog, no extra copy.
+struct BearyAttachmentSyncRecord: Codable, Equatable {
+    var attachmentId: String
+    var entryId: String
+    var contentHash: String
+    var fileName: String
+    var storedName: String
+    var size: Int64
+    var mimeType: String?
+    var updatedAt: Int64
+    var deleted: Int
+
+    /// Per-attachment last-writer-wins on updatedAt; on an
+    /// exact tie the tombstone wins, and two live records at
+    /// the same millisecond break the tie on a symmetric
+    /// total order over every remaining field, so both
+    /// devices pick the same winner whichever side arrived
+    /// first (first-in-wins never converges). Output is
+    /// sorted by attachmentId for a stable set order.
+    static func merge(local: [BearyAttachmentSyncRecord],
+                      remote: [BearyAttachmentSyncRecord])
+        -> [BearyAttachmentSyncRecord] {
+        func wins(_ record: BearyAttachmentSyncRecord,
+                  over existing: BearyAttachmentSyncRecord) -> Bool {
+            if record.updatedAt != existing.updatedAt {
+                return record.updatedAt > existing.updatedAt
+            }
+            if (record.deleted != 0) != (existing.deleted != 0) {
+                return record.deleted != 0
+            }
+            // Lexicographic over every remaining field (Swift
+            // tuple comparison stops at six elements, this
+            // order has seven).
+            func greater<T: Comparable>(_ a: T, _ b: T) -> Bool? {
+                a == b ? nil : a > b
+            }
+            if let r = greater(record.contentHash, existing.contentHash) { return r }
+            if let r = greater(record.entryId, existing.entryId) { return r }
+            if let r = greater(record.fileName, existing.fileName) { return r }
+            if let r = greater(record.storedName, existing.storedName) { return r }
+            if let r = greater(record.size, existing.size) { return r }
+            if let r = greater(record.mimeType ?? "", existing.mimeType ?? "") { return r }
+            return record.deleted > existing.deleted
+        }
+        var byId: [String: BearyAttachmentSyncRecord] = [:]
+        for record in local + remote where !record.attachmentId.isEmpty {
+            guard let existing = byId[record.attachmentId] else {
+                byId[record.attachmentId] = record
+                continue
+            }
+            if wins(record, over: existing) {
+                byId[record.attachmentId] = record
+            }
+        }
+        return byId.values.sorted { $0.attachmentId < $1.attachmentId }
+    }
+}
+
+struct BearyAttachmentSyncList: Codable {
+    var attachments: [BearyAttachmentSyncRecord]
+}
+
 // MARK: - 收藏同步状态 BookmarkSyncStore
 
 /// The bookmark sync state both roads read and write: the live table plus
@@ -964,6 +1036,19 @@ protocol BearySyncTransport: AnyObject {
     /// never pushed back. Tombstones are never pruned.
     func syncPurges(_ local: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void)
 
+    // MARK: - File attachments
+
+    /// One attachment exchange: hand the transport this
+    /// device's full attachment set (live + tombstones,
+    /// device-only entries already filtered) and get back
+    /// the merged full set; missing bytes are filled inside
+    /// the exchange by each road (iCloud CKAsset, LAN media
+    /// sessions by hash) and land in the entry attachment
+    /// directories before completion. The caller applies
+    /// the merged set with
+    /// BearyDiaryAttachmentStore.applyRemoteAttachments.
+    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -1062,6 +1147,12 @@ extension BearySyncTransport {
     /// silently dropping the set.
     func syncPurges(_ local: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "purge sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that do not sync attachments
+    /// (server road): fail loudly instead of dropping the set.
+    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "attachment sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that propagate restore through the

@@ -68,3 +68,142 @@ extension BearyEntrySync {
         }
     }
 }
+
+
+extension BearyEntrySync {
+
+    // MARK: - 附件腿（2026-12-20 严重3）
+
+    /// 只留本机/本地独有/已 purge 篇的附件不外发；暗格篇
+    /// 随篇同步。排除集每轮现算（标记会变）。任一桶读
+    /// 不出回 nil：隐私过滤失败关闭，调用方整腿/整请求
+    /// 放弃，绝不以空排除集放行外发或入站。
+    static func attachmentExcludedEntryIds(accountId: Int) -> Set<String>? {
+        guard let entries = BearyEntrySyncStore
+                .loadReadableEntries(accountId: accountId),
+              let trash = BearyTrashSyncStore
+                .loadAll(accountId: accountId) else { return nil }
+        var excluded = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        for entry in entries
+        where entry.isDeviceOnly || entry.isLocalOrigin {
+            if let id = entry.id { excluded.insert(id) }
+        }
+        for item in trash
+        where item.isDeviceOnly || item.isLocalOrigin {
+            excluded.insert(item.id)
+        }
+        return excluded
+    }
+
+    /// 附件腿：本地全集（活项＋墓碑）交 transport 交换，
+    /// 字节在 transport 内按哈希补齐（iCloud asset／LAN
+    /// 媒体会话），合并集落本机 meta。身份/代次守卫同收藏腿。
+    func runAttachmentLeg(accountId: Int, identity: BearySyncTaskIdentity,
+                          transportKind: BearySyncTransportKind,
+                          transport: BearySyncTransport?) {
+        guard let transport = transport else {
+            abandonAttachmentLeg(accountId: accountId,
+                                 runId: identity.generation, succeeded: nil)
+            return
+        }
+        guard let excluded = Self.attachmentExcludedEntryIds(
+            accountId: accountId) else {
+            // 排除集算不出：失败关闭，本轮不外发，下次
+            // kick 重试（不记失败，同没跑口径）。
+            abandonAttachmentLeg(accountId: accountId,
+                                 runId: identity.generation,
+                                 succeeded: nil)
+            return
+        }
+        let local = BearyDiaryAttachmentStore.syncRecords(
+            accountId: accountId, excludedEntryIds: excluded)
+        let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
+        transport.syncAttachments(local) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                guard Self.accountMatchesCurrentUser(accountId) else {
+                    self.queue.async {
+                        self.abandonAttachmentLeg(
+                            accountId: accountId,
+                            runId: identity.generation, succeeded: nil)
+                    }
+                    return
+                }
+                self.queue.async {
+                    guard self.attachmentSyncingAccountId == accountId,
+                          self.attachmentSyncIdentity[accountId] == identity,
+                          self.identityMatches(identity, kind: transportKind)
+                    else {
+                        self.abandonAttachmentLeg(
+                            accountId: accountId,
+                            runId: identity.generation, succeeded: nil)
+                        return
+                    }
+                    if self.purgeGeneration(forAccountId: accountId)
+                        != purgeGenerationAtKick {
+                        self.abandonAttachmentLeg(
+                            accountId: accountId,
+                            runId: identity.generation, succeeded: nil)
+                        return
+                    }
+                    switch result {
+                    case .failure(let error):
+                        BearyLog.debug(
+                            tag: "BearyEntrySync",
+                            "attachment sync failed: %@",
+                            error.localizedDescription)
+                        // 附件腿失败不毒化组合态（大附件/旧
+                        // 对端不认 op 时日记照常 synced），
+                        // 下次 kick 重试；进度只看同步条。
+                        self.abandonAttachmentLeg(
+                            accountId: accountId,
+                            runId: identity.generation, succeeded: nil)
+                    case .success(let remote):
+                        // 落盘前现算排除集（飞行期改只留本机
+                        // 的篇入站也不落）；算不出或落盘失败
+                        // 记失败且不置本启动已同步，下次 kick
+                        // 整轮重试，绝不误报成功丢合并集。
+                        guard let excludedNow = Self
+                                .attachmentExcludedEntryIds(
+                                    accountId: accountId),
+                              BearyDiaryAttachmentStore
+                                .applyRemoteAttachments(
+                                    remote, accountId: accountId,
+                                    excludedEntryIds: excludedNow)
+                                != nil else {
+                            BearyLog.debug(
+                                tag: "BearyEntrySync",
+                                "attachment apply failed")
+                            self.abandonAttachmentLeg(
+                                accountId: accountId,
+                                runId: identity.generation,
+                                succeeded: false)
+                            return
+                        }
+                        self.attachmentSyncedAccountIdThisLaunch = accountId
+                        self.abandonAttachmentLeg(
+                            accountId: accountId,
+                            runId: identity.generation, succeeded: true)
+                    }
+                }
+            }
+        }
+    }
+
+    func abandonAttachmentLeg(accountId: Int, runId: Int, succeeded: Bool?) {
+        if attachmentSyncIdentity[accountId]?.generation == runId {
+            if attachmentSyncingAccountId == accountId {
+                attachmentSyncingAccountId = nil
+            }
+            attachmentSyncIdentity[accountId] = nil
+        }
+        if let succeeded = succeeded {
+            noteLegFinishedOnQueue(.attachments, accountId: accountId,
+                                   runId: runId, succeeded: succeeded)
+        } else {
+            noteLegClearedOnQueue(.attachments, accountId: accountId,
+                                  runId: runId)
+        }
+    }
+}

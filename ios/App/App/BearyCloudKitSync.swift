@@ -140,6 +140,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.assignmentMirror = [:]
             self.trashMirror = [:]
             self.purgeMirror = [:]
+            self.attachmentMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -658,6 +659,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// purge 墓碑镜像：entry id -> 最新 zone 墓碑记录
     /// （2026-12-20 严重2，恒胜离线编辑、永不清理）。
     private var purgeMirror: [String: CKRecord] = [:]
+    /// 附件镜像：attachment id -> 最新 zone 附件记录
+    /// （2026-12-20 严重3，含墓碑）。
+    private var attachmentMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
@@ -738,6 +742,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("purge-") else { return nil }
         return String(name.dropFirst("purge-".count))
+    }
+
+    private func attachmentId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("attach-") else { return nil }
+        return String(name.dropFirst("attach-".count))
     }
 
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
@@ -1477,6 +1487,169 @@ extension BearyCloudKitSync {
                 completion(.success(BearyPurgeSyncRecord.merge(
                     local: BearyTombstoneStore.purgeRecords(accountId: accountId),
                     remote: mirrorPurges())))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 附件交换（2026-12-20 严重3）：先拉镜像并落缺失
+    /// 字节（asset 解密/验哈希装入附件目录），合并集算出
+    /// 后推本地胜出项（字节挂 asset，E2E 加密同媒体腿），
+    /// 再拉回合并集。墓碑不挂 asset。整轮在附件腿在途
+    /// 期间组合态停同步中，大附件只同步条显进度。
+    func syncAttachments(_ local: [BearyAttachmentSyncRecord],
+                         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await ensureEngine()
+                try await pullLatest()
+                let remote = stateLock.withLock { Array(attachmentMirror.values) }
+                    .compactMap { BearyCloudKitRecord.attachment(from: $0) }
+                // 拉完现算排除集：kick 后改只留本机的篇不装
+                // 字节、不推记录；算不出失败关闭整腿。
+                guard let excluded = BearyEntrySync
+                    .attachmentExcludedEntryIds(accountId: accountId)
+                else {
+                    throw URLError(.cannotWriteToFile)
+                }
+                let merged = BearyAttachmentSyncRecord.merge(
+                    local: local.filter {
+                        !excluded.contains($0.entryId)
+                    },
+                    remote: remote.filter {
+                        !excluded.contains($0.entryId)
+                    })
+                // 落远端字节：合并后仍活、本机缺字节的项。
+                let missing = BearyDiaryAttachmentStore.missingByteRecords(
+                    merged, accountId: accountId)
+                for record in missing {
+                    guard let ckRecord = stateLock.withLock(
+                            { attachmentMirror[record.attachmentId] }),
+                          let asset = ckRecord["asset"] as? CKAsset,
+                          let fileURL = asset.fileURL else { continue }
+                    if BearySyncEncryption.isEncryptedFile(at: fileURL) {
+                        let plainURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent(
+                                "beary-enc-\(UUID().uuidString)")
+                        defer { try? FileManager.default.removeItem(at: plainURL) }
+                        let logicalPath = "icloud/\(ckRecord.recordID.recordName)/asset"
+                        guard (try? BearySyncEncryption.decryptFileIfEncrypted(
+                            at: fileURL, to: plainURL,
+                            logicalPath: logicalPath)) != nil else { continue }
+                        _ = BearyDiaryAttachmentStore.installAttachmentFile(
+                            from: plainURL, record: record,
+                            accountId: accountId)
+                    } else {
+                        _ = BearyDiaryAttachmentStore.installAttachmentFile(
+                            from: fileURL, record: record,
+                            accountId: accountId)
+                    }
+                }
+                // 推本地胜出项：镜像没有、或本地更新、或镜像
+                // 缺 asset 而本机有字节。
+                let remoteById = Dictionary(
+                    remote.map { ($0.attachmentId, $0) },
+                    uniquingKeysWith: { first, _ in first })
+                // 先组包后入队：任一 live 项本机有字节却挂不上
+                // asset（加密失败）整轮失败，一条都不入队、不报
+                // 成功，免得 metadata 先上云、字节永远补不回。
+                var toSave: [CKRecord] = []
+                for record in merged {
+                    let remoteRecord = remoteById[record.attachmentId]
+                    // 合并胜出与镜像不一致即推（含同毫秒
+                    // tie-break 胜出：只比 updatedAt 会让
+                    // 胜出版永远推不上去、云端不收敛）。
+                    let localWins = record != remoteRecord
+                    let existing = stateLock.withLock(
+                        { attachmentMirror[record.attachmentId] })
+                    // 回填只限与远端同版本（合并胜出即远端本身：
+                    // 同 updatedAt/同哈希/未删）：远端更新或墓碑
+                    // 时绝不借 needsAsset 把本地旧字段写回复活，
+                    // 回填也只补 asset、不改任何字段（见下）。
+                    let needsAsset = record.deleted == 0
+                        && remoteRecord == record
+                        && (existing?["asset"] as? CKAsset) == nil
+                        && BearyDiaryAttachmentStore.attachmentFileURL(
+                            record, accountId: accountId) != nil
+                    // 墓碑仍挂旧 asset（存量坏记录）也要入队
+                    // 清掉，墓碑不挂字节。
+                    let needsAssetClear = record.deleted != 0
+                        && (existing?["asset"] as? CKAsset) != nil
+                    guard localWins || needsAsset || needsAssetClear
+                    else { continue }
+                    let ckRecord: CKRecord
+                    if let existing,
+                       let copy = existing.copy() as? CKRecord {
+                        // 改拷贝不改镜像引用：保存失败镜像
+                        // 不脏，下轮仍按远端真值判定重推；
+                        // 镜像只在远端确认后由事件更新。
+                        // 非本地胜出（纯回填 asset／清墓碑
+                        // asset）不重写字段，只动 asset。
+                        if localWins {
+                            BearyCloudKitRecord.update(
+                                copy, withAttachment: record)
+                        }
+                        ckRecord = copy
+                    } else if let created = BearyCloudKitRecord.record(
+                        forAttachment: record) {
+                        ckRecord = created
+                    } else {
+                        continue
+                    }
+                    if record.deleted != 0 {
+                        ckRecord["asset"] = nil
+                    }
+                    if record.deleted == 0,
+                       let fileURL = BearyDiaryAttachmentStore
+                        .attachmentFileURL(record, accountId: accountId) {
+                        // 本机有字节却挂不上（E2E 加密失败）：
+                        // 整轮失败不入队，绝不推无字节的
+                        // metadata 冒充成功（旧 asset 残留还会
+                        // 让 needsAsset 以后不再补传）。
+                        guard let uploadURL = assetUploadURL(
+                            plaintextAt: fileURL,
+                            logicalPath: "icloud/\(ckRecord.recordID.recordName)/asset")
+                        else { throw URLError(.cannotWriteToFile) }
+                        ckRecord["asset"] = CKAsset(fileURL: uploadURL)
+                    }
+                    toSave.append(ckRecord)
+                }
+                for ckRecord in toSave { enqueueSave(ckRecord) }
+                // 发送前最后现算排除集：组包/加密飞行期改
+                // 只留本机的篇摘掉待发，字节与记录都不出；
+                // 算不出失败关闭（待发保留，下轮重算）。
+                guard let excludedBeforeSend = BearyEntrySync
+                    .attachmentExcludedEntryIds(accountId: accountId)
+                else {
+                    throw URLError(.cannotWriteToFile)
+                }
+                let droppedIds = merged.filter {
+                    excludedBeforeSend.contains($0.entryId)
+                }.map {
+                    CKRecord.ID(
+                        recordName: BearyCloudKitRecord
+                            .attachmentRecordName(
+                                attachmentId: $0.attachmentId),
+                        zoneID: BearyCloudKitRecord.zoneID())
+                }
+                if !droppedIds.isEmpty {
+                    stateLock.withLock {
+                        for id in droppedIds {
+                            pendingSaves.removeValue(forKey: id)
+                        }
+                        engine?.state.remove(
+                            pendingRecordZoneChanges:
+                                droppedIds.map { .saveRecord($0) })
+                    }
+                }
+                try await sendPending()
+                try await pullLatest()
+                let finalRemote = stateLock.withLock {
+                    Array(attachmentMirror.values)
+                }.compactMap { BearyCloudKitRecord.attachment(from: $0) }
+                completion(.success(BearyAttachmentSyncRecord.merge(
+                    local: merged, remote: finalRemote)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -2469,6 +2642,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         trashMirror[trashId] = modification.record
                     } else if let purgeId = purgeId(from: modification.record.recordID) {
                         purgeMirror[purgeId] = modification.record
+                    } else if let attachmentId = attachmentId(from: modification.record.recordID) {
+                        attachmentMirror[attachmentId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
                         profileAssetsMirror = modification.record
                     }
@@ -2490,6 +2665,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         trashMirror.removeValue(forKey: trashId)
                     } else if let purgeId = purgeId(from: deletion.recordID) {
                         purgeMirror.removeValue(forKey: purgeId)
+                    } else if let attachmentId = attachmentId(from: deletion.recordID) {
+                        attachmentMirror.removeValue(forKey: attachmentId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
                         profileAssetsMirror = nil
                     }
@@ -2521,6 +2698,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         trashMirror[trashId] = record
                     } else if let purgeId = purgeId(from: record.recordID) {
                         purgeMirror[purgeId] = record
+                    } else if let attachmentId = attachmentId(from: record.recordID) {
+                        attachmentMirror[attachmentId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
                         profileAssetsMirror = record
                     }
@@ -2544,6 +2723,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         trashMirror.removeValue(forKey: trashId)
                     } else if let purgeId = purgeId(from: recordID) {
                         purgeMirror.removeValue(forKey: purgeId)
+                    } else if let attachmentId = attachmentId(from: recordID) {
+                        attachmentMirror.removeValue(forKey: attachmentId)
                     } else if isProfileAssetsRecord(recordID) {
                         profileAssetsMirror = nil
                     }

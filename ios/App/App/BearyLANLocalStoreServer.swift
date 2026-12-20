@@ -414,6 +414,71 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         }
     }
 
+    func serveSyncAttachments(_ records: [BearyAttachmentSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyAttachmentSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
+        // 排除集现算（negotiate/commit 各算一次，飞行期
+        // 改只留本机在 commit 前生效）；算不出失败关闭。
+        guard let excluded = BearyEntrySync
+            .attachmentExcludedEntryIds(accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 4, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
+            return
+        }
+        let local = BearyDiaryAttachmentStore.syncRecords(
+            accountId: accountId, excludedEntryIds: excluded)
+        var merged = BearyAttachmentSyncRecord.merge(
+            local: local,
+            remote: records.filter { !excluded.contains($0.entryId) })
+        if phase == "negotiate" {
+            // negotiate 合并结果先落本机库（excluded 口径
+            // 同 commit）：只合并返回不落库，远端记录只活
+            // 在响应里、主机本地永不收敛。meta 先行、字节
+            // 后补同 applyRemoteAttachments 既有口径；落盘
+            // 失败整轮失败，不拿没落盘的合并集算 want/offer。
+            guard let applied = BearyDiaryAttachmentStore
+                .applyRemoteAttachments(
+                    records, accountId: accountId,
+                    excludedEntryIds: excluded) else {
+                completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
+                return
+            }
+            merged = applied
+            let present = Set(presentHashes)
+            let live = merged.filter { $0.deleted == 0 }
+            let missingHere = Set(BearyDiaryAttachmentStore
+                .missingByteRecords(live, accountId: accountId)
+                .map { $0.contentHash })
+            let want = live.map { $0.contentHash }.filter {
+                missingHere.contains($0) && present.contains($0)
+            }
+            let offer = live.map { $0.contentHash }.filter {
+                !present.contains($0) && !missingHere.contains($0)
+            }
+            // 同一字节被多条记录引用时哈希只下发一份；
+            // 排序让清单顺序确定（Set 本身无序）。
+            completion(.success((merged: merged,
+                                 wantHashes: Array(Set(want)).sorted(),
+                                 offerHashes: Array(Set(offer)).sorted())))
+            return
+        }
+        // commit：字节已先行落媒体缓存，装入附件目录后合并 meta。
+        for record in BearyDiaryAttachmentStore.missingByteRecords(
+            merged, accountId: accountId) {
+            if let cached = BearyCloudKitSync.localMediaFileURL(
+                forKey: record.contentHash) {
+                _ = BearyDiaryAttachmentStore.installAttachmentFile(
+                    from: cached, record: record, accountId: accountId)
+            }
+        }
+        guard let applied = BearyDiaryAttachmentStore
+            .applyRemoteAttachments(
+                records, accountId: accountId,
+                excludedEntryIds: excluded) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
+            return
+        }
+        completion(.success((merged: applied, wantHashes: [],
+                             offerHashes: [])))
+    }
+
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
         // 先落字节再合并记录：字节哈希与对端记录对不上即丢弃字节
         // （记录照常合并，显示走首字母占位，等下一轮补齐）。

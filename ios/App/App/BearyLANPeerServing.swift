@@ -57,6 +57,12 @@ protocol BearyLANPeerServing: AnyObject {
     /// set (deleting local copies, purge always wins) and
     /// return this peer's merged full set.
     func serveSyncPurges(_ records: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void)
+
+    /// One attachment exchange phase: negotiate returns the
+    /// merged preview plus want/offer hash lists (bytes move
+    /// over media sessions between phases); commit applies
+    /// the set and returns the merged full set.
+    func serveSyncAttachments(_ records: [BearyAttachmentSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyAttachmentSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void)
 }
 
 extension BearyLANPeerServing {
@@ -101,6 +107,12 @@ extension BearyLANPeerServing {
     /// (test fakes): fail loudly instead of dropping the set.
     func serveSyncPurges(_ records: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "purge sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync attachments (test
+    /// fakes): fail loudly instead of dropping the set.
+    func serveSyncAttachments(_ records: [BearyAttachmentSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyAttachmentSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "attachment sync is not supported by this peer"]))))
     }
 }
 
