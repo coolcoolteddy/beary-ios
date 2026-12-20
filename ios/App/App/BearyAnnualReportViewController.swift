@@ -1911,6 +1911,29 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         buildTopBar()
         loadWordprint()
         showPage(0)
+        // 常驻 bob 门控变化即停／续当前页浮动（表情本身动画不动）。
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(persistentAnimationGateChanged),
+                name: name, object: nil)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func persistentAnimationGateChanged() {
+        guard isViewLoaded, view.window != nil,
+              builtPages.indices.contains(currentIndex),
+              !(isPlusLocked && currentIndex >= Self.freePageCount) else { return }
+        for (emote, stagger) in builtPages[currentIndex].emotes {
+            if BearyMotion.allowsPersistentAnimation {
+                emote.layer.add(bobAnimation(stagger: stagger), forKey: "annualReportBob")
+            } else {
+                emote.layer.removeAnimation(forKey: "annualReportBob")
+            }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -2247,7 +2270,12 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         for (emote, stagger) in built.emotes {
             if BearyMotion.animated(true) {
                 emote.replayFromStart()
-                emote.layer.add(bobAnimation(stagger: stagger), forKey: "annualReportBob")
+                // bob 是常驻无限浮动：低电量时只停浮动，表情照播。
+                if BearyMotion.allowsPersistentAnimation {
+                    emote.layer.add(bobAnimation(stagger: stagger), forKey: "annualReportBob")
+                } else {
+                    emote.layer.removeAnimation(forKey: "annualReportBob")
+                }
             } else {
                 // 减动效：表情停在首帧，不播 Lottie 也不浮动。
                 emote.stop()

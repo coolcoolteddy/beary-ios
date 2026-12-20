@@ -1,5 +1,42 @@
 import UIKit
 
+// toast／发布 pill／删除撤销条本体淡入淡出唯一入口（同文件三类
+// 悬浮条共用，不再各写一套）：beginFromCurrentState 使淡入中途
+// 改淡出（或反之）从呈现值接续、不跳变；allowUserInteraction 使
+// 淡入／淡出期间动作钮／pill 点按／撤销钮照常可点（默认动画会
+// 锁住被动画视图的触摸）；淡出 completion 只认 finished，中途被
+// 新动画打断不误摘视图。减动效直达终值。
+fileprivate extension UIView {
+    func bearyFadeIn() {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            alpha = 1
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+            self.alpha = 1
+        }
+    }
+
+    func bearyFadeOutAndRemove(duration: TimeInterval = BearyMotion.normal) {
+        guard superview != nil else { return }
+        // 模型 alpha 已是 0 即已在淡出（或已隐）：直接摘，不重播一轮
+        // 淡出把摘除推迟；原淡出 completion 随后为空操作。
+        guard alpha > 0, !UIAccessibility.isReduceMotionEnabled else {
+            alpha = 0
+            removeFromSuperview()
+            return
+        }
+        UIView.animate(withDuration: duration, delay: 0,
+                       options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction],
+                       animations: { self.alpha = 0 },
+                       completion: { [weak self] finished in
+                           guard finished else { return }
+                           self?.removeFromSuperview()
+                       })
+    }
+}
+
 /// 统一轻提示：此前 10 处 toast 各写一套（圆角 20/16/12、内边距
 /// 8/16、9/16、10/14、12/16、时长 1.6/2.0/2.2 分裂，且 10 处 bottom 全是
 /// -158、含无 FAB 的页），B 批收敛为一处；2026-10-29 玻璃批再改两处：
@@ -119,23 +156,10 @@ enum BearyToast {
         // 审计 2026-11-02 弹窗组：到点闭包改 [weak toast]——旧强持有会把已被
         // 新 toast 清掉的旧视图再留 2 秒（且到点闭包可能误触已复用的视图层级）；
         // 弱持有下旧视图提前移除后到点闭包为空操作。（阴影/描边不补，属样式 token。）
-        if UIAccessibility.isReduceMotionEnabled {
-            toast.alpha = 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration(for: message, hasAction: hasAction)) { [weak toast] in
-                toast?.removeFromSuperview()
-            }
-        } else {
-            toast.alpha = 0
-            UIView.animate(withDuration: BearyMotion.normal) {
-                toast.alpha = 1
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration(for: message, hasAction: hasAction)) { [weak toast] in
-                UIView.animate(withDuration: BearyMotion.normal, animations: {
-                    toast?.alpha = 0
-                }, completion: { _ in
-                    toast?.removeFromSuperview()
-                })
-            }
+        toast.alpha = 0
+        toast.bearyFadeIn()
+        DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration(for: message, hasAction: hasAction)) { [weak toast] in
+            toast?.bearyFadeOutAndRemove()
         }
     }
 
@@ -492,15 +516,16 @@ private final class BearyToastView: BearyFloatingBar {
     /// 二次清理），再执行回调；动效只走既有 alpha 淡入淡出，不新增。
     @objc private func actionTapped() {
         // 回调立即执行（点按即终态），条本身 micro 淡出后摘除。
-        if BearyMotion.animated(true), window != nil {
-            isUserInteractionEnabled = false
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [BearyMotion.easeIn, .beginFromCurrentState], animations: {
-                self.alpha = 0
-            }, completion: { _ in self.removeFromSuperview() })
+        // 先摘回调防淡出期间二次点按重复执行；触摸不锁，淡出中
+        // 点按落在下方内容不被条吞掉（point(inside:) 只认钮区）。
+        guard let handler = actionHandler else { return }
+        actionHandler = nil
+        if window != nil {
+            bearyFadeOutAndRemove(duration: BearyMotion.micro)
         } else {
             removeFromSuperview()
         }
-        actionHandler?()
+        handler()
     }
 
     /// U9：有动作时仅钮区接点按，pill 其余区域继续透传、不吞下方点按；
@@ -565,14 +590,8 @@ enum BearyPublishPill {
                                  bottomConstant: BearyToast.bottomConstant(for: container,
                                                                            reserveBottomBarSpace: true))
         UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
-        if UIAccessibility.isReduceMotionEnabled {
-            pill.alpha = 1
-        } else {
-            pill.alpha = 0
-            UIView.animate(withDuration: BearyMotion.normal) {
-                pill.alpha = 1
-            }
-        }
+        pill.alpha = 0
+        pill.bearyFadeIn()
         return pill
     }
 }
@@ -775,15 +794,7 @@ final class BearyPublishPillView: BearyFloatingBar {
     func dismiss() {
         guard !dismissed else { return }
         dismissed = true
-        if UIAccessibility.isReduceMotionEnabled {
-            removeFromSuperview()
-        } else {
-            UIView.animate(withDuration: BearyMotion.normal, animations: {
-                self.alpha = 0
-            }, completion: { _ in
-                self.removeFromSuperview()
-            })
-        }
+        bearyFadeOutAndRemove()
     }
 }
 
@@ -802,7 +813,9 @@ final class BearyDeleteUndoBar: BearyFloatingBar {
     private let messageLabel = UILabel()
     private let undoButton = UIButton(type: .system)
     private var dismissWorkItem: DispatchWorkItem?
+    /// dismissed 只表撤销已消费；到期淡出中撤销钮仍可点（见 dismiss）。
     private var dismissed = false
+    private var isFadingOut = false
     private var onUndo: (() -> Void)?
 
     init(message: String, undoTitle: String, onUndo: @escaping () -> Void) {
@@ -897,14 +910,8 @@ final class BearyDeleteUndoBar: BearyFloatingBar {
         UIAccessibility.post(notification: .announcement, argument: String(
             format: NSLocalizedString("toast.announcement_with_action_format", comment: ""),
             message, undoTitle))
-        if UIAccessibility.isReduceMotionEnabled {
-            bar.alpha = 1
-        } else {
-            bar.alpha = 0
-            UIView.animate(withDuration: BearyMotion.normal) {
-                bar.alpha = 1
-            }
-        }
+        bar.alpha = 0
+        bar.bearyFadeIn()
     }
 
     @objc private func undoTapped() {
@@ -923,18 +930,12 @@ final class BearyDeleteUndoBar: BearyFloatingBar {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: workItem)
     }
 
+    /// 到期淡出：不置 dismissed，淡出期间点撤销仍生效（undoTapped
+    /// 摘条＋回调，淡出 completion 随后为空操作）。
     private func dismiss() {
-        guard !dismissed else { return }
-        dismissed = true
-        if UIAccessibility.isReduceMotionEnabled {
-            removeFromSuperview()
-        } else {
-            UIView.animate(withDuration: BearyMotion.normal, animations: {
-                self.alpha = 0
-            }, completion: { _ in
-                self.removeFromSuperview()
-            })
-        }
+        guard !dismissed, !isFadingOut else { return }
+        isFadingOut = true
+        bearyFadeOutAndRemove()
     }
 }
 

@@ -291,8 +291,11 @@ final class BearyVoiceRecorder: NSObject {
         // 析构即停录（编辑器中途退出时麦克风不一直开着）；不调 onFinish。
         // 文件已在语音库＋引用 sidecar 在，启动清扫会恢复成草稿，
         // 不在这里删（与杀 App 同款恢复路径）。
-        recorder?.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // 没起录就析构不碰会话（免得停掉别处正在播的音频）。
+        if recorder != nil {
+            recorder?.stop()
+            BearySoundPlayer.restoreAmbientSession()
+        }
     }
 
     /// 开始录音：先要麦克风权限（被拒即 permissionDenied），再配会话起录。
@@ -339,7 +342,7 @@ final class BearyVoiceRecorder: NSObject {
         }
         // 直接写语音库：先落引用 sidecar 再起录，杀 App 也能恢复。
         guard let (voiceId, recordURL) = BearyVoiceStore.beginRecordingFile(accountId: accountId) else {
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            BearySoundPlayer.restoreAmbientSession()
             DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
             return
         }
@@ -353,14 +356,14 @@ final class BearyVoiceRecorder: NSObject {
         ]
         guard let recorder = try? AVAudioRecorder(url: recordURL, settings: settings) else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            BearySoundPlayer.restoreAmbientSession()
             DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
             return
         }
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            BearySoundPlayer.restoreAmbientSession()
             DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
             return
         }
@@ -435,7 +438,7 @@ final class BearyVoiceRecorder: NSObject {
         recorder.stop()
         self.recorder = nil
         isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        BearySoundPlayer.restoreAmbientSession()
         guard let voiceId = recordingVoiceId else {
             DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
             return
@@ -477,12 +480,12 @@ final class BearyVoiceRecorder: NSObject {
         }
         recorder = nil
         isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        BearySoundPlayer.restoreAmbientSession()
     }
 
     private func finishFailed(_ failure: Failure) {
         isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        BearySoundPlayer.restoreAmbientSession()
         DispatchQueue.main.async { self.onFinish?(.failure(failure)) }
     }
 }
@@ -1418,6 +1421,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     func stopPlayback() {
         progressTimer?.invalidate()
         progressTimer = nil
+        let wasPlaying = isPlaying
         player?.stop()
         player?.currentTime = 0
         if isPlaying {
@@ -1425,6 +1429,9 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         }
         curveView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
+        // 播放中被停（离页／复用）：会话类别还原 .ambient，不留
+        // .playback 让后续音效不跟静音键；没在播不碰会话。
+        if wasPlaying { BearySoundPlayer.restoreAmbientSession() }
     }
 
     /// 复用清理：停播＋隐藏，调用方再配新文件。
@@ -1445,6 +1452,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         guard let player = player else { return }
         if isPlaying {
             player.pause()
+            BearySoundPlayer.restoreAmbientSession()
             setPlaying(false, animated: true)
             progressTimer?.invalidate()
             progressTimer = nil
@@ -1459,6 +1467,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                 player.currentTime = 0
             }
             guard player.play() else {
+                BearySoundPlayer.restoreAmbientSession()
                 setPlaying(false, animated: true)
                 return
             }
@@ -1491,7 +1500,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         player.currentTime = 0
         curveView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        BearySoundPlayer.restoreAmbientSession()
     }
 }
 

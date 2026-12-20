@@ -1332,9 +1332,11 @@ final class BearyChristmasSnowOverlayView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(reduceMotionStatusChanged),
-            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(persistentAnimationGateChanged),
+                name: name, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -1345,8 +1347,9 @@ final class BearyChristmasSnowOverlayView: UIView {
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func reduceMotionStatusChanged() {
-        if UIAccessibility.isReduceMotionEnabled { finish() }
+    /// 播放中开减动效／低电量立即收雪，不等离页。
+    @objc private func persistentAnimationGateChanged() {
+        if !BearyMotion.allowsPersistentAnimation { finish() }
     }
 
     override func layoutSubviews() {
@@ -1357,7 +1360,7 @@ final class BearyChristmasSnowOverlayView: UIView {
 
     private func start() {
         didStart = true
-        guard !UIAccessibility.isReduceMotionEnabled else {
+        guard BearyMotion.allowsPersistentAnimation else {
             finish()
             return
         }
@@ -1443,11 +1446,10 @@ enum BearyChristmasSnow {
     /// 回来重新挂载；点按／滑动不收。
     @discardableResult
     static func showSnowIfNeeded(in host: UIView) -> BearyChristmasSnowOverlayView? {
-        // 低电量不挂持续雪（与 festivalToShow 节日飘落同口径）；
-        // 已挂载时切低电量不主动摘，下次进页不再挂。
+        // 常驻动画统一门控：减动效／低电量不挂持续雪；已挂载时
+        // 门关上由覆盖层自己收（persistentAnimationGateChanged）。
         guard BearyChristmasHat.isChristmasPeriod,
-              !UIAccessibility.isReduceMotionEnabled,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              BearyMotion.allowsPersistentAnimation,
               host.bounds.width > 0, host.bounds.height > 0 else { return nil }
         let overlay = BearyChristmasSnowOverlayView(frame: .zero)
         overlay.translatesAutoresizingMaskIntoConstraints = false

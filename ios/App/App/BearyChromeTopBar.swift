@@ -1899,6 +1899,20 @@ final class BearySyncSeamView: UIControl {
             label.centerXAnchor.constraint(equalTo: centerXAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        // 常驻 boil 门控变化（减动效／低电量开）即停抖，橙墨进度保留。
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(persistentAnimationGateChanged),
+                name: name, object: nil)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func persistentAnimationGateChanged() {
+        if !BearyMotion.allowsPersistentAnimation { stopBoil() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1987,7 +2001,7 @@ final class BearySyncSeamView: UIControl {
         inkStartTime = CACurrentMediaTime()
         let current = leftInk.presentation()?.strokeEnd ?? leftInk.strokeEnd
         setInkStrokeEnd(1)
-        guard !UIAccessibility.isReduceMotionEnabled, current < 1 else { return }
+        guard BearyMotion.animated(true), current < 1 else { return }
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = current
         draw.toValue = 1
@@ -1995,24 +2009,12 @@ final class BearySyncSeamView: UIControl {
         draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
         leftInk.add(draw, forKey: "inkDraw")
         rightInk.add(draw, forKey: "inkDraw")
-        let boil = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        boil.values = [0.0, 0.6, -0.4]
-        boil.keyTimes = [0.0, 0.5, 1.0]
-        boil.calculationMode = .discrete
-        boil.duration = 0.34 // beary-lint: allow
-        boil.repeatCount = .infinity
-        boil.isRemovedOnCompletion = false
-        for line in [leftBase, rightBase, leftInk, rightInk] {
-            line.add(boil, forKey: "boil")
-        }
-        // 字跟线同相位一起抖（Li 2026-12-16）：同一 boil 动画
-        // 挂 label 层，不另加一套抖动。
-        label.layer.add(boil, forKey: "boil")
+        startBoil()
     }
 
     /// 橙墨向心绘制：左右同时从最外侧往中间画 1.6s，CSS ease
     /// 曲线 (0.25,0.1,0.25,1)，停终点；boil 离散微颤线字同动。
-    /// 减动效：不 boil，橙墨进度推进保留（规格）。
+    /// 减动效／低电量：不 boil，橙墨进度推进保留（规格）。
     private func startInkAnimation() {
         inkStartTime = CACurrentMediaTime()
         setInkStrokeEnd(1)
@@ -2023,7 +2025,13 @@ final class BearySyncSeamView: UIControl {
         draw.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
         leftInk.add(draw, forKey: "inkDraw")
         rightInk.add(draw, forKey: "inkDraw")
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        startBoil()
+    }
+
+    /// boil 无限微颤唯一入口：常驻动画统一门控（减动效／低电量
+    /// 不抖），橙墨有限绘制不受此门影响、照常推进。
+    private func startBoil() {
+        guard BearyMotion.allowsPersistentAnimation else { return }
         let boil = CAKeyframeAnimation(keyPath: "transform.translation.y")
         boil.values = [0.0, 0.6, -0.4]
         boil.keyTimes = [0.0, 0.5, 1.0]

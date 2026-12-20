@@ -183,15 +183,30 @@ enum BearySoundPlayer {
     }
 
     /// 音频会话：.ambient 跟随静音键（静音时不响），mixWithOthers 不打断
-    /// 其他音频；App 内无其他音频会话，本配置只影响本播放器自己的播出。
+    /// 其他音频。语音录制（.playAndRecord）／回放（.playback）会改掉
+    /// 全局会话类别且停录／停播只停用不还原类别——旧写法 sessionConfigured
+    /// 一次性门控使此后音效一直留在不跟静音键的类别里。故每次播放都核
+    /// 类别是否漂移，漂移才重设 .ambient；setActive 每次都走（已激活时
+    /// 系统空操作），盖住语音停播停用会话后音效不再出声的窗口。
     /// 只做会话配置，无文件 IO，留在调用线程与旧行为一致。
     private static func ensureAudioSession() throws {
-        if !sessionConfigured {
-            try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-            try AVAudioSession.sharedInstance().setActive(true)
-            sessionConfigured = true
-            observeInterruptionIfNeeded()
+        let session = AVAudioSession.sharedInstance()
+        if !sessionConfigured || session.category != .ambient
+            || !session.categoryOptions.contains(.mixWithOthers) {
+            try session.setCategory(.ambient, options: [.mixWithOthers])
         }
+        try session.setActive(true)
+        sessionConfigured = true
+        observeInterruptionIfNeeded()
+    }
+
+    /// 语音录制／回放收尾统一还原：类别落回 .ambient（音效重新跟随
+    /// 静音键）再停用会话并通知其他 App 恢复。语音各停录／停播／
+    /// 暂停／失败路径共用，不再只 setActive(false) 留下漂移的类别。
+    static func restoreAmbientSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /// 32 清单第 26 项：监听音频打断结束，打断结束即将会话复位（重设 .ambient +
@@ -210,11 +225,9 @@ enum BearySoundPlayer {
                   let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: rawType) == .ended else { return }
             do {
-                try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-                try AVAudioSession.sharedInstance().setActive(true)
+                try ensureAudioSession()
             } catch {
-                // 下一次 play 经 ensureAudioSession 的 sessionConfigured 门控不再重设；
-                // 为避免一次复位失败即永久静默，失败时把门控打回未配置，下次播放重走配置。
+                // 复位失败把门控打回未配置，下次播放 ensure 必重设类别，不永久静默。
                 sessionConfigured = false
             }
         }

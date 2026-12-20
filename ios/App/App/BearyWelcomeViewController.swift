@@ -978,7 +978,9 @@ private final class BearyEnvelopeStackView: UIView {
         super.init(frame: frame)
         // 减动效通知由摇晃视图自己听：页面开着翻开关即时停，
         // 不只靠宿主转发（2026-12-18 动效审查）。
-        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: name, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1009,13 +1011,25 @@ private final class BearyEnvelopeStackView: UIView {
         setNeedsLayout()
     }
 
-    /// 减弱动效翻转：开则停摇晃定格静态，关则恢复摇晃。
+    /// 常驻摇晃门控翻转：减动效开则全停定格静态；仅低电量开则
+    /// 只停摇晃（有限入场／品牌语不动）；门开且在窗内恢复摇晃。
     func refreshForReduceMotionChange() {
         if UIAccessibility.isReduceMotionEnabled {
             stopAnimation()
             sloganLabel?.alpha = 1
+        } else if !BearyMotion.allowsPersistentAnimation {
+            stopSway()
         } else if window != nil {
             startAnimationIfNeeded()
+        }
+    }
+
+    /// 只摘摇晃无限循环，入场下落／淡入保留。
+    private func stopSway() {
+        isSwaying = false
+        for envelope in envelopes {
+            envelope.layer.removeAnimation(forKey: "swayRotate")
+            envelope.layer.removeAnimation(forKey: "swayShift")
         }
     }
 
@@ -1217,7 +1231,7 @@ private final class BearyEnvelopeStackView: UIView {
     /// 整摞轻轻摇晃：±1 度错相位、周期约 2.6 秒，越靠塔顶幅度越大；
     /// 横向微移同相位。只走 transform，合成器驱动不占主线程。
     private func startSway(beginAt: CFTimeInterval) {
-        guard !isSwaying else { return }
+        guard !isSwaying, BearyMotion.allowsPersistentAnimation else { return }
         isSwaying = true
         for envelope in envelopes {
             let heightFactor = envelope.count > 1 ? CGFloat(envelope.index) / CGFloat(envelope.count - 1) : 0
