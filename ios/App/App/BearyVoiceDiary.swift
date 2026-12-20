@@ -880,6 +880,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         elapsedLabel.adjustsFontForContentSizeCategory = true
         elapsedLabel.textColor = BearyColors.ink
         elapsedLabel.textAlignment = .center
+        elapsedLabel.accessibilityTraits = [.staticText, .updatesFrequently]
         elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(0)
 
         curveHeightConstraint = curveView.heightAnchor.constraint(equalToConstant: 72)
@@ -1078,12 +1079,18 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             curveView.setRecording()
             recordingElapsed = 0
             elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(0)
+            if animated {
+                UIAccessibility.post(notification: .announcement,
+                                     argument: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
+            }
         case .processing:
             curveView.setIdle()
             spinner.startAnimating()
         case .recorded:
             curveView.setIdle()
             titleLabel.text = NSLocalizedString("composer.voice.recorded", comment: "")
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSLocalizedString("composer.voice.recorded", comment: ""))
             spinner.stopAnimating()
         case .error:
             curveView.setIdle()

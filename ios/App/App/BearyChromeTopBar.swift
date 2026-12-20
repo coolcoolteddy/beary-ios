@@ -763,9 +763,13 @@ extension BearyChromeViewController {
             seam.accessibilityLabel = text
             seam.accessibilityTraits = .staticText
             seam.accessibilityHint = nil
-        case .syncing, .synced:
+        case .syncing:
             seam.accessibilityLabel = NSLocalizedString("settings.sync_seam.syncing_diary", comment: "")
             seam.accessibilityTraits = [.staticText, .updatesFrequently]
+            seam.accessibilityHint = nil
+        case .synced:
+            seam.accessibilityLabel = NSLocalizedString("settings.sync.synced", comment: "")
+            seam.accessibilityTraits = .staticText
             seam.accessibilityHint = nil
         case .pending:
             seam.accessibilityLabel = text
@@ -783,6 +787,14 @@ extension BearyChromeViewController {
             seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
             seam.accessibilityTraits = .button
             seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
+        }
+        // 状态跃迁播报：同步中→已同步、进入失败各播一次，同态重复不播。
+        if kind == .synced, wasVisible, seam.currentKind == .syncing {
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSLocalizedString("settings.sync.synced", comment: ""))
+        } else if kind == .failed, !wasFailed {
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSLocalizedString("settings.data_status.sync_failed", comment: ""))
         }
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。

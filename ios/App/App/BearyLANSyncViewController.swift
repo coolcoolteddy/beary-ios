@@ -1072,6 +1072,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let statusLabel = UILabel()
+    private var lastAnnouncedPairingStatus: String?
     private let qrContainer = UIView()
     private let qrImageView = UIImageView()
     private let codeLabel = UILabel()
@@ -1437,6 +1438,18 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         case .idle:
             break
         }
+        // 配对中间态播报：找到设备/失败时播 status 文案，同文案不重播；
+        // searching/joining 不播防吵，成功/作废走关页 toast 已有声。
+        switch viewModel.flow {
+        case .enteringCode(_), .failed(_):
+            if !statusLabel.isHidden, let text = statusLabel.text, !text.isEmpty,
+               text != lastAnnouncedPairingStatus {
+                lastAnnouncedPairingStatus = text
+                UIAccessibility.post(notification: .announcement, argument: text)
+            }
+        default:
+            lastAnnouncedPairingStatus = nil
+        }
         updatePreferredContentSize()
     }
 
@@ -1450,12 +1463,16 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         for endpoint in endpoints {
             let name = endpoint.deviceName
                 ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+            let isSelected = viewModel.selectedJoinEndpoint == endpoint
             let row = bearySettingsTappableRow(
                 content: bearySettingsOptionContent(
                     title: name,
-                    isSelected: viewModel.selectedJoinEndpoint == endpoint
+                    isSelected: isSelected
                 ),
                 accessibilityLabel: name,
+                accessibilityValue: NSLocalizedString(
+                    isSelected ? "tag_picker.selected" : "tag_picker.unselected", comment: ""),
+                accessibilityTraits: isSelected ? [.button, .selected] : .button,
                 tag: endpoints.firstIndex(of: endpoint) ?? 0,
                 target: self, action: #selector(endpointRowTapped(_:))
             )
