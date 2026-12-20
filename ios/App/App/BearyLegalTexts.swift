@@ -42,8 +42,6 @@ Google 登录标识与邮箱 — Google 登录时由 Google 提供，用于创�
 
 昵称 — 在 App 内显示 — 选填
 
-生日、所在城市 — 个人资料选填项 — 仅在你填写时保存
-
 Passkey 凭据 — 你创建 Passkey 登录时保存的公钥凭据 — 仅在使用 Passkey 登录时产生
 
 会员状态 — 判断 Plus 权益是否有效 — 购买与恢复购买时核对
@@ -156,7 +154,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。重大变更（如收集范围扩大、目的变更）会在生效前提前 30 天在应用内提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
 
-变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐生日与城市、Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
+变更记录：2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
 
 十三、联系我们
 
@@ -298,7 +296,6 @@ Apple sign-in identifier — provided by Apple when you sign in with Apple, used
 Google sign-in identifier and email — provided by Google when you sign in with Google, used to create the account; your name is used only at a new account's first login to fill in the nickname — generated only when you sign in with Google
 Username — account identifier, unique across the service — assigned automatically at registration and cannot be changed
 Nickname — displayed in the App — optional
-Birthday and city — optional profile fields — stored only if you fill them in
 Passkey credential — the public-key credential saved when you create a Passkey login — generated only when you use Passkey login
 Membership status — to determine whether Plus benefits are in effect — checked at purchase and when restoring a purchase
 Device model, system version, app version — to identify logged-in devices and display them in the logged-in devices list
