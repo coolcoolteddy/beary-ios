@@ -4,7 +4,7 @@
 //
 //  Plus 权益清单（服务端可配置）：标题／说明／图标／顺序／显隐由 admin 改，
 //  App 读 GET /api/account/plus-benefits；有缓存先画缓存、后台再刷新；
-//  没网／没拿到配置时用内置默认（13 项全量）兜底。价格与 Plus 门判断不在此。
+//  没网／没拿到配置时用内置默认（15 项全量）兜底。价格与 Plus 门判断不在此。
 //  （2026-11-30：Plus 页权益清单 admin 可配置）
 //
 
@@ -36,29 +36,34 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 
     static func group(for id: String) -> BearyPlusBenefitGroup {
-        // 按定版 13 项映射（2026-12-12 加语音转文字）：写日记 6／封面与外观 2／回顾与保障 5；
+        // 按定版 15 项映射（2026-12-20 加自定义图标／中号、大号小组件）：
+        // 写日记 6／封面与外观 3／回顾与保障 6；
         // 旧 id（upload／grid／calendar）已不在清单里，不再占映射。
         switch id {
         case "video_size", "pin", "tags", "diary_books", "mcp", "transcribe":
             return .diary
-        case "image", "privacy_shield":
+        case "image", "privacy_shield", "app_icon":
             return .cover
+        case "chart", "trash", "beta", "snapshot_retention", "support", "widget":
+            return .review
         default:
             return .review
         }
     }
 }
 
-/// Plus 权益清单 store：内置 13 项默认；启动读缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 15 项默认；启动读缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
     static let didUpdateNotification = Notification.Name("BearyPlusBenefitsDidUpdate")
 
-    private let cacheKey = "beary_plus_benefits_cache"
-    private let cacheAtKey = "beary_plus_benefits_cache_at"
+    // v2（2026-12-20 补 15 项）：换 key 让旧 13 项缓存失效，升级后立即显
+    // 内置 15 项并重新拉服务端，不等 24h 节流过期。
+    private let cacheKey = "beary_plus_benefits_cache_v2"
+    private let cacheAtKey = "beary_plus_benefits_cache_at_v2"
     /// 权益清单刷新节流（专家审查 15）：24 小时内不重复拉服务端，
-    /// 缓存／内置 13 项足够展示；过期才后台刷新，失败留旧值。
+    /// 缓存／内置 15 项足够展示；过期才后台刷新，失败留旧值。
     private static let refreshTTL: TimeInterval = 24 * 3600
     private let endpoint = URL(string: "https://teddyhn.com/api/account/plus-benefits")
 
@@ -150,9 +155,9 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝定版 13 项（2026-12-12 Li 定加第 13 项语音转文字；
-    /// paywall 前 6 项 3×2）。文案走 xcstrings；服务端配置若仍是
-    /// 旧顺序／旧文案，须同步到这份定版后下发。
+    /// 内置默认＝定版 15 项（2026-12-20 加自定义图标／中号、大号小组件，
+    /// order 14/15 只进展开页；paywall 前 6 项 3×2 不变）。文案走 xcstrings；
+    /// 服务端配置若仍是旧顺序／旧文案，须同步到这份定版后下发。
     static let defaultBenefits: [PlusBenefit] = [
         PlusBenefit(id: "video_size", title: NSLocalizedString("plus.benefit.video_size", comment: ""), desc: NSLocalizedString("plus.benefit.video_size_desc", comment: ""), icon: "icon_video", order: 1, visible: true),
         PlusBenefit(id: "image", title: NSLocalizedString("plus.benefit.image", comment: ""), desc: NSLocalizedString("plus.benefit.image_desc", comment: ""), icon: "icon_image", order: 2, visible: true),
@@ -167,5 +172,7 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "mcp", title: NSLocalizedString("plus.benefit.mcp", comment: ""), desc: NSLocalizedString("plus.benefit.mcp_desc", comment: ""), icon: "icon_key", order: 11, visible: true),
         PlusBenefit(id: "support", title: NSLocalizedString("plus.benefit.support", comment: ""), desc: NSLocalizedString("plus.benefit.support_desc", comment: ""), icon: "icon_heart", order: 12, visible: true),
         PlusBenefit(id: "transcribe", title: NSLocalizedString("plus.benefit.transcribe", comment: ""), desc: NSLocalizedString("plus.benefit.transcribe_desc", comment: ""), icon: "icon_mic", order: 13, visible: true),
+        PlusBenefit(id: "app_icon", title: NSLocalizedString("plus.benefit.app_icon", comment: ""), desc: NSLocalizedString("plus.benefit.app_icon_desc", comment: ""), icon: "icon_mood", order: 14, visible: true),
+        PlusBenefit(id: "widget", title: NSLocalizedString("plus.benefit.widget", comment: ""), desc: NSLocalizedString("plus.benefit.widget_desc", comment: ""), icon: "icon_widget", order: 15, visible: true),
     ]
 }
