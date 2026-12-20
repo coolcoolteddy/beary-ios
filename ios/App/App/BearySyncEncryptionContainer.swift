@@ -538,11 +538,7 @@ enum BearySyncEncryptionContainer {
                 try? writer.close()
                 throw error
             }
-            if manager.fileExists(atPath: destination.path) {
-                _ = try manager.replaceItemAt(destination, withItemAt: temporary)
-            } else {
-                try manager.moveItem(at: temporary, to: destination)
-            }
+            try FileManager.replaceItemOrMove(at: temporary, to: destination)
         } catch {
             try? manager.removeItem(at: temporary)
             throw error

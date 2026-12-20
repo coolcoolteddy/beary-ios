@@ -511,11 +511,7 @@ enum BearyDraftStore {
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.write(to: tmp, options: .atomic)
-            if FileManager.default.fileExists(atPath: url.path) {
-                _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
-            } else {
-                try FileManager.default.moveItem(at: tmp, to: url)
-            }
+            try FileManager.replaceItemOrMove(at: tmp, to: url)
             // B5：写盘成功即新提交版本，旧快照失效。
             noteCommittedWrite()
             return true

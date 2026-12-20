@@ -92,10 +92,7 @@ enum BearyVoiceStore {
         let voiceId = UUID().uuidString
         guard let url = fileURL(forVoiceId: voiceId, fileExtension: "m4a", accountId: accountId) else { return nil }
         do {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.copyItem(at: tmpURL, to: url)
+            try FileManager.copyItemReplacing(at: tmpURL, to: url)
             return voiceId
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -111,10 +108,7 @@ enum BearyVoiceStore {
         let voiceId = UUID().uuidString
         guard let url = fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId) else { return nil }
         do {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.copyItem(at: sourceURL, to: url)
+            try FileManager.copyItemReplacing(at: sourceURL, to: url)
             // 引用先落：草稿保存前被杀，启动清扫凭 sidecar 恢复。
             writeRecordingReference(voiceId: voiceId, accountId: accountId)
             return (voiceId, ext)
@@ -139,10 +133,7 @@ enum BearyVoiceStore {
         let destURL = dir.appendingPathComponent("\(stem).\(ext)")
         do {
             if sourceURL == destURL { return true }
-            if FileManager.default.fileExists(atPath: destURL.path) {
-                try FileManager.default.removeItem(at: destURL)
-            }
-            try FileManager.default.moveItem(at: sourceURL, to: destURL)
+            try FileManager.moveItemReplacing(at: sourceURL, to: destURL)
             clearRecordingReference(voiceId: voiceId, accountId: accountId)
             return true
         } catch {
@@ -224,10 +215,7 @@ enum BearyVoiceStore {
         guard supportedExtensions.contains(ext) else { return nil }
         let dest = dir.appendingPathComponent("\(sanitizedId(entryId)).\(ext)")
         do {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
-            }
-            try FileManager.default.copyItem(at: cached, to: dest)
+            try FileManager.copyItemReplacing(at: cached, to: dest)
             return dest
         } catch {
             return nil

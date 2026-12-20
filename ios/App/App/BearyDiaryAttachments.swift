@@ -189,10 +189,7 @@ enum BearyDiaryAttachmentStore {
         let storedName = UUID().uuidString + "." + ext
         let dest = dir.appendingPathComponent(storedName)
         do {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
-            }
-            try FileManager.default.copyItem(at: sourceURL, to: dest)
+            try FileManager.copyItemReplacing(at: sourceURL, to: dest)
         } catch {
             try? FileManager.default.removeItem(at: dest)
             return nil
@@ -244,10 +241,7 @@ enum BearyDiaryAttachmentStore {
             let dest = dir.appendingPathComponent(item.storedName)
             guard isAllowedStoredName(item.storedName, in: dir) else { continue }
             do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.moveItem(at: source, to: dest)
+                try FileManager.moveItemReplacing(at: source, to: dest)
                 adopted.append(item)
             } catch {
                 continue
@@ -550,10 +544,7 @@ enum BearyDiaryAttachmentStore {
             let dest = dir.appendingPathComponent(item.storedName)
             guard isAllowedStoredName(item.storedName, in: dir) else { continue }
             do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.moveItem(at: source, to: dest)
+                try FileManager.moveItemReplacing(at: source, to: dest)
             } catch {
                 continue
             }
@@ -913,14 +904,7 @@ enum BearyDiaryAttachmentStore {
             let temp = dir.appendingPathComponent(
                 ".install-\(UUID().uuidString)")
             try FileManager.default.copyItem(at: source, to: temp)
-            // 目标不存在时 replaceItemAt 必失败（首次接收
-            // 即此路）：不存在 move、存在才 replace。
-            if FileManager.default.fileExists(atPath: url.path) {
-                _ = try FileManager.default.replaceItemAt(
-                    url, withItemAt: temp)
-            } else {
-                try FileManager.default.moveItem(at: temp, to: url)
-            }
+            try FileManager.replaceItemOrMove(at: temp, to: url)
             return true
         } catch {
             return false

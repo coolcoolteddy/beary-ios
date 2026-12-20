@@ -464,11 +464,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 锁内把已校验的临时文件换到目标位（目标存在走原子替换，
     /// 读路径不见缺文件窗口）。调用方须持 mediaFileLock。
     private static func replaceMediaFile(at dest: URL, with temp: URL) throws {
-        if FileManager.default.fileExists(atPath: dest.path) {
-            _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: dest)
-        }
+        try FileManager.replaceItemOrMove(at: temp, to: dest)
     }
 
     private static func mediaFileSize(of url: URL) -> Int64? {
