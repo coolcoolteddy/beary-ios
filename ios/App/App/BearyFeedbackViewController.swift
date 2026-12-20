@@ -2,7 +2,6 @@ import UIKit
 import MessageUI
 import PhotosUI
 import UniformTypeIdentifiers
-import Darwin
 
 // ===== 反馈与改进（2026-10-28 反馈 v3，路线 A：不做后端，走邮件附件）=====
 // 界面按 v4 预览（与 v3 差异仅底部）：子页全屏 modal + fadeRise，左上文字
@@ -10,7 +9,7 @@ import Darwin
 // 主路径自上而下连续：问题描述区（系统 UISegmentedControl 问题反馈 /
 // 优化建议，选中段墨底 + 反色字，既定样式，不自造分段控件）+ 编辑器正文
 // 同款 UITextView → 图片或视频（可选，最多 5 个）添加卡（手绘 icon_image）
-// → 墨底主钮「撰写反馈邮件」＋钮旁附件说明；设备信息卡 8 行与分享诊断
+// → 墨底主钮「撰写反馈邮件」＋钮旁附件说明；设备信息卡 5 行与分享诊断
 // 日志／仅发送日志收进提交钮下方的「诊断信息」折叠（默认收起，点按展开，
 // 展开动效走局部状态 0.18s、箭头旋转指示，设置页折叠同款）；发送说明收进
 // 提交提示旁的帮助入口（info 图标，点按底部弹窗展示，不常驻页底）。
@@ -20,33 +19,12 @@ import Darwin
 // 只显示文字，不自绘、不混 SF Symbol 做主图标，系统组件自带的除外）。
 // 部署目标 iOS 15.0、Swift 5.0：只用闭包回调，不用 async/await，不用 if-let 简写。
 
-// MARK: - 设备信息（卡片 9 行与 device-info.txt 同值）
+// MARK: - 设备信息（卡片 5 行与邮件正文同值；2026-12-20 收紧：不带精确型号与电量，
+// 只留系统／App 版本与内存／磁盘。反馈包是另一条路径，见 BearyFeedbackPackage 白名单）
 
 enum BearyFeedbackDeviceInfo {
     static func rows() -> [(key: String, value: String)] {
         let device = UIDevice.current
-        let wasMonitoring = device.isBatteryMonitoringEnabled
-        device.isBatteryMonitoringEnabled = true
-        let batteryState = device.batteryState
-        let batteryLevel = device.batteryLevel
-        device.isBatteryMonitoringEnabled = wasMonitoring
-        let batteryStateText: String
-        switch batteryState {
-        case .charging:
-            batteryStateText = NSLocalizedString("feedback.battery_charging", comment: "")
-        case .full:
-            batteryStateText = NSLocalizedString("feedback.battery_full", comment: "")
-        case .unplugged:
-            batteryStateText = NSLocalizedString("feedback.battery_not_charging", comment: "")
-        default:
-            batteryStateText = NSLocalizedString("feedback.unknown", comment: "")
-        }
-        let batteryLevelText: String
-        if batteryLevel < 0 {
-            batteryLevelText = NSLocalizedString("feedback.unknown", comment: "")
-        } else {
-            batteryLevelText = "\(Int(round(batteryLevel * 100)))%"
-        }
         let memoryText = String(format: "%.2f GB", Double(ProcessInfo.processInfo.physicalMemory) / 1_000_000_000.0)
         let diskText: String
         if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
@@ -60,12 +38,9 @@ enum BearyFeedbackDeviceInfo {
         // 补缺 P3-34：设备信息补构建号（设置页脚注同款两值）；补缺 P3-35：设备名称行删除（用户自定名称进附件属隐私）。
         let appVersion = String(format: NSLocalizedString("feedback.app_version_format", comment: ""), appVersionShort, appVersionBuild)
         return [
-            (NSLocalizedString("feedback.device_model", comment: ""), machineIdentifier()),
             (NSLocalizedString("feedback.system_name", comment: ""), device.systemName),
             (NSLocalizedString("feedback.system_version", comment: ""), device.systemVersion),
             (NSLocalizedString("feedback.app_version", comment: ""), appVersion),
-            (NSLocalizedString("feedback.battery_state", comment: ""), batteryStateText),
-            (NSLocalizedString("feedback.battery_level", comment: ""), batteryLevelText),
             (NSLocalizedString("feedback.total_memory", comment: ""), memoryText),
             (NSLocalizedString("feedback.free_disk_space", comment: ""), diskText),
         ]
@@ -75,18 +50,6 @@ enum BearyFeedbackDeviceInfo {
         return rows().map { "\($0.key)：\($0.value)" }.joined(separator: "\n")
     }
 
-    private static func machineIdentifier() -> String {
-        var size = 0
-        sysctlbyname("hw.machine", nil, &size, nil, 0)
-        guard size > 0 else { return UIDevice.current.model }
-        var machine = [CChar](repeating: 0, count: size)
-        let result = sysctlbyname("hw.machine", &machine, &size, nil, 0)
-        guard result == 0 else { return UIDevice.current.model }
-        return machine.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return UIDevice.current.model }
-            return String(cString: base)
-        }
-    }
 }
 
 // MARK: - 最小 zip（stored 条目，不引新依赖）
@@ -714,7 +677,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 「诊断信息」折叠（任务 8）：标题行 + 体栈，设置页折叠同款。
         // 标题行走共享组标题口径（BearySettingsUI.makeSectionTitle，13pt 无 kern）+ 行尾下箭头（官方包
         // icon_chevron_down 16 灰）；体默认收起（isHidden，栈自动归零高度），
-        // 内含设备信息（标题 + 8 行卡）与两个日志操作钮。
+        // 内含设备信息（标题 + 5 行卡）与两个日志操作钮。
         let diagnosticsTitleLabel = BearySettingsUI.makeSectionTitle(NSLocalizedString("feedback.diagnostics_label", comment: ""), font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         diagnosticsChevron.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsChevron.image = BearyIconImages.image(named: "icon_chevron_down", pointSize: 16)
