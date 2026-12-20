@@ -119,10 +119,12 @@ enum BearyMarkdownExport {
         }
 
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
+            let interval = BearyPerf.begin("export.markdown.collect")
             do {
                 try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
                 try FileManager.default.createDirectory(at: videosDir, withIntermediateDirectories: true)
             } catch {
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.buildFailed))
                 return
             }
@@ -204,7 +206,8 @@ enum BearyMarkdownExport {
                 }
             }
             group.notify(queue: ioQueue) {
-                completion(self.finish())
+                BearyPerf.end(interval)
+                completion(BearyPerf.measure("export.markdown.finish") { self.finish() })
             }
         }
 

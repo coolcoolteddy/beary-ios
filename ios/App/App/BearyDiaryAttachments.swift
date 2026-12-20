@@ -738,6 +738,8 @@ enum BearyDiaryAttachmentStore {
     static func applyRemoteAttachments(
         _ remote: [BearyAttachmentSyncRecord], accountId: Int?,
         excludedEntryIds: Set<String>) -> [BearyAttachmentSyncRecord]? {
+        let interval = BearyPerf.begin("sync.attachment.apply")
+        defer { BearyPerf.end(interval) }
         metaLock.lock()
         defer { metaLock.unlock() }
         let local = syncRecords(
@@ -823,6 +825,7 @@ enum BearyDiaryAttachmentStore {
     static func missingByteRecords(
         _ records: [BearyAttachmentSyncRecord], accountId: Int?)
         -> [BearyAttachmentSyncRecord] {
+        BearyPerf.measure("sync.attachment.missing") {
         records.filter { record in
             guard record.deleted == 0 else { return false }
             let item = BearyDiaryAttachment(
@@ -834,6 +837,7 @@ enum BearyDiaryAttachmentStore {
                   FileManager.default.fileExists(atPath: url.path)
             else { return true }
             return fileHash(at: url) != record.contentHash
+        }
         }
     }
 

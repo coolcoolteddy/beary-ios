@@ -319,6 +319,8 @@ public final class ProfileCoverView: UIView {
         layeredBlend = 0
         fadeStart = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(fadeTick(_:)))
+        // 0.25s 淡入 30fps 足够（18 新轻微 3）：120Hz 全帧重画无收益。
+        link.preferredFramesPerSecond = 30
         link.add(to: .main, forMode: .common)
         fadeLink = link
     }

@@ -1299,6 +1299,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private func pullLatestOnce() async throws {
+        let interval = BearyPerf.begin("sync.pull")
+        defer { BearyPerf.end(interval) }
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { return }
         do {

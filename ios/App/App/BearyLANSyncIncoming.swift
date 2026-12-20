@@ -386,9 +386,11 @@ extension BearyLANSync {
                       errorCode: "failed", on: connection)
                 return
             }
-            let record = BearyDiaryAttachmentStore.syncRecords(
-                accountId: accountId, excludedEntryIds: excluded)
-                .first { $0.deleted == 0 && $0.contentHash == hash }
+            let record = BearyPerf.measure("sync.lan.fetchAttachment.lookup") {
+                BearyDiaryAttachmentStore.syncRecords(
+                    accountId: accountId, excludedEntryIds: excluded)
+                    .first { $0.deleted == 0 && $0.contentHash == hash }
+            }
             guard let record,
                   let fileURL = BearyDiaryAttachmentStore
                     .attachmentFileURL(record, accountId: accountId),
