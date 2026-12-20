@@ -2,7 +2,8 @@ import UIKit
 
 // ===== App 公告底 sheet（2026-11-08）=====
 // 走系统底部 sheet（UISheetPresentationController，见 BearySystemSheet）。
-// 内容就是 admin 里写的那段原文，不自动拼 Release 说明。单“知道了”按钮。
+// 内容就是 admin 里写的那段原文，不自动拼 Release 说明。无 action 时单“知道了”按钮；
+// 有合法 action（更新/FAQ/反馈/外链）时两行进分组卡：action 在上、“知道了”在下（柔性更新同款）。
 // 滚动结构照抄 BearyInputSheet：标题＋正文走 UIScrollView＋内容容器，
 // “知道了”按钮组固定在底部；内容短时 sheet 高跟内容走，内容长时容器按 0.88
 // 封顶、正文在滚动区内纵向滚动、按钮组贴底不动。
@@ -68,14 +69,30 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.sm
-        // 单个「知道了」是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边），
-        // 不进卡（2026-11-30 Li 定分组口径）。
-        let button = BearyButton.sheetPrimary()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(NSLocalizedString("common.got_it", comment: ""), for: .normal)
-        button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        buttonStack.addArrangedSubview(button)
+        if announcement.validAction != nil {
+            // 有 action：两行操作进一张分组卡（2026-11-30 Li 定，柔性更新同款），
+            // action 在上、「知道了」垫底；字色都走 ink。
+            let card = BearySheetCardView()
+            card.backgroundColor = BearyColors.sheetCard
+            let actionRow = BearySheetCardView.makeActionRow(title: actionTitle(), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+            actionRow.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
+            actionRow.bearyAddPressFeedback()
+            card.addRow(actionRow)
+            let closeRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.got_it", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+            closeRow.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+            closeRow.bearyAddPressFeedback()
+            card.addRow(closeRow)
+            buttonStack.addArrangedSubview(card)
+        } else {
+            // 单个「知道了」是底部单独主按钮（sheetPrimary），
+            // 不进卡（2026-11-30 Li 定分组口径）。
+            let button = BearyButton.sheetPrimary()
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.setTitle(NSLocalizedString("common.got_it", comment: ""), for: .normal)
+            button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+            button.bearyAddPressFeedback()
+            buttonStack.addArrangedSubview(button)
+        }
         view.addSubview(buttonStack)
 
         // 滚动区底边贴按钮组顶边（999：容器封顶后 sheet 帧被压短时先断这条，
@@ -123,5 +140,56 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
 
     @objc private func closeTapped() {
         dismiss(animated: BearyMotion.animated(true))
+    }
+
+    /// action 按钮文案：服务端 action_label 优先，缺失走默认文案（xcstrings）。
+    private func actionTitle() -> String {
+        if let label = announcement.actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !label.isEmpty {
+            return label
+        }
+        switch announcement.validAction {
+        case "update":
+            return NSLocalizedString("force_update.update_now", comment: "")
+        case "faq":
+            return NSLocalizedString("settings.faq.title", comment: "")
+        case "feedback":
+            return NSLocalizedString("feedback.title", comment: "")
+        default:
+            return NSLocalizedString("announcement.action.open_link", comment: "")
+        }
+    }
+
+    @objc private func actionTapped() {
+        guard let action = announcement.validAction else { return }
+        switch action {
+        case "update":
+            // action_url 可覆盖，缺失/非法回落已存的更新链接（openUpdateURL 内兜底）。
+            BearyForceUpdateCenter.openUpdateURL(announcement.actionUrl ?? BearyForceUpdateCenter.shared.storedUpdateURL)
+            dismiss(animated: BearyMotion.animated(true))
+        case "link":
+            if let raw = announcement.actionUrl,
+               let url = BearyForceUpdateCenter.validatedUpdateURL(raw) {
+                UIApplication.shared.open(url)
+            }
+            dismiss(animated: BearyMotion.animated(true))
+        case "faq", "feedback":
+            // 先关公告再从原 presenter 打开子页，不叠 modal；
+            // 呈现口径照设置页（反馈全屏＋fadeRise，FAQ 子页壳自带）。
+            let presenter = presentingViewController
+            dismiss(animated: BearyMotion.animated(true)) {
+                guard let presenter = presenter else { return }
+                if action == "faq" {
+                    presenter.present(BearyFAQViewController(), animated: BearyMotion.animated(true))
+                } else {
+                    let vc = BearyFeedbackViewController()
+                    vc.modalPresentationStyle = .fullScreen
+                    vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+                    presenter.present(vc, animated: BearyMotion.animated(true))
+                }
+            }
+        default:
+            break
+        }
     }
 }
