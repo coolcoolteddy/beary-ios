@@ -86,7 +86,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// view.backgroundColor 0.92*(1-p*0.7) 的现行视觉一致）。
     let dismissScrimView = UIView()
     let retryButton = BearyHit44Button(type: .custom)
-    let counterLabel = UILabel()
+    let counterLabel = BearyAdjustableLabel()
+    var lastAnnouncedCounterIndex: Int?
     let closeButton = BearyButton.closeButton()
     let dotsStack = UIStackView()
     /// 批 C：照片页灯箱专用——非 nil 时底部出现“查看日记”钮，点按回传当前图序号
@@ -309,6 +310,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         placeholderView.isHidden = true
         view.addSubview(placeholderView)
         imageView.contentMode = .scaleAspectFit
+        imageView.accessibilityIgnoresInvertColors = true
         imageView.backgroundColor = .clear
         imageView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(imageView)
@@ -356,6 +358,17 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         counterLabel.adjustsFontForContentSizeCategory = true
         counterLabel.textAlignment = .center
         counterLabel.translatesAutoresizingMaskIntoConstraints = false
+        counterLabel.isAccessibilityElement = true
+        counterLabel.onIncrement = { [weak self] in
+            guard let self = self, self.imageKeys.count > 1 else { return false }
+            self.navigate(direction: 1)
+            return true
+        }
+        counterLabel.onDecrement = { [weak self] in
+            guard let self = self, self.imageKeys.count > 1 else { return false }
+            self.navigate(direction: -1)
+            return true
+        }
         view.addSubview(counterLabel)
         // C1：边缘加载提示（计数下方）：翻到已加载末尾、还有后续页时显
         //「正在加载更多照片」，失败时切失败文案；平时隐藏。

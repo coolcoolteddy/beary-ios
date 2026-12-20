@@ -762,6 +762,9 @@ private var outsideTapHandlerKey: UInt8 = 0
 private final class SheetAccessibilityFocusViewController: UIViewController {
     weak var presenter: UIViewController?
     private var didAppearOnce = false
+    /// 打开 sheet 前读屏停靠的元素（触发控件）：关闭后焦点回它，
+    /// 不回整页让用户重新滑找位置。
+    private weak var triggerElement: UIView?
 
     /// 被呈现的 sheet 本体：本子 VC 可能挂在导航容器的栈顶页下，
     /// 向上找到 presentingViewController 非空的那一层。
@@ -775,6 +778,9 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if !didAppearOnce, triggerElement == nil {
+            triggerElement = UIAccessibility.focusedElement(using: nil) as? UIView
+        }
         // 悬浮阴影背板＋遮罩随出现装上，遮罩挂转场 alongside 淡入
         // （退场动画期间 KVO 跟随，消失后摘）。
         if let sheet = sheetAncestor {
@@ -812,7 +818,10 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
             BearySystemSheet.removeFloatingShadow(for: sheet)
         }
         guard didAppearOnce, parent?.isBeingDismissed == true || parent?.presentingViewController == nil else { return }
-        if let presenterView = (presenter ?? parent?.presentingViewController)?.view {
+        if let triggerElement = triggerElement, triggerElement.window != nil,
+           !triggerElement.isHidden, !triggerElement.accessibilityElementsHidden {
+            UIAccessibility.post(notification: .layoutChanged, argument: triggerElement)
+        } else if let presenterView = (presenter ?? parent?.presentingViewController)?.view {
             UIAccessibility.post(notification: .screenChanged, argument: presenterView)
         }
     }

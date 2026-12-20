@@ -48,6 +48,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private let selectAllBoxes = UIImageView()
     private var selectAllChecks: [UIImageView] = []
     private var lastAllSelected: Bool?
+    private var lastAnnouncedCount: Int?
+    private var entryActionEntryIds: [ObjectIdentifier: String] = [:]
+    private var originalTraits: [ObjectIdentifier: UIAccessibilityTraits] = [:]
     private let actionBar = UIView()
     private var actionButtons: [UIButton] = []
     private var checkViews: [String: UIView] = [:]
@@ -130,22 +133,75 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         refreshLink?.isPaused = false
     }
 
+    /// 行内可激活元素：合并朗读元素/整行 Activate 视图。入口动作与
+    /// 选中态都挂它们身上，挂 rowView 本体（非元素）读屏够不着。
+    private func activateElements(in rowView: UIView) -> [UIView] {
+        var result: [UIView] = []
+        func walk(_ view: UIView) {
+            if view is BearyActivateView || view is BearyActivateStackView
+                || view is BearyActivateLabel {
+                result.append(view)
+                return
+            }
+            for subview in view.subviews { walk(subview) }
+        }
+        walk(rowView)
+        if result.isEmpty, rowView.isAccessibilityElement { result = [rowView] }
+        return result
+    }
+
     private func refreshAccessibilityEntry() {
-        for (_, _, rowView) in config.visibleRows() {
+        guard !isActive else { return }
+        for (entryId, _, rowView) in config.visibleRows() {
             guard let rowView = rowView else { continue }
-            let actions = rowView.accessibilityCustomActions ?? []
-            guard !actions.contains(where: { $0.name == NSLocalizedString("batch.select", comment: "") })
-            else { continue }
-            rowView.accessibilityCustomActions = actions + [UIAccessibilityCustomAction(
-                name: NSLocalizedString("batch.select", comment: ""),
-                target: self, selector: #selector(entryAccessibilityAction))]
+            for element in activateElements(in: rowView) {
+                // cell 复用后同一元素换了篇，入口动作须按新 entryId 重挂
+                // （旧闭包预选的是上一行）；同篇不重复挂，防转子每秒重置。
+                guard entryActionEntryIds[ObjectIdentifier(element)] != entryId else { continue }
+                entryActionEntryIds[ObjectIdentifier(element)] = entryId
+                let name = NSLocalizedString("batch.select", comment: "")
+                let actions = (element.accessibilityCustomActions ?? []).filter { $0.name != name }
+                element.accessibilityCustomActions = actions + [UIAccessibilityCustomAction(
+                    name: name) { [weak self] _ in
+                    guard let self = self, !self.isActive else { return false }
+                    self.activate(preselecting: entryId)
+                    return true
+                }]
+            }
         }
     }
 
-    @objc private func entryAccessibilityAction() -> Bool {
-        guard !isActive else { return false }
-        activate()
-        return true
+    /// 多选态选中读法：元素补 button＋selected trait 与已选/未选值，
+    /// 双击经 Activate 拦截器勾选（与点按同一 toggle）。
+    private func refreshAccessibilitySelection(rows: [(String, CGRect, UIView?)]) {
+        for (entryId, _, rowView) in rows {
+            guard let rowView = rowView else { continue }
+            for element in activateElements(in: rowView) {
+                if originalTraits[ObjectIdentifier(element)] == nil {
+                    originalTraits[ObjectIdentifier(element)] = element.accessibilityTraits
+                }
+                var traits = element.accessibilityTraits
+                traits.insert(.button)
+                if selected.contains(entryId) { traits.insert(.selected) } else { traits.remove(.selected) }
+                element.accessibilityTraits = traits
+                element.accessibilityValue = NSLocalizedString(
+                    selected.contains(entryId) ? "tag_picker.selected" : "tag_picker.unselected",
+                    comment: "")
+            }
+        }
+    }
+
+    private func clearAccessibilitySelection() {
+        for (_, _, rowView) in config.visibleRows() {
+            guard let rowView = rowView else { continue }
+            for element in activateElements(in: rowView) {
+                if let traits = originalTraits[ObjectIdentifier(element)] {
+                    element.accessibilityTraits = traits
+                }
+                element.accessibilityValue = nil
+            }
+        }
+        originalTraits.removeAll()
     }
 
     @objc private func handleEntryLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -167,6 +223,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             orderedSelection.append(entryId)
         }
         lastAllSelected = nil
+        lastAnnouncedCount = selected.count
+        BearyAccessibilityActivate.interceptor = { [weak self] view in
+            guard let self = self, self.isActive else { return false }
+            for (entryId, _, rowView) in self.config.visibleRows() {
+                guard let rowView = rowView else { continue }
+                if view === rowView || view.isDescendant(of: rowView) {
+                    self.toggle(entryId)
+                    return true
+                }
+            }
+            return false
+        }
         buildOverlay(in: host.view)
         installGestures(in: host.view)
         // 进多选先清可见行横向残留（复用/左滑/入场动画留下的 tx），
@@ -210,6 +278,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     func deactivate() {
         guard isActive else { return }
         isActive = false
+        BearyAccessibilityActivate.interceptor = nil
+        lastAnnouncedCount = nil
+        clearAccessibilitySelection()
         Self.isAnyActive = false
         selected.removeAll()
         orderedSelection.removeAll()
@@ -665,6 +736,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         stableSince = nil
         lastActivitySignature = activitySignature
         lastLayoutSignature = signature
+        refreshAccessibilitySelection(rows: rows)
         applyRowShift(animated: animatedShift, rows: rows)
         let visibleIds = Set(rows.map { $0.0 })
         for (entryId, view) in checkViews
@@ -787,7 +859,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             button.isEnabled = enabled
             BearyMotion.animateAlpha(button, to: enabled ? 1 : 0.35)
         }
-        if enabled {
+        // 计数变化才播报，取消到 0 篇也播（旧口径 0 篇静默，读屏不知已清空）。
+        if isActive, lastAnnouncedCount != selected.count {
+            lastAnnouncedCount = selected.count
             UIAccessibility.post(notification: .announcement, argument: countPill.text ?? "")
         }
     }

@@ -188,7 +188,7 @@ extension BearyTrashViewController {
         innerStack.spacing = 0
         innerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let summaryLabel = UILabel()
+        let summaryLabel = BearyActivateLabel()
         summaryLabel.numberOfLines = 2
         summaryLabel.font = BearyDynamicType.diaryBodyFont()
         summaryLabel.adjustsFontForContentSizeCategory = true
@@ -209,6 +209,8 @@ extension BearyTrashViewController {
         gifOverlay.attach(to: summaryLabel, gifKeys: displayImageKeys ?? [])
         rowGIFOverlays[ObjectIdentifier(rowView)] = gifOverlay
 
+        summaryLabel.isAccessibilityElement = true
+        summaryLabel.accessibilityLabel = trashSummary(trashValue)
         let metaLabel = UILabel()
         metaLabel.numberOfLines = 0
         metaLabel.font = BearyDynamicType.secondaryFont()
