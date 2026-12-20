@@ -1117,7 +1117,7 @@ enum BearyHistoricalMediaMigration {
     private static func preserveAndScanMediaCache() -> [String: [Int]] {
         _ = BearyCloudKitSync.migrateLegacyMedia()
         let mediaDir = BearyCloudKitSync.mediaCacheDirectory()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: mediaDir.path)) ?? []
+        let names = FileManager.default.fileNames(in: mediaDir)
         var dims: [String: [Int]] = [:]
         for name in names where BearyCloudKitSync.isContentHash(name) {
             let source = mediaDir.appendingPathComponent(name)

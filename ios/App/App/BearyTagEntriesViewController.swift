@@ -1364,7 +1364,7 @@ enum BearyTagCache {
     static func purgeTagBuckets(userId: Int?) {
         let prefix = filePrefix + bucket(userId: userId) + "-tag-"
         guard let base = BearyPaths.appSupport else { return }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+        let names = FileManager.default.fileNames(in: base)
         for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
             let bucketName = String(name.dropFirst(filePrefix.count).dropLast(".json".count))
             purge(bucket: bucketName)

@@ -615,7 +615,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if destination == nil {
             let mediaDir = mediaCacheDirectory()
             let cutoff = Date().addingTimeInterval(-24 * 3600)
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: mediaDir.path)) ?? []
+            for name in FileManager.default.fileNames(in: mediaDir)
             where name.hasSuffix(".tmp") {
                 let temp = mediaDir.appendingPathComponent(name)
                 if let modified = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.modificationDate] as? Date,
@@ -625,7 +625,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             }
         }
         for dir in sourceDirs {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let names = FileManager.default.fileNames(in: dir)
             for name in names where isContentHash(name) {
                 let source = dir.appendingPathComponent(name)
                 var isDirectory: ObjCBool = false

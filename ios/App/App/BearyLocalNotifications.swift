@@ -700,7 +700,7 @@ final class BearyLocalNotifications: NSObject {
         for dir in [BearyEntrySyncStore.accountDir(accountId: accountId),
                     BearyEntrySyncStore.backupDir(accountId: accountId)] {
             guard let dir = dir else { continue }
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let names = FileManager.default.fileNames(in: dir)
             for name in names where name.hasSuffix(".json") {
                 let dayKey = String(name.dropLast(".json".count))
                 guard BearyBeijingDay.isDayKey(dayKey) else { continue }

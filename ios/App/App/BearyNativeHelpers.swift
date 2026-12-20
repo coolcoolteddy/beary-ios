@@ -21,7 +21,7 @@ enum BearyHaptics {
     /// 设置页“振动”开关的 UserDefaults 键；默认开（无档位时读 true）。
     static let enabledDefaultsKey = "beary_haptics_enabled"
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: enabledDefaultsKey, defaultValue: true)
     }
     static func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: enabledDefaultsKey)

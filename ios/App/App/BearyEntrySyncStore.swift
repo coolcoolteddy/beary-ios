@@ -186,7 +186,7 @@ enum BearyEntrySyncStore {
 
     /// 目录里的日文件键（只认 YYYY-MM-DD.json；进度文件等其他文件不动）。
     private static func dayKeys(in directory: URL) -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let names = FileManager.default.fileNames(in: directory)
         return names.filter { $0.hasSuffix(".json") }
             .map { String($0.dropLast(".json".count)) }
             .filter { isDayKey($0) }
@@ -253,7 +253,7 @@ enum BearyEntrySyncStore {
     static func loadAllEntries(accountId: Int) -> [Entry]? {
         guard let marker = loadCompletion(accountId: accountId),
               let dir = accountDir(accountId: accountId) else { return nil }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         var merged: [Entry] = []
         for name in names where name.hasSuffix(".json") {
             let dayKey = String(name.dropLast(".json".count))
@@ -294,7 +294,7 @@ enum BearyEntrySyncStore {
     static func hasCompleteLocalEntries(accountId: Int) -> Bool {
         guard let marker = loadCompletion(accountId: accountId),
               let dir = accountDir(accountId: accountId) else { return false }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         var seenIds = Set<String>()
         var count = 0
         for name in names where name.hasSuffix(".json") {
@@ -2066,7 +2066,7 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func removeEntry(accountId: Int, entryId: String) -> Bool {
         guard let dir = accountDir(accountId: accountId) else { return false }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         var ok = true
         for name in names where name.hasSuffix(".json") {
             let dayKey = String(name.dropLast(".json".count))
@@ -2085,7 +2085,7 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func patchPinned(accountId: Int, entryId: String, pinned: Int?, pinnedAt: Int?) -> Bool {
         guard let dir = accountDir(accountId: accountId) else { return false }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         for name in names where name.hasSuffix(".json") {
             let dayKey = String(name.dropLast(".json".count))
             guard var entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }

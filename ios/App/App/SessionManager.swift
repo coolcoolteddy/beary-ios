@@ -572,7 +572,7 @@ final class SessionManager {
     /// 超过上限跳过（宁可留孤儿，不卡注销主线程太久）。
     private static func deletedAccountMediaHashes(base: URL, accountId: Int) -> Set<String> {
         let fm = FileManager.default
-        let topLevel = (try? fm.contentsOfDirectory(atPath: base.path)) ?? []
+        let topLevel = fm.fileNames(in: base)
         var owned: Set<String> = []
         var protectedHashes: Set<String> = []
         let idToken = "_\(accountId)"
