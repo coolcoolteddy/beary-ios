@@ -17,11 +17,12 @@ import UIKit
 // 面板底色实色 sheetBackground 统一底、不透底（2026-12-16 Li 定统一弹窗底，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
-// Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——卡片轮廓
-// 按 container 坐标算总留边 8（上 28／下跟屏幕角同心），内容 mask／
-// 系统底板 mask／阴影背板三者同框同 path；系统宿主本身已内缩时不再
-// 二次内缩（2026-12-14 真机：双重内缩使内容留边 16、mask 弧被系统
-// 轮廓盖掉、阴影背板漏宿主偏移落在屏顶成暗带，见 FloatingShadowHandler）；
+// 悬浮圆角 C 版（2026-12-20 Li 定）：留边 8、上两角 37、下两角
+// 屏幕角减留边同心，只设系统 preferredCornerRadius 单值（上 37），
+// 下两角靠系统同心，轮廓由系统宿主定；不再自绘内容／底板 mask
+// 与每帧清宿主裁剪（双层轮廓不一致是拖动回弹底部漏底板之源）。
+// 阴影背板 path 与点外判定同走上 37 下同心轮廓，
+// 宿主已内缩时不再二次内缩（见 FloatingShadowHandler）；
 // 不包容器 VC，内容约束／
 // 量高／抓手／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
@@ -154,24 +155,17 @@ enum BearySystemSheet {
         // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
         // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
-        // 悬浮裁剪同在此统一装（2026-12-13）：手写顶角／applyTopCorners
-        // 的 sheet 都被 mask 收成同一悬浮轮廓，留边处透明。
         sheet.loadViewIfNeeded()
-        BearySheetChrome.applyFloatingCorners(to: sheet.view)
+        sheet.view.backgroundColor = BearyColors.sheetBackground
         installAccessibilityFocusHandoff(for: sheet, presenter: sheet.presentingViewController)
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
-        // 系统圆角是单值，做不到上 28／下跟屏幕角同心：取下角值。
-        // 系统玻璃底板与卡同框、圆角随此值走：下角与卡下角同心
-        // 对齐，角外不再露底板弧边（2026-12-17 146 真机量测：取
-        // 上角 28 时底板下角 28、卡下角 54，角外露一层折射地图色
-        // 的青蓝弧边，#3618/#3650 两轮底板 mask 都没盖住）；上角
-        // 底板切得比卡多，实色卡面盖住底板，视觉仍是上 28。
-        // 宿主祖先层的全角裁剪由 handler 每帧清零（见
-        // clearHostCornerClipping），不把卡上角裁成下角值；iPad
-        // 屏幕角小，bottomCornerRadius 回落 28，上下一致不变。
-        spc.preferredCornerRadius = BearySheetChrome.bottomCornerRadius
+        // 上两角 37、下两角系统同心（2026-12-20 Li 定 C 版）：只设
+        // 系统单值 37，宿主底板与内容同轮廓，不再自绘 mask／清宿主
+        // 裁剪；小屏／iPad 上角取 min(37, max(屏幕角－8, 28))。
+        // 真机验下角仍为同心值（17 Pro 为 54），若也变 37 回报再定。
+        spc.preferredCornerRadius = BearySheetChrome.cornerRadius
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
@@ -338,8 +332,8 @@ enum BearySystemSheet {
         }
     }
 
-    /// 悬浮卡片在 container 坐标系下的框（内容 mask／底板 mask／阴影
-    /// 背板／点外关闭共用唯一口径）：总留边 floatingMargin，系统宿主
+    /// 悬浮卡片在 container 坐标系下的框（阴影背板／点外关闭
+    /// 共用唯一口径）：总留边 floatingMargin，系统宿主
     /// 已内缩的部分不再二次内缩——宿主贴边时内缩满 8，宿主已留边 8
     /// 时内缩 0（2026-12-14 真机内容留边 16 即双重内缩）；iPad 居中
     /// 宿主离边远，内缩 0、卡框不扩张；键盘顶升宿主离底远，底内缩 0
@@ -359,7 +353,7 @@ enum BearySystemSheet {
         )
     }
 
-    /// 悬浮卡片阴影背板（2026-12-13）：root view 的 mask 会把自身阴影
+    /// 悬浮卡片阴影背板（2026-12-13）：宿主裁剪会把 sheet 自身阴影
     /// 一并裁掉，故在 container 里 sheet view 下方贴一张同轮廓的
     /// 弹窗底色背板只出阴影，KVO 跟随 sheet frame——出现／下滑拖动／
     /// 退场全程贴合。由焦点移交子 VC 的 viewWillAppear 调（present 与
@@ -393,19 +387,11 @@ enum BearySystemSheet {
         private weak var sheet: UIViewController?
         private weak var containerView: UIView?
         private let shadowView = UIView()
-        /// 内容层同款悬浮 mask：configure 时装的 mask 在系统呈现层
-        /// 接管后未见生效（2026-12-14 真机可见弧线是系统底板单值
-        /// 圆角与内容直边的交集，上约 16／下约 20，非定版上 28／
-        /// 下同心），故呈现后由本 handler 按 container 卡框重申，
-        /// 与底板 mask、阴影背板同框同 path。
-        private let contentMask = CAShapeLayer()
-        private var lastCardInRoot: CGRect?
         private var lastShadowSize: CGSize?
         /// 上一帧全量 update 的几何签名（性能口径批 20）：displayLink
         /// 静止期每帧只算卡框＋presentation 偏移比签名，无变化早退，
-        /// 不再每帧 convert＋扫子视图重申 mask。转场/拖动期偏移逐帧
-        /// 变、签名不等，照常全量跟随；KVO/键盘等显式 update() 恒
-        /// 全量（force），系统在 detent/布局时重设圆角/mask 仍被纠正。
+        /// 不再每帧重算背板框。转场/拖动期偏移逐帧变、签名不等，
+        /// 照常全量跟随；KVO/键盘等显式 update() 恒全量（force）。
         private var lastTickSignature: [CGFloat]?
         private var lastTickBackgroundColor: UIColor?
         /// 跟随宿主 presentation 位置：呈现/退场动画与下滑拖动动的是
@@ -429,14 +415,6 @@ enum BearySystemSheet {
         /// 阻断背后触摸（undimmed 档背景可交互，靠它挡），读屏
         /// modal 防遍历穿到背景。
         private let scrimView = UIView()
-        /// 系统 sheet 自带底板（material 复合层）的同款悬浮 mask：
-        /// root view 的 mask 只裁内容层，底板填满整个 sheet frame，
-        /// 左右下留边 8pt 处露出底板系统色、与面板底色不一致
-        /// （2026-12-13 Li 真机：深色两侧一圈浅灰带）。给底板加同一
-        /// 轮廓 mask，留边才真透明露出压暗背景；不用 clear（颜色在
-        /// 内层 material，外层清色无效）、不用 hidden（抓手可能在
-        /// 底板子树里）。抓手在顶部中央、落在裁切轮廓内，不受影响。
-        private var maskedBackgrounds: [UIView: CAShapeLayer] = [:]
         /// 键盘升档两侧垫色（2026-12-14 Li 定）：放大贴边后卡左右
         /// 留边 8 露系统底板色、与卡面不一致；pad 垫满宿主框、
         /// 色取 sheet 底色，上圆角同卡顶，键盘态显示、收起隐藏，
@@ -466,7 +444,7 @@ enum BearySystemSheet {
             padView.isAccessibilityElement = false
             padView.alpha = 0
             padView.clipsToBounds = true
-            padView.layer.cornerRadius = BearySheetChrome.topCornerRadius
+            padView.layer.cornerRadius = BearySheetChrome.keyboardPadTopCornerRadius
             padView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             containerView.insertSubview(shadowView, belowSubview: sheet.view)
             containerView.insertSubview(padView, belowSubview: shadowView)
@@ -619,8 +597,7 @@ enum BearySystemSheet {
             let padFrame = host.frame.offsetBy(
                 dx: presentationOffset.x, dy: presentationOffset.y
             )
-            // 静止早退：几何签名与上一帧全量一致、mask 仍是自家
-            // contentMask 时，本帧无事可做（重活在 convert/扫底板）。
+            // 静止早退：几何签名与上一帧全量一致时本帧无事可做。
             let signature: [CGFloat] = [
                 cardFrame.minX, cardFrame.minY, cardFrame.width, cardFrame.height,
                 shadowFrame.minX, shadowFrame.minY,
@@ -629,8 +606,7 @@ enum BearySystemSheet {
                 containerView.bounds.width, containerView.bounds.height,
             ]
             if !force, signature == lastTickSignature,
-               sheetView.backgroundColor == lastTickBackgroundColor,
-               sheetView.layer.mask === contentMask {
+               sheetView.backgroundColor == lastTickBackgroundColor {
                 return true
             }
             lastTickSignature = signature
@@ -657,129 +633,7 @@ enum BearySystemSheet {
                     cardRect: CGRect(origin: .zero, size: cardFrame.size)
                 ).cgPath
             }
-            // 内容 mask 按同一卡框重申（见 contentMask 注释）：只在
-            // 卡框变化或 mask 被系统换掉时写，displayLink 空转不重设。
-            let cardInRoot = containerView.convert(cardFrame, to: sheetView)
-            if sheetView.layer.mask !== contentMask || lastCardInRoot != cardInRoot {
-                lastCardInRoot = cardInRoot
-                contentMask.frame = sheetView.bounds
-                contentMask.path = BearySheetChrome.floatingCardPath(
-                    cardRect: cardInRoot
-                ).cgPath
-                if sheetView.layer.mask !== contentMask {
-                    sheetView.layer.mask = contentMask
-                }
-            }
-            clearHostCornerClipping(sheetView: sheetView, containerView: containerView)
-            maskSystemBackground(sheetView: sheetView, cardFrame: cardFrame)
             return false
-        }
-
-        /// 清系统宿主的单值圆角裁剪：preferredCornerRadius（下角
-        /// 同心值）会落到 sheet view 的祖先宿主层上全角裁剪，与
-        /// 内容 mask 取交集，不清会把卡上角也裁成下角值
-        /// （2026-12-14 Li 真机量测上下轮廓一致约 54）。祖先层
-        /// 圆角清零后，轮廓只由内容/底板同款 mask 定（上 28／下
-        /// 同心）；masksToBounds 不动，仍按宿主矩形裁溢出。系统在
-        /// detent 动画／布局时可能重设圆角，displayLink 每帧重申。
-        /// 底板自身圆角随 preferredCornerRadius 取下角值，与卡
-        /// 下角对齐；同款 mask 再裁一遍兜底。
-        private func clearHostCornerClipping(sheetView: UIView, containerView: UIView) {
-            // sheetView 本身也要清：preferredCornerRadius 会落到
-            // presented view 自身 layer 上全角裁剪，只清祖先漏了它，
-            // 与内容 mask 取交集后上角被裁成下角值（2026-12-18
-            // Li 真机日记菜单四角等大约 54）。
-            if sheetView.layer.cornerRadius != 0 {
-                sheetView.layer.cornerRadius = 0
-            }
-            var node = sheetView.superview
-            while let ancestor = node, ancestor !== containerView {
-                if ancestor.layer.cornerRadius != 0 {
-                    ancestor.layer.cornerRadius = 0
-                }
-                node = ancestor.superview
-            }
-        }
-
-        /// 找 container 里系统 sheet 的背景底板并裁到悬浮轮廓。
-        /// 识别：presented 宿主（sheet view 向上走到 container 直接
-        /// 子层）之前的同级视图里，尺寸与宿主近似（容差 2pt）、
-        /// 非自加 shadowView 的那个；类名含 Background 优先，类名
-        /// 只作辅助防系统改名。全屏 dimming 尺寸对不上自然排除。
-        /// 每次 update 重扫：detent 动画／系统重设圆角可能换底板
-        /// 或清 mask，KVO 跟随 frame 变化时一并重设。
-        private func maskSystemBackground(sheetView: UIView, cardFrame: CGRect) {
-            guard let containerView = containerView else { return }
-            var host = sheetView
-            while let superview = host.superview, superview !== containerView {
-                host = superview
-            }
-            guard host.superview === containerView,
-                  let hostIndex = containerView.subviews.firstIndex(of: host) else { return }
-            // 系统底板可能不止一层（material＋描边层），且框可能比宿主
-            // 大一圈（贴到容器底、宿主悬浮内缩 8）：只裁认出的一层、
-            // 或尺寸容差太严漏裁，漏掉的那层就以系统单值圆角 28 露在
-            // 内容轮廓外成双层边（2026-12-16 Li 真机：弹窗底部一圈
-            // 旧圆角 rim，里面颜色换了底还是原来那样）。宿主之前、
-            // 与宿主框相交且尺寸相近的系统层一律同轮廓裁剪；自加的
-            // scrim／pad／shadow 排除，全屏压暗层尺寸对不上自然排除。
-            // 系统底板也可能在 host 内部、sheetView 之前（2026-12-16
-            // 145 真机地点弹窗底角灰弧露到屏底）：两处都扫，只认
-            // 尺寸与 host 相近的层，抓手小尺寸自然排除。底板框是
-            // 卡框（host 内缩留边：宽 host-16、高 host-8），高度
-            // 下限须容到 host-16——旧下限 host-2 把卡框底板挡在
-            // 候选外从未裁到（2026-12-17 146 真机量测：底板与卡
-            // 同框、圆角 28，角外弧边即漏裁的它）。
-            var pool = Array(containerView.subviews[..<hostIndex])
-            if let sheetIndex = host.subviews.firstIndex(of: sheetView) {
-                pool += host.subviews[..<sheetIndex]
-            }
-            let candidates = pool.filter { candidate in
-                let frame = candidate.convert(candidate.bounds, to: containerView)
-                return candidate !== shadowView
-                    && candidate !== padView
-                    && candidate !== scrimView
-                    && frame.intersects(host.frame)
-                    && abs(frame.width - host.frame.width) <= BearySheetChrome.floatingMargin * 2
-                    && frame.height >= host.frame.height - BearySheetChrome.floatingMargin * 2
-                    // 键盘升档时系统底板可能一路延到容器底（键盘
-                    // 后面），高远超宿主：旧上限把它挡在候选外，
-                    // 54 单值圆角弧边露在卡上角外成双层边
-                    // （2026-12-18 Li 真机新建 key 弹窗）。顶边
-                    // 与宿主对齐的同宽层一律裁；全屏压暗层顶边
-                    // 在容器顶、对不齐，自然排除。
-                    && (frame.height <= host.frame.height + BearySheetChrome.floatingMargin * 2
-                        || abs(frame.minY - host.frame.minY) <= BearySheetChrome.floatingMargin * 2)
-            }
-            // 已裁层里不在候选中的摘 mask（系统换底板时旧层不残留）。
-            for (view, mask) in maskedBackgrounds where !candidates.contains(view) {
-                if view.layer.mask === mask { view.layer.mask = nil }
-                maskedBackgrounds.removeValue(forKey: view)
-            }
-            for background in candidates {
-                // 底板自身单值圆角与同款 mask 取交集同样会把上角
-                // 裁成下角值，轮廓只由 mask path 定（同上真机量测）。
-                if background.layer.cornerRadius != 0 {
-                    background.layer.cornerRadius = 0
-                }
-                let mask = maskedBackgrounds[background] ?? CAShapeLayer()
-                maskedBackgrounds[background] = mask
-                // 卡框已是 container 坐标，落到底板自身坐标系；只在
-                // 卡框变化或 mask 被系统换掉时写，displayLink 空转不重设。
-                let backgroundFrame = background.convert(background.bounds, to: containerView)
-                let cardInBackground = cardFrame.offsetBy(
-                    dx: background.bounds.minX - backgroundFrame.minX,
-                    dy: background.bounds.minY - backgroundFrame.minY
-                )
-                if background.layer.mask !== mask || mask.frame != background.bounds
-                    || mask.path?.boundingBox != cardInBackground {
-                    mask.frame = background.bounds
-                    mask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
-                    if background.layer.mask !== mask {
-                        background.layer.mask = mask
-                    }
-                }
-            }
         }
 
         /// 带输入框弹窗键盘升档（2026-12-14 Li 定，统一呈现层）：
@@ -851,15 +705,6 @@ enum BearySystemSheet {
             displayLink = nil
             observations.forEach { $0.invalidate() }
             observations = []
-            for (view, mask) in maskedBackgrounds where view.layer.mask === mask {
-                view.layer.mask = nil
-            }
-            maskedBackgrounds.removeAll()
-            // 内容 mask 是本 handler 按呈现期卡框装的，摘掉免同一 VC
-            // 复用再呈现时残留旧框（configure 会重装悬浮裁剪）。
-            if let sheetView = sheet?.view, sheetView.layer.mask === contentMask {
-                sheetView.layer.mask = nil
-            }
             shadowView.removeFromSuperview()
             padView.removeFromSuperview()
             scrimView.removeFromSuperview()

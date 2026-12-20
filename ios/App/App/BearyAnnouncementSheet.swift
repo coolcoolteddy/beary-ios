@@ -43,9 +43,6 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
 
         // 内容区滚动容器：标题→正文挂内容容器内纵向滚动，
         // 按钮组留在 view 上固定底部（BearyInputSheet 同款）。

@@ -114,9 +114,6 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.text = NSLocalizedString("onboarding.import.subtitle", comment: "")
