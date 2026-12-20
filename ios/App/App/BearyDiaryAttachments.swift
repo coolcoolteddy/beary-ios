@@ -365,6 +365,7 @@ enum BearyDiaryAttachmentStore {
               decodeMetaItems(roundTripped, beside: nil) != nil
         else { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: metaURL)
+        bumpSyncCacheGeneration()
         return true
     }
 
@@ -575,6 +576,23 @@ enum BearyDiaryAttachmentStore {
     private static let tombstoneKey = "beary.attachment.tombstones.-1"
     private static let tombstoneLock = NSLock()
 
+    /// 同步集缓存（第 2 组增量化）：syncRecords 枚举全部篇目录逐篇
+    /// 读 meta，LAN 逐份拉取时每份全扫近似平方。meta/墓碑任一写
+    /// 入推进代次使缓存失效；60 秒 TTL 兜底外部改动。排除集不同
+    /// 不共用。只缓存记录集，字节在位判定仍逐次 stat。
+    private static let syncCacheLock = NSLock()
+    private static var syncCacheGeneration = 0
+    private static var syncCache: (accountId: Int?, excluded: Set<String>,
+                                   generation: Int, at: Date,
+                                   records: [BearyAttachmentSyncRecord])?
+
+    private static func bumpSyncCacheGeneration() {
+        syncCacheLock.lock()
+        syncCacheGeneration += 1
+        syncCache = nil
+        syncCacheLock.unlock()
+    }
+
     static func attachmentTombstones() -> [BearyAttachmentSyncRecord] {
         tombstoneLock.lock()
         defer { tombstoneLock.unlock() }
@@ -639,6 +657,7 @@ enum BearyDiaryAttachmentStore {
         if records.isEmpty {
             UserDefaults.standard.removeObject(forKey: tombstoneKey)
             BearyAuxStoreGuard.clearDefaultsGuard(forKey: tombstoneKey)
+            bumpSyncCacheGeneration()
             return true
         }
         // 写前守卫：现有值整份损坏时隔离并中止本次覆盖
@@ -656,6 +675,7 @@ enum BearyDiaryAttachmentStore {
         }
         UserDefaults.standard.set(data, forKey: tombstoneKey)
         BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: tombstoneKey)
+        bumpSyncCacheGeneration()
         return true
     }
 
@@ -694,6 +714,17 @@ enum BearyDiaryAttachmentStore {
     static func syncRecords(accountId: Int?,
                             excludedEntryIds: Set<String>)
         -> [BearyAttachmentSyncRecord] {
+        syncCacheLock.lock()
+        let cacheGeneration = syncCacheGeneration
+        if let cache = syncCache, cache.accountId == accountId,
+           cache.excluded == excludedEntryIds,
+           cache.generation == cacheGeneration,
+           Date().timeIntervalSince(cache.at) < 60 {
+            let cached = cache.records
+            syncCacheLock.unlock()
+            return cached
+        }
+        syncCacheLock.unlock()
         metaLock.lock()
         defer { metaLock.unlock() }
         var records: [BearyAttachmentSyncRecord] = []
@@ -726,7 +757,12 @@ enum BearyDiaryAttachmentStore {
         }
         records += attachmentTombstones()
             .filter { isValidSyncRecord($0) && !excludedEntryIds.contains($0.entryId) }
-        return BearyAttachmentSyncRecord.merge(local: records, remote: [])
+        let merged = BearyAttachmentSyncRecord.merge(local: records, remote: [])
+        syncCacheLock.lock()
+        syncCache = (accountId, excludedEntryIds, cacheGeneration,
+                     Date(), merged)
+        syncCacheLock.unlock()
+        return merged
     }
 
     /// 合并远端全集落本机：活项写 meta（字节由 transport
@@ -774,16 +810,32 @@ enum BearyDiaryAttachmentStore {
                     try? FileManager.default.removeItem(at: url)
                 }
             }
-            let items = live.map {
+            var items = live.map {
                 BearyDiaryAttachment(
                     id: $0.attachmentId, fileName: $0.fileName,
                     storedName: $0.storedName, size: Int($0.size),
                     mimeType: $0.mimeType, contentHash: $0.contentHash,
                     updatedAt: $0.updatedAt)
             }
+            // 同步飞行期本机刚加的附件不在 merged 里（14 N1）：
+            // current 里 merged 未提及、字节在位的新项保留，不被
+            // 旧 merged 覆盖成孤儿；已删项字节不在，不复活。
+            let mentionedIds = Set(entryRecords.map { $0.attachmentId })
+            for item in current where !mentionedIds.contains(item.id) {
+                if let url = entryFileURL(
+                    for: item, entryId: entryId, accountId: accountId),
+                   let size = (try? FileManager.default
+                       .attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+                   size.intValue == item.size {
+                    items.append(item)
+                }
+            }
+            // 没变化的篇不重写 meta（原子写+回读+last-good 全套）；
             // 直写 meta 不走 saveEntryAttachments：合并终态
             // 不是用户删除，不重复记墓碑。
-            if !writeMetaDirect(
+            let unchanged = items.sorted { $0.id < $1.id }
+                == current.sorted { $0.id < $1.id }
+            if !unchanged, !writeMetaDirect(
                 items, entryId: entryId, accountId: accountId) {
                 ok = false
             }
@@ -821,23 +873,34 @@ enum BearyDiaryAttachmentStore {
         return writeMeta(items, entryId: entryId, accountId: accountId)
     }
 
-    /// 本机缺字节的活项（文件不在或哈希对不上）。
+    /// 字节在位判定（第 2 组增量化）：meta 已存 contentHash＋size，
+    /// 常态只 stat 存在＋size 对得上即在位，不再每轮整文件哈希
+    /// 全部附件。装入路径 installAttachmentFile/Bytes 的验哈希
+    /// 保留——推错字节对端装入时仍会被哈希拦下；同 size 损坏
+    /// 不再靠每轮哈希自愈，换来同步轮从读全部字节降到 stat。
+    static func presentByteURL(
+        _ record: BearyAttachmentSyncRecord, accountId: Int?) -> URL? {
+        let item = BearyDiaryAttachment(
+            id: record.attachmentId, fileName: record.fileName,
+            storedName: record.storedName, size: Int(record.size),
+            mimeType: record.mimeType)
+        guard let url = entryFileURL(
+            for: item, entryId: record.entryId, accountId: accountId),
+              let size = (try? FileManager.default
+                  .attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              size.int64Value == record.size
+        else { return nil }
+        return url
+    }
+
+    /// 本机缺字节的活项（文件不在或 size 对不上）。
     static func missingByteRecords(
         _ records: [BearyAttachmentSyncRecord], accountId: Int?)
         -> [BearyAttachmentSyncRecord] {
         BearyPerf.measure("sync.attachment.missing") {
-        records.filter { record in
-            guard record.deleted == 0 else { return false }
-            let item = BearyDiaryAttachment(
-                id: record.attachmentId, fileName: record.fileName,
-                storedName: record.storedName, size: Int(record.size),
-                mimeType: record.mimeType)
-            guard let url = entryFileURL(
-                for: item, entryId: record.entryId, accountId: accountId),
-                  FileManager.default.fileExists(atPath: url.path)
-            else { return true }
-            return fileHash(at: url) != record.contentHash
-        }
+            records.filter {
+                $0.deleted == 0 && presentByteURL($0, accountId: accountId) == nil
+            }
         }
     }
 
@@ -870,19 +933,11 @@ enum BearyDiaryAttachmentStore {
         }
     }
 
-    /// 本机字节文件（推对端用，大附件不进内存；哈希对不上回 nil）。
+    /// 本机字节文件（推对端用，大附件不进内存；在位判定走 stat，
+    /// 对端装入时验哈希，见 presentByteURL）。
     static func attachmentFileURL(
         _ record: BearyAttachmentSyncRecord, accountId: Int?) -> URL? {
-        let item = BearyDiaryAttachment(
-            id: record.attachmentId, fileName: record.fileName,
-            storedName: record.storedName, size: Int(record.size),
-            mimeType: record.mimeType)
-        guard let url = entryFileURL(
-            for: item, entryId: record.entryId, accountId: accountId),
-              FileManager.default.fileExists(atPath: url.path),
-              fileHash(at: url) == record.contentHash
-        else { return nil }
-        return url
+        presentByteURL(record, accountId: accountId)
     }
 
     /// 字节文件落盘（验哈希后拷贝换入，大附件不进内存）。
