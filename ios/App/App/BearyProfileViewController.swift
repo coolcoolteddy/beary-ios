@@ -22,7 +22,7 @@ import UIKit
 // - GET /beary/api/users/:id/profile 与 GET /beary/api/users/by-handle/:handle 共用
 //   profilePayload，返回 {id, display_name, handle, avatar_url, cover_url, created_at,
 //   diary_count, likes_received, emotes_received, emotes_total, plus, plus_free,
-//   signature, city, age}；by-handle 另可能带 moved_from / moved_to（30 天内改名信号）。
+//   signature}；by-handle 另可能带 moved_from / moved_to（30 天内改名信号）。
 //   两接口均为公开数据、免登录；查不到人返回 404。
 // - 模块页（2026-12-10 Li 定：身份顶栏加回紧凑版，模块区在身份块下面）：
 //   身份块＋模块区（去年的对话、写作热力、写作统计、那年今日、随机漫步、

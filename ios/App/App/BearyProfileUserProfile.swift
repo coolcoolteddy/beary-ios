@@ -24,14 +24,6 @@ struct BearyUserProfile: Decodable {
     /// 编辑资料页签名行，见 BearyEditProfileViewController；写口为 accounts
     /// Worker PUT /api/account/profile 的 signature 字段，分支待补，见 PR 说明）。
     var signature: String?
-    /// 城市（只显市）：日记 Worker 公开资料读口下发（服务端加城市字段的
-    /// diff 待部署，未下发时为 nil）；本页只做展示，无值时整行不出现。
-    var city: String?
-    /// 周岁年龄（2026-11-20 17:31 Li 定、17:38 纠正：个人主页上本人与他人
-    /// 一律只看年龄，如“21岁”；具体出生日期只在编辑资料页那一行显示）：
-    /// 服务端按 birthday_year/month/day 以北京时间今天算好下发；
-    /// 三项缺一即 null，该行不显示。出生年月日本身不下发。
-    var age: Int?
     /// 32 注销口径：已注销判定（App 侧唯一信号，后端 profile 不下发 deleted 字段）。
     /// 注销 sweep 把 display_name 精确写成“已注销用户”，profilePayload 对
     /// deleted 用户恒置 handle/avatar 为 null；活号 handle 永不为空，故
@@ -64,7 +56,5 @@ struct BearyUserProfile: Decodable {
         case movedFrom
         case movedTo
         case signature
-        case city
-        case age
     }
 }
