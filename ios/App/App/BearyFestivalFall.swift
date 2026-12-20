@@ -1428,8 +1428,11 @@ enum BearyChristmasSnow {
     /// 回来重新挂载；点按／滑动不收。
     @discardableResult
     static func showSnowIfNeeded(in host: UIView) -> BearyChristmasSnowOverlayView? {
+        // 低电量不挂持续雪（与 festivalToShow 节日飘落同口径）；
+        // 已挂载时切低电量不主动摘，下次进页不再挂。
         guard BearyChristmasHat.isChristmasPeriod,
               !UIAccessibility.isReduceMotionEnabled,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
               host.bounds.width > 0, host.bounds.height > 0 else { return nil }
         let overlay = BearyChristmasSnowOverlayView(frame: .zero)
         overlay.translatesAutoresizingMaskIntoConstraints = false
