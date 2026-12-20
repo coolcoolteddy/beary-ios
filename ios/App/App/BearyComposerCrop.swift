@@ -313,8 +313,7 @@ extension BearyComposerViewController {
             message: NSLocalizedString("composer.camera.denied_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.go_to_settings", comment: ""), style: .default) {
-                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                    UIApplication.shared.open(url)
+                    BearySystemSettings.open()
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] in
                     self?.didTapAddImage()

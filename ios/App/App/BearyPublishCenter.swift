@@ -1488,13 +1488,7 @@ final class BearyPublishCenter {
 
     /// key window 根视图（toast／重试 pill 无 hostView 时的落点；后台／无窗口时 nil）。
     private static func keyWindowRootView() -> UIView? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for scene in scenes {
-            if let window = scene.windows.first(where: { $0.isKeyWindow }) {
-                return window.rootViewController?.view
-            }
-        }
-        return scenes.first?.windows.first?.rootViewController?.view
+        BearyKeyWindow.rootView()
     }
 
     /// 容器所属 VC（响应链往上找），有 presented 时认顶层，供状态表 present 用。

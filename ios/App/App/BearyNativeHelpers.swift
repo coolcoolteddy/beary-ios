@@ -94,6 +94,71 @@ enum BearyClipboard {
             [[UTType.utf8PlainText.identifier: text]],
             options: [.localOnly: true])
     }
+
+    /// 复制后回读核对（MCP 发送 pill 成功/失败判定用）：与直读
+    /// UIPasteboard.general.string 逐字同义，收进本入口后全仓
+    /// 只剩编辑器粘贴判定一处直读贴板（系统粘贴、非 App 复制）。
+    static func copiedTextEquals(_ text: String) -> Bool {
+        UIPasteboard.general.string == text
+    }
+}
+
+/// 跳系统设置唯一入口：此前相机拒绝／大致位置／通知／定位引导
+/// 四处各写一遍 openSettingsURLString 拼 URL 再 open。
+enum BearySystemSettings {
+    static func open() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+/// 系统省电状态唯一判定：低电量模式开着，或 thermalState 到
+/// serious/critical。此前天气覆盖层与上锁圆点微动各写一份同义
+/// 判定（fair 及以下不算吃紧）；只认低电量的雪花/头像处口径
+/// 不同，不走这里。只读系统现值、不自建监测。
+enum BearyPowerState {
+    static var isConstrained: Bool {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return true }
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical:
+            return true
+        case .nominal, .fair:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    /// 省电状态变化通知名（低电量 + thermalState 各一）。
+    static let changeNotificationNames: [Notification.Name] = [
+        Notification.Name.NSProcessInfoPowerStateDidChange,
+        ProcessInfo.thermalStateDidChangeNotification,
+    ]
+}
+
+/// 当前 key window 唯一入口：此前主题落点／待处理 toast 各写
+/// 一遍 connectedScenes 过滤，发布中心另有一份带回落的根视图版。
+/// 通知点按找 chrome 容器、SceneDelegate 遍历全部场景口径不同，
+/// 不走这里。
+enum BearyKeyWindow {
+    static func current() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+    }
+
+    /// key window 根视图；无 key window 时回落首个场景首个窗口
+    /// 的根视图（发布中心 toast/pill 无 hostView 时的原口径，
+    /// 后台／无窗口时 nil）。key window 存在但根视图为 nil 时
+    /// 直接回 nil、不再回落，与原实现逐字同义。
+    static func rootView() -> UIView? {
+        if let window = current() {
+            return window.rootViewController?.view
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first?.windows.first?.rootViewController?.view
+    }
 }
 
 enum BearySwipeActions {

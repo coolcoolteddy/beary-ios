@@ -1366,8 +1366,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             guard let self = self, !self.didShowReducedAccuracyNotice else { return }
             self.didShowReducedAccuracyNotice = true
             BearyToast.show(in: self.view, message: NSLocalizedString("location.approximate_notice", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) {
-                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                UIApplication.shared.open(url)
+                BearySystemSettings.open()
             }
         }
         // 编辑器页底改与首页（广场）同色：玻璃背板已撤，实色 bg 底（浅白／深纯黑）；

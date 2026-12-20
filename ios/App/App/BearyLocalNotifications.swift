@@ -318,8 +318,7 @@ final class BearyLocalNotifications: NSObject {
     }
 
     func openSystemSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
+        BearySystemSettings.open()
     }
 
     /// 开发者模式测试：立即弹一条指定种类的提醒（1 秒后触发，不走重算、不改排程）。

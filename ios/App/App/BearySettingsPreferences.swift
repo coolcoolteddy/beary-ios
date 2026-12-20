@@ -149,11 +149,7 @@ enum BearyTheme {
 
     /// 分桶载入／远端应用主题时用：落到当前 key window。
     static func applyToKeyWindow(mode: String) {
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
-        apply(mode: mode, window: window)
+        apply(mode: mode, window: BearyKeyWindow.current())
     }
 }
 

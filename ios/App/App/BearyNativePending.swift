@@ -267,11 +267,7 @@ enum BearyPendingProfileEdit {
     }
 
     private static func showToast(message: String) {
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
-        guard let window = window else { return }
+        guard let window = BearyKeyWindow.current() else { return }
         BearyToast.show(in: window, message: message)
     }
 }
