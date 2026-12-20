@@ -18,7 +18,8 @@ import UIKit
 /// 不进 BearyColors——这套暖纸面只属于年报这一页，不做全站 token。
 /// 结构重组（2026-12-10 Li 定）：基础版三样（总结一句、月度图、词汇指纹）在上，
 /// 中间一道分界线，完整版新增十节在下；完整版自己的月度图与常写的词两节去掉
-/// （与基础版重复）。1.0 全开，不做模糊、不做付费提示。
+/// （与基础版重复）。完整版归 Plus（2026-12-11 Li 定）：免费档分界线下十节
+/// 整段模糊＋付费提示（2026-12-20 专家 48 第二批第 6 条补齐模糊呈现）。
 private enum FancyV12 {
     /// 纸面：浅 #FBF5EA / 深暖 #211B13。
     static var paper: UIColor { UIColor { t in
@@ -354,10 +355,10 @@ final class BearyYearReviewFancyViewController: UIViewController {
         }
     }
 
-    /// 年度报告：按当前选中年进全屏故事式年度报告（原回顾页入口卡
-    /// 同款构造与口径：只本人、无 Plus 门；语料已是 visibleEntries
-    /// 过滤后的本人可见集）。选中年无篇时不打开（切换器只给有篇年，
-    /// 正常走不到，仅兜底）。
+    /// 年度报告：按当前选中年进全屏故事式年度报告（只本人；免费前 4 页、
+    /// 第 5 页起模糊，完整版归 Plus，门在报告页内统一判；语料已是
+    /// visibleEntries 过滤后的本人可见集）。选中年无篇时不打开
+    /// （切换器只给有篇年，正常走不到，仅兜底）。
     @objc private func annualReportTapped() {
         guard isOwnFlag, presentedViewController == nil else { return }
         let yearEntries = BearyProfilePersonalLogic.yearEntries(
@@ -476,12 +477,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
         seasonsRowsStack = nil
 
         var addedSection = false
+        // 免费档完整版十节进 lockedStack 整段模糊（见下方），Plus 直接进主栈；
+        // addSection 按 sectionTarget 落位，间隔口径两边一致。
+        var sectionTarget: UIStackView = contentStack
         func addSection(_ section: UIView?) {
             guard let section = section else { return }
             if addedSection {
-                contentStack.addArrangedSubview(spacer(height: 48))
+                sectionTarget.addArrangedSubview(spacer(height: 48))
             }
-            contentStack.addArrangedSubview(section)
+            sectionTarget.addArrangedSubview(section)
             addedSection = true
         }
 
@@ -505,12 +509,33 @@ final class BearyYearReviewFancyViewController: UIViewController {
         addedSection = false
 
         // 年度回顾简版免费、完整版 Plus（2026-12-11 Li 定，覆盖
-        // 2026-12-10 拆门）：免费只看基础段，分界线下换 Plus 入口，
-        // 完整版十节不渲染。
-        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            addSection(buildPlusFullReviewSection())
-            contentStack.addArrangedSubview(spacer(height: 56))
-            return
+        // 2026-12-10 拆门）：免费档分界线下十节整段模糊＋付费提示
+        // （2026-12-20 专家 48 第二批第 6 条），只剩色块轮廓、读不出
+        // 数字与文字，底层关点按与无障碍；门走 BearyPlusGate 唯一口径，
+        // 未登录恒非 Plus（开发者覆盖除外）。
+        let plusLocked = !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+        var lockedStack: UIStackView?
+        var lockedContainer: UIView?
+        if plusLocked {
+            // 容器进主栈、十节栈与模糊层都挂容器：切年／买完重渲时整容器
+            // 随 arrangedSubviews 一起摘掉，不留孤儿模糊层。
+            let container = UIView()
+            container.translatesAutoresizingMaskIntoConstraints = false
+            let stack = UIStackView()
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.axis = .vertical
+            container.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: container.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            ])
+            contentStack.addArrangedSubview(container)
+            lockedStack = stack
+            lockedContainer = container
+            sectionTarget = stack
+            addedSection = false
         }
 
         addSection(buildHourSection(data: data))
@@ -525,8 +550,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let seasons = buildSeasonsSection()
         seasonsSpacer = spacer(height: 48)
         seasonsSection = seasons
-        if addedSection { contentStack.addArrangedSubview(seasonsSpacer!) }
-        contentStack.addArrangedSubview(seasons)
+        if addedSection { sectionTarget.addArrangedSubview(seasonsSpacer!) }
+        sectionTarget.addArrangedSubview(seasons)
         addedSection = true
 
         addSection(buildTagsSection(data: data))
@@ -542,7 +567,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         ending.textAlignment = .center
         ending.text = String(format: NSLocalizedString("year_review.fancy.ending", comment: ""), "\(selectedYear)")
         if addedSection {
-            contentStack.addArrangedSubview(spacer(height: 64))
+            sectionTarget.addArrangedSubview(spacer(height: 64))
         }
         // v12：结尾句上方一颗 18pt 橙色四角星，居中。
         let starWrap = UIView()
@@ -557,10 +582,31 @@ final class BearyYearReviewFancyViewController: UIViewController {
             star.widthAnchor.constraint(equalToConstant: 18),
             star.heightAnchor.constraint(equalToConstant: 18),
         ])
-        contentStack.addArrangedSubview(starWrap)
-        contentStack.addArrangedSubview(spacer(height: 12))
-        contentStack.addArrangedSubview(ending)
-        contentStack.addArrangedSubview(spacer(height: 56))
+        sectionTarget.addArrangedSubview(starWrap)
+        sectionTarget.addArrangedSubview(spacer(height: 12))
+        sectionTarget.addArrangedSubview(ending)
+        sectionTarget.addArrangedSubview(spacer(height: 56))
+
+        if let lockedStack, let lockedContainer {
+            lockedStack.isUserInteractionEnabled = false
+            lockedStack.accessibilityElementsHidden = true
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            lockedContainer.addSubview(blur)
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: lockedStack.topAnchor),
+                blur.bottomAnchor.constraint(equalTo: lockedStack.bottomAnchor),
+                blur.leadingAnchor.constraint(equalTo: lockedStack.leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: lockedStack.trailingAnchor),
+            ])
+            let button = buildPlusFullReviewSection()
+            blur.contentView.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: BearySpace.xxl),
+                button.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: BearySpace.xxl),
+                button.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -BearySpace.xxl),
+            ])
+        }
     }
 
     /// 免费档完整版入口：点按直跳 Plus 页。
