@@ -416,18 +416,29 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
-    /// 当前订阅档（供 Plus 页升级行）：Plus 权益对应的商品；永久档／无订阅回 nil。
-    /// 旧口径“包月与包年同时在期以包年为准”不再需要：同一权益只有一个在期商品。
-    func fetchCurrentPlan() async -> BearyPlusProduct? {
+    /// 当前权益档（含永久）：Plus 权益对应的商品；无权益回 nil。
+    /// 早鸟免费永久档商品同样认作永久。同一权益只有一个在期商品。
+    func fetchEntitlementPlan() async -> BearyPlusProduct? {
         guard isConfigured else { return nil }
         do {
             let info = try await Purchases.shared.customerInfo()
             await MainActor.run { _ = self.applyCustomerInfo(info) }
-            guard let pid = info.entitlements[Self.plusEntitlementID]?.productIdentifier else { return nil }
-            let plan = BearyPlusProduct.allCases.first { $0.productID == pid }
-            return plan == .lifetime ? nil : plan
+            // 只认激活中的权益：过期权益仍带 productIdentifier，
+            // 不查 isActive 会把已过期订阅当在期、误显永久入口
+            // （与主线权益快照只缓存在期权益同口径）。
+            guard let entitlement = info.entitlements[Self.plusEntitlementID],
+                  entitlement.isActive else { return nil }
+            let pid = entitlement.productIdentifier
+            if pid == Self.freeLifetimeProductID { return .lifetime }
+            return BearyPlusProduct.allCases.first { $0.productID == pid }
         } catch {
             return nil
         }
+    }
+
+    /// 当前订阅档（供 Plus 页升级行）：永久档／无订阅回 nil。
+    func fetchCurrentPlan() async -> BearyPlusProduct? {
+        let plan = await fetchEntitlementPlan()
+        return plan == .lifetime ? nil : plan
     }
 }

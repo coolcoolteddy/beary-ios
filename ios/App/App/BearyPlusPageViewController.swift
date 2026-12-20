@@ -21,6 +21,27 @@ import UIKit
 final class BearyPlusPageViewController: UIViewController {
 
     private var isPlusValue: Bool
+    /// 当前在期的订阅档（包月／包年，含试用期；viewDidLoad 异步核回）。
+    /// 只有订阅中才显永久版购买入口：永久档、服务端授予、未核回一律
+    /// 不显，防已永久的人再买一次、也防给没订阅的人写取消订阅提示。
+    private var ownedSubscriptionPlan: BearyPlusProduct?
+    /// 订阅档核回代次：购买／恢复变态时递增，旧核回结果作废，
+    /// 防核回晚到把已买永久的状态盖回订阅中、入口重现。
+    private var ownedPlanGeneration = 0
+    /// 从订阅中买完永久后，取消订阅提示继续留着（这时最需要它：
+    /// 原订阅还在自动续费）；入口本身已撤。
+    private var keepCancelHintAfterLifetime = false
+    /// 永久版购买入口行（CTA 下链接行）与其中标签／按钮。
+    private weak var lifetimeEntryRow: UIView?
+    private weak var lifetimeEntryLabel: UILabel?
+    private weak var lifetimeEntryButton: UIButton?
+    private var lifetimeEntryTopConstraint: NSLayoutConstraint?
+    private var lifetimeEntryMinHeightConstraint: NSLayoutConstraint?
+    private var lifetimeEntryZeroHeightConstraint: NSLayoutConstraint?
+    private var renewNoteTopConstraint: NSLayoutConstraint?
+
+    /// 永久入口是否显示：已开通且确有在期订阅（试用／订阅中）。
+    private var showsLifetimeEntry: Bool { isPlusValue && ownedSubscriptionPlan != nil }
     /// 子页（Plus 权益明细／法律文字）的 EdgeDismiss 强持有
     /// （transitioningDelegate 弱引用；全页视差过渡，2026-11-30 Li 定
     /// 所有页都这样改，此前两处是 fadeRise、无左边缘右滑）。
@@ -154,6 +175,7 @@ final class BearyPlusPageViewController: UIViewController {
         buildKeepLine()
         buildFoot()
         preloadProducts()
+        refreshOwnedSubscriptionPlan()
         updatePriceCard()
         updateCTA()
         updateRenewNote()
@@ -1103,15 +1125,30 @@ final class BearyPlusPageViewController: UIViewController {
 
         let foot = UIView()
         foot.translatesAutoresizingMaskIntoConstraints = false
+        let lifetimeEntry = buildLifetimeEntryRow()
         foot.addSubview(mainButton)
+        foot.addSubview(lifetimeEntry)
         foot.addSubview(renewNoteLabel)
         foot.addSubview(legalLinksRow)
+        // 入口行显隐时高度与上下间距一并塌掉，不显时页尾与现行一致。
+        let entryTop = lifetimeEntry.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: 0)
+        let entryMinHeight = lifetimeEntry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        let entryZeroHeight = lifetimeEntry.heightAnchor.constraint(equalToConstant: 0)
+        let renewTop = renewNoteLabel.topAnchor.constraint(equalTo: lifetimeEntry.bottomAnchor, constant: BearySpace.md)
+        lifetimeEntryTopConstraint = entryTop
+        lifetimeEntryMinHeightConstraint = entryMinHeight
+        lifetimeEntryZeroHeightConstraint = entryZeroHeight
+        renewNoteTopConstraint = renewTop
         NSLayoutConstraint.activate([
             mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xxl),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
             mainButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 55),
-            renewNoteLabel.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: BearySpace.md),
+            entryTop,
+            lifetimeEntry.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
+            lifetimeEntry.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
+            entryZeroHeight,
+            renewTop,
             renewNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             renewNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
             renewNoteLabel.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
@@ -1137,6 +1174,104 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(foot)
     }
 
+    /// 永久版购买入口：复用“全部 N 项权益 ›”入口行同构（居中标签＋
+    /// 官方 icon_chevron_right，不新造组件、不加新图标）；深橙半粗
+    /// 与灰色法律链接分开，价格取永久档商品本地化售价，未拉到不带价。
+    private func buildLifetimeEntryRow() -> UIView {
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.xs
+        row.alignment = .center
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.secondarySemiboldFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.deepOrangeText
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = BearyColors.deepOrangeText
+        chevron.contentMode = .scaleAspectFit
+        chevron.isAccessibilityElement = false
+        NSLayoutConstraint.activate([
+            chevron.widthAnchor.constraint(equalToConstant: 14),
+            chevron.heightAnchor.constraint(equalToConstant: 14),
+            row.topAnchor.constraint(equalTo: content.topAnchor),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            row.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            row.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor),
+        ])
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(chevron)
+        content.addSubview(row)
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(lifetimeEntryTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        let rowWrap = tappableRow(content: content, button: button)
+        rowWrap.isHidden = true
+        lifetimeEntryRow = rowWrap
+        lifetimeEntryLabel = label
+        lifetimeEntryButton = button
+        return rowWrap
+    }
+
+    /// 入口行文案与显隐：价格拉到后带价重刷；不显时塌高、间距归零，
+    /// 续费行回到 CTA 下 md 间距，与无入口时版式一致。
+    private func updateLifetimeEntry() {
+        let text: String
+        if let display = regularPrice(for: .lifetime)?.display {
+            text = String(format: NSLocalizedString("plus.lifetime_entry_format", comment: ""), display)
+        } else {
+            text = NSLocalizedString("plus.lifetime_entry", comment: "")
+        }
+        lifetimeEntryLabel?.text = text
+        lifetimeEntryButton?.accessibilityLabel = text
+        let shows = showsLifetimeEntry
+        lifetimeEntryRow?.isHidden = !shows
+        lifetimeEntryTopConstraint?.constant = shows ? BearySpace.xs : 0
+        // 显示时至少 44pt 命中区、大字号随标签长高；不显时塌到 0。
+        // 两条高度约束二选一激活，不留冲突。
+        // 先撤旧约束再激活新约束，免得两条高度约束同刻激活冲突。
+        if shows {
+            lifetimeEntryZeroHeightConstraint?.isActive = false
+            lifetimeEntryMinHeightConstraint?.isActive = true
+        } else {
+            lifetimeEntryMinHeightConstraint?.isActive = false
+            lifetimeEntryZeroHeightConstraint?.isActive = true
+        }
+        renewNoteTopConstraint?.constant = shows ? BearySpace.xs : BearySpace.md
+    }
+
+    /// 核当前订阅档：已登录且已开通才查（游客匿名身份可能挂着同一
+    /// Apple ID 的商店权益，查了会误显入口）；服务端永久阈值先认，
+    /// RevenueCat 权益商品再异步核。核不到／永久／授予一律不显入口。
+    private func refreshOwnedSubscriptionPlan() {
+        guard isPlusValue, SessionManager.shared.isLoggedIn else { return }
+        if let until = SessionManager.shared.currentUser?.plusUntil,
+           until >= BearyPlusGate.permanentPlusUntilMs {
+            ownedSubscriptionPlan = nil
+            updateLifetimeEntry()
+            updateRenewNote()
+            return
+        }
+        let generation = ownedPlanGeneration
+        Task { [weak self] in
+            let plan = await BearyRevenueCat.shared.fetchEntitlementPlan()
+            await MainActor.run {
+                guard let self, self.ownedPlanGeneration == generation else { return }
+                self.ownedSubscriptionPlan = (plan == .monthly || plan == .yearly) ? plan : nil
+                self.updateLifetimeEntry()
+                self.updateRenewNote()
+            }
+        }
+    }
+
     /// 购买/恢复在途忙碌态（polish-p3-15/opt-B16）：CTA 与恢复钮降透明，
     /// 切档、恢复、关闭一并禁用，档位与所付一致、回调不落空页。
     private func applyBusyState() {
@@ -1149,6 +1284,8 @@ final class BearyPlusPageViewController: UIViewController {
         manageSubscriptionButton.isEnabled = !busy
         BearyMotion.animateAlpha(refundButton, to: busy ? 0.6 : 1)
         refundButton.isEnabled = !busy
+        if let lifetimeEntryButton { BearyMotion.animateAlpha(lifetimeEntryButton, to: busy ? 0.6 : 1) }
+        lifetimeEntryButton?.isEnabled = !busy
         if let topRestoreButton = topRestoreButton { BearyMotion.animateAlpha(topRestoreButton, to: busy ? 0.6 : 1) }
         topRestoreButton?.isEnabled = !busy
         if let closeButton = closeButton { BearyMotion.animateAlpha(closeButton, to: busy ? 0.6 : 1) }
@@ -1219,9 +1356,19 @@ final class BearyPlusPageViewController: UIViewController {
         guard !isPlusValue else {
             // 到期行粗体墨色（预览定版）；判定不出（快照未到、
             // 扣款问题让位系统 sheet 等）回落原取消提示灰字，
-            // 不编造日期。
+            // 不编造日期。显永久入口／刚买完永久时，取消自动
+            // 续费提示另起一行跟在到期行后（防重复付费），
+            // 两条都不吞；判定不出到期时提示单独一行灰字。
             let expiryText = subscribedExpiryText()
-            renewNoteLabel.text = expiryText ?? NSLocalizedString("plus.cancel_note", comment: "")
+            let needsCancelHint = showsLifetimeEntry || keepCancelHintAfterLifetime
+            if let expiryText {
+                renewNoteLabel.text = needsCancelHint
+                    ? expiryText + "\n" + NSLocalizedString("plus.lifetime_cancel_hint", comment: "")
+                    : expiryText
+            } else {
+                renewNoteLabel.text = NSLocalizedString(
+                    needsCancelHint ? "plus.lifetime_cancel_hint" : "plus.cancel_note", comment: "")
+            }
             renewNoteLabel.font = expiryText != nil
                 ? BearyDynamicType.secondarySemiboldFont()
                 : BearyDynamicType.secondaryFont()
@@ -1327,6 +1474,7 @@ final class BearyPlusPageViewController: UIViewController {
             self?.updatePriceCard()
             self?.updateCTA()
             self?.updateRenewNote()
+            self?.updateLifetimeEntry()
             self?.refreshIntroEligibility()
         }
     }
@@ -1388,8 +1536,20 @@ final class BearyPlusPageViewController: UIViewController {
             manageSubscriptionTapped()
             return
         }
-        guard requireLogin(then: { [weak self] in self?.purchaseButtonTapped() }) else { return }
-        guard let product = BearyRevenueCat.shared.product(for: selectedPlan) else {
+        purchasePlan(selectedPlan)
+    }
+
+    /// 永久入口点按：订阅中买一次付清永久档，走与 CTA 相同的购买
+    /// 流程（登录、商品重拉、忙碌态、结果 toast 全共用）；选中档
+    /// 不动，价格卡仍停在用户看的那档。
+    @objc private func lifetimeEntryTapped() {
+        guard !isPurchasing, !isRestoring, showsLifetimeEntry else { return }
+        purchasePlan(.lifetime)
+    }
+
+    private func purchasePlan(_ plan: BearyPlusProduct) {
+        guard requireLogin(then: { [weak self] in self?.purchasePlan(plan) }) else { return }
+        guard let product = BearyRevenueCat.shared.product(for: plan) else {
             // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
             isPurchasing = true
             applyMainButtonState()
@@ -1397,18 +1557,18 @@ final class BearyPlusPageViewController: UIViewController {
                 guard let self = self else { return }
                 self.isPurchasing = false
                 self.applyMainButtonState()
-                if let product = BearyRevenueCat.shared.product(for: self.selectedPlan) {
-                    self.startPurchase(product)
+                if let product = BearyRevenueCat.shared.product(for: plan) {
+                    self.startPurchase(product, plan: plan)
                 } else {
                     self.showPurchaseToast(key: "plus.purchase.products_unavailable")
                 }
             }
             return
         }
-        startPurchase(product)
+        startPurchase(product, plan: plan)
     }
 
-    private func startPurchase(_ product: Product) {
+    private func startPurchase(_ product: Product, plan: BearyPlusProduct) {
         isPurchasing = true
         applyMainButtonState()
         BearyRevenueCat.shared.purchase(product) { [weak self] result in
@@ -1416,7 +1576,7 @@ final class BearyPlusPageViewController: UIViewController {
             self.isPurchasing = false
             switch result {
             case .success:
-                self.applyPurchasedState()
+                self.applyPurchasedState(purchasedPlan: plan)
             case .cancelled:
                 self.applyMainButtonState()
                 self.showPurchaseToast(key: "plus.purchase.cancelled")
@@ -1509,14 +1669,34 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    private func applyPurchasedState() {
+    /// 购买／恢复成功后变态。purchasedPlan 只在刚买完时传所买档；
+    /// 恢复传 nil，订阅档以 refreshOwnedSubscriptionPlan 核实际
+    /// 权益为准，不拿选中页签推断。买完永久入口即撤；买完订阅
+    /// 入口随即出现（订阅中可买永久，与进页已开通态一致）。
+    private func applyPurchasedState(purchasedPlan: BearyPlusProduct? = nil) {
         isPlusValue = true
+        ownedPlanGeneration += 1
+        switch purchasedPlan {
+        case .lifetime:
+            // 原有订阅还在续费：入口撤掉，取消提示留着。
+            keepCancelHintAfterLifetime = ownedSubscriptionPlan != nil
+            ownedSubscriptionPlan = nil
+        case .monthly, .yearly:
+            ownedSubscriptionPlan = purchasedPlan
+        case nil:
+            // 恢复到的档位未核回前先不显入口，防旧订阅档残留误显；
+            // 取消提示标志一并复位，以核回结果为准。
+            ownedSubscriptionPlan = nil
+            keepCancelHintAfterLifetime = false
+        }
         if let wrap = restoreNoneBarWrap, !wrap.isHidden {
             BearyMotion.setHidden(true, on: wrap)
         }
         heroTitleLabel?.attributedText = heroTitleAttributed()
         applyMainButtonState()
+        updateLifetimeEntry()
         updateRenewNote()
+        if purchasedPlan == nil { refreshOwnedSubscriptionPlan() }
         playUnlockAnimation()
     }
 
