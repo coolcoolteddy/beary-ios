@@ -181,7 +181,8 @@ struct Entry: Codable {
     /// 私密占位判定：只认显式 true（字段声明见下方 placeholder）。
     var isPlaceholder: Bool { placeholder == true }
     /// 本人浏览面可见档：不在暗格、未上锁。示例／占位照旧可见
-    /// （搜索、收藏、引用、记忆等本人浏览面现行口径，行为不变）；
+    /// （收藏、引用、记忆等本人浏览面现行口径，行为不变；
+    /// 搜索／个人页／导出／通知另排示例，见各调用处）；
     /// 与 isContentExposable 的差别只在示例／占位，选档时看清。
     var isContentVisible: Bool { !isArchived && !isFaceLocked }
     /// 内容可露档：暗格、上锁、示例、占位全排除。小组件内容、回顾

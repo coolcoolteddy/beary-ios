@@ -16,6 +16,7 @@ extension BearyProfileViewController {
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if !entry.isContentVisible { return false }
         if entry.isPlaceholder { return false }
+        if entry.isSample { return false }
         if isOwnProfile == false, entry.isPublic != true { return false }
         let textValue = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleValue = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -13,7 +13,7 @@ enum BearyTagStats {
     static func tagStats(accountId: Int, bookId: String? = nil) -> [(tag: String, count: Int)] {
         var counts: [String: Int] = [:]
         let assignments = bookId == nil ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-        for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: accountId) {
+        for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: accountId) where !entry.isSample {
             if let bookId = bookId {
                 guard let entryId = entry.id, assignments[entryId] == bookId else { continue }
             }

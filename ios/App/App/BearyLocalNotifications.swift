@@ -608,7 +608,7 @@ final class BearyLocalNotifications: NSObject {
         // （DiaryLock.setLocked、暗格 sheet 落盘、移出暗格），App 久未打开
         // 且状态在别处变更时残余风险为一条中性通知，不含任何日记信息。
         if enabled[.pastDay] == true {
-            let pastDayEntries = entries.filter { $0.isContentVisible }
+            let pastDayEntries = entries.filter { $0.isContentVisible && !$0.isSample && !$0.isPlaceholder }
             let nextMorning = Self.nextOccurrence(hour: Self.morningHour, after: now, calendar: localCalendar)
             for offset in 0..<30 {
                 guard let morning = localCalendar.date(byAdding: .day, value: offset, to: nextMorning) else { continue }
@@ -643,7 +643,11 @@ final class BearyLocalNotifications: NSObject {
             let trashItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
             var countsByFireDay: [String: Int] = [:]
             for item in trashItems {
-                guard let deletedAt = item.deletedAt else { continue }
+                // 示例篇/暗格篇不进到期提醒计数（13 一般6）：通知
+                // 出现与篇数本身即泄露暗格存在，示例篇是假数据。
+                guard !Entry.sampleEntryIds.contains(item.id),
+                      !item.isVaulted,
+                      let deletedAt = item.deletedAt else { continue }
                 let deletedDate = Date(millisecondsSince1970: deletedAt)
                 guard let expiryDate = localCalendar.date(byAdding: .day, value: trashRetentionDays, to: deletedDate),
                       let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }

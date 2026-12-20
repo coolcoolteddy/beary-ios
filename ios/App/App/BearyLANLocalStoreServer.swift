@@ -41,7 +41,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         }
         // 只留本机不下发（2026-12-09 暗格）：这篇不上云也不走局域网；
         // 已归档的要正常下发（带 archived=1 过去，对方才藏得起来）。
-        entries = entries.filter { !$0.isDeviceOnly }
+        entries = entries.filter { !$0.isDeviceOnly && !$0.isSample }
         // purge 墓碑恒胜：已彻底删除的篇不下发（本机副本应已
         // 随墓碑删掉，这里是纵深防御，防旧副本被对端拉回复活）。
         let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
@@ -73,7 +73,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return
         }
         // 只留本机不下发（2026-12-09 暗格）：单篇直取同样挡一道。
-        guard !found.isDeviceOnly else {
+        guard !found.isDeviceOnly, !found.isSample else {
             completion(.failure(.notFound))
             return
         }
@@ -93,7 +93,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         }
         // 只留本机条目不下发：整条过滤，连存在与日期都不露（正文更不
         // 能经回收站同步出境）。
-        items = items.filter { !$0.isDeviceOnly }
+        items = items.filter { !$0.isDeviceOnly && !Entry.sampleEntryIds.contains($0.id) }
         items.sort {
             if $0.deletedAt != $1.deletedAt { return ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
             return $0.id > $1.id
