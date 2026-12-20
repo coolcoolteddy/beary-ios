@@ -99,12 +99,24 @@ final class BearyLegalTextViewController: UIViewController {
     /// 调用时若视图未加载，只记值、viewDidLoad 时再按记的值布局。
     func updateVersionText(_ version: String?) {
         applyVersionText(version)
+        presentChangeNoticeIfNeeded()
+    }
+
+    /// 重大变更提示（D14）：服务器版本变化时存下的说明，法律页弹一次。
+    private func presentChangeNoticeIfNeeded() {
+        guard isViewLoaded, view.window != nil, presentedViewController == nil else { return }
+        guard let notice = BearyLegalServerText.consumeAnyChangeNotice() else { return }
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("settings.legal_change_title", comment: ""),
+            message: notice,
+            actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .cancel)])
     }
 
     private func applyVersionText(_ version: String?) {
         currentVersionText = version
         if let version = version, !version.isEmpty {
-            versionLabel.text = String(format: NSLocalizedString("settings.legal_updated_date", comment: ""), version)
+            versionLabel.text = version
             versionLabel.isHidden = false
             versionTopConstraint?.constant = 8
             versionHeightConstraint?.isActive = false
@@ -153,5 +165,6 @@ final class BearyLegalTextViewController: UIViewController {
         super.viewDidAppear(animated)
         // 117 终态偏离兜底：动画结束后的最终帧再校一次。
         subpageLayoutGuard.applyAfterAppearance(page: pageTitle, view: view, topView: topBarView, contentViews: [textView], presentation: "fullScreen+fadeRise")
+        presentChangeNoticeIfNeeded()
     }
 }
