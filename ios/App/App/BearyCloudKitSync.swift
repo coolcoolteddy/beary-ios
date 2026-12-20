@@ -147,6 +147,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.lastSendErrors = [:]
             self.outboxRestoredForEngine = false
             self.didPullOnce = false
+            self.assetScannedTags = [:]
+            self.profileAssetScannedTag = nil
             self.pullTask = nil
             self.pullGeneration += 1
             return engine
@@ -676,6 +678,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// fetchChanges，免得同一引擎被并发拉取拖住整轮）。
     private var pullTask: Task<Void, Error>?
     private var pullGeneration = 0
+    /// 已扫资产的记录指纹（entry id -> recordChangeTag）：一轮同步
+    /// 十余次 pullLatest，每次全量遍历镜像解码＋逐资产 stat 是固定
+    /// 税（18 新主要 1）。指纹未变且上次资产齐全的记录跳过扫描；
+    /// 资产装入失败不记指纹，下轮 pull 重试。stateLock 保护。
+    private var assetScannedTags: [String: String] = [:]
+    private var profileAssetScannedTag: String?
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
     /// sendPending 串行队列：各腿并发调用时后到者排队等前一轮
     /// 发完，再查待发集决定是否再发（不合流到在途发送——后入队
@@ -945,13 +953,28 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         stateLock.withLock { didPullOnce = true }
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
+            // 指纹未变且资产已齐：跳过解码＋stat（见 assetScannedTags）。
+            let tag = record.recordChangeTag ?? ""
+            if let entryId = entryId(from: record.recordID),
+               stateLock.withLock({ assetScannedTags[entryId] }) == tag {
+                continue
+            }
             // 这里跳过坏记录只影响资产预缓存，不进收尾；坏记录的
             // 整轮失败／隔离判定在 mirrorEntries() 一处做。
             guard let entry = BearyCloudKitRecord.entry(from: record) else { continue }
-            cacheAssets(for: entry, record: record)
+            if cacheAssets(for: entry, record: record),
+               let entryId = entryId(from: record.recordID) {
+                stateLock.withLock { assetScannedTags[entryId] = tag }
+            }
         }
-        if let profileRecord = stateLock.withLock({ profileAssetsMirror }) {
-            cacheProfileAssetsAssets(record: profileRecord)
+        if let profileRecord = stateLock.withLock({ profileAssetsMirror }),
+           stateLock.withLock({ profileAssetScannedTag })
+               != (profileRecord.recordChangeTag ?? "") {
+            if cacheProfileAssetsAssets(record: profileRecord) {
+                stateLock.withLock {
+                    profileAssetScannedTag = profileRecord.recordChangeTag ?? ""
+                }
+            }
         }
     }
 
@@ -959,41 +982,65 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 平行列表（hashes 与 assets 同序同长）逐份进小资产持久
     /// 目录（＋媒体缓存镜像），哈希对不上即丢弃该份。已有字节时
     /// 跳过（内容寻址，同哈希同字节）。
-    private func cacheProfileAssetsAssets(record: CKRecord) {
+    /// 回资产是否齐全（齐全才记扫描指纹，缺的下轮 pull 重试）。
+    @discardableResult
+    private func cacheProfileAssetsAssets(record: CKRecord) -> Bool {
+        var complete = true
         if let hash = BearyCloudKitRecord.string(record, "avatarHash"),
-           BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
-           let asset = record["avatarAsset"] as? CKAsset,
-           let fileURL = asset.fileURL,
-           let raw = try? Data(contentsOf: fileURL),
-           let data = try? BearySyncEncryption.decryptIfEncrypted(
-               raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
-            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+           BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil {
+            if let asset = record["avatarAsset"] as? CKAsset,
+               let fileURL = asset.fileURL,
+               let raw = try? Data(contentsOf: fileURL),
+               let data = try? BearySyncEncryption.decryptIfEncrypted(
+                   raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
+                _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+            }
+            complete = BearyProfileAssetsStore
+                .persistentFileURL(forHash: hash) != nil
+                || (record["avatarAsset"] as? CKAsset) == nil
         }
-        cacheProfileAssetList(record: record, hashesField: "commentHashes", assetsField: "commentAssets")
+        return cacheProfileAssetList(record: record, hashesField: "commentHashes", assetsField: "commentAssets")
+            && complete
     }
 
-    private func cacheProfileAssetList(record: CKRecord, hashesField: String, assetsField: String) {
-        guard let hashes = BearyCloudKitRecord.stringArray(record, hashesField),
-              let assets = record[assetsField] as? [CKAsset],
-              hashes.count == assets.count else { return }
-        for (hash, asset) in zip(hashes, assets) {
-            guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
-                  let fileURL = asset.fileURL,
-                  let raw = try? Data(contentsOf: fileURL),
-                  let data = try? BearySyncEncryption.decryptIfEncrypted(
-                      raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") else { continue }
-            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+    @discardableResult
+    private func cacheProfileAssetList(record: CKRecord, hashesField: String, assetsField: String) -> Bool {
+        guard let hashes = BearyCloudKitRecord.stringArray(record, hashesField) else {
+            return true
         }
+        guard let assets = record[assetsField] as? [CKAsset],
+              hashes.count == assets.count else { return hashes.isEmpty }
+        var complete = true
+        for (hash, asset) in zip(hashes, assets) {
+            guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil else { continue }
+            if let fileURL = asset.fileURL,
+               let raw = try? Data(contentsOf: fileURL),
+               let data = try? BearySyncEncryption.decryptIfEncrypted(
+                   raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") {
+                _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+            }
+            if BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil {
+                complete = false
+            }
+        }
+        return complete
     }
 
     /// 镜像里的 asset 文件拷进内容缓存：字段名与 key 的对应见 attachAssets
     ///（image<i>/live<i> 按 images 位置对齐，video0/poster0 走 video 字段）。
-    private func cacheAssets(for entry: Entry, record: CKRecord) {
+    /// 回资产是否齐全（齐全才记扫描指纹，缺的下轮 pull 重试；
+    /// 记录上根本没有 asset 字段的算齐全，asset 出现必随记录变更）。
+    @discardableResult
+    private func cacheAssets(for entry: Entry, record: CKRecord) -> Bool {
+        var complete = true
         func store(assetField: String, key: String?) {
-            guard let key, Self.isContentHash(key),
-                  let asset = record[assetField] as? CKAsset,
-                  let fileURL = asset.fileURL,
-                  Self.localMediaFileURL(forKey: key) == nil else { return }
+            guard let key, Self.isContentHash(key) else { return }
+            guard Self.localMediaFileURL(forKey: key) == nil else { return }
+            guard let asset = record[assetField] as? CKAsset else { return }
+            guard let fileURL = asset.fileURL else {
+                complete = false
+                return
+            }
             // 端到端加密片2：asset 是密文容器先解密到临时文件再装入
             // （双读：旧明文 asset 原样装入）；解不开不落盘，下轮重试。
             if BearySyncEncryption.isEncryptedFile(at: fileURL) {
@@ -1002,13 +1049,18 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 defer { try? FileManager.default.removeItem(at: plainURL) }
                 let logicalPath = "icloud/\(record.recordID.recordName)/\(assetField)"
                 guard (try? BearySyncEncryption.decryptFileIfEncrypted(
-                    at: fileURL, to: plainURL, logicalPath: logicalPath)) != nil else { return }
+                    at: fileURL, to: plainURL, logicalPath: logicalPath)) != nil else {
+                    complete = false
+                    return
+                }
                 _ = Self.installMediaFile(from: plainURL, expectedHash: key)
+                if Self.localMediaFileURL(forKey: key) == nil { complete = false }
                 return
             }
             // 校验装入持久目录：asset 字节哈希对不上不落盘，
             // 本机缺字节时下轮拉取重试，不留坏文件占位。
             _ = Self.installMediaFile(from: fileURL, expectedHash: key)
+            if Self.localMediaFileURL(forKey: key) == nil { complete = false }
         }
         if let images = entry.images {
             // 生产 schema 的 asset 槽位只有 image0–11/live0–11（2026-12-18 部署），
@@ -1023,6 +1075,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         store(assetField: "video0", key: entry.videoKey)
         store(assetField: "poster0", key: entry.videoPosterKey)
         store(assetField: "voice0", key: entry.voiceKey)
+        return complete
     }
 
     private func mirrorEntries() throws -> [Entry] {
