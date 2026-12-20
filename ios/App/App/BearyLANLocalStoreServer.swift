@@ -506,6 +506,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         let timeZone = TimeZone(identifier: tzName ?? "") ?? TimeZone(identifier: "Asia/Shanghai") ?? TimeZone.current
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         guard let day = formatter.date(from: dateString) else { return nowMs }
         var calendar = Calendar(identifier: .gregorian)
