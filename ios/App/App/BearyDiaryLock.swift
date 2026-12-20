@@ -209,7 +209,7 @@ enum BearyDiaryLock {
             object: nil, queue: .main) { _ in
             guard !revealedEntryIds.isEmpty else { return }
             revealedEntryIds.removeAll()
-            NotificationCenter.default.post(name: revealClearedNotification, object: nil)
+            BearyBroadcast.post(name: revealClearedNotification, object: nil)
         }
     }
 

@@ -65,7 +65,7 @@ enum BearyImageLayout: String {
         guard value != current else { return }
         UserDefaults.standard.set(value.rawValue, forKey: key)
         BearySettingsSync.shared.noteLocalChange(key: key)
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        BearyBroadcast.post(name: didChangeNotification, object: nil)
     }
 }
 
@@ -206,7 +206,7 @@ enum BearyAppLanguage {
         WidgetCenter.shared.reloadAllTimelines()
         BearySettingsSync.shared.noteLocalChange(key: key)
         installBundleOverrideIfNeeded()
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        BearyBroadcast.post(name: didChangeNotification, object: nil)
     }
 
     private static var bundleOverrideInstalled = false

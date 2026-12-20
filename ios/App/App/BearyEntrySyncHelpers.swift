@@ -372,7 +372,7 @@ extension BearyEntrySync {
             self.publishedLANFailedLegTitles[accountId] = lanFailedLegTitles
             self.publishedLANSyncingLegTitles[accountId] = lanSyncingLegTitles
             self.publishedSyncStartedAt[accountId] = state == .syncing ? roundStartedAt : nil
-            NotificationCenter.default.post(
+            BearyBroadcast.post(
                 name: .bearySyncStateDidPublish, object: nil,
                 userInfo: [
                     "accountId": accountId,
@@ -383,7 +383,7 @@ extension BearyEntrySync {
             // 过滤）：只在组合态离开 .syncing 时发一次，数据此时已落盘；
             // 游客 -1 轮次靠它刷新时间线，旧广播与快照口径不变。
             if previousCombinedSyncState == .syncing, state != .syncing {
-                NotificationCenter.default.post(
+                BearyBroadcast.post(
                     name: .bearySyncDidComplete, object: nil,
                     userInfo: [
                         "accountId": accountId,
@@ -396,11 +396,11 @@ extension BearyEntrySync {
             guard self.currentSyncState != state else {
                 // 状态没变也要广播：已用秒数/失败原因可能刚更新，
                 // 同步页状态行靠这条刷新（页面自行过滤账号）。
-                NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+                BearyBroadcast.post(name: .bearySyncStateDidChange, object: nil)
                 return
             }
             self.currentSyncState = state
-            NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+            BearyBroadcast.post(name: .bearySyncStateDidChange, object: nil)
         }
     }
 
@@ -600,7 +600,7 @@ extension BearyEntrySync {
                                 // 广播接收方碰 UIKit（时间线欢迎卡／本地通知），
                                 // 本闭包跑在同步串行队列上，须转主线程再发。
                                 DispatchQueue.main.async {
-                                    NotificationCenter.default.post(
+                                    BearyBroadcast.post(
                                         name: .bearyPublishedEntryDidLand,
                                         object: nil,
                                         userInfo: ["accountId": accountId, "dayKey": dayKey])

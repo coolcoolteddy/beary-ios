@@ -16,7 +16,7 @@ enum BearyLANSyncEnabled {
     static func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
         UserDefaults.standard.set(enabled, forKey: key)
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        BearyBroadcast.post(name: didChangeNotification, object: nil)
     }
 }
 

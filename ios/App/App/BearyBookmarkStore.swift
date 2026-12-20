@@ -41,7 +41,7 @@ enum BearyBookmarkStore {
     static func toggle(entryId: String, accountId: Int? = nil) -> Bool {
         guard !entryId.isEmpty else { return false }
         let bookmarked = BearyBookmarkSyncStore.toggle(entryId: entryId, accountId: accountId ?? Self.accountId)
-        NotificationCenter.default.post(name: .bearyBookmarksChanged, object: nil)
+        BearyBroadcast.post(name: .bearyBookmarksChanged, object: nil)
         return bookmarked
     }
 

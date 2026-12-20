@@ -96,7 +96,7 @@ final class BearyMCPInboxSync {
     private func finish(userId: Int, landedAny: Bool) {
         if landedAny {
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: Self.didLandNotification, object: nil)
+                BearyBroadcast.post(name: Self.didLandNotification, object: nil)
             }
         }
         queue.async { [weak self] in

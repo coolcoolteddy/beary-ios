@@ -114,7 +114,7 @@ final class BearyPlusBenefitsStore {
                     self.saveCache(list)
                     guard list != self.benefits else { return }
                     self.benefits = list
-                    NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
+                    BearyBroadcast.post(name: Self.didUpdateNotification, object: nil)
                 }
             } catch {
                 // 没网／解析失败：留旧值，不留白、不转圈。

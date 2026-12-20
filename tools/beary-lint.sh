@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # beary-lint.sh — 样式 token 增量 lint：只拦本 PR diff 新增行里的裸值，不扫存量。
 #
-# 五类（ERROR，任一命中即 exit 1）：
+# 六类（ERROR，任一命中即 exit 1）：
 #   font     裸字号：UIFont.systemFont/boldSystemFont/...(ofSize: <数字>)、
 #            UIFont(name:..., size: <数字>)。正路：BearyDynamicType 的语义入口
 #            （diaryBodyFont/cardTitleFont/secondaryFont/captionFont/...、
@@ -19,6 +19,8 @@
 #            正路：BearyMotion（micro/normal 0.25/screen 0.38，
 #            定义在 BearyNativeDesign.swift）。放行：0、
 #            0.6（定位高亮背景色渐变，规范 §6 例外）。
+#   broadcast 广播直发：NotificationCenter.default.post(（BearyBroadcast.swift
+#            本身除外）。业务广播走 BearyBroadcast.post，主线程投递契约唯一入口。
 #   day      裸日界：86400 / 86_400。日界算术走 Calendar（startOfDay、
 #            date(byAdding: .day)）或 BearyBeijingDay（北京时间日键）。
 #            不拦 24 * 3600：存量里它是缓存 TTL（BearyNativeCommon.swift:837
@@ -126,6 +128,10 @@ function check_line(file, lineno, raw,    code, n) {
     if (raw ~ /beary-lint:[[:space:]]*allow/) return
     code = strip_comment(raw)
     if (code ~ /^[[:space:]]*$/) return
+    # broadcast：业务广播直发 NotificationCenter（BearyBroadcast.swift 本身除外）。
+    if (file != "ios/App/App/BearyBroadcast.swift" && code ~ /NotificationCenter\.default\.post\(/) {
+        report(file, lineno, "broadcast", "广播直发：走 BearyBroadcast.post（主线程投递契约唯一入口）", raw); return
+    }
     # day：裸日界 86400（BearyBeijingDay.swift 本身除外）。
     if (file != "ios/App/App/BearyBeijingDay.swift" && (code ~ /86400/ || code ~ /86_400/)) {
         report(file, lineno, "day", "裸日界 86400：走 Calendar（startOfDay/byAdding: .day）或 BearyBeijingDay", raw); return
@@ -178,11 +184,11 @@ MODE == "full" {
 
 END {
     if (MODE == "full") {
-        printf "beary-lint 存量计量（只计数，不拦）：font %d，spacing %d，corner %d，duration %d，day %d，共 %d 处。\n", count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0, total
+        printf "beary-lint 存量计量（只计数，不拦）：font %d，spacing %d，corner %d，duration %d，day %d，broadcast %d，共 %d 处。\n", count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0, count["broadcast"] + 0, total
         exit 0
     }
     if (total > 0) {
-        printf "beary-lint 失败：%d 处新增违规（font %d，spacing %d，corner %d，duration %d，day %d），请改走样式 token：\n", total, count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0
+        printf "beary-lint 失败：%d 处新增违规（font %d，spacing %d，corner %d，duration %d，day %d，broadcast %d），请改走样式 token：\n", total, count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0, count["broadcast"] + 0
         print "说明：只拦新增行，存量不动；字号 token 见 ios/App/App/BearyDynamicType.swift，"
         print "      间距 token 见 ios/App/App/BearyNativeCommon.swift，圆角见 BearyColors.swift，"
         print "      时长 token（BearyMotion）见 ios/App/App/BearyNativeDesign.swift，"

@@ -451,7 +451,7 @@ extension BearyEntrySync {
                 self.pendingRefetchDayKeys = []
                 guard self.currentSyncState != .usingLocal else { return }
                 self.currentSyncState = .usingLocal
-                NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+                BearyBroadcast.post(name: .bearySyncStateDidChange, object: nil)
             }
         }
     }

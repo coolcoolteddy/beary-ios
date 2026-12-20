@@ -1540,7 +1540,7 @@ enum BearyDiaryImport {
         let finished = outcome
         DispatchQueue.main.async {
             for dayKey in finished.dayKeys {
-                NotificationCenter.default.post(
+                BearyBroadcast.post(
                     name: .bearyPublishedEntryDidLand,
                     object: nil,
                     userInfo: ["accountId": accountId, "dayKey": dayKey])
