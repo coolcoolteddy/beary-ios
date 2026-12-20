@@ -113,7 +113,7 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 本次冷启动刚送达的文件（exceptPaths）保留；路径比对
     /// 走解析符号链接后的形式，防 /private 前缀对不上误删。
     static func cleanStaleInboxCopies(exceptPaths: Set<String>) {
-        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        guard let documents = BearyPaths.documents else { return }
         let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
         guard let contents = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil) else { return }
         for item in contents where !exceptPaths.contains(item.resolvingSymlinksInPath().path) {

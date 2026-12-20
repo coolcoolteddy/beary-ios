@@ -197,7 +197,7 @@ enum BearyOfflineOutbox {
     }
 
     private static func fileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
@@ -221,7 +221,7 @@ enum BearyOfflineOutbox {
               let data = BearyStoreSchema.encodeArray(list, encoder: JSONEncoder()) else { return }
         let tmp = url.appendingPathExtension("tmp")
         do {
-            try data.write(to: tmp, options: .atomic)
+            try data.writeAtomically(to: tmp)
             try FileManager.replaceItemOrMove(at: tmp, to: url)
         } catch {
             try? FileManager.default.removeItem(at: tmp)

@@ -158,7 +158,7 @@ enum BearySnapshotCache {
     }
 
     private static func baseDirectory() -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        BearyPaths.appSupport
     }
 
     private static func fileURL(accountId: Int, entryId: String) -> URL? {
@@ -193,7 +193,7 @@ enum BearySnapshotCache {
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
             enforceLimit(accountId: accountId)
         }
     }
@@ -251,7 +251,7 @@ enum BearySnapshotCache {
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
             enforceLimit(accountId: accountId)
         }
     }
@@ -385,7 +385,7 @@ enum BearySnapshotCache {
             do {
                 try FileManager.default.createDirectory(
                     at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                try data.writeAtomically(to: url)
             } catch {
                 return -1
             }

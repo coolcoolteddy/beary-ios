@@ -413,8 +413,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 与保全区 media-rescue 的存量由 migrateLegacyMedia 校验后
     /// 迁入本目录，迁完才清旧文件；迁移失败的旧文件双读兜底。
     static func mediaCacheDirectory() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.appSupport
+            ?? BearyPaths.temporary
         let dir = base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -422,16 +422,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 旧版媒体目录（Caches/icloud-media）：只读迁移源，不再写入。
     static func legacyMediaCacheDirectory() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.caches
+            ?? BearyPaths.temporary
         return base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
     }
 
     /// 旧版局域网媒体目录（Caches/lan-media）：组装完成的哈希文件
     /// 同样是本地唯一字节，迁移源之一；会话分片目录不动。
     static func legacyLANMediaDirectory() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.caches
+            ?? BearyPaths.temporary
         return base.appendingPathComponent("lan-media", isDirectory: true)
     }
 
@@ -439,8 +439,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 文件复制到这里防回收。现为迁移源之一，校验迁入持久目录
     /// 后清掉保全副本；迁移失败时仍双读兜底。
     static func mediaRescueDirectory() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.appSupport
+            ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("media-rescue", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -756,7 +756,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // 字节相同，串行替换不丢；注销整清与替换同锁，不交错。
         let temp = dir.appendingPathComponent(UUID().uuidString + ".tmp")
         do {
-            try data.write(to: temp, options: [.atomic])
+            try data.writeAtomically(to: temp)
         } catch {
             try? FileManager.default.removeItem(at: temp)
             return hash
@@ -1369,7 +1369,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 端到端加密片2：asset 是密文容器先解密到临时文件再装入
             // （双读：旧明文 asset 原样装入）；解不开不落盘，下轮重试。
             if BearySyncEncryption.isEncryptedFile(at: fileURL) {
-                let plainURL = FileManager.default.temporaryDirectory
+                let plainURL = BearyPaths.temporary
                     .appendingPathComponent("beary-enc-\(UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: plainURL) }
                 let logicalPath = "icloud/\(record.recordID.recordName)/\(assetField)"
@@ -1940,7 +1940,7 @@ extension BearyCloudKitSync {
                           let asset = ckRecord["asset"] as? CKAsset,
                           let fileURL = asset.fileURL else { continue }
                     if BearySyncEncryption.isEncryptedFile(at: fileURL) {
-                        let plainURL = FileManager.default.temporaryDirectory
+                        let plainURL = BearyPaths.temporary
                             .appendingPathComponent(
                                 "beary-enc-\(UUID().uuidString)")
                         defer { try? FileManager.default.removeItem(at: plainURL) }
@@ -2405,12 +2405,12 @@ extension BearyCloudKitSync {
         }
         guard let data = coverData[hash] else { return }
         // 暂存走 applicationSupport：CKAsset 文件须活到发送完成，不用系统临时目录（与 icloud-enc-assets 同口径）；目录名避开 beary-*，资产检查把该形字面量当资产集名。
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.appSupport
+            ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("icloud-cover-assets", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fileURL = dir.appendingPathComponent(hash + ".jpg")
-        guard (try? data.write(to: fileURL, options: .atomic)) != nil,
+        guard (try? data.writeAtomically(to: fileURL)) != nil,
               let uploadURL = assetUploadURL(
                 plaintextAt: fileURL,
                 logicalPath: "icloud/\(record.recordID.recordName)/coverAsset") else { return }
@@ -2994,8 +2994,8 @@ extension BearyCloudKitSync {
     /// 失败回 nil 不挂——绝不回落明文 asset，缺字节等下轮补挂。
     private func assetUploadURL(plaintextAt fileURL: URL, logicalPath: String) -> URL? {
         guard BearySyncEncryption.isEnabled else { return fileURL }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let base = BearyPaths.appSupport
+            ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("icloud-enc-assets", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appendingPathComponent(

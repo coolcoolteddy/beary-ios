@@ -100,7 +100,7 @@ enum BearyDiaryBookStore {
 
     /// 存量账号文件（单桶迁移源，日常读写不走这里）。
     static func legacyFileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("beary_diary_books_\(accountId).json")
     }
 
@@ -110,7 +110,7 @@ enum BearyDiaryBookStore {
     }
 
     static func legacyCoverImageDirectory(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("beary_diary_book_covers_\(accountId)")
     }
 
@@ -129,7 +129,7 @@ enum BearyDiaryBookStore {
         let url = dir.appendingPathComponent(fileName)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             return nil
         }
@@ -179,7 +179,7 @@ enum BearyDiaryBookStore {
         }) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             return false
         }

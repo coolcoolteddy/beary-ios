@@ -1943,7 +1943,7 @@ enum BearyDiaryImport {
             }
             // 条目额度全局共用：本层条目数超剩余额度整层不解并明说。
             guard budget.reserveEntries(totalEntries) else { return nil }
-            let tempDirectory = FileManager.default.temporaryDirectory
+            let tempDirectory = BearyPaths.temporary
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
             guard (try? FileManager.default.createDirectory(
                 at: tempDirectory, withIntermediateDirectories: true)) != nil else {

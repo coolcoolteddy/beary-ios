@@ -61,7 +61,7 @@ enum BearyTimelineCache {
     }
 
     private static func fileURL(bucket: String) -> URL? {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let dir = BearyPaths.appSupport else { return nil }
         return dir.appendingPathComponent("beary_timeline_cache_\(bucket).json")
     }
 
@@ -92,7 +92,7 @@ enum BearyTimelineCache {
             guard let url = fileURL(bucket: bucket) else { return }
             guard let data = try? JSONEncoder().encode(snap) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
         }
     }
 

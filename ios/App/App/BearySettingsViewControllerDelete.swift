@@ -298,7 +298,7 @@ extension BearySettingsViewController {
             "beary_profile_cache_-1",
             "icloud-media",
         ]
-        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+        if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
             for name in names where filePrefixes.contains(where: { name.hasPrefix($0) }) {
                 do {

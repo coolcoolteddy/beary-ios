@@ -256,7 +256,7 @@ private final class DurianDatabase {
             url = fileURL
             tempURL = nil
         } else {
-            let temp = FileManager.default.temporaryDirectory
+            let temp = BearyPaths.temporary
                 .appendingPathComponent("durian-import-\(UUID().uuidString).db")
             do {
                 try entry.data.write(to: temp)

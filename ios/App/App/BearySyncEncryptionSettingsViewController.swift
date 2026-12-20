@@ -600,7 +600,7 @@ final class BearySyncRecoveryCodeViewController: BearySettingsSubpageViewControl
     }
 
     @objc private func saveToFileTapped() {
-        let url = FileManager.default.temporaryDirectory
+        let url = BearyPaths.temporary
             .appendingPathComponent("Beary-Recovery-Code.txt")
         do {
             // 恢复码即主密钥明文：完整文件保护落盘，分享结束即删，

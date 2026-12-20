@@ -29,7 +29,7 @@ enum BearyDiaryTemplateStore {
     }
 
     static func legacyFileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("beary_diary_templates_\(accountId).json")
     }
 
@@ -58,7 +58,7 @@ enum BearyDiaryTemplateStore {
         }) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             return false
         }

@@ -776,7 +776,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 self.triggerToast(key: "settings.diagnostics.empty")
                 return
             }
-            let url = FileManager.default.temporaryDirectory
+            let url = BearyPaths.temporary
                 .appendingPathComponent("beary-diagnostics.txt")
             do {
                 try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)

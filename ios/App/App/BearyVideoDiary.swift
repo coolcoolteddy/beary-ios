@@ -141,7 +141,7 @@ enum BearyVideoDiary {
                 DispatchQueue.main.async { completion(.failure(.compressFailed)) }
                 return
             }
-            let outputURL = FileManager.default.temporaryDirectory
+            let outputURL = BearyPaths.temporary
                 .appendingPathComponent("beary-video-\(UUID().uuidString).mp4")
             session.outputURL = outputURL
             session.outputFileType = .mp4
@@ -228,7 +228,7 @@ enum BearyVideoDiary {
                 DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
                 return
             }
-            let outputURL = FileManager.default.temporaryDirectory
+            let outputURL = BearyPaths.temporary
                 .appendingPathComponent("beary-video-orig-\(UUID().uuidString).\(ext)")
             session.outputURL = outputURL
             session.outputFileType = outputType

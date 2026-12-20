@@ -49,7 +49,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 离线保存已删（2026-12-07 本地优先收窄）：清掉残留的
         // beary_offline_save_<uid> 副本桶（内容是已同步日记的复本，
         // 删了不影响已同步的日记与图片缓存）；只删此前缀的目录。
-        if let base = FileManager.appSupportDirectory,
+        if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
             for name in names where name.hasPrefix("beary_offline_save_") {
                 try? FileManager.default.removeItem(at: base.appendingPathComponent(name))

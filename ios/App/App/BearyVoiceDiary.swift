@@ -44,7 +44,7 @@ enum BearyVoiceStore {
     /// 语音库目录（不存在即建；账号为 nil 时返回 nil）。
     static func directory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId,
-              let base = FileManager.appSupportDirectory else { return nil }
+              let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
@@ -182,7 +182,7 @@ enum BearyVoiceStore {
             "createdAtMs": Date.nowMs,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
-        return (try? data.write(to: url, options: .atomic)) != nil
+        return (try? data.writeAtomically(to: url)) != nil
     }
 
     static func clearRecordingReference(voiceId: String, accountId: Int?) {
@@ -1515,7 +1515,7 @@ enum BearyVoiceRecovery {
 
     /// 旧版 tmp 录音残留：有效则搬进当前账号语音库并建恢复草稿。
     private static func recoverLegacyTmpRecordings() {
-        let tmp = FileManager.default.temporaryDirectory
+        let tmp = BearyPaths.temporary
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: tmp.path) else { return }
         let accountId = BearyDraftStore.currentAccountId ?? -1
         for name in names where name.hasPrefix("beary-voice-" + "record-") && name.hasSuffix(".m4a") {
@@ -1533,7 +1533,7 @@ enum BearyVoiceRecovery {
     }
 
     private static func recoverOrphanReferences() {
-        guard let base = FileManager.appSupportDirectory,
+        guard let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
         for name in names where name.hasPrefix("beary_voice_") {
             guard let accountId = Int(name.dropFirst("beary_voice_".count)) else { continue }

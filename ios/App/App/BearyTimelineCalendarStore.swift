@@ -40,7 +40,7 @@ enum BearyCalendarSnapshotStore {
     }
 
     private static func fileURL(accountId: Int, monthKey: String) -> URL? {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let dir = BearyPaths.appSupport else { return nil }
         return dir.appendingPathComponent("\(directoryPrefix)_\(accountId)").appendingPathComponent("\(monthKey).json")
     }
 
@@ -89,7 +89,7 @@ enum BearyCalendarSnapshotStore {
             }
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                try data.writeAtomically(to: url)
                 // 月历快照可重拉，不进设备备份；目录与文件都设，不假设继承。
                 FileManager.excludeFromBackup(url.deletingLastPathComponent())
                 FileManager.excludeFromBackup(url)
@@ -105,7 +105,7 @@ enum BearyCalendarSnapshotStore {
         let bucket = "\(accountId)"
         bumpGeneration(for: bucket)
         ioQueue.async {
-            guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true) else { return }
+            guard let dir = BearyPaths.appSupport?.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true) else { return }
             try? FileManager.default.removeItem(at: dir)
         }
     }

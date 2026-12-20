@@ -90,7 +90,7 @@ enum BearyAppLog {
                 didExcludeFromBackup = excludeFromBackup(u)
             }
         } else {
-            try? data.write(to: u, options: .atomic)
+            try? data.writeAtomically(to: u)
             didExcludeFromBackup = excludeFromBackup(u)
         }
     }
@@ -104,9 +104,9 @@ enum BearyAppLog {
         let tail = data.suffix(keepBytes)
         if let newlineIndex = tail.firstIndex(of: UInt8(ascii: "\n")) {
             let trimmed = tail[tail.index(after: newlineIndex)...]
-            try? Data(trimmed).write(to: u, options: .atomic)
+            try? Data(trimmed).writeAtomically(to: u)
         } else {
-            try? Data(tail).write(to: u, options: .atomic)
+            try? Data(tail).writeAtomically(to: u)
         }
         // atomic 重写会丢资源标记，重写后补回备份排除。
         didExcludeFromBackup = excludeFromBackup(u)

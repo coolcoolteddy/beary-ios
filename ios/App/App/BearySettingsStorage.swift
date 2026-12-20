@@ -43,7 +43,7 @@ enum BearyStorageMeter {
     static func measure() -> Measurement {
         var result = Measurement()
         let fileManager = FileManager.default
-        guard let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else { return result }
+        guard let caches = BearyPaths.caches else { return result }
         // Caches 一次枚举分类（10 轻微 14）：媒体两目录计 media，
         // 其余计 other，不再整棵树枚举三遍。
         let mediaPrefixes = ["BearyImageCache", "BearyLiveCache"].map {
@@ -65,13 +65,13 @@ enum BearyStorageMeter {
             }
         }
         // 数据：应用支持目录＋文稿目录＋偏好设置（用户数据，只量不清除）。
-        if let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+        if let support = BearyPaths.appSupport {
             result.data += directorySize(support)
         }
-        if let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+        if let documents = BearyPaths.documents {
             result.data += directorySize(documents)
         }
-        if let library = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first {
+        if let library = BearyPaths.library {
             result.data += directorySize(library.appendingPathComponent("Preferences"))
         }
         // 设备总容量与剩余（home 目录文件系统属性）。
@@ -92,7 +92,7 @@ enum BearyStorageMeter {
             // 目录，再清其余缓存；迁移失败的旧文件留原地双读，
             // 两目录一律排除在本清除之外。
             _ = BearyCloudKitSync.migrateLegacyMedia()
-            if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            if let caches = BearyPaths.caches {
                 try? fileManager.removeItem(at: caches.appendingPathComponent("BearyImageCache"))
                 try? fileManager.removeItem(at: caches.appendingPathComponent("BearyLiveCache"))
                 // 其他：Caches 里剩下的顶层内容一并清掉（媒体旧目录除外）。

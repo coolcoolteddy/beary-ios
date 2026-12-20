@@ -62,7 +62,7 @@ enum BearySyncStateStore {
               let data = BearyStoreSchema.encodeObject(state, encoder: sharedEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -139,12 +139,12 @@ enum BearyEntrySyncStore {
 
     /// 存量账号桶目录（迁移/测试播种用，日常读写不走这里）。
     static func legacyAccountDir(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
     }
 
     static func legacyBackupDir(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId).bak", isDirectory: true)
     }
 
@@ -166,21 +166,21 @@ enum BearyEntrySyncStore {
 
     /// staging 桶：新版本先写这里，校验通过后才换盘成活盘。
     static func stagingDir(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId).staging", isDirectory: true)
     }
 
     /// 上一份完整版本：换盘时活盘整个搬过来的备份（commitFullSync 成功后保留，
     /// 下次成功换盘时才被替换；loadDay 在活盘文件缺失/损坏时回落到这里）。
     static func backupDir(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId).bak", isDirectory: true)
     }
 
     /// 同步状态文件（BearySyncStateRecord）：与日目录平行的单文件，不进日目录，
     /// 以免被当成日文件枚举。
     static func stateFileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId)_state.json")
     }
 
@@ -701,7 +701,7 @@ enum BearyEntrySyncStore {
     /// 删语音库里某篇的录音文件（<sanitized entryId>.*，扩展名
     /// 跟来源走）；消毒口径与 BearyVoiceStore.sanitizedId 同款。
     private static func deleteLocalVoiceFile(accountId: Int, entryId: String) {
-        guard let base = FileManager.appSupportDirectory else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let dir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         var stem = ""
@@ -722,7 +722,7 @@ enum BearyEntrySyncStore {
         let url = dir.appendingPathComponent("\(dayKey).json")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -833,7 +833,7 @@ enum BearyEntrySyncStore {
               let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -859,7 +859,7 @@ enum BearyEntrySyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             NSLog("[BearyEntrySync] adjustCompletionCount write failed: error=%@", String(describing: error))
         }
@@ -938,7 +938,7 @@ enum BearyEntrySyncStore {
                 ArchiveRevision(revision: next), encoder: sharedPlainEncoder) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             NSLog("[BearyEntrySync] bumpRevision write failed: revision=%d error=%@", next, String(describing: error))
         }
@@ -1945,7 +1945,7 @@ enum BearyEntrySyncStore {
               let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch { return false }
     }
@@ -2006,7 +2006,7 @@ enum BearyEntrySyncStore {
               let data = BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch { return false }
     }
@@ -2398,7 +2398,7 @@ enum BearyEntrySyncStore {
            FileManager.default.fileExists(atPath: templatesURL.path) {
             return true
         }
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         if let names = try? FileManager.default.contentsOfDirectory(atPath: base.path),
            names.contains(where: { $0.hasPrefix("beary_edit_checkpoint_\(localBucketAccountId)_") }) {
             return true
@@ -2430,7 +2430,7 @@ enum BearyEntrySyncStore {
     /// 让暗格正文进快照列表）。解码失败保留源并计失败，不删
     /// 未提交修改的唯一副本。成功逐个删源，幂等。
     private static func mergeLocalEditCheckpoints(into targetAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let prefix = "beary_edit_checkpoint_\(localBucketAccountId)_"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else {
             return true
@@ -2503,7 +2503,7 @@ enum BearyEntrySyncStore {
                 continue
             }
             do {
-                try encoded.write(to: targetURL, options: .atomic)
+                try encoded.writeAtomically(to: targetURL)
             } catch {
                 ok = false
                 continue
@@ -2522,7 +2522,7 @@ enum BearyEntrySyncStore {
     /// 源草稿若还在 -1 桶，录音须跟着留），已发布篇录音的清源见
     /// clearLocalVoiceSidecars。任一文件拷贝失败返回 false。
     private static func mergeLocalVoiceSidecars(into targetAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let sourceDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
         guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
@@ -2547,7 +2547,7 @@ enum BearyEntrySyncStore {
     /// 消毒口径与 BearyVoiceStore.sanitizedId 同款）；草稿期录音
     /// 不在此清（见 mergeLocalVoiceSidecars）。
     private static func clearLocalVoiceSidecars(entryIds: Set<String>) {
-        guard let base = FileManager.appSupportDirectory else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let sourceDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
@@ -2600,7 +2600,7 @@ enum BearyEntrySyncStore {
             "beary_draft_images_", "beary_diary_book_covers_", "beary_own_media_",
             "beary_edit_checkpoint_", "beary_snapshot_cache_",
         ]
-        if let base = FileManager.appSupportDirectory,
+        if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
             for name in names {
                 if name.hasPrefix(singleBucketBackupPrefix) { continue }
@@ -2630,7 +2630,7 @@ enum BearyEntrySyncStore {
     }
 
     private static func cleanupExpiredSingleBucketBackups() {
-        guard let base = FileManager.appSupportDirectory,
+        guard let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
         let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
         for name in names where name.hasPrefix(singleBucketBackupPrefix) {
@@ -2848,7 +2848,7 @@ enum BearyEntrySyncStore {
     }
 
     private static func mergeLegacyVoiceSidecars(from sourceAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let sourceDir = base.appendingPathComponent("beary_voice_\(sourceAccountId)", isDirectory: true)
         guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
@@ -2888,7 +2888,7 @@ enum BearyEntrySyncStore {
     }
 
     private static func mergeLegacyOwnMedia(from sourceAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let sourceDir = base.appendingPathComponent("beary_own_media_\(sourceAccountId)", isDirectory: true)
         guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
@@ -2906,7 +2906,7 @@ enum BearyEntrySyncStore {
     }
 
     private static func mergeLegacySnapshotCache(from sourceAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let prefix = "beary_snapshot_cache_\(sourceAccountId)_"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
         var ok = true
@@ -2957,7 +2957,7 @@ enum BearyEntrySyncStore {
     }
 
     private static func mergeLegacyEditCheckpoints(from sourceAccountId: Int) -> Bool {
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let prefix = "beary_edit_checkpoint_\(sourceAccountId)_"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
         var ok = true
@@ -2997,7 +2997,7 @@ enum BearyEntrySyncStore {
                 continue
             }
             do {
-                try encoded.write(to: targetURL, options: .atomic)
+                try encoded.writeAtomically(to: targetURL)
             } catch { ok = false }
         }
         return ok
@@ -3006,7 +3006,7 @@ enum BearyEntrySyncStore {
     /// 迁移成功后源文件整组改名留存 30 天（防删掉的日记被旧桶复活，
     /// 也给回滚留底）。改名失败不判负：下次启动幂等重并后重试改名。
     private static func retireLegacyBucketFiles(sourceAccountId: Int) {
-        guard let base = FileManager.appSupportDirectory else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let stamp = Int(Date().timeIntervalSince1970)
         let backupDir = base.appendingPathComponent(
             "\(singleBucketBackupPrefix)\(sourceAccountId)_\(stamp)", isDirectory: true)
@@ -3100,7 +3100,7 @@ enum BearySyncConflictSnapshotStore {
     }
 
     static func legacyDirectoryURL(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
     }
 
@@ -3145,7 +3145,7 @@ enum BearySyncConflictSnapshotStore {
               let data = BearyStoreSchema.encodeArray(snapshots, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -3197,7 +3197,7 @@ enum BearySyncConflictSnapshotStore {
                 } else {
                     guard let data = BearyStoreSchema.encodeArray(
                         snapshots, encoder: BearyJSON.encoder) else { return false }
-                    try data.write(to: url, options: .atomic)
+                    try data.writeAtomically(to: url)
                 }
                 return true
             } catch {
@@ -3271,7 +3271,7 @@ enum BearySyncConflictSnapshotStore {
             }
             do {
                 try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try encoded.write(to: targetURL, options: .atomic)
+                try encoded.writeAtomically(to: targetURL)
             } catch {
                 ok = false
             }
@@ -3322,7 +3322,7 @@ enum BearySyncConflictSnapshotStore {
             do {
                 try FileManager.default.createDirectory(
                     at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try encoded.write(to: targetURL, options: .atomic)
+                try encoded.writeAtomically(to: targetURL)
             } catch {
                 ok = false
                 continue
@@ -3365,12 +3365,12 @@ enum BearyTrashSyncStore {
 
     /// 存量账号桶目录（迁移/测试播种用，日常读写不走这里）。
     static func legacyAccountDir(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
     }
 
     static func legacyBackupDir(accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(accountId).bak", isDirectory: true)
     }
 
@@ -3387,7 +3387,7 @@ enum BearyTrashSyncStore {
 
     /// 同步状态文件（BearySyncStateRecord）：与回收站目录平行的单文件，不进桶目录。
     static func stateFileURL(accountId: Int) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent("\(directoryPrefix)_\(localBucketAccountId)_state.json")
     }
 
@@ -3496,7 +3496,7 @@ enum BearyTrashSyncStore {
               let data = BearyStoreSchema.encodeArray(items, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
         } catch {
             return false
         }
@@ -3519,7 +3519,7 @@ enum BearyTrashSyncStore {
         let tmpURL = dir.appendingPathComponent("trash.json.tmp.\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try data.write(to: tmpURL, options: .atomic)
+            try data.writeAtomically(to: tmpURL)
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
             return false
@@ -3707,7 +3707,7 @@ enum BearyTrashSyncStore {
               let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch { return false }
     }

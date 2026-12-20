@@ -152,7 +152,7 @@ enum BearyWidgetShared {
         guard let url = snapshotURL(),
               let data = try? JSONEncoder().encode(snapshot) else { return false }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             excludeFromBackup(url)
             return true
         } catch {

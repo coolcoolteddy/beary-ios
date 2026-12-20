@@ -20,7 +20,7 @@ enum BearyDraftImageStore {
     /// 按捕获账号算目标目录。
     static func directory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
@@ -80,7 +80,7 @@ enum BearyDraftImageStore {
         let name = videoFileName(for: fullName)
         guard let url = fileURL(for: name, accountId: accountId) else { return nil }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return name
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -122,8 +122,8 @@ enum BearyDraftImageStore {
         guard let videoURL = fileURL(for: videoFile, accountId: accountId),
               let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
         do {
-            try data.write(to: videoURL, options: .atomic)
-            try posterData.write(to: posterURL, options: .atomic)
+            try data.writeAtomically(to: videoURL)
+            try posterData.writeAtomically(to: posterURL)
             return (videoFile, posterFile)
         } catch {
             try? FileManager.default.removeItem(at: videoURL)
@@ -145,7 +145,7 @@ enum BearyDraftImageStore {
               let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
         do {
             try FileManager.copyItemReplacing(at: sourceURL, to: videoURL)
-            try posterData.write(to: posterURL, options: .atomic)
+            try posterData.writeAtomically(to: posterURL)
             return (videoFile, posterFile)
         } catch {
             try? FileManager.default.removeItem(at: videoURL)
@@ -204,7 +204,7 @@ enum BearyDraftImageStore {
         let name = originalFileName(for: fullName)
         guard let url = fileURL(for: name, accountId: accountId) else { return nil }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return name
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -261,8 +261,8 @@ enum BearyDraftImageStore {
         let thumbName = thumbFileName(for: fullName)
         guard let fullURL = fileURL(for: fullName, accountId: accountId), let thumbURL = fileURL(for: thumbName, accountId: accountId) else { return nil }
         do {
-            try fullData.write(to: fullURL, options: .atomic)
-            try thumbData.write(to: thumbURL, options: .atomic)
+            try fullData.writeAtomically(to: fullURL)
+            try thumbData.writeAtomically(to: thumbURL)
             // D1：单文件不再排除备份；saveAll 原子替换的新文件备份属性随系统默认即可。
             return fullName
         } catch {
@@ -417,7 +417,7 @@ enum BearyDraftImageStore {
     static func sweepClearExcludedFromBackupIfNeeded() {
         let flagKey = "bearyDraftBackupAttrSweepDone"
         guard UserDefaults.standard.bool(forKey: flagKey) == false else { return }
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
         var failed = false
         for name in names where name == directoryName || name.hasPrefix(directoryName + "_") {

@@ -160,7 +160,7 @@ extension BearyDraftStore {
     @discardableResult
     static func mergeLegacyDraftBucket(from sourceAccountId: Int) -> Bool {
         if sourceAccountId == SessionManager.localAccountId { return true }
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         let sourceURL = base.appendingPathComponent("beary_draft_v3_\(sourceAccountId).json")
         var ok = true
         if FileManager.default.fileExists(atPath: sourceURL.path) {
@@ -265,7 +265,7 @@ extension BearyDraftStore {
     /// 审计 A 批：仅当旧目录已空（全部移走）才删旧目录——重名跳过与移走失败的文件都会留在旧目录，
     /// 此时保留旧目录 + 记诊断日志，不在登录流程弹 toast；下次切号再跑即重试。
     private static func mergeLegacyImageDir(for accountId: Int) {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        guard let base = BearyPaths.appSupport else { return }
         let legacyDir = base.appendingPathComponent(BearyDraftImageStore.directoryName, isDirectory: true)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: legacyDir.path),
               let targetDir = BearyDraftImageStore.directory(forAccount: accountId) else { return }

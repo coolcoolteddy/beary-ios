@@ -13,7 +13,7 @@ import UIKit
 /// JSON 编解码、原子写；读失败按缺失处理，不抛错）。
 private enum BearyInflightPersistIO {
     static func fileURL(name: String, accountId: Int) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
         }
@@ -25,7 +25,7 @@ private enum BearyInflightPersistIO {
         guard let url = fileURL(name: name, accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(value, encoder: JSONEncoder()) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? data.writeAtomically(to: url)
     }
 
     static func load<T: Decodable>(_ type: T.Type, name: String, accountId: Int) -> T? {

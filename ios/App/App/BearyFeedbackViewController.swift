@@ -892,9 +892,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             // 生成覆盖，两个反馈页实例也会互相干扰；UUID 后缀保证各次生成
             // 互不覆盖。邮件附件名仍是 beary-feedback-logs.zip（那是附件
             // 显示名，与磁盘路径无关，不动）。
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("beary-feedback-logs-\(UUID().uuidString).zip")
+            let url = BearyPaths.temporary.appendingPathComponent("beary-feedback-logs-\(UUID().uuidString).zip")
             do {
-                try zipData.write(to: url, options: .atomic)
+                try zipData.writeAtomically(to: url)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else {
                         // 页面已在生成中途释放：本次生成的文件无人持有，立即

@@ -309,7 +309,7 @@ enum BearyLocationDisplayNames {
     private static func diskURL(accountId: Int) -> URL? {
         // 按账号分桶（16 一般9）：此前参数被忽略、恒写 -1 文件，
         // 精确坐标作键的地名缓存跨账号共享，注释口径与实现不符。
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        BearyPaths.appSupport?
             .appendingPathComponent("beary_geocode_cache_\(accountId).json")
     }
 
@@ -348,7 +348,7 @@ enum BearyLocationDisplayNames {
                                   savedAt: savedAtByKey[key] ?? Date().timeIntervalSince1970)
         }
         if let data = try? JSONEncoder().encode(disk) {
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
         }
     }
     /// 在途解析的回调表：同坐标同语言只发一次请求，多处共用回包。

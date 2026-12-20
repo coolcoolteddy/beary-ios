@@ -110,7 +110,7 @@ final class BearyAnnouncementCenter {
     }
 
     private func cacheFileURL() -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         return base.appendingPathComponent(cacheFileName)
     }
 
@@ -138,7 +138,7 @@ final class BearyAnnouncementCenter {
             encoder.keyEncodingStrategy = .convertToSnakeCase
             guard let data = try? encoder.encode(snapshot) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
         }
     }
 

@@ -73,7 +73,7 @@ enum DiagFile {
                 didExcludeFromBackup = excludeFromBackup(u)
             }
         } else {
-            try? data.write(to: u, options: .atomic)
+            try? data.writeAtomically(to: u)
             didExcludeFromBackup = excludeFromBackup(u)
         }
     }

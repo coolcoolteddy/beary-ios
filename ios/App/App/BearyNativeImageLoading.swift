@@ -291,7 +291,7 @@ enum BearyDiskCacheBudget {
     }
 
     private static func dirURL(name: String, bucket: String) -> URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        BearyPaths.caches?
             .appendingPathComponent(name).appendingPathComponent(bucket)
     }
 
@@ -366,7 +366,7 @@ enum BearyOwnMediaStore {
     private static var videoDownloadsInFlight: Set<String> = []
 
     static func directory(accountId: Int) -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        BearyPaths.appSupport?
             .appendingPathComponent("beary_own_media_-1", isDirectory: true)
     }
 
@@ -401,7 +401,7 @@ enum BearyOwnMediaStore {
         let keys = Array(registryCache[accountId] ?? []).sorted()
         if BearyStoreSchema.mayWrite(to: url),
            let data = BearyStoreSchema.encodeArray(keys, encoder: JSONEncoder()) {
-            try? data.write(to: url, options: .atomic)
+            try? data.writeAtomically(to: url)
         }
     }
 
@@ -447,7 +447,7 @@ enum BearyOwnMediaStore {
         let keys = keys.filter { !$0.isEmpty }
         guard !keys.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+            guard let caches = BearyPaths.caches else { return }
             let cacheDir = caches.appendingPathComponent("BearyImageCache").appendingPathComponent("\(accountId)")
             for key in keys {
                 for thumb in [false, true] {
@@ -457,7 +457,7 @@ enum BearyOwnMediaStore {
                     let source = cacheDir.appendingPathComponent(BearyCrypto.sha256Hex(url.absoluteString))
                     guard let data = try? Data(contentsOf: source), !data.isEmpty else { continue }
                     try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? data.write(to: dest, options: .atomic)
+                    try? data.writeAtomically(to: dest)
                 }
             }
         }
@@ -500,7 +500,7 @@ enum BearyOwnMediaStore {
               isRegistered(key: parsed.key, accountId: accountId),
               let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        try? data.writeAtomically(to: file)
     }
 
     /// 本人视频的持久文件（按 videoKey 定址）：已登记且文件在才回，
@@ -743,7 +743,7 @@ final class BearyImageLoader {
         recordEvictionStamps(prefixes: ["\(bucketName(id))|"], bucket: id)
         cancelInFlight(forBucket: id)
         cache.removeAllObjects()
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        let dir = BearyPaths.caches?
             .appendingPathComponent("BearyImageCache").appendingPathComponent("local")
         // 代次推进与目录删除在 diskWriteLock 内原子完成（见本方法注释）；
         // 写盘侧的校验＋落盘在同一锁内，两者互斥，旧写入不再重建目录。
@@ -804,7 +804,7 @@ final class BearyImageLoader {
     /// S2：bucket 由调用方在请求发起时固定后传入，不在异步执行时再读
     /// currentAccountId——切号夹在请求与回包之间时不再写进新号桶。
     private func diskFileURL(for url: URL, bucket: Int?) -> URL? {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        guard let caches = BearyPaths.caches else { return nil }
         let bucket = "local"
         let key = BearyCrypto.sha256Hex(url.absoluteString)
         return caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucket).appendingPathComponent(key)
@@ -978,7 +978,7 @@ final class BearyImageLoader {
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let oldSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        try? data.write(to: file, options: .atomic)
+        try? data.writeAtomically(to: file)
         // 原子写失败时旧文件仍在，newSize == oldSize，delta 为 0，不污染累计值。
         let newSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         let delta = newSize - oldSize
@@ -993,7 +993,7 @@ final class BearyImageLoader {
     /// 审计三轮 23 项改动只在触发时机：稳态写盘不枚举，仅累计值越限（或本进程
     /// 首写校准）时枚举一次，枚举出的真实总量写回累计值。
     private func enforceDiskCacheCap(bucket: Int?, writtenDelta: Int64) {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        guard let caches = BearyPaths.caches else { return }
 
         let bucketName = "local"
 

@@ -155,7 +155,7 @@ final class BearyMetricKitCollector: NSObject, MXMetricManagerSubscriber {
     // MARK: 本地存储（非同步、排除备份、封顶轮转）
 
     static var directoryURL: URL? {
-        FileManager.appSupportDirectory?
+        BearyPaths.appSupport?
             .appendingPathComponent("BearyMetricKitDiagnostics", isDirectory: true)
     }
 
@@ -194,7 +194,7 @@ final class BearyMetricKitCollector: NSObject, MXMetricManagerSubscriber {
         let name = "metrickit-\(stamp)-\(UUID().uuidString.prefix(8)).json"
         let url = dir.appendingPathComponent(name)
         do {
-            try finalData.write(to: url, options: .atomic)
+            try finalData.writeAtomically(to: url)
             excludeFromBackup(url)
         } catch {
             return

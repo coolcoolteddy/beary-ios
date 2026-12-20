@@ -54,7 +54,7 @@ enum BearyMarkdownExport {
                 }
             }
             if estimatedBytes > 0,
-               let available = try? FileManager.default.temporaryDirectory
+               let available = try? BearyPaths.temporary
                    .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                    .volumeAvailableCapacityForImportantUsage,
                available < estimatedBytes {
@@ -63,7 +63,7 @@ enum BearyMarkdownExport {
             }
             // 暂存残留清扫：上次导出被杀留下的 beary-markdown-* 暂存
             // 目录超 1 小时删掉，不占盘到系统清理。
-            let tempDir = FileManager.default.temporaryDirectory
+            let tempDir = BearyPaths.temporary
             if let names = try? FileManager.default.contentsOfDirectory(atPath: tempDir.path) {
                 for name in names where name.hasPrefix("beary-markdown-") {
                     let url = tempDir.appendingPathComponent(name)
@@ -111,7 +111,7 @@ enum BearyMarkdownExport {
             self.entries = entries
             self.accountId = accountId
             self.keepOriginalPhotos = keepOriginalPhotos
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            let dir = BearyPaths.temporary.appendingPathComponent(
                 "beary-markdown-" + UUID().uuidString, isDirectory: true)
             stagingDir = dir
             imagesDir = dir.appendingPathComponent("images", isDirectory: true)
@@ -153,7 +153,7 @@ enum BearyMarkdownExport {
                                 self.imageCounter += 1
                                 let name = String(format: "%03d.%@", self.imageCounter, Self.fileExtension(forImageData: exportData, key: key))
                                 let fileURL = self.imagesDir.appendingPathComponent(name)
-                                if (try? exportData.write(to: fileURL, options: .atomic)) != nil {
+                                if (try? exportData.writeAtomically(to: fileURL)) != nil {
                                     self.imageFileByKey[key] = "images/" + name
                                 }
                             }
@@ -265,7 +265,7 @@ enum BearyMarkdownExport {
                                 missingAttachments += 1
                                 continue
                             }
-                            try stripped.write(to: dest, options: .atomic)
+                            try stripped.writeAtomically(to: dest)
                         } else {
                             try FileManager.default.copyItem(at: source, to: dest)
                         }
@@ -591,7 +591,7 @@ enum BearyMarkdownExport {
             // 导出即带 .zip，分享建议名与 UTI 都认 zip。
             let name = BearyExportCollections.markdownExportFileName(
                 base: String(format: NSLocalizedString("settings.markdown_export.file_name", comment: ""), stamp))
-            return FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            return BearyPaths.temporary.appendingPathComponent(name)
         }
 
         // MARK: - 最小 zip 写出（STORED 不压缩，流式）

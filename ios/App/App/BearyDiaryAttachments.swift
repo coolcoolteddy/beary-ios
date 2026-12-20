@@ -92,7 +92,7 @@ enum BearyDiaryAttachmentStore {
     /// 草稿附件目录（按账号分桶；未登录为 nil，调用方按无操作降级）。
     static func draftDirectory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(draftDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
@@ -103,7 +103,7 @@ enum BearyDiaryAttachmentStore {
     /// 日记附件根目录（按账号分桶；未登录为 nil）。
     static func entryRootDirectory(forAccount accountId: Int?) -> URL? {
         guard let accountId = accountId else { return nil }
-        guard let base = FileManager.appSupportDirectory else { return nil }
+        guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
@@ -357,7 +357,7 @@ enum BearyDiaryAttachmentStore {
               let data = BearyStoreSchema.encodeArray(items, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
-            try data.write(to: metaURL, options: .atomic)
+            try data.writeAtomically(to: metaURL)
         } catch {
             return false
         }
@@ -859,7 +859,7 @@ enum BearyDiaryAttachmentStore {
         do {
             try FileManager.default.createDirectory(
                 at: dir, withIntermediateDirectories: true, attributes: nil)
-            try data.write(to: url, options: .atomic)
+            try data.writeAtomically(to: url)
             return true
         } catch {
             return false
@@ -941,7 +941,7 @@ enum BearyDiaryAttachmentStore {
     @discardableResult
     static func mergeLegacyBucket(from sourceAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
         if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
-        guard let base = FileManager.appSupportDirectory else { return false }
+        guard let base = BearyPaths.appSupport else { return false }
         var ok = true
         let sourceRoot = base.appendingPathComponent("\(entryDirectoryName)_\(sourceAccountId)", isDirectory: true)
         if FileManager.default.fileExists(atPath: sourceRoot.path),
