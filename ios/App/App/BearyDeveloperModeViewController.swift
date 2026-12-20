@@ -234,6 +234,10 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             actionRow(title: NSLocalizedString("devmode.trigger.heatmap_streak", comment: "")) { [weak self] in
                 self?.triggerHeatmapStreak()
             },
+            switchRow(title: NSLocalizedString("devmode.trigger.annual_report_force", comment: ""), detail: NSLocalizedString("devmode.trigger.annual_report_force_detail", comment: ""), isOn: BearyDevPreviewState.annualReportForcePreview) { isOn in
+                BearyDevPreviewState.annualReportForcePreview = isOn
+                BearyDeveloperMode.shared.postChange(kind: "preview")
+            },
             switchRow(title: NSLocalizedString("devmode.trigger.welcome_back", comment: ""), detail: NSLocalizedString("devmode.trigger.welcome_back_detail", comment: ""), isOn: BearyDevPreviewState.welcomeBackPreview) { [weak self] isOn in
                 BearyDevPreviewState.welcomeBackPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "preview")
