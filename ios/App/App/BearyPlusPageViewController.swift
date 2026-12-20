@@ -1375,7 +1375,7 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 申请退款：外跳 Apple 退款页由 Apple 处理，不用 WebView、不承诺可退。
     @objc private func refundTapped() {
-        guard let url = URL(string: "https://reportaproblem.apple.com/") else { return }
+        guard let url = URL(string: "https://reportaproblem.apple.com/") else { return } // local-first: allow 退款外跳 Apple 官方页（Li 批准），不传日记数据
         UIApplication.shared.open(url)
     }
 
