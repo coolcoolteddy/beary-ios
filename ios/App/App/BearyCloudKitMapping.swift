@@ -38,8 +38,9 @@ import Foundation
 // recordName），明文字段只留身份/排序/比对必需的 id 与时间戳
 // （及 profile-assets 的内容哈希，引擎判定挂 asset 用）；
 // 未开启时字段布局与现行完全一致。读侧双读：有 encPayload 先
-// 解密取字段，没有按旧明文字段读（迁移期兼容，存量明文加密
-// 替换归片3）。注意：生产 CloudKit schema 须先在 Dashboard 部署
+// 解密取字段，没有按旧明文字段读（迁移期兼容；D21 起开启后
+// 引擎全量重写存量明文，见 encryptPlaintextRecordInPlace 与
+// 启用标记 encryptionMarkerKey）。注意：生产 CloudKit schema 须先在 Dashboard 部署
 // encPayload 字段，否则开启加密后的保存会被生产环境拒（同
 // coverFont 口径，片4开启流程前置条件）。
 enum BearyCloudKitRecord {
@@ -129,6 +130,100 @@ enum BearyCloudKitRecord {
     private static func encryptedPayloadDecodable(_ record: CKRecord) -> Bool {
         guard let fields = decryptedFields(record) else { return true }
         return !fields.isEmpty
+    }
+
+    // MARK: - D21 启用标记与存量明文重写
+
+    /// 云端启用标记的 Setting key（recordName `setting-__e2e__`）。
+    /// 复用现行 Setting 类型与 key/value/updatedAtMs 字段，不新增
+    /// CloudKit schema；不在设置同步白名单内，设置腿双向都过滤，
+    /// 只由引擎在拉取后对账维护。value 明文存 keyID 十六进制
+    /// （与每个密文容器头里的 keyID 同一份标识，不是密钥），
+    /// 新机没钥匙也能读到「云端已加密、要哪把钥匙」。
+    static let encryptionMarkerKey = "__e2e__"
+
+    static func isEncryptionMarker(_ record: CKRecord) -> Bool {
+        record.recordType == RecordType.setting
+            && record.recordID.recordName == settingRecordName(key: encryptionMarkerKey)
+    }
+
+    /// 标记记录：value 恒明文（绕开 writeFields 的整包加密），
+    /// encPayload 恒清——标记本身不含任何日记内容。
+    static func encryptionMarkerRecord(
+        keyIDHex: String, updatedAtMs: Int64,
+        existing: CKRecord? = nil, zoneID: CKRecordZone.ID = zoneID()
+    ) -> CKRecord {
+        let record = existing ?? CKRecord(
+            recordType: RecordType.setting,
+            recordID: CKRecord.ID(
+                recordName: settingRecordName(key: encryptionMarkerKey), zoneID: zoneID))
+        record["key"] = encryptionMarkerKey as CKRecordValue
+        record["value"] = keyIDHex as CKRecordValue
+        record["updatedAtMs"] = updatedAtMs as CKRecordValue
+        record[encryptedPayloadField] = nil
+        return record
+    }
+
+    static func encryptionMarkerKeyIDHex(from record: CKRecord) -> String? {
+        guard isEncryptionMarker(record) else { return nil }
+        return record["value"] as? String
+    }
+
+    /// 记录是否带非空加密载荷（空 Data 是无密钥占位，不算密文）。
+    static func hasEncryptedPayload(_ record: CKRecord) -> Bool {
+        guard let sealed = record[encryptedPayloadField] as? Data else { return false }
+        return !sealed.isEmpty
+    }
+
+    /// 记录里仍以明文躺着的敏感字段（身份白名单与 asset 字段
+    /// 除外；asset 字节由引擎另查）。值不是 JSON 可编类型时
+    /// 回 nil——调用方宁可留待下轮，绝不丢字段硬加密。
+    private static func plaintextSensitiveFields(_ record: CKRecord) -> [String: Any]? {
+        var fields: [String: Any] = [:]
+        for key in record.allKeys() {
+            if key == encryptedPayloadField || plaintextIdentityFields.contains(key) {
+                continue
+            }
+            switch record[key] {
+            case let string as String:
+                fields[key] = string
+            case let strings as [String]:
+                fields[key] = strings
+            case let number as NSNumber:
+                fields[key] = number
+            case is CKAsset, is [CKAsset]:
+                continue
+            default:
+                return nil
+            }
+        }
+        return fields
+    }
+
+    /// 存量判定：无加密载荷且还有敏感明文字段 = 待重写。
+    /// 只有身份字段的墓碑记录不含内容，不算存量明文。
+    /// asset 明文不在此判（要读文件头，引擎侧查）。
+    static func needsPlaintextRewrite(_ record: CKRecord) -> Bool {
+        if isEncryptionMarker(record) || hasEncryptedPayload(record) { return false }
+        guard let fields = plaintextSensitiveFields(record) else { return true }
+        return !fields.isEmpty
+    }
+
+    /// 就地把存量明文记录的敏感字段整包加密进 encPayload 并清
+    /// 明文字段（与正常写入同格式、同 AAD）。调用方须传副本：
+    /// 发送失败时镜像仍是明文原样，下轮重试。开启且有密钥才
+    /// 能调（writeFields 无密钥只写空占位，此处先拦）。成功
+    /// 回 true；无可加密字段（纯墓碑／只剩 asset）回 false。
+    @discardableResult
+    static func encryptPlaintextRecordInPlace(_ record: CKRecord) -> Bool {
+        guard BearySyncEncryption.isEnabled,
+              BearySyncEncryption.masterKeyData() != nil,
+              !isEncryptionMarker(record),
+              !hasEncryptedPayload(record),
+              let fields = plaintextSensitiveFields(record),
+              !fields.isEmpty else { return false }
+        writeFields(fields, into: record)
+        return hasEncryptedPayload(record)
     }
 
     /// 字段原始值：加密记录先查解密字典，身份字段可回落明文；

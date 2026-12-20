@@ -70,15 +70,17 @@ protocol BearySyncEncryptionControlling: AnyObject {
     /// 用户确认已保存后调 confirmEnable 才保存密钥并打开开关。
     func beginEnable() async throws -> String
     /// 确认开启：保存密钥并打开加密开关，之后同步写入的内容加密；
-    /// iCloud 存量随记录重写时加密，未重写的明文仍可双读。
+    /// D21：引擎下一轮同步写云端启用标记并全量重写存量明文，
+    /// 剩余条数在管理页明示，未重写完不宣称云端只有密文。
     func confirmEnable() async throws
     /// 开启流程中途放弃：丢弃待定密钥，不留半开状态。
     func cancelEnable()
     /// 当前恢复码（分组排版）。调用方须先验证身份再调。
     func recoveryCode() async throws -> String
-    /// 关闭加密：校验恢复码后只关掉加密开关，之后同步写入的内容
-    /// 不再加密，记录重写时改存明文；iCloud 存量密文不逐个解密，
-    /// 未重写前仍是密文，靠保留的本机密钥双读。码不对抛
+    /// 关闭加密：校验恢复码后关掉加密开关并待删云端启用标记，
+    /// 之后同步写入的内容不再加密，记录重写时改存明文；iCloud
+    /// 存量密文不逐个解密，未重写前仍是密文，靠保留的本机密钥
+    /// 双读（新机见到存量密文仍会进待恢复）。码不对抛
     /// invalidRecoveryCode。调用方须先验证
     /// 身份再调。关闭不删密钥（钥匙串保留，再开复用同一把）。
     func disable(recoveryCode: String) async throws
@@ -86,16 +88,10 @@ protocol BearySyncEncryptionControlling: AnyObject {
     func importRecoveryCode(_ code: String) async throws
 }
 
-extension Notification.Name {
-    /// 加密状态变化（开启／关闭／导入恢复码）：同步页与管理页据此刷新。
-    static let bearySyncEncryptionStateDidChange =
-        Notification.Name("bearySyncEncryptionStateDidChange")
-}
-
 /// 真实实现：密钥/恢复码 + 加密开关。iCloud 路加密在 encPayload
-/// 字段；开关只决定之后写入加密还是明文，存量不逐个迁移——
-/// 明文与密文双读，记录重写时按当前开关落盘。状态缓存供同步页
-/// 同步读，状态变化发通知刷新。
+/// 字段；D21 起开启后引擎全量重写存量明文并写云端启用标记，
+/// 新机拉到标记采纳开启态进待恢复。状态现读现算（引擎对账
+/// 可能在后台采纳标记），状态变化发通知刷新。
 final class BearySyncEncryptionController: BearySyncEncryptionControlling {
     static let shared = BearySyncEncryptionController()
 
@@ -109,14 +105,18 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
 
     private static func deriveState() -> BearySyncEncryptionState {
         guard BearySyncEncryption.isEnabled else { return .off }
-        guard BearySyncEncryption.masterKey() != nil else {
+        // 无密钥、或本机密钥与云端标记对不上，都进待恢复。
+        guard BearySyncEncryption.masterKey() != nil,
+              !BearySyncEncryption.cloudKeyMismatch else {
             return .lockedMissingKey
         }
         return .on
     }
 
     var state: BearySyncEncryptionState {
-        lock.withLock { cachedState }
+        // 现读现算：引擎拉取对账采纳云端标记后，本机状态随之
+        // 变待恢复／已开启，不等下一次本机操作才刷新。
+        Self.deriveState()
     }
 
     private func refreshState(notify: Bool = true) {
@@ -148,8 +148,18 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
         try key.saveToKeychain()
         BearySyncEncryption.invalidateCachedKey()
         BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.markerRemovalPending = false
+        // 云端已有标记 keyID 时不覆盖：对不上说明云端是另一把
+        // 钥匙，本机进待恢复而不是把标记改成自己的。
+        if BearySyncEncryption.cloudKeyIDHex?.isEmpty != false {
+            BearySyncEncryption.cloudKeyIDHex = key.keyIDHex
+        }
+        BearySyncEncryption.markRewritePending()
         lock.withLock { pendingKey = nil }
         refreshState()
+        // 立刻踢一轮同步：写云端启用标记＋全量重写存量明文，
+        // 不等用户下次手动同步才开始。
+        BearyEntrySync.shared.kickForCurrentUser(force: true)
     }
 
     func cancelEnable() {
@@ -170,15 +180,29 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
             throw BearySyncEncryptionError.invalidRecoveryCode(badGroup: nil)
         }
         BearySyncEncryption.isEnabled = false
+        // 待引擎删云端启用标记；存量密文不逐个解密（见协议注释）。
+        BearySyncEncryption.markerRemovalPending = true
         refreshState()
+        BearyEntrySync.shared.kickForCurrentUser(force: true)
     }
 
     func importRecoveryCode(_ code: String) async throws {
         let key = try decode(code)
+        // 云端标记带了 keyID 时先核对：输错另一把钥匙的恢复码
+        // 当场拦下，不等同步时整片解不开才发现。
+        if let expected = BearySyncEncryption.cloudKeyIDHex,
+           !expected.isEmpty, key.keyIDHex != expected {
+            throw BearySyncEncryptionError.invalidRecoveryCode(badGroup: nil)
+        }
         try key.saveToKeychain()
         BearySyncEncryption.invalidateCachedKey()
         BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.markerRemovalPending = false
+        BearySyncEncryption.cloudKeyIDHex = key.keyIDHex
+        // 恢复后存量明文（开启前遗留）由本机接手重写。
+        BearySyncEncryption.markRewritePending()
         refreshState()
+        BearyEntrySync.shared.kickForCurrentUser(force: true)
     }
 
     private func decode(_ code: String) throws -> BearySyncMasterKey {
@@ -358,6 +382,23 @@ final class BearySyncEncryptionViewController: BearySettingsSubpageViewControlle
             target: self, action: #selector(disableTapped), pressStyle: .buttonAlpha
         ))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+        // D21 存量重写状态明示：剩余条数如实报，未扫过不报完成。
+        let rewriteLabel = makeLabel(
+            font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        switch BearySyncEncryption.rewriteRemainingCount {
+        case nil:
+            rewriteLabel.text = NSLocalizedString(
+                "settings.sync_encryption.rewrite_pending", comment: "")
+        case .some(0):
+            rewriteLabel.text = NSLocalizedString(
+                "settings.sync_encryption.rewrite_done", comment: "")
+        case .some(let remaining):
+            rewriteLabel.text = String(
+                format: NSLocalizedString(
+                    "settings.sync_encryption.rewrite_remaining_format", comment: ""),
+                remaining)
+        }
+        contentStack.addArrangedSubview(rewriteLabel)
         contentStack.addArrangedSubview(noteLabel(key: "settings.sync_encryption.enable_note"))
     }
 

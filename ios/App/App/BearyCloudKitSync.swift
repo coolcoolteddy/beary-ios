@@ -1190,22 +1190,54 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         stateLock.withLock { !pendingSaves.isEmpty || !pendingDeletes.isEmpty }
     }
 
-    /// 端到端加密片2密钥门：开启但本机无密钥时绝不发出待发记录
-    /// （mapping 此时只写空容器占位，发出去会冲掉云端好记录；
-    /// 也绝不回落明文）。纯删除待发不受门影响，照常传播。
+    /// 端到端加密片2密钥门＋D21 明文门：开启但本机无密钥时绝不
+    /// 发出待发记录（mapping 此时只写空容器占位，发出去会冲掉
+    /// 云端好记录；也绝不回落明文）；开启前建的明文待发记录
+    /// 同样拦下（新机未恢复／刚开启时待发集里的旧明文），等各
+    /// 腿按密文重建或存量重写覆盖。启用标记本身恒明文、豁免。
+    /// 纯删除待发不受门影响，照常传播。
     private func requireEncryptionKeyForPendingSaves() throws {
         guard BearySyncEncryption.isEnabled else { return }
         // 无钥匙时入队的记录只带空 encPayload 占位：钥匙后来恢复
         // 也不能把占位发出去冲掉云端好记录，须等重新入队重建。
-        let hasPlaceholder = stateLock.withLock {
-            pendingSaves.values.contains {
-                ($0[BearyCloudKitRecord.encryptedPayloadField] as? Data)?.isEmpty == true
+        let pending = stateLock.withLock { Array(pendingSaves.values) }
+        let hasPlaceholder = pending.contains {
+            ($0[BearyCloudKitRecord.encryptedPayloadField] as? Data)?.isEmpty == true
+        }
+        if hasPlaceholder || (BearySyncEncryption.masterKeyData() == nil
+              && !pending.isEmpty) {
+            throw BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.keyMissing, logicalPath: "icloud")
+        }
+        if pending.contains(where: { recordNeedsEncryptionRewrite($0) }) {
+            throw BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.plaintextBlocked, logicalPath: "icloud")
+        }
+        // 本机密钥与云端标记对不上：拿错钥匙写的密文原设备也
+        // 解不开，整批拦下等恢复码。删除照常传播。
+        if BearySyncEncryption.cloudKeyMismatch, !pending.isEmpty {
+            throw BearySyncEncryption.apiError(
+                from: BearySyncEncryption.Failure.keyMismatch, logicalPath: "icloud")
+        }
+    }
+
+    /// 记录是否还留明文（敏感字段或 asset 字节）：存量重写与
+    /// 明文门共用一份判定。asset 只查文件头魔数，不读全文件。
+    private func recordNeedsEncryptionRewrite(_ record: CKRecord) -> Bool {
+        if BearyCloudKitRecord.isEncryptionMarker(record) { return false }
+        if BearyCloudKitRecord.needsPlaintextRewrite(record) { return true }
+        for key in record.allKeys() {
+            if let asset = record[key] as? CKAsset {
+                if let url = asset.fileURL,
+                   !BearySyncEncryption.isEncryptedFile(at: url) { return true }
+            } else if let assets = record[key] as? [CKAsset] {
+                for asset in assets {
+                    if let url = asset.fileURL,
+                       !BearySyncEncryption.isEncryptedFile(at: url) { return true }
+                }
             }
         }
-        guard hasPlaceholder || (BearySyncEncryption.masterKeyData() == nil
-              && stateLock.withLock({ !pendingSaves.isEmpty })) else { return }
-        throw BearySyncEncryption.apiError(
-            from: BearySyncEncryption.Failure.keyMissing, logicalPath: "icloud")
+        return false
     }
 
     /// 发掉待发集；发完检查本批的失败记录，有失败即抛（调用方按失败走）。
@@ -1276,6 +1308,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             throw error
         }
         stateLock.withLock { didPullOnce = true }
+        // D21：镜像建好后先对账加密态（采纳云端标记／写标记／
+        // 全量重写存量明文），再让各腿推拉——新机未恢复前推
+        // 阶段已被写门拦住，不会先把明文冲上云。对账失败不拖
+        // 垮本轮拉取（剩余计数明示，下轮重试）。
+        await reconcileEncryptionAfterPull()
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
             // 指纹未变且资产已齐：跳过解码＋stat（见 assetScannedTags）。
@@ -1301,6 +1338,160 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// 全部镜像记录快照（D21 对账扫描用）。
+    private func allMirrorRecords() -> [CKRecord] {
+        stateLock.withLock {
+            var records: [CKRecord] = []
+            records += mirror.values
+            records += bookmarkMirror.values
+            records += settingMirror.values
+            records += draftMirror.values
+            records += bookMirror.values
+            records += assignmentMirror.values
+            records += trashMirror.values
+            records += purgeMirror.values
+            records += attachmentMirror.values
+            if let profileAssetsMirror { records.append(profileAssetsMirror) }
+            return records
+        }
+    }
+
+    /// D21 加密对账（每次拉取后跑，幂等）：
+    /// 1. 本机已关闭且待删标记：删云端启用标记后返回，不采纳。
+    /// 2. 云端有标记或任一密文记录：本机采纳开启态（新机进
+    ///    待恢复），并清掉待发集里的明文记录（各腿会按密文
+    ///    重建；本地数据不丢）。
+    /// 3. 已开启且有密钥：补写／校正启用标记，全量重写存量
+    ///    明文记录（字段整包加密＋asset 字节加密，副本入队，
+    ///    发送失败镜像保持明文原样下轮重试），剩余条数落盘
+    ///    明示。无密钥时只采纳状态，不写任何东西。
+    private func reconcileEncryptionAfterPull() async {
+        let marker = stateLock.withLock {
+            settingMirror[BearyCloudKitRecord.encryptionMarkerKey]
+        }
+        if BearySyncEncryption.markerRemovalPending, !BearySyncEncryption.isEnabled {
+            if let marker {
+                let id = marker.recordID
+                stateLock.withLock {
+                    pendingSaves.removeValue(forKey: id)
+                    pendingDeletes.insert(id)
+                    engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
+                }
+                do {
+                    try await sendPending()
+                    BearySyncEncryption.markerRemovalPending = false
+                } catch {
+                    BearyLog.debug(tag: "BearyCloudKitSync", message: "encryption marker removal failed, will retry")
+                }
+            } else {
+                BearySyncEncryption.markerRemovalPending = false
+            }
+            return
+        }
+        let records = allMirrorRecords()
+        let markerKeyID = marker.flatMap {
+            BearyCloudKitRecord.encryptionMarkerKeyIDHex(from: $0)
+        }
+        if marker != nil || records.contains(where: {
+            BearyCloudKitRecord.hasEncryptedPayload($0)
+        }) {
+            _ = BearySyncEncryption.noteCloudEncryptionDetected(
+                keyIDHex: markerKeyID)
+        }
+        if BearySyncEncryption.isEnabled {
+            // 开启前入队的明文待发记录一律摘掉：发出去会把云端
+            // 密文冲成明文，也会让明文门把整批发送都拦下。各腿
+            // 下一轮按当前开关重建，日记 outbox 登记保留、重启
+            // 也能重建，本地数据不丢。
+            stateLock.withLock {
+                pendingSaves = pendingSaves.filter {
+                    !recordNeedsEncryptionRewrite($0.value)
+                }
+            }
+        }
+        guard BearySyncEncryption.isEnabled,
+              let keyData = BearySyncEncryption.masterKeyData() else { return }
+        let keyIDHex = BearySyncEncryption.keyID(forKeyData: keyData)
+            .map { String(format: "%02x", $0) }.joined()
+        let stock = records.filter { recordNeedsEncryptionRewrite($0) }
+        BearySyncEncryption.updateRewriteRemainingCount(stock.count)
+        // 云端标记是另一把钥匙：本机密钥对不上云端存量，绝不
+        // 覆盖标记、也不拿错钥匙重写存量（会让原设备也解不开）。
+        // 剩余条数照常明示，等用户输入对的恢复码（导入时会核对
+        // keyID）；换钥匙重置云端目前无入口，见 PR 未修项。
+        if let markerKeyID, !markerKeyID.isEmpty, markerKeyID != keyIDHex {
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "encryption marker key mismatch, rewrite paused")
+            return
+        }
+        var enqueued = false
+        if marker == nil || markerKeyID != keyIDHex {
+            let record = BearyCloudKitRecord.encryptionMarkerRecord(
+                keyIDHex: keyIDHex, updatedAtMs: Int64(nowMs()),
+                existing: marker.flatMap { $0.copy() as? CKRecord })
+            enqueueSave(record)
+            enqueued = true
+        }
+        for record in stock {
+            guard let copy = record.copy() as? CKRecord,
+                  rewriteRecordAssetsToEncrypted(copy) else { continue }
+            _ = BearyCloudKitRecord.encryptPlaintextRecordInPlace(copy)
+            guard !recordNeedsEncryptionRewrite(copy) else { continue }
+            enqueueSave(copy)
+            enqueued = true
+        }
+        guard enqueued else { return }
+        do {
+            try await sendPending()
+        } catch {
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "encryption rewrite send failed, will retry")
+        }
+        // 以发送后的镜像 recount：失败的记录镜像仍是明文，
+        // 剩余条数如实保留，下轮拉取再重写。
+        let remaining = allMirrorRecords()
+            .filter { recordNeedsEncryptionRewrite($0) }.count
+        BearySyncEncryption.updateRewriteRemainingCount(remaining)
+    }
+
+    /// 存量记录的 asset 字节就地加密（副本上操作）：单 asset
+    /// 路径与 attachAssets／cacheAssets 同口径；平行列表
+    /// （commentAssets 等）按同序哈希字段拼路径，与读侧一致。
+    /// 任一 asset 缺文件／哈希对不上／加密失败回 false，整条
+    /// 留待下轮，绝不半加密发出。
+    private func rewriteRecordAssetsToEncrypted(_ record: CKRecord) -> Bool {
+        for key in record.allKeys() {
+            if let asset = record[key] as? CKAsset {
+                guard let url = asset.fileURL else { return false }
+                if BearySyncEncryption.isEncryptedFile(at: url) { continue }
+                guard let uploadURL = assetUploadURL(
+                    plaintextAt: url,
+                    logicalPath: "icloud/\(record.recordID.recordName)/\(key)")
+                else { return false }
+                record[key] = CKAsset(fileURL: uploadURL)
+            } else if let assets = record[key] as? [CKAsset] {
+                let hashesKey = key.hasSuffix("Assets")
+                    ? String(key.dropLast("Assets".count)) + "Hashes" : nil
+                guard let hashesKey,
+                      let hashes = BearyCloudKitRecord.stringArray(record, hashesKey),
+                      hashes.count == assets.count else { return false }
+                var rewritten: [CKAsset] = []
+                for (hash, asset) in zip(hashes, assets) {
+                    guard let url = asset.fileURL else { return false }
+                    if BearySyncEncryption.isEncryptedFile(at: url) {
+                        rewritten.append(asset)
+                        continue
+                    }
+                    guard let uploadURL = assetUploadURL(
+                        plaintextAt: url,
+                        logicalPath: "icloud/\(record.recordID.recordName)/\(key)/\(hash)")
+                    else { return false }
+                    rewritten.append(CKAsset(fileURL: uploadURL))
+                }
+                record[key] = rewritten as CKRecordValue
+            }
+        }
+        return true
     }
 
     /// profile-assets 记录上的 asset 落盘：头像单份＋评论图
@@ -2588,6 +2779,11 @@ extension BearyCloudKitSync {
         // 入 zone 本身无进度可报，忽略。
         Task {
             do {
+                // D21：先拉对账加密态（同 updateEntry）——新机还没
+                // 拉到云端标记时直接发布会把明文写上云。拉失败
+                // 不拦发布：离线时发送同样失败、记录留待发集，
+                // 发送前明文门与拉取对账会拦住旧明文记录。
+                try? await pullLatest()
                 guard !clientReq.isEmpty else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(
                         DecodingError.Context(codingPath: [], debugDescription: "publishEntry clientReq is empty")))))
@@ -3218,13 +3414,19 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // 只回本回调 scope 内的改动（scope 之外的会报 invalidArguments）。
         // 本引擎只管 BearySync 一个 zone，但 scope 可能被引擎收窄；
         // zoneIDs 在当前 SDK 上不在 SendChangesOptions 上，在 scope 上。
-        // 引擎自动同步也会走本回调：开启加密但无密钥时待发 save
-        // 一律不交出（占位记录不冲云端），delete 照常。
+        // 引擎自动同步也会走本回调：开启加密但无密钥、或待发集
+        // 混有开启前建的明文记录时，save 一律不交出（占位／明文
+        // 不冲云端），delete 照常。明文记录等对账摘除或各腿重建。
         // D22：指纹门待确认时待发集一律不交出（引擎自动同步也
         // 不许把旧日记推进新账号／重建被删的区）。
         if BearyICloudAccountGate.isPending { return nil }
+        let pendingSnapshot = stateLock.withLock { Array(pendingSaves.values) }
         let savesBlocked = BearySyncEncryption.isEnabled
-            && BearySyncEncryption.masterKeyData() == nil
+            && (BearySyncEncryption.masterKeyData() == nil
+                || BearySyncEncryption.cloudKeyMismatch
+                || pendingSnapshot.contains {
+                    recordNeedsEncryptionRewrite($0)
+                })
         let pending: [CKSyncEngine.PendingRecordZoneChange] = stateLock.withLock {
             var list: [CKSyncEngine.PendingRecordZoneChange] = []
             if !savesBlocked {

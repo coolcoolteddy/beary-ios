@@ -216,4 +216,71 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             (record[BearyCloudKitRecord.encryptedPayloadField] as? Data)?.count, 0)
         XCTAssertNil(BearyCloudKitRecord.entry(from: record))
     }
+
+    // MARK: - D21 marker + legacy plaintext rewrite
+
+    func testEncryptionMarkerStaysPlaintextReadableWhileEnabled() {
+        BearySyncEncryption.isEnabled = true
+        let keyIDHex = BearySyncEncryption.keyID(forKeyData: keyData)
+            .map { String(format: "%02x", $0) }.joined()
+        let marker = BearyCloudKitRecord.encryptionMarkerRecord(
+            keyIDHex: keyIDHex, updatedAtMs: 1735689600000)
+        XCTAssertTrue(BearyCloudKitRecord.isEncryptionMarker(marker))
+        // A fresh device without the key must still read the marker.
+        XCTAssertEqual(
+            BearyCloudKitRecord.encryptionMarkerKeyIDHex(from: marker), keyIDHex)
+        XCTAssertNil(marker[BearyCloudKitRecord.encryptedPayloadField])
+        XCTAssertFalse(BearyCloudKitRecord.needsPlaintextRewrite(marker))
+        // Not a syncable setting: the settings leg filters it out.
+        XCTAssertFalse(BearySettingsSyncKeys.isSyncable(
+            BearyCloudKitRecord.encryptionMarkerKey))
+    }
+
+    func testLegacyPlaintextRecordRewritesToEncryptedInPlace() {
+        BearySyncEncryption.isEnabled = false
+        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
+            return XCTFail("entry should map")
+        }
+        XCTAssertTrue(BearyCloudKitRecord.needsPlaintextRewrite(record))
+        BearySyncEncryption.isEnabled = true
+        XCTAssertTrue(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
+        XCTAssertFalse(BearyCloudKitRecord.needsPlaintextRewrite(record))
+        XCTAssertTrue(BearyCloudKitRecord.hasEncryptedPayload(record))
+        XCTAssertNil(record["content"])
+        XCTAssertNil(record["title"])
+        XCTAssertNil(record["locationName"])
+        XCTAssertEqual(record["entryId"] as? String, "e1")
+        let back = BearyCloudKitRecord.entry(from: record)
+        XCTAssertEqual(back?.content, "secret body")
+        XCTAssertEqual(back?.title, "secret title")
+        XCTAssertEqual(back?.locationName, "secret place")
+        XCTAssertEqual(back?.images, ["abc123"])
+        // Idempotent: a second pass has nothing left to rewrite.
+        XCTAssertFalse(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
+    }
+
+    func testRewriteRefusesWithoutKeyAndKeepsPlaintextForRetry() {
+        BearySyncEncryption.isEnabled = false
+        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
+            return XCTFail("entry should map")
+        }
+        BearySyncEncryption.isEnabled = true
+        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
+        XCTAssertFalse(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
+        XCTAssertTrue(BearyCloudKitRecord.needsPlaintextRewrite(record))
+        XCTAssertEqual(record["content"] as? String, "secret body")
+    }
+
+    func testCloudDetectionAdoptsEnabledState() {
+        let savedKeyID = BearySyncEncryption.cloudKeyIDHex
+        defer { BearySyncEncryption.cloudKeyIDHex = savedKeyID }
+        BearySyncEncryption.isEnabled = false
+        BearySyncEncryption.cloudKeyIDHex = nil
+        XCTAssertTrue(BearySyncEncryption.noteCloudEncryptionDetected(
+            keyIDHex: "0123456789abcdef"))
+        XCTAssertTrue(BearySyncEncryption.isEnabled)
+        XCTAssertEqual(BearySyncEncryption.cloudKeyIDHex, "0123456789abcdef")
+        XCTAssertFalse(BearySyncEncryption.noteCloudEncryptionDetected(
+            keyIDHex: "0123456789abcdef"))
+    }
 }
