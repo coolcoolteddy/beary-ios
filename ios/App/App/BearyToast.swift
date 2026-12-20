@@ -73,7 +73,7 @@ enum BearyToast {
         // 动作高＋8＋撤销高＋8 之上，不再只取 max＋8 压撤销条；
         // 顶替时撤销条随新条高度同步重排，不悬旧偏移同位重叠；
         // 撤销条在下、动作条在上的翻序同样按序紧凑，不留空档。
-        var slots: [(view: UIView?, sortBase: CGFloat)] = []
+        var slots: [(view: BearyFloatingBar?, sortBase: CGFloat)] = []
         var replacedAction = false
         for oldToast in container.subviews {
             if let undoBar = oldToast as? BearyDeleteUndoBar {
@@ -104,20 +104,7 @@ enum BearyToast {
         container.bringSubviewToFront(toast)
         if actionTitle == nil && action == nil { lastShownToast = toast }
         // 底约束先占基线，整摞落点由 restack 按槽位序统一赋值。
-        let bottomConstraint = toast.bottomAnchor.constraint(
-            equalTo: container.safeAreaLayoutGuide.bottomAnchor,
-            constant: baseConstant)
-        let trailing = trailingInset(for: container)
-        let center = toast.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        // 右端避 ＋钮时居中降为 defaultHigh：短文案仍居中，长文案
-        // 左移贴住右内缩、再长换行，右端不压钮。
-        if trailing > 20 { center.priority = .defaultHigh }
-        NSLayoutConstraint.activate([
-            center,
-            toast.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
-            toast.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -trailing),
-            bottomConstraint,
-        ])
+        let bottomConstraint = toast.installFloating(in: container, bottomConstant: baseConstant)
         // 键盘避让接线后整摞重排：每条基线与堆叠偏移同步赋值，
         // 键盘升起时整摞在键盘顶之上按序错开、收起落回基线。
         toast.bindKeyboardAvoidance(bottomConstraint: bottomConstraint, container: container)
@@ -157,8 +144,8 @@ enum BearyToast {
     /// view 为 nil 的槽位是新条（顶替时占被顶替条的上下序，否则
     /// sortBase 最小落最上方）。新条须已接键盘避让，保留条的
     /// 基线／偏移同步更新，键盘态随即按新值重算。
-    fileprivate static func restack(slots: [(view: UIView?, sortBase: CGFloat)],
-                                    newView: UIView, in container: UIView,
+    fileprivate static func restack(slots: [(view: BearyFloatingBar?, sortBase: CGFloat)],
+                                    newView: BearyFloatingBar, in container: UIView,
                                     baseConstant: CGFloat) {
         // 同一拍连出时各条可能还没布局、高为 0，先落一拍再量高。
         if container.bounds.width > 0, container.bounds.height > 0 {
@@ -167,17 +154,8 @@ enum BearyToast {
         var cursor = baseConstant
         for slot in slots.sorted(by: { $0.sortBase > $1.sortBase }) {
             let view = slot.view ?? newView
-            moveBar(view, toConstant: cursor, stackOffset: baseConstant - cursor)
+            view.moveBottom(toConstant: cursor, stackOffset: baseConstant - cursor)
             cursor -= view.bounds.height + 8
-        }
-    }
-
-    private static func moveBar(_ view: UIView, toConstant constant: CGFloat,
-                                stackOffset: CGFloat) {
-        if let toast = view as? BearyToastView {
-            toast.moveBottom(toConstant: constant, stackOffset: stackOffset)
-        } else if let bar = view as? BearyDeleteUndoBar {
-            bar.moveBottom(toConstant: constant, stackOffset: stackOffset)
         }
     }
 
@@ -225,32 +203,28 @@ enum BearyToast {
     /// 落点计算：只认“容器页是 Chrome 子页”这一条——模态页的 parent 链
     /// 到不了 Chrome，落 -32；Chrome 子页则读 Chrome 当前 chrome 态。
     /// 未布局（高为 0）或无 window 时回落 -32，不产野值。
-    /// fileprivate：发布 pill 与 toast 同落点。
-    fileprivate static func bottomConstant(for container: UIView) -> CGFloat {
+    /// fileprivate：发布 pill 与 toast 同落点。reserveBottomBarSpace
+    /// 只给发布 pill：栏藏起（alpha 0＋下移 transform）时也按栏的
+    /// layout 顶沿留位，pill 悬在栏将回到的位置上方、不落进底栏带
+    /// （旧固定常数落点的语义，改由同一函数按实际栏几何算）；几何
+    /// 暂不可得（无 window／未布局／栏 bounds 为 0）但 Chrome 与栏
+    /// 都在时，按栏几何指标回落保留位，不落 -32 压进底栏带，与旧
+    /// 存在性判断落固定常数的语义一致。toast／撤销条不留位，栏
+    /// 藏起时落 -32 回落，与旧行为一致。
+    fileprivate static func bottomConstant(for container: UIView,
+                                           reserveBottomBarSpace: Bool = false) -> CGFloat {
         let fallback: CGFloat = -32
+        guard let chrome = chromeViewController(for: container) else { return fallback }
+        let reserveFallback = reserveBottomBarSpace
+            ? chrome.floatingReserveBottomConstant() : nil
         guard container.bounds.height > 0, container.window != nil,
-              let chrome = chromeViewController(for: container),
-              let top = chrome.toastObstructionTop(in: container) else {
-            return fallback
+              let top = chrome.toastObstructionTop(in: container,
+                                                   includingHiddenBar: reserveBottomBarSpace) else {
+            return reserveFallback ?? fallback
         }
         let safeBottomY = container.bounds.height - container.safeAreaInsets.bottom
         let constant = top - 12 - safeBottomY
-        return constant < 0 ? constant : fallback
-    }
-
-    /// 发布 pill 的底锚（2026-11-14 盖底栏修）：Chrome 底栏/FAB 顶沿的 layout
-    /// 锚点；找不到 Chrome 时返回 nil，调用方回落安全区常数。锚点是 layout
-    /// 位置，不受藏栏 transform 影响——栏藏起时锚点仍在栏将回到的位置上，
-    /// pill 永远悬在栏上方 12pt，不会像旧的一次性常数那样在栏藏起回落 -32
-    /// 时落进底栏带里（底栏顶在安全区底之上 64pt，-32 正好盖住它上半截，
-    /// 而发布成功后 showPage(.timeline) 又把栏升回 pill 底下）。
-    /// 2026-11-17 贴底栏修：pill 底不再锚这个返回值，改落固定常数 -76
-    /// （底栏顶沿之上 12pt）；本方法现仅作 Chrome 存在性判断，供 show 的
-    /// 回落分支用。
-    /// fileprivate：发布 pill 与 toast 同文件。
-    fileprivate static func publishPillTopAnchor(in container: UIView) -> NSLayoutYAxisAnchor? {
-        guard let chrome = chromeViewController(for: container) else { return nil }
-        return chrome.publishPillObstructionTopAnchor()
+        return constant < 0 ? constant : (reserveFallback ?? fallback)
     }
 
     /// 响应链找容器所属 VC（子视图→父视图→根视图→VC）。
@@ -275,47 +249,60 @@ enum BearyToast {
     }
 }
 
-/// 统一 toast 视图本体：类型即身份（show 先清同容器旧 toast 时以此识别，
-/// 不占 tag、不与 Feed 的 991/992 号 tag 冲突）。
-/// 视觉清单第 12 项：玻璃已撤（玻璃范围 Token 只允许栏/菜单，Toast 不在内），
-/// 改实色 surface3 底；文字仍走 ink（深浅两色下均可读）、字号与内边距不动；
-/// 容器不参与触摸（瞬时提示不应吞掉下方内容的点按）。注：2026-10-29 玻璃批
-/// 之前是实色 ink 底，本支未恢复 ink 底——动态 ink 在深色下近白，配 ink 文字
-/// 会看不清，surface3 是两色下都可读的实色兜底。
-private final class BearyToastView: UIView {
+/// 底部浮层基类（收口第 4 项）：toast／发布 pill／删除撤销条共用
+/// 一份落点安装（居中＋两侧留白＋右端避 ＋钮＋底约束）、键盘避让
+/// （基线＋堆叠偏移，键盘升起整摞上移、收起落回）与 L1 影跟随；
+/// 三条只留各自内容与显隐。堆叠槽位语义在 BearyToast.show／
+/// BearyDeleteUndoBar.show 的 slots 排序里（撤销条在下、动作条在上，
+/// 顶替占旧槽位、新条落最上方），本类只承接槽位赋值 moveBottom。
+/// RefreshFailedBanner 是顶部常驻条、落点体系不同，不并入（只登记）。
+class BearyFloatingBar: UIView {
 
-    private let label = UILabel()
-    /// U9 动作入口：仅 actionTitle 与 action 双全时建钮；无动作时恒 nil，
-    /// 视图外观与约束与旧版逐项一致。
-    private var actionButton: UIButton?
-    private var actionHandler: (() -> Void)?
-    /// 是否带动作入口（opt-B19：无动作新条不得顶掉它）。
-    var hasActionEntry: Bool { actionButton != nil }
-
-    // MARK: - 键盘避让（审计第 10 项）
-
-    /// 无键盘基线（底栏/FAB/-32 回落，见 BearyToast 注释）；整摞
-    /// 重排时同步更新（见 moveBottom），键盘态在其上叠加。
+    /// 无键盘基线（底栏／-32 回落，见 BearyToast.bottomConstant）；
+    /// 整摞重排时同步更新（见 moveBottom），键盘态在其上叠加。
     fileprivate var baseBottomConstant: CGFloat = -32
-    /// 叠在保留条（动作条／撤销条）上方时的堆叠偏移：键盘落点同样
-    /// 减它，键盘升起后叠放条与底位条仍错开，不同落一线。
+    /// 叠在保留条上方时的堆叠偏移：键盘落点同样减它，键盘升起后
+    /// 叠放条与底位条仍错开 8，不落一线。
     private var stackOffset: CGFloat = 0
-    private weak var toastContainer: UIView?
+    private weak var floatingContainer: UIView?
     private var bottomConstraint: NSLayoutConstraint?
     /// 键盘在 container 坐标系中的顶边；nil = 无贴底键盘（未弹出、
-    /// 已收起、或悬浮/分体等不贴底边、不盖住底部 toast 的形态）。
+    /// 已收起、或悬浮／分体等不贴底边、不盖住底部浮层的形态）。
     private var keyboardTopInContainer: CGFloat?
 
-    /// 接线：存基线与底部约束，读一次键盘当前态（键盘可能在 toast
-    /// 出现前就已升起——通知不会重播，故不能只等通知；keyboardLayoutGuide
-    /// 的 layoutFrame 在键盘已升起时即为当前键盘帧，补上这一拍），
-    /// 随后用键盘通知跟随位置变化。deinit 时注销，不留野观察者。
+    /// 落点安装：居中（右端避 ＋钮时降为 defaultHigh，短文案仍居中、
+    /// 长文案左移／换行不压钮）＋左留白 20＋右内缩（trailingInset
+    /// 同口径）＋底约束钉安全区底加 bottomConstant。调用方先把条
+    /// 加进容器并 bringSubviewToFront，本方法只装约束、回底约束。
+    @discardableResult
+    func installFloating(in container: UIView, bottomConstant: CGFloat) -> NSLayoutConstraint {
+        let trailing = BearyToast.trailingInset(for: container)
+        let center = centerXAnchor.constraint(equalTo: container.centerXAnchor)
+        if trailing > 20 { center.priority = .defaultHigh }
+        let bottom = bottomAnchor.constraint(
+            equalTo: container.safeAreaLayoutGuide.bottomAnchor,
+            constant: bottomConstant)
+        NSLayoutConstraint.activate([
+            center,
+            leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
+            trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -trailing),
+            bottom,
+        ])
+        return bottom
+    }
+
+    /// 键盘避让接线：存基线与底部约束，读一次键盘当前态（键盘可能
+    /// 在条出现前就已升起——通知不会重播，故不能只等通知；
+    /// keyboardLayoutGuide 的 layoutFrame 在键盘已升起时即为当前
+    /// 键盘帧，补上这一拍），随后用键盘通知跟随位置变化。
+    /// deinit 时注销，不留野观察者。发布 pill 不接线（编辑器退出时
+    /// 才露出、键盘随编辑器收走，落点即无键盘基线）。
     func bindKeyboardAvoidance(bottomConstraint: NSLayoutConstraint, container: UIView,
                                stackOffset: CGFloat = 0) {
         baseBottomConstant = bottomConstraint.constant
         self.stackOffset = stackOffset
         self.bottomConstraint = bottomConstraint
-        toastContainer = container
+        floatingContainer = container
         let guideFrame = container.keyboardLayoutGuide.layoutFrame
         keyboardTopInContainer = guideFrame.height > 0 ? guideFrame.minY : nil
         applyKeyboardAvoidance()
@@ -333,7 +320,7 @@ private final class BearyToastView: UIView {
     }
 
     @objc private func keyboardDidChange(_ notification: Notification) {
-        guard let container = toastContainer, superview != nil else { return }
+        guard let container = floatingContainer, superview != nil else { return }
         if notification.name == UIResponder.keyboardWillHideNotification {
             keyboardTopInContainer = nil
         } else if let frameValue = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
@@ -341,7 +328,7 @@ private final class BearyToastView: UIView {
             let inContainer = container.convert(frameValue.cgRectValue, from: nil)
             let bounds = container.bounds
             // 只认贴底键盘：帧须与容器相交且触到容器底边；悬浮键盘
-            // （帧悬在半空、不触底边）不盖底部 toast，不应把 toast 顶上去。
+            // （帧悬在半空、不触底边）不盖底部浮层，不应把条顶上去。
             // 收起途中的 WillChangeFrame 终帧在屏外（minY 已过底边），同判为无。
             if inContainer.minY < bounds.maxY - 1, inContainer.maxY >= bounds.maxY - 1,
                inContainer.intersects(bounds) {
@@ -390,7 +377,7 @@ private final class BearyToastView: UIView {
     /// 仅改 constant，不触布局本身；初次调用时只设值、不强制布局，
     /// 由系统下一布局拍统一生效。
     private func applyKeyboardAvoidance() {
-        guard let container = toastContainer, let constraint = bottomConstraint else { return }
+        guard let container = floatingContainer, let constraint = bottomConstraint else { return }
         var constant = baseBottomConstant
         if let top = keyboardTopInContainer {
             let safeBottomY = container.bounds.height - container.safeAreaInsets.bottom
@@ -405,6 +392,49 @@ private final class BearyToastView: UIView {
         self.stackOffset = stackOffset
         applyKeyboardAvoidance()
     }
+
+    /// 浮层圆角：默认半高药丸；撤销条多行时封顶，覆写本值。
+    var floatingCornerRadius: CGFloat { bounds.height / 2 }
+
+    /// L1 影跟随：高变（多行／字号）时影形圆角随 floatingCornerRadius
+    /// 重 apply，宽变只跟 shadowPath；高不变不重建子层。子类在
+    /// layoutSubviews 末尾调本方法，深浅切换由本类统一重刷。
+    private var shadowedHeight: CGFloat = 0
+    func refreshFloatingShadow() {
+        guard bounds.height > 0 else { return }
+        if bounds.height != shadowedHeight {
+            shadowedHeight = bounds.height
+            BearyShadow.applyL1(to: self, cornerRadius: floatingCornerRadius)
+        } else {
+            BearyShadow.updateLayeredShadow(on: self)
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            shadowedHeight = 0
+            refreshFloatingShadow()
+        }
+    }
+}
+
+/// 统一 toast 视图本体：类型即身份（show 先清同容器旧 toast 时以此识别，
+/// 不占 tag、不与 Feed 的 991/992 号 tag 冲突）。
+/// 视觉清单第 12 项：玻璃已撤（玻璃范围 Token 只允许栏/菜单，Toast 不在内），
+/// 改实色 surface3 底；文字仍走 ink（深浅两色下均可读）、字号与内边距不动；
+/// 容器不参与触摸（瞬时提示不应吞掉下方内容的点按）。注：2026-10-29 玻璃批
+/// 之前是实色 ink 底，本支未恢复 ink 底——动态 ink 在深色下近白，配 ink 文字
+/// 会看不清，surface3 是两色下都可读的实色兜底。
+private final class BearyToastView: BearyFloatingBar {
+
+    private let label = UILabel()
+    /// U9 动作入口：仅 actionTitle 与 action 双全时建钮；无动作时恒 nil，
+    /// 视图外观与约束与旧版逐项一致。
+    private var actionButton: UIButton?
+    private var actionHandler: (() -> Void)?
+    /// 是否带动作入口（opt-B19：无动作新条不得顶掉它）。
+    var hasActionEntry: Bool { actionButton != nil }
 
     init(message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         super.init(frame: .zero)
@@ -494,34 +524,13 @@ private final class BearyToastView: UIView {
         layer.cornerRadius = bounds.height / 2
         // 阴影在 bounds 外：clipsToBounds 会裁掉阴影，故不裁剪；label 内缩 18/10，无溢出。
         clipsToBounds = false
-        refreshLayeredShadow()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            shadowedHeight = 0
-            refreshLayeredShadow()
-        }
-    }
-
-    /// L1 影跟随：高变（多行／字号）时影形圆角随半高重 apply，
-    /// 宽变只跟 shadowPath；高不变不重建子层。
-    private var shadowedHeight: CGFloat = 0
-    private func refreshLayeredShadow() {
-        guard bounds.height > 0 else { return }
-        if bounds.height != shadowedHeight {
-            shadowedHeight = bounds.height
-            BearyShadow.applyL1(to: self, cornerRadius: bounds.height / 2)
-        } else {
-            BearyShadow.updateLayeredShadow(on: self)
-        }
+        refreshFloatingShadow()
     }
 }
 
 // MARK: - 发布后台化底部 pill（Threads Posting/Posted 同款位置）
 
-/// 发布后台化底部 pill：底贴底栏顶沿之上 12pt（固定常数 -76，见 show；
+/// 发布后台化底部 pill：底贴底栏顶沿之上 12pt（落点走 BearyToast.bottomConstant 并保留栏位，见 show；
 /// 栏藏起时 pill 仍悬在栏将回到的位置上方 12pt、不盖栏；找不到 Chrome
 /// 时回落安全区常数）、同 surface3 底、ink 字、14pt medium、10/18 内边距、
 /// 半高圆角、L1 三层影；宽度按内容定（2026-11-17，见 init 内 stack 约束）。
@@ -546,32 +555,15 @@ enum BearyPublishPill {
         let pill = BearyPublishPillView()
         container.addSubview(pill)
         container.bringSubviewToFront(pill)
-        // 2026-11-17 贴底栏修：pill 底贴底栏顶沿之上 12pt（底栏底边安全区 -6、
-        // 高 58、顶为 -64，故为 -76；与 BearyToast 仅底栏可见时的落点同值）。
-        // 之前锚 FAB 顶沿（首页/时间线非游客时），pill 底在安全区底之上 158pt，
-        // 比底栏顶高出 94pt、悬在中间。-76 是固定几何常数，不取决于 show 瞬间
-        // 的栏可见性——栏藏起时 pill 仍悬在栏将回到的位置上方 12pt，与 layout
-        // 锚点同效；找不到 Chrome 时仍回落旧常数（宿主不是 Chrome 容器时无栏可锚）。
-        // ＋钮相邻：右下 56 圆钮与 pill 同带，右内缩走 toast 同口径
-        // 避让（trailingInset），长失败文案左移／换行不压钮。
-        let bottomConstraint: NSLayoutConstraint
-        if BearyToast.publishPillTopAnchor(in: container) != nil {
-            bottomConstraint = pill.bottomAnchor.constraint(
-                equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: -76)
-        } else {
-            bottomConstraint = pill.bottomAnchor.constraint(
-                equalTo: container.safeAreaLayoutGuide.bottomAnchor,
-                constant: BearyToast.bottomConstant(for: container))
-        }
-        let trailing = BearyToast.trailingInset(for: container)
-        let center = pill.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        if trailing > 20 { center.priority = .defaultHigh }
-        NSLayoutConstraint.activate([
-            center,
-            pill.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
-            pill.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -trailing),
-            bottomConstraint,
-        ])
+        // 落点与 toast 同一函数（bottomConstant），reserveBottomBarSpace
+        // 保留栏位：栏藏起时仍按栏 layout 顶沿留位、悬在栏将回到的
+        // 位置上方 12pt，不落进底栏带（旧固定常数落点的语义，现按
+        // 实际栏几何算，底栏几何变时自动跟）；找不到 Chrome／栏未建
+        // 时回落 -32，与旧回落一致。＋钮相邻：右内缩走 installFloating
+        // 的 toast 同口径避让，长失败文案左移／换行不压钮。
+        pill.installFloating(in: container,
+                                 bottomConstant: BearyToast.bottomConstant(for: container,
+                                                                           reserveBottomBarSpace: true))
         UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
         if UIAccessibility.isReduceMotionEnabled {
             pill.alpha = 1
@@ -589,7 +581,7 @@ enum BearyPublishPill {
 /// 多篇并行时标题报篇数（「正在发布 N 篇」，见 setTitle），点按打开
 /// 发布中心的状态表（见 setTapHandler）；不设点按回调时沿用旧版
 /// 不参与触摸，不吞下方点按。
-final class BearyPublishPillView: UIView {
+final class BearyPublishPillView: BearyFloatingBar {
 
     private let label = UILabel()
     private let checkView = UIImageView()
@@ -673,27 +665,7 @@ final class BearyPublishPillView: UIView {
         fillView.layer.cornerRadius = 1
         clipsToBounds = false
         fillWidthConstraint?.constant = trackView.bounds.width * CGFloat(progress)
-        refreshLayeredShadow()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            shadowedHeight = 0
-            refreshLayeredShadow()
-        }
-    }
-
-    /// L1 影跟随：高变时影形圆角随半高重 apply，宽变只跟 shadowPath。
-    private var shadowedHeight: CGFloat = 0
-    private func refreshLayeredShadow() {
-        guard bounds.height > 0 else { return }
-        if bounds.height != shadowedHeight {
-            shadowedHeight = bounds.height
-            BearyShadow.applyL1(to: self, cornerRadius: bounds.height / 2)
-        } else {
-            BearyShadow.updateLayeredShadow(on: self)
-        }
+        refreshFloatingShadow()
     }
 
     /// 标题：单篇「正在发布…」，多篇「正在发布 N 篇」（发布中心在任务
@@ -823,22 +795,12 @@ final class BearyPublishPillView: UIView {
 /// 动作钮同 buttonCompactFont）、左右内边距 18、上下 compactInset；
 /// 撤销钮 44 热区由条高容纳（钮上下不出条），单行条高 44。
 /// 落点与 BearyToast 同款（见 bottomConstant），右端同避 ＋钮。
-final class BearyDeleteUndoBar: UIView {
+final class BearyDeleteUndoBar: BearyFloatingBar {
     /// 撤销保留时长（秒）：删除是整篇操作，5 秒够点、又不长占底部。
     static let undoSeconds: TimeInterval = 5
 
     private let messageLabel = UILabel()
     private let undoButton = UIButton(type: .system)
-    /// 底约束留引用：底位动作条被新动作条顶替时，撤销条按新条
-    /// 高度重排到它上方，不悬在旧偏移上与新条重叠。
-    private var bottomConstraint: NSLayoutConstraint?
-    /// 键盘避让（与 BearyToastView 同口径）：无键盘基线＋堆叠偏移，
-    /// 键盘升起时整摞一起上移，底位条不穿过撤销条、撤销条不被
-    /// 键盘盖住，收起落回基线不悬空。
-    fileprivate var baseBottomConstant: CGFloat = 0
-    private var stackOffset: CGFloat = 0
-    private weak var barContainer: UIView?
-    private var keyboardTopInContainer: CGFloat?
     private var dismissWorkItem: DispatchWorkItem?
     private var dismissed = false
     private var onUndo: (() -> Void)?
@@ -883,31 +845,15 @@ final class BearyDeleteUndoBar: UIView {
 
     required init?(coder: NSCoder) { return nil }
 
+    /// 多行时封顶圆角，避免整条变大胶囊；单行仍是半高药丸。
+    override var floatingCornerRadius: CGFloat {
+        min(bounds.height / 2, BearyCorners.single * 2)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 多行时封顶圆角，避免整条变大胶囊；单行仍是半高药丸。
-        layer.cornerRadius = min(bounds.height / 2, BearyCorners.single * 2)
-        refreshLayeredShadow()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            shadowedHeight = 0
-            refreshLayeredShadow()
-        }
-    }
-
-    /// L1 影跟随：高变时影形圆角随封顶半高重 apply，宽变只跟 shadowPath。
-    private var shadowedHeight: CGFloat = 0
-    private func refreshLayeredShadow() {
-        guard bounds.height > 0 else { return }
-        if bounds.height != shadowedHeight {
-            shadowedHeight = bounds.height
-            BearyShadow.applyL1(to: self, cornerRadius: min(bounds.height / 2, BearyCorners.single * 2))
-        } else {
-            BearyShadow.updateLayeredShadow(on: self)
-        }
+        layer.cornerRadius = floatingCornerRadius
+        refreshFloatingShadow()
     }
 
     /// 在容器底部弹出；同容器内旧的撤销条先撤掉（单槽）。
@@ -919,7 +865,7 @@ final class BearyDeleteUndoBar: UIView {
         // 动作条在上时新撤销条仍在下、动作条随新高上移，不压叠
         // 也不留旧撤销条的空档。
         let baseConstant = BearyToast.bottomConstant(for: container)
-        var slots: [(view: UIView?, sortBase: CGFloat)] = []
+        var slots: [(view: BearyFloatingBar?, sortBase: CGFloat)] = []
         var replacedUndo = false
         for old in container.subviews {
             if let oldBar = old as? BearyDeleteUndoBar {
@@ -942,20 +888,8 @@ final class BearyDeleteUndoBar: UIView {
         let bar = BearyDeleteUndoBar(message: message, undoTitle: undoTitle, onUndo: onUndo)
         container.addSubview(bar)
         container.bringSubviewToFront(bar)
-        let trailing = BearyToast.trailingInset(for: container)
-        let center = bar.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        if trailing > 20 { center.priority = .defaultHigh }
-        let bottom = bar.bottomAnchor.constraint(
-            equalTo: container.safeAreaLayoutGuide.bottomAnchor,
-            constant: baseConstant)
-        bar.bottomConstraint = bottom
-        NSLayoutConstraint.activate([
-            center,
-            bar.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
-            bar.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -trailing),
-            bottom,
-        ])
-        bar.bindKeyboardAvoidance(container: container, stackOffset: 0)
+        let bottom = bar.installFloating(in: container, bottomConstant: baseConstant)
+        bar.bindKeyboardAvoidance(bottomConstraint: bottom, container: container)
         BearyToast.restack(slots: slots, newView: bar, in: container, baseConstant: baseConstant)
         bar.scheduleAutoDismiss()
         // 审查批2-35：读屏播报删除结果（撤销钮随后可达）；拼动作名，
@@ -971,95 +905,6 @@ final class BearyDeleteUndoBar: UIView {
                 bar.alpha = 1
             }
         }
-    }
-
-    /// 整摞重排赋值：基线改到槽位落点，堆叠
-    /// 偏移同步换新条高＋8，键盘态随即按新基线重算。
-    fileprivate func moveBottom(toConstant constant: CGFloat, stackOffset: CGFloat) {
-        baseBottomConstant = constant
-        self.stackOffset = stackOffset
-        applyKeyboardAvoidance()
-    }
-
-    /// 接线：存基线与堆叠偏移，读一次键盘当前态（键盘可能先于
-    /// 撤销条升起，通知不会重播），随后用键盘通知跟随。
-    private func bindKeyboardAvoidance(container: UIView, stackOffset: CGFloat) {
-        baseBottomConstant = bottomConstraint?.constant ?? 0
-        self.stackOffset = stackOffset
-        barContainer = container
-        let guideFrame = container.keyboardLayoutGuide.layoutFrame
-        keyboardTopInContainer = guideFrame.height > 0 ? guideFrame.minY : nil
-        applyKeyboardAvoidance()
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(keyboardDidChange(_:)),
-                           name: UIResponder.keyboardWillShowNotification, object: nil)
-        center.addObserver(self, selector: #selector(keyboardDidChange(_:)),
-                           name: UIResponder.keyboardWillHideNotification, object: nil)
-        center.addObserver(self, selector: #selector(keyboardDidChange(_:)),
-                           name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func keyboardDidChange(_ notification: Notification) {
-        guard let container = barContainer, superview != nil else { return }
-        if notification.name == UIResponder.keyboardWillHideNotification {
-            keyboardTopInContainer = nil
-        } else if let frameValue = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
-            let inContainer = container.convert(frameValue.cgRectValue, from: nil)
-            let bounds = container.bounds
-            // 只认贴底键盘（与 BearyToastView 同判据）。
-            if inContainer.minY < bounds.maxY - 1, inContainer.maxY >= bounds.maxY - 1,
-               inContainer.intersects(bounds) {
-                keyboardTopInContainer = inContainer.minY
-            } else {
-                keyboardTopInContainer = nil
-            }
-        }
-        var duration: TimeInterval = 0.25
-        var curveRaw: UInt = 0
-        if let userInfo = notification.userInfo {
-            if let d = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double {
-                duration = d
-            }
-            if let c = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber {
-                curveRaw = c.uintValue
-            }
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            applyKeyboardAvoidance()
-            container.layoutIfNeeded()
-        } else {
-            // 与 BearyToastView 同法：布局一次落到目标，视觉过渡只用
-            // transform，与键盘同速同曲线，整摞保持 8 间距一起移，
-            // 不连带容器里其他待布局变化一起动。
-            let hadFrame = frame.height > 0
-            let oldVisualY = layer.presentation()?.frame.minY ?? frame.minY
-            applyKeyboardAvoidance()
-            container.layoutIfNeeded()
-            guard hadFrame else { return }
-            let dy = oldVisualY - frame.minY
-            guard dy != 0 else { return }
-            transform = CGAffineTransform(translationX: 0, y: dy)
-            let options = UIView.AnimationOptions(rawValue: curveRaw << 16)
-            UIView.animate(withDuration: duration, delay: 0,
-                           options: [options, .beginFromCurrentState], animations: { [weak self] in
-                self?.transform = .identity
-            })
-        }
-    }
-
-    /// 落点 = min(基线, 键盘顶之上 12pt 再减堆叠偏移)，与 toast 同式。
-    private func applyKeyboardAvoidance() {
-        guard let container = barContainer, let constraint = bottomConstraint else { return }
-        var constant = baseBottomConstant
-        if let top = keyboardTopInContainer {
-            let safeBottomY = container.bounds.height - container.safeAreaInsets.bottom
-            constant = min(constant, top - 12 - safeBottomY - stackOffset)
-        }
-        constraint.constant = constant
     }
 
     @objc private func undoTapped() {
