@@ -1,4 +1,5 @@
 import UIKit
+import WidgetKit
 
 // ===== 设置页重组（2026-11-19 Li 定版，七组）：新偏好集中存放 =====
 // 铁律：新功能都要真功能，不能写死假值。本文件只存偏好键与读取口径，
@@ -196,9 +197,17 @@ enum BearyAppLanguage {
     /// 切语言：写档 → 换 Bundle.main 的类（只换一次）→ 发广播重建根界面。
     /// Bundle.main 的类只在首次调用时换（object_setClass 重复调用无害，
     /// 但只换一次更稳）；已换过类时只更新 forcedBundle 的读取（读 mode 实时算）。
+    /// 小组件进程读不到主 App 的 UserDefaults，语言档同步写一份到
+    /// App Group，小组件按同一档强制语言（05 主要 5）。
+    static func syncModeToWidget() {
+        UserDefaults(suiteName: "group.com.teddyhn.beary")?.set(mode.rawValue, forKey: key)
+    }
+
     static func setMode(_ newMode: Mode) {
         guard newMode != mode else { return }
         UserDefaults.standard.set(newMode.rawValue, forKey: key)
+        syncModeToWidget()
+        WidgetCenter.shared.reloadAllTimelines()
         BearySettingsSync.shared.noteLocalChange(key: key)
         installBundleOverrideIfNeeded()
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
@@ -207,6 +216,7 @@ enum BearyAppLanguage {
     private static var bundleOverrideInstalled = false
 
     static func installBundleOverrideIfNeeded() {
+        syncModeToWidget()
         guard !bundleOverrideInstalled else { return }
         bundleOverrideInstalled = true
         object_setClass(Bundle.main, BearyLanguageBundle.self)
