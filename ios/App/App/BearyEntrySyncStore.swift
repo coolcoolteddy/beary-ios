@@ -647,8 +647,19 @@ enum BearyEntrySyncStore {
         // 记忆/搜索里全看不到——本地桶每次写盘成功后全量重扫对齐标记
         // （存量数据下一次任意 saveDay 即恢复可读；不走增量计数，免
         // 跨日重复 id 等情形下计数漂移后无人重写），口径见 heal 函数。
+        // 增量化（10 主要 1）：该日 id 集与无 id 篇数未变且标记
+        // 已在时，全库去重总数必然不变，跳过全量重扫解码；
+        // 新增/删除/挪日/标记缺失才全扫自愈。
+        let oldIds = Set((oldEntries ?? []).compactMap { $0.id })
+        let newIds = Set(resolved.compactMap { $0.id })
+        let oldNilCount = (oldEntries ?? []).filter { $0.id == nil }.count
+        let newNilCount = resolved.filter { $0.id == nil }.count
+        if oldEntries == nil || oldIds != newIds
+            || oldNilCount != newNilCount
+            || loadCompletion(accountId: accountId) == nil {
+            healLocalBucketCompletion(accountId: accountId)
+        }
         _ = oldCount
-        healLocalBucketCompletion(accountId: accountId)
         // 语音删除传播落点：写盘成功后删本地语音库里该篇文件
         // （按约定在此按路径删，不引 BearyVoiceStore——它不在
         // 测试 target，见 mergeLocalVoiceSidecars 同款口径）。
