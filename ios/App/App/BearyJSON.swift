@@ -238,3 +238,60 @@ enum BearyStoreSchema {
         }
     }
 }
+
+/// ISO8601 与数字格式化共享入口：同配置的 formatter 只剩一处说了算。
+///
+/// 放本文件的原因同 BearyJSON：BearyAPIMCP／BearyDiaryImportDesensitize／
+/// BearyLANDiscovery 同时编进 BearyCoreTests，共享入口须在双 target 文件里，
+/// 不新造文件免 pbxproj。每次调用现构造 formatter（与原各处相同），
+/// locale 等默认配置按调用时刻取，不缓存、不改行为。
+///
+/// 未收进来的两处配置不同、各自保留：BearyAccountingParser.formatCents
+/// 写死 groupingSeparator ","；年报 CountUpAnimator 写死 locale en_US
+/// 且已是类内 static 共享。
+enum BearyFormatters {
+    /// ISO8601 解析（withInternetDateTime）：fractionalSeconds 为真时
+    /// 先试带小数秒、再试不带（原 MCP parseTime／导入 parseImportDate
+    /// 两处同序）；为假时只试不带。
+    static func iso8601Date(from text: String, fractionalSeconds: Bool) -> Date? {
+        if fractionalSeconds {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = formatter.date(from: text) { return date }
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+
+    /// ISO8601 解析（默认配置、不设 formatOptions）：原局域网
+    /// expires_at 解码就是裸默认 formatter，照原样保留，不与
+    /// withInternetDateTime 版合并论证等价。
+    static func iso8601DefaultDate(from text: String) -> Date? {
+        ISO8601DateFormatter().date(from: text)
+    }
+
+    /// ISO8601 字符串（默认配置）：导出 exported_at 与恢复诊断时间共用。
+    static func iso8601String(from date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+
+    /// 千分位整数（decimal、locale 默认）：个人页字数与回顾字数共用。
+    /// 回 Optional，失败回退文案仍由调用方决定。
+    static func decimalString(_ value: Int) -> String? {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: value))
+    }
+
+    /// 一位小数（decimal、min/maxFractionDigits 均为 1、locale 默认）：
+    /// 年报／回顾／Plus 永久档年数共用。回 Optional，各处原回退
+    /// （%.1f／"\(value)"／localizedString）保留在调用方。
+    static func oneDecimalString(_ value: Double) -> String? {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 1
+        formatter.maximumFractionDigits = 1
+        return formatter.string(from: NSNumber(value: value))
+    }
+}

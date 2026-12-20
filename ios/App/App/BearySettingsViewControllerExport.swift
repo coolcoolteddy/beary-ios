@@ -671,7 +671,7 @@ extension BearySettingsViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             var data: [String: Any] = [:]
-            data["exported_at"] = ISO8601DateFormatter().string(from: Date())
+            data["exported_at"] = BearyFormatters.iso8601String(from: Date())
             // 专家审查19：导出包带格式版本，跨大版本/降级导入可识别（旧包无此键按 v0）。
             // v2（Li 2026-12-19 导出所有东西都含）：顶层新增评论／快照／
             // 日记本／收藏四类集合，导入按原 id 映射恢复。

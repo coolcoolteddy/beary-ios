@@ -1703,6 +1703,8 @@ private final class CountUpAnimator {
     private let duration: TimeInterval
     private var displayLink: CADisplayLink?
     private var startTime: CFTimeInterval = 0
+    // 不走 BearyFormatters：此处写死 en_US 分组，与默认 locale 版不等价；
+    // 已是类内 static 共享，保留原样。
     private static let formatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US")
@@ -5593,11 +5595,7 @@ private extension BearyAnnualReportViewController {
 
     /// 一位小数（locale 小数点／分组，走 NumberFormatter 不走 %.1f 写死）。
     func oneDecimalString(_ value: Double) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 1
-        formatter.maximumFractionDigits = 1
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.1f", value)
+        BearyFormatters.oneDecimalString(value) ?? String(format: "%.1f", value)
     }
 
     /// 趣味句行：小橙点＋深橙一句（深夜页浅橙）；橙点装饰不读屏，
