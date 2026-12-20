@@ -195,7 +195,10 @@ extension BearyTrashViewController {
                         BearyImageLoader.shared.evictEntryImages(keys: trashValue.imageKeys ?? [])
                         // 文件附件：彻底删除成功即清该篇的附件 sidecar 整目录
                         //（恢复不删，只清彻底删除；账号用草稿桶的当前账号，与附件落盘桶一致）。
-                        BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: identifier, accountId: BearyDraftStore.currentAccountId)
+                        // 附件桶用 purge 桶 uid（游客 -1）：传当前账号
+                        // id 时游客为 nil、附件目录函数无操作，游客
+                        // 彻底删除附件实际不删（2026-12-20 严重1）。
+                        BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: identifier, accountId: requestAccountId ?? SessionManager.localAccountId)
                         self.removeRow(identifier: identifier)
                         // 防回插 + 后台落盘：口径与恢复成功处完全一致
                         // （主线程先记已移除 id，再走同步串行后台队列清桶）。
@@ -224,7 +227,7 @@ extension BearyTrashViewController {
             let purgeAccountId = requestAccountId ?? SessionManager.localAccountId
             let propagatePurge = !trashValue.isDeviceOnly && !trashValue.isLocalOrigin
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: purgeAccountId) {
-                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, entryId: identifier)
+                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, entryId: identifier, localOnly: !propagatePurge)
                 DispatchQueue.main.async {
                     if ok {
                         BearyTombstonePropagation.notePurged(entryId: identifier, accountId: purgeAccountId, propagate: propagatePurge)
@@ -407,12 +410,19 @@ extension BearyTrashViewController {
         for item in fakeItems {
             BearyDevPreviewState.trashFakeRemovedIds.insert(item.id)
         }
-        let attachmentAccountId = BearyDraftStore.currentAccountId
+        // 附件桶用回收站桶 uid（游客 -1），不用当前账号 id：
+        // 游客时后者为 nil、附件实际删不掉（严重1）。
+        let attachmentAccountId = accountId
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
             var succeeded: [TrashItem] = []
             var failedCount = 0
             for item in realItems {
-                if BearyTombstonePropagation.writePurge(accountId: accountId, entryId: item.id) {
+                // 逐篇按标记定性：只留本机／本地独有篇墓碑
+                // local-only 永不外发（此前整批默认 syncable，
+                // 一键清空把只留本机篇墓碑发进同步集，严重1）。
+                if BearyTombstonePropagation.writePurge(
+                    accountId: accountId, entryId: item.id,
+                    localOnly: item.isDeviceOnly || item.isLocalOrigin) {
                     succeeded.append(item)
                 } else {
                     failedCount += 1

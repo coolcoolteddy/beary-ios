@@ -143,10 +143,29 @@ extension BearyTrashViewController {
                         return hasExpiredPlus || (item.daysLeft ?? 0) > BearyPlusGate.freeTrashRetentionDays
                     }
                     : []
-                let localItems = BearyTrashSyncStore.purgeExpiredLocalItems(
+                // 到期清理走共享收尾（记墓碑＋删附件，与手动
+                // 彻底删除同路，2026-12-20 严重1）；此前只摘
+                // 条目，附件目录残留后转入同步集外发。
+                let expiryResult = BearyTombstonePropagation.purgeExpiredTrash(
                     accountId: uid, retentionDays: retentionDays,
                     deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
                     protectedIds: Set(protectedItems.map { $0.id }))
+                let localItems = expiryResult?.kept
+                if let purged = expiryResult?.purged, !purged.isEmpty {
+                    DispatchQueue.main.async {
+                        for item in purged {
+                            BearyImageLoader.shared.evictEntryImages(
+                                keys: (item.imageKeys ?? [])
+                                    + (item.entrySnapshot?.images ?? []))
+                        }
+                        if purged.contains(where: {
+                            !$0.isDeviceOnly && !$0.isLocalOrigin
+                        }) {
+                            BearyTombstonePropagation
+                                .propagatePending(accountId: uid)
+                        }
+                    }
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.trashBucketLoading = false

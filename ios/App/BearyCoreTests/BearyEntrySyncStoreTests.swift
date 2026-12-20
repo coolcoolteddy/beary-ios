@@ -1255,4 +1255,36 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             into: [], guest: [guestLeftover, sample])
         XCTAssertEqual(guestOnly.map({ $0.id }), ["g1"])
     }
+
+    // MARK: - 到期判定（2026-12-20 严重1 共享谓词）
+
+    func testExpiredLocalItemPredicate() {
+        let dayMs = 24 * 3600 * 1000
+        let deletedAt = 1735689600000
+        var deviceOnly = TrashItem(id: "d1", content: nil, createdAt: nil, publishAt: nil, deletedAt: deletedAt, daysLeft: 30)
+        deviceOnly.isDeviceOnly = true
+        let ordinary = TrashItem(id: "o1", content: nil, createdAt: nil, publishAt: nil, deletedAt: deletedAt, daysLeft: 30)
+        let noDate = TrashItem(id: "n1", content: nil, createdAt: nil, publishAt: nil, deletedAt: nil, daysLeft: 30)
+        // 满 30 天整即到期（与倒计时还剩 0 天同界）。
+        XCTAssertTrue(BearyTrashSyncStore.isExpiredLocalItem(
+            deviceOnly, retentionDays: 30, deviceOnlyOnly: true,
+            nowMs: deletedAt + 30 * dayMs))
+        XCTAssertFalse(BearyTrashSyncStore.isExpiredLocalItem(
+            deviceOnly, retentionDays: 30, deviceOnlyOnly: true,
+            nowMs: deletedAt + 30 * dayMs - 1))
+        // 登录桶只清只留本机/本地独有，普通篇不动；游客整桶清。
+        XCTAssertFalse(BearyTrashSyncStore.isExpiredLocalItem(
+            ordinary, retentionDays: 30, deviceOnlyOnly: true,
+            nowMs: deletedAt + 31 * dayMs))
+        XCTAssertTrue(BearyTrashSyncStore.isExpiredLocalItem(
+            ordinary, retentionDays: 30, deviceOnlyOnly: false,
+            nowMs: deletedAt + 31 * dayMs))
+        // 降档保护与无 deletedAt 永不清。
+        XCTAssertFalse(BearyTrashSyncStore.isExpiredLocalItem(
+            deviceOnly, retentionDays: 30, deviceOnlyOnly: true,
+            nowMs: deletedAt + 31 * dayMs, protectedIds: ["d1"]))
+        XCTAssertFalse(BearyTrashSyncStore.isExpiredLocalItem(
+            noDate, retentionDays: 30, deviceOnlyOnly: false,
+            nowMs: deletedAt + 365 * dayMs))
+    }
 }

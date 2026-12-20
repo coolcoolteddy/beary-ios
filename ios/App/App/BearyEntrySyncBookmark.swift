@@ -79,8 +79,15 @@ extension BearyEntrySync {
     /// 不出回 nil：隐私过滤失败关闭，调用方整腿/整请求
     /// 放弃，绝不以空排除集放行外发或入站。
     static func attachmentExcludedEntryIds(accountId: Int) -> Set<String>? {
-        guard let entries = BearyEntrySyncStore
+        // 日文件损坏/缺篇时可读子集会漏掉只留本机篇、附件
+        // fail-open 外发（2026-12-20 严重1）：存档不完整
+        // 直接回 nil 整腿停外发，不拿子集算排除集。
+        guard !BearyEntrySyncStore.hasUnreadableLocalArchive(
+                accountId: accountId),
+              let entries = BearyEntrySyncStore
                 .loadReadableEntries(accountId: accountId),
+              BearyEntrySyncStore.loadCompletion(accountId: accountId)
+                .map({ entries.count >= $0.entryCount }) ?? false,
               let trash = BearyTrashSyncStore
                 .loadAll(accountId: accountId) else { return nil }
         var excluded = BearyTombstoneStore.ids(.purge, accountId: accountId)
