@@ -291,4 +291,6 @@
 "annual_report.plus_locked_more_streak":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Streaks"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"连续记录"}}}},
 "annual_report.plus_locked_more_trivia":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trivia"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"冷知识"}}}},
 "year_review.fancy.plus_locked_more":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"More ahead: writing rhythm, late nights, seasonal words, and more"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"后面还有写字的节奏、深夜、四季的词等"}}}},
-"announcement.action.open_link":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Open Link"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开链接"}}}}},"version":"1.0"}
+"announcement.action.open_link":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Open Link"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开链接"}}}},
+"settings.share_beary.message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary Diary — keep your days here."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 日记——把日子留在这里。"}}}},
+"settings.share_beary.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Beary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享 Beary"}}}}},"version":"1.0"}

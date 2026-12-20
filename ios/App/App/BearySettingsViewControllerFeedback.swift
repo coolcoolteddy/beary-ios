@@ -33,10 +33,15 @@ extension BearySettingsViewController {
         let wishButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("wishwall.title", comment: "") + " · " + NSLocalizedString("wishwall.subtitle", comment: ""), target: self, action: #selector(openWishWallPage))
         let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: ""), iconName: "icon_help", showChevron: true)
         let faqButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.faq.title", comment: ""), target: self, action: #selector(openFAQPage))
+        // 分享 Beary（D27）：官方包 icon_share 与年度报告／反馈日志分享同义，不撞义；
+        // 点按开系统分享面板（非进子页），故不带行尾箭头，与开发者模式行同口径。
+        let shareContent = makeRow(title: NSLocalizedString("settings.share_beary.title", comment: ""), iconName: "icon_share")
+        let shareButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.share_beary.title", comment: ""), target: self, action: #selector(shareBearyTapped(_:)))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
             makeSettingsTappableRow(content: wishContent, button: wishButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
+            makeSettingsTappableRow(content: shareContent, button: shareButton),
         ])
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 组底折叠：诊断记录开关／诊断日志查看／开发者模式。
@@ -88,6 +93,14 @@ extension BearySettingsViewController {
     /// 常见问题子页（子页壳自带全屏 modal + fadeRise；经 presentSettingsPage 走 EdgeDismiss）。
     @objc func openFAQPage() {
         presentSettingsPage(BearyFAQViewController())
+    }
+
+    /// 分享 Beary：系统分享面板带品牌句＋公测链接（无邀请奖励）；
+    /// 上架后把链接换成商店链接。呈现走 BearyShareSheet（iPad 锚点同年度报告）。
+    @objc func shareBearyTapped(_ sender: UIButton) {
+        guard let url = URL(string: "https://testflight.apple.com/join/CWkN8XuW") else { return }
+        let activity = UIActivityViewController(activityItems: [NSLocalizedString("settings.share_beary.message", comment: ""), url], applicationActivities: nil)
+        BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
     }
 
     @objc func editProfileTapped() {
