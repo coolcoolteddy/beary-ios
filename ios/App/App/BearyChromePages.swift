@@ -568,6 +568,9 @@ extension BearyChromeViewController {
                 BearyTombstonePropagation.noteDeleted(entryId: entryId, accountId: accountId, propagate: propagate)
                 BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [], videoKey: entry.videoKey, posterKey: entry.videoPosterKey)
                 BearySoundPlayer.play(.deleteSwoosh)
+                // 菜单删除确认落地 light（2026-12-20 Li 批准，不用 success 档）：
+                // 墓碑落盘成功才震，失败回滚只 toast 不震。
+                BearyHaptics.press()
                 BearyDiaryCardCell.invalidateQuote(id: entryId)
                 BearyDetailCache.invalidate(bucket: deleteBucket, entryId: entryId)
                 BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)

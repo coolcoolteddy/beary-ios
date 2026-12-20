@@ -6,12 +6,15 @@ import UniformTypeIdentifiers
 
 // MARK: - 振动（Li 2026-10-26 批准三件套；2026-12-13 定设置加振动开关）
 // 分档清单（2026-12-13 与 Muse 讨论定，22:26 Li 定再多来点不要太多）：
-// selection 给多选勾选/底栏切段/负一屏交互落位/收藏切换；medium 给
-// 长按进多选（原直调生成器绕过开关，本次收编门控，强度不变）；
-// light 给按压确认/左滑删除；success 给保存发布等成功确认；warning 给
-// 拒绝/校验失败/删除确认（删除流程只震一次，不双震）；失败不另设
-// error 档。置顶等 #3417 四处路径落地后再接成功分支；日历选日/标签与
-// 日记本切换/弹窗出现/普通点按导航滚动不震。
+// selection 给多选勾选/底栏切段/负一屏交互落位/收藏切换/置顶与取消
+// 置顶落地/小熊回应选定与取消/批量操作完成/应用锁解锁成功/主动下拉
+// 同步真完成（2026-12-20 Li 批准补七处）；medium 给长按进多选（原直调
+// 生成器绕过开关，本次收编门控，强度不变）；light 给按压确认/左滑删除/
+// 菜单与批量删除确认落地（不用 success 档，批量删除在 finish 以 light
+// 代 selection）；success 给保存发布等成功确认；warning 给拒绝/校验
+// 失败/置顶达上限/批量操作失败；失败不另设 error 档。一动作一震不叠震：
+// 自动同步完成/解锁失败/删除失败回滚不震；日历选日/标签与日记本切换/
+// 弹窗出现/普通点按导航滚动不震。
 // 开关默认开、关全关（prepare 一并门控）；系统触感关时系统自动不震；
 // 不拿减动效门控（两者不是一回事）。
 enum BearyHaptics {
@@ -28,7 +31,8 @@ enum BearyHaptics {
         if selectionGenerator == nil { selectionGenerator = UISelectionFeedbackGenerator() }
         return selectionGenerator!
     }
-    /// 多选勾选/取消勾选、底栏切段、负一屏交互落位、收藏切换（最轻一档）。
+    /// 多选勾选/取消勾选、底栏切段、负一屏交互落位、收藏切换、置顶落地、
+    /// 小熊回应、批量完成、解锁成功、主动下拉同步完成（最轻一档）。
     static func selection() {
         guard isEnabled else { return }
         selectionGen().selectionChanged()
@@ -67,6 +71,7 @@ enum BearyHaptics {
         light().impactOccurred()
     }
     /// 通用按压轻震（80 包 W6 全量推广）：与点赞 tap 同款 .light，不自创档位；
+    /// 菜单/批量删除确认落地同走此档（不用 success）。
     /// 不拿减动效门控（见本 enum 头注释：震动与减动效不是一回事）。
     static func press() {
         guard isEnabled else { return }
@@ -79,7 +84,7 @@ enum BearyHaptics {
         guard isEnabled else { return }
         notification().notificationOccurred(.success)
     }
-    /// 拒绝：摇头 + toast 的主要拒绝路径上。
+    /// 拒绝：摇头 + toast 的主要拒绝路径上；置顶达上限、批量失败同档。
     static func rejectionWarning() {
         guard isEnabled else { return }
         notification().notificationOccurred(.warning)

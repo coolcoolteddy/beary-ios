@@ -825,6 +825,8 @@ final class BearyTagEntriesViewController: UIViewController {
         if entry.isPinned {
             performPinToggle(entry: entry, pinning: false)
         } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: entries) {
+            // 置顶达上限 warning（时间线同口径）：与上限 toast 同发，只震一次。
+            BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
             performPinToggle(entry: entry, pinning: true)
@@ -847,6 +849,9 @@ final class BearyTagEntriesViewController: UIViewController {
         if !BearyDiaryPin.needsServer(entry) {
             pinBusyIds.remove(entryId)
             BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+            // 置顶/取消落地 selection（与收藏同档，时间线同口径）：四路终态
+            // 各震一次，失败回滚不震。
+            BearyHaptics.selection()
             didChangeEntries = true
             return
         }
@@ -854,6 +859,7 @@ final class BearyTagEntriesViewController: UIViewController {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
             pinBusyIds.remove(entryId)
             BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+            BearyHaptics.selection()
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
             return
         }
@@ -869,12 +875,14 @@ final class BearyTagEntriesViewController: UIViewController {
                     if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
                     self.updatePinLocally(entry: updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                    BearyHaptics.selection()
                     self.didChangeEntries = true
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
                         // 联网后补发最后一次。
                         BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+                        BearyHaptics.selection()
                         BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
                     } else {
                         self.updatePinLocally(entry: originalTarget)
@@ -896,6 +904,7 @@ final class BearyTagEntriesViewController: UIViewController {
                                     updated.pinnedAt = server.pinnedAt
                                     self.updatePinLocally(entry: updated)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    BearyHaptics.selection()
                                     self.didChangeEntries = true
                                 } else {
                                     self.updatePinLocally(entry: originalTarget)

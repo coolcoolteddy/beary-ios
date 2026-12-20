@@ -69,6 +69,8 @@ extension BearyDetailViewController {
         entry = updated
         renderEmotes(animateChip: true)
         BearyBearResponse.persist(entry: updated)
+        // 小熊回应选定/取消 selection（时间线同口径）：本地落地后震，回滚不补震。
+        BearyHaptics.selection()
         BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
             // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
             // 回滚到服务端确认态（见 BearyBearResponse.submit）；

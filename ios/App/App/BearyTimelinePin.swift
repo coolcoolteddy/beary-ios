@@ -23,6 +23,8 @@ extension BearyTimelineViewController {
         if entry.isPinned {
             performPinToggle(entry: entry, pinning: false)
         } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: allPinEntries) {
+            // 置顶达上限 warning（2026-12-20 Li 批准）：与上限 toast 同发，只震一次。
+            BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
             performPinToggle(entry: entry, pinning: true)
@@ -46,6 +48,9 @@ extension BearyTimelineViewController {
             // updatePinInModels 内统一做。
             pinBusy = false
             BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+            // 置顶/取消落地 selection（与收藏同档，2026-12-20 Li 批准）：
+            // 本地落地/离线排队/回包成功/复核保留四路终态各震一次，失败回滚不震。
+            BearyHaptics.selection()
             return
         }
         if BearyConnectivity.isOffline {
@@ -53,6 +58,7 @@ extension BearyTimelineViewController {
             // pinBusy 复位，否则置顶钮永久卡住。
             pinBusy = false
             BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+            BearyHaptics.selection()
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
             return
         }
@@ -68,11 +74,13 @@ extension BearyTimelineViewController {
                     if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
                     strongSelf.updatePinInModels(entry: updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                    BearyHaptics.selection()
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
                         // 联网后补发最后一次。
                         BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+                        BearyHaptics.selection()
                         BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
                     } else {
                         strongSelf.updatePinInModels(entry: originalTarget)
@@ -95,6 +103,7 @@ extension BearyTimelineViewController {
                                     updated.pinnedAt = server.pinnedAt
                                     strongSelf.updatePinInModels(entry: updated)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    BearyHaptics.selection()
                                     // 复核成功即静默保留成功态（审阅 #6「不提示」）：
                                     // 成功 toast 是正常回包路径的反馈，复核路径不补。
                                 } else {

@@ -1012,8 +1012,10 @@ extension BearyTimelineViewController {
             return
         }
         pullSyncRefreshing = true
-        SceneDelegate.chrome?.beginPullSyncSeam()
-        if TapThrottle.isThrottled(since: lastTimelineFirstPageSuccessAt, interval: 5), !timelineEntries.isEmpty {
+        // 节流假完成不算真同步：willSync 为 false 时完成不震（见缝线侧标记）。
+        let throttled = TapThrottle.isThrottled(since: lastTimelineFirstPageSuccessAt, interval: 5) && !timelineEntries.isEmpty
+        SceneDelegate.chrome?.beginPullSyncSeam(willSync: !throttled)
+        if throttled {
             endCustomPullRefresh()
             return
         }

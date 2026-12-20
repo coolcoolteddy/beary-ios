@@ -572,6 +572,7 @@ extension BearyChromeViewController {
             cancelSyncSeamDelay()
             clearSyncSeamWaitingNetwork()
             syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
             hideSyncSeam(seam)
             return
         }
@@ -585,6 +586,8 @@ extension BearyChromeViewController {
                 // 缝线原地切同步中不等 2.5 秒。
                 cancelSyncSeamDelay()
                 syncSeamShownSyncing = false
+                // 中途断网清待震标记：联网后自动续跑完成不震。
+                syncSeamManualPullHapticPending = false
                 showSyncSeamOffline(seam)
                 return
             }
@@ -624,6 +627,12 @@ extension BearyChromeViewController {
             cancelSyncSeamDelay()
             if syncSeamShownSyncing {
                 syncSeamShownSyncing = false
+                // 主动下拉真同步完成 selection 一次（标记消费即清，自动同步
+                // 未置标记不震）；finishPullSyncSeam 已消费时此处无标记不叠震。
+                if syncSeamManualPullHapticPending {
+                    syncSeamManualPullHapticPending = false
+                    BearyHaptics.selection()
+                }
                 // 最短显示（流程规格）：「同步中…」至少展示 800ms，
                 // 2.6 秒完成也不立刻闪变成「已同步」；满后橙墨没
                 // 画满再 .35 秒补满，足额停留 0.9 秒淡出。
@@ -674,12 +683,16 @@ extension BearyChromeViewController {
             clearSyncSeamWaitingNetwork()
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
             showSyncSeam(seam, kind: .failed,
                          text: NSLocalizedString("settings.sync_seam.failed_retry", comment: ""))
         case .usingLocal:
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
+            // 非纯本地路落到待同步终态不算真完成，清标记；纯本地终态留给
+            // finishPullSyncSeam 消费（下拉刷新本身已完成）。
             if sync.currentRoadKind != .local {
+                syncSeamManualPullHapticPending = false
                 if syncSeamOffline {
                     clearSyncSeamWaitingNetwork()
                     showSyncSeamOffline(seam)
@@ -986,11 +999,14 @@ extension BearyChromeViewController {
     }
 
     /// 下拉过阈值松手：进入同步中态，橙墨从当前进度续画。
-    func beginPullSyncSeam() {
+    /// willSync 为 false 是时间线节流假完成（未真发 syncNow），完成不震。
+    func beginPullSyncSeam(willSync: Bool = true) {
         guard let seam = syncSeamView else { return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         seam.springBackPullMorph()
+        // 真发起同步才置待完成震标记；无网络不冒充同步中、也不置标记。
+        syncSeamManualPullHapticPending = willSync && !syncSeamOffline
         if syncSeamOffline {
             // 无网络下拉松手回「当前无网络」（Li 2026-12-19），
             // 不冒充同步中。
@@ -1018,18 +1034,26 @@ extension BearyChromeViewController {
             return
         }
         if syncSeamOffline, state != .failed {
-            // 无网络收尾回「当前无网络」，不画已同步停留。
+            // 无网络收尾回「当前无网络」，不画已同步停留，也不震完成。
             syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
             refreshSyncSeam()
             return
         }
         if state == .failed
             || (state == .usingLocal && BearyEntrySync.shared.currentRoadKind != .local) {
             syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
             refreshSyncSeam()
             return
         }
         syncSeamShownSyncing = false
+        // 已同步/纯本地终态：主动下拉真完成 selection 一次（同步还在跑时
+        // 上面已交状态机，标记留到 refreshSyncSeam 已同步支消费，不叠震）。
+        if syncSeamManualPullHapticPending {
+            syncSeamManualPullHapticPending = false
+            BearyHaptics.selection()
+        }
         showSyncSeam(seam, kind: .synced, text: BearySyncState.synced.displayText)
         cancelSyncSeamLinger()
         let linger = DispatchWorkItem { [weak self] in
