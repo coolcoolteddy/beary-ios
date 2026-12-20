@@ -157,21 +157,12 @@ final class BearyAccountVault {
         }
         guard let data = try? JSONEncoder().encode(stored) else { return false }
         let name = accountName(for: userId)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: name,
-        ]
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let addStatus = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        let addStatus = BearyKeychain.add(data, service: service, account: name)
         if addStatus == errSecSuccess {
             return true
         }
         if addStatus == errSecDuplicateItem {
-            return SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess
+            return BearyKeychain.update(data, service: service, account: name) == errSecSuccess
         }
         return false
     }
@@ -189,28 +180,17 @@ final class BearyAccountVault {
         guard var stored = load(userId: userId) else { return false }
         stored.unrecoverable = true
         guard let data = try? JSONEncoder().encode(stored) else { return false }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountName(for: userId),
-        ]
-        if SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess {
+        if BearyKeychain.update(data, service: service,
+                                account: accountName(for: userId),
+                                refreshAccessible: false) == errSecSuccess {
             return true
         }
         return false
     }
 
     func load(userId: Int) -> BearyStoredAccount? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountName(for: userId),
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
+        guard let data = BearyKeychain.data(service: service,
+                                            account: accountName(for: userId)),
               let stored = try? JSONDecoder().decode(BearyStoredAccount.self, from: data) else {
             return nil
         }
@@ -231,24 +211,10 @@ final class BearyAccountVault {
 
     /// 库内全部账号项（按首次保存顺序），仅供 loadSingle 与换号清理内部用。
     private func storedAccounts() -> [BearyStoredAccount] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecReturnAttributes as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var items: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
-              let list = items as? [[String: Any]] else {
-            return []
-        }
         var accounts: [BearyStoredAccount] = []
-        for item in list {
-            guard let name = item[kSecAttrAccount as String] as? String,
-                  userId(from: name) != nil,
-                  let data = item[kSecValueData as String] as? Data,
-                  let stored = try? JSONDecoder().decode(BearyStoredAccount.self, from: data) else {
+        for item in BearyKeychain.items(service: service) {
+            guard userId(from: item.account) != nil,
+                  let stored = try? JSONDecoder().decode(BearyStoredAccount.self, from: item.data) else {
                 continue
             }
             accounts.append(stored)
@@ -259,12 +225,8 @@ final class BearyAccountVault {
 
     @discardableResult
     func remove(userId: Int) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountName(for: userId),
-        ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = BearyKeychain.delete(service: service,
+                                          account: accountName(for: userId))
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
@@ -362,16 +324,7 @@ enum BearyLogoutQueue {
     }
 
     private static func loadAll() -> [BearyPendingLogout] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: itemAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
+        guard let data = BearyKeychain.data(service: service, account: itemAccount),
               let list = try? JSONDecoder().decode([BearyPendingLogout].self, from: data) else {
             return []
         }
@@ -379,18 +332,14 @@ enum BearyLogoutQueue {
     }
 
     private static func saveAll(_ list: [BearyPendingLogout]) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: itemAccount,
-        ]
         if list.isEmpty {
-            let status = SecItemDelete(query as CFDictionary)
+            let status = BearyKeychain.delete(service: service, account: itemAccount)
             if status != errSecSuccess && status != errSecItemNotFound {
                 // 删不掉就覆写成空数组，旧 token 不留在钥匙串里。
                 if let empty = try? JSONEncoder().encode([BearyPendingLogout]()) {
-                    let attrs: [String: Any] = [kSecValueData as String: empty]
-                    let update = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+                    let update = BearyKeychain.update(empty, service: service,
+                                                      account: itemAccount,
+                                                      refreshAccessible: false)
                     if update != errSecSuccess {
                         BearyLog.debug(tag: "BearyLogoutQueue", message: "pending logout clear failed: \(status)/\(update)")
                     }
@@ -399,14 +348,10 @@ enum BearyLogoutQueue {
             return
         }
         guard let data = try? JSONEncoder().encode(list) else { return }
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let addStatus = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        let addStatus = BearyKeychain.add(data, service: service, account: itemAccount)
         if addStatus == errSecSuccess { return }
         if addStatus == errSecDuplicateItem {
-            let update = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            let update = BearyKeychain.update(data, service: service, account: itemAccount)
             if update != errSecSuccess {
                 BearyLog.debug(tag: "BearyLogoutQueue", message: "pending logout save failed: \(update)")
             }

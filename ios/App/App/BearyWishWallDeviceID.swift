@@ -29,16 +29,7 @@ enum BearyWishWallDeviceID {
     }
 
     private static func load() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
+        guard let data = BearyKeychain.data(service: service, account: account),
               let id = String(data: data, encoding: .utf8),
               !id.isEmpty else {
             return nil
@@ -49,18 +40,9 @@ enum BearyWishWallDeviceID {
     @discardableResult
     private static func save(_ id: String) -> Bool {
         guard let data = id.data(using: .utf8) else { return false }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        if SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil) == errSecSuccess {
+        if BearyKeychain.add(data, service: service, account: account) == errSecSuccess {
             return true
         }
-        return SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess
+        return BearyKeychain.update(data, service: service, account: account) == errSecSuccess
     }
 }
