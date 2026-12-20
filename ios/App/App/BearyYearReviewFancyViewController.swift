@@ -18,8 +18,9 @@ import UIKit
 /// 不进 BearyColors——这套暖纸面只属于年报这一页，不做全站 token。
 /// 结构重组（2026-12-10 Li 定）：基础版三样（总结一句、月度图、词汇指纹）在上，
 /// 中间一道分界线，完整版新增十节在下；完整版自己的月度图与常写的词两节去掉
-/// （与基础版重复）。完整版归 Plus（2026-12-11 Li 定）：免费档分界线下十节
-/// 整段模糊＋付费提示（2026-12-20 专家 48 第二批第 6 条补齐模糊呈现）。
+/// （与基础版重复）。完整版归 Plus（2026-12-11 Li 定）：免费档分界线下只露
+/// 第一锁定节标题＋模糊、第二节影渐隐，解锁钮钉截断处（2026-12-20 Li 批准
+/// 轻截断预览），其余锁定节免费档不建。
 private enum FancyV12 {
     /// 纸面：浅 #FBF5EA / 深暖 #211B13。
     static var paper: UIColor { UIColor { t in
@@ -477,15 +478,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
         seasonsRowsStack = nil
 
         var addedSection = false
-        // 免费档完整版十节进 lockedStack 整段模糊（见下方），Plus 直接进主栈；
-        // addSection 按 sectionTarget 落位，间隔口径两边一致。
-        var sectionTarget: UIStackView = contentStack
         func addSection(_ section: UIView?) {
             guard let section = section else { return }
             if addedSection {
-                sectionTarget.addArrangedSubview(spacer(height: 48))
+                contentStack.addArrangedSubview(spacer(height: 48))
             }
-            sectionTarget.addArrangedSubview(section)
+            contentStack.addArrangedSubview(section)
             addedSection = true
         }
 
@@ -509,33 +507,31 @@ final class BearyYearReviewFancyViewController: UIViewController {
         addedSection = false
 
         // 年度回顾简版免费、完整版 Plus（2026-12-11 Li 定，覆盖
-        // 2026-12-10 拆门）：免费档分界线下十节整段模糊＋付费提示
-        // （2026-12-20 专家 48 第二批第 6 条），只剩色块轮廓、读不出
-        // 数字与文字，底层关点按与无障碍；门走 BearyPlusGate 唯一口径，
-        // 未登录恒非 Plus（开发者覆盖除外）。
+        // 2026-12-10 拆门）。免费档轻截断（2026-12-20 Li 批准预览）：
+        // 只建前两锁定节——第一节标题清楚、其余模糊，第二节只露影并
+        // 渐隐，解锁钮钉截断处、下面一行点名后面内容；其余锁定节与
+        // 结尾句免费档不建，页面到钮为止。门走 BearyPlusGate 唯一口径，
+        // 未登录恒非 Plus（开发者覆盖除外）。四季节依赖词汇指纹异步
+        // 回填，不作截断候选（前两节恒在它之前，候选足够凑满两节）。
         let plusLocked = !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-        var lockedStack: UIStackView?
-        var lockedContainer: UIView?
         if plusLocked {
-            // 容器进主栈、十节栈与模糊层都挂容器：切年／买完重渲时整容器
-            // 随 arrangedSubviews 一起摘掉，不留孤儿模糊层。
-            let container = UIView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            let stack = UIStackView()
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            stack.axis = .vertical
-            container.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: container.topAnchor),
-                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            ])
-            contentStack.addArrangedSubview(container)
-            lockedStack = stack
-            lockedContainer = container
-            sectionTarget = stack
-            addedSection = false
+            let candidates: [() -> UIView?] = [
+                { self.buildHourSection(data: data) },
+                { self.buildYearSection(data: data) },
+                { self.buildRhythmSection(data: data) },
+                { self.buildLateNightSection(data: data) },
+                { self.buildCharsSection(data: data) },
+                { self.buildTagsSection(data: data) },
+                { self.buildCitiesSection(data: data) },
+                { self.buildPhotosSection(data: data) },
+                { self.buildOneEntrySection(data: data) },
+            ]
+            var teaserSections: [UIView] = []
+            for build in candidates where teaserSections.count < 2 {
+                if let section = build() { teaserSections.append(section) }
+            }
+            contentStack.addArrangedSubview(buildPlusLockedTeaser(sections: teaserSections))
+            return
         }
 
         addSection(buildHourSection(data: data))
@@ -550,8 +546,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let seasons = buildSeasonsSection()
         seasonsSpacer = spacer(height: 48)
         seasonsSection = seasons
-        if addedSection { sectionTarget.addArrangedSubview(seasonsSpacer!) }
-        sectionTarget.addArrangedSubview(seasons)
+        if addedSection { contentStack.addArrangedSubview(seasonsSpacer!) }
+        contentStack.addArrangedSubview(seasons)
         addedSection = true
 
         addSection(buildTagsSection(data: data))
@@ -567,7 +563,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         ending.textAlignment = .center
         ending.text = String(format: NSLocalizedString("year_review.fancy.ending", comment: ""), "\(selectedYear)")
         if addedSection {
-            sectionTarget.addArrangedSubview(spacer(height: 64))
+            contentStack.addArrangedSubview(spacer(height: 64))
         }
         // v12：结尾句上方一颗 18pt 橙色四角星，居中。
         let starWrap = UIView()
@@ -582,43 +578,137 @@ final class BearyYearReviewFancyViewController: UIViewController {
             star.widthAnchor.constraint(equalToConstant: 18),
             star.heightAnchor.constraint(equalToConstant: 18),
         ])
-        sectionTarget.addArrangedSubview(starWrap)
-        sectionTarget.addArrangedSubview(spacer(height: 12))
-        sectionTarget.addArrangedSubview(ending)
-        sectionTarget.addArrangedSubview(spacer(height: 56))
-
-        if let lockedStack, let lockedContainer {
-            lockedStack.isUserInteractionEnabled = false
-            lockedStack.accessibilityElementsHidden = true
-            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
-            blur.translatesAutoresizingMaskIntoConstraints = false
-            lockedContainer.addSubview(blur)
-            NSLayoutConstraint.activate([
-                blur.topAnchor.constraint(equalTo: lockedStack.topAnchor),
-                blur.bottomAnchor.constraint(equalTo: lockedStack.bottomAnchor),
-                blur.leadingAnchor.constraint(equalTo: lockedStack.leadingAnchor),
-                blur.trailingAnchor.constraint(equalTo: lockedStack.trailingAnchor),
-            ])
-            let button = buildPlusFullReviewSection()
-            blur.contentView.addSubview(button)
-            NSLayoutConstraint.activate([
-                button.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: BearySpace.xxl),
-                button.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: BearySpace.xxl),
-                button.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -BearySpace.xxl),
-            ])
-        }
+        contentStack.addArrangedSubview(starWrap)
+        contentStack.addArrangedSubview(spacer(height: 12))
+        contentStack.addArrangedSubview(ending)
+        contentStack.addArrangedSubview(spacer(height: 56))
     }
 
-    /// 免费档完整版入口：点按直跳 Plus 页。
+    /// 免费档轻截断：第一节标题清楚、标题下整段模糊；第二节裁到影高、
+    /// 整段模糊并向纸面渐隐；墨色胶囊解锁钮钉截断处，下面一行点名
+    /// 后面内容。底层两节关点按与无障碍（模糊下数字不被读屏读出），
+    /// 钮与点名行照常可达。
+    private func buildPlusLockedTeaser(sections: [UIView]) -> UIView {
+        let container = UIStackView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.axis = .vertical
+
+        if let first = sections.first {
+            let wrap = UIView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            first.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(first)
+            NSLayoutConstraint.activate([
+                first.topAnchor.constraint(equalTo: wrap.topAnchor),
+                first.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                first.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                first.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            ])
+            first.isUserInteractionEnabled = false
+            first.accessibilityElementsHidden = true
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            blur.isUserInteractionEnabled = false
+            wrap.addSubview(blur)
+            // 标题行（节栈首件）露在模糊外，其余全盖；认不出节栈时整节盖。
+            let title = (first as? UIStackView)?.arrangedSubviews.first
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: title?.bottomAnchor ?? wrap.topAnchor,
+                                          constant: BearySpace.xxl),
+                blur.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                blur.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            ])
+            let fade = PaperFadeView()
+            fade.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(fade)
+            NSLayoutConstraint.activate([
+                fade.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                fade.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                fade.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                fade.heightAnchor.constraint(equalToConstant: 64),
+            ])
+            container.addArrangedSubview(wrap)
+        }
+
+        if sections.count > 1 {
+            let second = sections[1]
+            let clip = UIView()
+            clip.translatesAutoresizingMaskIntoConstraints = false
+            clip.clipsToBounds = true
+            // 影高：只露第二节标题与首行数字的轮廓，余下裁掉。
+            clip.heightAnchor.constraint(equalToConstant: 176).isActive = true
+            second.translatesAutoresizingMaskIntoConstraints = false
+            clip.addSubview(second)
+            NSLayoutConstraint.activate([
+                second.topAnchor.constraint(equalTo: clip.topAnchor, constant: 48),
+                second.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                second.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            ])
+            second.isUserInteractionEnabled = false
+            second.accessibilityElementsHidden = true
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            blur.isUserInteractionEnabled = false
+            clip.addSubview(blur)
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: second.topAnchor),
+                blur.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+                blur.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            ])
+            let fade = PaperFadeView()
+            fade.translatesAutoresizingMaskIntoConstraints = false
+            clip.addSubview(fade)
+            NSLayoutConstraint.activate([
+                fade.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                fade.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+                fade.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+                fade.heightAnchor.constraint(equalToConstant: 110),
+            ])
+            container.addArrangedSubview(clip)
+        }
+
+        container.addArrangedSubview(spacer(height: BearySpace.xxl))
+        container.addArrangedSubview(buildPlusFullReviewSection())
+        let more = UILabel()
+        more.translatesAutoresizingMaskIntoConstraints = false
+        more.font = BearyDynamicType.annualPaperCaptionFont()
+        more.adjustsFontForContentSizeCategory = true
+        more.textColor = BearyColors.gray
+        more.textAlignment = .center
+        more.numberOfLines = 0
+        more.text = NSLocalizedString("year_review.fancy.plus_locked_more", comment: "")
+        container.addArrangedSubview(spacer(height: BearySpace.md))
+        container.addArrangedSubview(more)
+        container.addArrangedSubview(spacer(height: 56))
+        return container
+    }
+
+    /// 免费档完整版入口：墨色胶囊（预览定版），点按直跳 Plus 页。
+    /// 深色下墨色翻纸白、字翻纸色，胶囊始终与纸面反差。
     private func buildPlusFullReviewSection() -> UIView {
-        let button = UIButton(type: .custom)
+        var config = UIButton.Configuration.filled()
+        config.baseBackgroundColor = BearyColors.ink
+        config.baseForegroundColor = FancyV12.paper
+        config.title = NSLocalizedString("plus.gate.full_review", comment: "")
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(
+            top: BearySpace.lg, leading: BearySpace.xxl,
+            bottom: BearySpace.lg, trailing: BearySpace.xxl)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = BearyDynamicType.secondaryFont()
+            return outgoing
+        }
+        let button = UIButton(configuration: config)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(NSLocalizedString("plus.gate.full_review", comment: ""), for: .normal)
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.textAlignment = .center
         button.addTarget(self, action: #selector(openPlusForFullReview), for: .touchUpInside)
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        button.bearyAddPressFeedback()
         return button
     }
 
@@ -687,8 +777,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 看门狗超时：未到的节改显「未能统计」＋重试（已到的节不动）。
     private func showWordprintFailed() {
-        // polish-p3-23：统计失败状态播报，不只改文字。
-        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("year_review.fancy.wordprint_failed", comment: ""))
+        // polish-p3-23：统计失败状态播报，不只改文字。免费档四季节
+        // 不建（轻截断），只剩四季词失败时不播报，免得无处可看还报错。
+        if mainWordprint == nil || seasonsSection != nil {
+            UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("year_review.fancy.wordprint_failed", comment: ""))
+        }
         if mainWordprint == nil {
             heroWordprintStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
             heroWordprintRetryButton?.isHidden = false
@@ -2108,6 +2201,31 @@ private final class DashedBorderView: UIView {
         super.layoutSubviews()
         shapeLayer.frame = bounds
         shapeLayer.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: BearyCorners.small).cgPath
+    }
+}
+
+/// 纸面渐隐：透明 → 纸色，盖在截断影的下段，影融进纸面再接解锁钮。
+/// 动态色在 trait 变化时重解析，深浅切换不留旧色带。
+private final class PaperFadeView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        applyColors()
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyColors()
+        }
+    }
+    private func applyColors() {
+        guard let gradient = layer as? CAGradientLayer else { return }
+        let paper = FancyV12.paper.resolvedColor(with: traitCollection)
+        gradient.colors = [paper.withAlphaComponent(0).cgColor, paper.cgColor]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
     }
 }
 
