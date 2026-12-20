@@ -802,7 +802,9 @@ enum BearyCloudKitRecord {
                   int64(record, "size") != nil, size >= 0
             else { return nil }
         }
-        return BearyAttachmentSyncRecord(
+        // 路径穿越共享判定（09 主要3）：id／storedName 不合
+        // 白名单整条丢弃，不进合并集、不落盘、不再传播。
+        let candidate = BearyAttachmentSyncRecord(
             attachmentId: attachmentId, entryId: entryId,
             contentHash: contentHash,
             fileName: fileName,
@@ -810,6 +812,9 @@ enum BearyCloudKitRecord {
             size: size,
             mimeType: string(record, "mimeType"),
             updatedAt: updatedAt, deleted: deleted)
+        guard BearyDiaryAttachmentStore.isValidSyncRecord(candidate)
+        else { return nil }
+        return candidate
     }
 
     // MARK: - profile-assets

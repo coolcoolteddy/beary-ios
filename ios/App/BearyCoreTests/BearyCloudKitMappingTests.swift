@@ -682,12 +682,16 @@ final class BearyCloudKitMappingTests: XCTestCase {
             accountId: accountId, byIds: Set(["residual-1"]))?.first)
     }
 
-    /// 附件记录往返（身份明文＋meta 整包）。
+    /// 附件记录往返（身份明文＋meta 整包）。storedName
+    /// 须是本机实际生成的 UUID 形（saveDraftFile 唯一
+    /// 生成口）：非 UUID 形是毒记录，解码整条丢弃。
     func testAttachmentRecordRoundTrip() {
         let attachment = BearyAttachmentSyncRecord(
             attachmentId: "a1", entryId: "e1",
             contentHash: String(repeating: "a", count: 64),
-            fileName: "f.pdf", storedName: "s.pdf", size: 42,
+            fileName: "f.pdf",
+            storedName: "123E4567-E89B-12D3-A456-426614174000.pdf",
+            size: 42,
             mimeType: "application/pdf", updatedAt: 777, deleted: 0)
         let record = BearyCloudKitRecord.record(forAttachment: attachment)
         XCTAssertEqual(record?.recordType, "EntryAttachment")
@@ -702,7 +706,9 @@ final class BearyCloudKitMappingTests: XCTestCase {
     func testAttachmentLiveFieldsValidated() {
         var bad = BearyAttachmentSyncRecord(
             attachmentId: "a1", entryId: "e1", contentHash: "",
-            fileName: "f.pdf", storedName: "s.pdf", size: 42,
+            fileName: "f.pdf",
+            storedName: "123E4567-E89B-12D3-A456-426614174000.pdf",
+            size: 42,
             mimeType: nil, updatedAt: 777, deleted: 0)
         XCTAssertNil(BearyCloudKitRecord.record(forAttachment: bad))
         bad.deleted = 1
@@ -720,6 +726,31 @@ final class BearyCloudKitMappingTests: XCTestCase {
         bare["updatedAt"] = Int64(777) as CKRecordValue
         bare["deleted"] = Int64(0) as CKRecordValue
         XCTAssertNil(BearyCloudKitRecord.attachment(from: bare))
+        // 非 UUID 形 storedName 的活项是毒记录：解码整条
+        // 丢弃，不进合并集（路径穿越共享校验）。
+        let poisoned = BearyAttachmentSyncRecord(
+            attachmentId: "a3", entryId: "e1",
+            contentHash: String(repeating: "a", count: 64),
+            fileName: "f.pdf", storedName: "s.pdf", size: 42,
+            mimeType: nil, updatedAt: 777, deleted: 0)
+        XCTAssertNil(
+            BearyCloudKitRecord.record(forAttachment: poisoned)
+                .flatMap { BearyCloudKitRecord.attachment(from: $0) })
+        // 墓碑同口径：非空非 UUID 形 storedName 整条丢弃，
+        // 空 storedName 墓碑仍可判删。
+        var poisonedTombstone = poisoned
+        poisonedTombstone.deleted = 1
+        XCTAssertNil(
+            BearyCloudKitRecord.record(
+                forAttachment: poisonedTombstone)
+                .flatMap { BearyCloudKitRecord.attachment(from: $0) })
+        var bareTombstone = poisonedTombstone
+        bareTombstone.storedName = ""
+        XCTAssertEqual(
+            BearyCloudKitRecord.record(forAttachment: bareTombstone)
+                .flatMap {
+                    BearyCloudKitRecord.attachment(from: $0)
+                }?.deleted, 1)
     }
 
 }
