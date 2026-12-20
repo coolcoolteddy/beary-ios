@@ -90,7 +90,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         emptyCenterYConstraint?.constant = headerHeight + (loadFailed ? Self.failedRowHeight : Self.emptyRowHeight) / 2
         loadingCenterYConstraint?.constant = headerHeight + rowHeight / 2
         let height = ceil(headerHeight + rowHeight + footerHeight
-            + BearySheetChrome.listBottomPadding + view.safeAreaInsets.bottom) + extraBottomInset
+            + BearySheetChrome.listBottomPadding
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset))
         let preferred = CGSize(width: width, height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred

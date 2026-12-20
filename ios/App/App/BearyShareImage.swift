@@ -685,8 +685,11 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         // 顶距 titleTopInset（30）＋滚动内容＋钮上距 md＋分享钮高＋钮下距 sm＋底安全区
         // （分享钮已钉底出滚动区，量高单独加上；超封顶时滚动区自己滚）。
+        // 底安全区封顶悬浮口径（2026-12-20 全 App 修：压区未生效时
+        // 安全区仍为 34，照单全收钮下多约 18 空白）。
         let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.md
-            + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm + safeBottom
+            + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: safeBottom)
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom
         let preferred = CGSize(width: width, height: height)

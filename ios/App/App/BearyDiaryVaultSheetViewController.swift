@@ -310,7 +310,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let contentWidth = width - BearySpace.lg * 2
         let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.lg + safeBottom
+        // 底安全区封顶悬浮口径（2026-12-20 全 App 修：压区未生效时
+        // 安全区仍为 34，照单全收内容下多约 18 空白）。
+        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.lg
+            + BearySystemSheet.bottomSafeAreaInset(safeBottom: safeBottom)
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom
         lastWarningHidden = warningLabel.isHidden

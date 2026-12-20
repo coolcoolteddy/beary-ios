@@ -282,11 +282,15 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         updatePreferredContentSize()
     }
 
-    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与标签选择器同款公式：
-    /// 滚动内容高＋安全区底边；系统 sheet 封顶 88%）。
+    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（系统 sheet
+    /// 封顶 88%）。滚动区底钉 view.bottom、内容底距 16 已含在
+    /// scrollContentView fitting 里，量高不再加底安全区（2026-12-20
+    /// 全 App 修：此前又加一份，内容下恒定多 16 空白）；extra 只作
+    /// 协议兼容，不叠加。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        _ = extraBottomInset
         BearySystemSheet.applyFittingContentSize(
-            for: self, contentViews: [scrollContentView], extraBottomInset: extraBottomInset
+            for: self, contentViews: [scrollContentView], includesBottomSafeArea: false
         )
     }
 

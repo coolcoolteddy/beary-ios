@@ -187,18 +187,37 @@ enum BearySystemSheet {
         refreshDetentsIfNeeded(for: vc)
     }
 
+    /// 量高底安全区只计一次（2026-12-20 Li 定全 App 修：弹窗量高把
+    /// 安全区重复计约 32pt，余高堆进分组卡底部 spacer，末行下大片
+    /// 空白）。进场前 view 未进窗口、安全区为 0，present 传
+    /// extraBottomInset（手机 floatingBottomSafeArea／iPad 窗口安全区）
+    /// 补齐；进窗口后 viewDidLayoutSubviews 以 extra=0 重算、读真实
+    /// 安全区并刷新 detent。两份是同一份的进场前／后写法，取大不
+    /// 相加（草稿箱 spacer 取大不相加同口径）；真实安全区先封顶
+    /// floatingBottomSafeArea，additionalSafeAreaInsets 压区未生效
+    /// （仍为窗口 34）时也不多算。手写量高公式一律走本函数，
+    /// 不再各写 +safeAreaInsets.bottom+extraBottomInset。
+    static func bottomSafeAreaInset(safeBottom: CGFloat, extraBottomInset: CGFloat = 0) -> CGFloat {
+        max(min(safeBottom, floatingBottomSafeArea), extraBottomInset)
+    }
+
     /// 内容高量高 helper（审查批3 G组 93）：各 sheet 原逐字复制的
-    /// 「按当前宽 fitting 各内容段、逐段 ceil 相加＋底边距＋安全区
-    /// ＋extraBottomInset、变了才写 preferredContentSize 并刷新
-    /// detent」收一处。普通滚动 sheet 传 [scrollContentView]、
-    /// 底边距 0；滚动＋底部按钮组传两段、底边距 contentBottomPadding。
-    /// 宽为 0 时的回落宽各保现行（多数 375，公告走 bearyFallbackWidth）。
+    /// 「按当前宽 fitting 各内容段、逐段 ceil 相加＋底边距＋底安全区
+    /// （只计一次，见 bottomSafeAreaInset）、变了才写
+    /// preferredContentSize 并刷新 detent」收一处。普通滚动 sheet
+    /// 传 [scrollContentView]、底边距 0；滚动＋底部按钮组传两段、
+    /// 底边距 contentBottomPadding。宽为 0 时的回落宽各保现行
+    /// （多数 375，公告走 bearyFallbackWidth）。
+    /// includesBottomSafeArea=false 只给滚动区底钉 view.bottom、内容
+    /// 底距已含在 fitting 里的 sheet（地点选择器）：再加安全区即
+    /// 内容下恒定多一份空白。
     static func applyFittingContentSize(
         for vc: UIViewController,
         contentViews: [UIView],
         bottomPadding: CGFloat = 0,
         fallbackWidth: CGFloat = 375,
-        extraBottomInset: CGFloat = 0
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true
     ) {
         let width = vc.view.bounds.width > 0 ? vc.view.bounds.width : fallbackWidth
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
@@ -208,13 +227,17 @@ enum BearySystemSheet {
                 target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
             ).height)
         }
-        // 安全区只算悬浮口径一份（2026-12-16 Li 真机：语言弹窗说明与
-        // 选项卡中间空一大块）：系统 sheet 的 view 安全区底可能仍是
-        // 窗口的 34（additionalSafeAreaInsets 压到 16 未生效），量高
-        // 若照单全收，detent 比内容高一截，多出的高度全堆进滚动区
-        // 成空隙。封顶 floatingBottomSafeArea，与进场前 extra 传值
-        // 同口径，进场前后量高一致；iPad 安全区底为 0 不受影响。
-        height += bottomPadding + min(vc.view.safeAreaInsets.bottom, floatingBottomSafeArea) + extraBottomInset
+        // 底安全区只计一次（见 bottomSafeAreaInset）：进场前 extra 与
+        // 进窗口后真实安全区二选一取大，不相加；iPad 安全区底为 0
+        // 时 extra（窗口安全区）保底，进场前后量高一致。
+        if includesBottomSafeArea {
+            height += bottomPadding + bottomSafeAreaInset(
+                safeBottom: vc.view.safeAreaInsets.bottom,
+                extraBottomInset: extraBottomInset
+            )
+        } else {
+            height += bottomPadding
+        }
         let preferred = CGSize(width: width, height: height)
         if vc.preferredContentSize != preferred {
             vc.preferredContentSize = preferred

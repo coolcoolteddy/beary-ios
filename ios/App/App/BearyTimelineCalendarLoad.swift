@@ -894,7 +894,11 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let preferred = CGSize(width: width, height: ceil(size.height) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset)
+        let preferred = CGSize(
+            width: width,
+            height: ceil(size.height) + BearySystemSheet.contentBottomPadding
+                + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
+        )
         BearySystemSheet.applyPreferredContentSize(preferred, for: self)
     }
 

@@ -200,10 +200,13 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        // contentStack 顶距 titleTopInset 不在 fitting 里，量高须补上
+        // （2026-12-20 全 App 修：此前漏算 30，detent 偏矮、栈内
+        // 压缩副标题／脚注）；底边距 contentBottomPadding 照旧。
         BearySystemSheet.applyFittingContentSize(
             for: self,
             contentViews: [contentStack],
-            bottomPadding: BearySystemSheet.contentBottomPadding,
+            bottomPadding: BearySheetChrome.titleTopInset + BearySystemSheet.contentBottomPadding,
             fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
