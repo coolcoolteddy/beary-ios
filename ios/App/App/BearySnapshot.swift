@@ -80,7 +80,7 @@ struct BearySnapshotStarResponse: Decodable {
 extension BearyAPI {
     /// 快照列表：GET /beary/api/entries/:id/snapshots，仅作者本人可读。
     func fetchSnapshots(entryId: String, completion: @escaping (Result<[BearyEntrySnapshot], APIError>) -> Void) {
-        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        let safe = entryId.urlPathEscaped
         request("/beary/api/entries/\(safe)/snapshots") { (result: Result<BearySnapshotListResponse, APIError>) in
             switch result {
             case .success(let resp):
@@ -94,7 +94,7 @@ extension BearyAPI {
     /// 手动星标开关：POST /beary/api/entries/:id/snapshots/:snapId/star，取反；
     /// 响应带取反后的 starred，调用方以它覆盖本地值。
     func toggleSnapshotStar(entryId: String, snapshotId: Int, completion: @escaping (Result<BearySnapshotStarResponse, APIError>) -> Void) {
-        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        let safe = entryId.urlPathEscaped
         request("/beary/api/entries/\(safe)/snapshots/\(snapshotId)/star", method: "POST", completion: completion)
     }
 
@@ -102,7 +102,7 @@ extension BearyAPI {
     /// 删掉该篇全部快照（含已加星标的长期保留版），不可撤销；服务端点位见
     /// beary-snapshot-clear-server.diff，部署前调用会 404、按失败处理。
     func clearSnapshots(entryId: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        let safe = entryId.urlPathEscaped
         requestVoid("/beary/api/entries/\(safe)/snapshots", method: "DELETE", completion: completion)
     }
 }

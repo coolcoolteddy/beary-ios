@@ -1,4 +1,3 @@
-import CryptoKit
 import UIKit
 import AVFoundation
 
@@ -1572,7 +1571,7 @@ enum BearyVoiceRecovery {
             let ext = (audioName as NSString).pathExtension.lowercased()
             if let data = try? Data(contentsOf: dir.appendingPathComponent(audioName)),
                publishedVoiceKeys.contains(
-                   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()) {
+                   BearyCrypto.sha256Hex(data)) {
                 BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
                 continue
             }

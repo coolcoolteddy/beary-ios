@@ -125,7 +125,7 @@ enum BearyImageURLs {
     /// 日记图：key 是 R2 key（含 /）；thumb=true 取 key+'_t' 缩略图。
     static func imageURL(key: String, thumb: Bool) -> URL? {
         let full = thumb ? (key + "_t") : key
-        let encoded = full.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? full
+        let encoded = full.urlPathEscaped
         return URL(string: base + "/beary/api/images/" + encoded)
     }
 

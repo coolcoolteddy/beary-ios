@@ -920,7 +920,7 @@ extension BearySettingsViewController {
         if let images = entry.images {
             dict["images"] = images.map { key in
                 BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
-                    ?? (BearyImageURLs.base + "/beary/api/images/" + (key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key))
+                    ?? (BearyImageURLs.base + "/beary/api/images/" + (key.urlPathEscaped))
             }
         }
         if let liveVideos = entry.liveVideos, !liveVideos.isEmpty {
@@ -928,9 +928,9 @@ extension BearySettingsViewController {
             dict["live_videos"] = liveVideos.map { stillKey, videoKey in
                 return [
                     "image": BearyImageURLs.imageURL(key: stillKey, thumb: false)?.absoluteString
-                        ?? (BearyImageURLs.base + "/beary/api/images/" + (stillKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stillKey)),
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (stillKey.urlPathEscaped)),
                     "video": BearyImageURLs.imageURL(key: videoKey, thumb: false)?.absoluteString
-                        ?? (BearyImageURLs.base + "/beary/api/images/" + (videoKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? videoKey)),
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (videoKey.urlPathEscaped)),
                 ] as [String: Any]
             }
         }
@@ -995,7 +995,7 @@ extension BearySettingsViewController {
             if let images = quote.images {
                 quoteDict["images"] = images.map { key in
                     BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
-                        ?? (BearyImageURLs.base + "/beary/api/images/" + (key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key))
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (key.urlPathEscaped))
                 }
             }
             if let value = BearyAccountText.isoString(ms: quote.createdAt) { quoteDict["created_at"] = value }

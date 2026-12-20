@@ -14,7 +14,7 @@ extension BearyAPI {
     /// GET /beary/api/users/by-handle/:handle（公开、免登录；404 = 查无此人；
     /// 30 天内改名时响应带 moved_from / moved_to，调用方可用它提示对方已改名）。
     func fetchUserProfile(handleValue: String, completion: @escaping (Result<BearyUserProfile, APIError>) -> Void) {
-        let safeHandle = handleValue.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? handleValue
+        let safeHandle = handleValue.urlPathEscaped
         request("/beary/api/users/by-handle/\(safeHandle)", completion: completion)
     }
 }
