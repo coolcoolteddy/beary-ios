@@ -1543,24 +1543,18 @@ extension BearyChromeViewController {
     }
 
     /// 深链／通知落点门：冷启动锁未解先排队、解锁后执行（SceneDelegate
-    /// onUnlocked 调 flushPendingDeepLink）；已有 modal 时先收起再落点，
-    /// 不叠页、不静默吞。编辑器在栈时不强关（草稿在写）：排队等它
-    /// 关闭后由 flush 重试（presentComposer 自带已呈现守卫，.editor
-    /// 落点排队后执行也是 no-op，不叠第二层编辑器）。
+    /// onUnlocked 调 flushPendingDeepLink）。已有 modal 时一律排队等它
+    /// 关闭再落点，不无确认收起任意 modal——导入预览／反馈／改资料／
+    /// 配对等页的未保存进度不被深链静默丢弃（03 主要 1；编辑器原
+    /// 已同款排队，现统一到全部 modal）。只留最新一条。
     private func openRouteWhenReady(_ route: BearyRoute) {
         if BearyAppLockManager.shared.isColdLocked {
             pendingDeepLinkRoute = route
             return
         }
         if presentedViewController != nil {
-            if isComposerPresented() {
-                pendingDeepLinkRoute = route
-                schedulePendingDeepLinkRetry()
-                return
-            }
-            dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                self?.navigator.open(route)
-            }
+            pendingDeepLinkRoute = route
+            schedulePendingDeepLinkRetry()
             return
         }
         navigator.open(route)
@@ -1578,10 +1572,8 @@ extension BearyChromeViewController {
             guard let self = self, self.pendingDeepLinkRoute != nil else { return }
             if self.presentedViewController == nil {
                 self.flushPendingDeepLink()
-            } else if self.isComposerPresented() {
-                self.schedulePendingDeepLinkRetry()
             } else {
-                self.flushPendingDeepLink()
+                self.schedulePendingDeepLinkRetry()
             }
         }
     }
@@ -1605,10 +1597,6 @@ extension BearyChromeViewController {
         case .trash:
             if BearyAppLockManager.shared.isColdLocked {
                 pendingDeepLinkRoute = .trash
-            } else if presentedViewController != nil && !isComposerPresented() {
-                dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                    self?.presentTrash()
-                }
             } else if presentedViewController == nil {
                 presentTrash()
             } else {
