@@ -183,6 +183,10 @@ struct BearyDraft: Codable {
     /// （草稿 v3 新字段，旧草稿解码缺省为 false；见 BearyComposerViewController）。
     var deviceOnly: Bool = false
 
+    /// 用户选定的日记日期（yyyy-MM-dd，按 tzName 计日；nil＝发布
+    /// 当天。老草稿缺本键时按 nil 解码）。
+    var diaryDate: String? = nil
+
     /// 有实质内容：空白篇（全空）不迁入、不展示为有效草稿。
     /// （旧口径“只选心情、没写字的日记不保存”随 entry.mood 字段删除而作废。）
     /// G19：写给口径与草稿箱摘要兜底统一——recipientId != nil 或

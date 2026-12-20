@@ -825,13 +825,15 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
 
     private let initialDate: Date
     private let maximumDate: Date
+    private let timeZone: TimeZone
     private let titleLabel = UILabel()
     private let datePicker = UIDatePicker()
     private let doneButton = BearyButton.sheetPrimary()
 
-    init(initialDate: Date, maximumDate: Date) {
+    init(initialDate: Date, maximumDate: Date, timeZone: TimeZone = BearyBeijingDay.calendar.timeZone) {
         self.initialDate = initialDate
         self.maximumDate = maximumDate
+        self.timeZone = timeZone
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -851,8 +853,10 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         datePicker.translatesAutoresizingMaskIntoConstraints = false
         datePicker.datePickerMode = .date
         datePicker.preferredDatePickerStyle = .wheels
-        datePicker.calendar = BearyBeijingDay.calendar
-        datePicker.timeZone = BearyBeijingDay.calendar.timeZone
+        var pickerCalendar = BearyBeijingDay.calendar
+        pickerCalendar.timeZone = timeZone
+        datePicker.calendar = pickerCalendar
+        datePicker.timeZone = timeZone
         datePicker.maximumDate = maximumDate
         datePicker.date = initialDate
         datePicker.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "")
