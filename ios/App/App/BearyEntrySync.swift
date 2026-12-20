@@ -207,6 +207,11 @@ final class BearyEntrySync {
     var currentSyncFailureText: String?
     /// 正在同步的腿标题（主线程快照）：同步页状态行据此写清在同步什么。
     var publishedSyncingLegTitles: [Int: [String]] = [:]
+    /// 局域网页专用快照：只含走局域网路的腿。组合态不分路，
+    /// iCloud 路的设置腿失败曾被局域网页误显为「设置未完成」
+    /// （2026-12-20 Li 截图：上次局域网同步停在前一天、iPad 在线）。
+    var publishedLANFailedLegTitles: [Int: [String]] = [:]
+    var publishedLANSyncingLegTitles: [Int: [String]] = [:]
     /// 本轮开始时间（主线程快照）：同步页状态行显示已用秒数，
     /// 卡住时一眼能看出卡了多久。
     var publishedSyncStartedAt: [Int: Date] = [:]
@@ -215,12 +220,19 @@ final class BearyEntrySync {
     var trashFailureReasonText: String?
     /// 队列侧本轮开始时间（publish 时推快照）。
     var syncRoundStartedAtByAccount: [Int: Date] = [:]
+    /// 上一轮离开同步态的时刻：腿间短间隔（日记收尾、设置开跑）
+    /// 再进同步态视为同一轮，秒表不从 0 重闪（2026-12-20 Li 反馈
+    /// 已用 0/1 秒反复闪）。
+    var syncRoundEndedAtByAccount: [Int: Date] = [:]
     /// 五条外腿的在途／失败登记（只在同步串行队列上读写）：各腿
     /// 开始／收尾时汇报，publishCombinedSyncState 据此算组合态。
     /// runId 防旧轮次迟到收尾清掉新轮次登记（看门狗放弃后尤甚）。
     var extraLegSyncing: [Int: Set<BearySyncLeg>] = [:]
     var extraLegFailed: [Int: Set<BearySyncLeg>] = [:]
     var extraLegRunIds: [String: Int] = [:]
+    /// 各外腿本轮走的路（key 同 extraLegRunIds）：失败归因到路，
+    /// 局域网页只认局域网路的失败，不替 iCloud 路背锅。
+    var extraLegRoadKinds: [String: BearySyncTransportKind] = [:]
     var extraLegWatchdogs: [String: DispatchWorkItem] = [:]
     /// 本轮有日记／回收站腿真跑过的账号：上次同步时间与同步日志
     /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。

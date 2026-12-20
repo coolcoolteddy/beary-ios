@@ -457,7 +457,7 @@ final class BearyBookSync {
             self.runCounter += 1
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
-            BearyEntrySync.shared.reportLegStarted(.books, accountId: userId, runId: runId)
+            BearyEntrySync.shared.reportLegStarted(.books, accountId: userId, runId: runId, roadKind: road.kind)
             // 路在 kick 时已定死，队列上不再选第二次。
             if let transport = road.transport {
                 self.runTransport(accountId: userId, runId: runId, transport: transport)

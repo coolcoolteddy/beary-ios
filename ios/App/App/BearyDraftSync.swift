@@ -560,7 +560,7 @@ final class BearyDraftSync {
             self.runCounter += 1
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
-            BearyEntrySync.shared.reportLegStarted(.drafts, accountId: userId, runId: runId)
+            BearyEntrySync.shared.reportLegStarted(.drafts, accountId: userId, runId: runId, roadKind: road.kind)
             // 路在 kick 时已定死（整轮入口传入或本腿选一次），
             // 队列上不再选第二次，整轮走到底。
             if let transport = road.transport {

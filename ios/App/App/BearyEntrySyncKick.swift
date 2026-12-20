@@ -250,7 +250,6 @@ extension BearyEntrySync {
                 // 重跑清掉上次的失败态，状态行先显“正在同步”。
                 self.diaryFailedAccountId = nil
                 self.diaryFailureReasonText = nil
-                self.syncRoundStartedAtByAccount[userId] = Date()
                 // 提交守卫基线：记下拉取开始时的写盘代际。
                 self.diarySyncStartSequence[userId] = self.diaryWriteSequence
                 // r17-C2：换盘中途崩溃的恢复（活盘缺失且 .bak 存在即搬回）。
@@ -296,9 +295,6 @@ extension BearyEntrySync {
                 self.diaryTrashRoundAccounts.insert(userId)
                 self.trashFailedAccountId = nil
                 self.trashFailureReasonText = nil
-                if self.syncRoundStartedAtByAccount[userId] == nil {
-                    self.syncRoundStartedAtByAccount[userId] = Date()
-                }
                 // 5-26 提交守卫基线：记下拉取开始时的回收站写盘代际。
                 self.trashSyncStartSequence[userId] = BearyTrashSyncStore.currentWriteSequence()
                 // 第四轮增量 11：同日记腿，捕获各路自己的 epoch 与任务代次。
@@ -333,7 +329,7 @@ extension BearyEntrySync {
                 let bookmarkEpoch = BearySyncRouter.epoch(for: road.kind)
                 let bookmarkIdentity = BearySyncTaskIdentity(epoch: bookmarkEpoch, generation: self.bookmarkSyncGeneration)
                 self.bookmarkSyncIdentity[userId] = bookmarkIdentity
-                self.noteLegStartedOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation)
+                self.noteLegStartedOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation, roadKind: road.kind)
                 self.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
             }
             // profile-assets 腿：与收藏腿同批触发，单次往返；三条路
@@ -344,7 +340,7 @@ extension BearyEntrySync {
                 let profileAssetsEpoch = BearySyncRouter.epoch(for: road.kind)
                 let profileAssetsIdentity = BearySyncTaskIdentity(epoch: profileAssetsEpoch, generation: self.profileAssetsSyncGeneration)
                 self.profileAssetsSyncIdentity[userId] = profileAssetsIdentity
-                self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation)
+                self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation, roadKind: road.kind)
                 self.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
             }
             // 附件腿：与收藏腿同批触发，单次交换＋字节补齐；
@@ -354,7 +350,7 @@ extension BearyEntrySync {
                 self.attachmentSyncGeneration += 1
                 let attachmentIdentity = BearySyncTaskIdentity(epoch: BearySyncRouter.epoch(for: road.kind), generation: self.attachmentSyncGeneration)
                 self.attachmentSyncIdentity[userId] = attachmentIdentity
-                self.noteLegStartedOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation)
+                self.noteLegStartedOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation, roadKind: road.kind)
                 self.runAttachmentLeg(accountId: userId, identity: attachmentIdentity, transportKind: road.kind, transport: road.transport)
             }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
@@ -429,6 +425,7 @@ extension BearyEntrySync {
             for work in self.trashWatchdogWorkItems.values { work.cancel() }
             self.trashWatchdogWorkItems.removeAll()
             self.syncRoundStartedAtByAccount.removeAll()
+            self.syncRoundEndedAtByAccount.removeAll()
             self.diarySyncStartSequence.removeAll()
             self.trashSyncStartSequence.removeAll()
             // 第四轮增量 11：退出时令全部在途同步任务整体失效——已发请求的
