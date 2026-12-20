@@ -134,7 +134,8 @@ final class BearyCommentsEmptyView: UIView {
         let iconView = UIImageView(
             image: BearyIconImages.image(named: "icon_comment", pointSize: 24))
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.tintColor = BearyColors.orange
+        // 中心图标与整页空态同色（Li 2026-12-20 定：空态物件保持现行，评论区图标颜色改成和别的一样）。
+        iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
         iconView.isAccessibilityElement = false
         let label = UILabel()
