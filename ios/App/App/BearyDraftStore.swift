@@ -546,6 +546,9 @@ enum BearyDraftStore {
         var quoteId: String? = nil
         var mentionedUserId: Int? = nil
         var mentionCleared: Bool = false
+        /// 用户改选的日记日期（yyyy-MM-dd；nil＝未改日期。老检查点
+        /// 缺本键时按 nil 解码）。
+        var diaryDate: String? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、

@@ -436,11 +436,34 @@ extension BearyComposerViewController {
         // 为压缩优先级组合问题：标签 750 时空间不足被压到不可见）。
         tagMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         tagMetaButton.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // 日期项（2026-12-20 Li 定 A 版无外框）：meta 行首，与位置
+        // 同款轻量——secondaryFont、灰字灰图标、无底色无边框，
+        // 不走天气／标签的 pill；图标 icon_calendar，内容由
+        // refreshMetaRow 按 currentDiaryDateKey 刷，点按弹日期选择
+        // （didTapDateMeta），改完按新日期归档。热区仍 44。
+        dateMetaButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        dateMetaButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        dateMetaButton.titleLabel?.numberOfLines = 1
+        dateMetaButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        dateMetaButton.setTitleColor(BearyColors.gray, for: .normal)
+        dateMetaButton.backgroundColor = .clear
+        dateMetaButton.layer.cornerRadius = 0
+        dateMetaButton.layer.masksToBounds = false
+        dateMetaButton.contentEdgeInsets = .zero
+        dateMetaButton.addTarget(self, action: #selector(didTapDateMeta), for: .touchUpInside)
+        dateMetaButton.bearyAddPressFeedback()
+        dateMetaButton.translatesAutoresizingMaskIntoConstraints = false
+        dateMetaButton.setContentHuggingPriority(.required, for: .horizontal)
+        dateMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dateMetaButton.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // chip 几何硬保证（2026-12-16 Li 真机：天气/标签看不见却能盲点）：
         // 两钮此前无显式宽高、全靠 intrinsic 在横栈撑，纵向优先级也没设，
         // frame 塌到近零时 BearyHit44 扩热区仍能点、masksToBounds 把字裁没，
         // alpha/颜色硬保证救不回。钉最小宽高＋纵向 required，尺寸由约束定，
         // intrinsic 只负责在下限之上撑宽（长标签/气温）。
+        dateMetaButton.setContentHuggingPriority(.required, for: .vertical)
+        dateMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
+        dateMetaButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（与 meta 行同高，热区另由 Hit44 扩到 44）
         for chip in [weatherChipButton, tagMetaButton] {
             chip.setContentHuggingPriority(.required, for: .vertical)
             chip.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -455,6 +478,7 @@ extension BearyComposerViewController {
         metaRowSpacer.translatesAutoresizingMaskIntoConstraints = false
         metaRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metaRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        metaRowStack.addArrangedSubview(dateMetaButton)
         metaRowStack.addArrangedSubview(locationMetaButton)
         metaRowStack.addArrangedSubview(weatherChipButton)
         metaRowStack.addArrangedSubview(tagMetaButton)
@@ -472,7 +496,8 @@ extension BearyComposerViewController {
         locationMetaWidthConstraint = locationMetaButton.widthAnchor.constraint(equalToConstant: 44) // beary-lint: allow（热区下限，refresh 按文案更新）
         weatherChipWidthConstraint = weatherChipButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
         tagMetaWidthConstraint = tagMetaButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（四字入口下限，refresh 按文案更新）
-        for constraint in [locationMetaWidthConstraint, weatherChipWidthConstraint, tagMetaWidthConstraint] {
+        dateMetaWidthConstraint = dateMetaButton.widthAnchor.constraint(equalToConstant: 76) // beary-lint: allow（日期文案下限，refresh 按文案更新）
+        for constraint in [dateMetaWidthConstraint, locationMetaWidthConstraint, weatherChipWidthConstraint, tagMetaWidthConstraint] {
             constraint?.priority = UILayoutPriority(999)
             constraint?.isActive = true
         }
@@ -526,7 +551,7 @@ extension BearyComposerViewController {
         let oldTagTitle = tagMetaButton.title(for: .normal)
         // chip 换宽 FLIP：先记各钮旧中心，换字落位后按位移反向
         // transform 再动画归零，后排 chip 滑过去不跳位。
-        let flipViews: [UIView] = [locationMetaButton, weatherChipButton, tagMetaButton]
+        let flipViews: [UIView] = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
         let flipOldCenters: [ObjectIdentifier: CGFloat] = {
             guard BearyMotion.animated(true), metaRowStack.window != nil else { return [:] }
             metaRowStack.layoutIfNeeded()
@@ -593,6 +618,16 @@ extension BearyComposerViewController {
             weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
         }
+        // 日期项：恒显本篇日期（新建今天／选定日，编辑原篇日／
+        // 改选日），点按改日；文案按地区模板格式化，不写死年月日字。
+        dateMetaButton.setTitle(diaryDateDisplayText(), for: .normal)
+        dateMetaButton.setImage(BearyIconImages.image(named: "icon_calendar", pointSize: 15), for: .normal)
+        dateMetaButton.tintColor = BearyColors.gray
+        dateMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
+        dateMetaButton.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "") + " " + diaryDateDisplayText()
+        dateMetaButton.accessibilityTraits = .button
+        dateMetaButton.isHidden = false
+        dateMetaButton.alpha = 1
         // 地址：有地点显地名，无地点显「添加位置」（整行永远可点不空白，
         // 2026-12-14 Li 定）；点按重开选地点面板手动选。
         let locationName = selectedLocation.map { BearyLocationDisplay.dedupedAddressName($0.name ?? $0.district ?? "") } ?? ""
@@ -639,27 +674,36 @@ extension BearyComposerViewController {
         // 两 chip 先定宽（长标签/长天气名封顶，超了标题截尾，
         // 入口本身不许被挤没）；地址吃剩余，超了在定宽内换行。
         // 极窄行宽时 chip 下限随行宽降（最低 44 热区），行宽
-        // ≥156 时三项＋间距仍装得下，不靠 solver 破 999 猜。
-        let spacingTotal = BearySpace.sm * 3 // beary-lint: allow（三段间距）
+        // 足够时四项＋间距仍装得下，不靠 solver 破 999 猜。
+        let spacingTotal = BearySpace.sm * 4 // beary-lint: allow（四段间距）
         let locationMinWidth: CGFloat = 44 // beary-lint: allow（热区下限）
-        let chipFloor = min(76, max(44, (rowWidth - spacingTotal - locationMinWidth) / 2)) // beary-lint: allow（四字入口下限/热区下限）
-        func chipWidth(_ button: UIButton) -> CGFloat {
+        let chipFloor = min(76, max(44, (rowWidth - spacingTotal - locationMinWidth) / 3)) // beary-lint: allow（四字入口下限/热区下限）
+        func chipWidth(_ button: UIButton, floor: CGFloat? = nil) -> CGFloat {
             let title = button.title(for: .normal) ?? ""
             let font = button.titleLabel?.font ?? BearyDynamicType.secondaryFont()
             let textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
             let iconWidth: CGFloat = button.image(for: .normal) == nil ? 0 : 20 // beary-lint: allow（图标 15＋titleEdgeInsets 5）
-            return max(chipFloor, textWidth + button.contentEdgeInsets.left + button.contentEdgeInsets.right + iconWidth)
+            return max(floor ?? chipFloor, textWidth + button.contentEdgeInsets.left + button.contentEdgeInsets.right + iconWidth)
         }
+        // 日期无外框：宽按文字实测，不吃 pill 的 76 下限留空，
+        // 只保 44 热区下限（与位置项同口径）。
+        var dateWidth = chipWidth(dateMetaButton, floor: locationMinWidth)
         var weatherWidth = chipWidth(weatherChipButton)
         var tagWidth = chipWidth(tagMetaButton)
-        let chipMaxTotal = max(chipFloor * 2, rowWidth - spacingTotal - locationMinWidth)
-        if weatherWidth + tagWidth > chipMaxTotal {
-            let excess = weatherWidth + tagWidth - chipMaxTotal
+        let chipMaxTotal = max(chipFloor * 3, rowWidth - spacingTotal - locationMinWidth)
+        if dateWidth + weatherWidth + tagWidth > chipMaxTotal {
+            // 让步顺序：标签先截、天气次之、日期最后（日期是本篇
+            // 归档日，截掉年月日最误导）。
+            var excess = dateWidth + weatherWidth + tagWidth - chipMaxTotal
             let tagCut = min(excess, max(0, tagWidth - chipFloor))
             tagWidth -= tagCut
-            weatherWidth = max(chipFloor, weatherWidth - (excess - tagCut))
+            excess -= tagCut
+            let weatherCut = min(excess, max(0, weatherWidth - chipFloor))
+            weatherWidth -= weatherCut
+            excess -= weatherCut
+            dateWidth = max(locationMinWidth, dateWidth - excess)
         }
-        let locationMaxWidth = max(locationMinWidth, rowWidth - spacingTotal - weatherWidth - tagWidth)
+        let locationMaxWidth = max(locationMinWidth, rowWidth - spacingTotal - dateWidth - weatherWidth - tagWidth)
         let locationTextWidth = ceil(((locationMetaLabel.text ?? "") as NSString)
             .size(withAttributes: [.font: locationMetaLabel.font as Any]).width)
         let locationWidth = min(locationMaxWidth,
@@ -668,6 +712,7 @@ extension BearyComposerViewController {
             BearySpace.iconTextGap,
             locationWidth - 16 - BearySpace.iconTextGap) // beary-lint: allow（图钉 16 同值）
         locationMetaLabel.invalidateIntrinsicContentSize()
+        dateMetaWidthConstraint?.constant = dateWidth
         locationMetaWidthConstraint?.constant = locationWidth
         weatherChipWidthConstraint?.constant = weatherWidth
         tagMetaWidthConstraint?.constant = tagWidth
@@ -736,8 +781,13 @@ extension BearyComposerViewController {
         weatherChipButton.alpha = 1
         weatherChipButton.transform = .identity
         weatherChipButton.backgroundColor = BearyColors.surface2
+        dateMetaButton.isHidden = false
+        dateMetaButton.alpha = 1
+        dateMetaButton.transform = .identity
+        dateMetaButton.setTitleColor(BearyColors.gray, for: .normal)
+        dateMetaButton.backgroundColor = .clear
         // 清掉可能卡住的呈现层动画（模型值已是终值，呈现层残留仍会藏入口）。
-        for chip in [weatherChipButton, tagMetaButton] {
+        for chip in [dateMetaButton, weatherChipButton, tagMetaButton] {
             chip.layer.removeAllAnimations()
             chip.titleLabel?.alpha = 1
             chip.imageView?.alpha = 1
@@ -765,6 +815,121 @@ extension BearyComposerViewController {
         weatherPlaceholderWorkItem?.cancel()
         weatherPlaceholderWorkItem = nil
         weatherPlaceholderVisible = false
+    }
+
+    // MARK: - 编辑器日期（专家48第二批第5条）
+
+    /// 本篇计日时区：编辑认原篇 tzName，新建认草稿创建时时区，
+    /// 都没有回落设备时区（与归档 dayKey 同口径）。
+    var diaryDateTimeZone: TimeZone {
+        // draftTimeZoneName 未取（新建未落草稿）时认设备时区，
+        // 与落草稿时取的时区一致；不能走 BearyBeijingDay 的
+        // nil 回落上海，海外用户计日会差一天。
+        if let entry = editingEntry {
+            // 编辑认原篇归档口径：tzName 为 nil 时与 dayKey 落盘
+            // 同走 BearyBeijingDay 默认时区，不读残留草稿时区。
+            return BearyBeijingDay.timeZone(tzName: entry.tzName)
+        }
+        if let tzName = draftTimeZoneName {
+            return BearyBeijingDay.timeZone(tzName: tzName)
+        }
+        return TimeZone.current
+    }
+
+    /// 计日日历（时区同 diaryDateTimeZone）。
+    var diaryDateCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = diaryDateTimeZone
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    /// 日记时区下的今天（yyyy-MM-dd，真实时间，不走开发者假日）。
+    func diaryTodayKey() -> String {
+        let comps = diaryDateCalendar
+            .dateComponents([.year, .month, .day], from: Date())
+        return BearyBeijingDay.dayKey(year: comps.year ?? 1970, month: comps.month ?? 1, day: comps.day ?? 1)
+    }
+
+    /// 当前生效的日记日期：改选值优先，其次编辑原篇日期，
+    /// 新建未选即今天。
+    func currentDiaryDateKey() -> String {
+        if let selectedDiaryDate = selectedDiaryDate { return selectedDiaryDate }
+        if let entry = editingEntry, let createdAt = entry.createdAt,
+           let key = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) {
+            return key
+        }
+        return diaryTodayKey()
+    }
+
+    /// 日期项文案：同年只显月日、跨年带年，格式走地区模板。
+    func diaryDateDisplayText() -> String {
+        let key = currentDiaryDateKey()
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return key }
+        var comps = DateComponents()
+        comps.year = parts[0]
+        comps.month = parts[1]
+        comps.day = parts[2]
+        comps.hour = 12
+        let calendar = diaryDateCalendar
+        guard let date = calendar.date(from: comps) else { return key }
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.timeZone = diaryDateTimeZone
+        let thisYear = calendar.component(.year, from: Date())
+        formatter.setLocalizedDateFormatFromTemplate(parts[0] == thisYear ? "MMMd" : "yyyyMMMd")
+        return formatter.string(from: date)
+    }
+
+    /// 点日期项弹日期选择（滚轮、上限今天——日记不写未来；
+    /// 与写一笔选日期同口径）。选定即落 selectedDiaryDate 并走
+    /// 草稿／检查点防抖保存，保存时按新日期归档；选回原日期
+    /// （编辑）或今天（新建）清改选值，不判脏、不正午化。
+    @objc func didTapDateMeta() {
+        if quotePanelOpen {
+            showToast(message: NSLocalizedString("composer.close_quote_panel_first", comment: ""))
+            return
+        }
+        if isPublishing {
+            showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
+            return
+        }
+        let calendar = diaryDateCalendar
+        let parts = currentDiaryDateKey().split(separator: "-").compactMap { Int($0) }
+        var comps = DateComponents()
+        comps.year = parts.count == 3 ? parts[0] : calendar.component(.year, from: Date())
+        comps.month = parts.count == 3 ? parts[1] : calendar.component(.month, from: Date())
+        comps.day = parts.count == 3 ? parts[2] : calendar.component(.day, from: Date())
+        comps.hour = 12
+        let initialDate = calendar.date(from: comps) ?? Date()
+        // 上限今天；原篇本就是未来日（导入等）时上限放宽到原日，
+        // 只许往回改、不许再往未来推，点完成不误改成今天。
+        let picker = BearyCalendarDatePickerSheetViewController(
+            initialDate: initialDate, maximumDate: max(Date(), initialDate), timeZone: diaryDateTimeZone)
+        picker.onPick = { [weak self] picked in
+            guard let self = self else { return }
+            let pickedComps = calendar.dateComponents([.year, .month, .day], from: picked)
+            guard let year = pickedComps.year, let month = pickedComps.month,
+                  let day = pickedComps.day else { return }
+            let key = BearyBeijingDay.dayKey(year: year, month: month, day: day)
+            if self.isEditMode {
+                // 原篇无 createdAt 时以今天为原日（与
+                // currentDiaryDateKey 的回落同口径）：不能取
+                // currentDiaryDateKey，它优先改选值，二次选同一
+                // 改选日会被误判选回原日而清掉改选。
+                let originalKey = self.editingEntry?.createdAt.flatMap {
+                    BearyBeijingDay.dayKey(ofMs: $0, tzName: self.editingEntry?.tzName)
+                } ?? self.diaryTodayKey()
+                self.selectedDiaryDate = key == originalKey ? nil : key
+            } else {
+                self.selectedDiaryDate = key == self.diaryTodayKey() ? nil : key
+            }
+            self.refreshMetaRow(animated: true)
+            self.updatePublishState()
+            self.scheduleDraftSave()
+        }
+        BearySystemSheet.present(picker, from: self)
     }
 
     /// 点底部地址行重开选地点面板（重选/清除/手动添加，元信息行即入口）。

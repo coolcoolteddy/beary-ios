@@ -241,10 +241,22 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
+        // 同 id 多份（改日期后同步收尾前旧日副本可能暂留）取
+        // updatedAt 新者，不按 createdAt 序取首份——挪到更早
+        // 日期时旧副本 createdAt 更大，按序取首会把旧日期读回来。
+        var newestById: [String: Entry] = [:]
+        for entry in merged {
+            guard let id = entry.id, !id.isEmpty else { continue }
+            if let existing = newestById[id],
+               (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0) { continue }
+            newestById[id] = entry
+        }
         var seenIds = Set<String>()
         let deduped = merged.filter { entry in
-            guard let id = entry.id else { return true }
-            if seenIds.contains(id) { return false }
+            guard let id = entry.id, !id.isEmpty else { return true }
+            guard !seenIds.contains(id),
+                  newestById[id]?.updatedAt == entry.updatedAt,
+                  newestById[id]?.createdAt == entry.createdAt else { return false }
             seenIds.insert(id)
             return true
         }
@@ -334,10 +346,22 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
+        // 同 id 多份（改日期后同步收尾前旧日副本可能暂留）取
+        // updatedAt 新者，不按 createdAt 序取首份——挪到更早
+        // 日期时旧副本 createdAt 更大，按序取首会把旧日期读回来。
+        var newestById: [String: Entry] = [:]
+        for entry in merged {
+            guard let id = entry.id, !id.isEmpty else { continue }
+            if let existing = newestById[id],
+               (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0) { continue }
+            newestById[id] = entry
+        }
         var seenIds = Set<String>()
         let deduped = merged.filter { entry in
-            guard let id = entry.id else { return true }
-            if seenIds.contains(id) { return false }
+            guard let id = entry.id, !id.isEmpty else { return true }
+            guard !seenIds.contains(id),
+                  newestById[id]?.updatedAt == entry.updatedAt,
+                  newestById[id]?.createdAt == entry.createdAt else { return false }
             seenIds.insert(id)
             return true
         }
@@ -2008,10 +2032,13 @@ enum BearyEntrySyncStore {
     }
 
     /// 发布/编辑 upsert：按篇时区定日，日文件内同 id 替换、否则追加并按服务端序重排。
-    /// 编辑不改 createdAt，故日归属恒定；发布的新篇 createdAt 即当日。
+    /// 编辑可改日期（createdAt 挪日）：先写新日、成功后再摘其他
+    /// 日文件的同 id 旧副本——顺序反过来时新日写盘失败会把篇
+    /// 删没（DeepSeek 复核必须修）；摘旧失败返回 false 让调用方
+    /// 保留检查点重试，期间读侧去重取 updatedAt 新者不显两份。
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
-    static func upsertEntry(accountId: Int, entry: Entry) -> Bool {
+    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false) -> Bool {
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
@@ -2025,7 +2052,22 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
+        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries) else { return false }
+        // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
+        // （removeFromOtherDays），批量导入／同步补拉等同日
+        // upsert 不付这个价。
+        if removeFromOtherDays, let entryId = entry.id, !entryId.isEmpty,
+           let dir = accountDir(accountId: accountId) {
+            for otherDayKey in dayKeys(in: dir) where otherDayKey != dayKey {
+                guard var otherEntries = loadDay(accountId: accountId, dayKey: otherDayKey),
+                      otherEntries.contains(where: { $0.id == entryId }) else { continue }
+                otherEntries.removeAll { $0.id == entryId }
+                if !saveDay(accountId: accountId, dayKey: otherDayKey, entries: otherEntries) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     // MARK: - 片5：登录后本地桶（-1）条目并入账号桶

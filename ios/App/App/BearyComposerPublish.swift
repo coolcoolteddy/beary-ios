@@ -34,6 +34,8 @@ extension BearyComposerViewController {
         // 引用：按 id 比（补审 2 占位 id 即原 id，没动过不判
         // 脏；用户清掉／换篇才算改动，后台补拉在途不影响）。
         if lockedQuote?.entryId != originalQuoteId() { return true }
+        // 日期改选（选回原日期时 selectedDiaryDate 已清 nil，不判脏）。
+        if selectedDiaryDate != nil { return true }
         return false
     }
 
@@ -75,6 +77,7 @@ extension BearyComposerViewController {
             quoteId: lockedQuote?.entryId,
             mentionedUserId: editingEntry?.mentionedUserId,
             mentionCleared: false,
+            diaryDate: selectedDiaryDate,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -184,6 +187,7 @@ extension BearyComposerViewController {
         if checkpoint.quoteId != originalQuoteId() { return true }
         if checkpoint.mentionedUserId != entry.mentionedUserId { return true }
         if checkpoint.mentionCleared, entry.mentionedUserId != nil { return true }
+        if checkpoint.diaryDate != nil { return true }
         return false
     }
 
@@ -260,6 +264,7 @@ extension BearyComposerViewController {
         selectedWeather = checkpoint.weather
         selectedTemperature = checkpoint.temperature
         selectedTags = checkpoint.tags ?? []
+        selectedDiaryDate = checkpoint.diaryDate
         // 原快照仍以服务端原篇为准（不是检查点值），否则恢复后的标签改动
         // 与原快照相同、PUT 漏发 tags，改动丢了。
         originalTags = editingEntry?.tags ?? []
@@ -1139,6 +1144,38 @@ extension BearyComposerViewController {
         }
     }
 
+    /// 选定日期（yyyy-MM-dd）＋原篇时分秒（篇时区）→ 新
+    /// createdAt 毫秒；原篇无 createdAt 时取选定日正午（与新建
+    /// 选日期的 localOnlyCreatedAtMs 同口径）。日期串不合法回 nil，
+    /// 调用方中止保存并保留改选，不把篇挪到猜的日子。
+    static func diaryDateMovedMs(dayKey: String, originalMs: Int?, tzName: String?) -> Int? {
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        let calendar = BearyBeijingDay.calendar(tzName: tzName)
+        var comps = DateComponents()
+        comps.year = parts[0]
+        comps.month = parts[1]
+        comps.day = parts[2]
+        if let originalMs = originalMs {
+            let time = calendar.dateComponents([.hour, .minute, .second, .nanosecond],
+                                               from: Date(millisecondsSince1970: originalMs))
+            comps.hour = time.hour
+            comps.minute = time.minute
+            comps.second = time.second
+            comps.nanosecond = time.nanosecond
+        } else {
+            comps.hour = 12
+        }
+        guard let date = calendar.date(from: comps) else { return nil }
+        // 回读年月日防溢出归一（2026-02-31 被 Calendar 顺延到 3 月）：
+        // 与选定日对不上即不挪。
+        let back = calendar.dateComponents([.year, .month, .day], from: date)
+        guard back.year == parts[0], back.month == parts[1], back.day == parts[2] else { return nil }
+        // 四舍五入转毫秒：截断会让浮点误差把整点时刻落到
+        // 前一毫秒，午夜时分甚至跨到前一天。
+        return Int((date.timeIntervalSince1970 * 1000).rounded())
+    }
+
     /// 本地落盘提交：组 updated 条目 → upsert 本机日文件 →
     /// 成功才清检查点／删编辑期本地文件／回传容器并 kick
     /// 同步；落盘失败保留编辑器与检查点重试。落盘走
@@ -1160,6 +1197,21 @@ extension BearyComposerViewController {
         }
         updated.content = trimmed
         updated.updatedAt = Date.nowMs
+        // 日期改选：createdAt 挪到选定日（保留原时分秒、按篇时区
+        // 计日），归档日文件／排序／月历／提醒全按 createdAt 走，
+        // 随之跟新日期对；upsertEntry 负责摘掉旧日文件里的副本。
+        if let selectedDiaryDate = selectedDiaryDate {
+            // 改选日期算不出新时间戳（日期串不合法）时中止
+            // 保存：failEditSave 保留检查点与改选值可重试，
+            // 不静默按原日期落盘再清掉改选。
+            guard let movedMs = Self.diaryDateMovedMs(dayKey: selectedDiaryDate,
+                                                      originalMs: editingEntry?.createdAt,
+                                                      tzName: updated.tzName) else {
+                failEditSave()
+                return
+            }
+            updated.createdAt = movedMs
+        }
         if composerDeviceOnly { updated.deviceOnly = true }
         // 待同步标记：非只留本机／非游客的编辑在同步路拉回
         // 同 id 前标记 localOrigin，防同步收尾误删；只留本机
@@ -1277,8 +1329,9 @@ extension BearyComposerViewController {
             self.editSaveGeneration += 1
             self.failEditSave()
         }
+        let dateMoved = selectedDiaryDate != nil
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
-            let ok = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated)
+            let ok = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard ok else {
@@ -1304,6 +1357,13 @@ extension BearyComposerViewController {
                 BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: requestOriginAccountId)
                 self.editingEntry = updated
                 self.editBaselineUpdatedAt = updated.updatedAt
+                // 日期改选已落盘：清改选值（原篇日期即新日期，
+                // 不再判脏）；提醒按新归档日重算（挪离今天要把
+                // 今晚提醒排回来、挪到今天要撤掉，refreshAll
+                // 按 createdAt 全量重算即对）。
+                self.selectedDiaryDate = nil
+                self.refreshMetaRow()
+                BearyLocalNotifications.shared.refreshAll(force: true)
                 // 在途切号：编辑已按原账号落盘，不回传容器
                 // （当前账号已不是原账号），冻结提示切回查看。
                 if self.isEditOriginMismatch() {

@@ -1196,6 +1196,40 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(page?.exhaustedArchive, false)
     }
 
+    // MARK: - 编辑器改日期归档（专家48第二批第5条）
+
+    func testUpsertEntryMoveDayRemovesOldDayCopy() {
+        // 原篇在 2025-01-02，改日期挪到 2025-01-01：旧日文件
+        // 不留副本，新日只有一份，排序／月历只认新日期。
+        let original = BearySyncTestHelpers.makeEntry(
+            id: "move1", createdAtMs: 1735776000000, updatedAtMs: 1000)
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: original))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.count, 1)
+        var moved = original
+        moved.createdAt = 1735689600000
+        moved.updatedAt = 2000
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(
+            accountId: testAccountId, entry: moved, removeFromOtherDays: true))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.count, 0)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id }, ["move1"])
+    }
+
+    func testLoadReadableEntriesDedupKeepsNewestUpdatedAt() {
+        // 改日期后同步收尾前旧日副本暂留：读侧去重取 updatedAt
+        // 新者（新日期），不按 createdAt 序取到旧副本。
+        let stale = BearySyncTestHelpers.makeEntry(
+            id: "dup1", createdAtMs: 1735776000000, updatedAtMs: 1000, content: "old day")
+        let moved = BearySyncTestHelpers.makeEntry(
+            id: "dup1", createdAtMs: 1735689600000, updatedAtMs: 2000, content: "new day")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-02", entries: [stale]))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [moved]))
+        let loaded = BearyEntrySyncStore.loadReadableEntries(
+            accountId: testAccountId, requireCompletionMarker: false)
+        XCTAssertEqual(loaded?.count, 1)
+        XCTAssertEqual(loaded?.first?.content, "new day")
+        XCTAssertEqual(loaded?.first?.createdAt, 1735689600000)
+    }
+
     // MARK: - 本地化批3支10：地图登录账号存档与游客桶合并
 
     func testMergingArchiveEntriesGuestLeftover() {

@@ -597,6 +597,7 @@ extension BearyComposerViewController {
             clearedCurrentDraftId = nil
             draftClientReq = nil
             draftTimeZoneName = nil
+            selectedDiaryDate = nil
             // 删篇走 deleteAsyncReporting（ioQueue 内删，完成后回主线程刷新状态与 pill，
             // 并回传成败——此前 deleteAsync 不回传，删篇失败会被关闭路径当成功关掉）。
             // 状态只在仍是空篇时清：删盘期间用户已开始写新篇（currentDraftId 已换）
@@ -705,7 +706,8 @@ extension BearyComposerViewController {
             quoteVisibility: selectedQuote?.visibility,
             quoteDeleted: selectedQuote?.isDeleted ?? false,
             tzName: draftTimeZoneName,
-            deviceOnly: composerDeviceOnly)
+            deviceOnly: composerDeviceOnly,
+            diaryDate: selectedDiaryDate)
         // 快照里的图片在途态拍在主线程（内存态），整库写 + 回读验证走后台队列。
         var hasUnsavedImageSnapshot = false
         for item in imageItems {
@@ -834,6 +836,7 @@ extension BearyComposerViewController {
                 self.clearedCurrentDraftId = nil
                 self.draftClientReq = draft.clientReq
                 self.draftTimeZoneName = draft.tzName
+                self.selectedDiaryDate = draft.diaryDate
                 // 只留本机（数据层）：旧草稿的状态原样承接，发布仍只存
                 // 本地；编辑页无开关可改，发布后走卡片 ••• 隐私流程改。
                 self.composerDeviceOnly = draft.deviceOnly
@@ -1080,6 +1083,7 @@ extension BearyComposerViewController {
         clearedCurrentDraftId = nil
         draftClientReq = nil
         draftTimeZoneName = nil
+        selectedDiaryDate = nil
         // 发布绑定与打开时绑定随篇清掉：丢弃/发布成功后不再有“本篇发起账号”，
         // 下一篇发布重新捕获，不被旧绑定误拦。
         publishOriginAccountId = nil
@@ -1189,6 +1193,7 @@ extension BearyComposerViewController {
                     // restoreDraft 的成对绑回一致。
                     self.draftClientReq = draft.clientReq
                     self.draftTimeZoneName = draft.tzName
+                    self.selectedDiaryDate = draft.diaryDate
                     // 2026-11-14：删时已把编辑器清成空白（防落盘复活），撤销
                     // 后把内容接回来；编辑器已有新内容时不动，恢复的篇仍在
                     // 箱里、点开即是原有 onOpen 路径。
@@ -1311,6 +1316,7 @@ extension BearyComposerViewController {
         currentDraftId = nil
         draftClientReq = nil
         draftTimeZoneName = nil
+        selectedDiaryDate = nil
         // P1-4：空白新篇重新计，已发布标记清掉。
         publishedCurrentDraft = false
         // 空白新篇不再继承上一篇的发布绑定。
@@ -1371,6 +1377,7 @@ extension BearyComposerViewController {
         currentDraftId = draft.draftId
         draftClientReq = draft.clientReq
         draftTimeZoneName = draft.tzName
+        selectedDiaryDate = draft.diaryDate
         // 只留本机（数据层）：箱内切篇原样承接该草稿的状态。
         composerDeviceOnly = draft.deviceOnly
         // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
