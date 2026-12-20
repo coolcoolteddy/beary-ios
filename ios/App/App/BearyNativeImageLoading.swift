@@ -508,7 +508,7 @@ enum BearyOwnMediaStore {
     static func videoFileURL(videoKey: String, accountId: Int?) -> URL? {
         guard let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
               let file = fileURL(key: videoKey, thumb: false, accountId: accountId),
-              let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
+              let size = FileManager.default.fileSize(at: file),
               size > 0 else { return nil }
         return file
     }
@@ -977,10 +977,10 @@ final class BearyImageLoader {
             return
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let oldSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let oldSize = FileManager.default.fileSize(at: file) ?? 0
         try? data.writeAtomically(to: file)
         // 原子写失败时旧文件仍在，newSize == oldSize，delta 为 0，不污染累计值。
-        let newSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let newSize = FileManager.default.fileSize(at: file) ?? 0
         let delta = newSize - oldSize
         diskWriteLock.unlock()
         enforceDiskCacheCap(bucket: bucket, writtenDelta: delta)

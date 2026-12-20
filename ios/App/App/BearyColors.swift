@@ -382,6 +382,13 @@ extension Data {
 }
 
 extension FileManager {
+    /// 文件字节数唯一入口：此前 20 处各写 attributesOfItem
+    /// 取 [.size] 再转 NSNumber/Int。取不到（文件不存在/无权限）
+    /// 回 nil，调用方原有 ?? 0／guard 语义保留。
+    func fileSize(at url: URL) -> Int64? {
+        (try? attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+    }
+
     /// 拷／移覆盖目标：目标已存在先删再拷／移。原先 8 处各写
     /// 「fileExists → removeItem → copyItem／moveItem」三件套，
     /// 收这里一处；抛错原样上抛，调用方各自的 catch／清理不变。
@@ -543,5 +550,17 @@ enum BearyKeychain {
     @discardableResult
     static func delete(service: String, account: String) -> OSStatus {
         SecItemDelete(identity(service: service, account: account) as CFDictionary)
+    }
+}
+
+extension String {
+    /// 文件名消毒唯一入口：只留字母/数字/-/_，其余标量换成
+    /// replacement。此前 7 处各写一遍同一 CharacterSet 循环，
+    /// 分两档口径不可混：详情/快照缓存换 "_"，语音/检查点/
+    /// 冲突快照换 "-"（存量文件名按各自口径落盘，换档即找不到
+    /// 旧文件），故替换字符由调用方显式传。
+    func sanitizedFileStem(replacingWith replacement: Character) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        return String(unicodeScalars.map { allowed.contains($0) ? Character($0) : replacement })
     }
 }

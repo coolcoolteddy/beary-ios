@@ -273,7 +273,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             var structure: BearyDiaryImport.UnrecognizedStructure?
             if result == nil || (result?.entries.isEmpty == true && result?.budgetExceeded != true && result?.extractionIncomplete != true) {
                 result?.cleanupTempFiles()
-                let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+                let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
                    let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
                     structure = BearyDiaryImport.inspectUnrecognized(data: data, fileName: url.lastPathComponent)

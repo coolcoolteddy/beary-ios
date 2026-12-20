@@ -1140,7 +1140,7 @@ public final class BearyEmoteView: UIView {
         // 是计价的唯一实测输入（层数 / 关键帧量已体现在文件大小里，不另
         // 加按层计价，以免同一批字节重复计价）；系数本身是保守代理，
         // 实际峰值仍需 Instruments 测量、录屏不能证明释放。
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        let fileSize = Int(FileManager.default.fileSize(at: url) ?? 0)
         let estimatedCost = fileSize * parsedModelCostMultiplier
         let endFrame = CGFloat(animation.endFrame)
         guard endFrame > 0 else {

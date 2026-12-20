@@ -47,9 +47,8 @@ enum BearyMarkdownExport {
                 for key in (entry.images ?? []) + [entry.videoKey, entry.videoPosterKey, entry.voiceKey].compactMap({ $0 })
                 where estimatedKeys.insert(key).inserted {
                     if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
-                       let size = (try? FileManager.default
-                           .attributesOfItem(atPath: url.path))?[.size] as? NSNumber {
-                        estimatedBytes += size.int64Value
+                       let size = FileManager.default.fileSize(at: url) {
+                        estimatedBytes += size
                     }
                 }
             }
@@ -226,8 +225,7 @@ enum BearyMarkdownExport {
             }
             var availableVideoFileByKey: [String: String] = [:]
             for (key, video) in videoFileByKey {
-                let size = (try? FileManager.default.attributesOfItem(atPath: video.fileURL.path))?[.size] as? NSNumber
-                guard let size = size, size.int64Value > 0 else { continue }
+                guard let size = FileManager.default.fileSize(at: video.fileURL), size > 0 else { continue }
                 availableVideoFileByKey[key] = video.relativePath
                 files.append((name: video.relativePath, source: .file(video.fileURL)))
             }

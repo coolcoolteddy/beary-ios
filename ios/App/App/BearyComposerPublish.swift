@@ -1683,6 +1683,6 @@ extension BearyComposerViewController {
     }
 
     private static func fileSize(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        FileManager.default.fileSize(at: url)
     }
 }

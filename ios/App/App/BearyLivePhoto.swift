@@ -519,7 +519,7 @@ final class BearyLivePhotoLoader {
             try? FileManager.default.removeItem(at: file)
             return false
         }
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value, size > 0 else { return false }
+        guard let size = FileManager.default.fileSize(at: file), size > 0 else { return false }
         return true
     }
 
@@ -545,9 +545,9 @@ final class BearyLivePhotoLoader {
             return
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let oldSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let oldSize = FileManager.default.fileSize(at: file) ?? 0
         try? data.writeAtomically(to: file)
-        let newSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let newSize = FileManager.default.fileSize(at: file) ?? 0
         let delta = newSize - oldSize
         diskWriteLock.unlock()
         enforceDiskCacheCap(bucket: bucket, writtenDelta: delta)

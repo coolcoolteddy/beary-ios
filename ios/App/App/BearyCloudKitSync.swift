@@ -482,7 +482,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private static func mediaFileSize(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        FileManager.default.fileSize(at: url)
     }
 
     /// 流式 SHA-256（大视频不进内存）；读失败回 nil。
