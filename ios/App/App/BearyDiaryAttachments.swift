@@ -189,7 +189,12 @@ enum BearyDiaryAttachmentStore {
                 continue
             }
         }
-        saveEntryAttachments(adopted, entryId: entryId, accountId: accountId)
+        // 目录里已有附件（meta 损坏重建出的、或重复 adopt）不被
+        // 本次列覆盖丢弃：并集写回，字节与记录都不丢。
+        let existing = entryAttachments(entryId: entryId, accountId: accountId)
+        let adoptedIds = Set(adopted.map { $0.id })
+        saveEntryAttachments(existing.filter { !adoptedIds.contains($0.id) } + adopted,
+                             entryId: entryId, accountId: accountId)
     }
 
     // MARK: - 日记附件（meta.json）
@@ -199,29 +204,135 @@ enum BearyDiaryAttachmentStore {
         return dir.appendingPathComponent("meta.json")
     }
 
-    /// 读某篇日记的附件列（无目录／无 meta／损坏一律回空数组，不抛错）。
+    /// 读某篇日记的附件列。无目录回空；meta 在却解不出时先
+    /// 隔离原 meta、再用 last-good 自愈；双坏（meta 与
+    /// last-good 都解不出）或 meta 缺失但目录里有文件时，
+    /// 按目录现存文件重建 meta——只重建记录、绝不删字节，
+    /// 原始显示名已随 meta 丢失，重建项以磁盘名作显示名。
     static func entryAttachments(entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
-        guard let url = entryMetaURL(entryId: entryId, accountId: accountId),
-              let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) else { return [] }
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId),
+              let url = entryMetaURL(entryId: entryId, accountId: accountId) else { return [] }
+        if FileManager.default.fileExists(atPath: url.path) {
+            if let data = try? Data(contentsOf: url),
+               let items = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+                return items
+            }
+            BearyAuxStoreGuard.quarantineFile(at: url)
+            if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
+                (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: $0)) != nil
+            }), let data = try? Data(contentsOf: url),
+               let healed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+                return healed
+            }
+            return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
+        }
+        // meta 缺失但目录里有附件文件（崩溃在搬文件与写 meta
+        // 之间、或 meta 被外部删掉）：同样按现存文件重建，
+        // 不让字节成无主文件；目录不存在/无文件才是真空。
+        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
+        if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
+            (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: $0)) != nil
+        }), let data = try? Data(contentsOf: url),
+           let healed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+            return healed
+        }
+        return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
+    }
+
+    /// 按目录现存文件重建附件列并写回 meta（+last-good）：
+    /// 只认白名单磁盘名（UUID+允许扩展名），隔离文件与
+    /// last-good 不算附件；按修改时间、再按名排序保持稳定。
+    /// 重建只写 meta，不删任何文件字节。
+    private static func rebuildMetaFromDirectory(dir: URL, entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var rebuilt: [(item: BearyDiaryAttachment, modified: Date)] = []
+        for name in names where isAllowedStoredName(name, in: dir) {
+            let fileURL = dir.appendingPathComponent(name)
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+            let modified = (attrs[.modificationDate] as? Date) ?? Date.distantPast
+            rebuilt.append((
+                item: BearyDiaryAttachment(
+                    id: (name as NSString).deletingPathExtension,
+                    fileName: name,
+                    storedName: name,
+                    size: size,
+                    mimeType: mimeType(forFileName: name)),
+                modified: modified))
+        }
+        rebuilt.sort {
+            if $0.modified != $1.modified { return $0.modified < $1.modified }
+            return $0.item.storedName < $1.item.storedName
+        }
+        let items = rebuilt.map { $0.item }
+        if !items.isEmpty {
+            writeMeta(items, entryId: entryId, accountId: accountId)
+        }
         return items
     }
 
-    /// 写某篇日记的附件列（原子写；空数组时删整目录，不留空壳）。
+    /// 写 meta.json（原子写）＋同数据 last-good；回读校验
+    /// 解得出才算写成。目录不存在时建。
+    @discardableResult
+    private static func writeMeta(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) -> Bool {
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId),
+              let metaURL = entryMetaURL(entryId: entryId, accountId: accountId),
+              let data = try? JSONEncoder().encode(items) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try data.write(to: metaURL, options: .atomic)
+        } catch {
+            return false
+        }
+        guard let roundTripped = try? Data(contentsOf: metaURL),
+              (try? JSONDecoder().decode([BearyDiaryAttachment].self, from: roundTripped)) != nil
+        else { return false }
+        BearyAuxStoreGuard.saveLastGood(data, for: metaURL)
+        return true
+    }
+
+    /// 写某篇日记的附件列。空数组是「用户删光附件」的终态：
+    /// 只删旧 meta 列出的文件——绝不删整
+    /// 目录：目录里可能有 meta 损坏时隔离保留的原文件、或
+    /// meta 没列出的现存字节，删目录即不可逆丢字节（旧口径
+    /// 正是 meta 损坏回空后编辑保存删掉整目录）。旧 meta
+    /// 损坏/缺失但目录重建出附件时，空写入直接中止，附件
+    /// 与字节原样保留。目录里什么都不剩（无隔离文件、无
+    /// 字节）时才顺手删空目录不留空壳。
     static func saveEntryAttachments(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         if items.isEmpty {
-            try? FileManager.default.removeItem(at: dir)
-            return
-        }
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
-            let data = try JSONEncoder().encode(items)
             guard let metaURL = entryMetaURL(entryId: entryId, accountId: accountId) else { return }
-            try data.write(to: metaURL, options: .atomic)
-        } catch {
+            if FileManager.default.fileExists(atPath: metaURL.path),
+               let data = try? Data(contentsOf: metaURL),
+               let listed = try? JSONDecoder().decode([BearyDiaryAttachment].self, from: data) {
+                // meta 本就解得出：空终态是用户明确删光，只删
+                // meta 列出的文件；目录里未列出的字节与隔离
+                // 文件一律保留（未列出字节下次读按重建找回）。
+                for item in listed {
+                    if let url = entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            } else {
+                // meta 损坏或缺失：先隔离+自愈/重建；重建出
+                // 附件说明空终态多半来自损坏回空，中止写入，
+                // 附件与字节原样保留。
+                let onDisk = entryAttachments(entryId: entryId, accountId: accountId)
+                guard onDisk.isEmpty else { return }
+            }
+            try? FileManager.default.removeItem(at: metaURL)
+            try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
+            let remaining = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            if remaining.isEmpty {
+                try? FileManager.default.removeItem(at: dir)
+            }
             return
         }
+        // 写前先过一遍读守卫：旧 meta 损坏时隔离+自愈/重建，
+        // 不拿新列直接盖掉坏 meta（原 meta 须先隔离保留）。
+        _ = entryAttachments(entryId: entryId, accountId: accountId)
+        writeMeta(items, entryId: entryId, accountId: accountId)
     }
 
     /// 日记附件文件 URL（白名单校验＋目录前缀校验；不合规为 nil）。
@@ -239,6 +350,18 @@ enum BearyDiaryAttachmentStore {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         let originalIds = Set(original.map { $0.id })
         let currentIds = Set(current.map { $0.id })
+        // 编辑期间 meta 损坏/被外部改动时，盘上现存列（自愈/
+        // 重建后）里既不在 original 也不在 current 的项是用户
+        // 没见过、更没删的附件：合并保留，不随终态写回丢弃；
+        // 删除只删 original 有、current 无的项（下方）。
+        let onDisk = entryAttachments(entryId: entryId, accountId: accountId)
+        // 重建项 id 是磁盘名 stem、与 original 的 id 不同，
+        // 同一文件按 storedName 判重，避免同一附件双份入列。
+        let knownStoredNames = Set((original + current).map { $0.storedName })
+        let preserved = onDisk.filter {
+            !originalIds.contains($0.id) && !currentIds.contains($0.id)
+                && !knownStoredNames.contains($0.storedName)
+        }
         // 先删被移除的（原列有、终态无）。
         for item in original where !currentIds.contains(item.id) {
             if let url = entryFileURL(for: item, entryId: entryId, accountId: accountId) {
@@ -261,10 +384,11 @@ enum BearyDiaryAttachmentStore {
                 continue
             }
         }
-        saveEntryAttachments(current, entryId: entryId, accountId: accountId)
+        saveEntryAttachments(current + preserved, entryId: entryId, accountId: accountId)
     }
 
-    /// 删某篇日记的全部附件（回收站彻底删除时用；整目录删掉）。
+    /// 删某篇日记的全部附件（回收站彻底删除，明确删除语义：
+    /// 整目录含隔离文件一并删，与损坏止血不冲突）。（回收站彻底删除时用；整目录删掉）。
     static func deleteEntryAttachments(entryId: String, accountId: Int?) {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         try? FileManager.default.removeItem(at: dir)

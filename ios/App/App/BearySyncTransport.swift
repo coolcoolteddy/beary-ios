@@ -238,14 +238,54 @@ enum BearyBookmarkSyncStore {
         "beary.v2.bookmarks.removed.-1"
     }
 
-    /// That account's live table.
+    /// That account's live table (display read): a corrupt table
+    /// is quarantined and healed from last-good; unrecoverable
+    /// reads as empty for display. Write paths use the strict
+    /// read and abort instead of overwriting the whole table.
     static func bookmarks(accountId: Int) -> [String: Int] {
-        UserDefaults.standard.dictionary(forKey: key(accountId: accountId)) as? [String: Int] ?? [:]
+        strictTable(forKey: key(accountId: accountId)) ?? [:]
     }
 
-    /// That account's tombstone table.
+    /// That account's tombstone table (display read, same guard).
     static func removedTable(accountId: Int) -> [String: Int] {
-        UserDefaults.standard.dictionary(forKey: removedKey(accountId: accountId)) as? [String: Int] ?? [:]
+        strictTable(forKey: removedKey(accountId: accountId)) ?? [:]
+    }
+
+    /// Strict table read: absent key is a true empty table; a
+    /// present value that is not a [String: Int] table is
+    /// quarantined, then healed from the last-good copy when one
+    /// exists; otherwise nil so the caller aborts its write
+    /// instead of replacing the whole table from an empty read.
+    private static func strictTable(forKey storeKey: String) -> [String: Int]? {
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: storeKey) else { return [:] }
+        if let table = value as? [String: Int] { return table }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        if let backup = defaults.object(forKey: backupKey) as? [String: Int] {
+            defaults.set(backup, forKey: storeKey)
+            return backup
+        }
+        if defaults.object(forKey: backupKey) != nil {
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: backupKey)
+        }
+        return nil
+    }
+
+    /// Write both tables with the corruption guard: if either
+    /// existing table is corrupt, quarantine it and abort the
+    /// whole write; on success keep last-good copies of both.
+    @discardableResult
+    private static func saveTables(live: [String: Int], removed: [String: Int], accountId: Int) -> Bool {
+        let liveKey = key(accountId: accountId)
+        let removedStoreKey = removedKey(accountId: accountId)
+        guard strictTable(forKey: liveKey) != nil,
+              strictTable(forKey: removedStoreKey) != nil else { return false }
+        UserDefaults.standard.set(live, forKey: liveKey)
+        UserDefaults.standard.set(removed, forKey: removedStoreKey)
+        UserDefaults.standard.set(live, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: liveKey))
+        UserDefaults.standard.set(removed, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: removedStoreKey))
+        return true
     }
 
     /// Flip the bookmark state (bookmark <-> un-bookmark), returning the new
@@ -256,8 +296,13 @@ enum BearyBookmarkSyncStore {
     @discardableResult
     static func toggle(entryId: String, accountId: Int) -> Bool {
         guard !entryId.isEmpty else { return false }
-        var table = bookmarks(accountId: accountId)
-        var removed = removedTable(accountId: accountId)
+        // Corrupt table with no last-good: abort the toggle and
+        // report the pre-toggle state; the original table is
+        // quarantined, not overwritten from an empty read.
+        guard var table = strictTable(forKey: key(accountId: accountId)),
+              var removed = strictTable(forKey: removedKey(accountId: accountId)) else {
+            return bookmarks(accountId: accountId)[entryId] != nil
+        }
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let bookmarked: Bool
         if table[entryId] != nil {
@@ -269,8 +314,9 @@ enum BearyBookmarkSyncStore {
             removed.removeValue(forKey: entryId)
             bookmarked = true
         }
-        UserDefaults.standard.set(table, forKey: key(accountId: accountId))
-        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
+        guard saveTables(live: table, removed: removed, accountId: accountId) else {
+            return bookmarks(accountId: accountId)[entryId] != nil
+        }
         return bookmarked
     }
 
@@ -313,8 +359,21 @@ enum BearyBookmarkSyncStore {
     @discardableResult
     static func mergeLegacyBookmarks(from sourceAccountId: Int) -> Bool {
         if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
-        let live = UserDefaults.standard.dictionary(forKey: "beary.v2.bookmarks.\(sourceAccountId)") as? [String: Int] ?? [:]
-        let removed = UserDefaults.standard.dictionary(forKey: "beary.v2.bookmarks.removed.\(sourceAccountId)") as? [String: Int] ?? [:]
+        // Target tables strict first: a display read would
+        // quarantine a corrupt table and the later save guard
+        // would see a missing key and let the merge overwrite.
+        guard strictTable(forKey: key(accountId: BearyEntrySyncStore.localBucketAccountId)) != nil,
+              strictTable(forKey: removedKey(accountId: BearyEntrySyncStore.localBucketAccountId)) != nil
+        else { return false }
+        // Source tables present but corrupt: abort the merge so
+        // it retries later instead of treating them as empty and
+        // marking the migration done (source values are kept).
+        let sourceLiveValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.\(sourceAccountId)")
+        let sourceRemovedValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.removed.\(sourceAccountId)")
+        guard (sourceLiveValue == nil || sourceLiveValue as? [String: Int] != nil),
+              (sourceRemovedValue == nil || sourceRemovedValue as? [String: Int] != nil) else { return false }
+        let live = sourceLiveValue as? [String: Int] ?? [:]
+        let removed = sourceRemovedValue as? [String: Int] ?? [:]
         var records: [BearyBookmarkSyncRecord] = []
         for (entryId, at) in live where !BearyEntrySyncStore.sampleEntryIds.contains(entryId) {
             records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
@@ -331,9 +390,9 @@ enum BearyBookmarkSyncStore {
             if record.deleted == 0 { newLive[record.entryId] = Int(record.bookmarkedAt) }
             else { newRemoved[record.entryId] = Int(record.bookmarkedAt) }
         }
-        UserDefaults.standard.set(newLive, forKey: key(accountId: BearyEntrySyncStore.localBucketAccountId))
-        UserDefaults.standard.set(newRemoved, forKey: removedKey(accountId: BearyEntrySyncStore.localBucketAccountId))
-        guard bookmarks(accountId: BearyEntrySyncStore.localBucketAccountId) == newLive,
+        guard saveTables(live: newLive, removed: newRemoved,
+                         accountId: BearyEntrySyncStore.localBucketAccountId),
+              bookmarks(accountId: BearyEntrySyncStore.localBucketAccountId) == newLive,
               removedTable(accountId: BearyEntrySyncStore.localBucketAccountId) == newRemoved else { return false }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
@@ -346,6 +405,8 @@ enum BearyBookmarkSyncStore {
         let guestAccountId = BearyEntrySyncStore.localBucketAccountId
         if accountId == guestAccountId { return true }
         guard accountId != guestAccountId else { return false }
+        guard strictTable(forKey: key(accountId: accountId)) != nil,
+              strictTable(forKey: removedKey(accountId: accountId)) != nil else { return false }
         let guestRecords = allRecords(accountId: guestAccountId)
             .filter { !BearyEntrySyncStore.sampleEntryIds.contains($0.entryId) }
         guard !guestRecords.isEmpty else { return true }
@@ -360,9 +421,8 @@ enum BearyBookmarkSyncStore {
                 removed[record.entryId] = Int(record.bookmarkedAt)
             }
         }
-        UserDefaults.standard.set(live, forKey: key(accountId: accountId))
-        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
-        guard bookmarks(accountId: accountId) == live,
+        guard saveTables(live: live, removed: removed, accountId: accountId),
+              bookmarks(accountId: accountId) == live,
               removedTable(accountId: accountId) == removed else { return false }
         // 单桶后 guest 即活桶，不清源。
         DispatchQueue.main.async {
@@ -379,6 +439,11 @@ enum BearyBookmarkSyncStore {
     /// carries entryId + time, no diary content.
     @discardableResult
     static func applyRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int) -> Bool {
+        // Local table corrupt with no last-good: abort this merge
+        // round instead of rebuilding from empty + remote and
+        // dropping local-only bookmarks and tombstones.
+        guard strictTable(forKey: key(accountId: accountId)) != nil,
+              strictTable(forKey: removedKey(accountId: accountId)) != nil else { return false }
         let merged = BearyBookmarkSyncRecord.merge(local: allRecords(accountId: accountId), remote: remote)
         let mergedMap = Dictionary(uniqueKeysWithValues: merged.map { ($0.entryId, $0) })
         let oldMap = Dictionary(uniqueKeysWithValues: allRecords(accountId: accountId).map { ($0.entryId, $0) })
@@ -392,8 +457,7 @@ enum BearyBookmarkSyncStore {
                 removed[record.entryId] = Int(record.bookmarkedAt)
             }
         }
-        UserDefaults.standard.set(live, forKey: key(accountId: accountId))
-        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
+        guard saveTables(live: live, removed: removed, accountId: accountId) else { return false }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
         }
@@ -432,22 +496,52 @@ enum BearyTombstoneStore {
         "beary.tombstone.pending.-1"
     }
 
+    /// Display read: a corrupt table is quarantined and healed
+    /// from last-good; unrecoverable reads as empty. Write paths
+    /// use loadStrict and abort instead of overwriting the whole
+    /// tombstone table (purge tombstones included) from empty.
     private static func load(accountId: Int) -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: key(accountId: accountId)) as? [String: String] ?? [:]
+        loadStrict(accountId: accountId) ?? [:]
     }
 
-    private static func save(accountId: Int, _ records: [String: String]) {
-        if records.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
-        } else {
-            UserDefaults.standard.set(records, forKey: key(accountId: accountId))
+    private static func loadStrict(accountId: Int) -> [String: String]? {
+        let storeKey = key(accountId: accountId)
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: storeKey) else { return [:] }
+        if let table = value as? [String: String] { return table }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        if let backup = defaults.object(forKey: backupKey) as? [String: String] {
+            defaults.set(backup, forKey: storeKey)
+            return backup
         }
+        if defaults.object(forKey: backupKey) != nil {
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: backupKey)
+        }
+        return nil
+    }
+
+    @discardableResult
+    private static func save(accountId: Int, _ records: [String: String]) -> Bool {
+        guard loadStrict(accountId: accountId) != nil else { return false }
+        let storeKey = key(accountId: accountId)
+        if records.isEmpty {
+            UserDefaults.standard.removeObject(forKey: storeKey)
+            UserDefaults.standard.removeObject(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey))
+        } else {
+            UserDefaults.standard.set(records, forKey: storeKey)
+            UserDefaults.standard.set(records, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey))
+        }
+        return true
     }
 
     static func record(_ kind: Kind, entryId: String, accountId: Int) {
         guard !entryId.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
+        // 系统记录无用户重试：隔离完成后以恢复/真空表继续记，
+        // 新墓碑不丢、原表在隔离键保留；隔离失败时 save 守卫
+        // 仍会中止，不整表覆盖坏值。
         var records = load(accountId: accountId)
         if records[entryId] == Kind.purge.rawValue, kind != .purge { return }
         records[entryId] = kind.rawValue
@@ -486,11 +580,14 @@ enum BearyTombstoneStore {
         save(accountId: accountId, records)
     }
 
-    /// 整表清（单测隔离／账号数据清理用；生产删除路径不调）。
+    /// 整表清（单测隔离／账号数据清理用；生产删除路径不调）：
+    /// 明确清理语义，连 last-good 与隔离副本一并清，防清完
+    /// 又被自愈复活。
     static func clearAll(accountId: Int) {
         lock.lock()
         defer { lock.unlock() }
-        save(accountId: accountId, [:])
+        UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
+        BearyAuxStoreGuard.clearDefaultsGuard(forKey: key(accountId: accountId))
     }
 }
 

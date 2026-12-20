@@ -33,11 +33,11 @@ enum BearyDiaryTemplateStore {
         return base.appendingPathComponent("beary_diary_templates_\(accountId).json")
     }
 
+    /// 展示读：严格读的基础上，损坏且无 last-good 可恢复时回
+    /// 空状态展示（原文件已隔离保留、已提示）；写路径一律走
+    /// loadStateStrict，损坏中止写入，不拿空集整表覆盖。
     static func loadState(accountId: Int) -> State {
-        guard let url = fileURL(accountId: accountId),
-              let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(State.self, from: data) else { return State() }
-        return state
+        loadStateStrict(accountId: accountId) ?? State()
     }
 
     static func loadTemplates(accountId: Int) -> [BearyDiaryTemplate] {
@@ -45,10 +45,15 @@ enum BearyDiaryTemplateStore {
     }
 
     /// 写盘＋回读校验（与 BearyEntrySyncStore.saveDay 同款口径）。
+    /// 写前守卫：现有文件在却解不出时先隔离并中止本次写入，
+    /// 不整表覆盖坏文件；写成功后存一份 last-good 供自愈。
     @discardableResult
     static func saveState(accountId: Int, state: State) -> Bool {
         guard let url = fileURL(accountId: accountId),
               let data = try? JSONEncoder().encode(state) else { return false }
+        guard BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
+            (try? JSONDecoder().decode(State.self, from: $0)) != nil
+        }) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -58,6 +63,7 @@ enum BearyDiaryTemplateStore {
         guard let roundTripped = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(State.self, from: roundTripped),
               decoded == state else { return false }
+        BearyAuxStoreGuard.saveLastGood(data, for: url)
         return true
     }
 
@@ -67,7 +73,7 @@ enum BearyDiaryTemplateStore {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !trimmedBody.isEmpty else { return nil }
-        var state = loadState(accountId: accountId)
+        guard var state = loadStateStrict(accountId: accountId) else { return nil }
         let now = Date().timeIntervalSince1970
         let template = BearyDiaryTemplate(id: UUID().uuidString, name: trimmedName, body: trimmedBody, createdAt: now, updatedAt: now)
         state.templates.append(template)
@@ -79,7 +85,7 @@ enum BearyDiaryTemplateStore {
     static func renameTemplate(accountId: Int, templateId: String, name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        var state = loadState(accountId: accountId)
+        guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard let index = state.templates.firstIndex(where: { $0.id == templateId }) else { return false }
         state.templates[index].name = trimmed
         state.templates[index].updatedAt = Date().timeIntervalSince1970
@@ -89,21 +95,29 @@ enum BearyDiaryTemplateStore {
     /// 删模板：只删模板本身，不动日记。
     @discardableResult
     static func deleteTemplate(accountId: Int, templateId: String) -> Bool {
-        var state = loadState(accountId: accountId)
+        guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard state.templates.contains(where: { $0.id == templateId }) else { return false }
         state.templates.removeAll(where: { $0.id == templateId })
         return saveState(accountId: accountId, state: state)
     }
 
-    /// 严格读状态：文件不存在回空状态，文件在却解不出来回 nil。
-    /// 并入用它区分「真没有」与「坏了」——loadState 两者都回空，
-    /// 照它并入会把坏文件当空、清源后真丢模板（与日记本同口径）。
+    /// 严格读状态：文件不存在回空状态；文件在却解不出来时先
+    /// 隔离原文件、再用 last-good 自愈恢复（恢复成功回恢复的
+    /// 状态），无 last-good 可恢复回 nil——调用方据此中止
+    /// 本次写入/并入，不把坏文件当空覆盖（与日记本同口径）。
     static func loadStateStrict(accountId: Int) -> State? {
         guard let url = fileURL(accountId: accountId) else { return nil }
         guard FileManager.default.fileExists(atPath: url.path) else { return State() }
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
-        return state
+        if let data = try? Data(contentsOf: url),
+           let state = try? JSONDecoder().decode(State.self, from: data) {
+            return state
+        }
+        BearyAuxStoreGuard.quarantineFile(at: url)
+        guard BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
+            (try? JSONDecoder().decode(State.self, from: $0)) != nil
+        }), let data = try? Data(contentsOf: url),
+           let healed = try? JSONDecoder().decode(State.self, from: data) else { return nil }
+        return healed
     }
 
     /// 游客自定义模板并入账号桶：并集，同 id 内容相同去重；

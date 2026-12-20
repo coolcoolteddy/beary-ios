@@ -80,4 +80,77 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 500 * mb, isPlus: true))
         XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 0, isPlus: true))
     }
+
+    // MARK: - meta 损坏止血（隔离＋last-good＋按目录重建）
+
+    private func makeEntryDirWithFile(entryId: String) throws -> (dir: URL, item: BearyDiaryAttachment) {
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: entryId, accountId: -1))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let storedName = UUID().uuidString + ".pdf"
+        try Data("file-bytes".utf8).write(to: dir.appendingPathComponent(storedName))
+        let item = BearyDiaryAttachment(
+            id: UUID().uuidString, fileName: "report.pdf",
+            storedName: storedName, size: 10, mimeType: "application/pdf")
+        return (dir, item)
+    }
+
+    func testCorruptMetaDoubleBadRebuildsFromDirectoryKeepingBytes() throws {
+        let entryId = "corrupt-meta-" + UUID().uuidString
+        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
+        let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
+        let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
+        // meta 与 last-good 双坏：按目录现存文件重建，不删字节。
+        try Data("{broken".utf8).write(to: metaURL)
+        try Data("{also-broken".utf8).write(to: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
+        let rebuilt = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1)
+        XCTAssertEqual(rebuilt.map { $0.storedName }, [item.storedName])
+        XCTAssertEqual(rebuilt.first?.size, 10)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(item.storedName).path))
+        // 坏 meta 已隔离保留，重建 meta 已写回可读。
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("meta.json.corrupt-") })
+        XCTAssertEqual(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).count, 1)
+    }
+
+    func testCorruptMetaHealsFromLastGoodKeepingDisplayName() throws {
+        let entryId = "heal-meta-" + UUID().uuidString
+        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
+        let (_, item) = try makeEntryDirWithFile(entryId: entryId)
+        BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
+        let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
+        try Data("{broken".utf8).write(to: metaURL)
+        let healed = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1)
+        XCTAssertEqual(healed, [item])
+    }
+
+    func testEmptySaveWithCorruptMetaDoesNotDeleteDirectoryBytes() throws {
+        let entryId = "empty-save-" + UUID().uuidString
+        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
+        let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
+        let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
+        try Data("{broken".utf8).write(to: metaURL)
+        try Data("{also-broken".utf8).write(to: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
+        // 旧口径：meta 损坏回空＋编辑保存空列删整目录字节。
+        // 现行：空写入中止，文件与重建列原样保留。
+        BearyDiaryAttachmentStore.saveEntryAttachments([], entryId: entryId, accountId: -1)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(item.storedName).path))
+        XCTAssertEqual(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).count, 1)
+    }
+
+    func testDeleteAllAttachmentsStillWorksWithGoodMeta() throws {
+        let entryId = "delete-all-" + UUID().uuidString
+        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
+        let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
+        BearyDiaryAttachmentStore.commitEditAttachments(
+            current: [], original: [item], entryId: entryId, accountId: -1)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(item.storedName).path))
+        XCTAssertTrue(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).isEmpty)
+    }
 }
+

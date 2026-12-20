@@ -127,18 +127,54 @@ final class BearySettingsSync {
     }
 
     private static func loadBucket(userId: Int) -> Bucket? {
-        guard let raw = UserDefaults.standard.dictionary(forKey: bucketDefaultsKey(userId: userId)) else {
+        let storeKey = bucketDefaultsKey(userId: userId)
+        guard let value = UserDefaults.standard.object(forKey: storeKey) else {
             return nil
         }
-        return Bucket(
-            values: raw["values"] as? [String: String] ?? [:],
-            meta: raw["meta"] as? [String: Double] ?? [:])
+        guard let raw = value as? [String: Any],
+              let values = raw["values"] as? [String: String],
+              let meta = raw["meta"] as? [String: Double] else {
+            // 桶损坏（形状不对）：隔离原值保留，目标账号按
+            // 默认值载入（meta 空、同步拉取时远端新戳胜出
+            // 自愈）；绝不拿当前全局值冒充目标桶——那是上一
+            // 账号的设置，写回目标桶即跨账号污染。旧桶工作
+            // 副本在 loadBucket 路径先存回旧账号，不受影响。
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+            return Bucket(
+                values: Dictionary(uniqueKeysWithValues: Self.defaultEntries().map { ($0.key, $0.value) }),
+                meta: [:])
+        }
+        return Bucket(values: values, meta: meta)
+    }
+
+    /// 记账 meta 读：键上有值却不是 [String: Double] 时隔离
+    /// 原值保留并用 last-good 自愈，恢复不了回空表（原值在
+    /// 隔离键，不被下一次记账整表覆盖）。
+    private static func loadMeta() -> [String: Double] {
+        guard let value = UserDefaults.standard.object(forKey: Self.metaDefaultsKey) else { return [:] }
+        if let meta = value as? [String: Double] { return meta }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: Self.metaDefaultsKey)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: Self.metaDefaultsKey)
+        if let backup = UserDefaults.standard.object(forKey: backupKey) as? [String: Double] {
+            UserDefaults.standard.set(backup, forKey: Self.metaDefaultsKey)
+            return backup
+        }
+        if UserDefaults.standard.object(forKey: backupKey) != nil {
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: backupKey)
+        }
+        return [:]
+    }
+
+    /// 记账 meta 写：同存 last-good 供损坏自愈。
+    private static func saveMeta(_ meta: [String: Double]) {
+        UserDefaults.standard.set(meta, forKey: Self.metaDefaultsKey)
+        UserDefaults.standard.set(meta, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: Self.metaDefaultsKey))
     }
 
     /// 把当前工作副本（全局值 + meta）存回指定账号的桶。
     private func saveCurrentBucket(userId: Int) {
         let values = Dictionary(uniqueKeysWithValues: Self.bucketValues().map { ($0.key, $0.value) })
-        let meta = UserDefaults.standard.dictionary(forKey: Self.metaDefaultsKey) as? [String: Double] ?? [:]
+        let meta = Self.loadMeta()
         UserDefaults.standard.set(
             ["values": values, "meta": meta.filter { BearySettingsSyncKeys.isBucketed($0.key) }],
             forKey: Self.bucketDefaultsKey(userId: userId))
@@ -153,7 +189,7 @@ final class BearySettingsSync {
             let value = bucket?.values[entry.key] ?? entry.value
             _ = Self.applyLocal(BearySettingsSyncEntry(key: entry.key, value: value, updatedAtMs: 0))
         }
-        UserDefaults.standard.set(bucket?.meta ?? [:], forKey: Self.metaDefaultsKey)
+        Self.saveMeta(bucket?.meta ?? [:])
     }
 
     /// 当前有效账号：已登录取账号 id；已确认游客取本地桶 -1
@@ -478,7 +514,7 @@ final class BearySettingsSync {
     /// 等服务端白名单的键也在快照里，合并层按 isSyncable 过滤，
     /// 服务端开通后挪进 syncable 即自动参与，不用改快照。
     private static func localSnapshot() -> [BearySettingsSyncEntry] {
-        let meta = UserDefaults.standard.dictionary(forKey: metaDefaultsKey) as? [String: Double] ?? [:]
+        let meta = loadMeta()
         return bucketValues().map {
             BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0))
         }
@@ -530,11 +566,11 @@ final class BearySettingsSync {
         let ownerAtStamp = bucketOwner
         queue.async { [weak self] in
             guard let self = self, self.bucketOwner == ownerAtStamp else { return }
-            var meta = UserDefaults.standard.dictionary(forKey: Self.metaDefaultsKey) as? [String: Double] ?? [:]
+            var meta = Self.loadMeta()
             let existing = meta[key] ?? 0
             guard Double(updatedAtMs) > existing else { return }
             meta[key] = Double(updatedAtMs)
-            UserDefaults.standard.set(meta, forKey: Self.metaDefaultsKey)
+            Self.saveMeta(meta)
         }
     }
 

@@ -205,6 +205,19 @@ extension BearySettingsViewController {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("beary.pastSelf.v1.-1") {
             defaults.removeObject(forKey: key)
         }
+        // 附属 store 损坏隔离副本与 last-good（评论/收藏/迁移
+        // 映射）：明确清本机数据时一并清，防清完又被自愈复活；
+        // 文件型隔离副本在 beary_diary_books_-1.json／
+        // beary_diary_templates_-1.json 前缀内、附件隔离文件
+        // 在 beary_entry_attachments_-1 目录内，上面已整删。
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix("beary.v2.profileAssets.-1.")
+            || key.hasPrefix("beary.v2.bookmarks.-1.")
+            || key.hasPrefix("beary.v2.bookmarks.removed.-1.")
+            || key.hasPrefix("beary.v2.profileAssets.migratedComments.")
+            || key.hasPrefix("beary.v2.profileAssets.commentMigratedEntries.") {
+            defaults.removeObject(forKey: key)
+        }
         return failures
     }
 }
