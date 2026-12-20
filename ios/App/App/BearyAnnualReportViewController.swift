@@ -178,7 +178,7 @@ private enum AnnualReportMetrics {
     static let segGap: CGFloat = 4
     static let festRowTop: CGFloat = 26
     static let festLineTop: CGFloat = 12
-    static let festItemGap: CGFloat = 22
+    static let festItemMinGap: CGFloat = 4
     static let festNameGap: CGFloat = 6
     static let festClusterTop: CGFloat = 22
     static let festClusterGap: CGFloat = 11
@@ -2418,6 +2418,11 @@ private extension BearyAnnualReportViewController {
         let widthEquality = canvas.widthAnchor.constraint(
             equalTo: page.widthAnchor, constant: -side * 2)
         widthEquality.priority = UILayoutPriority(999)
+        // 宽下限 240@800：子件固定宽总和超列宽时 solver 只能压缩子件，
+        // 不许把内容列塌窄（塌窄即多行标签一字一行、整页竖排）；下限
+        // 取常数避开宽屏 cap 600 与 page-2side 下限的必冲突。
+        let widthFloor = canvas.widthAnchor.constraint(greaterThanOrEqualToConstant: 240)
+        widthFloor.priority = UILayoutPriority(800)
         NSLayoutConstraint.activate([
             canvas.centerXAnchor.constraint(equalTo: page.centerXAnchor),
             canvas.leadingAnchor.constraint(
@@ -2426,6 +2431,7 @@ private extension BearyAnnualReportViewController {
                 lessThanOrEqualTo: page.trailingAnchor, constant: -side),
             canvas.widthAnchor.constraint(lessThanOrEqualToConstant: cap),
             widthEquality,
+            widthFloor,
         ])
     }
 
@@ -3075,7 +3081,10 @@ private extension BearyAnnualReportViewController {
             let festLine = UIStackView()
             festLine.translatesAutoresizingMaskIntoConstraints = false
             festLine.axis = .horizontal
-            festLine.spacing = AnnualReportMetrics.festItemGap
+            // 8 项等宽均分列宽：固定 30+22 间距合计 394 超 iPhone 列宽
+            // 354 会溢出挤压；等宽后每项约 37，间距收为下限口径。
+            festLine.distribution = .fillEqually
+            festLine.spacing = AnnualReportMetrics.festItemMinGap
             festLine.alignment = .top
             for (index, festival) in data.writtenFestivals.prefix(8).enumerated() {
                 let item = UIStackView()
@@ -3089,6 +3098,12 @@ private extension BearyAnnualReportViewController {
                 name.translatesAutoresizingMaskIntoConstraints = false
                 name.font = BearyDynamicType.annualReportFestNameFont()
                 name.adjustsFontForContentSizeCategory = true
+                name.numberOfLines = 1
+                name.adjustsFontSizeToFitWidth = true
+                name.minimumScaleFactor = 0.8
+                name.lineBreakMode = .byTruncatingTail
+                name.textAlignment = .center
+                name.widthAnchor.constraint(lessThanOrEqualTo: item.widthAnchor).isActive = true
                 name.textColor = AnnualReportPalette.gray
                 name.text = NSLocalizedString(festival.nameKey, comment: "")
                 item.addArrangedSubview(name)
@@ -3392,6 +3407,11 @@ private extension BearyAnnualReportViewController {
                                      run.entries, oneDecimalString(Double(run.entries) / Double(run.length)))
             let entriesLine = fillLine(entriesText, centered: true)
             stack.addArrangedSubview(entriesLine)
+            // 居中卡内多行行钉满卡内宽：只靠 intrinsic 时 solver 可把
+            // 行压成一字宽（竖排）；dateLabel/busyLine/shareLine 同口径。
+            for row in [dateLabel, entriesLine] {
+                row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
             stack.setCustomSpacing(6, after: dateLabel)
             var labelParts = [dateLabel.text ?? "", entriesText]
             var previous: UIView = entriesLine
@@ -3400,6 +3420,7 @@ private extension BearyAnnualReportViewController {
                                       monthDayString(for: run.busiestDay, timeZone: data.reviewCalendar.timeZone), run.busiestCount)
                 let busyLine = fillLine(busyText, centered: true)
                 stack.addArrangedSubview(busyLine)
+                busyLine.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
                 stack.setCustomSpacing(4, after: previous)
                 previous = busyLine
                 labelParts.append(busyText)
@@ -3409,6 +3430,7 @@ private extension BearyAnnualReportViewController {
                 let shareText = String(format: NSLocalizedString("annual_report.small_streak_share", comment: ""), share)
                 let shareLine = fillLine(shareText, centered: true)
                 stack.addArrangedSubview(shareLine)
+                shareLine.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
                 stack.setCustomSpacing(4, after: previous)
                 labelParts.append(shareText)
             }
@@ -3769,7 +3791,11 @@ private extension BearyAnnualReportViewController {
         cityLabel.adjustsFontForContentSizeCategory = true
         // 长城市名／大字号最多两行换行，不缩字号。
         cityLabel.numberOfLines = 2
-        cityLabel.lineBreakMode = .byWordWrapping
+        cityLabel.lineBreakMode = .byTruncatingTail
+        // 长城市名压缩下限：不许被单位标签挤成一字一行。
+        let cityFloor = cityLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        cityFloor.priority = UILayoutPriority(999)
+        cityFloor.isActive = true
         cityLabel.textColor = AnnualReportPalette.ink
         cityLabel.text = top.name
         cityRow.addArrangedSubview(cityLabel)
@@ -4121,6 +4147,14 @@ private extension BearyAnnualReportViewController {
                 peakLabel.translatesAutoresizingMaskIntoConstraints = false
                 peakLabel.font = BearyDynamicType.annualReportPeakLabelFont()
                 peakLabel.adjustsFontForContentSizeCategory = true
+                // 每列仅约 9pt：标签限宽 36 居中溢出到邻列上方，不许
+                // 把列撑宽挤压整图；大字号缩字保完整。
+                peakLabel.numberOfLines = 1
+                peakLabel.adjustsFontSizeToFitWidth = true
+                peakLabel.minimumScaleFactor = 0.7
+                peakLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+                peakLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 36).isActive = true
+                peakLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
                 peakLabel.textColor = AnnualReportPalette.orangeText
                 peakLabel.text = String(format: NSLocalizedString("annual_report.hours_peak_label", comment: ""), peakHour)
                 col.addArrangedSubview(peakLabel)
@@ -5216,6 +5250,7 @@ private extension BearyAnnualReportViewController {
             titleLabel.numberOfLines = 0
             titleLabel.text = title
             stack.addArrangedSubview(titleLabel)
+            titleLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if dark {
             let titleLabel = UILabel()
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -5292,8 +5327,9 @@ private extension BearyAnnualReportViewController {
         guard let text = text, let previous = stack.arrangedSubviews.last else { return }
         let funRow = fillFunLine(text, dark: dark)
         stack.addArrangedSubview(funRow)
-        // 居中卡（连续段）里趣味行不超卡内宽，大字号靠换行不溢出。
-        NSLayoutConstraint.activate([funRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor)])
+        // 趣味行钉满卡内宽（居中卡只给上限时行可被压窄竖排），
+        // 大字号靠标签换行不溢出。
+        NSLayoutConstraint.activate([funRow.widthAnchor.constraint(equalTo: stack.widthAnchor)])
         stack.setCustomSpacing(BearySpace.md, after: previous)
     }
 
