@@ -56,7 +56,7 @@ enum BearyAuxStoreGuard {
         noticePending = true
         noticeLock.unlock()
         if shouldPost {
-            NotificationCenter.default.post(name: corruptNoticeName, object: nil)
+            BearyBroadcast.post(name: corruptNoticeName, object: nil)
         }
     }
 
@@ -685,7 +685,7 @@ enum BearyProfileAssetsStore {
 
     private static func postChanged() {
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: changedName, object: nil)
+            BearyBroadcast.post(name: changedName, object: nil)
         }
     }
 

@@ -67,7 +67,7 @@ extension BearyEntrySync {
             self.pendingRefetchDayKeys = dayKeys
             for dayKey in oldKeys.symmetricDifference(dayKeys) {
                 let resolved = !dayKeys.contains(dayKey)
-                NotificationCenter.default.post(name: .bearyPendingRefetchDidChange, object: nil, userInfo: ["dayKey": dayKey, "resolved": resolved])
+                BearyBroadcast.post(name: .bearyPendingRefetchDidChange, object: nil, userInfo: ["dayKey": dayKey, "resolved": resolved])
             }
         }
     }

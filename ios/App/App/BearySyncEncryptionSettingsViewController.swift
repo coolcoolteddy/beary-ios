@@ -127,7 +127,7 @@ final class BearySyncEncryptionController: BearySyncEncryptionControlling {
             // 通知会直接重建界面，广播必须回主线程发，否则后台
             // 线程动 Auto Layout 直接闪退（150 真机实证）。
             DispatchQueue.main.async {
-                NotificationCenter.default.post(
+                BearyBroadcast.post(
                     name: .bearySyncEncryptionStateDidChange, object: nil)
             }
         }

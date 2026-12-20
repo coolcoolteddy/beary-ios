@@ -117,7 +117,7 @@ final class BearyDeveloperMode {
     // MARK: - 变化广播
 
     func postChange(kind: String) {
-        NotificationCenter.default.post(
+        BearyBroadcast.post(
             name: .bearyDeveloperModeChanged,
             object: nil,
             userInfo: ["kind": kind]

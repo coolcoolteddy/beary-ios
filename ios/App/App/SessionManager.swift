@@ -395,7 +395,7 @@ final class SessionManager {
                     || newPlus
                 if plusStateKnown, newPlus != previousPlus,
                    !(revenueCatWasActive && !newPlus) {
-                    NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": newPlus])
+                    BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": newPlus])
                 }
                 completion?(.success(user))
             case .failure(let e):
@@ -516,7 +516,7 @@ final class SessionManager {
         // 登出立即广播 Plus 失效：服务端授予的 Plus 不走 RevenueCat
         // 清缓存广播，只靠 onUserChanged 时已打开的页面可能留旧门态。
         if wasPlus != isPlus {
-            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
+            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
         }
     }
 

@@ -243,7 +243,7 @@ final class BearyAnnouncementCenter {
                     self.cachedList = effective
                     self.cachedAt = fetchedAt
                     self.persistCache(list: effective, at: fetchedAt)
-                    NotificationCenter.default.post(name: .bearyAnnouncementListDidChange, object: nil)
+                    BearyBroadcast.post(name: .bearyAnnouncementListDidChange, object: nil)
                     waiting.forEach { $0(effective) }
                 case .failure:
                     // 弱网/失败静默：有旧缓存先回旧缓存（公告不丢、

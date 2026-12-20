@@ -172,7 +172,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         // 广播值走统一门并集口径：服务端授予的 Plus 不因清 RevenueCat
         // 缓存被广播成非 Plus（2026-12-13 年度回顾误判同源）。
         if wasPlusActive && !SessionManager.shared.isPlus {
-            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": false])
+            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": false])
         }
         lastSyncedUserId = desired
         // 未 configure 时不立 identitySyncStarted：configure() 会再调
@@ -224,7 +224,14 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// 身份同步在途时不应用拉到的 CustomerInfo（可能还是旧身份的，
     /// 见 identitySyncInFlight），回当前缓存值；同步回包会立新权益。
     func refreshEntitlement(completion: ((Bool) -> Void)? = nil) {
-        guard isConfigured else { completion?(isPlusActive); return }
+        // completion 恒在主线程回调（成功/失败/未配置三出口同口径，
+        // 调用方改 UI 不用再自理线程；广播线程契约同 BearyBroadcast）。
+        guard isConfigured else {
+            let active = isPlusActive
+            if Thread.isMainThread { completion?(active) }
+            else { DispatchQueue.main.async { completion?(active) } }
+            return
+        }
         // 拍下发起时代次：refresh 在途期间发生身份切换时，拉到的
         // CustomerInfo 可能还是旧身份的，代次变了就不应用。
         let generation = identitySyncGeneration
@@ -236,7 +243,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                         ? self.isPlusActive
                         : self.applyCustomerInfo(info)
                 }
-                completion?(active)
+                await MainActor.run { completion?(active) }
             } catch {
                 await MainActor.run { completion?(self.isPlusActive) }
             }
@@ -268,7 +275,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
         let isPlus = SessionManager.shared.isPlus
         if isPlus != wasPlus {
-            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
+            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
         }
         return active
     }

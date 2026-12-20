@@ -1047,7 +1047,7 @@ final class BearyChromeViewController: UIViewController {
             self.lastUserChangedUserId = user?.id
             // 补缺 P3-38：账号真变时广播（已用上行去重，重复 /me 不误发；通知页据此复位 seen 水印）。
             if userChanged {
-                NotificationCenter.default.post(name: .bearyUserDidChange, object: nil)
+                BearyBroadcast.post(name: .bearyUserDidChange, object: nil)
             }
             // 账号隔离：冷启动首帧因身份未确认跳过加载（时间线持
             // identityPendingFirstLoad 标记），/me 回包即身份确认，在此补调

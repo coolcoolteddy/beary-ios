@@ -402,7 +402,7 @@ final class BearyReachability {
             if online { self.pendingRetries = [] }
             self.lock.unlock()
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .bearyReachabilityDidChange, object: self, userInfo: ["isOnline": online])
+                BearyBroadcast.post(name: .bearyReachabilityDidChange, object: self, userInfo: ["isOnline": online])
                 for retry in retries { retry() }
             }
         }

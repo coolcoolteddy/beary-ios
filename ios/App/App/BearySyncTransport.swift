@@ -507,7 +507,7 @@ enum BearyBookmarkSyncStore {
               bookmarks(accountId: BearyEntrySyncStore.localBucketAccountId) == newLive,
               removedTable(accountId: BearyEntrySyncStore.localBucketAccountId) == newRemoved else { return false }
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
         }
         return true
     }
@@ -538,7 +538,7 @@ enum BearyBookmarkSyncStore {
               removedTable(accountId: accountId) == removed else { return false }
         // 单桶后 guest 即活桶，不清源。
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
         }
         return true
     }
@@ -571,7 +571,7 @@ enum BearyBookmarkSyncStore {
         }
         guard saveTables(live: live, removed: removed, accountId: accountId) else { return false }
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
         }
         return true
     }

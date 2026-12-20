@@ -243,9 +243,9 @@ extension BearySettingsViewController {
                 // 重拉本地（diaryFailed=false 才刷新），收藏与头像
                 // 资产各走自己的变更广播；小组件快照立即重算，
                 // 不留旧摘录。设置页同步状态行与存储用量当场刷新。
-                NotificationCenter.default.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
-                NotificationCenter.default.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
-                NotificationCenter.default.post(name: BearyProfileAssetsStore.changedName, object: nil)
+                BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
+                BearyBroadcast.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
+                BearyBroadcast.post(name: BearyProfileAssetsStore.changedName, object: nil)
                 BearyWidgetSnapshotWriter.refresh()
                 // 本地通知待发送/已送达含日记归属信息（entryId/日期），
                 // 清后显式撤掉再按空库重算，不等下次重算差分。
