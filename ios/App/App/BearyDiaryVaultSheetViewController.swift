@@ -2,6 +2,27 @@ import ImageIO
 import Network
 import UIKit
 
+
+/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
+/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
+/// 封盒再取消任务，迟到回调直接丢弃。
+private final class BearySemaphoreBox<T> {
+    private let lock = NSLock()
+    private var value: T?
+    private var finished = false
+    func complete(_ newValue: T?) {
+        lock.lock()
+        if !finished { value = newValue; finished = true }
+        lock.unlock()
+    }
+    func sealAndTake() -> T? {
+        lock.lock()
+        finished = true
+        let taken = value
+        lock.unlock()
+        return taken
+    }
+}
 // ===== 暗格页（2026-12-09 暗格；2026-12-13 Li 定入口挪位＋精简）=====
 // 卡片／详情页 ⋯ 菜单「移入暗格／移出暗格」开的一页，选项行按当前
 // 状态给：未进暗格首屏直接给同步范围两行（移入暗格并同步／移入暗格
@@ -794,46 +815,57 @@ struct BearyDeviceOnlyConverter {
 
     /// 图片加载器取字节（缓存优先、会话 cookie；后台队列上信号量等回包）。
     private static func loadImageBytes(url: URL) -> Data? {
-        var result: Data?
+        let box = BearySemaphoreBox<Data>()
         let sem = DispatchSemaphore(value: 0)
         BearyImageLoader.shared.loadImageData(url: url) { r in
-            if case .success(let data) = r { result = data }
+            if case .success(let data) = r { box.complete(data) }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 60)
-        return result
+        return box.sealAndTake()
     }
 
     /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，60 秒超时）。
     private static func downloadData(from url: URL) -> Data? {
-        var result: Data?
+        let box = BearySemaphoreBox<Data>()
         let sem = DispatchSemaphore(value: 0)
         let task = URLSession.shared.dataTask(with: url) { data, response, _ in
             if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                result = data
+                box.complete(data)
             }
             sem.signal()
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + 60)
-        return result
+        if sem.wait(timeout: .now() + 60) == .timedOut {
+            task.cancel()
+        }
+        return box.sealAndTake()
     }
 
     /// URLSession 下载到临时文件（视频日记可达 100MB，不进内存）。
     private static func downloadToTempFile(from url: URL) -> URL? {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-deviceonly-\(UUID().uuidString).tmp")
-        var result: URL?
+        let box = BearySemaphoreBox<URL>()
         let sem = DispatchSemaphore(value: 0)
         let task = URLSession.shared.downloadTask(with: url) { location, response, _ in
             defer { sem.signal() }
             guard let location = location,
                   let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
-            try? FileManager.default.moveItem(at: location, to: tempURL)
-            result = tempURL
+            // move 失败不报成功（14 L2）：此前 tempURL 不存在
+            // 也赋值，调用方拿坏路径当下载完成。
+            do {
+                try FileManager.default.moveItem(at: location, to: tempURL)
+                box.complete(tempURL)
+            } catch {
+                box.complete(nil)
+            }
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + 300)
-        return result
+        if sem.wait(timeout: .now() + 300) == .timedOut {
+            task.cancel()
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+        return box.sealAndTake()
     }
 
     private static func fileSize(of url: URL) -> Int64? {
@@ -1016,7 +1048,7 @@ enum BearyDeviceOnlyMediaBackfill {
             if case .success(let value) = result { outcome = value }
             convertSem.signal()
         }
-        convertSem.wait()
+        _ = convertSem.wait(timeout: .now() + 300)
         guard let outcome else {
             recordFailure(entryId: entryId, accountId: accountId)
             return
@@ -1197,7 +1229,7 @@ enum BearyHistoricalMediaMigration {
                 if case .success(let value) = result { outcome = value }
                 sem.signal()
             }
-            sem.wait()
+            _ = sem.wait(timeout: .now() + 300)
             guard let outcome, !outcome.replacements.isEmpty else { continue }
             var converted = outcome.entry
             converted.updatedAt = Date.nowMs

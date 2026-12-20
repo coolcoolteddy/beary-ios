@@ -1,5 +1,26 @@
 import UIKit
 
+
+/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
+/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
+/// 封盒再取消任务，迟到回调直接丢弃。
+private final class BearySemaphoreBox<T> {
+    private let lock = NSLock()
+    private var value: T?
+    private var finished = false
+    func complete(_ newValue: T?) {
+        lock.lock()
+        if !finished { value = newValue; finished = true }
+        lock.unlock()
+    }
+    func sealAndTake() -> T? {
+        lock.lock()
+        finished = true
+        let taken = value
+        lock.unlock()
+        return taken
+    }
+}
 /// 第一次点按时拍下的不可变完整发布快照（quote-freeze）：正文、
 /// 天气、气温、引用、可见性、标题、位置、clientReq 全在点按瞬间
 /// 定格；发布在途期间用户改什么都不再进提交载荷，
@@ -2046,30 +2067,32 @@ extension BearyPublishCenter {
     /// 优化，取不到保留 key 发布，不让离线发布卡满 60 秒。
     private static func loadImageBytes(url: URL, timeout: TimeInterval = 8) -> Data? {
         guard timeout > 0 else { return nil }
-        var result: Data?
+        let box = BearySemaphoreBox<Data>()
         let sem = DispatchSemaphore(value: 0)
         BearyImageLoader.shared.loadImageData(url: url) { r in
-            if case .success(let data) = r { result = data }
+            if case .success(let data) = r { box.complete(data) }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + timeout)
-        return result
+        return box.sealAndTake()
     }
 
     /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，8 秒超时，
     /// 同 loadImageBytes 口径：取不到保留 key，不挡发布）。
     private static func downloadData(from url: URL, timeout: TimeInterval = 8) -> Data? {
         guard timeout > 0 else { return nil }
-        var result: Data?
+        let box = BearySemaphoreBox<Data>()
         let sem = DispatchSemaphore(value: 0)
         let task = URLSession.shared.dataTask(with: url) { data, response, _ in
             if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                result = data
+                box.complete(data)
             }
             sem.signal()
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + timeout)
-        return result
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            task.cancel()
+        }
+        return box.sealAndTake()
     }
 }

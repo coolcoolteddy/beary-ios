@@ -1851,7 +1851,7 @@ enum BearyDiaryImport {
                 }
                 semaphore.signal()
             }
-            semaphore.wait()
+            _ = semaphore.wait(timeout: .now() + 300)
             if let key = key, !key.isEmpty {
                 return key
             }
