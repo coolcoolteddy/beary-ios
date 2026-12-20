@@ -171,7 +171,7 @@ final class BearyLANMediaStore {
             try? FileManager.default.removeItem(at: finalURL)
             return nil
         }
-        let totalHash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let totalHash = BearyCrypto.hex(hasher.finalize())
         let storedURL = directory.appendingPathComponent(totalHash)
         try? FileManager.default.removeItem(at: storedURL)
         do {

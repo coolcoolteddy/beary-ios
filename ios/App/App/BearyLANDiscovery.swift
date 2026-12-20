@@ -116,7 +116,7 @@ enum BearyLANDiscoveryCrypto {
     }
 
     static func hex(_ data: Data) -> String {
-        data.map { String(format: "%02x", $0) }.joined()
+        BearyCrypto.hex(data)
     }
 
     /// Rotating anonymous tag: first 8 bytes of

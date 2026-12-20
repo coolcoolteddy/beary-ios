@@ -39,7 +39,7 @@ struct BearySyncMasterKey {
     }
 
     var keyIDHex: String {
-        keyID.map { String(format: "%02x", $0) }.joined()
+        BearyCrypto.hex(keyID)
     }
 }
 
