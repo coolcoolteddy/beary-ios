@@ -139,6 +139,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.bookMirror = [:]
             self.assignmentMirror = [:]
             self.trashMirror = [:]
+            self.purgeMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -654,6 +655,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var assignmentMirror: [String: CKRecord] = [:]
     /// 回收站镜像：entry id -> 最新 zone 回收站记录（批3 D）。
     private var trashMirror: [String: CKRecord] = [:]
+    /// purge 墓碑镜像：entry id -> 最新 zone 墓碑记录
+    /// （2026-12-20 严重2，恒胜离线编辑、永不清理）。
+    private var purgeMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
@@ -728,6 +732,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("trash-") else { return nil }
         return String(name.dropFirst("trash-".count))
+    }
+
+    private func purgeId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("purge-") else { return nil }
+        return String(name.dropFirst("purge-".count))
     }
 
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
@@ -1011,8 +1021,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         for entry in BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [] {
             if let id = entry.id { localById[id] = entry }
         }
-        return try Self.validatedEntries(records: records, localById: localById,
+        let entries = try Self.validatedEntries(records: records, localById: localById,
                                          accountId: accountId)
+        // purge 恒胜纵深防御：墓碑在册的篇不进拉回集
+        // （zone 旧副本删掉前也不复活）。
+        let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        guard !purgedIds.isEmpty else { return entries }
+        return entries.filter { entry in
+            guard let id = entry.id else { return true }
+            return !purgedIds.contains(id)
+        }
     }
 
     /// 镜像记录逐条校验：翻不出／id 与 recordName 对不上即坏条目。
@@ -1147,6 +1165,17 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         guard BearySettingsSyncKeys.isSyncable(local.key), local.updatedAtMs > 0 else { return false }
         guard let remote = remote else { return true }
         return local.updatedAtMs > remote.updatedAtMs
+    }
+
+    /// 墓碑推判定（纯函数，供单测）：本地 purgedAt 比镜像
+    /// 新才就地更新推上去；镜像更新或相等时保留镜像版
+    /// （合并取早，本地旧墓碑绝不盖掉远端新墓碑），镜像
+    /// 解不出（remote 为 nil）时推本地版修复记录。zone
+    /// 里 entry／trash 旧副本的删除不走此判定，无条件入队。
+    static func shouldPushPurge(local: BearyPurgeSyncRecord,
+                                remote: BearyPurgeSyncRecord?) -> Bool {
+        guard let remote else { return true }
+        return local.purgedAt > remote.purgedAt
     }
 
     /// 草稿镜像逐条校验：同收藏腿口径（坏记录前 3 轮整腿失败、
@@ -1328,6 +1357,7 @@ extension BearyCloudKitSync {
     private func pushThenPullTrash() async throws -> [TrashItem] {
         try await ensureEngine()
         try await pullLatest()
+        applyAndEnqueuePurges()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let localIds = Set(localTrash.map { $0.id })
         // 本地回收站推上云（只留本机/本地独有不推：前者永不进
@@ -1388,6 +1418,71 @@ extension BearyCloudKitSync {
         }
     }
 
+    /// 镜像墓碑全集。字段坏的记录由 purge(from:) 用
+    /// recordName 兜底构造，不丢 id（丢墓碑＝副本复活）。
+    private func mirrorPurges() -> [BearyPurgeSyncRecord] {
+        stateLock.withLock { Array(purgeMirror.values) }
+            .compactMap { BearyCloudKitRecord.purge(from: $0) }
+    }
+
+    /// 推前先拉墓碑（2026-12-20 严重2）：镜像墓碑先落本机
+    /// （记墓碑删本地活篇/回收站/附件，恒胜离线编辑），
+    /// 本机墓碑再推 EntryPurge 记录并删 zone 里的 entry/
+    /// trash 旧副本。调用方已 pullLatest 建镜像；本方法只
+    /// 入队不发送，发送归调用方的 sendPending。
+    private func applyAndEnqueuePurges() {
+        let remote = mirrorPurges()
+        if !remote.isEmpty {
+            _ = BearyTombstonePropagation.applyRemotePurges(
+                remote, accountId: accountId)
+        }
+        for purge in BearyTombstoneStore.purgeRecords(accountId: accountId) {
+            if let existing = stateLock.withLock({ purgeMirror[purge.entryId] }) {
+                // 只本地更新（或镜像解不出）才更新推上去；
+                // 镜像更新／相等保留镜像版，不拿本地旧墓碑
+                // 盖远端。旧副本删除在下面无条件入队，不被
+                // 这里的判定跳过。
+                if Self.shouldPushPurge(
+                    local: purge,
+                    remote: BearyCloudKitRecord.purge(from: existing)) {
+                    BearyCloudKitRecord.update(existing, withPurge: purge)
+                    enqueueSave(existing)
+                }
+            } else if let record = BearyCloudKitRecord.record(forPurge: purge) {
+                enqueueSave(record)
+            }
+            if mirrorRecord(for: purge.entryId) != nil {
+                enqueueDelete(entryId: purge.entryId)
+            }
+            if stateLock.withLock({ trashMirror[purge.entryId] }) != nil {
+                enqueueDeleteTrash(entryId: purge.entryId)
+            }
+        }
+    }
+
+    func syncPurges(_ local: [BearyPurgeSyncRecord],
+                    completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await ensureEngine()
+                try await pullLatest()
+                // 入参可能是局域网对端墓碑全集：走传播版，
+                // 记墓碑的同时删本地活篇／回收站／附件，
+                // 只记不删会留副本日后推回复活。
+                _ = BearyTombstonePropagation.applyRemotePurges(
+                    local, accountId: accountId)
+                applyAndEnqueuePurges()
+                try await sendPending()
+                try await pullLatest()
+                completion(.success(BearyPurgeSyncRecord.merge(
+                    local: BearyTombstoneStore.purgeRecords(accountId: accountId),
+                    remote: mirrorPurges())))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
     /// 先推后拉（本方法的核心不变量）：
     /// ① 拉一次建镜像（首次全量）；② 本机有、云上没有或本机更新的篇入队；
     /// ③ 本机回收站里的 id 若还在镜像里，入队删 zone 记录（删篇的传播）；
@@ -1398,6 +1493,8 @@ extension BearyCloudKitSync {
     private func pushThenPull() async throws {
         try await ensureEngine()
         try await pullLatest()
+        // 推前先拉墓碑：离线编辑遇墓碑先删本地，不进待推集。
+        applyAndEnqueuePurges()
         // 推阶段读可读快照不用全量完整性口径（140 止血）：待同步篇
         // 使总数与标记对不上时 loadAllEntries 恒 nil，推阶段失明、
         // 本机新版（历史迁移哈希版）推不出去，随后拉回旧版盖回。
@@ -1947,6 +2044,13 @@ extension BearyCloudKitSync {
                 // 先拉：拿到当前 server change token，后面的就地改才不会
                 // 报 serverRecordChanged。
                 try await pullLatest()
+                // purge 恒胜：先落镜像墓碑删本地副本，离线编辑
+                // 遇墓碑直接 notFound，不推回。
+                applyAndEnqueuePurges()
+                guard !BearyTombstoneStore.ids(.purge, accountId: accountId).contains(id) else {
+                    completion(.failure(.notFound))
+                    return
+                }
                 guard var entry = try (BearyEntrySyncStore.loadReadableEntries(accountId: accountId)?
                     .first(where: { $0.id == id })
                     ?? mirrorEntries().first(where: { $0.id == id })) else {
@@ -2363,6 +2467,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         assignmentMirror[entryId] = modification.record
                     } else if let trashId = trashId(from: modification.record.recordID) {
                         trashMirror[trashId] = modification.record
+                    } else if let purgeId = purgeId(from: modification.record.recordID) {
+                        purgeMirror[purgeId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
                         profileAssetsMirror = modification.record
                     }
@@ -2382,6 +2488,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         assignmentMirror.removeValue(forKey: entryId)
                     } else if let trashId = trashId(from: deletion.recordID) {
                         trashMirror.removeValue(forKey: trashId)
+                    } else if let purgeId = purgeId(from: deletion.recordID) {
+                        purgeMirror.removeValue(forKey: purgeId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
                         profileAssetsMirror = nil
                     }
@@ -2411,6 +2519,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         assignmentMirror[entryId] = record
                     } else if let trashId = trashId(from: record.recordID) {
                         trashMirror[trashId] = record
+                    } else if let purgeId = purgeId(from: record.recordID) {
+                        purgeMirror[purgeId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
                         profileAssetsMirror = record
                     }
@@ -2432,6 +2542,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         assignmentMirror.removeValue(forKey: entryId)
                     } else if let trashId = trashId(from: recordID) {
                         trashMirror.removeValue(forKey: trashId)
+                    } else if let purgeId = purgeId(from: recordID) {
+                        purgeMirror.removeValue(forKey: purgeId)
                     } else if isProfileAssetsRecord(recordID) {
                         profileAssetsMirror = nil
                     }

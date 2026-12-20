@@ -42,6 +42,15 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 只留本机不下发（2026-12-09 暗格）：这篇不上云也不走局域网；
         // 已归档的要正常下发（带 archived=1 过去，对方才藏得起来）。
         entries = entries.filter { !$0.isDeviceOnly }
+        // purge 墓碑恒胜：已彻底删除的篇不下发（本机副本应已
+        // 随墓碑删掉，这里是纵深防御，防旧副本被对端拉回复活）。
+        let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        if !purgedIds.isEmpty {
+            entries = entries.filter { entry in
+                guard let id = entry.id else { return true }
+                return !purgedIds.contains(id)
+            }
+        }
         if let before {
             entries = entries.filter { entry in
                 guard let created = entry.createdAt else { return false }
@@ -137,6 +146,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // can later reconcile to its cloud id.
         let clientReq = body["client_req"] as? String
         let entryId = BearyLANIdMap.lanId(forClientReq: clientReq)
+        // purge 恒胜：墓碑在册的 id 不接受对端 publish 复活。
+        guard !BearyTombstoneStore.ids(.purge, accountId: accountId).contains(entryId) else {
+            completion(.failure(.notFound))
+            return
+        }
         let createdAtMs = Self.createdAtMs(for: body)
         dict["id"] = entryId
         dict["created_at"] = createdAtMs
@@ -155,6 +169,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void) {
+        // purge 恒胜：离线编辑遇墓碑不落盘、不推回。
+        guard !BearyTombstoneStore.ids(.purge, accountId: accountId).contains(id) else {
+            completion(.failure(.notFound))
+            return
+        }
         guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first,
               var dict = BearyLANJSON.dictionary(from: existing) else {
             completion(.failure(.notFound))
@@ -253,14 +272,44 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        guard var items = BearyTrashSyncStore.loadAll(accountId: accountId),
-              let target = items.first(where: { $0.id == id }) else {
+        guard !id.isEmpty else {
             completion(.failure(.notFound))
             return
         }
-        // 只留本机条目不接受对端彻底删除（同 serveDeleteEntry 口径）。
-        guard !target.isDeviceOnly else {
+        let items = BearyTrashSyncStore.loadAll(accountId: accountId)
+        let target = items?.first(where: { $0.id == id })
+        // 只留本机条目／只留本机活篇不接受对端彻底删除
+        // （同 serveDeleteEntry 口径），守卫在记墓碑之前：
+        // 对端本就不该知道它存在，按不存在回、不记墓碑。
+        if let target, target.isDeviceOnly {
             completion(.failure(.notFound))
+            return
+        }
+        if target == nil,
+           let live = BearyEntrySyncStore.loadEntries(
+               accountId: accountId, byIds: Set([id]))?.first,
+           live.isDeviceOnly {
+            completion(.failure(.notFound))
+            return
+        }
+        // 先记墓碑再删（恒胜优先）：篇不在回收站（已删净／
+        // 只剩活篇／桶读不出）或清桶写盘失败时墓碑都已在
+        // 册，离线副本日后推不回来；残留副本靠下轮墓碑
+        // 交换的合并集删除清掉。附件目录随篇一并删。
+        BearyTombstoneStore.record(.purge, entryId: id, accountId: accountId)
+        BearyDiaryAttachmentStore.deleteEntryAttachments(
+            entryId: id, accountId: accountId)
+        guard var items else {
+            // 桶读不出：墓碑已记，但清桶没做成，回失败让
+            // 调用方下轮重试（墓碑幂等，重试不重复记）。
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
+            return
+        }
+        guard target != nil else {
+            // 篇本就不在回收站：目标态已达成，回 success
+            // （调用方对 success／notFound 同为确认，墓碑
+            // 已记才是关键）。
+            completion(.success(()))
             return
         }
         items.removeAll { $0.id == id }
@@ -351,6 +400,18 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return
         }
         completion(.success(merged))
+    }
+
+    func serveSyncPurges(_ records: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        // 全集交换：对端墓碑并入本机（记墓碑＋删本地活篇/
+        // 回收站/附件，purge 恒胜），回本机合并后全集；
+        // 只留本机墓碑不外发（purgeRecords 已过滤）。
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            _ = BearyTombstonePropagation.applyRemotePurges(
+                records, accountId: self.accountId)
+            completion(.success(
+                BearyTombstoneStore.purgeRecords(accountId: self.accountId)))
+        }
     }
 
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {

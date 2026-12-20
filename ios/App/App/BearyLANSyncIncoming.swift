@@ -321,6 +321,26 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opSyncPurges:
+            guard let dicts = payload["purges"] as? [[String: Any]],
+                  let list = BearyLANJSON.decode(BearyPurgeSyncList.self, from: ["purges": dicts]) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            // 强持有 self 到回复发出：weak＋guard return 会
+            // 让对端等不到回复、整轮墓碑交换挂起超时。
+            peerServer.serveSyncPurges(list.purges) { result in
+                switch result {
+                case .success(let merged):
+                    guard let dicts = BearyLANJSON.array(from: merged) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: ["purges": dicts], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
         case Self.opFetchProfileAsset:
             // 逐份拉表情／评论图字节：单份上限 8MB，base64 后仍在帧上限内；
             // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。

@@ -52,6 +52,11 @@ protocol BearyLANPeerServing: AnyObject {
     /// One diary-book exchange: merge the caller's full set into
     /// this peer's book store, return the merged set.
     func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void)
+
+    /// One purge-tombstone exchange: record the caller's full
+    /// set (deleting local copies, purge always wins) and
+    /// return this peer's merged full set.
+    func serveSyncPurges(_ records: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void)
 }
 
 extension BearyLANPeerServing {
@@ -90,6 +95,12 @@ extension BearyLANPeerServing {
     /// fail loudly instead of silently dropping the set.
     func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "book sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not exchange purge tombstones
+    /// (test fakes): fail loudly instead of dropping the set.
+    func serveSyncPurges(_ records: [BearyPurgeSyncRecord], completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "purge sync is not supported by this peer"]))))
     }
 }
 
