@@ -244,6 +244,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private static func todayDayKey() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
         return formatter.string(from: Date())
     }

@@ -32,6 +32,7 @@ enum DiagFile {
     private static let diagTimeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
+        f.locale = Locale(identifier: "en_US_POSIX")
         return f
     }()
 
