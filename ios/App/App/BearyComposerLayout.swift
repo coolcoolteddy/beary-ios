@@ -265,6 +265,17 @@ extension BearyComposerViewController {
             publishRingView.widthAnchor.constraint(equalToConstant: 18),
             publishRingView.heightAnchor.constraint(equalToConstant: 18),
         ])
+        // 顶栏标题靠左：新日记/编辑日记两态，17 semibold 固定容器封顶，
+        // 墨色；单行截断，抗压低于右组钮（大字号/窄屏先截标题不挤钮）。
+        topTitleLabel.text = NSLocalizedString(isEditMode ? "composer.title.edit" : "composer.title.new", comment: "")
+        topTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold)) // beary-lint: allow
+        topTitleLabel.textColor = BearyColors.ink
+        topTitleLabel.numberOfLines = 1
+        topTitleLabel.lineBreakMode = .byTruncatingTail
+        topTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        topTitleLabel.accessibilityTraits = .header
+        topTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(topTitleLabel)
         for v in [cancelButton, publishButton, topSeparator] {
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
@@ -302,16 +313,19 @@ extension BearyComposerViewController {
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
             cancelButton.heightAnchor.constraint(equalToConstant: 44),
-            // 顶栏右上角三钮间距：钮框间 gap 统一 8（草稿—日记本、
-            // 日记本—保存、编辑态草稿—保存同口径）；三钮均为 44 高玻璃
-            // 形态（圆/圆/胶囊），框间等距即视觉等距——旧裸文字保存钮
-            // 预留忙态宽、文字居中，视觉间距被撑大（2026-12-13 Li 实测）。
+            // 顶栏标题贴返回圆右侧靠左，右缘不越草稿钮。
+            topTitleLabel.leadingAnchor.constraint(equalTo: cancelButton.trailingAnchor, constant: BearySpace.md),
+            topTitleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            topTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -BearySpace.sm),
+            // 顶栏右上角三钮间距：钮框间 gap 统一 4（2026-12-20 标题恢复
+            // 预览 v2 定：8→4 给靠左标题留空，按钮与图标尺寸不变；
+            // 草稿—日记本、日记本—保存、编辑态草稿—保存同口径）。
             // 右沿留白仍 16，与左沿返回钮对称口径不变。
-            bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
+            bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -BearySpace.xs),
             bookButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             bookButton.widthAnchor.constraint(equalToConstant: 44),
             bookButton.heightAnchor.constraint(equalToConstant: 44),
-            draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : bookButton.leadingAnchor, constant: -8),
+            draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : bookButton.leadingAnchor, constant: -BearySpace.xs),
             draftPillButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),

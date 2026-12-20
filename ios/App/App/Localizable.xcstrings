@@ -252,4 +252,6 @@
 "devmode.diag.transfer_section":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Import/export · Logs"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"导入导出 · 日志"}}}},
 "composer.quote.recent_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Latest 50 entries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"最近 50 篇"}}}},
 "composer.quote.results_format":{"localizations":{"en":{"variations":{"plural":{"one":{"stringUnit":{"state":"translated","value":"Results · %d entry"}},"other":{"stringUnit":{"state":"translated","value":"Results · %d entries"}}}}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索结果 · %d 篇"}}}},
-"composer.quote.search_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索日记"}}}}},"version":"1.0"}
+"composer.quote.search_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索日记"}}}},
+"composer.title.edit":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Edit Diary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑日记"}}}},
+"composer.title.new":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"New Diary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"新日记"}}}}},"version":"1.0"}
