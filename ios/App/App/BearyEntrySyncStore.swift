@@ -3810,19 +3810,29 @@ enum BearyTrashSyncStore {
     /// 返回清理后的整桶（无桶回 nil，与 loadAll 同口径）；无过期条目
     /// 不写盘；写盘失败回原桶（不谎报已清，下次加载重试）。
     /// 不走 saveAll——它会把只留本机条目从旧盘并回，过期条目清不掉。
+    /// （到期判定见 isExpiredLocalItem，唯一出处。）
+    /// 到期判定唯一出处（回收站页与同步 kick 共用，防两处口径漂移）：
+    /// 受保护（Plus 降档 31–90 天待确认）不清；deviceOnlyOnly 时只清
+    /// 只留本机／本地独有（登录桶服务端条目真删归同步路）；deletedAt
+    /// 缺失无过期证据不清；nowMs >= deletedAt + 保留期即到期。
+    static func isExpiredLocalItem(_ item: TrashItem, retentionDays: Int,
+                                   deviceOnlyOnly: Bool, nowMs: Int,
+                                   protectedIds: Set<String> = []) -> Bool {
+        if protectedIds.contains(item.id) { return false }
+        if deviceOnlyOnly && !item.isDeviceOnly && !item.isLocalOrigin { return false }
+        guard let deletedAt = item.deletedAt else { return false }
+        return nowMs >= deletedAt + retentionDays * 24 * 3600 * 1000
+    }
+
+    /// 本地过期清理整桶版（判定走 isExpiredLocalItem）。
     static func purgeExpiredLocalItems(accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool, nowMs: Int, protectedIds: Set<String> = []) -> [TrashItem]? {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let items = loadAll(accountId: accountId) else { return nil }
-        let retentionMs = retentionDays * 24 * 3600 * 1000
         let kept = items.filter { item in
-            // Plus 过期降档存量保护：调用方算出的 31–90 天受保护条目
-            // 本轮不清，等用户在回收站页确认／续费／恢复后再处置；
-            // 满 90 天调用方不再保护，仍按保留期清（与 Plus 档同界）。
-            if protectedIds.contains(item.id) { return true }
-            if deviceOnlyOnly && !item.isDeviceOnly && !item.isLocalOrigin { return true }
-            guard let deletedAt = item.deletedAt else { return true }
-            return nowMs < deletedAt + retentionMs
+            !isExpiredLocalItem(item, retentionDays: retentionDays,
+                                deviceOnlyOnly: deviceOnlyOnly,
+                                nowMs: nowMs, protectedIds: protectedIds)
         }
         guard kept.count != items.count else { return items }
         noteTrashWrite()
