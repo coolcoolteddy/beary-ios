@@ -254,7 +254,7 @@ extension BearySettingsViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = BearySpace.md
+        stack.spacing = BearySpace.lg
         // 淡橙光晕：静态径向渐变，中心钉在泡泡字上（约束在下方激活）。
         let glowView = UIView()
         glowView.translatesAutoresizingMaskIntoConstraints = false
@@ -307,7 +307,6 @@ extension BearySettingsViewController {
         stack.addArrangedSubview(versionLabel)
 
         // 品牌审查 2026-12-18：撤半透明 logo 水印，署名只留 CRAFTED BY＋泡泡字。
-        stack.setCustomSpacing(BearySpace.lg, after: versionLabel)
 
         // CRAFTED BY 普通字体、无框无字距，与下方页脚文字同大小同颜色。
         let craftedByLabel = UILabel()
@@ -319,7 +318,6 @@ extension BearySettingsViewController {
         craftedByLabel.isAccessibilityElement = false
         craftedByLabel.text = NSLocalizedString("settings.credits.crafted_by_label", comment: "")
         stack.addArrangedSubview(craftedByLabel)
-        stack.setCustomSpacing(BearySpace.sm, after: craftedByLabel)
 
         // 泡泡涂鸦字（边边轻融合版素材，原色）。
         let bubbleView = UIImageView(image: UIImage(named: "CreditsHumansAI"))
@@ -328,7 +326,6 @@ extension BearySettingsViewController {
         bubbleView.isAccessibilityElement = true
         bubbleView.accessibilityLabel = NSLocalizedString("settings.credits.crafted_by", comment: "")
         stack.addArrangedSubview(bubbleView)
-        stack.setCustomSpacing(BearySpace.md, after: bubbleView)
 
         let websiteButton = UIButton(type: .system)
         websiteButton.translatesAutoresizingMaskIntoConstraints = false
@@ -347,7 +344,6 @@ extension BearySettingsViewController {
 
         let brandLabel = creditLabel("settings.credits.brand_line")
         stack.addArrangedSubview(brandLabel)
-        stack.setCustomSpacing(BearySpace.md, after: brandLabel)
 
         let thirdPartyButton = UIButton(type: .system)
         thirdPartyButton.translatesAutoresizingMaskIntoConstraints = false
@@ -363,7 +359,6 @@ extension BearySettingsViewController {
         stack.setCustomSpacing(0, after: thirdPartyButton)
         let withoutYouLabel = creditLabel("settings.credits.without_you")
         stack.addArrangedSubview(withoutYouLabel)
-        stack.setCustomSpacing(BearySpace.md, after: withoutYouLabel)
 
         let copyrightLabel = creditLabel("settings.credits.copyright_format")
         let year = Calendar.current.component(.year, from: Date())
@@ -390,10 +385,9 @@ extension BearySettingsViewController {
         linksRow.spacing = BearySpace.xxl
         linksRow.alignment = .center
         stack.addArrangedSubview(linksRow)
-        stack.setCustomSpacing(BearySpace.lg, after: copyrightLabel)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: BearySpace.xxl),
+            stack.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor),
             stack.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: BearySpace.lg),
             stack.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -BearySpace.lg),
             stack.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -BearySpace.sm),
