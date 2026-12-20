@@ -172,7 +172,7 @@ extension BearyAPI {
     }
 
     func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         // A-P0-2：单篇详情 45s 缓存（编辑／删帖等写请求成功即清缓存）。
         // 同列表口径：回包叠本地锁态，详情页据此遮罩／验锁不靠旧副本。
         request("/beary/api/entries/\(safe)", cacheTTL: Self.getCacheTTL) { (result: Result<Entry, APIError>) in

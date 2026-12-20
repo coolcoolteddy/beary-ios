@@ -8,25 +8,25 @@ extension BearyAPI {
     /// 置顶：POST /beary/api/entries/:id/pin（无 body）。最多 3 篇（2026-12-08
     /// Li 定上限）：已满时服务端回 pin_limit；App 端满 3 篇只弹 toast，不调本接口。
     func pinEntry(id: String, completion: @escaping (Result<PinResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/entries/\(safe)/pin", method: "POST", completion: completion)
     }
 
     /// 取消置顶：POST /beary/api/entries/:id/unpin（无 body）。
     func unpinEntry(id: String, completion: @escaping (Result<PinResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/entries/\(safe)/unpin", method: "POST", completion: completion)
     }
 
     /// 归档：POST /beary/api/entries/:id/archive（无 body）。
     func archiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/entries/\(safe)/archive", method: "POST", completion: completion)
     }
 
     /// 取消归档：POST /beary/api/entries/:id/unarchive（无 body）。
     func unarchiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/entries/\(safe)/unarchive", method: "POST", completion: completion)
     }
 
@@ -44,7 +44,7 @@ extension BearyAPI {
     /// 已本地化，创建／删除不再走服务端；本口留给迁移扫与详情页
     /// 单篇 fallback，服务端清理与下口留切片 4。
     func fetchDiaryNotes(entryId: String, completion: @escaping (Result<DiaryNotesResponse, APIError>) -> Void) {
-        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        let safe = entryId.urlPathEscaped
         request("/beary/api/entries/\(safe)/notes", completion: completion)
     }
 
@@ -71,7 +71,7 @@ extension BearyAPI {
     /// 撤回：POST /beary/api/past-self/messages/:id/revoke → {ok}。
     /// 服务端校验：仅作者、仅未送达行可撤回；已送达行撤回返回业务码。
     func revokePastSelfMessage(id: String, completion: @escaping (Result<PastSelfOkResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/past-self/messages/\(safe)/revoke", method: "POST", payloadDecoder: Self.pastSelfDecoder, completion: completion)
     }
 
@@ -94,7 +94,7 @@ extension BearyAPI {
 
     /// 回收站恢复（带原可见性回包）：POST /beary/api/trash/:id/restore。
     func restoreTrashDetail(id: String, completion: @escaping (Result<RestoreResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/trash/\(safe)/restore", method: "POST", completion: completion)
     }
 
@@ -102,7 +102,7 @@ extension BearyAPI {
 
     /// 删帖：DELETE /beary/api/entries/:id（iCity：公开/私密均可删进回收站，仅作者可删）。
     func deleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         requestVoid("/beary/api/entries/\(safe)", method: "DELETE", completion: completion)
     }
 
@@ -136,7 +136,7 @@ extension BearyAPI {
 
     /// 彻底删除：DELETE /beary/api/trash/:id（不可恢复；过期或已变化返回 409）。
     func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         requestVoid("/beary/api/trash/\(safe)", method: "DELETE", completion: completion)
     }
 }

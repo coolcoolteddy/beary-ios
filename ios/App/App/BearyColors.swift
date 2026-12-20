@@ -325,6 +325,16 @@ enum BearyDividerView {
 /// 各调用点保留自己的 else 分支（return nil／return），不一刀切。
 /// 放本文件不放 BearyNativeCommon.swift：后者不在 BearyCoreTests target 内，
 /// EntrySyncStore／DraftFiles 两处在测试 target 里编不过（#790 同款处理）。
+extension String {
+    /// URL 路径段转义唯一入口：此前 API id／图片 key／导出文件名
+    /// 等 24 处各写 addingPercentEncoding(.urlPathAllowed) ?? 原值。
+    /// 语义逐字一致（转义失败回原值）；标签搜索的 .alphanumerics
+    /// 严转义口径不同，不走这里。
+    var urlPathEscaped: String {
+        addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? self
+    }
+}
+
 extension FileManager {
     static var appSupportDirectory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

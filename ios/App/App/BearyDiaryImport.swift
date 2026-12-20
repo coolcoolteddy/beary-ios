@@ -1,5 +1,4 @@
 import Compression
-import CryptoKit
 import Foundation
 import ImageIO
 import UIKit
@@ -1717,20 +1716,18 @@ enum BearyDiaryImport {
     private static func attachmentFingerprint(_ photos: [PhotoSource]) -> String {
         photos.map { photo in
             guard let data = photo.loadData() else { return "unreadable" }
-            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return BearyCrypto.sha256Hex(data)
         }.sorted().joined(separator: ",")
     }
 
     private static func dedupeKey(dayKey: String, title: String, content: String,
                                   createdAtMs: Int, fingerprint: String) -> String {
-        let digest = SHA256.hash(data: Data(content.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let hex = BearyCrypto.sha256Hex(content)
         return dayKey + "\n" + title + "\n" + hex + "\n" + String(createdAtMs) + "\n" + fingerprint
     }
 
     private static func legacyDedupeKey(dayKey: String, title: String, content: String) -> String {
-        let digest = SHA256.hash(data: Data(content.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let hex = BearyCrypto.sha256Hex(content)
         return dayKey + "\n" + title + "\n" + hex
     }
 
@@ -1740,15 +1737,13 @@ enum BearyDiaryImport {
     private static func entryId(dayKey: String, title: String, content: String,
                                 createdAtMs: Int, fingerprint: String) -> String {
         let raw = dayKey + "|" + title + "|" + content + "|" + String(createdAtMs) + "|" + fingerprint
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let hex = BearyCrypto.sha256Hex(raw)
         return "imp_" + String(hex.prefix(24))
     }
 
     private static func legacyEntryId(dayKey: String, title: String, content: String) -> String {
         let raw = dayKey + "|" + title + "|" + content
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let hex = BearyCrypto.sha256Hex(raw)
         return "imp_" + String(hex.prefix(24))
     }
 

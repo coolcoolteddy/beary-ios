@@ -461,7 +461,7 @@ extension BearyAPI {
     /// 产品规则（2026-10-26 多选定版）：每人每篇可贴多种回应；点新回应只直接
     /// POST 新增，点已贴过的只撤那只，不摘另一只。
     func postEmote(id: String, emote: String, completion: @escaping (Result<EmoteResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         request("/beary/api/entries/\(safe)/emote", method: "POST", jsonBody: ["emote": emote], completion: completion)
     }
 
@@ -630,7 +630,7 @@ extension BearyAPI {
     /// 旧服务端不认识该字段会直接忽略、按老行为 bump 时间。编辑器保存是真编辑，
     /// 绝不传本标记，修改时间照常更新。
     func updateEntry(id: String, content: String, images: [String], weather: String?, quoteId: String?, title: String? = nil, mentionedUserId: Int? = nil, clearMentioned: Bool = false, locationName: String? = nil, locationDistrict: String? = nil, clearLocationName: Bool = false, clearLocationDistrict: Bool = false, locationLatitude: Double? = nil, locationLongitude: Double? = nil, clearLocationCoords: Bool = false, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, clearLocationDetail: Bool = false, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, baselineUpdatedAt: Int? = nil, force: Bool = false, silentImageSwap: Bool = false, video: EntryVideo? = nil, clearVideo: Bool = false, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = id.urlPathEscaped
         var body: [String: Any] = ["content": content, "images": images]
         // 实况：调用方算清后才传——非空发映射；显式空映射 = 清掉原实况（删图/
         // 裁剪丢实况后用）；nil = 省略（纯静态编辑与旧版 body 一字相同）。

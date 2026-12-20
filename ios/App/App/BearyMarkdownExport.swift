@@ -535,7 +535,7 @@ enum BearyMarkdownExport {
                 .replacingOccurrences(of: "]", with: ")")
             let encoded = relativePath
                 .split(separator: "/", omittingEmptySubsequences: false)
-                .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+                .map { String($0).urlPathEscaped }
                 .joined(separator: "/")
             return "[\(label)](\(encoded))"
         }

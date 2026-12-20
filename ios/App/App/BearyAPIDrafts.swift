@@ -36,7 +36,7 @@ extension BearyAPI {
 
     /// 删一篇草稿（服务端写墓碑，不硬删）。
     func deleteDraft(draftId: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = draftId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? draftId
+        let safe = draftId.urlPathEscaped
         requestVoid("/beary/api/drafts/\(safe)", method: "DELETE", completion: completion)
     }
 
@@ -81,7 +81,7 @@ extension BearyAPI {
 
     /// 删一本（服务端写墓碑，并把该本的映射一并写墓碑，不硬删日记）。
     func deleteBook(bookId: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let safe = bookId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? bookId
+        let safe = bookId.urlPathEscaped
         requestVoid("/beary/api/books/\(safe)", method: "DELETE", completion: completion)
     }
 
