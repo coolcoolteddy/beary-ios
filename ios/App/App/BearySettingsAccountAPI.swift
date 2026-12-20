@@ -35,9 +35,16 @@ extension BearyAPI {
         request("/api/account/session-device", method: "POST", jsonBody: ["dev": ["model": model]], completion: completion)
     }
 
-    /// POST /api/account/delete（注销：一次确认后立即删除，2026-12-09 Li 定；
+    /// POST /api/account/delete（注销：确认后立即删除，2026-12-09 Li 定；
     /// 管理员 403 admin_cannot_delete，调用方须透传该判定，不得在客户端另造禁注销规则）。
-    func requestAccountDelete(completion: @escaping (Result<BearyAccountDeleteResponse, APIError>) -> Void) {
-        request("/api/account/delete", method: "POST", completion: completion)
+    /// 再验证（2026-12-20 D19）：老会话服务端回 403 reauth_required，须带本人
+    /// 邮箱验证码 code 重试；10 分钟内新登录的会话可不带。验证码错/过期/锁定
+    /// 分别回 wrong / expired / locked，调用方据此提示或重发。
+    func requestAccountDelete(code: String? = nil, completion: @escaping (Result<BearyAccountDeleteResponse, APIError>) -> Void) {
+        if let code = code {
+            request("/api/account/delete", method: "POST", jsonBody: ["code": code], completion: completion)
+        } else {
+            request("/api/account/delete", method: "POST", completion: completion)
+        }
     }
 }
