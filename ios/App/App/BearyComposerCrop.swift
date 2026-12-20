@@ -5,7 +5,6 @@ import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
 import Mantis
-import AVFoundation
 
 // O-2 拆分：编辑器裁剪与上传画质（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
@@ -301,19 +300,10 @@ extension BearyComposerViewController {
             return
         }
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            presentCamera()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if granted { self.presentCamera() } else { self.presentCameraDeniedSheet() }
-                }
-            }
-        default:
-            presentCameraDeniedSheet()
-        }
+        BearyCameraPermission.request(
+            authorized: { [weak self] in self?.presentCamera() },
+            denied: { [weak self] in self?.presentCameraDeniedSheet() }
+        )
     }
 
     /// 权限被拒：给去设置与改选相册两条退路，不只弹一句没法办。

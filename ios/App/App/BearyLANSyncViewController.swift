@@ -1545,23 +1545,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             )
             return
         }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            presentScanner()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    if granted {
-                        self.presentScanner()
-                    } else {
-                        self.showCameraDenied()
-                    }
-                }
-            }
-        default:
-            showCameraDenied()
-        }
+        BearyCameraPermission.request(
+            authorized: { [weak self] in self?.presentScanner() },
+            denied: { [weak self] in self?.showCameraDenied() }
+        )
     }
 
     private func showCameraDenied() {

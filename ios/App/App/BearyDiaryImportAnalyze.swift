@@ -39,12 +39,17 @@ enum BearyDiaryImportAnalyze {
 
     /// 云端分析同意记录（按账号）：明示同意过才允许发请求；
     /// 调用方每次导入仍须先明示、用户点确认才调本客户端。
+    /// 同意记录的 UserDefaults key（唯一出处；按账号拼后缀，键值与旧版逐字相同）。
+    private static func consentKey(accountId: Int) -> String {
+        "beary_import_ai_consent_\(accountId)"
+    }
+
     static func hasConsent(accountId: Int) -> Bool {
-        UserDefaults.standard.bool(forKey: "beary_import_ai_consent_\(accountId)")
+        UserDefaults.standard.bool(forKey: consentKey(accountId: accountId))
     }
 
     static func recordConsent(accountId: Int) {
-        UserDefaults.standard.set(true, forKey: "beary_import_ai_consent_\(accountId)")
+        UserDefaults.standard.set(true, forKey: consentKey(accountId: accountId))
     }
 
     static let maxSamples = BearyDiaryImportDesensitize.maxPayloadSamples

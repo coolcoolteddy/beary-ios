@@ -163,6 +163,13 @@ enum BearyToast {
         }
     }
 
+    /// 服务端错误 toast（唯一拼装处）：优先服务端 message，其次 error，
+    /// 都没有才用调用方的本地化兜底文案。兜底文案由调用方以
+    /// NSLocalizedString 字面量传入，i18n 目录核对不丢键。
+    static func showError(in container: UIView, message: String?, error: String?, fallback: String) {
+        show(in: container, message: message ?? error ?? fallback)
+    }
+
     /// 整摞紧凑重排：槽位按现有基线自下而上排（基线越大越靠下），
     /// 从容器基线起逐条赋底约束基线与堆叠偏移，条间恒隔 8。
     /// view 为 nil 的槽位是新条（顶替时占被顶替条的上下序，否则

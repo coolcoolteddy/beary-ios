@@ -387,7 +387,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         }
                         self.refreshKeys()
                     } else {
-                        BearyToast.show(in: self.view, message: resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
+                        BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
                     }
                 case .failure(.cancelled):
                     break
@@ -447,7 +447,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
                                 self.refreshKeys()
                             } else {
-                                BearyToast.show(in: self.view, message: resp.message ?? resp.error ?? NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
+                                BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
                             }
                         case .failure(.cancelled):
                             break

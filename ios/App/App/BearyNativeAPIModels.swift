@@ -700,6 +700,13 @@ extension BearyAPI {
     /// 缓存冒充当前天气。无坐标的 IP 回落单格同口径。城市名不进缓存。
     static var weatherRecentCacheTTL: TimeInterval { 15 * 60 }
 
+    // 天气最近缓存的 UserDefaults key（唯一出处；extension 内用计算属性，
+    // 与上方 TTL 同写法）。键值与旧版逐字相同，旧安装缓存继续可读。
+    private static var weatherRecentCellKey: String { "beary.weather.recent.cell" }
+    private static var weatherRecentFetchedAtKey: String { "beary.weather.recent.fetchedAt" }
+    private static var weatherRecentTemperatureKey: String { "beary.weather.recent.temperature" }
+    private static var weatherRecentKeyKey: String { "beary.weather.recent.key" }
+
     private static func weatherCacheCell(latitude: Double?, longitude: Double?) -> String {
         guard let latitude = latitude, let longitude = longitude,
               latitude.isFinite, longitude.isFinite else { return "ip" }
@@ -711,22 +718,22 @@ extension BearyAPI {
     private static func cachedRecentWeather(latitude: Double?, longitude: Double?) -> (weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool)? {
         let defaults = UserDefaults.standard
         let cell = weatherCacheCell(latitude: latitude, longitude: longitude)
-        guard defaults.string(forKey: "beary.weather.recent.cell") == cell,
-              let fetchedAt = defaults.object(forKey: "beary.weather.recent.fetchedAt") as? Date,
+        guard defaults.string(forKey: weatherRecentCellKey) == cell,
+              let fetchedAt = defaults.object(forKey: weatherRecentFetchedAtKey) as? Date,
               Date().timeIntervalSince(fetchedAt) <= weatherRecentCacheTTL,
-              defaults.object(forKey: "beary.weather.recent.temperature") != nil else { return nil }
-        let key = defaults.string(forKey: "beary.weather.recent.key")
+              defaults.object(forKey: weatherRecentTemperatureKey) != nil else { return nil }
+        let key = defaults.string(forKey: weatherRecentKeyKey)
         return (weatherKey: (key?.isEmpty == false) ? key : nil,
-                temperature: defaults.integer(forKey: "beary.weather.recent.temperature"),
+                temperature: defaults.integer(forKey: weatherRecentTemperatureKey),
                 city: nil, fetchedAt: fetchedAt, fromCache: true)
     }
 
     private static func storeRecentWeather(latitude: Double?, longitude: Double?, weatherKey: String?, temperature: Int) {
         let defaults = UserDefaults.standard
-        defaults.set(weatherCacheCell(latitude: latitude, longitude: longitude), forKey: "beary.weather.recent.cell")
-        defaults.set(weatherKey ?? "", forKey: "beary.weather.recent.key")
-        defaults.set(temperature, forKey: "beary.weather.recent.temperature")
-        defaults.set(Date(), forKey: "beary.weather.recent.fetchedAt")
+        defaults.set(weatherCacheCell(latitude: latitude, longitude: longitude), forKey: weatherRecentCellKey)
+        defaults.set(weatherKey ?? "", forKey: weatherRecentKeyKey)
+        defaults.set(temperature, forKey: weatherRecentTemperatureKey)
+        defaults.set(Date(), forKey: weatherRecentFetchedAtKey)
     }
 
     func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
