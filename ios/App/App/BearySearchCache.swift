@@ -75,6 +75,8 @@ enum BearySearchCache {
         guard let data = try? encoder.encode(history) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+        // 搜索快照含查询词与条目、可重算，不进设备备份（每次写后重设）。
+        FileManager.excludeFromBackup(url)
     }
 
     /// 读最近历史（新在前）；无文件/损坏返回 []。读盘 + 解码在缓存 IO

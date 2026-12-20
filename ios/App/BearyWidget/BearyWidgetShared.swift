@@ -124,6 +124,16 @@ enum BearyWidgetShared {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
     }
 
+    /// 小组件快照/缩略图可由 App 重写，不进设备备份（App Group 容器
+    /// 默认进备份）。本文件不在主 App 的 FileManager extension 所在
+    /// target 内，内联一份与主实现同口径的小实现；原子写后重设。
+    static func excludeFromBackup(_ url: URL) {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        try? mutable.setResourceValues(values)
+    }
+
     static func snapshotURL() -> URL? {
         containerURL()?.appendingPathComponent(snapshotFileName)
     }
@@ -143,6 +153,7 @@ enum BearyWidgetShared {
               let data = try? JSONEncoder().encode(snapshot) else { return false }
         do {
             try data.write(to: url, options: .atomic)
+            excludeFromBackup(url)
             return true
         } catch {
             return false

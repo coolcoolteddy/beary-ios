@@ -104,6 +104,8 @@ enum BearyProfileStatsCache {
             guard let data = try? encoder.encode(snapshot) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
+            // 统计快照含那年今日正文、可重算，不进设备备份（每次写后重设）。
+            FileManager.excludeFromBackup(url)
         }
     }
 

@@ -76,6 +76,8 @@ enum BearyDetailCache {
               let data = try? JSONEncoder().encode(index) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+        // 详情缓存含正文副本、可由本地归档重建，不进设备备份（每次写后重设）。
+        FileManager.excludeFromBackup(url)
     }
 
     private static let ioQueue = DispatchQueue(label: "beary.detailCache.io", qos: .utility)
@@ -180,6 +182,8 @@ enum BearyDetailCache {
         guard let data = try? encoder.encode(snap) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+        // 详情缓存含正文副本、可由本地归档重建，不进设备备份（每次写后重设）。
+        FileManager.excludeFromBackup(url)
     }
 
     /// 单账号桶上限：200 篇／20MB；超限先清最久未看的快照（按

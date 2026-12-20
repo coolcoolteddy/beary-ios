@@ -90,6 +90,9 @@ enum BearyCalendarSnapshotStore {
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
+                // 月历快照可重拉，不进设备备份；目录与文件都设，不假设继承。
+                FileManager.excludeFromBackup(url.deletingLastPathComponent())
+                FileManager.excludeFromBackup(url)
             } catch {
                 BearyLog.debug(tag: "BearyCalendarSnapshot", "write failed month=%@ error=%@", monthKey, error as NSError)
             }
