@@ -38,6 +38,16 @@ struct BearyDiaryAttachment: Codable, Equatable {
 
 enum BearyDiaryAttachmentStore {
 
+    /// meta 读-改-写串行锁（专家审计 09 一般1／14 N1）：
+    /// 编辑保存（主线程 commitEditAttachments）与同步 apply
+    /// （同步队列 applyRemoteAttachments）此前无锁并发，同步
+    /// 拿旧快照合并写回会盖掉刚加的附件 meta，反之复活已删
+    /// 项。递归锁：apply 内调 syncRecords/entryAttachments/
+    /// writeMetaDirect、delete 内调 entryAttachments 记墓碑，
+    /// 同线程重入不死锁；墓碑表另有 tombstoneLock，锁序恒
+    /// metaLock → tombstoneLock，不反向嵌套。
+    private static let metaLock = NSRecursiveLock()
+
     /// 免费本地单文件硬顶 100MB（编辑器另有免费单份 10MB 门；本顶只作
     /// store 层兜底，无合计上限）。
     static let maxSingleFileBytes: Int64 = 100 * 1024 * 1024
@@ -181,6 +191,8 @@ enum BearyDiaryAttachmentStore {
     /// 发布成功后调用：把草稿附件搬进日记目录并写 meta.json。
     /// 先搬文件、再写 meta；单文件搬运失败时该项跳过（不拦发布）。
     static func adoptDraftAttachments(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         guard !items.isEmpty, let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         var adopted: [BearyDiaryAttachment] = []
@@ -314,6 +326,8 @@ enum BearyDiaryAttachmentStore {
     /// 不记墓碑——自愈/重建出的项不是用户删除，记了会
     /// 让对端误删仍在的附件。
     static func saveEntryAttachments(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         // 先判原始 meta 可不可信（读守卫一跑就会隔离/自愈/
         // 重建并写回 meta，事后分不清）：meta 或 last-good
@@ -431,6 +445,8 @@ enum BearyDiaryAttachmentStore {
     /// 终态有、原列无的项从草稿目录搬过来；原列有、终态无的项连文件一起删；
     /// 两边都有的项不动。最后写 meta.json。
     static func commitEditAttachments(current: [BearyDiaryAttachment], original: [BearyDiaryAttachment], entryId: String, accountId: Int?) {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
         let originalIds = Set(original.map { $0.id })
         let currentIds = Set(current.map { $0.id })
@@ -482,6 +498,8 @@ enum BearyDiaryAttachmentStore {
     /// 整目录含隔离文件一并删，与损坏止血不冲突）。（回收站彻底删除时用；整目录删掉）。
     /// 删前逐项记附件墓碑，同步传播后对端同样删字节。
     static func deleteEntryAttachments(entryId: String, accountId: Int?) {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         for item in entryAttachments(entryId: entryId, accountId: accountId) {
             // 删目录前播种哈希（旧 meta 无哈希时实算）。
             recordAttachmentTombstone(
@@ -570,6 +588,8 @@ enum BearyDiaryAttachmentStore {
     static func syncRecords(accountId: Int?,
                             excludedEntryIds: Set<String>)
         -> [BearyAttachmentSyncRecord] {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         var records: [BearyAttachmentSyncRecord] = []
         if let root = entryRootDirectory(forAccount: accountId),
            let entryIds = try? FileManager.default
@@ -612,6 +632,8 @@ enum BearyDiaryAttachmentStore {
     static func applyRemoteAttachments(
         _ remote: [BearyAttachmentSyncRecord], accountId: Int?,
         excludedEntryIds: Set<String>) -> [BearyAttachmentSyncRecord]? {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         let local = syncRecords(
             accountId: accountId, excludedEntryIds: excludedEntryIds)
         let merged = BearyAttachmentSyncRecord.merge(
@@ -712,6 +734,8 @@ enum BearyDiaryAttachmentStore {
     static func installAttachmentBytes(
         _ data: Data, record: BearyAttachmentSyncRecord,
         accountId: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         guard BearyCrypto.sha256Hex(data) == record.contentHash else {
             return false
         }
@@ -754,6 +778,8 @@ enum BearyDiaryAttachmentStore {
     static func installAttachmentFile(
         from source: URL, record: BearyAttachmentSyncRecord,
         accountId: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
         guard fileHash(at: source) == record.contentHash else { return false }
         let item = BearyDiaryAttachment(
             id: record.attachmentId, fileName: record.fileName,
