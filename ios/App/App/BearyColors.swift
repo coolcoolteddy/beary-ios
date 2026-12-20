@@ -304,4 +304,45 @@ extension FileManager {
     static var appSupportDirectory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }
+
+    /// 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：详情/搜索/
+    /// 相册/统计缓存与本人 FTS 索引都含正文副本，源头在本地日记归档，
+    /// 丢了能重建，进备份只是多一份明文副本。日记正文、草稿、附件、
+    /// 语音、本人媒体、快照等用户数据不走这里——同步可关、只留本机篇
+    /// 永不同步，排除正文等于换机恢复丢日记。
+    /// 原子写换新文件后属性可能丢，调用方每次写后都要重设，不做
+    /// 一次性标记；失败不抛，下次写或启动 sweep 再补。
+    static func excludeFromBackup(_ url: URL) {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        try? mutable.setResourceValues(values)
+    }
+
+    /// 启动 sweep：存量缓存文件不重写就不会被写路径设上排除，冷启动
+    /// 按前缀枚举补设（月历是目录，目录与内含文件都设，不假设继承）。
+    /// 旧个人页缓存读写已删、无读者，存量直接删，不等退出/401 清桶。
+    static func excludeRebuildableCachesFromBackup() {
+        guard let base = appSupportDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+        let cachePrefixes = [
+            "beary_detail_cache_", "beary_search_cache_",
+            "beary_profile_photos_cache_", "beary_profile_stats_cache_",
+            "beary_mine_search_",
+        ]
+        for name in names {
+            let url = base.appendingPathComponent(name)
+            if name.hasPrefix("beary_profile_cache_") {
+                try? FileManager.default.removeItem(at: url)
+            } else if cachePrefixes.contains(where: { name.hasPrefix($0) }) {
+                excludeFromBackup(url)
+            } else if name.hasPrefix("beary_calendar_snapshot_") {
+                excludeFromBackup(url)
+                let inner = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+                for file in inner {
+                    excludeFromBackup(url.appendingPathComponent(file))
+                }
+            }
+        }
+    }
 }

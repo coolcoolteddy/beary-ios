@@ -44,6 +44,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
             }
         }
+        // 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：存量文件
+        // 不重写就设不上排除，冷启动按前缀补设，旧个人页缓存直接删。
+        // 日记正文等用户数据不排除，换机恢复靠它。
+        FileManager.excludeRebuildableCachesFromBackup()
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)

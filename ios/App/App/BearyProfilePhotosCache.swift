@@ -89,6 +89,8 @@ enum BearyProfilePhotosCache {
             guard let data = try? encoder.encode(snap) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
+            // 相册首屏快照含条目、可重建，不进设备备份（每次写后重设）。
+            FileManager.excludeFromBackup(url)
         }
     }
 

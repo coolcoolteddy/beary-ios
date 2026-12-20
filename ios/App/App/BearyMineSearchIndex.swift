@@ -328,6 +328,16 @@ final class BearyMineSearchIndex {
         }
     }
 
+    /// FTS 索引含标题正文全文、可由本地归档重建，不进设备备份。
+    /// db 与 sidecar（-wal/-shm/-journal，事务中才出现）都设；
+    /// 打开后与重建提交后各补一次，启动 sweep 再兜存量。
+    private func excludeIndexFromBackup(accountId: Int) {
+        guard let url = dbURL(accountId: accountId) else { return }
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            FileManager.excludeFromBackup(URL(fileURLWithPath: url.path + suffix))
+        }
+    }
+
     private func dbURL(accountId: Int) -> URL? {
         FileManager.appSupportDirectory?
             .appendingPathComponent("beary_mine_search_-1.sqlite3")
@@ -383,6 +393,7 @@ final class BearyMineSearchIndex {
                 storeSchemaVersion(currentSchemaVersion)
             }
         }
+        excludeIndexFromBackup(accountId: accountId)
         return true
     }
 
@@ -627,6 +638,7 @@ final class BearyMineSearchIndex {
             ok = false
         }
         if ok, sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK {
+            if let accountId = openAccountId { excludeIndexFromBackup(accountId: accountId) }
             storeFingerprint(fingerprint)
             storeIndexedCount(newFingerprints.count)
             return true

@@ -395,15 +395,20 @@ enum BearyWidgetSnapshotWriter {
             if existing != data {
                 do {
                     try data.write(to: fileURL, options: .atomic)
+                    BearyWidgetShared.excludeFromBackup(fileURL)
                     changed = true
                 } catch {
                     return nil
                 }
+            } else {
+                // 复用存量缩略图也要补排除，启动 sweep 扫不到 App Group。
+                BearyWidgetShared.excludeFromBackup(fileURL)
             }
             return fileName
         }
         // 已有旧图文件且本轮拉不到新图时沿用旧图（同篇同文件，内容仍是这篇的图）。
         if FileManager.default.fileExists(atPath: fileURL.path) {
+            BearyWidgetShared.excludeFromBackup(fileURL)
             return fileName
         }
         let attemptKey = entryId + "|" + imageKey
