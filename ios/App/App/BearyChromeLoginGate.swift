@@ -124,6 +124,33 @@ extension BearyChromeViewController {
     /// 未登录时页内走 onRequireLogin（容器弹登录页）；注销成功后容器清 cookie、
     /// 本地退出并关闭本页（服务端在注销发起时已清全部会话），再回首页。
     func presentSettings() {
+        // 防连点双 present：构建窗口里设置行还露在外面，连点只认
+        // 第一下；标记在 present 完成时清（见 presentSettingsNow 尾），
+        // 被系统丢弃的 present 有兜底清。
+        guard !settingsPresentInFlight else { return }
+        settingsPresentInFlight = true
+        // 负一屏进设置编排（Li 2026-12-20 纠正：看着卡、不是真卡）：
+        // 旧口径抽屉关闭弹簧（首页左移 320＋内容缩放模糊）、设置页
+        // 右滑入、底层 44pt 视差三套运动同段抢画面。现只留一段可见
+        // 运动：抽屉与首页冻结在打开态，设置页 0.23s 右滑入盖满
+        // （freezeUnderlying 连视差与压暗一并关），盖满后在不透明
+        // 设置页下无动画关抽屉；返回只滑出设置页，落已复位的首页，
+        // 进出同轴反向。构建挪下一 runloop 只为让点按高亮先上屏，
+        // 抽屉全程不动。抽屉未开（截图路由等）同步路径不变。
+        let fromDrawer = timelineDrawerNeedsClose
+        guard fromDrawer else {
+            presentSettingsNow(fromDrawer: false)
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.presentSettingsNow(fromDrawer: true)
+        }
+    }
+
+    /// 设置页构建＋present 本体。fromDrawer 时冻结底层（见
+    /// presentSettings 编排注释），present 完成、设置页盖满后才在
+    /// 盖下无动画关抽屉。
+    private func presentSettingsNow(fromDrawer: Bool) {
         let vc = BearySettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         // 设置页进场宽度三段变修：fadeRise 只定根视图帧 + 播淡入上移，不做
@@ -140,6 +167,9 @@ extension BearyChromeViewController {
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画由 fadeRise 淡入上移
         // 换成 EdgeDismiss 自带的 slide 右滑入；呈现前定帧布局不动（首帧宽度仍靠它）。
         let settingsEdgeDismiss = BearyEdgeDismissController()
+        // 从负一屏进：进场／返回／边缘拖动底层全程冻结，不加视差
+        // 位移与压暗，画面上只有设置页一段运动。
+        settingsEdgeDismiss.freezeUnderlying = fromDrawer
         settingsEdgeDismiss.attach(to: vc)
         vc.transitioningDelegate = settingsEdgeDismiss
         self.settingsEdgeDismiss = settingsEdgeDismiss
@@ -171,7 +201,21 @@ extension BearyChromeViewController {
         // 设置页 view.frame 复位到窗口 bounds，排除转场中途打断留下
         // 的位移残留（呈现前定帧布局已做一次，这里是完成时的第二道
         // 保险；只复位 frame，不重建、不重播动效）。
-        topmostViewController().present(vc, animated: BearyMotion.animated(true)) { [weak vc] in
+        // 在途标记兜底清：present 若被系统丢弃（顶层正转场等）完成
+        // 回调可能不跑，标记卡住会把设置入口永久堵死；正常路径完成
+        // 回调先清，兜底晚清时设置页已盖住抽屉行、无害。
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyMotion.screen) { [weak self] in
+            self?.settingsPresentInFlight = false
+        }
+        topmostViewController().present(vc, animated: BearyMotion.animated(true)) { [weak self, weak vc] in
+            self?.settingsPresentInFlight = false
+            // 设置页已盖满（根视图不透明全屏）：此刻在盖下无动画关
+            // 抽屉，用户看不到第二段运动，返回直接落复位的首页。
+            // present 被丢弃时完成回调不跑、抽屉保持打开，正是原状；
+            // 已在退场中途不关，防滑出途中底层跳变。
+            if fromDrawer, let vc = vc, vc.presentingViewController != nil, !vc.isBeingDismissed {
+                self?.timelineDrawerVC?.close(animated: false)
+            }
             guard let vc = vc, let window = vc.view.window else { return }
             let bounds = window.bounds
             // 与设置子页 presentSettingsPage 同口径：先复位 transform 再写

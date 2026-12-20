@@ -43,6 +43,16 @@ extension BearyChromeViewController {
         (timelineDrawerVC?.drawerWidth ?? 0) * drawerSlideProgress
     }
 
+    /// 抽屉是否还占着画面、开 modal 时须处置：已打开（isOpen），或
+    /// 交互打开中途（isOpen 尚未置真但进度已离 0）。关闭动画在跑时
+    /// isOpen 已假、模型进度已写 0，不算——present 时不重复 close
+    /// 打断正在跑的关闭弹簧。设置页凭它走冻结编排（盖满后盖下关），
+    /// 其余 modal 在 present 覆写里动画关。
+    var timelineDrawerNeedsClose: Bool {
+        guard let drawer = timelineDrawerVC else { return false }
+        return drawer.isOpen || drawerSlideProgress > 0
+    }
+
     /// 内容 transform：抽屉进度（X）与顶栏显隐（Y）叠加。setHeaderVisible
     /// 与抽屉进度都走这里，免得各自直写 transform 互相盖掉。
     func applyChromeContentTransforms() {

@@ -603,6 +603,11 @@ final class BearyChromeViewController: UIViewController {
     /// G1：边缘返回控制器强持有（transitioningDelegate 弱引用，present 期间必须活着；
     /// 每页一个，呈现时新建；关闭后由下次同页呈现覆盖，不主动清）。
     var settingsEdgeDismiss: BearyEdgeDismissController?
+    /// 设置页 present 在途标记（负一屏进设置编排用，见 presentSettings）：
+    /// 点按后下一 runloop 才构建＋present，这段窗口里连点设置行只认
+    /// 第一下，防双 present 叠两页设置；present 覆写凭它认出设置页
+    /// 呈现、不提前关抽屉（冻结盖满后盖下关）。
+    var settingsPresentInFlight = false
     var trashEdgeDismiss: BearyEdgeDismissController?
     var archivedEdgeDismiss: BearyEdgeDismissController?
     var favoritesEdgeDismiss: BearyEdgeDismissController?
@@ -1322,11 +1327,19 @@ final class BearyChromeViewController: UIViewController {
 
     /// 开 modal／详情前抽屉先收：抽屉是时间线页的导航层，任何新页面出现时它
     /// 都不该留在下面。覆写 present 是唯一总入口——所有 present 流程
-    /// （设置／详情／登录门／编辑器／登录页）都走这里，逐个加收起会漏；
-    /// 抽屉未开时 close 是 no-op，平时 present 无额外开销。已 present 的
-    /// 控制器再 present 时 UIKit 直接抛错，不走本覆写，无影响。
+    /// （设置／详情／登录门／编辑器／登录页）都走这里，逐个加收起会漏。
+    /// 只在抽屉还占着画面时才收（timelineDrawerNeedsClose），且跟随本次
+    /// present 的 animated 动画关。设置页例外（Li 2026-12-20：看着卡
+    /// 不是真卡）：抽屉关闭弹簧与设置滑入同段抢画面，故设置呈现时
+    /// 抽屉冻结不动、设置页一段滑入盖满，盖下无动画关（见
+    /// presentSettings）；凭 settingsPresentInFlight 认出这条路径。
+    /// 抽屉未开（详情／编辑器等绝大多数入口）直接 super.present，
+    /// 路径不变；无动画 present 仍瞬时关，与呈现口径一致。已
+    /// present 的控制器再 present 时 UIKit 直接抛错，不走本覆写。
     override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
-        timelineDrawerVC?.close(animated: false)
+        if timelineDrawerNeedsClose, !settingsPresentInFlight {
+            timelineDrawerVC?.close(animated: flag)
+        }
         super.present(viewControllerToPresent, animated: flag, completion: completion)
     }
 }
