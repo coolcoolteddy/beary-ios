@@ -116,13 +116,13 @@ enum BearyDesktop {
     /// 登录页宽屏表单列宽（2026-12-17 Li 定）：432 居中，窄表单不跟全站 600 内容列。
     static let loginColumnWidth: CGFloat = 432
 
-    /// iPad/Duo 两栏左栏定宽（2026-12-18 Li 定）：时间线定宽 320，
-    /// 与系统侧边栏/列表栏常规宽一致；右栏吃余宽，内容列仍 600 居中。
-    static let splitListWidth: CGFloat = 320
+    /// iPad/Duo 两栏左栏定宽（2026-12-20 Li 定 380，原 320 左卡文字挤）：
+    /// 时间线定宽 380；右栏吃余宽，内容列仍 600 居中。
+    static let splitListWidth: CGFloat = 380
 
-    /// 两栏最小窗宽：左栏 320＋右内容列 600＋两侧留白 32；
+    /// 两栏最小窗宽：左栏 380＋右内容列 600＋两侧留白 32；
     /// 不足此宽收回单栏现行布局（iPad 竖屏/分屏窄窗不进两栏）。
-    static let splitMinWidth: CGFloat = 952
+    static let splitMinWidth: CGFloat = 1012
 
     static func isSplitLayout(_ width: CGFloat) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && width >= splitMinWidth
