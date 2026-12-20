@@ -3183,10 +3183,12 @@ private extension BearyAnnualReportViewController {
                 name.minimumScaleFactor = 0.8
                 name.lineBreakMode = .byTruncatingTail
                 name.textAlignment = .center
-                name.widthAnchor.constraint(lessThanOrEqualTo: item.widthAnchor).isActive = true
                 name.textColor = AnnualReportPalette.gray
                 name.text = NSLocalizedString(festival.nameKey, comment: "")
                 item.addArrangedSubview(name)
+                // 宽上限须等 name 进 item 后再激活：游离时两端无共同祖先，
+                // 打开年度报告即崩（150 真机 .ips 实证，节日行才触发）。
+                name.widthAnchor.constraint(lessThanOrEqualTo: item.widthAnchor).isActive = true
                 festLine.addArrangedSubview(item)
                 emotes.append((emote, Double(min(index, 5)) * AnnualReportMetrics.festStagger))
             }
