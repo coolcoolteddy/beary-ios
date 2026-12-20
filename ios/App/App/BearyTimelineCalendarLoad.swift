@@ -915,7 +915,6 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
             contentViews: [titleLabel, datePicker, doneButton],
             bottomPadding: BearySheetChrome.titleTopInset + BearySpace.sm + BearySpace.md
                 + BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

@@ -421,7 +421,6 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             for: self,
             contentViews: [scrollContentView, buttonStack],
             bottomPadding: BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

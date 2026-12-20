@@ -248,7 +248,6 @@ final class BearyPlusDowngradeSheetViewController: UIViewController, BearySystem
             for: self,
             contentViews: [scrollContentView, buttonStack],
             bottomPadding: BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

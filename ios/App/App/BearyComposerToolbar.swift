@@ -2096,20 +2096,21 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 390
         // 按约束链实算内容高，不再写死 480：旧值比内容高约 70pt，
         // 多出的高度全堆进标题与网格之间（2026-12-17 Li 真机上半空
         // 一大截）。格高＝最小 84 与「顶距 18＋图标 28＋间距 9＋名称
-        // 行高＋底距 sm」取大，大字号随名称长高。
+        // 行高＋底距 sm」取大，大字号随名称长高。段距合成走一处，
+        // 回落宽统一 sheetWidth（原手写 390）。
         let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
         let nameHeight = ceil(BearyDynamicType.secondaryFont().lineHeight)
         let cellHeight = max(84, 18 + 28 + 9 + nameHeight + BearySpace.sm)
         let gridHeight = cellHeight * 3 + BearySpace.sm * 2
-        let height = BearySheetChrome.titleTopInset + titleHeight
-            + BearySpace.lg + gridHeight
-            + BearySpace.lg + 52
-            + BearySpace.lg
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset)
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        BearySystemSheet.applyComposedContentSize(
+            for: self,
+            fittingHeights: [titleHeight + gridHeight],
+            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.lg
+                + BearySpace.lg + 52 + BearySpace.lg,
+            extraBottomInset: extraBottomInset
+        )
     }
 }

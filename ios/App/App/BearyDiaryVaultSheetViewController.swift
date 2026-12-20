@@ -76,10 +76,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private let warningLabel = UILabel()
     private let pendingLabel = UILabel()
     private let retryButton = UIButton(type: .system)
-    private var lastMeasuredWidth: CGFloat = -1
-    private var lastMeasuredSafeAreaBottom: CGFloat = -1
-    private var lastWarningHidden = true
-    private var lastPendingHidden = true
+    private var sheetHeightCache = BearySystemSheet.HeightCache()
 
     init(entry: Entry) {
         self.entry = entry
@@ -120,7 +117,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            lastMeasuredWidth = -1
+            sheetHeightCache.invalidate()
         }
     }
 
@@ -241,7 +238,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         for (index, row) in rows.enumerated() {
             cardStack.addArrangedSubview(makeActionRow(title: row.title, desc: row.desc, index: index, isEnabled: !busy))
         }
-        lastMeasuredWidth = -1
+        sheetHeightCache.invalidate()
     }
 
     /// 选项行：标题＋说明左对齐，整行可点（44pt 命中目标之上）。
@@ -325,22 +322,16 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（快照列表同款口径）；
     /// 宽／底安全区／警告显隐变了才重算，其余布局轮次直接复用上次量到的高。
     private func updatePreferredContentSize() {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let safeBottom = view.safeAreaInsets.bottom
-        guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom || warningLabel.isHidden != lastWarningHidden || pendingLabel.isHidden != lastPendingHidden else { return }
-        let contentWidth = width - BearySpace.lg * 2
-        let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
-        let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        // 底安全区封顶悬浮口径（2026-12-20 全 App 修：压区未生效时
-        // 安全区仍为 34，照单全收内容下多约 18 空白）。
-        // 底空白统一 24：底距 sm 8＋有效安全区 16（原 lg 16＋16＝32）。
-        let height = ceil(stackSize.height) + BearySheetChrome.titleTopInset + BearySpace.sm
-            + BearySystemSheet.bottomSafeAreaInset(safeBottom: safeBottom)
-        lastMeasuredWidth = width
-        lastMeasuredSafeAreaBottom = safeBottom
-        lastWarningHidden = warningLabel.isHidden
-        lastPendingHidden = pendingLabel.isHidden
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        // 带缓存分段量高收一处：三键宽／警告与待处理显隐／底
+        // 安全区不变不重跑 fitting。底空白统一 24：底距 sm 8＋
+        // 有效安全区 16（原 lg 16＋16＝32）。
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self,
+            cache: &sheetHeightCache,
+            contentKey: CGFloat((warningLabel.isHidden ? 2 : 0) + (pendingLabel.isHidden ? 1 : 0)),
+            segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
+            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.sm
+        )
     }
 
     // MARK: - 暗格／只留本机

@@ -641,20 +641,16 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // 静态结构写一个下限高，数据回来后 viewDidLayoutSubviews 重算
         // 真实高度。内置节恒有内容，下限只是首帧占位。
         let contentHeight = max(collection.collectionViewLayout.collectionViewContentSize.height, minimumCollectionContentHeight)
-        let headerHeight: CGFloat = BearySheetChrome.titleTopInset + titleLabel.intrinsicContentSize.height + 12
+        let headerHeight: CGFloat = BearySheetChrome.titleTopInset + titleLabel.intrinsicContentSize.height + BearySpace.md
         // 胶囊在时预留胶囊高＋底距（内容不足时胶囊落在内容之下、不盖末行）；
         // 内容超高封顶时由底 contentInset 兜底（末行可滚到胶囊上方）。
         let capsuleSpace: CGFloat = capsuleBar == nil ? 0 : BearyEmoteCapsuleBarView.reservedBottomInset
-        let height = min(
-            headerHeight + contentHeight + capsuleSpace
-                + BearySystemSheet.bottomSafeAreaInset(safeBottom: view.safeAreaInsets.bottom, extraBottomInset: extraBottomInset),
-            maxSheetHeight
+        BearySystemSheet.applyComposedContentSize(
+            for: self,
+            fittingHeights: [headerHeight + contentHeight + capsuleSpace],
+            extraBottomInset: extraBottomInset,
+            maximumHeight: maxSheetHeight
         )
-        let preferred = CGSize(width: view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view), height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

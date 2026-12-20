@@ -232,7 +232,6 @@ final class BearyImportOnboardingSheetViewController: UIViewController, BearySys
             for: self,
             contentViews: [contentStack],
             bottomPadding: BearySheetChrome.titleTopInset + BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

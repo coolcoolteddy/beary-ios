@@ -133,7 +133,6 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
             for: self,
             contentViews: [scrollContentView, buttonStack],
             bottomPadding: BearySystemSheet.contentBottomPadding,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset
         )
     }

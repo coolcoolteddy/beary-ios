@@ -222,47 +222,238 @@ enum BearySystemSheet {
         BearySheetSizing.bottomSafeAreaInset(safeBottom: safeBottom, extraBottomInset: extraBottomInset)
     }
 
-    /// 内容高量高 helper（审查批3 G组 93）：各 sheet 原逐字复制的
-    /// 「按当前宽 fitting 各内容段、逐段 ceil 相加＋底边距＋底安全区
-    /// （只计一次，见 bottomSafeAreaInset）、变了才写
-    /// preferredContentSize 并刷新 detent」收一处。普通滚动 sheet
-    /// 传 [scrollContentView]、底边距 0；滚动＋底部按钮组传两段、
-    /// 底边距 contentBottomPadding。宽为 0 时的回落宽各保现行
-    /// （多数 375，公告走 bearyFallbackWidth）。
-    /// includesBottomSafeArea=false 只给滚动区底钉 view.bottom、内容
-    /// 底距已含在 fitting 里的 sheet（地点选择器）：再加安全区即
-    /// 内容下恒定多一份空白。
-    static func applyFittingContentSize(
+    /// 量高宽唯一口径（收口第 2 项，2026-12-20）：已布局取 view 宽，
+    /// 未布局一律 bearyFallbackWidth（窗口宽／iPad 列宽 600／手机
+    /// 375）。此前各页手写 375／390／默认参 375 三种回落，统一到
+    /// 此处；present() 量高前已设 frame 宽，回落只影响直调路径的
+    /// 首帧估算，布局落定后 viewDidLayoutSubviews 重算纠正。
+    static func sheetWidth(for vc: UIViewController) -> CGFloat {
+        vc.view.bounds.width > 0 ? vc.view.bounds.width : bearyFallbackWidth(for: vc.view)
+    }
+
+    /// 带缓存量高三键（收口第 2 项）：宽／内容高键／底安全区任一
+    /// 变了才重跑 fitting，其余布局轮次复用上次量到的高——快照
+    /// 列表／对比、暗格、分享图四处原各写一份 lastMeasured 字段
+    /// 与比对，收成一处。内容高键由各页传决定内容高的那个量
+    /// （表高／正文高／显隐旗编码），内容真变但键不变的页在变化
+    /// 点调 invalidate()（原 lastMeasuredWidth = -1 同义）。
+    struct HeightCache {
+        private var width: CGFloat = -1
+        private var contentKey: CGFloat = -1
+        private var safeBottom: CGFloat = -1
+        private var cachedHeight: CGFloat = 0
+
+        mutating func invalidate() {
+            width = -1
+        }
+
+        mutating func fittingHeight(
+            width: CGFloat,
+            contentKey: CGFloat,
+            safeBottom: CGFloat,
+            measure: () -> CGFloat
+        ) -> CGFloat {
+            if width == self.width, contentKey == self.contentKey, safeBottom == self.safeBottom {
+                return cachedHeight
+            }
+            cachedHeight = measure()
+            self.width = width
+            self.contentKey = contentKey
+            self.safeBottom = safeBottom
+            return cachedHeight
+        }
+    }
+
+    /// 量高内容段：view＋该段量高宽相对 sheet 宽的扣减／上限。
+    /// 多数段与 sheet 同宽（扣减 0）；标签段左右各留边传扣减
+    /// （强制更新／日记本编辑扣 32，后者上限 432），不再各页手算
+    /// labelTarget／width 后逐段 fitting。
+    struct FittingSegment {
+        let view: UIView
+        let widthInset: CGFloat
+        let maxWidth: CGFloat
+
+        init(_ view: UIView, widthInset: CGFloat = 0, maxWidth: CGFloat = .infinity) {
+            self.view = view
+            self.widthInset = widthInset
+            self.maxWidth = maxWidth
+        }
+    }
+
+    /// 逐段 fitting 原始高（不 ceil）：合成口径的 ceil 在
+    /// BearySheetSizing.composedHeight 一处。须先量后判的页
+    /// （草稿箱量不到保持原高）拿原始高做守卫再走合成。
+    static func fittingHeights(for segments: [FittingSegment], sheetWidth: CGFloat) -> [CGFloat] {
+        segments.map { segment in
+            let width = min(max(sheetWidth - segment.widthInset, 0), segment.maxWidth)
+            return segment.view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+    }
+
+    /// 分段量高合成尺寸：逐段 ceil 相加＋底边距＋底安全区（只计
+    /// 一次，见 bottomSafeAreaInset），下限／上限封顶后回
+    /// CGSize（宽走 sheetWidth）。写回时机各异的页（日记本编辑
+    /// 转场期暂存、地图列表 0.5 容差守卫）拿尺寸自理写回，
+    /// 公式不再各写一份。
+    static func composedContentSize(
         for vc: UIViewController,
-        contentViews: [UIView],
+        fittingHeights: [CGFloat],
         bottomPadding: CGFloat = 0,
-        fallbackWidth: CGFloat = 375,
         extraBottomInset: CGFloat = 0,
         includesBottomSafeArea: Bool = true,
-        minimumHeight: CGFloat = 0
-    ) {
-        let width = vc.view.bounds.width > 0 ? vc.view.bounds.width : fallbackWidth
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        // 底安全区只计一次（见 bottomSafeAreaInset）：进场前 extra 与
-        // 进窗口后真实安全区二选一取大，不相加，extra 封顶 16；
-        // 合成走纯核 BearySheetSizing，探针断言同口径。
+        minimumHeight: CGFloat = 0,
+        maximumHeight: CGFloat = .infinity
+    ) -> CGSize {
         let height = BearySheetSizing.composedHeight(
-            fittingHeights: contentViews.map {
-                $0.systemLayoutSizeFitting(
-                    target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
-                ).height
-            },
+            fittingHeights: fittingHeights,
             bottomPadding: bottomPadding,
             safeBottom: vc.view.safeAreaInsets.bottom,
             extraBottomInset: extraBottomInset,
             includesBottomSafeArea: includesBottomSafeArea,
             minimumHeight: minimumHeight
         )
-        let preferred = CGSize(width: width, height: height)
-        if vc.preferredContentSize != preferred {
-            vc.preferredContentSize = preferred
-            refreshDetentsIfNeeded(for: vc)
+        return CGSize(width: sheetWidth(for: vc), height: min(height, maximumHeight))
+    }
+
+    /// 手工段量高落位：内容高已由各页算好（固有高／集合内容高／
+    /// 公式段）的 sheet 只传段高＋边距，合成与写回走一处。
+    static func applyComposedContentSize(
+        for vc: UIViewController,
+        fittingHeights: [CGFloat],
+        bottomPadding: CGFloat = 0,
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0,
+        maximumHeight: CGFloat = .infinity
+    ) {
+        applyPreferredContentSize(
+            composedContentSize(
+                for: vc,
+                fittingHeights: fittingHeights,
+                bottomPadding: bottomPadding,
+                extraBottomInset: extraBottomInset,
+                includesBottomSafeArea: includesBottomSafeArea,
+                minimumHeight: minimumHeight,
+                maximumHeight: maximumHeight
+            ),
+            for: vc
+        )
+    }
+
+    /// 内容段量高落位（审查批3 G组 93 起，收口第 2 项扩段宽）：
+    /// 按 sheetWidth fitting 各内容段、逐段 ceil 相加＋底边距＋
+    /// 底安全区（只计一次）、变了才写 preferredContentSize 并
+    /// 刷新 detent。普通滚动 sheet 传 [scrollContentView]、底边
+    /// 距 0；滚动＋底部按钮组传两段、底边距 contentBottomPadding。
+    /// includesBottomSafeArea=false 只给滚动区底钉 view.bottom、
+    /// 内容底距已含在 fitting 里的 sheet（地点选择器）：再加
+    /// 安全区即内容下恒定多一份空白，extra 亦不叠加。
+    static func applyFittingContentSize(
+        for vc: UIViewController,
+        segments: [FittingSegment],
+        bottomPadding: CGFloat = 0,
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0,
+        maximumHeight: CGFloat = .infinity
+    ) {
+        applyComposedContentSize(
+            for: vc,
+            fittingHeights: fittingHeights(for: segments, sheetWidth: sheetWidth(for: vc)),
+            bottomPadding: bottomPadding,
+            extraBottomInset: extraBottomInset,
+            includesBottomSafeArea: includesBottomSafeArea,
+            minimumHeight: minimumHeight,
+            maximumHeight: maximumHeight
+        )
+    }
+
+    /// 同宽内容段简写：各段与 sheet 同宽的 sheet 传 view 数组。
+    static func applyFittingContentSize(
+        for vc: UIViewController,
+        contentViews: [UIView],
+        bottomPadding: CGFloat = 0,
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0,
+        maximumHeight: CGFloat = .infinity
+    ) {
+        applyFittingContentSize(
+            for: vc,
+            segments: contentViews.map { FittingSegment($0) },
+            bottomPadding: bottomPadding,
+            extraBottomInset: extraBottomInset,
+            includesBottomSafeArea: includesBottomSafeArea,
+            minimumHeight: minimumHeight,
+            maximumHeight: maximumHeight
+        )
+    }
+
+    /// 带缓存内容段量高落位：三键不变不重跑 fitting（暗格／
+    /// 分享图原 lastMeasured 守卫同义；原守卫是整函数早退，
+    /// 此处三键不变时合成尺寸与现值相同、applyPreferredContentSize
+    /// 不写不刷，结果一致）。
+    static func applyCachedFittingContentSize(
+        for vc: UIViewController,
+        cache: inout HeightCache,
+        contentKey: CGFloat,
+        segments: [FittingSegment],
+        bottomPadding: CGFloat = 0,
+        extraBottomInset: CGFloat = 0,
+        includesBottomSafeArea: Bool = true
+    ) {
+        let width = sheetWidth(for: vc)
+        let fittingSum = cache.fittingHeight(
+            width: width,
+            contentKey: contentKey,
+            safeBottom: vc.view.safeAreaInsets.bottom
+        ) {
+            fittingHeights(for: segments, sheetWidth: width).reduce(0) { $0 + ceil($1) }
         }
+        // 缓存存的是逐段 ceil 后总和，合成时整段传入不再二次 ceil
+        // （ceil(整数和)＝整数和），与 applyFittingContentSize 同值。
+        applyComposedContentSize(
+            for: vc,
+            fittingHeights: [fittingSum],
+            bottomPadding: bottomPadding,
+            extraBottomInset: extraBottomInset,
+            includesBottomSafeArea: includesBottomSafeArea
+        )
+    }
+
+    /// 整 view 带缓存量高落位（快照列表／对比双胞胎收一处）：
+    /// 整 view fitting 已含底边距＋当前安全区，只补差额去双计
+    /// （BearySheetSizing.wholeViewHeight）；三键不变复用上次
+    /// fitting 高，动画帧不整树量一遍。
+    static func applyWholeViewContentSize(
+        for vc: UIViewController,
+        cache: inout HeightCache,
+        contentKey: CGFloat,
+        extraBottomInset: CGFloat = 0
+    ) {
+        let width = sheetWidth(for: vc)
+        let safeBottom = vc.view.safeAreaInsets.bottom
+        let fittingHeight = cache.fittingHeight(
+            width: width,
+            contentKey: contentKey,
+            safeBottom: safeBottom
+        ) {
+            vc.view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        let height = BearySheetSizing.wholeViewHeight(
+            fittingHeight: fittingHeight,
+            safeBottom: safeBottom,
+            extraBottomInset: extraBottomInset
+        )
+        applyPreferredContentSize(CGSize(width: width, height: height), for: vc)
     }
 
     /// 内容高变化后重算 detent（custom detent 用；未呈现／非系统 sheet 时无操作）。

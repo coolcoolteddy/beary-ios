@@ -50,18 +50,20 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     /// 不会因用 view.bounds（即 detent 高本身）量高而逐轮收窄。
     /// extraBottomInset 在此不用：高度按顶锚算，不含安全区底边。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        _ = extraBottomInset
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
+        // extra 确认不用（收口第 2 项逐个核）：高度按顶锚算
+        // （容器高－安全区顶－8），不含安全区底边；协议参保留
+        // 给 present() 统一传参，本页不取。
         // 容器高取窗口高（已呈现时）；未呈现／未布局时暂不写，等布局跟进
         // （旧回退取屏幕高只在进窗前有值，高度只影响 88% 封顶下的 detent）。
         let containerHeight = view.window?.bounds.height ?? view.bounds.height
         guard containerHeight > 0 else { return }
-        let height = containerHeight - view.safeAreaInsets.top - 8
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(
+            CGSize(
+                width: BearySystemSheet.sheetWidth(for: self),
+                height: containerHeight - view.safeAreaInsets.top - BearySpace.sm
+            ),
+            for: self
+        )
     }
 
     /// 系统手势下滑／点外收起关掉 sheet 后回编辑器收敛（卸载面板＋状态复位）；

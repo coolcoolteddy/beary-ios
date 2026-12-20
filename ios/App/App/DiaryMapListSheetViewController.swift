@@ -87,7 +87,7 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     }
 
     /// 内容高＝顶留白（含抓手避让 6＋4＋16）＋状态行高＋8 间距＋列表内容高
-    /// ＋10 底边距＋底安全区（只计一次封顶，见
+    /// ＋底边距 listBottomPadding＋底安全区（只计一次封顶，见
     /// BearySystemSheet.bottomSafeAreaInset；BearySystemSheet 单
     /// detent 取 preferredContentSize 高，封顶 88% 容器高；
     /// tableView 自身不滚动，整张 sheet 按内容长）。
@@ -110,17 +110,12 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
                 verticalFittingPriority: .fittingSizeLevel
             ).height
             : statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
-        let contentHeight = BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16
-            + statusHeight
-            + BearySpace.sm
-            + listHeight
-            + BearySheetChrome.listBottomPadding
-        let newSize = CGSize(
-            width: view.bounds.width,
-            height: contentHeight + BearySystemSheet.bottomSafeAreaInset(
-                safeBottom: view.safeAreaInsets.bottom,
-                extraBottomInset: extraBottomInset
-            )
+        let newSize = BearySystemSheet.composedContentSize(
+            for: self,
+            fittingHeights: [statusHeight + listHeight],
+            bottomPadding: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + BearySpace.lg
+                + BearySpace.sm + BearySheetChrome.listBottomPadding,
+            extraBottomInset: extraBottomInset
         )
         // r7 test26：只在尺寸真变时写 preferredContentSize——viewDidLayoutSubviews
         // 每轮布局都调本方法，无条件写回会让 custom detent 反复重算、sheet 反复

@@ -300,7 +300,9 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 24，2026-12-20 高度扫查，原 16）已含在 scrollContentView
     /// fitting 里，量高不再加底安全区；extra 只作协议兼容，不叠加。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        _ = extraBottomInset
+        // extra 确认不叠加（收口第 2 项逐个核）：底距 24 已含在
+        // fitting 里，进场前 extra 再加即双计；协议参保留给
+        // present() 统一传参，本页不取。
         BearySystemSheet.applyFittingContentSize(
             for: self, contentViews: [scrollContentView], includesBottomSafeArea: false
         )

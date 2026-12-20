@@ -1055,7 +1055,6 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             for: self,
             contentViews: [contentStack],
             bottomPadding: BearySpace.xxxl,
-            fallbackWidth: bearyFallbackWidth(for: view),
             extraBottomInset: extraBottomInset,
             minimumHeight: state == .recorded ? 208 : 0
         )

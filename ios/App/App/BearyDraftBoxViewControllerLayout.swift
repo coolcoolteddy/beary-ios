@@ -200,32 +200,25 @@ extension BearyDraftBoxViewController {
     /// 回包后由 loadDrafts 完成回调再量一次，detent 经 refreshDetentsIfNeeded
     /// 一段动画过渡到内容态，顶边不跳。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        // 审计第 10 项：面板总高 = 固定头部高（把手占位 + 标题行）+ 滚动内容高；
-        // 头部已移出滚动栈，故此处须把两部分相加，否则面板会矮一截。
-        let headerHeight = fixedHeaderView.systemLayoutSizeFitting(
-            target,
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        let contentHeight = contentStack.systemLayoutSizeFitting(
-            target,
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        let fittingHeight = headerHeight + contentHeight
-        guard fittingHeight > 100 else { return }
-        // 底部留白已含在内容 spacer 里（updateBottomSpacer 按窗口安全区
-        // 算，见下），量高不再另加安全区（extraBottomInset 只作协议
-        // 兼容，不叠加，防双算底部空隙）。
-        _ = extraBottomInset
-        let height = min(fittingHeight, draftBoxMaxHeight)
-        let preferred = CGSize(width: width, height: ceil(height))
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        // extra 确认不叠加（收口第 2 项逐个核）：底部留白已含在
+        // 内容 spacer 里（updateBottomSpacer 按窗口安全区算），
+        // 再加 extra 即双算；协议参保留给 present() 统一传参。
+        // 面板总高 = 固定头部高（把手占位 + 标题行）+ 滚动内容高；
+        // 头部已移出滚动栈，故两段相加，否则面板会矮一截。
+        let fittingHeights = BearySystemSheet.fittingHeights(
+            for: [
+                BearySystemSheet.FittingSegment(fixedHeaderView),
+                BearySystemSheet.FittingSegment(contentStack),
+            ],
+            sheetWidth: BearySystemSheet.sheetWidth(for: self)
+        )
+        guard fittingHeights.reduce(0, +) > 100 else { return }
+        BearySystemSheet.applyComposedContentSize(
+            for: self,
+            fittingHeights: [fittingHeights.reduce(0, +)],
+            includesBottomSafeArea: false,
+            maximumHeight: draftBoxMaxHeight
+        )
     }
 
     func updateBottomSpacer() {
