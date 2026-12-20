@@ -15,7 +15,7 @@ import UIKit
 // 购买与恢复走 RevenueCat 默认 Offering；拉不到时回落到按商品 ID 拉
 // （loadProducts）。价格只取 StoreKit 商品的本地化售价；未拉到时显示
 // 占位，不写死任何币种定价（海外区显示人民币价会误导，定价改了也会过期）。
-// 入口：设置页顶部 Plus 行与各功能门撞门直跳（hidePlusForLaunch 已关）。
+// 入口：设置页顶部 Plus 行与各功能门撞门直跳。
 // 解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕），锚点改到价格卡皇冠图。
 
 final class BearyPlusPageViewController: UIViewController {

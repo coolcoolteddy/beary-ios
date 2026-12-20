@@ -806,8 +806,10 @@ final class SessionManager {
 
 /// 生产 BearyPlusGate（BearyPlusGate.swift，不进测试 target）的最小口径：
 /// BearyDiaryPin.isAtPinLimit 接统一门后需要 canUsePlusFeature。替身恒回
-/// false（免费档），置顶上限测试按免费 3 篇口径断言，不受全开期影响。
+/// false（免费档），置顶上限测试按免费档口径断言。
+/// freePinLimit 与生产 BearyPlusGate 限额表同值，改限额两处同步。
 enum BearyPlusGate {
+    static let freePinLimit = 3
     static func canUsePlusFeature(user: MeUser?) -> Bool { false }
 }
 

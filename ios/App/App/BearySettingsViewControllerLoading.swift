@@ -78,7 +78,7 @@ extension BearySettingsViewController {
             setSettingsWrapHidden(failureStateView, true)
             loadingView.stopSpinning()
             BearyMotion.setHidden(true, on: loadingView)
-            setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+            setSettingsWrapHidden(plusWrap, false)
             setSettingsWrapHidden(accountActionWrap, false)
             refreshAccountCard()
             loadPlusDetail()
@@ -122,7 +122,7 @@ extension BearySettingsViewController {
             loadingView.stopSpinning()
             BearyMotion.setHidden(true, on: loadingView)
             setSettingsWrapHidden(failureStateView, true)
-            setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+            setSettingsWrapHidden(plusWrap, false)
             setSettingsWrapHidden(accountActionWrap, true)
             refreshAccountCard()
             plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
@@ -134,7 +134,7 @@ extension BearySettingsViewController {
         setSettingsWrapHidden(failureStateView, true)
         // 五组结构常驻：/me 在途时 Plus／账号与隐私组照常在位，
         // 账号行先按游客登录引导画，回包到了只换行内容不跳变。
-        setSettingsWrapHidden(plusWrap, BearyPlusGate.hidePlusForLaunch)
+        setSettingsWrapHidden(plusWrap, false)
         setSettingsWrapHidden(accountActionWrap, true)
         refreshAccountCard()
         BearyAPI.shared.fetchMe { [weak self] result in
@@ -157,13 +157,13 @@ extension BearySettingsViewController {
                         // 隐私／安全本机行照常可用（2026-12-11 死 UI 二档）。
                         self.setSettingsWrapHidden(self.accountActionWrap, true)
                         self.refreshAccountCard()
-                        self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
+                        self.setSettingsWrapHidden(self.plusWrap, false)
                         self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
                         self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
                         return
                     }
                     self.meUser = userValue
-                    self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
+                    self.setSettingsWrapHidden(self.plusWrap, false)
                     self.setSettingsWrapHidden(self.accountActionWrap, false)
                     self.refreshAccountCard()
                     // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
@@ -175,7 +175,7 @@ extension BearySettingsViewController {
                     }
                     // 拉不到账号也不藏账号与隐私组：组内本机行不依赖网络。
                     self.refreshAccountCard()
-                    self.setSettingsWrapHidden(self.plusWrap, BearyPlusGate.hidePlusForLaunch)
+                    self.setSettingsWrapHidden(self.plusWrap, false)
                     self.setSettingsWrapHidden(self.failureStateView, false)
                 }
             }

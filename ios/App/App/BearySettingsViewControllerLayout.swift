@@ -218,7 +218,6 @@ extension BearySettingsViewController {
         plusWrap.axis = .vertical
         plusWrap.spacing = BearySpace.xxl
         plusWrap.alignment = .fill
-        plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
         buildPlusSection()
 
         accountSecurityWrap.translatesAutoresizingMaskIntoConstraints = false

@@ -57,17 +57,16 @@ struct BearyOriginalVideo {
 }
 
 enum BearyVideoDiary {
-    /// 免费档时长上限 60 秒（2026-12-11 Li 定统一规则：免费视频须同时满足
-    /// ≤60 秒且 ≤100MB；检查在保存/发布时，不在选视频时拦）。
-    static let maxDuration: TimeInterval = 60
+    /// 免费档时长上限（数值登记在 BearyPlusGate 限额表；检查在
+    /// 保存/发布时，不在选视频时拦）。
+    static var maxDuration: TimeInterval { BearyPlusGate.freeVideoMaxDurationSeconds }
     /// 封面 JPEG 长边上限（仿图片缩略图尺寸口径放宽到 1280，见 PR 正文）。
     static let posterMaxSide: CGFloat = 1280
     /// 压缩等待上限：720p 重编码通常数秒内完成，超时按失败处理。
     static let exportTimeout: TimeInterval = 120
-    /// 免费档大小上限 100MB（2026-12-11 Li 定统一规则：免费视频须同时满足
-    /// ≤60 秒且 ≤100MB，检查在保存/发布时；超了弹提示，不静默回落或压缩）。
-    /// 改数只改这一行＋文案一行。
-    static let maxOriginalBytes = 100 * 1024 * 1024
+    /// 免费档大小上限（数值登记在 BearyPlusGate 限额表；检查在
+    /// 保存/发布时，超了弹提示，不静默回落或压缩）。
+    static var maxOriginalBytes: Int { BearyPlusGate.freeVideoMaxBytes }
 
     /// 时长文案：m:ss（角标与编辑器视频行共用）。
     static func formattedDuration(_ seconds: TimeInterval) -> String {
