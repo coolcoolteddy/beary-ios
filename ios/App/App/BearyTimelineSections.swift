@@ -172,7 +172,7 @@ extension BearyTimelineViewController {
     /// （当日面板表头是另一组件，口径不动）。
     /// 2026-11-21 日期完全本地化：走共享 helper（中文 M月d日，与卡片同口径）。
     func dayTitleForMs(_ ms: Int, tzName: String? = nil) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         return BearyLocalizedDate.monthDayString(from: date, timeZone: BearyBeijingDay.timeZone(tzName: tzName))
     }
 

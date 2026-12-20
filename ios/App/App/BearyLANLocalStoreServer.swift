@@ -200,7 +200,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 种上这个标记（本机旧值由 saveDay 的 nil 沿用旧值兜底，不丢）。
         dict.removeValue(forKey: "device_only")
         dict.removeValue(forKey: "local_origin")
-        dict["updated_at"] = Int(Date().timeIntervalSince1970 * 1000)
+        dict["updated_at"] = Date.nowMs
         guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
               BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN update could not be stored")))))
@@ -256,7 +256,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         trash.append(TrashItem(
             id: id, content: entry.content, createdAt: entry.createdAt,
             publishAt: entry.publishAt,
-            deletedAt: Int(Date().timeIntervalSince1970 * 1000),
+            deletedAt: Date.nowMs,
             daysLeft: Self.trashRetentionDays,
             published: entry.isPublic == true ? 1 : 0,
             visibility: entry.visibility, title: entry.title,
@@ -343,7 +343,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
         if item.isVaulted { entry.archived = 1 }
         if item.isFaceLocked { entry.faceLocked = 1 }
-        entry.updatedAt = Int(Date().timeIntervalSince1970 * 1000)
+        entry.updatedAt = Date.nowMs
         guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
             completion(.failure(.network(URLError(.cannotWriteToFile))))
             return
@@ -500,7 +500,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     /// keeps its day, at the current time of day in the entry's time zone;
     /// without a date, now.
     private static func createdAtMs(for body: [String: Any]) -> Int {
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Date.nowMs
         guard let dateString = body["date"] as? String else { return nowMs }
         let tzName = body["tz_name"] as? String
         let timeZone = TimeZone(identifier: tzName ?? "") ?? TimeZone(identifier: "Asia/Shanghai") ?? TimeZone.current

@@ -187,7 +187,7 @@ enum BearyOfflineOutbox {
     // MARK: - 内部
 
     private static func nowMs() -> Int {
-        Int(Date().timeIntervalSince1970 * 1000)
+        Date.nowMs
     }
 
     private static func key(of write: QueuedWrite) -> String {

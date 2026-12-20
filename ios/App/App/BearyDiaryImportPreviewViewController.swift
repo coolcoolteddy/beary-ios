@@ -332,7 +332,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+        return formatter.string(from: Date(millisecondsSince1970: ms))
     }
 
     private static func dateTimeString(ms: Int, tzName: String) -> String {
@@ -340,7 +340,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+        return formatter.string(from: Date(millisecondsSince1970: ms))
     }
 
     @objc private func closeButtonTapped() {

@@ -276,7 +276,7 @@ enum BearyScreenshotSeed {
     }
 
     static func nowMs() -> Int {
-        Int(Date().timeIntervalSince1970 * 1000)
+        Date.nowMs
     }
 
     static func makeEntries() -> [Entry] {

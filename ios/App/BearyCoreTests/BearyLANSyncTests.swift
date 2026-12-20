@@ -126,7 +126,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         lock.unlock()
         guard let response = BearyLANJSON.decode(
             BearyPublishResult.self,
-            from: ["id": "lan-test-\(count)", "publish_at": Int(Date().timeIntervalSince1970 * 1000)]
+            from: ["id": "lan-test-\(count)", "publish_at": Date.nowMs]
         ) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "test create response does not decode")))))
             return

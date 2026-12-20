@@ -628,7 +628,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     detailLabel.adjustsFontForContentSizeCategory = true
                     detailLabel.textColor = BearyColors.gray
                     detailLabel.numberOfLines = 0
-                    detailLabel.text = String(format: NSLocalizedString("settings.security.passkey_added_on", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)))
+                    detailLabel.text = String(format: NSLocalizedString("settings.security.passkey_added_on", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: createdAt)))
                     textStack.addArrangedSubview(detailLabel)
                 }
                 let deleteButton = UIButton(type: .custom)

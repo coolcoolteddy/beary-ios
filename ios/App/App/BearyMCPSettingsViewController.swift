@@ -139,10 +139,10 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     details.append(prefix + "…")
                 }
                 if let createdAt = item.createdAt {
-                    details.append(String(format: NSLocalizedString("settings.security.mcp_created_on", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0))))
+                    details.append(String(format: NSLocalizedString("settings.security.mcp_created_on", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: createdAt))))
                 }
                 if let lastUsedAt = item.lastUsedAt {
-                    details.append(String(format: NSLocalizedString("settings.security.mcp_last_used", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(lastUsedAt) / 1000.0))))
+                    details.append(String(format: NSLocalizedString("settings.security.mcp_last_used", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: lastUsedAt))))
                 } else {
                     details.append(NSLocalizedString("settings.security.mcp_never_used", comment: ""))
                 }
@@ -196,7 +196,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 titleLabel.text = call.tool ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
                 if let time = call.time {
-                    details.append(BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(time) / 1000.0)))
+                    details.append(BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: time)))
                 }
                 if let status = call.status, !status.isEmpty {
                     details.append(status)

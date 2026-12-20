@@ -41,7 +41,7 @@ enum BearyBeijingDay {
 
     /// 毫秒时间戳 → 指定时区的年月日。
     static func components(ofMs ms: Int, tzName: String?) -> (year: Int, month: Int, day: Int)? {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         let comps = calendar(tzName: tzName).dateComponents([.year, .month, .day], from: date)
         guard let year = comps.year, let month = comps.month, let day = comps.day else { return nil }
         return (year, month, day)
@@ -100,7 +100,7 @@ enum BearyBeijingDay {
     static func todayComponents() -> (year: Int, month: Int, day: Int)? {
         // 开发者模式时间旅行（仅内存）：假日优先；写路径一律不用本函数取真日期。
         if let fake = BearyDevPreviewState.fakeDay { return fake }
-        return components(ofMs: Int(Date().timeIntervalSince1970 * 1000.0))
+        return components(ofMs: Date.nowMs)
     }
 
     /// 北京日序号（自 epoch 起的天数），用于“未来日”比较与周一计算。

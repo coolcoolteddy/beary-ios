@@ -1423,7 +1423,7 @@ final class BearyPlusPageViewController: UIViewController {
             if until >= BearyPlusGate.permanentPlusUntilMs {
                 return NSLocalizedString("plus.expiry.lifetime", comment: "")
             }
-            let date = Date(timeIntervalSince1970: Double(until) / 1000)
+            let date = Date(millisecondsSince1970: until)
             if date > Date() {
                 return String(format: NSLocalizedString("plus.expiry.server_until", comment: ""), expiryDateText(date))
             }

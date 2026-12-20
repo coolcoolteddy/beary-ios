@@ -302,7 +302,7 @@ enum BearyLocalizedDate {
 
     /// “Plus 至 <短日期>”后缀：走 catalog（plus.untilSuffix；英文为草稿，待 Li 定稿）。
     static func plusUntilSuffix(untilMs: Int, timeZone: TimeZone? = nil) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(untilMs) / 1000.0)
+        let date = Date(millisecondsSince1970: untilMs)
         return String(format: NSLocalizedString("plus.untilSuffix", comment: ""), shortDateString(from: date, timeZone: timeZone))
     }
 }

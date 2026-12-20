@@ -80,7 +80,7 @@ enum BearyEditFailureStore {
     private static let fileName = "beary_edit_failure"
 
     static func record(field: String, code: String, value: String, accountId: Int) {
-        let record = Record(field: field, code: code, value: value, accountId: accountId, atMs: Int(Date().timeIntervalSince1970 * 1000))
+        let record = Record(field: field, code: code, value: value, accountId: accountId, atMs: Date.nowMs)
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return }

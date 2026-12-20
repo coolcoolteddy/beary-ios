@@ -210,7 +210,7 @@ final class BearyMCPInboxSync {
         guard let dayStart = formatter.date(from: date) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let original = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
+        let original = Date(millisecondsSince1970: createdAt)
         let originalStart = calendar.startOfDay(for: original)
         let offset = original.timeIntervalSince(originalStart)
         return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
@@ -1080,7 +1080,7 @@ enum BearyMCPCommandExecutor {
               formatter.string(from: dayStart) == date else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let original = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
+        let original = Date(millisecondsSince1970: createdAt)
         let offset = original.timeIntervalSince(calendar.startOfDay(for: original))
         return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
     }
@@ -1171,7 +1171,7 @@ enum BearyMCPCommandExecutor {
                                       completion: @escaping ([BearyEntrySnapshot]) -> Void) {
         BearySnapshotCache.load(accountId: accountId, entryId: entryId) { record in
             var snapshots = BearySnapshotCache.pruned(
-                record?.snapshots ?? [], nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                record?.snapshots ?? [], nowMs: Date.nowMs)
             if record?.pendingClear == true {
                 snapshots = snapshots.filter { ($0.id ?? 0) < 0 }
             }

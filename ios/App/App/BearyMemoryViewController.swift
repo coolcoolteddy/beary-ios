@@ -676,7 +676,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             number.append(NSAttributedString(string: " " + String(format: NSLocalizedString("memory.big_unit", comment: ""), unit), attributes: [.font: BearyDynamicType.memoryBigNumberUnitFont()]))
             bigNumberLabel.attributedText = number
             if let earliest = earliest, let created = earliest.createdAt {
-                let yearMonth = BearyLocalizedDate.yearMonthString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: BearyBeijingDay.timeZone(tzName: earliest.tzName))
+                let yearMonth = BearyLocalizedDate.yearMonthString(from: Date(millisecondsSince1970: created), timeZone: BearyBeijingDay.timeZone(tzName: earliest.tzName))
                 bigEarliestLabel.text = String(format: NSLocalizedString("memory.earliest", comment: ""), yearMonth)
             } else {
                 // 无最早一篇也保留一行占位高，筛选切换时卡高不变。
@@ -918,7 +918,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         func configure(entry: Entry, dark: Bool) {
             let tz = BearyBeijingDay.timeZone(tzName: entry.tzName)
             if let created = entry.createdAt {
-                dateLabel.text = BearyLocalizedDate.slashDateString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: tz)
+                dateLabel.text = BearyLocalizedDate.slashDateString(from: Date(millisecondsSince1970: created), timeZone: tz)
             } else {
                 dateLabel.text = nil
             }

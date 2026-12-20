@@ -575,6 +575,6 @@ final class BearySettingsSync {
     }
 
     private static func nowMs() -> Int64 {
-        Int64(Date().timeIntervalSince1970 * 1000)
+        Int64(Date.nowMs)
     }
 }

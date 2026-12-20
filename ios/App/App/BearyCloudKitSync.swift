@@ -931,7 +931,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var mediaDimsByHash: [String: [Int]] = [:]
 
     private func nowMs() -> Int {
-        Int(Date().timeIntervalSince1970 * 1000)
+        Date.nowMs
     }
 
     private func recordID(for entryId: String) -> CKRecord.ID {
@@ -1171,7 +1171,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // stateLock 外做，锁序不与 outbox 锁嵌套。
         if let entryId = entryId(from: record.recordID) {
             BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .save,
-                                   nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                                   nowMs: Date.nowMs)
         }
     }
 
@@ -1183,7 +1183,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
         }
         BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .delete,
-                               nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                               nowMs: Date.nowMs)
     }
 
     private func hasPendingChanges() -> Bool {
@@ -2939,7 +2939,7 @@ extension BearyCloudKitSync {
     /// 1970 年，时间线里发完即消失（2026-12-17 纯图片篇实证）。
     private static func createdAtMs(date: String?, timeZoneName: String?) -> Int {
         if let date, let noon = noonMs(of: date, timeZoneName: timeZoneName) { return noon }
-        return Int(Date().timeIntervalSince1970 * 1000)
+        return Date.nowMs
     }
 
     private static func noonMs(of date: String, timeZoneName: String?) -> Int? {
@@ -3184,7 +3184,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 _ = BearySyncOutbox.markFailure(
                     accountId: accountId, entryIds: failedIds,
                     error: firstFailure?.localizedDescription ?? "icloud send failed",
-                    nowMs: Int(Date().timeIntervalSince1970 * 1000),
+                    nowMs: Date.nowMs,
                     jitterUnit: Double.random(in: 0...1))
             }
         case .accountChange:

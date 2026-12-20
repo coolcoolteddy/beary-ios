@@ -180,7 +180,7 @@ enum BearyVoiceStore {
         guard let url = recordingReferenceURL(voiceId: voiceId, accountId: accountId) else { return false }
         let payload: [String: Any] = [
             "voiceId": voiceId,
-            "createdAtMs": Int(Date().timeIntervalSince1970 * 1000),
+            "createdAtMs": Date.nowMs,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
         return (try? data.write(to: url, options: .atomic)) != nil

@@ -159,7 +159,7 @@ enum BearyVisibilityText {
     /// 是时长差，与时区无关；只有 7 天外绝对回落走时区。
     static func publishedRelativeString(publishedAtMs: Int?, timeZone: TimeZone?) -> String? {
         guard let ms = publishedAtMs, ms > 0 else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         let now = Date()
         let diff = now.timeIntervalSince1970 - TimeInterval(ms) / 1000.0
         // 未来时间戳（> 5 秒）：不显示“刚刚”，改走绝对时间；5 秒内仍算时钟偏差、走“刚刚”。
@@ -211,7 +211,7 @@ enum BearyVisibilityText {
     /// 时区：传入日记时区，nil = 设备时区。
     static func diaryAbsoluteTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
         guard let ms = publishedAtMs, ms > 0 else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
@@ -219,7 +219,7 @@ enum BearyVisibilityText {
     /// 新一轮 01：几秒内的时钟偏差仍算"刚刚"；明显未来（> 5 秒）不误报为刚发送，改走绝对时间显示。
     static func relativeTimeText(ms: Int?) -> String {
         guard let msValue = ms else { return "" }
-        let date = Date(timeIntervalSince1970: TimeInterval(msValue) / 1000.0)
+        let date = Date(millisecondsSince1970: msValue)
         let diff = Date().timeIntervalSince(date)
         if diff < -5 { return BearyText.timeString(ms: msValue) }
         // 相对档位复用带空格共享实现（规范 §12）；共享实现无未来分支，故未来守卫放这里。

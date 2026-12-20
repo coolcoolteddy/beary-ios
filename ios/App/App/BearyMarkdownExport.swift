@@ -454,8 +454,8 @@ enum BearyMarkdownExport {
         }
 
         private static func entryDate(_ entry: Entry) -> Date {
-            let ms = entry.createdAt ?? entry.publishAt ?? Int(Date().timeIntervalSince1970 * 1000)
-            return Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+            let ms = entry.createdAt ?? entry.publishAt ?? Date.nowMs
+            return Date(millisecondsSince1970: ms)
         }
 
         /// 标题进文件名：禁掉路径分隔符与非法字符，超长截断；空标题由调用方补 id。

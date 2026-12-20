@@ -1380,7 +1380,7 @@ enum BearyDiaryImport {
         guard number > 0 else { return nil }
         // 毫秒（> 1e12）与秒（> 1e9）都认，其余量级不猜。
         if number > 1_000_000_000_000 {
-            return Date(timeIntervalSince1970: number / 1000)
+            return Date(millisecondsSince1970: number)
         }
         if number > 1_000_000_000 {
             return Date(timeIntervalSince1970: number)

@@ -237,7 +237,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     }
                     self.pendingStarred = mergedPending
                     var cached = BearySnapshotCache.pruned(
-                        record.snapshots, nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                        record.snapshots, nowMs: Date.nowMs)
                     // 待清空只藏服务端正 id：清空后新生成的本地快照
                     // （负 id）不在清空范围内，保留显示且不被落盘抹掉。
                     if self.pendingClear {
@@ -366,7 +366,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                         self.pendingClear = false
                         self.snapshots = BearySnapshotCache.pruned(
                             serverSnapshots + localOnly,
-                            nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                            nowMs: Date.nowMs)
                             .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
                         self.refreshEmptyState()
                         self.updateTableHeight()
@@ -383,7 +383,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         let localOnly = snapshots.filter { ($0.id ?? 0) < 0 }
         if !localOnly.isEmpty {
             merged = BearySnapshotCache.pruned(
-                merged + localOnly, nowMs: Int(Date().timeIntervalSince1970 * 1000))
+                merged + localOnly, nowMs: Date.nowMs)
             merged.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         }
         var replay: [(snapshotId: Int, target: Bool, serverValue: Bool)] = []
