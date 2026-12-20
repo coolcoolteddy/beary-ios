@@ -527,10 +527,29 @@ enum BearyDiaryAttachmentStore {
     /// 全程持锁靠这组 Locked 助手避免重入死锁）。
     private static func attachmentTombstonesLocked()
         -> [BearyAttachmentSyncRecord] {
-        guard let data = UserDefaults.standard.data(forKey: tombstoneKey),
-              let records = try? JSONDecoder().decode(
-                [BearyAttachmentSyncRecord].self, from: data) else { return [] }
-        return records
+        // 损坏守卫（专家审计 20 主要9）：键在却解不出与真没有
+        // 严格区分——此前回空后下一次记墓碑整表覆盖，已删附件
+        // 墓碑全丢、远端活项复活。损坏先隔离、last-good 自愈；
+        // 双坏回空但原值已隔离保留，写侧 mayOverwrite 拦覆盖。
+        guard UserDefaults.standard.object(forKey: tombstoneKey) != nil
+        else { return [] }
+        if let data = UserDefaults.standard.data(forKey: tombstoneKey),
+           let records = try? JSONDecoder().decode(
+            [BearyAttachmentSyncRecord].self, from: data) {
+            return records
+        }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: tombstoneKey)
+        if BearyAuxStoreGuard.restoreDefaultsLastGood(
+            forKey: tombstoneKey, validate: {
+                (try? JSONDecoder().decode(
+                    [BearyAttachmentSyncRecord].self, from: $0)) != nil
+            }),
+           let data = UserDefaults.standard.data(forKey: tombstoneKey),
+           let records = try? JSONDecoder().decode(
+            [BearyAttachmentSyncRecord].self, from: data) {
+            return records
+        }
+        return []
     }
 
     @discardableResult
@@ -546,12 +565,20 @@ enum BearyDiaryAttachmentStore {
         _ records: [BearyAttachmentSyncRecord]) -> Bool {
         if records.isEmpty {
             UserDefaults.standard.removeObject(forKey: tombstoneKey)
+            BearyAuxStoreGuard.clearDefaultsGuard(forKey: tombstoneKey)
             return true
         }
-        guard let data = try? JSONEncoder().encode(records) else {
+        // 写前守卫：现有值损坏时隔离并中止本次覆盖（20 主要9）。
+        guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(
+            forKey: tombstoneKey, validate: {
+                (try? JSONDecoder().decode(
+                    [BearyAttachmentSyncRecord].self, from: $0)) != nil
+            }),
+              let data = try? JSONEncoder().encode(records) else {
             return false
         }
         UserDefaults.standard.set(data, forKey: tombstoneKey)
+        BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: tombstoneKey)
         return true
     }
 
