@@ -77,17 +77,18 @@ enum BearyWishWallAPI {
         return decoder
     }()
 
-    /// 拉列表：GET /beary/api/wishes?device_id=…（含 my_vote；服务端 30 秒缓存）。
+    /// 拉列表：GET /beary/api/wishes（含 my_vote）。device_id 走请求头
+    /// X-Beary-Device-Id，不进查询串（查询串会进服务端与代理访问日志、
+    /// 缓存键）；服务端同步认此头，旧 query 方式保留兼容网页版。
     static func fetchWishes(completion: @escaping (Result<[BearyWish], BearyWishWallError>) -> Void) {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/beary/api/wishes"), resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "device_id", value: BearyWishWallDeviceID.shared)]
-        guard let url = components?.url else {
+        guard let url = URL(string: "/beary/api/wishes", relativeTo: baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
+        request.setValue(BearyWishWallDeviceID.shared, forHTTPHeaderField: "X-Beary-Device-Id")
         perform(request) { data, status, error in
             if let error {
                 completion(.failure(.network(error)))
