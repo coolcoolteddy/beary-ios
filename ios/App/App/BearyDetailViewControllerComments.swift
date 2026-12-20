@@ -269,7 +269,7 @@ extension BearyDetailViewController {
         commentsSectionStack.addArrangedSubview(commentsRetryButton)
         commentsSectionStack.addArrangedSubview(commentsListStack)
         // 评论区与日记间的分割线：回应行下方、评论标题上方，全站 divider 色、
-        // 1pt（2026-12-19 Li 定统一；位置靠回应行高占满一行保证不穿加号）。
+        // 0.5pt（2026-12-20 Li 定脆式；位置靠回应行高占满一行保证不穿加号）。
         commentSectionDividerView.translatesAutoresizingMaskIntoConstraints = false
         commentSectionDividerView.backgroundColor = BearyColors.divider
         bodyStack.addArrangedSubview(commentSectionDividerView)

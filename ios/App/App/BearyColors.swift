@@ -149,19 +149,19 @@ enum BearyColors {
     /// 全站列表分隔线统一（2026-12-19 Li 定照 Threads：原时间线专用
     /// timelineLine 升为全站 divider，设置/弹窗/搜索/编辑器等行间线
     /// 全部迁入；line 本身不动，仍管描边/占位底/轨道等非分隔用途）。
-    /// 深白 14% 叠 #101010 合成约 RGB 50；浅 rgba(60,60,67,.20)
-    /// 叠纯白合成约 216。高对比与 line 同值（本就显眼，不再加深）。
+    /// 2026-12-20 Li 定照脆式降一档：深白 8% 叠 #101010 合成约 RGB 35；
+    /// 浅 rgba(60,60,67,.12) 叠纯白合成约 232，与 line 同值。高对比保留。
     /// 年报/Fancy 暖色装饰线为例外，不走本 token。
     static var divider: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.24) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.36)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.20)
+        return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.12)
     } }
-    /// 分隔线统一粗细 1pt（2026-12-19 Li 定：0.5pt 在 3x 屏是 1.5px
-    /// 非整像素、滚动发虚；1pt=3px 整像素，与时间线现行值一致）。
+    /// 分隔线统一粗细 0.5pt（2026-12-20 Li 定照脆式：原 1pt 比脆明显
+    /// 约 3.5 倍；0.5pt=1.5px 非整像素、滚动可能微虚，Li 已点头）。
     /// 横线用 height、竖线用 width，缩进各页保留原角色差异。
-    static let dividerHeight: CGFloat = 1
+    static let dividerHeight: CGFloat = 0.5
     /// 网页 --bg：浅 #fff / 深 #101010（2026-12-18 Li 定照 Threads 深色
     /// 实测 RGB 16：#0B0B0D 近纯黑看得累，抬一档暖灰黑；surface1~3
     /// 深色同步 +5 保明度阶差，不糊成一片。浅色纯白不动）。
