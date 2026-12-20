@@ -13,10 +13,9 @@ import CryptoKit
 ///
 /// 顶部只留一个完整 Logo（大写 Beary 官方图）；品牌语
 /// 「把日子留在这里。」纯文字衬线加粗压正中央（信封塔垫底，
-/// 不用信封载体）。下方固定登录卡贴底（圆角 20＋阴影；现行代码
-/// 无拖拽抽屉，2026-12-11 改版已拆，本次不恢复）：邮箱
-/// 「使用邮箱继续」大按钮在上，Apple（官方小尺寸钮）／Google／
-/// Passkey 三个小胶囊一排在下等高对齐，再下「不登录也能写」
+/// 不用信封载体）。下方苹果式底卡贴底（留边 8、圆角跟屏幕同心；
+/// 无拖拽抽屉）：邮箱「使用邮箱继续」与 Apple 官方钮各整行，
+/// Google／Passkey 两半行，再下「不登录也能写」
 /// 小字链接＋法律行。Passkey 走现有后端（RP teddyhn.com，
 /// 可发现凭证免输邮箱）；深色模式信封面色与线条随 token 调。
 ///
@@ -68,7 +67,7 @@ final class BearyWelcomeViewController: UIViewController {
     private let logoImageView = UIImageView()
     /// 品牌语（纯文字正中央，衬线加粗，信封塔垫底）。
     private let sloganLabel = UILabel()
-    /// 次要登录行：Apple／Google／Passkey 三个小胶囊一排。
+    /// 次要登录行：Google／Passkey 两半行（Apple 整行在邮箱钮下）。
     private let secondaryRow = UIStackView()
     private let passkeyButton = BearyButton(style: .heroSurface)
 
@@ -303,7 +302,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func buildLoginCard() {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
-        loginCard.layer.cornerRadius = max(BearyScreenCornerRadius.current - BearySpace.xxl, BearyCorners.groupedCard) // 跟屏幕角同心（规范 §14：登录卡跟屏幕角，卡内缩 24）
+        loginCard.layer.cornerRadius = max(BearyScreenCornerRadius.current - BearySpace.sm, BearyCorners.groupedCard) // 苹果底卡：留边 8，圆角跟屏幕角同心
         BearyShadow.applyCard(to: loginCard.layer)
         view.addSubview(loginCard)
 
@@ -342,7 +341,11 @@ final class BearyWelcomeViewController: UIViewController {
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
 
-        // 次要登录行：Apple／Google／Passkey 三个小胶囊一排等高（52，≥44 热区）。
+        // Apple 官方钮整行（守品牌规范；浅色白框、深色白，见 installAppleButton），
+        // 与邮箱钮同宽，不弱于其他登录方式。
+        installAppleButton()
+
+        // 次要登录行：Google／Passkey 两半行等高（52，≥44 热区）。
         secondaryRow.translatesAutoresizingMaskIntoConstraints = false
         secondaryRow.axis = .horizontal
         secondaryRow.alignment = .fill
@@ -350,9 +353,6 @@ final class BearyWelcomeViewController: UIViewController {
         secondaryRow.spacing = BearySpace.sm
         loginStack.addArrangedSubview(secondaryRow)
         secondaryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.heroSurface.height).isActive = true
-
-        // Apple 官方小尺寸钮（守品牌规范；浅色白框、深色白，见 installAppleButton）。
-        installAppleButton()
 
         // Google：官方品牌资产（Google「G」标志，官方 SVG 转 PNG，
         // 见 icon_google.imageset；不是手绘），小胶囊＋短名。
@@ -397,9 +397,9 @@ final class BearyWelcomeViewController: UIViewController {
         // C7：iPad 432 居中（432 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 432 上限打架；
         // 999 在 iPhone 上仍稳胜内容固有宽，宽屏时上限优先、列宽 432 居中不变）。
-        let cardLeading = loginCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xxl)
+        let cardLeading = loginCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.sm)
         cardLeading.priority = UILayoutPriority(999)
-        let cardTrailing = loginCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xxl)
+        let cardTrailing = loginCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.sm)
         cardTrailing.priority = UILayoutPriority(999)
         loginWidthCap = loginCard.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
         loginWidthCap?.isActive = false
@@ -407,11 +407,12 @@ final class BearyWelcomeViewController: UIViewController {
             cardLeading,
             cardTrailing,
             loginCard.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            loginCard.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.xxxl),
+            loginCard.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -BearySpace.sm),
             loginStack.topAnchor.constraint(equalTo: loginCard.topAnchor, constant: BearySpace.xxl),
-            loginStack.leadingAnchor.constraint(equalTo: loginCard.leadingAnchor, constant: BearySpace.xxl),
-            loginStack.trailingAnchor.constraint(equalTo: loginCard.trailingAnchor, constant: -BearySpace.xxl),
-            loginStack.bottomAnchor.constraint(equalTo: loginCard.bottomAnchor, constant: -BearySpace.xxl),
+            loginStack.leadingAnchor.constraint(equalTo: loginCard.leadingAnchor, constant: BearySpace.lg),
+            loginStack.trailingAnchor.constraint(equalTo: loginCard.trailingAnchor, constant: -BearySpace.lg),
+            // 卡贴屏幕底，内容底距留出小横条区。
+            loginStack.bottomAnchor.constraint(equalTo: loginCard.bottomAnchor, constant: -BearySpace.xxxl),
             // polish-p3-8：品牌语底避让登录卡（见 buildHeader）。
             sloganLabel.bottomAnchor.constraint(lessThanOrEqualTo: loginCard.topAnchor, constant: -BearySpace.md),
         ])
@@ -421,13 +422,13 @@ final class BearyWelcomeViewController: UIViewController {
         concludeCancelled()
     }
 
-    /// Apple 登录钮（2026-12-11 Li 定小胶囊一排）：官方
-    /// ASAuthorizationAppleIDButton 小尺寸样式，自带 logo＋文字
+    /// Apple 登录钮（2026-12-20 Li 选 C 版整行）：官方
+    /// ASAuthorizationAppleIDButton，自带 logo＋文字
     /// （按系统语言本地化），守品牌规范不自绘。样式随深浅模式走
     /// ——浅色白框（模块是白卡，黑钮会与邮箱黑钮连成两块黑）、
     /// 深色白；style 只在初始化时定，深浅切换时重建本钮
-    /// （traitCollectionDidChange）。与 Google／Passkey 同高 52、
-    /// 三等分宽；圆角 single 12（走钮自己的 cornerRadius 属性）。
+    /// （traitCollectionDidChange）。整行宽、高 52；
+    /// 圆角 single 12（走钮自己的 cornerRadius 属性）。
     private func installAppleButton() {
         if let old = appleButton {
             old.removeFromSuperview()
@@ -438,14 +439,15 @@ final class BearyWelcomeViewController: UIViewController {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.cornerRadius = BearyCorners.single
         // 官方钮自带一条 required 宽约束（2019 beta 遗留），先停掉
-        // 再进三等分行，否则与 fillEqually 打架；现行 iOS 上该约束
+        // 再进整行栈，否则与栈宽打架；现行 iOS 上该约束
         // 一般已不存在，本循环只是防守。
         for constraint in button.constraints where constraint.firstAttribute == .width {
             constraint.isActive = false
         }
         button.addTarget(self, action: #selector(appleLoginTapped), for: .touchUpInside)
         button.isEnabled = !isAnyLoginInFlight && !didConclude
-        secondaryRow.insertArrangedSubview(button, at: 0)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.heroSurface.height).isActive = true
+        loginStack.insertArrangedSubview(button, at: 1)
         appleButton = button
     }
 
