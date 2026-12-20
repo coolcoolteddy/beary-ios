@@ -211,14 +211,17 @@ enum BearyLANSyncStatusText {
 // MARK: - 配对发现（加入方找正在显示配对码的设备）
 
 /// 一个正在显示配对码的设备：endpoint 供 join 用，设备名取自
-/// Bonjour 服务实例名（显示方监听时把本机设备名登了上去；
-/// NWBrowser 不透传 TXT 记录，名字只能从这里取）。
+/// Bonjour 服务实例名，peerID 取自 TXT 记录（浏览须用
+/// bonjourWithTXTRecord 才透传）。peerID 供扫码精确对上是哪台，
+/// 同名多台也不用手选；取不到时为 nil，退回按名字对。
 struct BearyLANPairingEndpoint: Hashable {
     var endpoint: NWEndpoint
     var deviceName: String?
+    var peerID: String?
 
-    init(endpoint: NWEndpoint) {
+    init(endpoint: NWEndpoint, peerID: String? = nil) {
         self.endpoint = endpoint
+        self.peerID = (peerID?.isEmpty == false) ? peerID : nil
         if case .service(let name, _, _, _) = endpoint {
             deviceName = name
         } else {
@@ -246,13 +249,23 @@ final class BearyLANPairingBrowser: BearyLANPairingBrowsing {
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
         let browser = NWBrowser(
-            for: .bonjour(type: BearyLANPairingManager.pairingServiceType, domain: nil),
+            for: .bonjourWithTXTRecord(
+                type: BearyLANPairingManager.pairingServiceType, domain: nil
+            ),
             using: parameters
         )
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self else { return }
             let found = results
-                .map { BearyLANPairingEndpoint(endpoint: $0.endpoint) }
+                .map { result -> BearyLANPairingEndpoint in
+                    var peerID: String?
+                    if case .bonjour(let txt) = result.metadata {
+                        peerID = txt.dictionary[BearyLANConstants.txtPeerID]
+                    }
+                    return BearyLANPairingEndpoint(
+                        endpoint: result.endpoint, peerID: peerID
+                    )
+                }
                 .sorted { $0.endpoint.debugDescription < $1.endpoint.debugDescription }
             DispatchQueue.main.async { [weak self] in
                 self?.onEndpointsChanged?(found)
@@ -506,12 +519,14 @@ final class BearyLANSyncViewModel {
         pairingManager.currentCode
     }
 
-    /// 亮码页二维码载荷：现行 6 位码＋本机设备名，扫码即输码。
+    /// 亮码页二维码载荷：现行 6 位码＋本机设备名＋peerID，
+    /// 对方扫到即对上本机直接配对，不填数字、不手选设备。
     var currentDisplayQRPayload: String? {
         guard let code = pairingManager.currentCode else { return nil }
         return BearyLANPairingQRPayload(
             code: code.code,
-            deviceName: pairingManager.localDeviceName
+            deviceName: pairingManager.localDeviceName,
+            peerID: pairingManager.localPeerID
         ).encoded
     }
 
@@ -592,9 +607,9 @@ final class BearyLANSyncViewModel {
         joinPendingScannedPairingIfMatched(endpoints: endpoints)
     }
 
-    /// 扫码配对：码已扫到，设备名唯一对上已浏览到的设备即选中并配对
-    /// （与输满 6 位自动提交同口径）；还没浏览到就先记下，浏览到同名
-    /// 设备时自动配对；同名多台不自动选，留给用户点选后输码/再扫。
+    /// 扫码配对：码已扫到，peerID 对上已浏览到的设备即选中并配对，
+    /// 不填数字、不手选；还没浏览到就先记下，浏览到时自动配对。
+    /// 旧版码无 peerID 时退回设备名唯一对上才配；同名多台不自动选。
     /// 浏览已超时失败时先重开一轮浏览，不让扫码等死。
     func applyScannedPairing(_ payload: BearyLANPairingQRPayload) {
         switch flow {
@@ -615,7 +630,12 @@ final class BearyLANSyncViewModel {
     private func joinPendingScannedPairingIfMatched(endpoints: [BearyLANPairingEndpoint]) {
         guard let pending = pendingScannedPairing else { return }
         let matched: BearyLANPairingEndpoint?
-        if let name = pending.deviceName {
+        if let peerID = pending.peerID {
+            // peerID 精确对：同名多台也分得清；还没浏览到就等下一批，
+            // 不退回按名字猜（猜错会配到另一台）。
+            matched = endpoints.first { $0.peerID == peerID }
+            guard matched != nil else { return }
+        } else if let name = pending.deviceName {
             let sameName = endpoints.filter { $0.deviceName == name }
             matched = sameName.count == 1 ? sameName[0] : nil
             if sameName.count > 1 {

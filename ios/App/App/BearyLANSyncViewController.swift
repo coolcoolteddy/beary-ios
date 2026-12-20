@@ -1583,7 +1583,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         scanner.modalPresentationStyle = .fullScreen
         scanner.onScanned = { [weak self] payload in
             guard let self else { return }
-            self.codeField.text = payload.code
+            // 扫到直接配对：不回填数字，view-model 对上设备即 join，
+            // 还没浏览到就记下、浏览到自动配（见 applyScannedPairing）。
             self.viewModel.applyScannedPairing(payload)
             self.refresh()
         }
@@ -1664,9 +1665,11 @@ extension BearyLANPairingSheetViewController: UITextFieldDelegate {
 }
 
 
-// MARK: - 扫码页（全屏取景，扫到 Beary 配对码即回）
+// MARK: - 扫码页（全屏取景＋扫码框，扫到直接配对）
 
-/// 扫码页：AVFoundation 原生识别二维码，只认 Beary 配对载荷；
+/// 扫码页：AVFoundation 原生识别二维码，只认 Beary 配对载荷。
+/// 四角扫码框＋框外压暗，识别区只认框内；扫到框变品牌橙、
+/// 显官方对勾与「正在配对…」，随即回 sheet 直接配对，不填数字。
 /// 非配对码轻提示继续扫，取消即回输码 sheet，输码路不受影响。
 final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
 
@@ -1677,13 +1680,44 @@ final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMet
     /// 不会出现页面已消失会话才启动、或启停并发乱序。
     private let sessionQueue = DispatchQueue(label: "com.beary.lan-pairing-scanner", qos: .userInitiated)
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var metadataOutput: AVCaptureMetadataOutput?
     private var resolved = false
+    private let dimView = UIView()
+    private let dimLayer = CAShapeLayer()
+    private let frameLayer = CAShapeLayer()
+    private let checkImageView = UIImageView()
     private let hintLabel = UILabel()
     private let cancelButton = BearyButton.sheetPrimary()
+
+    /// 扫码框边长上限；窄屏按屏宽留边收。
+    private static let frameMaxSide: CGFloat = 280
+    private static let frameCornerLength: CGFloat = 28
+    private static let frameLineWidth: CGFloat = 3
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        dimView.isUserInteractionEnabled = false
+        dimLayer.fillRule = .evenOdd
+        dimLayer.fillColor = UIColor.black.withAlphaComponent(0.55).cgColor
+        dimView.layer.addSublayer(dimLayer)
+        view.addSubview(dimView)
+
+        frameLayer.fillColor = UIColor.clear.cgColor
+        frameLayer.strokeColor = UIColor.white.cgColor
+        frameLayer.lineWidth = Self.frameLineWidth
+        frameLayer.lineCap = .round
+        view.layer.addSublayer(frameLayer)
+
+        checkImageView.translatesAutoresizingMaskIntoConstraints = false
+        checkImageView.contentMode = .scaleAspectFit
+        checkImageView.tintColor = BearyColors.orange
+        checkImageView.image = BearyIconImages.image(named: "icon_check", pointSize: 56)
+        checkImageView.isHidden = true
+        checkImageView.isAccessibilityElement = false
+        view.addSubview(checkImageView)
 
         hintLabel.translatesAutoresizingMaskIntoConstraints = false
         hintLabel.font = BearyDynamicType.secondaryFont()
@@ -1701,6 +1735,16 @@ final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMet
         view.addSubview(cancelButton)
 
         NSLayoutConstraint.activate([
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            checkImageView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            checkImageView.centerYAnchor.constraint(
+                equalTo: view.centerYAnchor, constant: -BearySpace.xxxl
+            ),
+            checkImageView.widthAnchor.constraint(equalToConstant: 56),
+            checkImageView.heightAnchor.constraint(equalTo: checkImageView.widthAnchor),
             hintLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             hintLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             hintLabel.bottomAnchor.constraint(equalTo: cancelButton.topAnchor, constant: -BearySpace.lg),
@@ -1714,9 +1758,54 @@ final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMet
         startSession()
     }
 
+    /// 扫码框：居中略上（与对勾同心），边长取屏宽留边与上限的较小者。
+    private var scanFrameRect: CGRect {
+        let side = min(view.bounds.width - BearySpace.xxxl * 2, Self.frameMaxSide)
+        return CGRect(
+            x: (view.bounds.width - side) / 2,
+            y: view.bounds.height / 2 - BearySpace.xxxl - side / 2,
+            width: side,
+            height: side
+        )
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         previewLayer?.frame = view.bounds
+        let frame = scanFrameRect
+        let dimPath = UIBezierPath(rect: view.bounds)
+        dimPath.append(UIBezierPath(roundedRect: frame, cornerRadius: BearyCorners.groupedCard))
+        dimLayer.path = dimPath.cgPath
+        frameLayer.path = Self.cornerPath(frame: frame).cgPath
+        // 识别区只认框内：框外扫到的码不触发，框的指向才算数。
+        if let previewLayer, let metadataOutput {
+            metadataOutput.rectOfInterest = previewLayer.metadataOutputRectConverted(
+                fromLayerRect: frame
+            )
+        }
+    }
+
+    /// 四角描边路径：每角两段，圆角过渡。
+    private static func cornerPath(frame: CGRect) -> UIBezierPath {
+        let path = UIBezierPath()
+        let len = frameCornerLength
+        let radius = BearyCorners.groupedCard
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: frame.minX, y: frame.minY), 1, 1),
+            (CGPoint(x: frame.maxX, y: frame.minY), -1, 1),
+            (CGPoint(x: frame.maxX, y: frame.maxY), -1, -1),
+            (CGPoint(x: frame.minX, y: frame.maxY), 1, -1),
+        ]
+        for (corner, dx, dy) in corners {
+            path.move(to: CGPoint(x: corner.x + dx * len, y: corner.y))
+            path.addLine(to: CGPoint(x: corner.x + dx * radius, y: corner.y))
+            path.addQuadCurve(
+                to: CGPoint(x: corner.x, y: corner.y + dy * radius),
+                controlPoint: corner
+            )
+            path.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * len))
+        }
+        return path
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1740,12 +1829,14 @@ final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMet
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self, queue: .main)
         output.metadataObjectTypes = [.qr]
+        metadataOutput = output
 
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.insertSublayer(preview, at: 0)
         previewLayer = preview
+        view.setNeedsLayout()
 
         sessionQueue.async { [session] in
             session.startRunning()
@@ -1767,10 +1858,28 @@ final class BearyLANPairingScannerViewController: UIViewController, AVCaptureMet
             return
         }
         resolved = true
+        showScannedState()
         let handler = onScanned
-        dismiss(animated: BearyMotion.animated(true)) {
-            handler?(payload)
+        // 成功态短暂停留再回 sheet 直接配对；减动效时不停留。
+        let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.dismiss(animated: BearyMotion.animated(true)) {
+                handler?(payload)
+            }
         }
+    }
+
+    /// 扫到态：框变品牌橙、对勾显、提示换「正在配对…」、取消收起。
+    private func showScannedState() {
+        frameLayer.strokeColor = BearyColors.orange.cgColor
+        checkImageView.isHidden = false
+        hintLabel.text = NSLocalizedString("settings.lan_sync.joining", comment: "")
+        cancelButton.isHidden = true
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: NSLocalizedString("settings.lan_sync.joining", comment: "")
+        )
     }
 
     @objc private func cancelTapped() {
