@@ -135,12 +135,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 面板透明：系统 sheet 自带液态玻璃底，实色会盖住它（2026-11-25 Li 定）；
-        // 顶圆角同其他系统 sheet（公告／确认／输入）做法。
+        // 面板透明，底色与圆角由 BearySystemSheet.configure 统一设。
         view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
         buildViews()
         buildConstraints()
         // 弹窗审计 E1-19（未覆盖的一半）：无缓存时数据未到先呈现面板框架 + 加载图标，
