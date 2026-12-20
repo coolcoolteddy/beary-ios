@@ -10,6 +10,9 @@ import Lottie
 /// 文件名为 key 加 json 后缀，深色版在 key 后加 dark 后缀。
 /// 解析失败或取不到 JSON 时回退到 PNG 静态图，不抛错，不中断调用方布局。
 /// 减动效开启时一律只显示循环段末帧（完成帧），不自动播放，play 调用同样只停在完成帧。
+/// 天气覆盖层（pausesForPowerState）另跟系统省电状态：低电量模式或 thermalState
+/// serious/critical 时停在同一静态帧、恢复后自动续播；不提示、不自建监测，只听系统
+/// 通知。减动效优先于省电恢复；表情等其余调用方不传该开关，行为不变。
 /// 主题切换（同一表情）：只换深浅版本，保留帧位置、循环阶段和播放状态，不重播开场；
 /// 延迟加载尚未触发时只换静态回退图、不提前解析（见 traitCollectionDidChange）。
 /// 完成帧取 CachedEmote.staticFrame：恒落在 [0, op) 半开区间内，永不等于 op（见该属性注释）。
@@ -40,6 +43,13 @@ public final class BearyEmoteView: UIView {
     /// 静态帧持有态：showStaticFrame() 置真，play()/stop() 清掉；attach 时若为真，
     /// 未播放的视图停在循环段末帧而非 0 帧（0 帧是首播描线起点，未完成态）。
     private var heldStaticFrame: Bool = false
+    /// 天气覆盖层专用：跟系统低电量模式 / thermalState 停静态帧（见类头）。
+    /// 构造时定死，表情等其余调用方为 false、完全不走省电分支。
+    private let pausesForPowerState: Bool
+    /// 省电停帧持有态：本想播、被系统省电状态按住。isPlaying 此时为 false，
+    /// 恢复通知凭此续播；stop()/showStaticFrame()/离屏回收清掉，调用方停播后
+    /// 不会被恢复通知擅自重播。减动效开启时不置此态（减动效优先）。
+    private var powerPaused: Bool = false
     private var playbackGeneration: Int = 0
     /// ①专用加载代次：只在 teardownContent（即每次 loadEmote / 主题切换）时递增，
     /// stop()/startPlayback() 不动它——后台解析完成时凭它判断视图是否仍在等同一批内容。
@@ -171,6 +181,10 @@ public final class BearyEmoteView: UIView {
     /// 不停正在播的视图，存活视图自持的模型也不从缓存清（清了也省不出内存）。
     private static var memoryWarningObserver: NSObjectProtocol?
     private static var memoryWarningObserverInstalled = false
+    /// 省电状态观察者 token（低电量模式 + thermalState 各一，常驻不移除，
+    /// 与减动效观察者同模式）；只装一次，且只在首个天气覆盖层创建时装。
+    private static var powerStateObservers: [NSObjectProtocol] = []
+    private static var powerStateObserverInstalled = false
 
     public convenience init(key: String, animated: Bool) {
         self.init(key: key, animated: animated, fallbackImage: nil)
@@ -185,9 +199,15 @@ public final class BearyEmoteView: UIView {
 
     // fallbackImage 补默认值 nil：旧 2 参调用走便捷构造器不变；编辑器心情条
     // 可直接以 (key:animated:deferred:) 调用，省去显式传 nil。
-    public init(key: String, animated: Bool, fallbackImage: UIImage? = nil, deferred: Bool = false) {
+    public init(key: String, animated: Bool, fallbackImage: UIImage? = nil, deferred: Bool = false, pausesForPowerState: Bool = false) {
         self.emoteKey = key
-        self.isPlaying = animated && UIAccessibility.isReduceMotionEnabled == false
+        self.pausesForPowerState = pausesForPowerState
+        // 省电状态下创建的天气覆盖层先停静态帧、记下待续播意图，恢复通知再续；
+        // 减动效开启时连待续播意图都不记（减动效优先，关减动效不自动重播旧口径不变）。
+        self.powerPaused = pausesForPowerState && animated
+            && UIAccessibility.isReduceMotionEnabled == false
+            && Self.isPowerStateConstrained
+        self.isPlaying = animated && UIAccessibility.isReduceMotionEnabled == false && !self.powerPaused
         super.init(frame: .zero)
         self.fallbackImageOverride = fallbackImage
         backgroundColor = .clear
@@ -196,6 +216,9 @@ public final class BearyEmoteView: UIView {
         Self.installReduceMotionObserver()
         Self.installForegroundResumeObserver()
         Self.installMemoryWarningObserver()
+        if pausesForPowerState {
+            Self.installPowerStateObservers()
+        }
         if deferred {
             self.isDeferredLoad = true
             // 只挂静态回退，不解析、不预热；layoutSubviews 会把回退图铺满 bounds。
@@ -275,6 +298,97 @@ public final class BearyEmoteView: UIView {
         }
     }
 
+    /// 系统省电状态是否吃紧：低电量模式开着，或 thermalState 到 serious/critical。
+    /// 只读系统现值、不自建监测；fair 及以下照常播，正常状态行为不变。
+    private static var isPowerStateConstrained: Bool {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return true }
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical:
+            return true
+        case .nominal, .fair:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    /// 本视图当前是否被省电状态按住（非天气覆盖层恒 false）。
+    private var isPowerConstrained: Bool {
+        pausesForPowerState && Self.isPowerStateConstrained
+    }
+
+    /// 监听低电量模式与 thermalState 变化（只装一次）；变化时对全部存活的
+    /// 天气覆盖层统一停静态帧 / 续播。不提示用户，界面只表现为动图停/续。
+    private static func installPowerStateObservers() {
+        cacheLock.lock()
+        let installed = powerStateObserverInstalled
+        if !installed {
+            powerStateObserverInstalled = true
+        }
+        cacheLock.unlock()
+        guard !installed else { return }
+        let names: [Notification.Name] = [
+            Notification.Name.NSProcessInfoPowerStateDidChange,
+            ProcessInfo.thermalStateDidChangeNotification,
+        ]
+        powerStateObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                cacheLock.lock()
+                let players = livePlayers.allObjects
+                cacheLock.unlock()
+                for player in players where player.pausesForPowerState {
+                    player.powerStateDidChange()
+                }
+            }
+        }
+    }
+
+    /// 省电状态变化：吃紧时停在静态帧（完成帧，与减动效同帧）并记待续播；
+    /// 恢复时只续此前被按住的，减动效开启时不续（减动效优先，且待续播意图
+    /// 随减动效观察者的 stop() 一并清掉，不会在关减动效后擅自重播）。
+    private func powerStateDidChange() {
+        if Self.isPowerStateConstrained {
+            guard isPlaying || powerPaused else { return }
+            powerPaused = UIAccessibility.isReduceMotionEnabled == false
+            isPlaying = false
+            freezeStaticFrame()
+            return
+        }
+        resumePowerPausedIfNeeded()
+    }
+
+    /// 省电恢复续播（恢复通知 / 前台恢复 / 回窗共用，幂等）：只续此前被按住的；
+    /// 减动效开启时清意图不续（减动效优先）；离窗时保留意图不空转，等回窗再续
+    /// （didMoveToWindow 调用本方法），与离窗 stop 清意图的口径不冲突——离窗
+    /// stop 已清掉的意图不会被这里捡回来。
+    private func resumePowerPausedIfNeeded() {
+        guard powerPaused, Self.isPowerStateConstrained == false else { return }
+        guard UIAccessibility.isReduceMotionEnabled == false else {
+            powerPaused = false
+            return
+        }
+        guard window != nil else { return }
+        powerPaused = false
+        guard fallbackImageView == nil, animationView != nil, currentEmote != nil else {
+            // 仍在后台解析或 PNG 占位：只记起播意图，挂接时兑现，不丢。
+            isPlaying = true
+            return
+        }
+        isPlaying = true
+        resumePlayback()
+    }
+
+    /// 停在静态帧（完成帧）并作废在途播放回调；不动 isPlaying / powerPaused，
+    /// 意图由调用方先记好。尚无动画视图（解析中/回退图）时无帧可停，挂接时
+    /// attachCachedEmote 按 powerPaused 落静态帧。
+    private func freezeStaticFrame() {
+        playbackGeneration += 1
+        if let view = animationView, let cached = currentEmote {
+            view.stop()
+            view.currentFrame = cached.staticFrame
+        }
+    }
+
     /// 2026-10-29 第 24 项：前台恢复观察者（只装一次，常驻不移除；与减动效
     /// 观察者同模式）。根因：Lottie 的 playOnce→循环接力在 App 后台挂起时
     /// 可能被打断——completion 以 finished=false 回调即不再进循环，isPlaying
@@ -305,8 +419,23 @@ public final class BearyEmoteView: UIView {
     /// 重画描线；减动效下不恢复播放（仍停完成帧，口径不变）；冻结静态帧
     /// （heldStaticFrame，如心情条未选中项旧口径）的与已离窗的不动。
     func resumeAfterForeground() {
+        // 后台期间省电状态可能已变（在设置里开低电量模式等），通知与前台恢复
+        // 谁先到不保证：先按现值对齐，被按住的停静态帧等恢复通知，不抢播。
+        if isPowerConstrained {
+            if isPlaying {
+                powerPaused = UIAccessibility.isReduceMotionEnabled == false
+                isPlaying = false
+                freezeStaticFrame()
+            }
+            return
+        }
+        // 对称对齐：后台期间省电已恢复但恢复通知未兑现时，这里补续，不卡静态帧。
+        resumePowerPausedIfNeeded()
         guard isPlaying, window != nil else { return }
         guard UIAccessibility.isReduceMotionEnabled == false else { return }
+        // 省电恢复通知刚续播过时不重复 resumePlayback（代次作废+重起播会闪）；
+        // 后台死播时 isAnimationPlaying 为 false，照常走下面的恢复。
+        if let view = animationView, view.isAnimationPlaying { return }
         guard animationView != nil, currentEmote != nil else {
             // 仍在后台解析或 PNG 占位：只保住起播意图，挂接时兑现，不丢。
             if fallbackImageView != nil { isPlaying = true }
@@ -386,6 +515,7 @@ public final class BearyEmoteView: UIView {
         let preservedFrame = heldStaticFrame ? nil : (pausedFrame ?? animationView?.currentFrame)
         teardownContent()
         isPlaying = false
+        powerPaused = false
         introPlayed = wasIntroPlayed
         heldStaticFrame = wasHeldStaticFrame
         pausedFrame = preservedFrame
@@ -416,6 +546,8 @@ public final class BearyEmoteView: UIView {
         // 已挂版本换成对应深浅版；已是当前版本时为空操作，不重载、不重播、
         // 不改播放状态。回收重载已按当前 trait 取版时，此处同样为空操作。
         refreshForCurrentTrait()
+        // 离窗期间省电恢复只保留了待续播意图（不空转），回窗在此兑现。
+        resumePowerPausedIfNeeded()
     }
 
     required init?(coder: NSCoder) {
@@ -452,11 +584,13 @@ public final class BearyEmoteView: UIView {
         // 尚无动画视图且无暂停帧（仍在 PNG 占位 / 后台解析）时快照为空，挂接时
         // 按新内容首播 / 静态口径走，行为与旧路径一致。
         let wasPlaying = isPlaying
+        let wasPowerPaused = powerPaused
         let wasIntroPlayed = introPlayed
         let wasHeldStaticFrame = heldStaticFrame
         let preservedFrame = heldStaticFrame ? nil : (pausedFrame ?? animationView?.currentFrame)
         teardownContent()
         isPlaying = wasPlaying
+        powerPaused = wasPowerPaused
         introPlayed = wasIntroPlayed
         heldStaticFrame = wasHeldStaticFrame
         pausedFrame = preservedFrame
@@ -490,6 +624,14 @@ public final class BearyEmoteView: UIView {
     /// 永久回退（解析失败）时该意图无动画可播，无害。
     public func play() {
         heldStaticFrame = false
+        if isPowerConstrained {
+            // 省电吃紧时 play 只记待续播意图、停静态帧；减动效下连意图都不记。
+            powerPaused = UIAccessibility.isReduceMotionEnabled == false
+            isPlaying = false
+            freezeStaticFrame()
+            return
+        }
+        powerPaused = false
         guard fallbackImageView == nil else {
             isPlaying = UIAccessibility.isReduceMotionEnabled == false
             return
@@ -518,6 +660,15 @@ public final class BearyEmoteView: UIView {
     /// 现在保帧，拼出来的会是恢复而非重播。减动效下仍只置静态帧，不播。
     public func replayFromStart() {
         heldStaticFrame = false
+        if isPowerConstrained {
+            powerPaused = UIAccessibility.isReduceMotionEnabled == false
+            isPlaying = false
+            introPlayed = false
+            pausedFrame = nil
+            freezeStaticFrame()
+            return
+        }
+        powerPaused = false
         guard fallbackImageView == nil else {
             isPlaying = UIAccessibility.isReduceMotionEnabled == false
             return
@@ -544,6 +695,7 @@ public final class BearyEmoteView: UIView {
     /// 即是证据），不补写就会丢帧。回退静态图时为空操作。
     public func stop() {
         isPlaying = false
+        powerPaused = false
         heldStaticFrame = false
         if let view = animationView {
             pausedFrame = view.currentFrame
@@ -566,6 +718,7 @@ public final class BearyEmoteView: UIView {
     /// 冻结”用，与 stop()（停在当前帧）不同。
     public func showStaticFrame() {
         isPlaying = false
+        powerPaused = false
         heldStaticFrame = true
         // 冻结不是暂停：恢复时以静态帧（currentFrame）为准，不以旧暂停帧为准。
         pausedFrame = nil
@@ -647,7 +800,17 @@ public final class BearyEmoteView: UIView {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(view)
         animationView = view
-        if UIAccessibility.isReduceMotionEnabled {
+        if powerPaused || (isPowerConstrained && isPlaying) {
+            // 省电停帧：挂接即落静态帧，不起播；待续播意图保留，恢复通知续播。
+            // 减动效同时开启时清掉意图（减动效优先，同帧显示、无视觉差）。
+            if UIAccessibility.isReduceMotionEnabled {
+                powerPaused = false
+            } else if isPlaying {
+                powerPaused = true
+            }
+            isPlaying = false
+            view.currentFrame = cached.staticFrame
+        } else if UIAccessibility.isReduceMotionEnabled {
             // ③减动效完成帧：cached.staticFrame（即 loop_end 标记，但恒退到 [0, op) 内，
             // 见 staticFrame 注释；标记缺失时 loadEmoteFromBundle 已兜底为 op，
             // 零长段已兜底为整段末帧，再由 staticFrame 退一帧）。
@@ -780,7 +943,11 @@ public final class BearyEmoteView: UIView {
 
     private func startPlayback() {
         guard let view = animationView, let cached = currentEmote else { return }
-        if UIAccessibility.isReduceMotionEnabled {
+        if UIAccessibility.isReduceMotionEnabled || isPowerConstrained {
+            if isPowerConstrained, UIAccessibility.isReduceMotionEnabled == false {
+                powerPaused = true
+                isPlaying = false
+            }
             view.currentFrame = cached.staticFrame
             return
         }
@@ -791,7 +958,7 @@ public final class BearyEmoteView: UIView {
             guard finished else { return }
             guard self.playbackGeneration == generation else { return }
             guard self.isPlaying else { return }
-            guard UIAccessibility.isReduceMotionEnabled == false else { return }
+            guard UIAccessibility.isReduceMotionEnabled == false, self.isPowerConstrained == false else { return }
             // 开场播完才算 introPlayed：此后一切恢复都不再回 0 帧。
             self.introPlayed = true
             self.animationView?.play(fromFrame: cached.loopStart, toFrame: cached.loopEnd, loopMode: .loop) { _ in }
@@ -805,7 +972,11 @@ public final class BearyEmoteView: UIView {
     /// 无回调。三种路径都不回 0 帧，开场描线只在首播出现一次。
     private func resumePlayback() {
         guard let view = animationView, let cached = currentEmote else { return }
-        if UIAccessibility.isReduceMotionEnabled {
+        if UIAccessibility.isReduceMotionEnabled || isPowerConstrained {
+            if isPowerConstrained, UIAccessibility.isReduceMotionEnabled == false {
+                powerPaused = true
+                isPlaying = false
+            }
             view.currentFrame = cached.staticFrame
             return
         }
@@ -824,7 +995,7 @@ public final class BearyEmoteView: UIView {
                 guard finished else { return }
                 guard self.playbackGeneration == generation else { return }
                 guard self.isPlaying else { return }
-                guard UIAccessibility.isReduceMotionEnabled == false else { return }
+                guard UIAccessibility.isReduceMotionEnabled == false, self.isPowerConstrained == false else { return }
                 self.animationView?.play(fromFrame: cached.loopStart, toFrame: cached.loopEnd, loopMode: .loop) { _ in }
             }
             return
@@ -838,7 +1009,7 @@ public final class BearyEmoteView: UIView {
             guard finished else { return }
             guard self.playbackGeneration == generation else { return }
             guard self.isPlaying else { return }
-            guard UIAccessibility.isReduceMotionEnabled == false else { return }
+            guard UIAccessibility.isReduceMotionEnabled == false, self.isPowerConstrained == false else { return }
             self.introPlayed = true
             self.animationView?.play(fromFrame: cached.loopStart, toFrame: cached.loopEnd, loopMode: .loop) { _ in }
         }
