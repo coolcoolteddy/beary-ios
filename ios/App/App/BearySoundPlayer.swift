@@ -24,7 +24,7 @@ enum BearySoundPlayer {
     static let enabledDefaultsKey = "beary_sound_enabled"
 
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: enabledDefaultsKey, defaultValue: true)
     }
 
     static func setEnabled(_ enabled: Bool) {

@@ -389,6 +389,14 @@ extension FileManager {
         (try? attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
     }
 
+    /// 目录内文件名列表唯一入口：此前 23 处各写
+    /// (try? contentsOfDirectory(atPath:)) ?? []。读不到目录
+    /// （不存在/无权限）回空表，与原样板逐字一致；需要区分
+    /// 读不到与空目录的 guard let 处不走这里。
+    func fileNames(in directory: URL) -> [String] {
+        (try? contentsOfDirectory(atPath: directory.path)) ?? []
+    }
+
     /// 拷／移覆盖目标：目标已存在先删再拷／移。原先 8 处各写
     /// 「fileExists → removeItem → copyItem／moveItem」三件套，
     /// 收这里一处；抛错原样上抛，调用方各自的 catch／清理不变。
@@ -455,7 +463,7 @@ extension FileManager {
                 excludeFromBackup(url)
             } else if name.hasPrefix("beary_calendar_snapshot_") {
                 excludeFromBackup(url)
-                let inner = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+                let inner = FileManager.default.fileNames(in: url)
                 for file in inner {
                     excludeFromBackup(url.appendingPathComponent(file))
                 }
@@ -580,5 +588,15 @@ extension StringProtocol {
     /// 与 trimmed 的区别就在换行，勿混用。
     var trimmedWhitespace: String {
         trimmingCharacters(in: .whitespaces)
+    }
+}
+
+extension UserDefaults {
+    /// 带默认值的布尔开关读取唯一入口：此前 8 处各写
+    /// object(forKey:) as? Bool ?? 默认值（系统 bool(forKey:)
+    /// 缺键恒 false，默认开的开关只能这样写）。语义逐字一致：
+    /// 存了非 Bool 值时也回默认值。
+    func bool(forKey key: String, defaultValue: Bool) -> Bool {
+        object(forKey: key) as? Bool ?? defaultValue
     }
 }

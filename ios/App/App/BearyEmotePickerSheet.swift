@@ -170,7 +170,7 @@ enum BearyBearResponse {
     /// 盘上无此篇回 false，调用方才回落 upsertEntry 首落盘。
     private static func patchEmotes(accountId: Int, entryId: String, emotes: [EmoteCount]?) -> Bool {
         guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return false }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         for name in names where name.hasSuffix(".json") {
             let dayKey = String(name.dropLast(".json".count))
             guard var entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }

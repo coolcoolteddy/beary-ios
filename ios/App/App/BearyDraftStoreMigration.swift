@@ -253,7 +253,7 @@ extension BearyDraftStore {
                 try? FileManager.default.moveItem(at: src, to: dst)
             }
         }
-        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path)) ?? []
+        let remaining = FileManager.default.fileNames(in: sourceDir)
         if remaining.isEmpty {
             try? FileManager.default.removeItem(at: sourceDir)
         } else {
@@ -277,7 +277,7 @@ extension BearyDraftStore {
                 try? FileManager.default.moveItem(at: src, to: dst)
             }
         }
-        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: legacyDir.path)) ?? []
+        let remaining = FileManager.default.fileNames(in: legacyDir)
         if remaining.isEmpty {
             try? FileManager.default.removeItem(at: legacyDir)
         } else {

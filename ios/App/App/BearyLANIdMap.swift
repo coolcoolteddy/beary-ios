@@ -178,7 +178,7 @@ enum BearyLANIdMap {
     /// reconciler; never by the merge path itself.
     static func localLanEntries(accountId: Int) -> [Entry] {
         guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return [] }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         var out: [Entry] = []
         for name in names where name.hasSuffix(dayFileSuffix) {
             let dayKey = String(name.dropLast(dayFileSuffix.count))

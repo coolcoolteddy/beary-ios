@@ -55,7 +55,7 @@ enum BearyAppLockSettings {
 
     /// 开关值（默认关）。只读走 UserDefaults，写走 setEnabled（设置页已验身份后才调）。
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? false
+        UserDefaults.standard.bool(forKey: defaultsKey, defaultValue: false)
     }
 
     static func setEnabled(_ enabled: Bool) {
@@ -71,7 +71,7 @@ enum BearyAppLockSettings {
     static let maskDefaultsKey = "beary_privacy_mask_enabled"
 
     static var isMaskEnabled: Bool {
-        UserDefaults.standard.object(forKey: maskDefaultsKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: maskDefaultsKey, defaultValue: true)
     }
 
     static func setMaskEnabled(_ enabled: Bool) {

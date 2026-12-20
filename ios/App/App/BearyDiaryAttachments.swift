@@ -414,8 +414,7 @@ enum BearyDiaryAttachmentStore {
         let metaExists = rawMetaURL.map {
             FileManager.default.fileExists(atPath: $0.path)
         } ?? false
-        let hasBytes = ((try? FileManager.default
-            .contentsOfDirectory(atPath: dir.path)) ?? [])
+        let hasBytes = FileManager.default.fileNames(in: dir)
             .contains { isAllowedStoredName($0, in: dir) }
         let metaTrustworthy = decodable(rawMetaURL)
             || decodable(rawMetaURL.map { BearyAuxStoreGuard.lastGoodURL(for: $0) })
@@ -459,7 +458,7 @@ enum BearyDiaryAttachmentStore {
             guard BearyStoreSchema.mayWrite(to: metaURL) else { return }
             try? FileManager.default.removeItem(at: metaURL)
             try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
-            let remaining = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let remaining = FileManager.default.fileNames(in: dir)
             if remaining.isEmpty {
                 try? FileManager.default.removeItem(at: dir)
             }
@@ -889,8 +888,7 @@ enum BearyDiaryAttachmentStore {
             try? FileManager.default.removeItem(at: metaURL)
             try? FileManager.default.removeItem(
                 at: BearyAuxStoreGuard.lastGoodURL(for: metaURL))
-            let remaining = (try? FileManager.default
-                .contentsOfDirectory(atPath: dir.path)) ?? []
+            let remaining = FileManager.default.fileNames(in: dir)
             if remaining.isEmpty {
                 try? FileManager.default.removeItem(at: dir)
             }

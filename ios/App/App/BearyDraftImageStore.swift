@@ -418,11 +418,11 @@ enum BearyDraftImageStore {
         let flagKey = "bearyDraftBackupAttrSweepDone"
         guard UserDefaults.standard.bool(forKey: flagKey) == false else { return }
         guard let base = BearyPaths.appSupport else { return }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+        let names = FileManager.default.fileNames(in: base)
         var failed = false
         for name in names where name == directoryName || name.hasPrefix(directoryName + "_") {
             let dir = base.appendingPathComponent(name, isDirectory: true)
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let files = FileManager.default.fileNames(in: dir)
             for file in files {
                 var url = dir.appendingPathComponent(file)
                 guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]),

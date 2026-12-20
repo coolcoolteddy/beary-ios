@@ -99,7 +99,7 @@ enum BearyAutoFetch {
 
     /// 未写过档时默认开（现行行为）；写过档按档走。
     static var isLocationEnabled: Bool {
-        UserDefaults.standard.object(forKey: locationKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: locationKey, defaultValue: true)
     }
 
     static func setLocationEnabled(_ enabled: Bool) {
@@ -110,7 +110,7 @@ enum BearyAutoFetch {
     /// 自动获取天气（隐私页，默认开）：关了编辑器不自动填天气，
     /// 只手动选（点天气 chip 弹选择器）。
     static var isWeatherEnabled: Bool {
-        UserDefaults.standard.object(forKey: weatherKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: weatherKey, defaultValue: true)
     }
 
     static func setWeatherEnabled(_ enabled: Bool) {

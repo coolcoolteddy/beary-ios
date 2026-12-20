@@ -147,7 +147,7 @@ enum BearyWebDAVIdMap {
     /// 护步骤用，不走合并路本身。
     static func localDavEntries(accountId: Int) -> [Entry] {
         guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return [] }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = FileManager.default.fileNames(in: dir)
         var out: [Entry] = []
         for name in names where name.hasSuffix(dayFileSuffix) {
             let dayKey = String(name.dropLast(dayFileSuffix.count))

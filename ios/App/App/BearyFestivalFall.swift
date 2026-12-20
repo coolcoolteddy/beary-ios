@@ -206,7 +206,7 @@ enum BearyFestivalFallSettings {
 
     /// 默认开；写过档按档走。
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: enabledKey, defaultValue: true)
     }
 
     static func setEnabled(_ enabled: Bool) {

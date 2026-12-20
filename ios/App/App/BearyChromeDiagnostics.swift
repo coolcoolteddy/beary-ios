@@ -15,7 +15,7 @@ enum DiagFile {
     /// 与消息角标开关同款取值口径：object(forKey:) as? Bool ?? true。
     static let enabledDefaultsKey = "beary_diag_enabled"
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: enabledDefaultsKey, defaultValue: true)
     }
     static var url: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
