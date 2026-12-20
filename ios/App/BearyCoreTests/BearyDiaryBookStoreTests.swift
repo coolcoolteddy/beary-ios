@@ -253,6 +253,33 @@ final class BearyDiaryBookStoreTests: XCTestCase {
 
     // MARK: - 默认两本身份与存量重复清理（2026-12-13 八本事故）
 
+    /// 免费额度计数：默认两本不占额，默认本外 1 本即到上限。
+    func testExtraBookCountExcludesDefaultBooks() {
+        func book(_ id: String, _ name: String) -> BearyDiaryBook {
+            return BearyDiaryBook(id: id, name: name, coverTheme: "none", createdAt: 0)
+        }
+        let defaults = [book(BearyDiaryBookStore.defaultLifeBookId, lifeName),
+                        book(BearyDiaryBookStore.defaultWorkBookId, workName)]
+        // 默认两本不占额：免费还能再建 1 本。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: defaults, lifeName: lifeName, workName: workName), 0)
+        // 默认本外 1 本即到免费上限。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: defaults + [book("custom-1", "Trip")],
+                                                          lifeName: lifeName, workName: workName), 1)
+        // 存量随机 id 的默认本按默认名认，同样不占额。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: [book("legacy-1", lifeName), book("legacy-2", workName)],
+                                                          lifeName: lifeName, workName: workName), 0)
+        // 改过名的默认本靠固定 id 认，不占额。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: [book(BearyDiaryBookStore.defaultLifeBookId, "Daily")],
+                                                          lifeName: lifeName, workName: workName), 0)
+        // 同名重复本只免一本：第二本同名照常占额，不绕额度。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: [book("legacy-1", lifeName), book("legacy-2", lifeName)],
+                                                          lifeName: lifeName, workName: workName), 1)
+        // 固定 id 默认本改名后，同名自定义本照常占额。
+        XCTAssertEqual(BearyDiaryBookStore.extraBookCount(in: [book(BearyDiaryBookStore.defaultLifeBookId, "Daily"),
+                                                               book("custom-1", lifeName)],
+                                                          lifeName: lifeName, workName: workName), 1)
+    }
+
     /// 播种用固定 id 且幂等：重复调不添本；标记清掉重播也不添（固定 id 在位）。
     func testEnsureDefaultBooksSeededUsesFixedIdsAndIsIdempotent() {
         XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))

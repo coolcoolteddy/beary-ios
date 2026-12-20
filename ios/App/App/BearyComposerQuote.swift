@@ -568,7 +568,11 @@ extension BearyComposerViewController {
         // 点按（BearySystemSheet.present 自走链顶、退场中补弹），链顶已是
         // 编辑 sheet 时才拦连点叠弹。
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        if BearyDiaryBookStore.loadBooks(accountId: accountId).count >= BearyPlusGate.freeDiaryBookLimit,
+        // 计数只数默认本外的本（extraBookCount），与抽屉新建同口径。
+        if BearyDiaryBookStore.extraBookCount(in: BearyDiaryBookStore.loadBooks(accountId: accountId),
+                                              lifeName: NSLocalizedString("books.default.life", comment: ""),
+                                              workName: NSLocalizedString("books.default.work", comment: ""))
+               >= BearyPlusGate.freeDiaryBookLimit,
            !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
             BearyPlusGate.presentPlusPage(from: self)
             return

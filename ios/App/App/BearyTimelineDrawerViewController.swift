@@ -830,7 +830,12 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     private func presentEditSheet(book: BearyDiaryBook?) {
         // 日记本免费默认本外 1 本、Plus 不限：超额只冻结新建，存量本照常。
-        if book == nil, books.count >= BearyPlusGate.freeDiaryBookLimit,
+        // 计数只数默认本外的本（extraBookCount），默认两本不占额。
+        if book == nil,
+           BearyDiaryBookStore.extraBookCount(in: books,
+                                              lifeName: NSLocalizedString("books.default.life", comment: ""),
+                                              workName: NSLocalizedString("books.default.work", comment: ""))
+               >= BearyPlusGate.freeDiaryBookLimit,
            !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
             BearyPlusGate.presentPlusPage(from: self)
             return

@@ -66,6 +66,22 @@ enum BearyDiaryBookStore {
     static let defaultLifeBookId = "default-book-life"
     static let defaultWorkBookId = "default-book-work"
 
+    /// 免费额度计数（2026-12-20 修）：文案口径是默认两本（生活／工作）外
+    /// 再 1 本，默认本不占额。旧计数拿全部本数比上限 1，默认两本一播种
+    /// 就超额、免费实际一本都建不了。默认本按固定 id 认，存量随机 id 的
+    /// 默认本按默认名认（与 deduplicateDefaultBooks 同名只留一本同口径）；
+    /// 改过名的默认本靠固定 id 仍不占额。名字由调用方按 catalog 传入。
+    static func extraBookCount(in books: [BearyDiaryBook], lifeName: String, workName: String) -> Int {
+        // 每槽最多认一本默认：固定 id 在位时同名自定义本照常占额，
+        // 同名重复本（同步带入、去重未跑）也只免一本，不绕额度。
+        let lifeIndex = books.firstIndex(where: { $0.id == defaultLifeBookId || $0.name == lifeName })
+        let workIndex = books.indices.first(where: {
+            $0 != lifeIndex && (books[$0].id == defaultWorkBookId || books[$0].name == workName)
+        })
+        let excluded = (lifeIndex == nil ? 0 : 1) + (workIndex == nil ? 0 : 1)
+        return books.count - excluded
+    }
+
     struct State: Codable, Equatable {
         var books: [BearyDiaryBook] = []
         /// entry_id → 本 id；删本时指向它的映射一并清掉，日记回未分类。
