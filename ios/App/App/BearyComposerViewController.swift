@@ -1219,6 +1219,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// （图标＋天气名＋气温，仅展示、不可点）。无地点时天气 chip 在左下角；
     /// 有地点时天气 chip 在定位右边（见 refreshMetaRow）。
     let metaRowStack = UIStackView()
+    /// meta 流式换行两行容器（2026-12-20 Li 定）：放得下同排，放不下整项换第二行。
+    let metaRowFirstStack = UIStackView()
+    let metaRowSecondStack = UIStackView()
+    let metaRowSecondSpacer = UIView()
+    let metaRowThirdStack = UIStackView()
+    let metaRowThirdSpacer = UIView()
     let locationMetaButton = BearyHit44Control()
     /// 定位容器内自钉的图钉＋地址标签：地址完整显示、长地址换行。
     /// 不用 UIButton：其 intrinsic 不算自钉子视图，stack 里宽塌陷逐字竖排。
