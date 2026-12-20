@@ -60,6 +60,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyScreenshotSeed.prepareIfNeeded()
         window?.rootViewController = BearyChromeViewController()
         window?.makeKeyAndVisible()
+        // 附属 store 损坏提示（2026-12-20 Li 定）：隔离发生时
+        // 弹一次「部分数据读取失败，已保留原文件」；建窗前
+        // 已检测到的挂在 pending 里，建窗后补弹。
+        NotificationCenter.default.addObserver(forName: BearyAuxStoreGuard.corruptNoticeName, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, let window = self.window,
+                  BearyAuxStoreGuard.consumePendingNotice() else { return }
+            BearyToast.show(in: window, message: NSLocalizedString("store.corrupt_kept_original", comment: ""))
+        }
+        if BearyAuxStoreGuard.consumePendingNotice(), let window = window {
+            BearyToast.show(in: window, message: NSLocalizedString("store.corrupt_kept_original", comment: ""))
+        }
         // 截图测试种子（仅 -BearyScreenshotPage 启动参数在位时生效）：
         // 离线种子数据＋测试导航；无参数时生产行为一字不动。
         if let chrome = window?.rootViewController as? BearyChromeViewController {

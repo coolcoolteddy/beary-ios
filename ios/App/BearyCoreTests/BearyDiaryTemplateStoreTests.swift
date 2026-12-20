@@ -27,6 +27,12 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         for accountId in [testAccountId, -1] {
             if let url = BearyDiaryTemplateStore.fileURL(accountId: accountId) {
                 try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: url))
+                let dir = url.deletingLastPathComponent()
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+                where name.hasPrefix(url.lastPathComponent + ".corrupt-") {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+                }
             }
         }
     }
@@ -123,4 +129,35 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
     }
 
+
+    // MARK: - 损坏止血
+
+    func testCorruptTemplatesFileAbortsSaveAndQuarantinesOriginal() throws {
+        let url = try XCTUnwrap(BearyDiaryTemplateStore.fileURL(accountId: testAccountId))
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let corrupt = Data("{not-json".utf8)
+        try corrupt.write(to: url)
+        XCTAssertNil(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Morning", body: "Today"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let dir = url.deletingLastPathComponent()
+        let quarantined = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix(url.lastPathComponent + ".corrupt-") }
+        XCTAssertEqual(quarantined.count, 1)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(quarantined[0])), corrupt)
+    }
+
+    func testCorruptTemplatesFileHealsFromLastGood() throws {
+        let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Morning", body: "Today"))
+        let url = try XCTUnwrap(BearyDiaryTemplateStore.fileURL(accountId: testAccountId))
+        try Data("{broken".utf8).write(to: url)
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).map { $0.id },
+                       [template.id])
+        XCTAssertNotNil(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Evening", body: "Tonight"))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).count, 2)
+    }
 }
+

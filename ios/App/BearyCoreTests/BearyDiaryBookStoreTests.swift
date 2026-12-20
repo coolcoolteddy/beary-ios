@@ -28,6 +28,12 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     private func purgeBooksFile() {
         guard let url = BearyDiaryBookStore.fileURL(accountId: testAccountId) else { return }
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: url))
+        let dir = url.deletingLastPathComponent()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        where name.hasPrefix(url.lastPathComponent + ".corrupt-") {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
         if let dir = BearyDiaryBookStore.coverImageDirectory(accountId: testAccountId) {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -305,4 +311,43 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [remote], deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId))
         XCTAssertTrue(BearyDiaryBookStore.loadState(accountId: testAccountId).defaultsSeeded)
     }
+
+    // MARK: - 损坏止血（隔离＋last-good 自愈＋中止写入）
+
+    func testCorruptBooksFileAbortsCreateAndQuarantinesOriginal() throws {
+        let url = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let corrupt = Data("{not-json".utf8)
+        try corrupt.write(to: url)
+        // 无 last-good：建本中止，不拿空集整表覆盖坏文件。
+        XCTAssertNil(BearyDiaryBookStore.createBook(
+            accountId: testAccountId, name: "Work", coverTheme: "china"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let dir = url.deletingLastPathComponent()
+        let quarantined = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix(url.lastPathComponent + ".corrupt-") }
+        XCTAssertEqual(quarantined.count, 1)
+        let kept = try Data(contentsOf: dir.appendingPathComponent(quarantined[0]))
+        XCTAssertEqual(kept, corrupt)
+        // 隔离后下一次操作面对真空，可重新开始，旧文件仍保留。
+        XCTAssertNotNil(BearyDiaryBookStore.createBook(
+            accountId: testAccountId, name: "Work", coverTheme: "china"))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 1)
+    }
+
+    func testCorruptBooksFileHealsFromLastGood() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(
+            accountId: testAccountId, name: "Work", coverTheme: "china"))
+        let url = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: BearyAuxStoreGuard.lastGoodURL(for: url).path))
+        try Data("{broken".utf8).write(to: url)
+        // 读即自愈：回到上一次成功保存的样子，本与指派不丢。
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).map { $0.id }, [book.id])
+        XCTAssertNotNil(BearyDiaryBookStore.createBook(
+            accountId: testAccountId, name: "Life", coverTheme: "japan"))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 2)
+    }
 }
+

@@ -20,6 +20,194 @@ import Foundation
 // 与收藏 syncRecords 同款），均在测试 target 清单内；
 // 不碰 SessionManager／UIKit。
 
+// MARK: - 附属 store 损坏守卫（2026-12-20 Li 定）
+//
+// 日记本/指派、自定义模板、评论/批注/头像、收藏、墓碑、附件 meta
+// 这类附属 store 旧口径是「损坏回空、下一次保存整表覆盖」：一次文件
+// 损坏或降级读不懂新字段，随手一次操作就把整类数据永久盖掉。
+// 现行口径（与快照店、草稿店对齐并补齐）：
+// - strict 读：文件/键在却解不出，与「真没有」严格区分；
+// - 损坏即隔离：原文件改名 `.corrupt-<秒>-<UUID>` 保留、永不覆盖
+//   （UserDefaults 值同款挪到 `<key>.corrupt-…` 键），不删字节；
+// - last-good 自愈：每次成功写盘后同数据存一份 `.lastgood`；
+//   主文件损坏时先隔离、再用 last-good 恢复主文件，数据回到
+//   上一次成功保存的样子；
+// - 无 last-good 可恢复时，本次基于坏数据的写入中止（调用方回
+//   失败），原文件已隔离保留；下一次操作面对的是真空文件，
+//   用户可重新开始，旧数据仍在隔离文件里可找回；
+// - 提示：隔离发生时发广播，App 侧弹一次
+//   「部分数据读取失败，已保留原文件」（冷启动早期检测到的
+//   先挂 pending，建窗后补弹，不丢提示也不连弹）。
+// 本文件进 App 与 BearyCoreTests 双 target，守卫只碰 Foundation。
+
+enum BearyAuxStoreGuard {
+
+    /// 损坏提示广播名（App 侧 SceneDelegate 订阅弹 toast）。
+    static let corruptNoticeName = Notification.Name("bearyAuxStoreCorrupt")
+
+    private static let noticeLock = NSLock()
+    private static var noticePending = false
+
+    /// 记一次损坏隔离：挂 pending 并广播；pending 未被消费前
+    /// 不重复广播（多处同时损坏只弹一次）。
+    static func noteCorruption() {
+        noticeLock.lock()
+        let shouldPost = !noticePending
+        noticePending = true
+        noticeLock.unlock()
+        if shouldPost {
+            NotificationCenter.default.post(name: corruptNoticeName, object: nil)
+        }
+    }
+
+    /// 消费待弹提示（App 侧弹 toast 前调）：有 pending 回 true
+    /// 并清掉，之后的损坏可再弹。
+    static func consumePendingNotice() -> Bool {
+        noticeLock.lock()
+        defer { noticeLock.unlock() }
+        let pending = noticePending
+        noticePending = false
+        return pending
+    }
+
+    // MARK: 文件型 store
+
+    static func lastGoodURL(for url: URL) -> URL {
+        URL(fileURLWithPath: url.path + ".lastgood")
+    }
+
+    /// 成功写盘后存一份 last-good（尽力而为：失败不影响本次
+    /// 保存已成功，下次成功保存会再存）。
+    static func saveLastGood(_ data: Data, for url: URL) {
+        try? data.write(to: lastGoodURL(for: url), options: .atomic)
+    }
+
+    /// 隔离损坏文件：改名保留、绝不覆盖已有隔离文件（UUID
+    /// 撞名换新重试）；成功后记提示。改名失败回 false——原
+    /// 文件仍在原处，调用方必须中止写入，下次再试隔离。
+    @discardableResult
+    static func quarantineFile(at url: URL) -> Bool {
+        let stamp = Int(Date().timeIntervalSince1970)
+        for _ in 0..<3 {
+            let candidate = URL(fileURLWithPath: url.path + ".corrupt-\(stamp)-\(UUID().uuidString)")
+            guard !FileManager.default.fileExists(atPath: candidate.path) else { continue }
+            do {
+                try FileManager.default.moveItem(at: url, to: candidate)
+                noteCorruption()
+                return true
+            } catch {
+                return false
+            }
+        }
+        return false
+    }
+
+    /// 主文件已隔离（或不存在）后用 last-good 恢复：last-good
+    /// 须先经调用方校验能解码；恢复是拷贝，last-good 本身保留。
+    /// last-good 也损坏时一并隔离（双坏），回 false 由调用方
+    /// 决定重建/中止。主文件仍在（隔离失败）时不覆盖、回 false。
+    static func restoreLastGood(for url: URL, validate: (Data) -> Bool) -> Bool {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return false }
+        let backup = lastGoodURL(for: url)
+        guard FileManager.default.fileExists(atPath: backup.path) else { return false }
+        guard let data = try? Data(contentsOf: backup), validate(data) else {
+            quarantineFile(at: backup)
+            return false
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 写盘前守卫：现有主文件在却解不出时先隔离并中止本次
+    /// 写入（回 false）；不存在或能解码回 true。防「读时是好的、
+    /// 写时已坏」或调用方拿着空集整表覆盖坏文件。
+    static func mayOverwriteFile(at url: URL, validate: (Data) -> Bool) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        guard let data = try? Data(contentsOf: url), validate(data) else {
+            quarantineFile(at: url)
+            return false
+        }
+        return true
+    }
+
+    // MARK: UserDefaults 型 store
+
+    static func lastGoodKey(forKey key: String) -> String {
+        key + ".lastgood"
+    }
+
+    /// 成功写入后存一份 last-good（Data 型 store 用）。
+    static func saveDefaultsLastGood(_ data: Data, forKey key: String) {
+        UserDefaults.standard.set(data, forKey: lastGoodKey(forKey: key))
+    }
+
+    /// 隔离损坏的 UserDefaults 值：原样挪到 `<key>.corrupt-…`
+    /// 键保留、原键移除；成功后记提示。原键无值回 false。
+    @discardableResult
+    static func quarantineDefaultsValue(forKey key: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: key) else { return false }
+        let stamp = Int(Date().timeIntervalSince1970)
+        for _ in 0..<3 {
+            let candidate = key + ".corrupt-\(stamp)-\(UUID().uuidString)"
+            guard defaults.object(forKey: candidate) == nil else { continue }
+            defaults.set(value, forKey: candidate)
+            defaults.removeObject(forKey: key)
+            noteCorruption()
+            return true
+        }
+        return false
+    }
+
+    /// 主键已隔离（或不存在）后用 last-good 恢复（Data 型）：
+    /// last-good 须经调用方校验；也损坏时一并隔离、回 false。
+    /// 主键仍有值（隔离失败）时不覆盖、回 false。
+    static func restoreDefaultsLastGood(forKey key: String, validate: (Data) -> Bool) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: key) == nil else { return false }
+        let backupKey = lastGoodKey(forKey: key)
+        guard let data = defaults.data(forKey: backupKey) else {
+            if defaults.object(forKey: backupKey) != nil {
+                quarantineDefaultsValue(forKey: backupKey)
+            }
+            return false
+        }
+        guard validate(data) else {
+            quarantineDefaultsValue(forKey: backupKey)
+            return false
+        }
+        defaults.set(data, forKey: key)
+        return true
+    }
+
+    /// 写盘前守卫（Data 型）：现有值在却解不出时先隔离并中止
+    /// 本次写入（回 false）；无值或能解码回 true。
+    static func mayOverwriteDefaultsValue(forKey key: String, validate: (Data) -> Bool) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: key) else { return true }
+        guard let data = value as? Data, validate(data) else {
+            quarantineDefaultsValue(forKey: key)
+            return false
+        }
+        return true
+    }
+
+    /// 清掉某键的 last-good 与全部隔离副本（明确清数据时用，
+    /// 防清完又被 last-good 自愈复活）。
+    static func clearDefaultsGuard(forKey key: String) {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: lastGoodKey(forKey: key))
+        for candidate in defaults.dictionaryRepresentation().keys
+        where candidate.hasPrefix(key + ".corrupt-") {
+            defaults.removeObject(forKey: candidate)
+        }
+    }
+}
+
 // MARK: - 记录
 
 /// 头像单条记录：hash 为 nil 即无头像。updatedAt 为毫秒；新设备空记录
@@ -393,23 +581,74 @@ enum BearyProfileAssetsStore {
     private static var cachedSet: BearyProfileAssetsSet?
     private static let cacheLock = NSLock()
 
-    /// 该账号的记录集；无记录／损坏一律回空集（头像远古空记录），
-    /// 不抛错、不覆盖——下一次 applyRemote／本地设置会重写整集。
+    /// 该账号的记录集（展示读）：无记录回空集；记录在却解不出
+    /// 时先隔离原值、再用 last-good 自愈，恢复不了回空集展示
+    /// （原值已隔离保留、已提示）。写路径一律走 setStrict，
+    /// 损坏中止写入，不拿空集整表覆盖评论/批注/头像与墓碑。
     static func set(accountId: Int) -> BearyProfileAssetsSet {
-        let data = UserDefaults.standard.data(forKey: key(accountId: accountId))
+        setStrict(accountId: accountId) ?? .empty
+    }
+
+    /// 严格读记录集：无记录回空集；解得出回记录集；记录在却
+    /// 解不出时隔离原值并用 last-good 自愈（恢复成功回恢复的
+    /// 集），无 last-good 可恢复回 nil——调用方据此中止本次
+    /// 写入/合并。缓存只缓存成功解码的字节，损坏字节不进
+    /// 缓存冒充空集（否则隔离后同字节仍回空、写守卫失效）。
+    static func setStrict(accountId: Int) -> BearyProfileAssetsSet? {
+        let storeKey = key(accountId: accountId)
+        let data = UserDefaults.standard.data(forKey: storeKey)
+        // 非 Data 脏值先于缓存命中检查：空缓存不得掩盖未隔离
+        // 的损坏值。隔离后尝试 last-good 自愈，恢复不了回 nil。
+        if data == nil, UserDefaults.standard.object(forKey: storeKey) != nil {
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+            guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+                (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
+            }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+               let healed = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: healedData)
+            else {
+                cacheLock.lock()
+                cachedSetData = nil
+                cachedSet = nil
+                cacheLock.unlock()
+                return nil
+            }
+            cacheLock.lock()
+            cachedSetData = healedData
+            cachedSet = healed
+            cacheLock.unlock()
+            return healed
+        }
         cacheLock.lock()
         if data == cachedSetData, let cached = cachedSet {
             cacheLock.unlock()
             return cached
         }
         cacheLock.unlock()
-        guard let data,
-              let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else {
+        guard let data else {
             cacheLock.lock()
-            cachedSetData = data
+            cachedSetData = nil
             cachedSet = .empty
             cacheLock.unlock()
             return .empty
+        }
+        guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else {
+            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+            guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+                (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
+            }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+               let healed = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: healedData)
+            else {
+                cacheLock.lock()
+                cachedSetData = nil
+                cachedSet = nil
+                cacheLock.unlock()
+                return nil
+            }
+            cacheLock.lock()
+            cachedSetData = healedData
+            cachedSet = healed
+            cacheLock.unlock()
+            return healed
         }
         cacheLock.lock()
         // 并发下后写者胜：只缓存与本次字节对应的结果，字节已被
@@ -422,13 +661,22 @@ enum BearyProfileAssetsStore {
         return decoded
     }
 
-    private static func save(_ set: BearyProfileAssetsSet, accountId: Int) {
-        guard let data = try? JSONEncoder().encode(set) else { return }
-        UserDefaults.standard.set(data, forKey: key(accountId: accountId))
+    /// 写记录集：写前守卫——现有值在却解不出时先隔离并中止
+    /// 本次写入（回 false），不整表覆盖；写成功后存 last-good。
+    @discardableResult
+    private static func save(_ set: BearyProfileAssetsSet, accountId: Int) -> Bool {
+        guard let data = try? JSONEncoder().encode(set) else { return false }
+        let storeKey = key(accountId: accountId)
+        guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(forKey: storeKey, validate: {
+            (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
+        }) else { return false }
+        UserDefaults.standard.set(data, forKey: storeKey)
+        BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
         cacheLock.lock()
         cachedSetData = data
         cachedSet = set
         cacheLock.unlock()
+        return true
     }
 
     private static func postChanged() {
@@ -442,10 +690,13 @@ enum BearyProfileAssetsStore {
     static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        let local = set(accountId: accountId)
+        // 本地集损坏且无 last-good 可恢复时中止本轮合并：拿空集
+        // 接远端会丢本地独有评论与全部墓碑（已删评论复活），
+        // 原值已隔离；下轮同步面对真空/恢复态再合并。
+        guard let local = setStrict(accountId: accountId) else { return false }
         let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
         guard merged != local else { return false }
-        save(merged, accountId: accountId)
+        guard save(merged, accountId: accountId) else { return false }
         postChanged()
         return true
     }
@@ -456,7 +707,7 @@ enum BearyProfileAssetsStore {
     static func setAvatar(hash: String, accountId: Int, nowMs: Int64? = nil) {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var current = set(accountId: accountId)
+        guard var current = setStrict(accountId: accountId) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: hash,
             updatedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
@@ -470,7 +721,7 @@ enum BearyProfileAssetsStore {
     static func removeAvatar(accountId: Int, nowMs: Int64? = nil) {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var current = set(accountId: accountId)
+        guard var current = setStrict(accountId: accountId) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: nil,
             updatedAt: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
@@ -488,13 +739,13 @@ enum BearyProfileAssetsStore {
         mutationLock.lock()
         defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
-        let account = set(accountId: accountId)
-        let guest = set(accountId: -1)
+        guard let account = setStrict(accountId: accountId),
+              let guest = setStrict(accountId: -1) else { return false }
         guard !guest.avatar.isEmpty else { return false }
         var merged = account
         merged.avatar = BearyAvatarSyncRecord.merge(account.avatar, guest.avatar)
         guard merged != account else { return false }
-        save(merged, accountId: accountId)
+        guard save(merged, accountId: accountId) else { return false }
         postChanged()
         return true
     }
@@ -531,7 +782,7 @@ enum BearyProfileAssetsStore {
               !content.isEmpty || imageHash != nil else { return nil }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var current = set(accountId: accountId)
+        guard var current = setStrict(accountId: accountId) else { return nil }
         let recordUUID = uuid ?? UUID().uuidString
         if let existing = current.comments.first(where: { $0.uuid == recordUUID }) {
             return existing
@@ -543,7 +794,7 @@ enum BearyProfileAssetsStore {
             deleted: false, anchor: anchor)
         current.comments.append(record)
         current.comments.sort { $0.uuid < $1.uuid }
-        save(current, accountId: accountId)
+        guard save(current, accountId: accountId) else { return nil }
         postChanged()
         return record
     }
@@ -554,6 +805,9 @@ enum BearyProfileAssetsStore {
     static func removeComment(uuid: String, entryId: String, accountId: Int, createdAtMs: Int64 = 0) {
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        // 删评论墓碑是系统记录：隔离完成后以恢复/真空集继续
+        // 写墓碑，不让删除意图丢失致远端复活；隔离失败时
+        // save 写前守卫仍中止，不整表覆盖坏值。
         var current = set(accountId: accountId)
         if let index = current.comments.firstIndex(where: { $0.uuid == uuid }) {
             guard !current.comments[index].deleted else { return }
@@ -601,15 +855,15 @@ enum BearyProfileAssetsStore {
         mutationLock.lock()
         defer { mutationLock.unlock() }
         guard accountId != -1 else { return false }
-        let guest = set(accountId: -1)
+        guard let guest = setStrict(accountId: -1) else { return false }
         let guestComments = guest.comments.filter { !sampleEntryIds.contains($0.entryId) }
         guard !guestComments.isEmpty else { return false }
-        let account = set(accountId: accountId)
+        guard let account = setStrict(accountId: accountId) else { return false }
         var guestSet = BearyProfileAssetsSet.empty
         guestSet.comments = guestComments
         let merged = BearyProfileAssetsSet.merge(local: account, remote: guestSet)
         guard merged != account else { return false }
-        save(merged, accountId: accountId)
+        guard save(merged, accountId: accountId) else { return false }
         postChanged()
         return true
     }
@@ -624,10 +878,10 @@ enum BearyProfileAssetsStore {
         guard let data = UserDefaults.standard.data(forKey: "beary.v2.profileAssets.\(sourceAccountId)") else { return true }
         guard var source = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return false }
         source.comments.removeAll { sampleEntryIds.contains($0.entryId) }
-        let local = set(accountId: -1)
+        guard let local = setStrict(accountId: -1) else { return false }
         let merged = BearyProfileAssetsSet.merge(local: local, remote: source)
         if merged != local {
-            save(merged, accountId: -1)
+            guard save(merged, accountId: -1) else { return false }
             postChanged()
         }
         return true
@@ -644,7 +898,10 @@ enum BearyProfileAssetsStore {
     /// 独立开关，打开才滤）。调用方须在同步／后台队列
     /// （loadEntries 同步读盘）。
     static func syncSet(accountId: Int) -> BearyProfileAssetsSet {
-        var result = set(accountId: accountId)
+        // 本地集损坏且无 last-good 可恢复时本轮只发空集：评论
+        // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
+        // 不会把损坏推成远端清空；原值已隔离并提示。
+        guard var result = setStrict(accountId: accountId) else { return .empty }
         result.comments.removeAll { sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
         let ids = Set(result.comments.map { $0.entryId })
@@ -688,20 +945,48 @@ enum BearyProfileAssetsStore {
 
     /// 服务端 note id（字符串）-> 本地 uuid 映射。防重复迁移与
     /// 详情页旧数据 fallback 去重都靠它（已映射的不再显示旧行）。
+    /// 迁移映射展示读：损坏且无 last-good 可恢复时回空表
+    /// （原值已隔离保留）；写路径走 strict，损坏中止写入，
+    /// 不拿空表覆盖——映射丢了会重复迁移出双份评论。
     static func commentMigrationMapping(accountId: Int) -> [String: String] {
-        guard let data = UserDefaults.standard.data(forKey: commentMigrationMappingKey(accountId: accountId)),
-              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+        commentMigrationMappingStrict(accountId: accountId) ?? [:]
+    }
+
+    private static func commentMigrationMappingStrict(accountId: Int) -> [String: String]? {
+        let storeKey = commentMigrationMappingKey(accountId: accountId)
+        guard let data = UserDefaults.standard.data(forKey: storeKey) else {
+            if UserDefaults.standard.object(forKey: storeKey) != nil {
+                BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+                guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+                    (try? JSONDecoder().decode([String: String].self, from: $0)) != nil
+                }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+                   let healed = try? JSONDecoder().decode([String: String].self, from: healedData)
+                else { return nil }
+                return healed
+            }
             return [:]
         }
-        return decoded
+        if let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            return decoded
+        }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+            (try? JSONDecoder().decode([String: String].self, from: $0)) != nil
+        }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+           let healed = try? JSONDecoder().decode([String: String].self, from: healedData)
+        else { return nil }
+        return healed
     }
 
     static func recordCommentMigration(serverNoteId: Int, uuid: String, accountId: Int) {
-        var mapping = commentMigrationMapping(accountId: accountId)
+        guard var mapping = commentMigrationMappingStrict(accountId: accountId) else { return }
         mapping[String(serverNoteId)] = uuid
-        if let data = try? JSONEncoder().encode(mapping) {
-            UserDefaults.standard.set(data, forKey: commentMigrationMappingKey(accountId: accountId))
-        }
+        let storeKey = commentMigrationMappingKey(accountId: accountId)
+        guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(forKey: storeKey, validate: {
+            (try? JSONDecoder().decode([String: String].self, from: $0)) != nil
+        }), let data = try? JSONEncoder().encode(mapping) else { return }
+        UserDefaults.standard.set(data, forKey: storeKey)
+        BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
     }
 
     /// 待迁移的服务端 note id：未映射的、去重保序。
@@ -714,20 +999,47 @@ enum BearyProfileAssetsStore {
 
     /// 已整篇迁完的 entry id 集：整篇拉取成功且每条都落本地后
     /// 才记，踢同步扫时跳过；单条失败不记、下轮重试（映射防重复）。
+    /// 已迁移篇集展示读：损坏且无 last-good 可恢复时回空集
+    /// （原值已隔离保留）；写路径走 strict，损坏中止写入。
     static func commentMigratedEntryIds(accountId: Int) -> Set<String> {
-        guard let data = UserDefaults.standard.data(forKey: commentMigratedEntriesKey(accountId: accountId)),
-              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+        commentMigratedEntryIdsStrict(accountId: accountId) ?? []
+    }
+
+    private static func commentMigratedEntryIdsStrict(accountId: Int) -> Set<String>? {
+        let storeKey = commentMigratedEntriesKey(accountId: accountId)
+        guard let data = UserDefaults.standard.data(forKey: storeKey) else {
+            if UserDefaults.standard.object(forKey: storeKey) != nil {
+                BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+                guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+                    (try? JSONDecoder().decode([String].self, from: $0)) != nil
+                }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+                   let healed = try? JSONDecoder().decode([String].self, from: healedData)
+                else { return nil }
+                return Set(healed)
+            }
             return []
         }
-        return Set(decoded)
+        if let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            return Set(decoded)
+        }
+        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
+            (try? JSONDecoder().decode([String].self, from: $0)) != nil
+        }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+           let healed = try? JSONDecoder().decode([String].self, from: healedData)
+        else { return nil }
+        return Set(healed)
     }
 
     static func markCommentEntryMigrated(entryId: String, accountId: Int) {
-        var ids = commentMigratedEntryIds(accountId: accountId)
+        guard var ids = commentMigratedEntryIdsStrict(accountId: accountId) else { return }
         guard ids.insert(entryId).inserted else { return }
-        if let data = try? JSONEncoder().encode(Array(ids).sorted()) {
-            UserDefaults.standard.set(data, forKey: commentMigratedEntriesKey(accountId: accountId))
-        }
+        let storeKey = commentMigratedEntriesKey(accountId: accountId)
+        guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(forKey: storeKey, validate: {
+            (try? JSONDecoder().decode([String].self, from: $0)) != nil
+        }), let data = try? JSONEncoder().encode(Array(ids).sorted()) else { return }
+        UserDefaults.standard.set(data, forKey: storeKey)
+        BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
     }
 
     // MARK: 字节（持久目录＋媒体缓存镜像）
@@ -1165,7 +1477,11 @@ enum BearyExportCollections {
         let importedAssignments = Array(payload.bookAssignments.prefix(maxRecordsPerSection))
         guard !importedBooks.isEmpty || !importedAssignments.isEmpty
                 || payload.defaultsSeeded else { return (0, 0, false) }
-        var state = BearyDiaryBookStore.loadState(accountId: accountId)
+        // 本地日记本文件损坏且无 last-good 可恢复时整段中止：
+        // 拿空状态接导入会整表覆盖本地本/指派，原文件已隔离。
+        guard var state = BearyDiaryBookStore.loadStateStrict(accountId: accountId) else {
+            return (0, 0, true)
+        }
         var changed = false
         var appliedBooks = 0
         for imported in importedBooks {

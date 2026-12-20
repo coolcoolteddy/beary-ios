@@ -760,4 +760,88 @@ extension BearyProfileAssetsSyncTests {
             text: "\u{6ca1}\u{6709}\u{65e5}\u{671f}\u{7684}\u{6b63}\u{6587}\u{3002}",
             fileName: "diary.md").isEmpty)
     }
+
+    // MARK: - 损坏止血（评论/头像集＋收藏＋墓碑）
+
+    private func purgeProfileKeys() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix("beary.v2.profileAssets.-1")
+            || key.hasPrefix("beary.v2.bookmarks.")
+            || key.hasPrefix("beary.tombstone.pending.-1") {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    func testCorruptProfileSetAbortsCommentAndQuarantinesOriginal() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let corrupt = Data("{not-json".utf8)
+        UserDefaults.standard.set(corrupt, forKey: key)
+        // 无 last-good：新增评论中止，不拿空集覆盖整集。
+        XCTAssertNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "hi", imageHash: nil, accountId: -1))
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+        let quarantined = UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix(key + ".corrupt-") }
+        XCTAssertEqual(quarantined.count, 1)
+        XCTAssertEqual(UserDefaults.standard.data(forKey: quarantined[0]), corrupt)
+        // 隔离后可重新开始。
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "hi", imageHash: nil, accountId: -1))
+    }
+
+    func testCorruptProfileSetHealsFromLastGood() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let record = try XCTUnwrap(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "hi", imageHash: nil, accountId: -1))
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        XCTAssertNotNil(UserDefaults.standard.data(
+            forKey: BearyAuxStoreGuard.lastGoodKey(forKey: key)))
+        UserDefaults.standard.set(Data("{broken".utf8), forKey: key)
+        let healed = BearyProfileAssetsStore.set(accountId: -1)
+        XCTAssertEqual(healed.comments.map { $0.uuid }, [record.uuid])
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(
+            entryId: "b_1", content: "yo", imageHash: nil, accountId: -1))
+        XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: -1).count, 2)
+    }
+
+    func testCorruptBookmarkTableAbortsToggleAndQuarantines() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let key = BearyBookmarkSyncStore.key(accountId: -1)
+        UserDefaults.standard.set("not-a-table", forKey: key)
+        XCTAssertFalse(BearyBookmarkSyncStore.toggle(entryId: "b_1", accountId: -1))
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+        let quarantined = UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix(key + ".corrupt-") }
+        XCTAssertEqual(quarantined.count, 1)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: quarantined[0]), "not-a-table")
+        // 隔离后可重新收藏。
+        XCTAssertTrue(BearyBookmarkSyncStore.toggle(entryId: "b_1", accountId: -1))
+    }
+
+    func testCorruptTombstoneTableQuarantinedNotOverwritten() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        BearyTombstoneStore.record(.purge, entryId: "b_1", accountId: -1)
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: -1), ["b_1"])
+        // 主表损坏先自愈：last-good 恢复 purge 墓碑不丢。
+        UserDefaults.standard.set("not-a-table", forKey: "beary.tombstone.pending.-1")
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: -1), ["b_1"])
+        // 双坏：原值隔离保留、读回空展示；新记录写入面对
+        // 真空表，不把坏值整表覆盖掉。
+        UserDefaults.standard.set("not-a-table", forKey: "beary.tombstone.pending.-1")
+        UserDefaults.standard.set("also-bad", forKey: "beary.tombstone.pending.-1.lastgood")
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: -1).isEmpty)
+        let quarantined = UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix("beary.tombstone.pending.-1.corrupt-") }
+        // 两次损坏各隔离一份，互不覆盖。
+        XCTAssertEqual(quarantined.count, 2)
+        BearyTombstoneStore.record(.delete, entryId: "b_2", accountId: -1)
+        XCTAssertEqual(BearyTombstoneStore.ids(.delete, accountId: -1), ["b_2"])
+    }
 }
+
