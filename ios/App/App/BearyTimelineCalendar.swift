@@ -570,7 +570,7 @@ final class BearyCalendarDayButton: UIButton {
 
 /// 年月标题栈：视觉字高小于 44，热区与读屏框上下扩到 44（不动布局，
 /// 与旧数字把手 point(inside:) 同口径）；横向不扩，免得抢展开钮。
-private final class BearyCalendarTitleStackView: UIStackView {
+private final class BearyCalendarTitleStackView: BearyActivateStackView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let minHitHeight: CGFloat = 44
         let verticalInset = min(0, (bounds.height - minHitHeight) / 2)
@@ -738,6 +738,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleTextStack.accessibilityTraits = .button
         titleTextStack.accessibilityHint = NSLocalizedString("timeline.date_picker.hint", comment: "")
         titleTextStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapTitleDate)))
+        titleTextStack.onActivate = { [weak self] in
+            guard let self = self else { return false }
+            self.didTapTitleDate()
+            return true
+        }
 
         // “回到今天”小药丸：surface2 底、圆角 14、高 28，默认隐藏；
         // 显隐只由 VC 的 setTodayButtonVisible 控制（选中日非今天时浮现）。

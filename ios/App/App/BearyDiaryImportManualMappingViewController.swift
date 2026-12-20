@@ -54,7 +54,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
     private var confirmColumnWidth: NSLayoutConstraint?
-    private var rowViews: [Role: (container: UIView, valueLabel: UILabel, sampleLabel: UILabel)] = [:]
+    private var rowViews: [Role: (container: BearyActivateView, valueLabel: UILabel, sampleLabel: UILabel)] = [:]
 
     init(
         structure: BearyDiaryImport.UnrecognizedStructure,
@@ -258,6 +258,11 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         let (container, valueLabel, sampleLabel) = BearySettingsUI.makeTitleValueSubtitleRow(
             title: NSLocalizedString(role.localizationKey, comment: "")
         )
+        container.onActivate = { [weak self, weak container] in
+            guard let self = self, let container = container else { return false }
+            self.presentFieldPicker(for: role, from: container)
+            return true
+        }
         rowViews[role] = (container, valueLabel, sampleLabel)
         return container
     }

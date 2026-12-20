@@ -363,6 +363,7 @@ final class BearyVideoPlayerView: UIView {
         posterImageView.contentMode = .scaleAspectFill
         posterImageView.clipsToBounds = true
         posterImageView.isAccessibilityElement = false
+        posterImageView.accessibilityIgnoresInvertColors = true
         addSubview(posterImageView)
         playButton.translatesAutoresizingMaskIntoConstraints = false
         playButton.setImage(UIImage(named: "icon_play"), for: .normal)
@@ -403,6 +404,7 @@ final class BearyVideoPlayerView: UIView {
         ])
         setAspectRatio(BearyVideoPlayerView.defaultAspectRatio)
         isAccessibilityElement = true
+        accessibilityTraits = .button
         accessibilityLabel = NSLocalizedString("video_diary.play", comment: "")
         // 默认隐藏：调用方 configure 时才显现；卡片复用／无视频时不占位。
         isHidden = true
@@ -462,6 +464,12 @@ final class BearyVideoPlayerView: UIView {
 
     /// 签名刷新后自动续播（调用方重拉条目、重新 configure 后调）。
     func playNow() { didTapPlay() }
+
+    override func accessibilityActivate() -> Bool {
+        guard videoURL != nil else { return false }
+        didTapPlay()
+        return true
+    }
 
     @objc private func didTapPlay() {
         guard let url = videoURL else { return }

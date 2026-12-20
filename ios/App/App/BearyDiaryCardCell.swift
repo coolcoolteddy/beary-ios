@@ -412,8 +412,8 @@ class BearyDiaryCardCell: UITableViewCell {
         return lb
     }()
 
-    let timeLabel: UILabel = {
-        let lb = UILabel()
+    let timeLabel: BearyActivateLabel = {
+        let lb = BearyActivateLabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.secondaryFont()
         lb.adjustsFontForContentSizeCategory = true
@@ -513,8 +513,8 @@ class BearyDiaryCardCell: UITableViewCell {
     /// BearyDynamicType.cardTitleFont()（scaledFont）+ adjustsFontForContentSizeCategory；
     /// 两行截断（小屏及大字号下单行易截断，放宽至 2 行；仍截尾，不另发明文案）；空标题时
     /// isHidden，stack 不为其留高度、不留空行（见 updateEntryTitle）。
-    let entryTitleLabel: UILabel = {
-        let lb = UILabel()
+    let entryTitleLabel: BearyActivateLabel = {
+        let lb = BearyActivateLabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.cardTitleFont()
         lb.adjustsFontForContentSizeCategory = true
@@ -544,8 +544,8 @@ class BearyDiaryCardCell: UITableViewCell {
     /// ••• 提到最前（遮罩不拦截菜单点按）。
     let lockBlurView = BearyDiaryLockBlurView()
 
-    let contentLabel: UILabel = {
-        let lb = UILabel()
+    let contentLabel: BearyActivateLabel = {
+        let lb = BearyActivateLabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.diaryBodyFont()
         lb.adjustsFontForContentSizeCategory = true
@@ -939,6 +939,11 @@ class BearyDiaryCardCell: UITableViewCell {
         contentLabel.accessibilityLabel = nil
         contentLabel.accessibilityElementsHidden = false
         timeLabel.accessibilityLabel = nil
+        for label in [entryTitleLabel, contentLabel, timeLabel] {
+            label.accessibilityTraits = []
+            label.accessibilityHint = nil
+            label.onActivate = nil
+        }
         timeLabel.accessibilityElementsHidden = false
         weatherNameLabel.accessibilityElementsHidden = false
         weatherTempLabel.accessibilityElementsHidden = false

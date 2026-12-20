@@ -702,6 +702,7 @@ final class BearyPublishPillView: UIView {
         guard superview != nil, !dismissed else { return }
         guard label.text != text else { return }
         label.text = text
+        if tapHandler != nil { accessibilityLabel = text }
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
@@ -710,6 +711,10 @@ final class BearyPublishPillView: UIView {
     func setTapHandler(_ handler: (() -> Void)?) {
         tapHandler = handler
         isUserInteractionEnabled = handler != nil
+        isAccessibilityElement = handler != nil
+        accessibilityTraits = handler != nil ? .button : []
+        accessibilityLabel = handler != nil ? label.text : nil
+        label.isAccessibilityElement = handler == nil
         if handler != nil, gestureRecognizers?.contains(where: { $0 is UITapGestureRecognizer }) != true {
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pillTapped)))
         }
@@ -717,6 +722,12 @@ final class BearyPublishPillView: UIView {
 
     @objc private func pillTapped() {
         tapHandler?()
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard tapHandler != nil else { return false }
+        pillTapped()
+        return true
     }
 
     /// 进度 0...1：调用方按真实上传字节比喂；animated 只在收尾走满时用，

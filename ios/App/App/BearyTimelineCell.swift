@@ -153,11 +153,11 @@ final class BearyTimelineCell: UITableViewCell {
         return st
     }()
     private let recipientLabel = UILabel()
-    private let contentLabel = UILabel()
+    private let contentLabel = BearyActivateLabel()
     /// 审计 P2-12：时间线补标题行（卡片同款 18 粗体、空标题不占位）。
     /// 展示审计 G1-10：与卡片一致放宽到 2 行截断（规范 v28 §九表：时间线标题 2 行截断）。
-    private let titleLabel: UILabel = {
-        let lb = UILabel()
+    private let titleLabel: BearyActivateLabel = {
+        let lb = BearyActivateLabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.cardTitleFont()
         lb.adjustsFontForContentSizeCategory = true
@@ -796,6 +796,11 @@ final class BearyTimelineCell: UITableViewCell {
         contentLabel.accessibilityElementsHidden = false
         titleLabel.accessibilityLabel = nil
         contentLabel.accessibilityLabel = nil
+        for label in [titleLabel, contentLabel] {
+            label.accessibilityTraits = []
+            label.accessibilityHint = nil
+            label.onActivate = nil
+        }
         timeLabel.accessibilityElementsHidden = false
         weatherLabel.accessibilityElementsHidden = false
         thumbsScrollView.accessibilityElementsHidden = false
@@ -1360,6 +1365,11 @@ final class BearyTimelineCell: UITableViewCell {
         if locked {
             titleLabel.accessibilityLabel = nil
             contentLabel.accessibilityLabel = nil
+            for label in [titleLabel, contentLabel] {
+                label.accessibilityTraits = []
+                label.accessibilityHint = nil
+                label.onActivate = nil
+            }
             timeLabel.accessibilityElementsHidden = false
             weatherLabel.accessibilityElementsHidden = false
         } else {
@@ -1373,16 +1383,16 @@ final class BearyTimelineCell: UITableViewCell {
             if !titleText.isEmpty { parts.append(titleText) }
             if !bodyText.isEmpty { parts.append(bodyText) }
             let combined = parts.joined(separator: "，")
-            if !bodyText.isEmpty {
-                contentLabel.isAccessibilityElement = true
-                contentLabel.accessibilityLabel = combined.isEmpty ? nil : combined
-                titleLabel.accessibilityLabel = nil
-                titleLabel.accessibilityElementsHidden = true
-            } else {
-                titleLabel.isAccessibilityElement = true
-                titleLabel.accessibilityLabel = combined.isEmpty ? nil : combined
-                contentLabel.accessibilityLabel = nil
-                contentLabel.accessibilityElementsHidden = true
+            let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : titleLabel
+            for label in [contentLabel, titleLabel] {
+                label.isAccessibilityElement = true
+                label.accessibilityLabel = label === host && !combined.isEmpty ? combined : nil
+                label.accessibilityElementsHidden = label !== host
+                label.accessibilityTraits = label === host ? .button : []
+                label.accessibilityHint = label === host
+                    ? NSLocalizedString("year_review.fancy.open_entry", comment: "") : nil
+                label.onActivate = label === host
+                    ? { [weak label] in label?.bearyActivateEnclosingRow() ?? false } : nil
             }
             timeLabel.accessibilityElementsHidden = true
             weatherLabel.accessibilityElementsHidden = true

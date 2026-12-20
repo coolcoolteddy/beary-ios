@@ -324,6 +324,11 @@ extension BearyDiaryCardCell {
             entryTitleLabel.accessibilityLabel = nil
             contentLabel.accessibilityLabel = nil
             timeLabel.accessibilityLabel = nil
+            for label in [entryTitleLabel, contentLabel, timeLabel] {
+                label.accessibilityTraits = []
+                label.accessibilityHint = nil
+                label.onActivate = nil
+            }
             timeLabel.accessibilityElementsHidden = false
             weatherNameLabel.accessibilityElementsHidden = false
             weatherTempLabel.accessibilityElementsHidden = false
@@ -343,11 +348,16 @@ extension BearyDiaryCardCell {
             let combined = parts.joined(separator: "，")
             // 宿主选可见的正文／标题；纯图篇两者皆空时落时间（恒可见），
             // 不把合并文案挂到隐藏 label 上（隐藏视图 VoiceOver 不停靠）。
-            let host = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? entryTitleLabel : timeLabel)
+            let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? entryTitleLabel : timeLabel)
             for label in [contentLabel, entryTitleLabel, timeLabel] {
                 label.isAccessibilityElement = true
                 label.accessibilityLabel = label === host && !combined.isEmpty ? combined : nil
                 label.accessibilityElementsHidden = label !== host
+                label.accessibilityTraits = label === host ? .button : []
+                label.accessibilityHint = label === host
+                    ? NSLocalizedString("year_review.fancy.open_entry", comment: "") : nil
+                label.onActivate = label === host
+                    ? { [weak label] in label?.bearyActivateEnclosingRow() ?? false } : nil
             }
             weatherNameLabel.accessibilityElementsHidden = true
             weatherTempLabel.accessibilityElementsHidden = true

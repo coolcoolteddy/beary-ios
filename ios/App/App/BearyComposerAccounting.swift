@@ -40,6 +40,11 @@ extension BearyComposerViewController {
         accountingBar.isAccessibilityElement = true
         accountingBar.accessibilityTraits = .button
         accountingBar.accessibilityHint = NSLocalizedString("composer.accounting.write_hint", comment: "")
+        accountingBar.onActivate = { [weak self] in
+            guard let self = self, self.accountingCurrentSummary != nil else { return false }
+            self.didTapAccountingBar()
+            return true
+        }
         accountingBar.isHidden = true
         transientBarStack.addArrangedSubview(accountingBar)
     }

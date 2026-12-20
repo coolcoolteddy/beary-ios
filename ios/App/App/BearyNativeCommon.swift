@@ -154,3 +154,70 @@ func bearyGridSide(width: CGFloat, fallbackWidth: CGFloat, horizontalDeduction: 
     let widthValue = width > 0 ? width : fallbackWidth
     return floor((widthValue - horizontalDeduction) / CGFloat(columns))
 }
+
+// MARK: - 无障碍激活收口（专家审计 1220 第 5 组）
+// 整行冒充按钮只挂手势时，VoiceOver 双击不触发手势识别器，行读得到打不开。
+// 新整行一律用下面三类并设 onActivate（与点按同一入口）；自有类直接
+// override accessibilityActivate。批量多选经 interceptor 接管激活改走勾选。
+enum BearyAccessibilityActivate {
+    /// 批量多选激活时设：返回 true 表示已接管（勾选），不再走行自身动作。
+    static var interceptor: ((UIView) -> Bool)?
+
+    static func activate(_ view: UIView, fallback: (() -> Bool)?) -> Bool {
+        if let interceptor = interceptor, interceptor(view) { return true }
+        return fallback?() ?? false
+    }
+}
+
+class BearyActivateView: UIView {
+    var onActivate: (() -> Bool)?
+    override func accessibilityActivate() -> Bool {
+        BearyAccessibilityActivate.activate(self, fallback: onActivate)
+    }
+}
+
+class BearyActivateStackView: UIStackView {
+    var onActivate: (() -> Bool)?
+    override func accessibilityActivate() -> Bool {
+        BearyAccessibilityActivate.activate(self, fallback: onActivate)
+    }
+}
+
+class BearyActivateLabel: UILabel {
+    var onActivate: (() -> Bool)?
+    override func accessibilityActivate() -> Bool {
+        BearyAccessibilityActivate.activate(self, fallback: onActivate)
+    }
+}
+
+/// 上下调元素（灯箱计数翻页）：adjustable trait 的增减转发。
+final class BearyAdjustableLabel: UILabel {
+    var onIncrement: (() -> Bool)?
+    var onDecrement: (() -> Bool)?
+    override func accessibilityIncrement() { _ = onIncrement?() }
+    override func accessibilityDecrement() { _ = onDecrement?() }
+}
+
+extension UIView {
+    /// 合并朗读元素激活：与点按同路走祖先 table/collection 的 didSelect，
+    /// 宿主的批量守卫、锁守卫、节流全在 didSelect 内，不另抄一份。
+    func bearyActivateEnclosingRow() -> Bool {
+        var current: UIView? = superview
+        while let view = current {
+            if let cell = view as? UITableViewCell,
+               let table = cell.superview as? UITableView,
+               let indexPath = table.indexPath(for: cell) {
+                table.delegate?.tableView?(table, didSelectRowAt: indexPath)
+                return true
+            }
+            if let cell = view as? UICollectionViewCell,
+               let collection = cell.superview as? UICollectionView,
+               let indexPath = collection.indexPath(for: cell) {
+                collection.delegate?.collectionView?(collection, didSelectItemAt: indexPath)
+                return true
+            }
+            current = view.superview
+        }
+        return false
+    }
+}
