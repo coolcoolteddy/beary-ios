@@ -41,7 +41,12 @@ final class BearyPlusPageViewController: UIViewController {
     private var renewNoteTopConstraint: NSLayoutConstraint?
 
     /// 永久入口是否显示：已开通且确有在期订阅（试用／订阅中）。
-    private var showsLifetimeEntry: Bool { isPlusValue && ownedSubscriptionPlan != nil }
+    private var showsLifetimeEntry: Bool { isPlusValue && ownedSubscriptionPlan != nil && !isLifetimeValue }
+    /// 永久档已开通（服务端 plusUntil 达永久阈值，或 RevenueCat 权益
+    /// 商品为永久档，viewDidLoad 异步核回）：不显购买付费墙，CTA 只
+    /// 报已开通永久、续费行只写一次付清；管理订阅链接保留（永久与订阅并存时
+    /// 仍须能去系统侧取消订阅）。永久入口同撤（showsLifetimeEntry 已含此门）。
+    private var isLifetimeValue = false
     /// 子页（Plus 权益明细／法律文字）的 EdgeDismiss 强持有
     /// （transitioningDelegate 弱引用；全页视差过渡，2026-11-30 Li 定
     /// 所有页都这样改，此前两处是 fadeRise、无左边缘右滑）。
@@ -182,6 +187,7 @@ final class BearyPlusPageViewController: UIViewController {
         buildFoot()
         preloadProducts()
         refreshOwnedSubscriptionPlan()
+        refreshLifetimeState()
         updatePriceCard()
         updateCTA()
         updateRenewNote()
@@ -632,11 +638,44 @@ final class BearyPlusPageViewController: UIViewController {
     /// 界面显示占位，不编造价格。
     private func effectivePrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
         guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
+        // 免费试用不是 ¥0 售价：主价／CTA／日均走试用文案（见
+        // freeTrialOffer），这里回常规价，免得任何一处漏出 ¥0/年。
         if introEligibleByPlan[plan] == true,
-           let intro = product.subscription?.introductoryOffer {
+           let intro = product.subscription?.introductoryOffer,
+           intro.paymentMode != .freeTrial {
             return (intro.displayPrice, intro.price)
         }
         return (product.displayPrice, product.price)
+    }
+
+    /// 选中档当前可用的免费试用（有首期优惠、是免费试用、且本
+    /// Apple 账户合资格三者齐）：资格未查回／不合资格一律 nil，
+    /// 界面只显常规价，不先许诺试用再收回（资格按订阅组计，
+    /// 曾订过同组任一档即无资格，StoreKit 判定为准）。
+    private func freeTrialOffer(for plan: BearyPlusProduct) -> Product.SubscriptionOffer? {
+        guard !isPlusValue, !isLifetimeValue, introEligibleByPlan[plan] == true,
+              let intro = BearyRevenueCat.shared.product(for: plan)?.subscription?.introductoryOffer,
+              intro.paymentMode == .freeTrial, intro.price == 0,
+              regularPrice(for: plan) != nil else { return nil }
+        return intro
+    }
+
+    /// 试用时长文案（时长取商店配置，不写死天数；周按天写，
+    /// 与「7 天试用」口径一致，Apple 付款单写 1 周是同一时长）。
+    private func trialDurationText(_ offer: Product.SubscriptionOffer) -> String {
+        let period = offer.period
+        switch period.unit {
+        case .day:
+            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value)
+        case .week:
+            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value * 7)
+        case .month:
+            return String(format: NSLocalizedString("plus.paywall.trial_months", comment: ""), period.value)
+        case .year:
+            return String(format: NSLocalizedString("plus.paywall.trial_years", comment: ""), period.value)
+        @unknown default:
+            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value)
+        }
     }
 
     /// 档位常规价（续费价）：首年优惠不影响续费，续费永远按常规价；
@@ -656,6 +695,20 @@ final class BearyPlusPageViewController: UIViewController {
     /// 价格卡整卡刷新（跟选中档位变；商品拉到后重刷一次）。
     private func updatePriceCard() {
         guard let priceMainLabel else { return }
+        // 有试用资格：主价行写「免费试用」（大价字号，时长塞不下），
+        // 时长＋试用后价在下一行、完整条款在 CTA 下续费行，同屏写清；
+        // 无资格走原常规价。
+        if freeTrialOffer(for: selectedPlan) != nil {
+            let headline = NSLocalizedString("plus.paywall.trial_headline", comment: "")
+            BearyMotion.crossfade(priceMainLabel) { priceMainLabel.attributedText = self.planPriceAttributed(main: headline, suffix: "") }
+            updatePerDayLine()
+            updateSaveLine()
+            if let priceRenewColumn = priceRenewColumn { BearyMotion.setHidden(false, on: priceRenewColumn) }
+            if let priceDivider = priceDivider { BearyMotion.setHidden(false, on: priceDivider) }
+            priceRenewTopLabel?.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
+            priceRenewBottomLabel?.text = NSLocalizedString("plus.paywall.cancel_anytime", comment: "")
+            return
+        }
         let display = effectivePrice(for: selectedPlan)?.display ?? "—"
         let suffix: String
         if effectivePrice(for: selectedPlan) == nil {
@@ -692,6 +745,18 @@ final class BearyPlusPageViewController: UIViewController {
             pricePerDayLabel.text = NSLocalizedString("plus.paywall.lifetime_once", comment: "")
             pricePerDayLabel.isAccessibilityElement = true
         case .monthly, .yearly:
+            // 试用期日均无意义（¥0）：这一行改写试用后价，与主价行
+            // 的试用时长同屏，价格取本地化常规价。
+            if let trial = freeTrialOffer(for: selectedPlan) {
+                if let priceText = priceText(for: selectedPlan, useEffective: false) {
+                    pricePerDayLabel.text = String(format: NSLocalizedString("plus.paywall.trial_after", comment: ""), trialDurationText(trial), priceText)
+                    pricePerDayLabel.isAccessibilityElement = true
+                } else {
+                    pricePerDayLabel.text = " "
+                    pricePerDayLabel.isAccessibilityElement = false
+                }
+                return
+            }
             guard let value = effectivePrice(for: selectedPlan)?.value else {
                 // 价格未拉到：留一行占位保卡高恒定，不写日均金额。
                 pricePerDayLabel.text = " "
@@ -735,9 +800,11 @@ final class BearyPlusPageViewController: UIViewController {
             return
         }
         let savings: Decimal
+        // 省钱按两档常规价算：首期优惠／试用只影响首期，
+        // 拿首期价算会把省钱额虚报。
         if selectedPlan == .yearly,
-           let monthly = effectivePrice(for: .monthly)?.value,
-           let yearly = effectivePrice(for: .yearly)?.value {
+           let monthly = regularPrice(for: .monthly)?.value,
+           let yearly = regularPrice(for: .yearly)?.value {
             savings = monthly * 12 - yearly
         } else {
             savings = 0
@@ -1327,6 +1394,14 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
             mainButton.backgroundColor = BearyColors.orange
             mainButton.isEnabled = false
+        } else if isLifetimeValue {
+            // 永久档没有可管理／可取消的订阅，CTA 只报状态、不可点；
+            // 页底管理订阅链接仍留（与订阅并存时取消订阅靠它）。
+            mainButton.setAttributedTitle(nil, for: .normal)
+            mainButton.setTitle(NSLocalizedString("plus.cta.subscribed_lifetime", comment: ""), for: .normal)
+            mainButton.setTitleColor(BearyColors.onBrand, for: .normal)
+            mainButton.backgroundColor = BearyColors.orange
+            mainButton.isEnabled = false
         } else if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
             mainButton.setTitle(NSLocalizedString("plus.cta.subscribed_manage", comment: ""), for: .normal)
@@ -1346,7 +1421,9 @@ final class BearyPlusPageViewController: UIViewController {
     private func updateCTA() {
         guard !isPlusValue else { return }
         let text: String
-        if let priceText = priceText(for: selectedPlan, useEffective: true) {
+        if let trial = freeTrialOffer(for: selectedPlan) {
+            text = String(format: NSLocalizedString("plus.paywall.trial_cta", comment: ""), trialDurationText(trial))
+        } else if let priceText = priceText(for: selectedPlan, useEffective: true) {
             text = String(format: NSLocalizedString("plus.paywall.cta", comment: ""), priceText)
         } else {
             text = NSLocalizedString("plus.cta.subscribe", comment: "")
@@ -1378,20 +1455,25 @@ final class BearyPlusPageViewController: UIViewController {
             // 不编造日期。显永久入口／刚买完永久时，取消自动
             // 续费提示另起一行跟在到期行后（防重复付费），
             // 两条都不吞；判定不出到期时提示单独一行灰字。
+            // 永久档已核实、又无在期订阅要取消时，判定不出到期
+            // 写一次付清，不写取消提示。
             let expiryText = subscribedExpiryText()
             let needsCancelHint = showsLifetimeEntry || keepCancelHintAfterLifetime
             if let expiryText {
                 renewNoteLabel.text = needsCancelHint
                     ? expiryText + "\n" + NSLocalizedString("plus.lifetime_cancel_hint", comment: "")
                     : expiryText
+            } else if needsCancelHint {
+                renewNoteLabel.text = NSLocalizedString("plus.lifetime_cancel_hint", comment: "")
             } else {
                 renewNoteLabel.text = NSLocalizedString(
-                    needsCancelHint ? "plus.lifetime_cancel_hint" : "plus.cancel_note", comment: "")
+                    isLifetimeValue ? "plus.paywall.lifetime_once" : "plus.cancel_note", comment: "")
             }
-            renewNoteLabel.font = expiryText != nil
+            let isDefinite = expiryText != nil || (isLifetimeValue && !needsCancelHint)
+            renewNoteLabel.font = isDefinite
                 ? BearyDynamicType.secondarySemiboldFont()
                 : BearyDynamicType.secondaryFont()
-            renewNoteLabel.textColor = expiryText != nil ? BearyColors.ink : BearyColors.gray
+            renewNoteLabel.textColor = isDefinite ? BearyColors.ink : BearyColors.gray
             return
         }
         renewNoteLabel.font = BearyDynamicType.secondaryFont()
@@ -1399,7 +1481,11 @@ final class BearyPlusPageViewController: UIViewController {
         switch selectedPlan {
         case .monthly, .yearly:
             let renewText: String
-            if let priceText = priceText(for: selectedPlan, useEffective: false) {
+            if let trial = freeTrialOffer(for: selectedPlan),
+               let priceText = priceText(for: selectedPlan, useEffective: false) {
+                // 试用条款同屏写全：时长＋试用后价＋自动续订＋可取消。
+                renewText = String(format: NSLocalizedString("plus.paywall.trial_renew_note", comment: ""), trialDurationText(trial), priceText)
+            } else if let priceText = priceText(for: selectedPlan, useEffective: false) {
                 renewText = String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
             } else {
                 renewText = NSLocalizedString("plus.plans.renew_note", comment: "")
@@ -1498,6 +1584,39 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
+    /// 核永久档：服务端 plusUntil 达永久阈值先认（同步、无闪烁），
+    /// RevenueCat 权益商品再异步核一次（商店买的永久 webhook 未到
+    /// 时服务端还看不到）。已登录即核，游客不核（Plus 认账号）。
+    private func refreshLifetimeState() {
+        // Plus 认账号：游客不查（匿名身份可能挂着同一 Apple ID 的
+        // 商店权益，查了会把游客误标永久）。已登录一律查：入口
+        // isPlus 可能因 RevenueCat 未同步／webhook 未到而为 false，
+        // 只查已开通会漏掉商店买的永久。
+        guard SessionManager.shared.isLoggedIn, !isLifetimeValue else { return }
+        if let until = SessionManager.shared.currentUser?.plusUntil,
+           until >= BearyPlusGate.permanentPlusUntilMs {
+            isLifetimeValue = true
+            isPlusValue = true
+            applyMainButtonState()
+            updateLifetimeEntry()
+            updatePriceCard()
+            updateRenewNote()
+            return
+        }
+        Task { [weak self] in
+            let plan = await BearyRevenueCat.shared.fetchEntitlementPlan()
+            await MainActor.run {
+                guard let self, plan == .lifetime, !self.isLifetimeValue else { return }
+                self.isLifetimeValue = true
+                self.isPlusValue = true
+                self.applyMainButtonState()
+                self.updateLifetimeEntry()
+                self.updatePriceCard()
+                self.updateRenewNote()
+            }
+        }
+    }
+
     /// 查三档首期优惠资格：查回前 effectivePrice 只显常规价，
     /// 合资格的档位查回后刷成首期价；查不到按不合资格处理。
     private func refreshIntroEligibility() {
@@ -1550,6 +1669,8 @@ final class BearyPlusPageViewController: UIViewController {
 
     @objc private func purchaseButtonTapped() {
         guard !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
+        // 永久档 CTA 不可点；万一被触发也不进购买／管理订阅。
+        if isLifetimeValue { return }
         // 已开通 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，不触发购买。
         if isPlusValue {
             manageSubscriptionTapped()
@@ -1718,17 +1839,33 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     /// 购买／恢复成功后变态。purchasedPlan 只在刚买完时传所买档；
-    /// 恢复传 nil，订阅档以 refreshOwnedSubscriptionPlan 核实际
-    /// 权益为准，不拿选中页签推断。买完永久入口即撤；买完订阅
-    /// 入口随即出现（订阅中可买永久，与进页已开通态一致）。
+    /// 恢复传 nil，订阅档以 refreshOwnedSubscriptionPlan、永久与否以
+    /// refreshLifetimeState 核实际权益为准，不拿选中页签推断。买完
+    /// 永久入口即撤、CTA 转已开通永久；买完订阅入口随即出现
+    /// （订阅中可买永久，与进页已开通态一致）。
     private func applyPurchasedState(purchasedPlan: BearyPlusProduct? = nil) {
         isConfirmingEntitlement = false
+        // 订阅中买完永久：isPlusValue 本已为真，下面的幂等守卫会
+        // 提前返回，入口撤销／取消提示／永久态须在此先落，不然
+        // 买完入口还留着、CTA 也不转永久。
+        if purchasedPlan == .lifetime, isPlusValue {
+            isLifetimeValue = true
+            keepCancelHintAfterLifetime = ownedSubscriptionPlan != nil
+            ownedSubscriptionPlan = nil
+            ownedPlanGeneration += 1
+            applyMainButtonState()
+            updateLifetimeEntry()
+            updatePriceCard()
+            updateRenewNote()
+            return
+        }
         // 幂等：重查回调与广播同时到账只演一次解锁。
         guard !isPlusValue else {
             applyMainButtonState()
             return
         }
         isPlusValue = true
+        if purchasedPlan == .lifetime { isLifetimeValue = true }
         ownedPlanGeneration += 1
         switch purchasedPlan {
         case .lifetime:
@@ -1749,8 +1886,10 @@ final class BearyPlusPageViewController: UIViewController {
         heroTitleLabel?.attributedText = heroTitleAttributed()
         applyMainButtonState()
         updateLifetimeEntry()
+        updatePriceCard()
         updateRenewNote()
         if purchasedPlan == nil { refreshOwnedSubscriptionPlan() }
+        if !isLifetimeValue { refreshLifetimeState() }
         playUnlockAnimation()
     }
 
