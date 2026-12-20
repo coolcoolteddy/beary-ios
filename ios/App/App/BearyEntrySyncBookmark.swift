@@ -78,21 +78,41 @@ extension BearyEntrySync {
     /// 随篇同步。排除集每轮现算（标记会变）。任一桶读
     /// 不出回 nil：隐私过滤失败关闭，调用方整腿/整请求
     /// 放弃，绝不以空排除集放行外发或入站。
+    /// 排除集缓存（第 2 组增量化）：一轮同步现算 4–5 次、每次
+    /// 全库解码。缓存键＝归档修订号＋purge 集：改只留本机/移入
+    /// 回收站/恢复都写日文件推进修订号，彻底删除推进 purge 集，
+    /// 任一变化即失效重算，飞行期改标记仍被下一算点挡住。
+    private static let excludedCacheLock = NSLock()
+    private static var excludedCache: (accountId: Int, revision: Int,
+                                       purgeIds: Set<String>,
+                                       excluded: Set<String>)?
+
     static func attachmentExcludedEntryIds(accountId: Int) -> Set<String>? {
         let interval = BearyPerf.begin("sync.attachment.excluded")
         defer { BearyPerf.end(interval) }
         // 日文件损坏/缺篇时可读子集会漏掉只留本机篇、附件
         // fail-open 外发（2026-12-20 严重1）：存档不完整
-        // 直接回 nil 整腿停外发，不拿子集算排除集。
+        // 直接回 nil 整腿停外发，不拿子集算排除集（缓存命中
+        // 前也先过此门，存档转损坏时不拿旧缓存放行）。
         guard !BearyEntrySyncStore.hasUnreadableLocalArchive(
-                accountId: accountId),
-              let entries = BearyEntrySyncStore
+                accountId: accountId) else { return nil }
+        let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+        let purgeIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        excludedCacheLock.lock()
+        if let cache = excludedCache, cache.accountId == accountId,
+           cache.revision == revision, cache.purgeIds == purgeIds {
+            let cached = cache.excluded
+            excludedCacheLock.unlock()
+            return cached
+        }
+        excludedCacheLock.unlock()
+        guard let entries = BearyEntrySyncStore
                 .loadReadableEntries(accountId: accountId),
               BearyEntrySyncStore.loadCompletion(accountId: accountId)
                 .map({ entries.count >= $0.entryCount }) ?? false,
               let trash = BearyTrashSyncStore
                 .loadAll(accountId: accountId) else { return nil }
-        var excluded = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        var excluded = purgeIds
         for entry in entries
         where entry.isDeviceOnly || entry.isLocalOrigin {
             if let id = entry.id { excluded.insert(id) }
@@ -101,6 +121,9 @@ extension BearyEntrySync {
         where item.isDeviceOnly || item.isLocalOrigin {
             excluded.insert(item.id)
         }
+        excludedCacheLock.lock()
+        excludedCache = (accountId, revision, purgeIds, excluded)
+        excludedCacheLock.unlock()
         return excluded
     }
 
