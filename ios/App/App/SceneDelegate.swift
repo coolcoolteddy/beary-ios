@@ -187,6 +187,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 真进后台再回来时 willEnterForeground 已先撤过，此处是幂等空操作；
         // resignActive 时的盖遮罩不动，切换器快照保护不受影响。
         BearyAppLockManager.shared.removeShield()
+        // Plus 降档提示（2026-12-20 Li 定）：到期确认后首次回到前台
+        // 弹一次（冷启动同走本路）；无候选时零网络，防叠弹与确认
+        // 口径在 BearyPlusDowngradeNotice 内。
+        if let chrome = window?.rootViewController as? BearyChromeViewController {
+            BearyPlusDowngradeNotice.checkOnForeground(from: chrome)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
