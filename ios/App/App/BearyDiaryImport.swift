@@ -1784,8 +1784,7 @@ enum BearyDiaryImport {
         if let value = parsed.faceLockedAtMs { dict["face_locked_at"] = value }
         if let value = parsed.pinnedAtMs { dict["pinned_at"] = value }
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         guard var entry = try? decoder.decode(Entry.self, from: data) else { return nil }
         // 本地独有标记（片5）：导入篇只存在于本机，同步收尾凭它
         // 保留不删；游客导入后登录并入同样靠它。

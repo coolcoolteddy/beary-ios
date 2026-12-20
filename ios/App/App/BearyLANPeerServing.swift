@@ -122,8 +122,7 @@ extension BearyLANPeerServing {
 /// initialiser.
 enum BearyLANJSON {
     static func dictionary<T: Encodable>(from value: T) -> [String: Any]? {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let encoder = BearyJSON.encoder
         guard let data = try? encoder.encode(value),
               let object = try? JSONSerialization.jsonObject(with: data),
               let dict = object as? [String: Any] else {
@@ -133,8 +132,7 @@ enum BearyLANJSON {
     }
 
     static func array<T: Encodable>(from values: [T]) -> [[String: Any]]? {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let encoder = BearyJSON.encoder
         guard let data = try? encoder.encode(values),
               let object = try? JSONSerialization.jsonObject(with: data),
               let array = object as? [[String: Any]] else {
@@ -145,8 +143,7 @@ enum BearyLANJSON {
 
     static func decode<T: Decodable>(_ type: T.Type, from dict: [String: Any]) -> T? {
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         return try? decoder.decode(type, from: data)
     }
 }

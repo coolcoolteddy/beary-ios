@@ -1343,8 +1343,7 @@ enum BearyExportCollections {
     }
 
     static func decode(_ data: Data) -> Payload? {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         return try? decoder.decode(Payload.self, from: data)
     }
 

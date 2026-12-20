@@ -73,8 +73,7 @@ struct BearyLANMessage {
     func decodePayload<T: Decodable>(_ type: T.Type) -> T? {
         guard let payload else { return nil }
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         return try? decoder.decode(type, from: data)
     }
 }

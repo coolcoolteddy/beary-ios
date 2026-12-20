@@ -95,11 +95,7 @@ enum BearyWishWallAPI {
         return URLSession(configuration: config)
     }()
 
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return decoder
-    }()
+    private static let decoder = BearyJSON.decoder
 
     /// 拉列表：GET /beary/api/wishes（含 my_vote）。device_id 走请求头
     /// X-Beary-Device-Id，不进查询串（查询串会进服务端与代理访问日志、

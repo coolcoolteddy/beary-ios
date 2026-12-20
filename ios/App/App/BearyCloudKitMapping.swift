@@ -762,8 +762,7 @@ enum BearyCloudKitRecord {
         guard record.recordType == RecordType.trash,
               let payload = string(record, "payload"),
               let data = payload.data(using: .utf8) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         guard var item = try? decoder.decode(TrashItem.self, from: data),
               !item.id.isEmpty else { return nil }
         item.entrySnapshot = nil

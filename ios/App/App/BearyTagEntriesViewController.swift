@@ -1321,8 +1321,7 @@ enum BearyTagCache {
         ioQueue.async {
             var snap: Snapshot?
             if let url = fileURL(bucket: bucket), let data = try? Data(contentsOf: url) {
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoder = BearyJSON.decoder
                 snap = try? decoder.decode(Snapshot.self, from: data)
             }
             // 旧快照是服务端副本：读盘时叠当前上锁／暗格态，首帧遮罩
@@ -1347,8 +1346,7 @@ enum BearyTagCache {
         ioQueue.async {
             guard capturedGeneration == generation(for: bucket) else { return }
             guard let url = fileURL(bucket: bucket) else { return }
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let encoder = BearyJSON.encoder
             guard let data = try? encoder.encode(snap) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.writeAtomically(to: url)

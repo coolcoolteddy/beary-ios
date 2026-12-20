@@ -120,8 +120,7 @@ final class BearyAnnouncementCenter {
     private func loadPersistedCache() {
         guard let url = cacheFileURL(),
               let data = try? Data(contentsOf: url) else { return }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoder = BearyJSON.decoder
         guard let snapshot = try? decoder.decode(BearyAnnouncementPersistedCache.self, from: data) else { return }
         cachedList = droppingExpired(snapshot.list)
         cachedAt = Date(timeIntervalSince1970: snapshot.cachedAt)
@@ -134,8 +133,7 @@ final class BearyAnnouncementCenter {
         guard let url = cacheFileURL() else { return }
         let snapshot = BearyAnnouncementPersistedCache(list: list, cachedAt: date.timeIntervalSince1970)
         cacheIOQueue.async {
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let encoder = BearyJSON.encoder
             guard let data = try? encoder.encode(snapshot) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.writeAtomically(to: url)
