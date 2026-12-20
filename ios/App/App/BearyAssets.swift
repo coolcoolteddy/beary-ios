@@ -1,6 +1,5 @@
 // 图片资源名常量入口：资源改名时只改这里，调用点不用逐处改。
-// 只收多处共用的名字；一次性名字（"side_beary_word"、"side_beary_icon"）
-// 与动态名（"emote_\(key)"）仍就地写，不单列。
+// 只收多处共用的名字；一次性名字与动态名（"emote_\(key)"）仍就地写，不单列。
 // 本文件刻意不依赖 UIKit，只用 String，以便以后进测试 target 也不用改。
 
 enum BearyAssets {

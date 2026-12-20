@@ -122,7 +122,7 @@ extension BearyProfileViewController {
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.backgroundColor = BearyColors.surface2
-            chip.layer.cornerRadius = 14 // beary-lint: allow —— 药丸圆角＝高一半（28/2），BearyCorners 例外档
+            chip.layer.cornerRadius = 999
             chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow —— 与卡片标签 chip 同值（10pt 内边距），改 token 会与卡片不一致
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             chip.addTarget(self, action: #selector(moduleTagChipTapped(_:)), for: .touchUpInside)

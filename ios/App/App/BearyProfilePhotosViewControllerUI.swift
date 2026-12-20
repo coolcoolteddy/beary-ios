@@ -96,7 +96,7 @@ extension BearyProfilePhotosViewController {
             chip.titleLabel?.font = BearyDynamicType.buttonSmallFont()
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.backgroundColor = BearyColors.surface2
-            chip.layer.cornerRadius = 14 // beary-lint: allow
+            chip.layer.cornerRadius = 999
             chip.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.pillHorizontalInset, bottom: BearySpace.xs, right: BearySpace.pillHorizontalInset)
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             chip.tag = index

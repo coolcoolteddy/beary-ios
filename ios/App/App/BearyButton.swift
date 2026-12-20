@@ -470,18 +470,18 @@ enum BearyPillButton {
     }
 
     /// 可移除文本 chip（时间线速写原规格：secondaryFont、墨字、surface2 底、
-    /// 圆角 single、横内边距 10、高 24）。
+    /// 全圆随高、横内边距 10、视觉高至少 24，热区由 Hit44 扩到 44）。
     static func makeRemovable(title: String) -> UIButton {
-        let chip = UIButton(type: .system)
+        let chip = BearyHit44Button(type: .system)
         chip.translatesAutoresizingMaskIntoConstraints = false
         chip.setTitle(title, for: .normal)
         chip.titleLabel?.font = BearyDynamicType.secondaryFont()
         chip.titleLabel?.adjustsFontForContentSizeCategory = true
         chip.setTitleColor(BearyColors.ink, for: .normal)
         chip.backgroundColor = BearyColors.surface2
-        chip.layer.cornerRadius = BearyCorners.single
+        chip.layer.cornerRadius = 999
         chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow（速写 chip 原值）
-        chip.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         return chip
     }
 }

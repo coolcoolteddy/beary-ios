@@ -432,7 +432,7 @@ final class BearyPlusPageViewController: UIViewController {
         let bubble = UIView()
         bubble.isHidden = isPlusValue
         bubble.translatesAutoresizingMaskIntoConstraints = false
-        bubble.backgroundColor = BearyColors.surface1
+        bubble.backgroundColor = BearyColors.surface2
         bubble.layer.cornerRadius = 14 // beary-lint: allow 气泡胶囊圆角
         bubble.layer.masksToBounds = true
         let bubbleLabel = UILabel()

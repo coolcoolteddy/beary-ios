@@ -75,9 +75,10 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
 
     private func buildViews() {
         headerTitle.text = NSLocalizedString("composer.quote_picker_title", comment: "")
-        headerTitle.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
+        headerTitle.font = BearyDynamicType.secondaryFont()
         headerTitle.adjustsFontForContentSizeCategory = true
-        headerTitle.textColor = BearyColors.ink
+        headerTitle.textColor = BearyColors.gray
+        headerTitle.textAlignment = .left
 
         panelScrollView.backgroundColor = UIColor.clear
         panelScrollView.delaysContentTouches = false

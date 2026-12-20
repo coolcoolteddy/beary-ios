@@ -844,10 +844,10 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         view.backgroundColor = BearyColors.sheetBackground
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.sheetTitleFont()
+        titleLabel.font = BearyDynamicType.secondaryFont()
         titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
+        titleLabel.textColor = BearyColors.gray
+        titleLabel.textAlignment = .left
         titleLabel.numberOfLines = 0
         titleLabel.text = NSLocalizedString("composer.voice.say_something", comment: "")
 
@@ -891,7 +891,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         startButton.bearyAddPressFeedback()
 
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 22), for: .normal)
+        cancelButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         cancelButton.tintColor = BearyColors.ink
         cancelButton.backgroundColor = BearyColors.surface2
         cancelButton.layer.cornerRadius = 999
@@ -995,6 +995,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             doneButton.heightAnchor.constraint(equalToConstant: 56),
             transcribeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            titleLabel.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
             curveView.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
             curveView.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
             recordedStack.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),

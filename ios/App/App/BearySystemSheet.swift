@@ -1215,7 +1215,7 @@ final class BearySheetCardView: UIView {
         } else {
             constraints.append(label.centerYAnchor.constraint(equalTo: button.centerYAnchor))
         }
-        if let iconName = iconName, let iconImage = BearyIconImages.image(named: iconName, pointSize: 21) {
+        if let iconName = iconName, let iconImage = BearyIconImages.image(named: iconName, pointSize: 24) {
             let iconView = UIImageView(image: iconImage)
             iconView.translatesAutoresizingMaskIntoConstraints = false
             iconView.contentMode = .scaleAspectFit
