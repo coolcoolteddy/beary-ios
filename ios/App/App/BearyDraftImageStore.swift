@@ -144,10 +144,7 @@ enum BearyDraftImageStore {
         guard let videoURL = fileURL(for: videoFile, accountId: accountId),
               let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
         do {
-            if FileManager.default.fileExists(atPath: videoURL.path) {
-                try FileManager.default.removeItem(at: videoURL)
-            }
-            try FileManager.default.copyItem(at: sourceURL, to: videoURL)
+            try FileManager.copyItemReplacing(at: sourceURL, to: videoURL)
             try posterData.write(to: posterURL, options: .atomic)
             return (videoFile, posterFile)
         } catch {

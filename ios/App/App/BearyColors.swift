@@ -329,6 +329,39 @@ extension FileManager {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }
 
+    /// 拷／移覆盖目标：目标已存在先删再拷／移。原先 8 处各写
+    /// 「fileExists → removeItem → copyItem／moveItem」三件套，
+    /// 收这里一处；抛错原样上抛，调用方各自的 catch／清理不变。
+    /// 注意这不是原子替换（删与拷之间目标缺席），要原子换位走
+    /// replaceItemOrMove；源与目标同路时调用方仍须自己先判等
+    /// （语音 adopt 即如此），本入口不做同路保护、与原样板一致。
+    static func copyItemReplacing(at source: URL, to destination: URL) throws {
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+    }
+
+    static func moveItemReplacing(at source: URL, to destination: URL) throws {
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: source, to: destination)
+    }
+
+    /// 临时文件换到目标位：目标存在走 replaceItemAt 原子替换
+    /// （读路径不见缺文件窗口），不存在直接 move（replaceItemAt
+    /// 对不存在目标必失败）。原先 8 处各写这段 if／else，收这里
+    /// 一处；抛错原样上抛，临时文件失败清理归调用方（各处口径
+    /// 不同）。带 backupItemName 的回收站换盘不等价、不走这里。
+    static func replaceItemOrMove(at temporary: URL, to destination: URL) throws {
+        if FileManager.default.fileExists(atPath: destination.path) {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
+        } else {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        }
+    }
+
     /// 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：详情/搜索/
     /// 相册/统计缓存与本人 FTS 索引都含正文副本，源头在本地日记归档，
     /// 丢了能重建，进备份只是多一份明文副本。日记正文、草稿、附件、

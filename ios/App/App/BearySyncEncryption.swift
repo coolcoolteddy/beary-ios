@@ -169,11 +169,7 @@ enum BearySyncEncryption {
                 .appendingPathComponent(".beary-stage-\(UUID().uuidString)")
             do {
                 try FileManager.default.copyItem(at: source, to: staging)
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: staging)
-                } else {
-                    try FileManager.default.moveItem(at: staging, to: destination)
-                }
+                try FileManager.replaceItemOrMove(at: staging, to: destination)
             } catch {
                 try? FileManager.default.removeItem(at: staging)
                 throw error
