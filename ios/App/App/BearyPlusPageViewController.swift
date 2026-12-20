@@ -4,7 +4,7 @@ import UIKit
 // ===== Plus 开通页（2026-12-11 截图版 paywall）=====
 // 设计稿：Li 2026-12-11 12:35 定的截图，1:1 还原。
 // 结构（自上而下）：顶行（左 X 灰圆＋右恢复购买，2026-12-13 Li 定一比一复刻截图）→ 左对齐大标题＋副标题 →
-// 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
+// 三档切换（包月／包年／永久，默认包年）→ 价格卡（小熊气泡＋皇冠＋Beary Plus＋
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 13 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
 // 2026-12-19 Li 定轻版）→ “把这一年，好好留下来。” →
@@ -277,7 +277,7 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(wrap)
     }
 
-    // MARK: - Hero（左对齐大标题）
+    // MARK: - Hero（左对齐大标题＋副标题，2026-12-20 Li 定恢复原主句）
 
     private func buildHero() {
         let wrap = UIView()
@@ -289,12 +289,23 @@ final class BearyPlusPageViewController: UIViewController {
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         titleLabel.attributedText = heroTitleAttributed()
+        let subtitleLabel = UILabel()
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = BearyColors.gray
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.text = NSLocalizedString("plus.paywall.hero_subtitle", comment: "")
         wrap.addSubview(titleLabel)
+        wrap.addSubview(subtitleLabel)
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl),
             titleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             titleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            titleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
+            subtitleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
+            subtitleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
+            subtitleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
         heroTitleLabel = titleLabel
         contentStack.addArrangedSubview(wrap)
@@ -376,7 +387,28 @@ final class BearyPlusPageViewController: UIViewController {
         bear.translatesAutoresizingMaskIntoConstraints = false
         bear.contentMode = .scaleAspectFit
         bear.isAccessibilityElement = false
+        // 小熊气泡：价格卡右上角小熊左侧（2026-12-20 Li 定加回）。
+        let bubble = UIView()
+        bubble.translatesAutoresizingMaskIntoConstraints = false
+        bubble.backgroundColor = BearyColors.surface1
+        bubble.layer.cornerRadius = 14 // beary-lint: allow 气泡胶囊圆角
+        bubble.layer.masksToBounds = true
+        let bubbleLabel = UILabel()
+        bubbleLabel.translatesAutoresizingMaskIntoConstraints = false
+        bubbleLabel.font = BearyDynamicType.secondaryFont()
+        bubbleLabel.adjustsFontForContentSizeCategory = true
+        bubbleLabel.textColor = BearyColors.gray
+        bubbleLabel.numberOfLines = 0
+        bubbleLabel.text = NSLocalizedString("plus.paywall.bear_bubble", comment: "")
+        bubble.addSubview(bubbleLabel)
+        NSLayoutConstraint.activate([
+            bubbleLabel.topAnchor.constraint(equalTo: bubble.topAnchor, constant: BearySpace.xs),
+            bubbleLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.md),
+            bubbleLabel.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.md),
+            bubbleLabel.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -BearySpace.xs),
+        ])
         wrap.addSubview(card)
+        wrap.addSubview(bubble)
         wrap.addSubview(bear)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxl + 11),
@@ -387,6 +419,9 @@ final class BearyPlusPageViewController: UIViewController {
             bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -20),
             bear.widthAnchor.constraint(equalToConstant: 55),
             bear.heightAnchor.constraint(equalToConstant: 55),
+            bubble.trailingAnchor.constraint(equalTo: bear.leadingAnchor, constant: -BearySpace.xs),
+            bubble.centerYAnchor.constraint(equalTo: bear.centerYAnchor, constant: -BearySpace.sm),
+            bubble.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: pageMargin),
         ])
         priceBearImageView = bear
         buildPriceCardContent(in: card)
