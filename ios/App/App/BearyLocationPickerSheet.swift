@@ -75,7 +75,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let searchField = UITextField()
-    private let currentCard = UIView()
+    private let currentCard = BearyActivateView()
     private let currentPinView = UIImageView()
     private let currentNameLabel = UILabel()
     private let currentSublineLabel = UILabel()
@@ -156,6 +156,13 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         cardTap.delegate = self
         currentCard.addGestureRecognizer(cardTap)
         currentCard.bearyAddRowPressFeedback()
+        currentCard.isAccessibilityElement = true
+        currentCard.accessibilityTraits = .button
+        currentCard.onActivate = { [weak self] in
+            guard let self = self else { return false }
+            self.cardTapped()
+            return true
+        }
         currentPinView.translatesAutoresizingMaskIntoConstraints = false
         currentPinView.image = BearyLocationIcon.image(pointSize: 20)
         currentPinView.tintColor = BearyColors.ink
@@ -426,6 +433,20 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 当前地点卡：有已选地点时显示它（带 × 可清除），无时显示当前位置
     /// （点按即选定，无 ×）；两者都没有时卡片隐藏、不占位。
     private func refreshCurrentCard() {
+        defer {
+            let name = currentNameLabel.text ?? ""
+            let subline = currentSublineLabel.text ?? ""
+            currentCard.accessibilityLabel = subline.isEmpty ? name : name + ", " + subline
+            // 卡元素会吞清除钮，清除改挂自定义动作（已选地点态才有）。
+            currentCard.accessibilityCustomActions = currentClearButton.isHidden ? nil : [
+                UIAccessibilityCustomAction(
+                    name: NSLocalizedString("location_picker.clear_accessibility", comment: "")) { [weak self] _ in
+                    guard let self = self else { return false }
+                    self.clearTapped()
+                    return true
+                },
+            ]
+        }
         if let current = currentLocation, !current.isEmpty {
             currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(current.name ?? current.district ?? "")
             currentSublineLabel.text = currentSubline(for: current, isCurrentPosition: false)

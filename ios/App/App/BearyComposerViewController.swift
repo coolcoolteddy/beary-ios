@@ -1285,7 +1285,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     /// 记账横幅（2026-12-17）：记账区间收支实时汇总，点按写入文末。
-    let accountingBar = UIView()
+    let accountingBar = BearyActivateView()
     let accountingSummaryLabel = UILabel()
     let accountingWriteLabel = UILabel()
     var accountingRefreshTimer: Timer?

@@ -587,8 +587,8 @@ enum BearySettingsUI {
     /// 整行读屏成按钮元素；点按手势与文案刷新由调用方挂。
     static func makeTitleValueSubtitleRow(
         title: String
-    ) -> (row: UIView, valueLabel: UILabel, subtitleLabel: UILabel) {
-        let container = UIView()
+    ) -> (row: BearyActivateView, valueLabel: UILabel, subtitleLabel: UILabel) {
+        let container = BearyActivateView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.isAccessibilityElement = true
         container.accessibilityTraits = .button

@@ -117,7 +117,7 @@ extension BearyComposerViewController {
             removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
             // 内容段（图标＋文件名＋大小）点开系统预览，详情页同款；
             // 移除钮在段外，点按不进预览。
-            let contentStack = UIStackView()
+            let contentStack = BearyActivateStackView()
             contentStack.axis = .horizontal
             contentStack.spacing = BearySpace.sm
             contentStack.alignment = .center
@@ -131,6 +131,10 @@ extension BearyComposerViewController {
                 item.fileName,
                 BearyStorageMeter.formatted(bytes: Int64(item.size))
             )
+            contentStack.onActivate = { [weak self] in
+                guard let self = self else { return false }
+                return self.previewAttachment(index: index)
+            }
             icon.isAccessibilityElement = false
             nameLabel.isAccessibilityElement = false
             sizeLabel.isAccessibilityElement = false
@@ -221,17 +225,23 @@ extension BearyComposerViewController {
     /// 附件内容段点按：系统预览打开（QLPreviewController，数据源
     /// 见文件尾扩展；多份时可在预览里左右翻）。
     @objc func didTapAttachmentRow(_ gesture: UITapGestureRecognizer) {
-        guard let index = gesture.view?.tag,
-              attachmentItems.indices.contains(index),
-              presentedViewController == nil else { return }
+        guard let index = gesture.view?.tag else { return }
+        _ = previewAttachment(index: index)
+    }
+
+    @discardableResult
+    private func previewAttachment(index: Int) -> Bool {
+        guard attachmentItems.indices.contains(index),
+              presentedViewController == nil else { return false }
         guard attachmentPreviewURL(for: attachmentItems[index]) != nil else {
             showToast(message: NSLocalizedString("attachment.preview_unavailable", comment: ""))
-            return
+            return false
         }
         let preview = QLPreviewController()
         preview.dataSource = self
         preview.currentPreviewItemIndex = index
         present(preview, animated: BearyMotion.animated(true))
+        return true
     }
 
     /// 附件文件 URL：编辑态原篇附件在日记目录，其余在草稿目录；

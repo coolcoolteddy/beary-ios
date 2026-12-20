@@ -244,7 +244,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
 
     /// 行卡片（收藏页同款结构：摘要＋时间；行尾垃圾桶删单条）。
     private func makeRowView(snapshot: BearyEntrySnapshot, index: Int) -> UIView {
-        let rowView = UIView()
+        let rowView = BearyActivateView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
@@ -310,6 +310,18 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        rowView.onActivate = { [weak self, weak rowView] in
+            guard let self = self, let rowView = rowView else { return false }
+            self.openRow(rowView)
+            return true
+        }
+        // 行元素会吞行尾删除钮，删除改挂自定义动作（暗格行同款）。
+        rowView.accessibilityCustomActions = [UIAccessibilityCustomAction(
+            name: NSLocalizedString("conflict.delete", comment: "")) { [weak self] _ in
+            guard let self = self, index < self.snapshots.count else { return false }
+            self.deleteTapped(deleteButton)
+            return true
+        }]
         return rowView
     }
 
@@ -321,7 +333,12 @@ final class BearyConflictSnapshotsViewController: UIViewController {
     }
 
     @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
-        guard let rowView = gesture.view, rowView.tag < snapshots.count else { return }
+        guard let rowView = gesture.view else { return }
+        openRow(rowView)
+    }
+
+    private func openRow(_ rowView: UIView) {
+        guard rowView.tag < snapshots.count else { return }
         let snapshot = snapshots[rowView.tag]
         // 点行进现有快照预览（本地副本 id 为 nil，预览页不显星标钮）；
         // 恢复时原篇还在才交宿主开编辑器，已不在则关预览 toast 说明。

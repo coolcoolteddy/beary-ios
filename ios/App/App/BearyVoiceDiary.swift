@@ -1372,6 +1372,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
         ])
         isAccessibilityElement = true
+        accessibilityTraits = .button
         accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
         // 默认隐藏：调用方 configure 时才显现；无录音时不占位。
         isHidden = true
@@ -1425,6 +1426,12 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         player = nil
         duration = 0
         isHidden = true
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard player != nil else { return false }
+        didTapPlay()
+        return true
     }
 
     @objc private func didTapPlay() {

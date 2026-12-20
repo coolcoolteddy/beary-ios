@@ -307,7 +307,7 @@ final class BearyFavoritesViewController: UIViewController {
     /// 取消收藏走各页 ⋯ 菜单，不在行上放按钮）。
     private func makeRowView(entry: Entry) -> UIView? {
         guard let entryId = entry.id, !entryId.isEmpty else { return nil }
-        let rowView = UIView()
+        let rowView = BearyActivateView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
@@ -352,6 +352,15 @@ final class BearyFavoritesViewController: UIViewController {
         // 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）。
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        rowView.isAccessibilityElement = true
+        rowView.accessibilityTraits = .button
+        rowView.accessibilityLabel = favoritesSummary(entry) + ", " + favoritesMetaLine(entry: entry)
+        rowView.accessibilityHint = NSLocalizedString("year_review.fancy.open_entry", comment: "")
+        rowView.onActivate = { [weak self] in
+            guard let self = self, self.batchSelect?.isActive != true else { return false }
+            self.onOpenEntry?(entry)
+            return true
+        }
         return rowView
     }
 
