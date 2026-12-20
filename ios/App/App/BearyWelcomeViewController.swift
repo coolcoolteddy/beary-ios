@@ -494,21 +494,18 @@ final class BearyWelcomeViewController: UIViewController {
         isEmailLoginConcluding = false
         refreshLoginControls()
         let vc = BearyEmailLoginViewController()
-        vc.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：邮箱登录页此前只有右上 × 关闭钮、没有左边缘右滑；
         // 改走 EdgeDismiss（slide 右滑入 + 跟手 dismiss；关闭即 onCancelled
         // 原路 dismiss，无副作用）。开拖即收键盘（键盘在独立窗口里不会跟
         // 视图走，原生返回手势同款是键盘随页收起）。
-        let emailLoginEdgeDismiss = BearyEdgeDismissController()
-        emailLoginEdgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
-            // 验码／密码登录在途时不许滑走，防取消后成功回调串结论。
-            guard !(vc?.isLoginInFlight ?? false) else { return false }
-            vc?.view.endEditing(true)
-            return true
+        self.emailLoginEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc) { edgeDismiss in
+            edgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
+                // 验码／密码登录在途时不许滑走，防取消后成功回调串结论。
+                guard !(vc?.isLoginInFlight ?? false) else { return false }
+                vc?.view.endEditing(true)
+                return true
+            }
         }
-        emailLoginEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = emailLoginEdgeDismiss
-        self.emailLoginEdgeDismiss = emailLoginEdgeDismiss
         vc.onLoggedIn = { [weak self] text in
             guard let strongSelf = self else { return }
             strongSelf.isEmailLoginConcluding = true
@@ -734,11 +731,7 @@ final class BearyWelcomeViewController: UIViewController {
             return
         }
         let vc = BearyLegalTextViewController(pageTitle: title, pageText: BearyLegalServerText.displayText(for: doc), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: doc))
-        vc.modalPresentationStyle = .fullScreen
-        let legalTextEdgeDismiss = BearyEdgeDismissController()
-        legalTextEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = legalTextEdgeDismiss
-        self.legalTextEdgeDismiss = legalTextEdgeDismiss
+        self.legalTextEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
         BearyLegalServerText.refresh(doc: doc) { [weak vc] text in
             guard let vc = vc, vc.isViewLoaded else { return }

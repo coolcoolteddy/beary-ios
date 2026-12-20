@@ -187,7 +187,6 @@ extension BearyProfileViewController {
             isMutualFriendValue: isMutualFriend,
             isMutualFriendProvider: { [weak self] in self?.isMutualFriend ?? false }
         )
-        photosVC.modalPresentationStyle = .fullScreen
         presentedPhotosVC = photosVC
         // r17-C6：返回本页时按日记 ID 重算照片索引（删图/换图后不再显示已删的图）。
         photosVC.onRefreshEntries = { [weak self] in
@@ -198,10 +197,7 @@ extension BearyProfileViewController {
             )
         }
         // 全站返回手势补齐：照片页此前只有返回钮、没有左边缘右滑；改走 EdgeDismiss。
-        let photosEdgeDismiss = BearyEdgeDismissController()
-        photosEdgeDismiss.attach(to: photosVC)
-        photosVC.transitioningDelegate = photosEdgeDismiss
-        self.profileSubpageEdgeDismiss = photosEdgeDismiss
+        self.profileSubpageEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: photosVC)
         present(photosVC, animated: BearyMotion.animated(true), completion: nil)
     }
 

@@ -16,15 +16,11 @@ enum BearyLoginSheet {
     /// 调用点接完回调后自行 present。
     static func make() -> BearyWelcomeViewController {
         let vc = BearyWelcomeViewController()
-        vc.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：登录页此前只有右上 × 取消钮、没有左边缘右滑；
         // 改走 EdgeDismiss（slide 右滑入 + 跟手 dismiss；关闭即 onCancelled
         // 原路 dismiss，无副作用，引导页上取消同样只关登录页）。接线放在
         // make() 单点：全部 present 点都经这里建页。
-        let edgeDismiss = BearyEdgeDismissController()
-        edgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = edgeDismiss
-        vc.edgeDismissController = edgeDismiss
+        vc.edgeDismissController = bearyAttachFullscreenEdgeDismiss(to: vc)
         return vc
     }
 }

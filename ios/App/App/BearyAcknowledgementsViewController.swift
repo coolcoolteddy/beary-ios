@@ -31,11 +31,7 @@ final class BearyAcknowledgementsViewController: BearySettingsSubpageViewControl
     @objc private func entryRowTapped(_ sender: UIButton) {
         let entry = BearyAcknowledgements.entries[sender.tag]
         let vc = BearyLegalTextViewController(pageTitle: entry.name, pageText: entry.licenseText)
-        vc.modalPresentationStyle = .fullScreen
-        let edgeDismiss = BearyEdgeDismissController()
-        edgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = edgeDismiss
-        licenseEdgeDismiss = edgeDismiss
+        licenseEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
     }
 }

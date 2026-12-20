@@ -22,13 +22,9 @@ extension BearyChromeViewController {
 
     func presentTrash() {
         let vc = BearyTrashViewController()
-        vc.modalPresentationStyle = .fullScreen
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画由 fadeRise 淡入上移
         // 换成 EdgeDismiss 自带的 slide 右滑入。
-        let trashEdgeDismiss = BearyEdgeDismissController()
-        trashEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = trashEdgeDismiss
-        self.trashEdgeDismiss = trashEdgeDismiss
+        self.trashEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // 恢复成功 toast 的「查看日记」：详情盖在回收站 modal 之上，
@@ -60,11 +56,7 @@ extension BearyChromeViewController {
         BearyDiaryVaultGate.requestAccess { [weak self] granted in
             guard granted, let self = self else { return }
             let vc = BearyArchivedViewController()
-            vc.modalPresentationStyle = .fullScreen
-            let archivedEdgeDismiss = BearyEdgeDismissController()
-            archivedEdgeDismiss.attach(to: vc)
-            vc.transitioningDelegate = archivedEdgeDismiss
-            self.archivedEdgeDismiss = archivedEdgeDismiss
+            self.archivedEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
             vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
             vc.onUnarchived = { [weak self] _ in
                 self?.timelineVC?.refreshAfterDetailChange()
@@ -82,11 +74,7 @@ extension BearyChromeViewController {
     /// refreshAfterDetailChange 刷新时间线。
     func presentFavorites() {
         let vc = BearyFavoritesViewController()
-        vc.modalPresentationStyle = .fullScreen
-        let favoritesEdgeDismiss = BearyEdgeDismissController()
-        favoritesEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = favoritesEdgeDismiss
-        self.favoritesEdgeDismiss = favoritesEdgeDismiss
+        self.favoritesEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
         vc.onOpenEntry = { [weak self] entry in
             _ = self?.presentDetail(entry: entry)

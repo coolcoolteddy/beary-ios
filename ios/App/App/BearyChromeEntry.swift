@@ -334,17 +334,14 @@ extension BearyChromeViewController {
             pendingDetailReturn = nil
         }
         let detail = BearyDetailViewController(entry: entry)
-        detail.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：详情此前只有 fadeRise、没有左边缘右滑；改走
         // EdgeDismiss（视差右滑入 + 跟手 dismiss；详情关闭无副作用，onDismissed
         // 由 viewDidDisappear 的 isBeingDismissed 分支照常触发）。
-        let detailEdgeDismiss = BearyEdgeDismissController()
-        detailEdgeDismiss.attach(to: detail)
         // 全页视差过渡（2026-11-30 Li 定，Threads 同款；22:27 再定所有页
         // 都这样改）：进页前页从右滑入、后页跟着往左挪约 11% 屏宽并暗约
         // 4.5%；右滑返回跟手、过半完成。视差现为全部全屏 modal 的默认
         // 过渡，不再按页开开关。
-        detail.transitioningDelegate = detailEdgeDismiss
+        let detailEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: detail)
         self.detailEdgeDismiss = detailEdgeDismiss
         // 顶栏日期标题绑打开进度（2026-12-20 Li 定 B 幅度 10pt、
         // 升起配下沉）：无条件接线，不依赖共享飞行（深链同走
