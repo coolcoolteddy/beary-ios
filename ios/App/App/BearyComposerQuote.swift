@@ -860,7 +860,7 @@ extension BearyComposerViewController {
                 // 引用行天气图标贴动态 Lottie（底层静态图作 fallback；面板关闭／
                 // 行重渲染时由 clearQuoteWeatherEmotes 统一停播摘掉）。
                 if let staticImage = weatherView.image {
-                    let overlay = BearyEmoteView(key: BearyText.weatherLottieKey(for: weather), animated: true, fallbackImage: staticImage)
+                    let overlay = BearyEmoteView(key: BearyText.weatherLottieKey(for: weather), animated: true, fallbackImage: staticImage, pausesForPowerState: true)
                     overlay.translatesAutoresizingMaskIntoConstraints = false
                     weatherView.addSubview(overlay)
                     NSLayoutConstraint.activate([
