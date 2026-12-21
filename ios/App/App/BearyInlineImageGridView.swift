@@ -92,6 +92,19 @@ final class BearyInlineImageGridView: UIView {
         }
     }
 
+    /// 逐格矩形（本视图坐标系）：上锁泡泡逐图产区域用，
+    /// 格间空隙不产泡泡。按边长公式算，不依赖 cell 是否已建。
+    func tileFrames() -> [CGRect] {
+        guard bounds.width > 0, !imageKeys.isEmpty else { return [] }
+        let side = bearyGridSide(width: bounds.width, fallbackWidth: bounds.width, horizontalDeduction: BearySpace.sm * 2)
+        guard side > 0 else { return [] }
+        return imageKeys.indices.map { index in
+            CGRect(x: CGFloat(index % 3) * (side + BearySpace.sm),
+                   y: CGFloat(index / 3) * (side + BearySpace.sm),
+                   width: side, height: side)
+        }
+    }
+
     /// 灯箱关场回当前格：与图片条 thumbOrigin／imageSlotOrigin 同款语义——
     /// 格在视口内才给矩形与焦点视图，否则 nil、走淡出兜底。
     func origin(at index: Int) -> (frame: CGRect, element: UIView?)? {
