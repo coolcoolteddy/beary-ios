@@ -2,104 +2,31 @@ import AVFoundation
 import CoreImage
 import UIKit
 
-// ===== 局域网同步设置专页（LAN piece 3）=====
-// 设置 → 存储与数据 → 局域网同步：总开关、上次局域网同步、
-// 已配对设备（左滑取消配对）、配对新设备（亮码/输码）、立即同步。
-// 只显示日记同步状态：草稿/日记本/设置同步还没落地，不建死行。
+// ===== 局域网同步组（2026-12-20 轻版 v2，Li 点头预览）=====
+// 不再是独立页：内嵌在同步设置页里，只留局域网开关；开了同组内
+// 展开已配对设备在线行（左滑取消配对）＋配对新设备（亮码/输码/
+// 扫码，流程不变）。同步进度／上次同步／立即同步／步号不在这里
+// 显示，进度只看首页同步条。
 // 配对与状态逻辑在 BearyLANSyncViewModel（BearyLANSyncSettingsModel.swift），
 // 本文件只做布局与 sheet 转接。文案一律走 settings.lan_sync.*。
 
-final class BearyLANSyncViewController: BearySettingsSubpageViewController {
+final class BearyLANSyncSectionController: NSObject {
 
-    init() {
-        super.init(title: NSLocalizedString("settings.lan_sync.title", comment: ""))
-    }
+    /// 组容器：同步页把它放进自己的内容列；本控制器往里重建
+    /// 局域网卡（＋同账号发现卡，出现候选时才有）。
+    let sectionView = UIStackView()
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    /// 宿主同步页：sheet／确认框从它 present，toast 落在它的 view。
+    private weak var hostViewController: UIViewController?
 
-    private var viewModel: BearyLANSyncViewModel!
-    private var accountId: Int? { SessionManager.shared.currentUser?.id }
-
-    /// 上次渲染时的状态行签名（账号＋状态＋失败腿＋上次同步时间）：
-    /// 广播到达时签名没变就不重刷，避免同态重复发布打断左滑设备行。
-    private var lastSyncDisplayKey: String?
-
-    /// 整页可见签名：view-model 回调时签名没变就不全量重建，
-    /// 免得状态广播打断左滑设备行与读屏焦点。
-    private var lastRenderKey: String?
-
-    private func renderKey() -> String {
-        let devices = viewModel.pairedDevices.map {
-            "\($0.peerDeviceId):\($0.peerDeviceName ?? ""):\(viewModel.onlinePeerIDs.contains($0.peerDeviceId))"
-        }.joined(separator: ",")
-        let candidates = discoveryCandidates.map { "\($0.rand):\($0.epoch)" }.joined(separator: ",")
-        return "\(BearyLANSyncEnabled.isEnabled)|\(viewModel.isPeerOnline)|\(devices)|\(syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()))|\(accountId ?? 0)|\(candidates)|\(discoveryBusy)|\(connectingCandidateRand ?? "-")"
-    }
-
-    /// 状态行直读引擎按账号存的发布快照（游客 -1 单独成键）：守卫后的
-    /// currentSyncState 游客永远更新不到、且无账号标记会串号，不再读它。
-    /// 还没发布过即 usingLocal，与首启未同步的口径一致。
-    /// 只认走局域网路的腿：组合态不分路，iCloud 路的失败
-    /// （如设置腿）不该在本页显成局域网未完成。
-    private var displaySyncState: BearySyncState {
-        if !displayFailedLegTitles.isEmpty { return .failed }
-        if !displaySyncingLegTitles.isEmpty { return .syncing }
-        return .usingLocal
-    }
-
-    private var displayFailedLegTitles: [String] {
-        BearyEntrySync.shared.publishedLANFailedLegTitles[viewModel.effectiveAccountId] ?? []
-    }
-
-    private var displaySyncingLegTitles: [String] {
-        BearyEntrySync.shared.publishedLANSyncingLegTitles[viewModel.effectiveAccountId] ?? []
-    }
-
-    private var displaySyncStartedAt: Date? {
-        BearyEntrySync.shared.publishedSyncStartedAt[viewModel.effectiveAccountId]
-    }
-
-    private func syncDisplayKey(lastLANDate: Date?) -> String {
-        let dateKey = lastLANDate.map { String($0.timeIntervalSince1970) } ?? "-"
-        let legsKey = displaySyncingLegTitles.joined(separator: ",")
-        let startedKey = displaySyncStartedAt.map { String($0.timeIntervalSince1970) } ?? "-"
-        return "\(viewModel.effectiveAccountId)|\(displaySyncState.rawValue)|\(displayFailedLegTitles.joined(separator: ","))|\(legsKey)|\(startedKey)|\(dateKey)"
-    }
-
-    /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
-    private weak var revealedDeviceRow: BearyLANDeviceRowView?
-
-    // Same-account discovery state. The service exists only while a
-    // signed-in account is on this page; stopping clears its keys.
-    private var discoveryService: BearyLANDiscoveryService?
-    private var discoveryAccountId: Int?
-    private var discoveryCandidates: [BearyLANDiscoveryCandidate] = []
-    private var discoveryBusy = false
-    private var connectingCandidateRand: String?
-    private var isPageVisible = false
-    /// 转场（push/pop）进行中到达的 render 先攒着，转场结束再整页
-    /// 重建一次，避免全量重建在转场中途跳变高度与内容。
-    private var renderDeferredForTransition = false
-    private var discoveryPausedForPairingSheet = false
-    /// 同步中已用秒数标签与秒级刷新：只改这一行文字，不整页重建。
-    private weak var syncElapsedLabel: UILabel?
-    private var syncElapsedTimer: Timer?
-    private var lastConfirmWasInitiator = false
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override init() {
+        super.init()
+        sectionView.translatesAutoresizingMaskIntoConstraints = false
+        sectionView.axis = .vertical
+        sectionView.spacing = BearySpace.xxl
+        sectionView.alignment = .fill
         viewModel = makeViewModel()
         wireViewModel()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(syncStateChanged),
-            name: .bearySyncStateDidChange, object: nil
-        )
-        // 组合态发布广播（带账号、守卫前发出）：游客态靠它刷新状态行与
-        // 上次同步时间，登录态与旧广播同到、靠签名去重只刷一次。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(syncStatePublished(_:)),
-            name: .bearySyncStateDidPublish, object: nil
-        )
         NotificationCenter.default.addObserver(
             self, selector: #selector(lanSwitchChangedElsewhere),
             name: BearyLANSyncEnabled.didChangeNotification, object: nil
@@ -119,25 +46,52 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         NotificationCenter.default.removeObserver(self)
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    private var viewModel: BearyLANSyncViewModel!
+    private var accountId: Int? { SessionManager.shared.currentUser?.id }
+
+    /// 整页可见签名：view-model 回调时签名没变就不全量重建，
+    /// 免得状态广播打断左滑设备行与读屏焦点。
+    private var lastRenderKey: String?
+
+    private func renderKey() -> String {
+        let devices = viewModel.pairedDevices.map {
+            "\($0.peerDeviceId):\($0.peerDeviceName ?? ""):\(viewModel.onlinePeerIDs.contains($0.peerDeviceId))"
+        }.joined(separator: ",")
+        let candidates = discoveryCandidates.map { "\($0.rand):\($0.epoch)" }.joined(separator: ",")
+        return "\(BearyLANSyncEnabled.isEnabled)|\(viewModel.isPeerOnline)|\(devices)|\(accountId ?? 0)|\(candidates)|\(discoveryBusy)|\(connectingCandidateRand ?? "-")"
+    }
+
+    /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
+    private weak var revealedDeviceRow: BearyLANDeviceRowView?
+
+    // Same-account discovery state. The service exists only while a
+    // signed-in account is on this page; stopping clears its keys.
+    private var discoveryService: BearyLANDiscoveryService?
+    private var discoveryAccountId: Int?
+    private var discoveryCandidates: [BearyLANDiscoveryCandidate] = []
+    private var discoveryBusy = false
+    private var connectingCandidateRand: String?
+    private var isPageVisible = false
+    private var discoveryPausedForPairingSheet = false
+    private var lastConfirmWasInitiator = false
+
+    /// 宿主同步页出现：切号后回来 view-model 按新号重建，
+    /// 设备列表与在线态即按新号读；同账号发现只在页可见时跑。
+    func pageWillAppear(host: UIViewController) {
+        hostViewController = host
         isPageVisible = true
-        // 切号后回来：view-model 按新号重建，设备列表与状态即按新号读。
         if viewModel.accountId != accountId {
             viewModel = makeViewModel()
             wireViewModel()
-            lastSyncDisplayKey = nil
         }
         viewModel.refreshDevices()
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
         startDiscoveryIfNeeded()
-        render(immediate: true)
+        render()
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
+    func pageWillDisappear() {
         isPageVisible = false
-        stopSyncElapsedTimer()
         stopDiscovery()
     }
 
@@ -161,26 +115,8 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             if self.renderKey() != self.lastRenderKey {
                 self.render()
             }
-            (self.presentedViewController as? BearyLANPairingSheetViewController)?.refresh()
+            (self.hostViewController?.presentedViewController as? BearyLANPairingSheetViewController)?.refresh()
         }
-    }
-
-    @objc private func syncStateChanged() {
-        renderIfSyncDisplayChanged()
-    }
-
-    /// 引擎组合态发布：只认本页账号（游客为哨兵 -1）的广播，状态已由
-    /// 引擎按账号存好、渲染时直读；上次同步时间在广播前已落盘（引擎
-    /// 收尾记时间在主线程广播之前），重刷即读到新时间。
-    @objc private func syncStatePublished(_ note: Notification) {
-        guard let publishedAccountId = note.userInfo?["accountId"] as? Int,
-              publishedAccountId == viewModel.effectiveAccountId else { return }
-        renderIfSyncDisplayChanged()
-    }
-
-    private func renderIfSyncDisplayChanged() {
-        guard syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()) != lastSyncDisplayKey else { return }
-        render()
     }
 
     @objc private func lanSwitchChangedElsewhere() {
@@ -193,199 +129,81 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         render()
     }
 
-    // MARK: - 渲染（全量重建，数据用量页同款）
+    // MARK: - 渲染（全量重建组容器）
 
-    /// immediate 供 viewWillAppear 用：转场开始前的重建是入场
-    /// 初始态，不算跳变；异步回调在转场中途到达才攒到转场后。
-    private func render(immediate: Bool = false) {
-        guard isViewLoaded else { return }
-        if !immediate, let coordinator = transitionCoordinator, coordinator.isAnimated {
-            if !renderDeferredForTransition {
-                renderDeferredForTransition = true
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                    guard let self else { return }
-                    self.renderDeferredForTransition = false
-                    // immediate：完成回调里 transitionCoordinator 可能
-                    // 还在，不带的话会再次攒进同一个转场。
-                    self.render(immediate: true)
-                }
-            }
-            return
-        }
+    private func render() {
         lastRenderKey = renderKey()
-        for view in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(view)
+        for view in sectionView.arrangedSubviews {
+            sectionView.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         revealedDeviceRow = nil
-        syncElapsedLabel = nil
-        // 一步一步（Li 2026-12-19）：同设置页单页门控，不另起向导。
-        // 关只留开关；开未配对只留找设备/配对；已配对才显状态与
-        // 立即同步；同步中藏配对与立即同步，只看真实阶段进度。
-        let isEnabled = BearyLANSyncEnabled.isEnabled
-        let hasPaired = !viewModel.pairedDevices.isEmpty
-        // 门控只看同步态：对端同步中途掉线也仍藏配对与立即同步，
-        // 等轮次落到失败/待同步再露；进度行与秒表仍要求对端在线。
-        let isSyncing = displaySyncState == .syncing
-        renderStepLabel(isEnabled: isEnabled, hasPaired: hasPaired, isSyncing: isSyncing)
-        renderSwitchCard()
-        if isEnabled && !hasPaired {
-            if accountId != nil {
-                renderSameAccountCard()
+        // 轻版（Li 2026-12-20）：关只留开关；开同组内展开已配对
+        // 设备在线行＋配对新设备。同步中也不藏配对、不显进度，
+        // 进度只在首页同步条。
+        var rows: [UIView] = [makeSwitchRow()]
+        if BearyLANSyncEnabled.isEnabled {
+            rows.append(contentsOf: makeDeviceRows())
+            rows.append(makePairRow())
+        }
+        sectionView.addArrangedSubview(
+            BearySettingsUI.makeGroupCard(title: nil, rows: rows, repinCoverButtons: false).card
+        )
+        // 同账号发现：附近真有可配对候选时才在组下出现一卡，
+        // 平时不占地方（发现本身只在页可见＋开关开时跑）。
+        if BearyLANSyncEnabled.isEnabled, accountId != nil, !discoveryCandidates.isEmpty {
+            renderSameAccountCard()
+        }
+    }
+
+    /// 已配对设备行：只写在线／离线，不带上次同步时间；
+    /// 左滑取消配对不变。没配对过就不出行（组里只剩开关＋配对）。
+    private func makeDeviceRows() -> [UIView] {
+        viewModel.pairedDevices.map { device in
+            let name = device.peerDeviceName?.isEmpty == false
+                ? device.peerDeviceName!
+                : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+            let online = viewModel.onlinePeerIDs.contains(device.peerDeviceId)
+            let row = BearyLANDeviceRowView(
+                deviceName: name,
+                detail: NSLocalizedString(
+                    online ? "settings.lan_sync.device_online" : "settings.lan_sync.device_offline",
+                    comment: ""
+                )
+            )
+            row.onReveal = { [weak self, weak row] in
+                guard let self, let row else { return }
+                self.revealedDeviceRow?.hideDelete(animated: true)
+                self.revealedDeviceRow = row
             }
-            renderPairCard()
-        } else if isEnabled {
-            renderStatusCard()
-            renderDevicesCard()
-            if !isSyncing {
-                if accountId != nil && !discoveryCandidates.isEmpty {
-                    renderSameAccountCard()
-                }
-                renderPairCard()
-                renderSyncNowButton()
+            row.onUnpair = { [weak self] in
+                self?.confirmUnpair(device: device)
             }
+            return row
         }
-        updateSyncElapsedTimer(isSyncing: isEnabled && hasPaired && isSyncing && viewModel.isPeerOnline)
     }
 
-    private func renderStepLabel(isEnabled: Bool, hasPaired: Bool, isSyncing _: Bool) {
-        let step: Int?
-        if !isEnabled {
-            step = 1
-        } else if !hasPaired {
-            step = 2
-        } else {
-            // 同步中不显步号（Li 2026-12-20 定：第 4 步不要）。
-            step = nil
-        }
-        guard let step else { return }
-        let label = BearySettingsUI.makeLabel(
-            font: BearyDynamicType.captionFont(), color: BearyColors.gray
-        )
-        label.text = String(
-            format: NSLocalizedString("settings.lan_sync.step_format", comment: ""),
-            step
-        )
-        contentStack.addArrangedSubview(label)
-    }
-
-    private func syncElapsedText() -> String {
-        let seconds = displaySyncStartedAt.map {
-            max(0, Int(Date().timeIntervalSince($0)))
-        } ?? 0
-        return String(
-            format: NSLocalizedString("settings.lan_sync.elapsed_format", comment: ""),
-            seconds
-        )
-    }
-
-    private func updateSyncElapsedTimer(isSyncing: Bool) {
-        guard isSyncing && isPageVisible else {
-            stopSyncElapsedTimer()
-            return
-        }
-        guard syncElapsedTimer == nil else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.syncElapsedLabel?.text = self.syncElapsedText()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        syncElapsedTimer = timer
-    }
-
-    private func stopSyncElapsedTimer() {
-        syncElapsedTimer?.invalidate()
-        syncElapsedTimer = nil
-    }
-
-    private func renderSwitchCard() {
-        // 游客也能用局域网同步（Li 2026-12-08 定）：开关不置灰，说明与登录用户一致。
-        let detail = NSLocalizedString("settings.lan_sync.switch_detail", comment: "")
-        let (switchRow, _) = bearySettingsSwitchContent(
+    private func makeSwitchRow() -> UIView {
+        // 游客也能用局域网同步（Li 2026-12-08 定）：开关不置灰。
+        // 轻版无说明行，只留标题＋开关（预览定版）。
+        bearySettingsSwitchContent(
             title: NSLocalizedString("settings.lan_sync.title", comment: ""),
-            detail: detail,
+            detail: nil,
             isOn: BearyLANSyncEnabled.isEnabled,
             target: self,
             action: #selector(switchChanged(_:))
+        ).row
+    }
+
+    private func makePairRow() -> UIView {
+        bearySettingsTappableRow(
+            content: bearySettingsNavContent(
+                title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
+                detail: nil
+            ),
+            accessibilityLabel: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
+            target: self, action: #selector(pairRowTapped)
         )
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [switchRow]))
-    }
-
-    private func renderStatusCard() {
-        var rows: [UIView] = []
-        let lastLANDate = viewModel.lastLANSyncDate()
-        lastSyncDisplayKey = syncDisplayKey(lastLANDate: lastLANDate)
-        let lastLANText = lastLANDate.map {
-            BearyText.monthDayHourMinuteFormatter.string(from: $0)
-        } ?? BearyLANSyncStatusText.neverSynced()
-        rows.append(BearySettingsUI.makeStatusRow(
-            title: NSLocalizedString("settings.lan_sync.last_lan_sync", comment: ""),
-            detail: lastLANText
-        ).row)
-        // 同步中且对端在线：显真实阶段（正在腿）与已用秒数；
-        // 总量未知不编百分比/篇数，百分比接口接上后 syncingDetail 才带数。
-        if displaySyncState == .syncing && viewModel.isPeerOnline {
-            rows.append(BearySettingsUI.makeFullWidthRow(
-                text: BearyLANSyncStatusText.syncingDetail(progress: viewModel.lanSyncProgress)
-            ))
-            let legTitle = displaySyncingLegTitles.isEmpty
-                ? NSLocalizedString("settings.lan_sync.status_title", comment: "")
-                : displaySyncingLegTitles.joined(separator: "、")
-            let elapsed = BearySettingsUI.makeStatusRow(
-                title: legTitle,
-                detail: syncElapsedText()
-            )
-            syncElapsedLabel = elapsed.detailLabel
-            rows.append(elapsed.row)
-        }
-        // 失败：失败腿 + 重试提示（重试即下面的立即同步，不另起入口）。
-        if displaySyncState == .failed {
-            rows.append(BearySettingsUI.makeFullWidthRow(
-                text: BearyLANSyncStatusText.failureHint(failedLegs: displayFailedLegTitles)
-            ))
-        }
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: NSLocalizedString("settings.lan_sync.status_title", comment: ""),
-            rows: rows
-        ))
-    }
-
-    private func renderDevicesCard() {
-        var rows: [UIView] = []
-        if viewModel.pairedDevices.isEmpty {
-            rows.append(BearySettingsUI.makeFullWidthRow(
-                text: NSLocalizedString("settings.lan_sync.no_devices", comment: "")
-            ))
-        } else {
-            for device in viewModel.pairedDevices {
-                let name = device.peerDeviceName?.isEmpty == false
-                    ? device.peerDeviceName!
-                    : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
-                let lastSync = viewModel.lastSyncDate(peerDeviceId: device.peerDeviceId).map {
-                    BearyText.monthDayHourMinuteFormatter.string(from: $0)
-                }
-                let row = BearyLANDeviceRowView(
-                    deviceName: name,
-                    detail: BearyLANSyncStatusText.deviceDetail(
-                        online: viewModel.onlinePeerIDs.contains(device.peerDeviceId),
-                        lastSync: lastSync
-                    )
-                )
-                row.onReveal = { [weak self, weak row] in
-                    guard let self, let row else { return }
-                    self.revealedDeviceRow?.hideDelete(animated: true)
-                    self.revealedDeviceRow = row
-                }
-                row.onUnpair = { [weak self] in
-                    self?.confirmUnpair(device: device)
-                }
-                rows.append(row)
-            }
-        }
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: NSLocalizedString("settings.lan_sync.devices_title", comment: ""),
-            rows: rows
-        ))
     }
 
     // MARK: - Same-account discovery card
@@ -401,10 +219,10 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
                 rows.append(makeSameAccountRow(candidate: candidate, index: index))
             }
         }
-        contentStack.addArrangedSubview(makeGroupCard(
+        sectionView.addArrangedSubview(BearySettingsUI.makeGroupCard(
             title: NSLocalizedString("settings.lan_sync.same_account_title", comment: ""),
-            rows: rows
-        ))
+            rows: rows, repinCoverButtons: false
+        ).card)
     }
 
     private func makeSameAccountRow(candidate: BearyLANDiscoveryCandidate, index: Int) -> UIView {
@@ -499,9 +317,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             discoveryCandidates = []
             discoveryBusy = false
             connectingCandidateRand = nil
-            if isViewLoaded {
-                render()
-            }
+            render()
         }
     }
 
@@ -562,7 +378,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             // the listener only hears about it here, since its sheet
             // may still be showing a code that no longer matters.
             BearyToast.show(
-                in: self.view,
+                in: hostViewController?.view ?? UIView(),
                 message: NSLocalizedString("settings.lan_sync.same_account_failed", comment: "")
             )
         }
@@ -577,11 +393,11 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         completion: @escaping (Bool) -> Void,
         attempts: Int
     ) {
-        guard isPageVisible, viewIfLoaded?.window != nil else {
+        guard isPageVisible, hostViewController?.viewIfLoaded?.window != nil else {
             completion(false)
             return
         }
-        if presentedViewController != nil {
+        if hostViewController?.presentedViewController != nil {
             // Another sheet is up or dismissing. Wait briefly for it to
             // clear; if it stays, refuse rather than stack sheets.
             guard attempts < 4 else {
@@ -603,7 +419,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             ? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
             : request.peerDeviceName
         BearyConfirmSheet.show(
-            from: self,
+            from: hostViewController ?? UIViewController(),
             title: NSLocalizedString("settings.lan_sync.same_account_confirm_title", comment: ""),
             // 说清确认后开始同步的路径与剩余确认时间（批3 6E）：
             // 剩余秒数按弹窗出现时算（重试等 sheet 清空的几拍也
@@ -642,7 +458,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             render()
             if isInitiator {
                 BearyToast.show(
-                    in: view,
+                    in: hostViewController?.view ?? UIView(),
                     message: NSLocalizedString(
                         "settings.lan_sync.same_account_already_paired", comment: ""
                     )
@@ -652,7 +468,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             render()
             if isInitiator {
                 BearyToast.show(
-                    in: view,
+                    in: hostViewController?.view ?? UIView(),
                     message: NSLocalizedString("settings.lan_sync.same_account_failed", comment: "")
                 )
             }
@@ -667,9 +483,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         let name = result.peerDeviceName?.isEmpty == false
             ? result.peerDeviceName!
             : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
-        guard isPageVisible, viewIfLoaded?.window != nil else {
+        guard isPageVisible, hostViewController?.viewIfLoaded?.window != nil else {
             BearyToast.show(
-                in: view,
+                in: hostViewController?.view ?? UIView(),
                 message: String(
                     format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
                     name
@@ -677,10 +493,10 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             )
             return
         }
-        if presentedViewController != nil {
+        if hostViewController?.presentedViewController != nil {
             guard attempts < 4 else {
                 BearyToast.show(
-                    in: view,
+                    in: hostViewController?.view ?? UIView(),
                     message: String(
                         format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
                         name
@@ -694,7 +510,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             return
         }
         BearyConfirmSheet.show(
-            from: self,
+            from: hostViewController ?? UIViewController(),
             title: NSLocalizedString("settings.lan_sync.same_account_auto_sync_title", comment: ""),
             message: String(
                 format: NSLocalizedString(
@@ -726,51 +542,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         )
     }
 
-    private func renderPairCard() {
-        let pairRow = bearySettingsTappableRow(
-            content: bearySettingsNavContent(
-                title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
-                detail: nil
-            ),
-            accessibilityLabel: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
-            target: self, action: #selector(pairRowTapped)
-        )
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [pairRow]))
-    }
-
-    private func renderSyncNowButton() {
-        let syncButton = BearyButton.sheetPrimary()
-        syncButton.translatesAutoresizingMaskIntoConstraints = false
-        syncButton.setTitle(
-            NSLocalizedString("settings.lan_sync.sync_now", comment: ""),
-            for: .normal
-        )
-        syncButton.addTarget(self, action: #selector(syncNowTapped), for: .touchUpInside)
-        syncButton.bearyAddPressFeedback()
-        // 只有对端在线且不在同步中时可点：没连上时点它也不会走 LAN，
-        // 同步中连点只会重复报“正在同步”，都置灰并在下方说明原因。
-        let isSyncing = displaySyncState == .syncing
-        let canSync = BearyLANSyncEnabled.isEnabled && viewModel.isPeerOnline && !isSyncing
-        syncButton.setEnabledVisual(canSync)
-        syncButton.heightAnchor.constraint(greaterThanOrEqualToConstant: syncButton.style.height).isActive = true
-        contentStack.addArrangedSubview(syncButton)
-        if !canSync {
-            let reasonKey: String
-            if isSyncing {
-                reasonKey = "settings.lan_sync.syncing"
-            } else if !BearyLANSyncEnabled.isEnabled {
-                reasonKey = "settings.lan_sync.sync_now_switch_off_hint"
-            } else {
-                reasonKey = "settings.lan_sync.sync_now_offline_hint"
-            }
-            contentStack.addArrangedSubview(BearySettingsUI.makeFullWidthRow(
-                text: NSLocalizedString(reasonKey, comment: "")
-            ))
-        }
-    }
-
-    // 行小件走 BearySettingsUI.makeStatusRow / makeFullWidthRow（审查批3 G组 96）。
-
     // MARK: - 动作
 
     @objc private func switchChanged(_ sender: UISwitch) {
@@ -784,18 +555,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         render()
     }
 
-    @objc private func syncNowTapped() {
-        guard BearyLANSyncEnabled.isEnabled, displaySyncState != .syncing, viewModel.isPeerOnline else { return }
-        viewModel.syncNow()
-        BearyToast.show(
-            in: view,
-            message: NSLocalizedString("settings.lan_sync.sync_started", comment: "")
-        )
-    }
-
     @objc private func pairRowTapped() {
         BearyConfirmSheet.show(
-            from: self,
+            from: hostViewController ?? UIViewController(),
             title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
             message: NSLocalizedString("settings.lan_sync.pair_choice_message", comment: ""),
             actions: [
@@ -821,7 +583,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         viewModel.startDisplaying()
         guard case .showingCode = viewModel.flow else {
             BearyToast.show(
-                in: view,
+                in: hostViewController?.view ?? UIView(),
                 message: NSLocalizedString("settings.lan_sync.pair_failed_hint", comment: "")
             )
             return
@@ -859,7 +621,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
                     ? "settings.lan_sync.paired_with"
                     : "settings.lan_sync.paired_switch_off"
                 BearyToast.show(
-                    in: self.view,
+                    in: hostViewController?.view ?? UIView(),
                     message: String(
                         format: NSLocalizedString(pairedKey, comment: ""),
                         name
@@ -867,18 +629,18 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
                 )
             case .expired:
                 BearyToast.show(
-                    in: self.view,
+                    in: hostViewController?.view ?? UIView(),
                     message: NSLocalizedString("settings.lan_sync.code_expired", comment: "")
                 )
             case .voided:
                 BearyToast.show(
-                    in: self.view,
+                    in: hostViewController?.view ?? UIView(),
                     message: NSLocalizedString("settings.lan_sync.code_voided", comment: "")
                 )
             }
             self.render()
         }
-        BearySystemSheet.present(sheet, from: self)
+        if let hostViewController { BearySystemSheet.present(sheet, from: hostViewController) }
     }
 
     private func confirmUnpair(device: BearyLANPairedDevice) {
@@ -886,7 +648,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             ? device.peerDeviceName!
             : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
         BearyConfirmSheet.show(
-            from: self,
+            from: hostViewController ?? UIViewController(),
             title: String(
                 format: NSLocalizedString("settings.lan_sync.unpair_title", comment: ""),
                 name
@@ -900,7 +662,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
                         self?.viewModel.unpair(peerDeviceId: device.peerDeviceId)
                         guard let self else { return }
                         BearyToast.show(
-                            in: self.view,
+                            in: hostViewController?.view ?? UIView(),
                             message: NSLocalizedString("settings.lan_sync.unpaired", comment: "")
                         )
                     }
