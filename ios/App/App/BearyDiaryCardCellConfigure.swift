@@ -158,8 +158,8 @@ extension BearyDiaryCardCell {
         }
         profileDisabled = interactionDisabled
         self.isExpanded = isExpanded
-        let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-        nameLabel.text = authorNameValue
+        // 作者行删整行（第 12 项）：profile 也不写作者名、不加载头像
+        // （build 期已藏头像与名字、头行左缘钉 16）；只留时间行。
         // 我的页时间走绝对口径（2026-11-30 Li 定：一律“/”绝对日期；
         // 有效公开取发布时间，否则取创建时间；见 BearyVisibilityText.diaryAbsoluteTimeString）。
         // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
@@ -171,26 +171,6 @@ extension BearyDiaryCardCell {
             timeLabel.text = nil
         }
         refreshMoreAccessibility()
-        // 本人已选黄脸：动态层盖静态图播（Li 2026-12-18）。
-        if BearyAvatarLocal.isOwnEntry(entry), let slug = BearyAvatarLocal.ownDoodlesSlug() {
-            avatarInitialLabel.isHidden = true
-            avatarRetryButton.isHidden = true
-            avatarRetryButton.retryURL = nil
-            avatarImageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
-            animatedAvatarView.configure(slug: slug)
-        } else if let avatarURLValue = BearyAvatarLocal.entryAvatarURL(entry: entry) {
-            animatedAvatarView.configure(slug: nil)
-            avatarInitialLabel.isHidden = true
-            // 合并后补齐：头像失败也有 Feed 口径重试钮（原个人主页只走普通加载，无重试）。
-            bearyFeedLoadImage(into: avatarImageView, url: avatarURLValue, retryButton: avatarRetryButton, downsampleToWidth: 40 * UIScreen.main.scale)
-        } else {
-            animatedAvatarView.configure(slug: nil)
-            avatarImageView.bearySetImage(url: nil)
-            avatarRetryButton.isHidden = true
-            avatarRetryButton.retryURL = nil
-            avatarInitialLabel.isHidden = false
-            avatarInitialLabel.text = String(authorNameValue.prefix(1)).uppercased()
-        }
         // iCity @ 标签：有 mentionedName 即显“@名”，无则隐藏。
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             recipientRow.isHidden = false

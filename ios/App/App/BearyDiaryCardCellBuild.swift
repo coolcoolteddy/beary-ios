@@ -134,22 +134,21 @@ extension BearyDiaryCardCell {
         if headerStackTrailingConstraint == nil {
             headerStackTrailingConstraint = headerStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16)
         }
-        // 2026-12-10 昵称行清理：feed（日记本/标签列表）无头像昵称行——
+        // 作者行删整行（第 12 项）：feed 与 profile 都无头像昵称行——
         // 头像、作者名一次藏掉（cardMode 实例内不变，build 期一次定死即可）；
-        // 头行左缘改钉内容左缘 16，正文栈随头行左缘同移；profile 一字不动。
+        // 头行左缘改钉内容左缘 16，正文栈随头行左缘同移。时间、锁图标、
+        // ••• 仍在头行（删的是作者行，不是时间行）。
         // 约束按既有口径做 nil 守卫（build 只在 init 走一次，防重复建）。
-        if cardMode == .feed {
-            avatarContainer.isHidden = true
-            nameLabel.isHidden = true
-        }
+        avatarContainer.isHidden = true
+        nameLabel.isHidden = true
         if headerStackLeadingAvatarConstraint == nil {
             headerStackLeadingAvatarConstraint = headerStack.leadingAnchor.constraint(equalTo: avatarContainer.trailingAnchor, constant: 12)
         }
         if headerStackLeadingNoAvatarConstraint == nil {
             headerStackLeadingNoAvatarConstraint = headerStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16)
         }
-        headerStackLeadingAvatarConstraint?.isActive = (cardMode != .feed)
-        headerStackLeadingNoAvatarConstraint?.isActive = (cardMode == .feed)
+        headerStackLeadingAvatarConstraint?.isActive = false
+        headerStackLeadingNoAvatarConstraint?.isActive = true
         // 正文栈顶（2026-11-05 日记布局统一）：取头像底与头行底较大者 + 间距。
         // 初始间距按无标题 14 取，configure 经 updateDiaryStackSpacing 按标题显隐重定；
         // 两条 required ≥ 定下限，999 的 = 把栈顶拉回头行底 + 间距（头像更高时该条自动断开）。

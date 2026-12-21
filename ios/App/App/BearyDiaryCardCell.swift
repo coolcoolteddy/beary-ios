@@ -1224,12 +1224,11 @@ extension BearyDiaryCardCell {
         ).height
     }
 
-    /// 卡片行高估算（首页/个人页共用）。正文列宽按约束取：profile 左 68
-    /// （16 边距 + 头像 40 + 12 间距）、右 16；feed 无头像昵称行、左 16，
-    /// 列宽 tableWidth − 32；行距与卡片一致（lineSpacing 口径）。
+    /// 卡片行高估算（首页/个人页共用）。作者行删整行后两模式同口径：
+    /// 无头像昵称行、左 16，列宽 tableWidth − 32；行距与卡片一致
+    /// （lineSpacing 口径）。
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
-        let isFeed = (mode == .feed)
-        let contentWidth = max(0, tableWidth - (isFeed ? 32 : 84))
+        let contentWidth = max(0, tableWidth - 32)
         let text = entry.content ?? ""
         // 正文字号 16pt 与仅表情放大（×2）叠加，
         // 与显示（currentBodyFontSize 同口径）同字号量。
@@ -1258,9 +1257,8 @@ extension BearyDiaryCardCell {
 
         var height: CGFloat = (mode == .profile && firstRow) ? 30 : 16  // 顶距（个人页首卡 30）
         if mode == .profile && entry.isPinned { height += BearyDynamicType.captionSemiboldFont().lineHeight + 10 } // 置顶行行高 + 间距 10
-        // 2026-12-10 昵称行清理：feed 无头像昵称行，头行只剩时间行
-        // （secondaryFont 单行）；profile 仍为头像 40。
-        height += isFeed ? BearyDynamicType.secondaryFont().lineHeight : 40
+        // 作者行删整行：两模式头行只剩时间行（secondaryFont 单行）。
+        height += BearyDynamicType.secondaryFont().lineHeight
         if (entry.mentionedName ?? "").isEmpty == false { height += 21 } // @ 行 17 + 间距 4
         height += 12   // 头行→正文（2026-12-10 Li 定，时间线同款）
         if hasTitle { height += 20 + 6 }                                 // 标题行 + 间距
