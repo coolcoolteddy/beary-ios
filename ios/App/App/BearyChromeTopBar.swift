@@ -512,6 +512,18 @@ extension BearyChromeViewController {
         seam.isHidden = true
         seam.alpha = 0
         seam.isUserInteractionEnabled = false
+        // 失败小字点按重试（Li 2026-12-21 定）：平时同步条不点按
+        // 不变，只有失败收成小字后这一态可点；触摸开关统一走
+        // updateSyncSeamInteractivity 按当前态现算，不散写。
+        seam.onRetryTap = { [weak self] in
+            guard let self, let seam = self.syncSeamView,
+                  seam.currentKind == .failed, seam.isCompact else { return }
+            // 点按即先关触摸防连点叠发；手动重试是新一轮尝试，
+            // 自动重试预算重置与下拉同口径。
+            seam.isUserInteractionEnabled = false
+            self.syncSeamFailedAutoRetried = false
+            BearyEntrySync.shared.syncNow()
+        }
         // 高度只认 intrinsic（随字号长）：槽位／裁剪容器的等高
         // 约束都从它派生，不许反过来把缝线拉长或压扁。
         seam.setContentHuggingPriority(.required, for: .vertical)
@@ -648,8 +660,34 @@ extension BearyChromeViewController {
         seam.contentScrollDelta = delta
         let onContentTop = delta < syncSeamCurrentHeight
         let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
-        seam.isUserInteractionEnabled = false
+        updateSyncSeamInteractivity()
         seam.accessibilityElementsHidden = !seamUsable
+    }
+
+    /// 同步条触摸单一收口（Li 2026-12-21）：平时不点按，只有
+    /// 失败收成小字、且在内容顶端、顶栏未收起、非下拉中时可点
+    /// 重试；其余态恒关。所有改显隐／形态／滚动／顶栏进度的
+    /// 路径都调这里现算，不再各处写死 false 互相覆盖。
+    func updateSyncSeamInteractivity() {
+        guard let seam = syncSeamView else { return }
+        let tappable = syncSeamWantsVisible && !syncSeamPullActive
+            && seam.currentKind == .failed && seam.isCompact
+            && chromeTopHideProgress < 0.5
+            && seam.contentScrollDelta < syncSeamCurrentHeight
+            && !seam.isHidden
+        seam.isUserInteractionEnabled = tappable
+        if tappable {
+            seam.accessibilityTraits = .button
+            seam.accessibilityHint = NSLocalizedString(
+                "diary.image.accessibility_hint_retry", comment: "")
+        } else {
+            // 不可点一律清重试 hint（防失败态残留到同步中／已同步）；
+            // traits 只收失败态，其余态归 show 的 switch 现算。
+            seam.accessibilityHint = nil
+            if seam.currentKind == .failed {
+                seam.accessibilityTraits = .staticText
+            }
+        }
     }
 
     /// 同步态广播：只认当前展示账号（登录号或游客桶）那条，
@@ -1033,6 +1071,8 @@ extension BearyChromeViewController {
             seam.accessibilityTraits = .staticText
         case .failed:
             seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
+            // 小字态可点重试，traits 由 updateSyncSeamInteractivity
+            // 在 configure 落定后按 compact 现算；此处先落静态。
             seam.accessibilityTraits = .staticText
         }
         // 状态跃迁播报：同步中→已同步、进入失败各播一次，同态重复不播。
@@ -1046,11 +1086,11 @@ extension BearyChromeViewController {
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
         let onContentTop = seam.contentScrollDelta < syncSeamCurrentHeight
-        seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = !(chromeTopHideProgress < 0.5 && onContentTop)
         let target: CGFloat = 1 - chromeTopHideProgress
         if wasVisible, seam.matches(kind: kind, text: text, compact: compact),
            seam.alpha == target {
+            updateSyncSeamInteractivity()
             return
         }
         if wasVisible, headerVisible, !UIAccessibility.isReduceMotionEnabled {
@@ -1058,6 +1098,19 @@ extension BearyChromeViewController {
             // 淡回（morphConfigure），不生成快照视图冒充过渡；
             // alpha 本体不动（模型值已是 1）。
             seam.morphConfigure(kind: kind, text: text, showsDot: showsDot, compact: compact)
+            // morph 换字在动画回调里才 configure，compact 终值
+            // 尚未落；先按目标形态预判触摸，回调落定后同值。
+            seam.isUserInteractionEnabled = kind == .failed && compact
+                && chromeTopHideProgress < 0.5 && onContentTop && !syncSeamPullActive
+            if kind == .failed && compact {
+                seam.accessibilityTraits = .button
+                seam.accessibilityHint = NSLocalizedString(
+                    "diary.image.accessibility_hint_retry", comment: "")
+            } else {
+                // morph 不走收口函数：非失败小字在此清重试 hint，
+                // traits 已由上方 switch 按目标态落定。
+                seam.accessibilityHint = nil
+            }
             if kind == .failed, !wasFailed { seam.shake() }
             if seam.alpha != target {
                 UIView.animate(withDuration: BearySyncSeamTiming.fade, delay: 0,
@@ -1068,6 +1121,7 @@ extension BearyChromeViewController {
             return
         }
         seam.configure(kind: kind, text: text, showsDot: showsDot, compact: compact)
+        updateSyncSeamInteractivity()
         if kind == .failed, !wasFailed { seam.shake() }
         if UIAccessibility.isReduceMotionEnabled {
             seam.alpha = target
@@ -1094,7 +1148,7 @@ extension BearyChromeViewController {
         setSyncSeamSlotVisible(false)
         // 不浮层占位收回（Li 2026-12-21）：内容随淡出收回。
         timelineVC?.setSyncSeamReserved(false)
-        seam.isUserInteractionEnabled = false
+        updateSyncSeamInteractivity()
         seam.accessibilityElementsHidden = true
         if UIAccessibility.isReduceMotionEnabled || seam.isHidden {
             seam.alpha = 0
@@ -1588,9 +1642,9 @@ extension BearyChromeViewController {
                 seam.alpha = 1 - topProgress
                 let usable = topProgress < 0.5
                     && seam.contentScrollDelta < self.syncSeamCurrentHeight
-                // 不点按（Li 2026-12-21）：收起进度落位也不开触摸，
-                // 只管读屏可用性。
-                seam.isUserInteractionEnabled = false
+                // 平时不点按；失败小字在顶栏展开时可点重试，
+                // 收起进度过半即关（收口函数现算）。
+                self.updateSyncSeamInteractivity()
                 seam.accessibilityElementsHidden = !usable
             }
             self.timelineVC?.applyStickyChromeProgress(topProgress)
@@ -1916,6 +1970,9 @@ final class BearySyncSeamView: UIView {
     /// 收小字形态（Li 2026-12-21）：待同步／失败显一阵后
     /// 去线去衬底只留小字，占位不变。
     private(set) var isCompact = false
+    /// 失败小字点按重试回调（宿主接线；其余态触摸恒关，
+    /// 本回调不会被触发）。
+    var onRetryTap: (() -> Void)?
     private let label = UILabel()
     /// 衬底渐变：占位区内衬底，字线不叠
     /// 在图片／卡片上（Li 2026-12-16 深色截图：橙线压图、
@@ -2017,6 +2074,31 @@ final class BearySyncSeamView: UIView {
         setNeedsLayout()
     }
 
+    @objc private func retryTapped() {
+        guard currentKind == .failed, isCompact,
+              isUserInteractionEnabled else { return }
+        onRetryTap?()
+    }
+
+    /// 读屏激活与点按同门：只有失败小字可重试。
+    override func accessibilityActivate() -> Bool {
+        guard currentKind == .failed, isCompact,
+              isUserInteractionEnabled else { return false }
+        onRetryTap?()
+        return true
+    }
+
+    /// 失败小字命中区扩到 44pt 高（视觉不变），其余态不扩、
+    /// 触摸本就恒关。
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard currentKind == .failed, isCompact else {
+            return super.point(inside: point, with: event)
+        }
+        let expanded = bounds.insetBy(
+            dx: 0, dy: -max(0, (44 - bounds.height) / 2))
+        return expanded.contains(point)
+    }
+
     /// 同一组件换字（Li 2026-12-18）：字淡下、原地换字、
     /// 淡回，线色/线型随 configure 同帧切；不生成快照视图。
     /// 连换字只认最后一代，旧 completion 不回滚文案。
@@ -2064,6 +2146,10 @@ final class BearySyncSeamView: UIView {
         layer.addSublayer(backdrop)
         isAccessibilityElement = true
         accessibilityTraits = .staticText
+        let retryTap = UITapGestureRecognizer(
+            target: self, action: #selector(retryTapped))
+        retryTap.cancelsTouchesInView = false
+        addGestureRecognizer(retryTap)
         // 11pt semibold scaled 跟系统字号（批3 1F）、字距 .02em、单行。
         label.font = BearyDynamicType.syncSeamFont()
         label.adjustsFontForContentSizeCategory = true

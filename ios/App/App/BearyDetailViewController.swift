@@ -668,12 +668,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 在撤销窗口后外发（work item 不持有本页）。
     }
 
-    /// 顶栏日期标题绑打开进度（2026-12-20 Li 定：B 幅度 10pt、方向
-    /// 升起配下沉）：p 为关闭进度（0 落位→1 关闭），打开程度 q=1-p，
-    /// alpha=q、translateY=10pt×p。打开从下升起渐显，右滑返回下沉
-    /// 渐隐，同一条路反向；由转场控制器在进／退场动画块内设终值、
-    /// 拖动中直写当前值（见 BearyEdgeDismissController.onApplyTitleProgress），
-    /// 不再自播定长动画。减动效直接终态。返回钮与 ••• 不同绑。
+    /// 顶栏日期标题绑打开进度（Li 2026-12-21 复合动效减一层：
+    /// 去标题上升，只留 alpha）：p 为关闭进度（0 落位→1 关闭），
+    /// alpha=1-p。打开渐显，右滑返回渐隐，同一条路反向；由转场
+    /// 控制器在进／退场动画块内设终值、拖动中直写当前值（见
+    /// BearyEdgeDismissController.onApplyTitleProgress），不再自播
+    /// 定长动画。transform 不再写位移（只清旧残留）。减动效直接
+    /// 终态。返回钮与 ••• 不同绑。
     func applyTitleProgress(_ p: CGFloat) {
         if UIAccessibility.isReduceMotionEnabled {
             topCenterLabel.alpha = 1
@@ -682,18 +683,18 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
         let clamped = p.clampedToUnit
         topCenterLabel.alpha = 1 - clamped
-        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: 10 * clamped)
+        topCenterLabel.transform = .identity
     }
 
-    /// 复位弹簧未跑完又开拖：先把标题呈现值（alpha／位移）冻结写回
-    /// 模型再摘动画，防跳回模型终值闪现；随后控制器按基线进度直写。
+    /// 复位弹簧未跑完又开拖：先把标题呈现 alpha 冻结写回模型
+    /// 再摘动画，防跳回模型终值闪现；随后控制器按基线进度直写。
+    /// 标题已去上升，transform 只清残留不冻结位移。
     func freezeTitleProgress() {
         guard let presentation = topCenterLabel.layer.presentation() else { return }
         let alpha = presentation.opacity
-        let ty = presentation.transform.m42
         topCenterLabel.layer.removeAllAnimations()
         topCenterLabel.alpha = CGFloat(alpha)
-        topCenterLabel.transform = CGAffineTransform(translationX: 0, y: ty)
+        topCenterLabel.transform = .identity
     }
 
     override func viewWillAppear(_ animated: Bool) {

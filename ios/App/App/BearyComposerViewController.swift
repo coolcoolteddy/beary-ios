@@ -357,11 +357,60 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var onCloseRequest: (() -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时
+        // 先 endEditing，等键盘动画落定再走原关页动作，页面与
+        // 键盘不一起退场打架。草稿保存／发布快照在此之前已
+        // 完成（onCancelled 在保存成功后才调），延迟不丢内容。
+        dismissKeyboardThenClose({ [weak self] in
+            guard let self else { completion?(); return }
+            self.performDismiss(animated: flag, completion: completion)
+        }, coalescedCompletion: completion)
+    }
+
+    /// 原关页动作（非覆写）：super 不能写在显式 self 闭包内，
+    /// 先收键盘的延迟闭包统一经这里落关页，不再嵌 super。
+    func performDismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         if let onCloseRequest = onCloseRequest {
             onCloseRequest()
             completion?()
         } else {
             super.dismiss(animated: flag, completion: completion)
+        }
+    }
+
+    /// 关页统一入口：键盘可见且非减动效时先收键盘、延迟一个
+    /// 键盘动画时长再执行 close；否则直关。已排队时关页动作
+    /// 只执行首个（防重复关），后到 dismiss 的 completion
+    /// 合并到首个关页后回调，不被吞。
+    func dismissKeyboardThenClose(
+        _ close: @escaping () -> Void,
+        coalescedCompletion: (() -> Void)? = nil
+    ) {
+        // 先查排队再查键盘：排队期间键盘已收时后到 dismiss
+        // 也只合并 completion，不绕过排队重复关页。
+        if closeAfterKeyboardScheduled {
+            if let coalescedCompletion {
+                closeAfterKeyboardCompletions.append(coalescedCompletion)
+            }
+            return
+        }
+        guard keyboardVisible, currentKeyboardHeight > 0,
+              !UIAccessibility.isReduceMotionEnabled else {
+            close()
+            return
+        }
+        closeAfterKeyboardScheduled = true
+        view.endEditing(true)
+        let delay = min(max(lastKeyboardAnimationDuration, 0.1), 0.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            // close 执行期间标志保持置位：close 内嵌套 dismiss
+            // 只合并 completion，不重复关、不二次排队；执行完
+            // 再清标志与合并表并回调。
+            close()
+            let completions = self?.closeAfterKeyboardCompletions ?? []
+            self?.closeAfterKeyboardCompletions = []
+            self?.closeAfterKeyboardScheduled = false
+            completions.forEach { $0() }
         }
     }
 
@@ -1106,6 +1155,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 键盘可见跟踪（帧变化通知不重复保存，避免覆盖弹出时刻的原位）。
     var keyboardSavedContentOffset: CGPoint?
     var keyboardVisible = false
+    /// 最近一次键盘动画时长（通知给出）：关页先收键盘时按它
+    /// 等键盘落定再关，不写死猜测值；无通知时缺省 0.25。
+    var lastKeyboardAnimationDuration: TimeInterval = 0.25
+    /// 关页已排队等键盘收起：防连点／多路 dismiss 重复排队。
+    var closeAfterKeyboardScheduled = false
+    /// 排队期间后到 dismiss 合并的 completion（首个关页后回调）。
+    var closeAfterKeyboardCompletions: [() -> Void] = []
     /// 2026-10-31 上滑闪回修：键盘动画在途标志与已落定高度。
     /// WillShow 与 WillChangeFrame 会对同一次键盘出现各发一次，若两次都跑
     /// applyKeyboard＋完成回调的瞬时修正，就会先滑后闪回；同一高度重复到
@@ -1552,8 +1608,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 把工具栏底锚从键盘顶换成自身 safeArea 底＋当前偏移常量，
     /// 无动画落位——工具栏在页内原位不动、随整页右移，键盘独自
     /// 下滑，不再右滑×下滑走斜线（旧 B 修法 alongside 动画下滑
-    /// 正是斜线来源）。不先收键盘等落位，避免多一段等待。
-    /// 无键盘时偏移为 0，换锚无可见变化。退场取消回页时
+    /// 正是斜线来源）。正常关页先收键盘再关（dismiss 重写），
+    /// 到这里键盘已收、偏移约 0；冻结只兜底不经先收键盘的
+    /// 关页路。无键盘时偏移为 0，换锚无可见变化。退场取消回页时
     /// viewWillAppear 换回键盘锚、常量归零。
     func reanchorToolbarForDismiss() {
         guard !toolbarReanchoredForDismiss else { return }

@@ -1558,12 +1558,12 @@ final class BearyTimelineCell: UITableViewCell {
             add(key: "body", view: contentLabel, makeFlyView: { clone })
         }
         // 图片逐张飞（横列／轮播档）。图条可见区外的图不飞。
-        // 九宫格档整片网格作一个元素飞（快照交叉淡化），与另两档一致，
-        // 不再只有标题正文飞、网格随页硬切。
+        // 九宫格档不逐格飞（Li 2026-12-21）：整格组作元数据项
+        // 淡出兜底，详情端同 key 淡入，不随页硬出现。
         if !inlineGridView.isHidden {
-            let snapshot = bearySharedSnapshot(of: inlineGridView)
-            add(key: "image-grid", view: inlineGridView, makeFlyView: { snapshot })
-        } else {
+            addSnapshot(key: "grid", view: inlineGridView)
+        }
+        if inlineGridView.isHidden {
             let stripVisible = thumbsScrollView.convert(thumbsScrollView.bounds, to: nil)
             for (index, thumb) in thumbImageViews.enumerated() {
                 guard let image = thumb.image else { continue }
