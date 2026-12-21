@@ -395,9 +395,11 @@ final class BearyCalendarDayButton: UIButton {
         festivalBadgeBackdrop.isUserInteractionEnabled = false
         festivalBadgeBackdrop.isAccessibilityElement = false
         festivalBadgeBackdrop.accessibilityElementsHidden = true
+        // 角标与垫底圆恒在数字之下：垫底圆是不透明底色，压在数字上会把
+        // 两位数右位盖掉（151 真机 12/25 的 5 被圣诞树角标挡住）。
+        addSubview(festivalBadgeBackdrop)
         addSubview(numberLabel)
         addSubview(markView)
-        addSubview(festivalBadgeBackdrop)
         NSLayoutConstraint.activate([
             numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1), // beary-lint: allow
             numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -462,7 +464,9 @@ final class BearyCalendarDayButton: UIButton {
         let size = min(24, max(18, bounds.width * 0.38))
         let circleRadius = min(numberLabel.bounds.width, numberLabel.bounds.height) / 2
         // 钳制含垫底圆外扩的 1.5pt：首尾格背景边不被视口裁、顶行不探上一行。
-        var centerX = numberLabel.frame.midX + circleRadius * 0.7071
+        // 中心锚数字圆右缘（不是 45° 点）：45° 落点让 20pt 角标整块压回
+        // 数字区；右缘落点把角标推到格右上，数字区只剩边缘相切。
+        var centerX = numberLabel.frame.midX + circleRadius
         centerX = min(centerX, bounds.width - size / 2 - 1.5)
         centerX = max(centerX, size / 2 + 1.5)
         badgeView.frame = CGRect(x: centerX - size / 2, y: 1.5, width: size, height: size)
@@ -575,7 +579,7 @@ final class BearyCalendarDayButton: UIButton {
             badgeView.isUserInteractionEnabled = false
             badgeView.isAccessibilityElement = false
             badgeView.accessibilityElementsHidden = true
-            addSubview(badgeView)
+            insertSubview(badgeView, belowSubview: numberLabel)
             festivalBadgeView = badgeView
         }
         setNeedsLayout()
