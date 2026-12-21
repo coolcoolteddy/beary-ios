@@ -121,7 +121,7 @@ extension BearyEditProfileViewController {
         guard let year = parts.year, let month = parts.month else { return }
         joinedValueLabel.text = String(
             format: NSLocalizedString("editprofile.joined_value", comment: ""),
-            locale: Locale.current, year, month)
+            locale: BearyLocalizedDate.locale, year, month)
         joinedRowWrap?.isHidden = false
         joinedSeparatorView?.isHidden = false
     }

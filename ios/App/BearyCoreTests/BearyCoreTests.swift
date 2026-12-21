@@ -1842,3 +1842,30 @@ final class BearyInvalidValueHelperTests: XCTestCase {
         XCTAssertEqual(Int64(1_700_000_000).normalizedMsFromSecondsIfNeeded, 1_700_000_000_000)
     }
 }
+
+/// 第18项语言解析：默认跟系统、中文取中文、其余兜底英文；
+/// 强制档优先于系统。
+final class BearyLanguageResolverTests: XCTestCase {
+    func testSystemChineseAndEnglish() {
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: nil, preferredLanguages: ["zh-Hans-CN"]), "zh-Hans")
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: "system", preferredLanguages: ["zh-Hant-TW"]), "zh-Hant")
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: nil, preferredLanguages: ["en-US"]), "en")
+    }
+
+    func testSystemOtherLanguageFallsBackToEnglish() {
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: nil, preferredLanguages: ["fr-FR"]), "en")
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: nil, preferredLanguages: []), "en")
+    }
+
+    func testForcedModeWins() {
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: "zh-Hans", preferredLanguages: ["en-US"]), "zh-Hans")
+        XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
+            modeRawValue: "en", preferredLanguages: ["zh-Hans-CN"]), "en")
+    }
+}
