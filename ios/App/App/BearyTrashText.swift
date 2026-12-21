@@ -78,7 +78,14 @@ enum TrashText {
             // 保留期免费 30 天、Plus 90 天（2026-12-11 Li 定）。
             let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
                 ? BearyPlusGate.plusTrashRetentionDays : BearyPlusGate.freeTrashRetentionDays
-            let remainingDays = ceil((Double(deletedAt) + Double(retentionDays) * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
+            // D24：未来删除时间按现在计，还剩天数不超完整保留期；
+            // 先粘性钳制，起点至多滑容差一天不无限滑。
+            let clampedDeletedAt = BearyClockClamp.clampMs(
+                Int64(deletedAt), kind: "trash", id: trashValue.id,
+                field: "deletedAt")
+            let startMs = Double(BearyClockClamp.retentionStartMs(
+                deletedAtMs: clampedDeletedAt, nowMs: Int64(nowMs)))
+            let remainingDays = ceil((startMs + Double(retentionDays) * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
             return max(0, Int(remainingDays))
         }()
         let daysPart: String

@@ -1399,3 +1399,153 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), futureData)
     }
 }
+
+// MARK: - D24 设备时钟快一年：入库钳制与保留期
+
+final class BearyClockClampTests: XCTestCase {
+    private let testAccountId = 987654322
+    private let dayMs: Int64 = 24 * 60 * 60 * 1000
+
+    override func setUp() {
+        super.setUp()
+        BearyClockClamp.resetForTests()
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        UserDefaults.standard.removeObject(
+            forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
+        UserDefaults.standard.removeObject(
+            forKey: BearyBookmarkSyncStore.removedKey(
+                accountId: testAccountId))
+    }
+
+    override func tearDown() {
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        BearyClockClamp.resetForTests()
+        super.tearDown()
+    }
+
+    func testFutureYearClampsToNowPlusToleranceAndRecordsOriginal() {
+        let now: Int64 = 1_800_000_000_000
+        let future = now + 365 * dayMs
+        let clamped = BearyClockClamp.clampMs(
+            future, kind: "entry", id: "e-future",
+            field: "updatedAt", nowMs: now)
+        XCTAssertEqual(clamped, now + BearyClockClamp.toleranceMs)
+        XCTAssertEqual(
+            BearyClockClamp.recordedOriginalMs(
+                kind: "entry", id: "e-future", field: "updatedAt"),
+            future)
+    }
+
+    func testSameOriginalReingestedDoesNotSlideForward() {
+        let now: Int64 = 1_800_000_000_000
+        let future = now + 365 * dayMs
+        let first = BearyClockClamp.clampMs(
+            future, kind: "entry", id: "e-sticky",
+            field: "updatedAt", nowMs: now)
+        // 三天后再拉到同一原始值：回首次钳后值，不随 now 滑动，
+        // 容差过后的本机真实编辑才追得上。
+        let again = BearyClockClamp.clampMs(
+            future, kind: "entry", id: "e-sticky",
+            field: "updatedAt", nowMs: now + 3 * dayMs)
+        XCTAssertEqual(again, first)
+        XCTAssertLessThan(again, now + 3 * dayMs)
+        // 本机时间追近原始值、落入容差内时也不跳回原始值。
+        let nearOriginal = BearyClockClamp.clampMs(
+            future, kind: "entry", id: "e-sticky",
+            field: "updatedAt", nowMs: future - dayMs / 2)
+        XCTAssertEqual(nearOriginal, first)
+    }
+
+    func testWithinToleranceAndPastUnchanged() {
+        let now: Int64 = 1_800_000_000_000
+        XCTAssertEqual(
+            BearyClockClamp.clampMs(
+                now + dayMs - 1, kind: "entry", id: "e-soon",
+                field: "createdAt", nowMs: now),
+            now + dayMs - 1)
+        XCTAssertEqual(
+            BearyClockClamp.clampMs(
+                now - 365 * dayMs, kind: "entry", id: "e-past",
+                field: "createdAt", nowMs: now),
+            now - 365 * dayMs)
+        XCTAssertNil(BearyClockClamp.recordedOriginalMs(
+            kind: "entry", id: "e-soon", field: "createdAt"))
+    }
+
+    func testRetentionStartTreatsFutureDeletedAtAsNow() {
+        let now: Int64 = 1_800_000_000_000
+        XCTAssertEqual(
+            BearyClockClamp.retentionStartMs(
+                deletedAtMs: now + 365 * dayMs, nowMs: now),
+            now)
+        XCTAssertEqual(
+            BearyClockClamp.retentionStartMs(
+                deletedAtMs: now - dayMs, nowMs: now),
+            now - dayMs)
+    }
+
+    func testGroupByDayFutureEntryLandsInClampedDay() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let futureMs = nowMs + 365 * dayMs
+        let entry = BearySyncTestHelpers.makeEntry(
+            id: "e-future-day", createdAtMs: Int(futureMs),
+            updatedAtMs: Int(futureMs))
+        let grouped = BearyEntrySyncStore.groupByDay([entry])
+        XCTAssertEqual(grouped.skippedCount, 0)
+        XCTAssertEqual(grouped.grouped.count, 1)
+        let stored = grouped.grouped.values.first?.first
+        XCTAssertNotNil(stored)
+        XCTAssertLessThanOrEqual(
+            Int64(stored?.createdAt ?? 0),
+            nowMs + BearyClockClamp.toleranceMs + 60_000)
+        let futureDayKey = BearyBeijingDay.dayKey(
+            ofMs: Int(futureMs), tzName: entry.tzName)
+        XCTAssertNotEqual(grouped.grouped.keys.first, futureDayKey)
+    }
+
+    func testFutureBookmarkDoesNotWinForever() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let future = BearyBookmarkSyncRecord(
+            entryId: "e-mark", bookmarkedAt: nowMs + 365 * dayMs,
+            deleted: 0)
+        XCTAssertTrue(BearyBookmarkSyncStore.applyRemote(
+            [future], accountId: testAccountId))
+        let stored = BearyBookmarkSyncStore.allRecords(
+            accountId: testAccountId).first
+        XCTAssertNotNil(stored)
+        XCTAssertLessThanOrEqual(
+            stored?.bookmarkedAt ?? 0,
+            nowMs + BearyClockClamp.toleranceMs + 60_000)
+        // 容差过后的真实取消收藏（时间戳大于钳后值）能胜出。
+        let unmark = BearyBookmarkSyncRecord(
+            entryId: "e-mark",
+            bookmarkedAt: (stored?.bookmarkedAt ?? 0) + 1000,
+            deleted: 1)
+        XCTAssertTrue(BearyBookmarkSyncStore.applyRemote(
+            [unmark], accountId: testAccountId))
+        XCTAssertEqual(
+            BearyBookmarkSyncStore.allRecords(
+                accountId: testAccountId).first?.deleted, 1)
+    }
+
+    func testFutureTrashItemExpiresByClampedRetention() {
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let item = BearySyncTestHelpers.makeTrashItem(
+            id: "t-future",
+            deletedAtMs: nowMs + Int(365 * dayMs))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(
+            accountId: testAccountId, items: [item]))
+        let stored = BearyTrashSyncStore.loadAll(
+            accountId: testAccountId)?.first
+        XCTAssertLessThanOrEqual(
+            Int64(stored?.deletedAt ?? 0),
+            Int64(nowMs) + BearyClockClamp.toleranceMs + 60_000)
+        // 钳后删除时间 + 30 天保留期已过：本地清理能清掉，
+        // 不再等未来一年。
+        let kept = BearyTrashSyncStore.purgeExpiredLocalItems(
+            accountId: testAccountId, retentionDays: 30,
+            deviceOnlyOnly: false,
+            nowMs: nowMs + Int(32 * dayMs))
+        XCTAssertEqual(kept?.count, 0)
+    }
+}

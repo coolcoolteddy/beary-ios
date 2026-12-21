@@ -433,7 +433,7 @@ enum BearyCloudKitRecord {
         if let faceLockedAt = int64(record, "faceLockedAt") { dict["faceLockedAt"] = faceLockedAt }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
-        return entry
+        return BearyClockClamp.entry(entry)
     }
 
     // MARK: - 草稿 Draft
@@ -490,17 +490,17 @@ enum BearyCloudKitRecord {
         guard let content = string(record, "content"),
               let payload = string(record, "payload") else {
             guard deleted != 0 else { return nil }
-            return BearyDraftSyncRecord(
+            return BearyClockClamp.draftRecord(BearyDraftSyncRecord(
                 draftId: draftId, title: nil, content: "", payload: "{}",
-                updatedAt: updatedAt, deleted: deleted)
+                updatedAt: updatedAt, deleted: deleted))
         }
-        return BearyDraftSyncRecord(
+        return BearyClockClamp.draftRecord(BearyDraftSyncRecord(
             draftId: draftId,
             title: string(record, "title"),
             content: content,
             payload: payload,
             updatedAt: updatedAt,
-            deleted: deleted)
+            deleted: deleted))
     }
 
     // MARK: - 日记本 DiaryBook
@@ -565,17 +565,17 @@ enum BearyCloudKitRecord {
               let coverTheme = string(record, "coverTheme"),
               let sortOrder = int64(record, "sortOrder") else {
             guard deleted != 0 else { return nil }
-            return BearyBookSyncRecord(
+            return BearyClockClamp.bookRecord(BearyBookSyncRecord(
                 bookId: bookId, name: "", coverTheme: "", sortOrder: 0,
-                updatedAt: updatedAt, deleted: deleted)
+                updatedAt: updatedAt, deleted: deleted))
         }
-        return BearyBookSyncRecord(
+        return BearyClockClamp.bookRecord(BearyBookSyncRecord(
             bookId: bookId, name: name, coverTheme: coverTheme,
             coverImageKey: string(record, "coverImageKey"),
             coverColorHex: string(record, "coverColorHex"),
             coverFont: string(record, "coverFont"),
             coverHash: string(record, "coverHash"),
-            sortOrder: Int(sortOrder), updatedAt: updatedAt, deleted: deleted)
+            sortOrder: Int(sortOrder), updatedAt: updatedAt, deleted: deleted))
     }
 
     /// 归属记录 -> CKRecord（含解绑墓碑）。
@@ -604,10 +604,10 @@ enum BearyCloudKitRecord {
               let entryId = string(record, "entryId"),
               let updatedAt = int64(record, "updatedAt") else { return nil }
         let deleted = int64(record, "deleted").map(Int.init) ?? 0
-        return BearyBookAssignmentRecord(
+        return BearyClockClamp.assignmentRecord(BearyBookAssignmentRecord(
             entryId: entryId,
             bookId: deleted != 0 ? nil : string(record, "bookId"),
-            updatedAt: updatedAt, deleted: deleted)
+            updatedAt: updatedAt, deleted: deleted))
     }
 
     /// CKRecord -> 日记本（经 BearyBookSyncRecord 中间层，复用现成转换）。
@@ -629,7 +629,7 @@ enum BearyCloudKitRecord {
             sortOrder: Int(sortOrder),
             updatedAt: updatedAt,
             deleted: int64(record, "deleted").map(Int.init) ?? 0)
-        return BearyBookSync.book(from: syncRecord)
+        return BearyBookSync.book(from: BearyClockClamp.bookRecord(syncRecord))
     }
 
     // MARK: - 归属 BookAssignment
@@ -656,7 +656,11 @@ enum BearyCloudKitRecord {
               let updatedAt = int64(record, "updatedAt") else { return nil }
         let deleted = int64(record, "deleted") ?? 0
         let bookId: String? = deleted != 0 ? nil : string(record, "bookId")
-        return BearyBookAssignmentChange(entryId: entryId, bookId: bookId, updatedAt: updatedAt)
+        return BearyBookAssignmentChange(
+            entryId: entryId, bookId: bookId,
+            updatedAt: BearyClockClamp.clampMs(
+                updatedAt, kind: "assignment", id: entryId,
+                field: "updatedAt"))
     }
 
     // MARK: - 设置 Setting
@@ -687,7 +691,8 @@ enum BearyCloudKitRecord {
               let key = string(record, "key"),
               let value = string(record, "value"),
               let updatedAtMs = int64(record, "updatedAtMs") else { return nil }
-        return BearySettingsSyncEntry(key: key, value: value, updatedAtMs: updatedAtMs)
+        return BearyClockClamp.setting(BearySettingsSyncEntry(
+            key: key, value: value, updatedAtMs: updatedAtMs))
     }
 
     // MARK: - 收藏 Bookmark
@@ -721,7 +726,8 @@ enum BearyCloudKitRecord {
               let entryId = string(record, "entryId"), !entryId.isEmpty,
               let bookmarkedAt = int64(record, "bookmarkedAt") else { return nil }
         let deleted = int64(record, "deleted").map(Int.init) ?? 0
-        return BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: bookmarkedAt, deleted: deleted)
+        return BearyClockClamp.bookmark(BearyBookmarkSyncRecord(
+            entryId: entryId, bookmarkedAt: bookmarkedAt, deleted: deleted))
     }
 
     // MARK: - 回收站 TrashEntry（本地化批3 D）
@@ -767,7 +773,7 @@ enum BearyCloudKitRecord {
               !item.id.isEmpty else { return nil }
         item.entrySnapshot = nil
         item.isDeviceOnly = false
-        return item
+        return BearyClockClamp.trashItem(item)
     }
 
     // MARK: - 彻底删除墓碑 EntryPurge（2026-12-20 严重2）
@@ -809,9 +815,9 @@ enum BearyCloudKitRecord {
         let fieldId = string(record, "entryId") ?? ""
         let entryId = fieldId.isEmpty ? nameId : fieldId
         guard !entryId.isEmpty else { return nil }
-        return BearyPurgeSyncRecord(
+        return BearyClockClamp.purge(BearyPurgeSyncRecord(
             entryId: entryId, purgedAt: int64(record, "purgedAt") ?? 0,
-            deviceId: string(record, "deviceId") ?? "")
+            deviceId: string(record, "deviceId") ?? ""))
     }
 
     // MARK: - 文件附件 EntryAttachment（2026-12-20 严重3）
@@ -898,14 +904,14 @@ enum BearyCloudKitRecord {
         }
         // 路径穿越共享判定（09 主要3）：id／storedName 不合
         // 白名单整条丢弃，不进合并集、不落盘、不再传播。
-        let candidate = BearyAttachmentSyncRecord(
+        let candidate = BearyClockClamp.attachment(BearyAttachmentSyncRecord(
             attachmentId: attachmentId, entryId: entryId,
             contentHash: contentHash,
             fileName: fileName,
             storedName: storedName,
             size: size,
             mimeType: string(record, "mimeType"),
-            updatedAt: updatedAt, deleted: deleted)
+            updatedAt: updatedAt, deleted: deleted))
         guard BearyDiaryAttachmentStore.isValidSyncRecord(candidate)
         else { return nil }
         return candidate
@@ -956,7 +962,9 @@ enum BearyCloudKitRecord {
     static func profileAssets(from record: CKRecord) -> BearyProfileAssetsSet? {
         guard record.recordType == RecordType.profileAssets,
               let payload = string(record, "payload") else { return nil }
-        return decodeJSONDictionary(payload, as: BearyProfileAssetsSet.self)
+        guard let set = decodeJSONDictionary(
+            payload, as: BearyProfileAssetsSet.self) else { return nil }
+        return BearyClockClamp.profileAssets(set)
     }
 
     // MARK: - 取值小工具

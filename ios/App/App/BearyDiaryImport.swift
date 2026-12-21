@@ -1480,13 +1480,23 @@ enum BearyDiaryImport {
                 // 补图是本地新编辑：updatedAt 抬到现在，同步 LWW 才把
                 // 补完的版本推出去，不被对端旧版盖回。
                 patched.updatedAt = max(Date.nowMs, (existing.updatedAt ?? 0) + 1)
-                if upsertEntrySerially(accountId: accountId, entry: patched) {
+                // D24：未来时间戳落盘前钳，广播日键按钳后日期；
+                // 钳后 updatedAt 不得退到已有版之下（补图版须胜出，
+                // 超容差至多 1 毫秒）。
+                var clampedPatched = BearyClockClamp.entry(patched)
+                if (clampedPatched.updatedAt ?? 0) <= (existing.updatedAt ?? 0) {
+                    clampedPatched.updatedAt = (existing.updatedAt ?? 0) + 1
+                }
+                if upsertEntrySerially(accountId: accountId, entry: clampedPatched) {
                     outcome.imported += 1
-                    outcome.dayKeys.insert(dayKey)
-                    if let patchedId = patched.id, !patchedId.isEmpty {
-                        existingById[patchedId] = patched
+                    outcome.dayKeys.insert(
+                        clampedPatched.createdAt.flatMap {
+                            BearyBeijingDay.dayKey(ofMs: $0, tzName: clampedPatched.tzName)
+                        } ?? dayKey)
+                    if let patchedId = clampedPatched.id, !patchedId.isEmpty {
+                        existingById[patchedId] = clampedPatched
                     }
-                    existingByKey[key] = patched
+                    existingByKey[key] = clampedPatched
                 } else {
                     outcome.failed += 1
                 }
@@ -1511,12 +1521,18 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
-            if upsertEntrySerially(accountId: accountId, entry: entry) {
+            // D24：未来日期导入钳到本机＋容差落盘，广播日键
+            // 按钳后日期；id/去重键仍按原始时刻，重导不重复。
+            let clampedEntry = BearyClockClamp.entry(entry)
+            if upsertEntrySerially(accountId: accountId, entry: clampedEntry) {
                 outcome.imported += 1
-                outcome.dayKeys.insert(dayKey)
-                existingByKey[key] = entry
-                if let entryIdValue = entry.id, !entryIdValue.isEmpty {
-                    existingById[entryIdValue] = entry
+                outcome.dayKeys.insert(
+                    clampedEntry.createdAt.flatMap {
+                        BearyBeijingDay.dayKey(ofMs: $0, tzName: clampedEntry.tzName)
+                    } ?? dayKey)
+                existingByKey[key] = clampedEntry
+                if let entryIdValue = clampedEntry.id, !entryIdValue.isEmpty {
+                    existingById[entryIdValue] = clampedEntry
                     if let sourceEntryId = parsed.sourceEntryId {
                         sourceIdMap[sourceEntryId] = entryIdValue
                     }

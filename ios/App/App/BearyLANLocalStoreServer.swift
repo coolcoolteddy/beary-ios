@@ -151,7 +151,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.notFound))
             return
         }
-        let createdAtMs = Self.createdAtMs(for: body)
+        // D24：对端日期在未来一年时钳到本机＋容差，响应回
+        // 钳后值（原始值记侧表），不生成未来篇。
+        let createdAtMs = Int(BearyClockClamp.clampMs(
+            Int64(Self.createdAtMs(for: body)), kind: "entry",
+            id: entryId, field: "createdAt"))
         dict["id"] = entryId
         dict["created_at"] = createdAtMs
         dict["publish_at"] = createdAtMs
@@ -424,6 +428,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         }
         let local = BearyDiaryAttachmentStore.syncRecords(
             accountId: accountId, excludedEntryIds: excluded)
+        // D24：预合并与落盘同口径先钳未来时间戳。
+        let records = records.map { BearyClockClamp.attachment($0) }
         var merged = BearyAttachmentSyncRecord.merge(
             local: local,
             remote: records.filter { !excluded.contains($0.entryId) })
