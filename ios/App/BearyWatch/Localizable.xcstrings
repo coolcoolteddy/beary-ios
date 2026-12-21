@@ -224,6 +224,22 @@
           }
         }
       }
+    },
+    "watch.dictation_fallback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "听写没成功时，回手机上继续写。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If dictation doesn't work, continue on your phone."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

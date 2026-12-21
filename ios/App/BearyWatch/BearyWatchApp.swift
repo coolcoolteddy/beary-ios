@@ -2,7 +2,8 @@ import SwiftUI
 import WatchConnectivity
 
 /// Beary 手表版第一片（预览 v2 定版）：时间线／记一句／回顾。
-/// 数据只走 WatchConnectivity：手机下发过滤后快照，手表听写回传草稿，
+/// 数据只走 WatchConnectivity（第28项定版：不做 iCloud 直连，
+/// 过滤权威只在手机，避免双写与密钥范围扩散）：手机下发过滤后快照，手表听写回传草稿，
 /// 手机落草稿箱后回执才显示已保存。暗格与上锁不在手表上。
 @main
 struct BearyWatchApp: App {
@@ -113,6 +114,11 @@ struct BearyWatchRecordView: View {
         ScrollView {
             VStack(alignment: .leading) {
                 TextField("watch.record_hint", text: $text, axis: .vertical)
+                // 系统听写无失败回调（第26项）：常显一行退路，
+                // 条件句不误报失败，已输入文字不丢、照常可保存。
+                Text("watch.dictation_fallback")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if store.savedDraftId == draftId {
                     Label("watch.saved", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
