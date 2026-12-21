@@ -163,7 +163,12 @@ extension BearyComposerViewController {
         if isPublishing {
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + [UTType.audio, UTType.movie], asCopy: true)
+        // 选择器类型与可导入格式对齐：只放行路由收得下的音频／视频
+        // 扩展名，不再用 UTType.audio/movie 把 mkv/ogg 等选得进来、
+        // 回包又落附件不支持（假寐反馈导入不了的一源）。
+        let mediaTypes = (Array(BearyVoiceStore.supportedExtensions) + ["mp4", "mov", "m4v"])
+            .compactMap { UTType(filenameExtension: $0) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + mediaTypes, asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
         present(picker, animated: BearyMotion.animated(true))
@@ -1338,6 +1343,17 @@ extension BearyComposerViewController {
                 } else {
                     handleImportedVoiceFile(url: url)
                 }
+            } else if let type = UTType(filenameExtension: url.pathExtension),
+                      type.conforms(to: .movie) || type.conforms(to: .audio) {
+                // 选择器已按可导入格式收窄，此处是第二道关：音视频
+                // 扩展名不在白名单时给格式提示，不落附件不支持。
+                if isBatch { failedCount += 1 } else {
+                    let key = type.conforms(to: .movie)
+                        ? "composer.video.unsupported_format"
+                        : "composer.voice.unsupported_format"
+                    showToast(message: NSLocalizedString(key, comment: ""))
+                }
+                try? FileManager.default.removeItem(at: url)
             } else {
                 switch addAttachmentFile(url: url, quiet: isBatch) {
                 case .added:
