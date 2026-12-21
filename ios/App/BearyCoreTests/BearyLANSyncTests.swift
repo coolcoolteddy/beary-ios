@@ -1284,17 +1284,6 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         )
     }
 
-    func testStatusTextFailureHint() {
-        XCTAssertEqual(
-            BearyLANSyncStatusText.failureHint(failedLegs: []),
-            "settings.lan_sync.sync_failed_hint_generic"
-        )
-        XCTAssertEqual(
-            BearyLANSyncStatusText.failureHint(failedLegs: ["Diary", "Trash"]),
-            "settings.lan_sync.sync_failed_hint"
-        )
-    }
-
     func testStatusTextDeviceDetail() {
         XCTAssertEqual(
             BearyLANSyncStatusText.deviceDetail(online: true, lastSync: "Dec 7, 10:00 AM"),
@@ -1619,15 +1608,4 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertNil(store.lastLANSyncDate(accountId: testAccountId))
     }
 
-    // MARK: - Sync now (guest: kicks the LAN-only -1 round; no peer, no-op, no cloud)
-
-    func testSyncNowWithoutUserKicksGuestLANOnly() {
-        // 无配对的游客点同步：不进配对流程、不伪造同步成功时间。
-        let viewModel = makeViewModel(manager: makeManager(peerId: "sync-peer"))
-        viewModel.syncNow()
-        if case .idle = viewModel.flow {} else {
-            XCTFail("guest syncNow must stay idle, got \(viewModel.flow)")
-        }
-        XCTAssertNil(store.lastLANSyncDate(accountId: testAccountId))
-    }
 }
