@@ -425,10 +425,15 @@ extension BearyChromeViewController {
         // 雪堆贴底栏外框顶一层薄雪（Li 2026-12-19 定在外面那个
         // 框上）、悬浮＋顶雪贴圆顶弧；初始 alpha 0 随
         // setBarsVisible 翻转，不挡触摸，节日期间判定在积雪层
-        // 内。topOffset 把雪底锚到胶囊顶（框顶＋内缩）下 2，
+        // 内。topOffset -2：雪底锚到栏框顶下 2、雪峰露出胶囊
+        // 顶边约 9。旧口径按胶囊内缩 11 算（框顶＋11＋2），
+        // 真机胶囊顶基本贴栏框顶、内缩约 0，雪被整体压低约
+        // 13、整条躺进胶囊里（2026-12-21 Li 真机：积雪偏下）。
+        // 只改雪的 topOffset，不动 bottomBarCapsuleInset 常量：
+        // 它还参与栏框底锚与胶囊高计算，改它会带偏整个底栏。
         // 雪峰约 12 不对称、两端顺弧收尖（Li 2026-12-20 预览
         // 批准；旧高 26/overlap 21 把雪压成细线、两端垂线）。
-        let tabSnow = BearyChristmasSnowCapView.install(on: tabBar, in: view, height: 36, overlap: 18, horizontalInset: BearyChromeMetrics.bottomBarSnowInset, topOffset: BearyChromeMetrics.bottomBarCapsuleInset + 2, style: .capsule)
+        let tabSnow = BearyChristmasSnowCapView.install(on: tabBar, in: view, height: 36, overlap: 18, horizontalInset: BearyChromeMetrics.bottomBarSnowInset, topOffset: -2, style: .capsule)
         // 雪宽 64、底边弧覆盖 ±68° 两端收到钮肩，帽峰约 10
         // 贴圆顶（Li 2026-12-20 预览批准）；弧形由钮径现算。
         // 按下形变由积雪层挂 fab 触摸事件自己演（玻璃胀幅真机对）。
