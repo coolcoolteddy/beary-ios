@@ -271,6 +271,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 空态呼吸：进后台系统可能移除 layer 动画且不走 viewWillDisappear，
         // 回前台凭通知重启（见 handleEmptyDecorForeground），否则旗还在、动画已死。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        // 常驻动画门翻转（减动效／低电量）同样停／续空态呼吸（UI133 N14）。
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: name, object: nil)
+        }
     }
 
     /// 扫荡组 A：键盘弹起时滚动区底部留白——此前本页从不监听键盘，

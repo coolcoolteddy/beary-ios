@@ -95,7 +95,7 @@ final class BearyInputContainer: UIView {
         } else if contentEditingFocused {
             // 2026-11-07 微明度定版：聚焦不再画蓝边，改走聚焦阴影；边框 0。
             layer.borderWidth = 0
-            BearyShadow.applyFocused(to: layer)
+            BearyShadow.applyFocused(to: layer, trait: traitCollection)
         } else {
             layer.borderWidth = 0
             layer.shadowOpacity = 0

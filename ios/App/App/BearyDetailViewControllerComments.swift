@@ -109,6 +109,9 @@ final class BearyCommentsEmptyView: UIView {
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(floatingEnvironmentChanged),
+            name: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(floatingEnvironmentChanged),
             name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(floatingEnvironmentChanged),
@@ -236,7 +239,7 @@ final class BearyCommentsEmptyView: UIView {
         }
         guard pageVisible, window != nil, !isHidden, !ancestorsHidden,
               UIApplication.shared.applicationState == .active,
-              BearyMotion.animated(true) else { return }
+              BearyMotion.allowsPersistentAnimation else { return }
         for (index, floating) in floatingViews.enumerated() {
             let spec = Self.floatingSpecs[index]
             UIView.animate(withDuration: spec.duration, delay: spec.delay,
@@ -1446,7 +1449,7 @@ extension BearyDetailViewController {
         let card = UIView(frame: startFrame.insetBy(dx: BearySpace.lg, dy: BearySpace.sm))
         card.backgroundColor = BearyColors.surface1
         card.layer.cornerRadius = BearyCorners.single
-        BearyShadow.applyRaised(to: card.layer)
+        BearyShadow.applyRaised(to: card.layer, trait: view.traitCollection)
         card.isUserInteractionEnabled = false
         var labelX = BearySpace.lg
         if let image = image {

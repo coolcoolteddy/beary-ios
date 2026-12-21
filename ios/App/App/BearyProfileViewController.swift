@@ -574,7 +574,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .horizontal
-        stackValue.spacing = 5
+        stackValue.spacing = BearySpace.iconTextGap
         stackValue.alignment = .center
         return stackValue
     }()
@@ -1068,7 +1068,7 @@ class BearyProfileViewController: UIViewController {
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.delaysContentTouches = false
-        scroll.scrollsToTop = false
+        scroll.scrollsToTop = true
         scroll.keyboardDismissMode = .interactive
         scroll.delegate = self
         scroll.addSubview(moduleContentView)

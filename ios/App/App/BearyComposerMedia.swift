@@ -546,10 +546,21 @@ extension BearyComposerViewController {
         playIcon.contentMode = .scaleAspectFit
         playBadge.addSubview(playIcon)
         let durationLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: .white, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        durationLabel.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        durationLabel.layer.cornerRadius = BearyCorners.small
-        durationLabel.clipsToBounds = true
         durationLabel.textAlignment = .center
+        // 时长角标与播放器同形：badge 容器＋药丸圆角＋xs/sm 内边距（UI133 N15）。
+        let durationBadge = UIView()
+        durationBadge.translatesAutoresizingMaskIntoConstraints = false
+        durationBadge.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        durationBadge.layer.cornerRadius = 12 // beary-lint: allow（高 24 药丸半高）
+        durationBadge.clipsToBounds = true
+        durationBadge.isUserInteractionEnabled = false
+        durationBadge.addSubview(durationLabel)
+        NSLayoutConstraint.activate([
+            durationLabel.topAnchor.constraint(equalTo: durationBadge.topAnchor, constant: BearySpace.xs),
+            durationLabel.bottomAnchor.constraint(equalTo: durationBadge.bottomAnchor, constant: -BearySpace.xs),
+            durationLabel.leadingAnchor.constraint(equalTo: durationBadge.leadingAnchor, constant: BearySpace.sm),
+            durationLabel.trailingAnchor.constraint(equalTo: durationBadge.trailingAnchor, constant: -BearySpace.sm),
+        ])
         durationLabel.text = BearyVideoDiary.formattedDuration(TimeInterval(duration))
         durationLabel.isAccessibilityElement = false
         let statusLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
@@ -594,7 +605,7 @@ extension BearyComposerViewController {
         removeButton.addTarget(self, action: #selector(didTapVideoRemove), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
         posterView.addSubview(playBadge)
-        posterView.addSubview(durationLabel)
+        posterView.addSubview(durationBadge)
         posterView.addSubview(removeButton)
         NSLayoutConstraint.activate([
             playBadge.centerXAnchor.constraint(equalTo: posterView.centerXAnchor),
@@ -605,9 +616,10 @@ extension BearyComposerViewController {
             playIcon.centerYAnchor.constraint(equalTo: playBadge.centerYAnchor),
             playIcon.widthAnchor.constraint(equalToConstant: 16),
             playIcon.heightAnchor.constraint(equalToConstant: 16),
-            durationLabel.trailingAnchor.constraint(equalTo: posterView.trailingAnchor, constant: -BearySpace.xs),
-            durationLabel.bottomAnchor.constraint(equalTo: posterView.bottomAnchor, constant: -BearySpace.xs),
-            durationLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            durationBadge.trailingAnchor.constraint(equalTo: posterView.trailingAnchor, constant: -BearySpace.xs),
+            durationBadge.bottomAnchor.constraint(equalTo: posterView.bottomAnchor, constant: -BearySpace.xs),
+            durationBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            durationBadge.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
             removeButton.topAnchor.constraint(equalTo: posterView.topAnchor),
             removeButton.trailingAnchor.constraint(equalTo: posterView.trailingAnchor),
             removeButton.widthAnchor.constraint(equalToConstant: 44),

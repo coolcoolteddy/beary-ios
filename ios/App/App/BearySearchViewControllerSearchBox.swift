@@ -20,9 +20,9 @@ extension BearySearchViewController {
         guard bounds.width > 0 && bounds.height > 0 else { return }
         searchBoxView.layer.borderWidth = 0
         if searchBoxFocused {
-            BearyShadow.applyFocused(to: searchBoxView.layer)
+            BearyShadow.applyFocused(to: searchBoxView.layer, trait: traitCollection)
         } else {
-            BearyShadow.applyHairline(to: searchBoxView.layer)
+            BearyShadow.applyHairline(to: searchBoxView.layer, trait: traitCollection)
         }
         // shadowPath 圆角读可见圆角本身（Build 里定 22），不另硬编码。
         searchBoxView.layer.shadowPath = UIBezierPath(

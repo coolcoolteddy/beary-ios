@@ -137,7 +137,7 @@ extension BearySearchViewController {
     /// 返回——showState 同态重复调用不 stop+start 打回起点；离页
     /// stop 清旗后 viewDidAppear 再调即重启。
     func startEmptyDecorAnimation() {
-        guard BearyMotion.animated(true) else {
+        guard BearyMotion.allowsPersistentAnimation else {
             stopEmptyDecorAnimation()
             return
         }

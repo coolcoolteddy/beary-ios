@@ -173,7 +173,7 @@ final class BearyMailView: UIView {
         for speedLayer in speedLayers {
             speedLayer.removeAllAnimations()
         }
-        if UIAccessibility.isReduceMotionEnabled {
+        if !BearyMotion.allowsPersistentAnimation {
             for speedLayer in speedLayers {
                 speedLayer.opacity = 1
             }
@@ -217,16 +217,21 @@ final class BearyMailView: UIView {
         if let observer = reduceMotionObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = powerStateObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     /// A10：订阅减动效开关变化（矩阵部分同口径）：开启停循环（信封回正、
     /// 速度线留可见静态态，与 start() 的减动效分支一致）；关闭且仍在播
     /// （animating）时重启动循环；已 stop 的不自动恢复。
+    private var powerStateObserver: NSObjectProtocol?
+
     private func installReduceMotionObserver() {
         guard reduceMotionObserver == nil else { return }
-        reduceMotionObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        let handler: (Notification) -> Void = { [weak self] _ in
             guard let self = self, self.animating else { return }
-            if UIAccessibility.isReduceMotionEnabled {
+            if !BearyMotion.allowsPersistentAnimation {
                 self.envelopeLayer.removeAllAnimations()
                 for speedLayer in self.speedLayers {
                     speedLayer.removeAllAnimations()
@@ -236,6 +241,8 @@ final class BearyMailView: UIView {
                 self.start()
             }
         }
+        reduceMotionObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main, using: handler)
+        powerStateObserver = NotificationCenter.default.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: handler)
     }
 
     /// 停动画：信封回正、速度线隐藏。

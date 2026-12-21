@@ -236,7 +236,7 @@ extension BearyTrashViewController {
         // 恢复钮图标用 icon_restore：放大看是垃圾桶 + 右侧回旋箭头，字面即“从回收站恢复”，
         // 是全仓唯一合法的 icon_restore 用处（重试/保存/加载/处理处一律不得用它，见 #224 回退）。
         restoreButton.setTitleColor(BearyColors.ink, for: .normal)
-        if let restoreImage = BearyIconImages.image(named: "icon_restore", pointSize: 21) {
+        if let restoreImage = BearyIconImages.image(named: "icon_restore", pointSize: 20) {
             restoreButton.setImage(restoreImage, for: .normal)
         }
         restoreButton.imageView?.contentMode = .scaleAspectFit
@@ -266,7 +266,7 @@ extension BearyTrashViewController {
             ceil((NSLocalizedString("trash.recheck.recheck", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width),
             ceil((NSLocalizedString("trash.recheck.checking", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width)
         )
-        restoreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: (restoreButton.currentImage?.size.width ?? 21) + 5 + restoreTitleWidth + 28).isActive = true
+        restoreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: (restoreButton.currentImage?.size.width ?? 20) + 5 + restoreTitleWidth + 28).isActive = true
 
         let spacerView = UIView()
         spacerView.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -277,7 +277,7 @@ extension BearyTrashViewController {
         // 扫查组：同恢复钮——钉高 44，走 cappedFont。
         purgeButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         purgeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 14) {
+        if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 20) {
             purgeButton.setImage(trashImage, for: .normal)
         }
         purgeButton.imageView?.contentMode = .scaleAspectFit

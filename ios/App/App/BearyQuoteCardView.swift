@@ -152,7 +152,7 @@ final class BearyQuoteCardView: UIView {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 5
+        st.spacing = BearySpace.iconTextGap
         st.alignment = .fill
         st.distribution = .fill
         return st

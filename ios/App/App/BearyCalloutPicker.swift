@@ -179,7 +179,7 @@ final class BearyBubbleMenuView: UIView {
         super.init(frame: frame)
         backgroundColor = UIColor.clear
         layer.addSublayer(backgroundLayer)
-        BearyShadow.applyHairline(to: backgroundLayer)
+        BearyShadow.applyHairline(to: backgroundLayer, trait: traitCollection)
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical
         stackView.spacing = 0
@@ -269,5 +269,6 @@ final class BearyBubbleMenuView: UIView {
 
     private func updateBackgroundColors() {
         backgroundLayer.fillColor = Self.bubbleBackgroundColor.resolvedColor(with: traitCollection).cgColor
+        BearyShadow.applyHairline(to: backgroundLayer, trait: traitCollection)
     }
 }

@@ -509,6 +509,7 @@ final class BearyLoadMoreFooterView: UIView {
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(floatingEnvironmentChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(floatingEnvironmentChanged), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(floatingEnvironmentChanged), name: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -568,7 +569,7 @@ final class BearyLoadMoreFooterView: UIView {
         stopFloating()
         guard state == .end, window != nil, !isHidden, !endMark.isHidden,
               UIApplication.shared.applicationState == .active,
-              BearyMotion.animated(true) else { return }
+              BearyMotion.allowsPersistentAnimation else { return }
         for (index, floating) in floatingViews.enumerated() {
             let spec = Self.floatingSpecs[index]
             UIView.animate(withDuration: spec.duration, delay: spec.delay,

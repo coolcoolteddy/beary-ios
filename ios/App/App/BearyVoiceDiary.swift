@@ -839,6 +839,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.sheetBackground
+        // 录音中途开减动效：脉冲停、红点常亮（UI133 N14）。
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChangedForDotPulse), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.secondaryFont()
@@ -1207,6 +1209,10 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     func playerCardFrameInWindow() -> CGRect? {
         guard let window = view.window, !playerCardContainer.bounds.isEmpty else { return nil }
         return playerCardContainer.convert(playerCardContainer.bounds, to: window)
+    }
+
+    @objc private func reduceMotionChangedForDotPulse() {
+        updateDotPulse()
     }
 
     private func updateDotPulse() {
