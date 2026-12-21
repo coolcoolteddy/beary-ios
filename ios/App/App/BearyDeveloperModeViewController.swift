@@ -9,6 +9,11 @@ import UserNotifications
 
 final class BearyDeveloperModeViewController: BearySettingsSubpageViewController {
 
+    /// 本页全部分段器（segmentedRow 新建时登记）：字号档变更时逐个
+    /// 重刷标题 attributes——setTitleTextAttributes 的字体只在赋值时
+    /// 解析一次，不跟随 Dynamic Type（与反馈页 typeSegmented 同口径）。
+    private var segmentedControls: [BearyHit44SegmentedControl] = []
+
     init() {
         super.init(title: NSLocalizedString("devmode.title", comment: ""))
     }
@@ -421,6 +426,22 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         return button
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            for segmented in segmentedControls {
+                applySegmentedTitleAttributes(to: segmented)
+            }
+        }
+    }
+
+    /// 分段器标题字体（反馈页同款）：未选 secondary、选中 smallSemibold
+    /// ＋ bg 字（选中底 ink，深浅两档成对反色）。
+    private func applySegmentedTitleAttributes(to segmented: BearyHit44SegmentedControl) {
+        segmented.setTitleTextAttributes([.font: BearyDynamicType.secondaryFont()], for: .normal)
+        segmented.setTitleTextAttributes([.font: BearyDynamicType.smallSemiboldFont(), .foregroundColor: BearyColors.bg], for: .selected)
+    }
+
     private func segmentedRow(title: String, options: [String], selected: Int, onChange: @escaping (Int) -> Void) -> UIView {
         let row = UIStackView()
         row.axis = .vertical
@@ -429,8 +450,14 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
-        let segmented = UISegmentedControl(items: options)
+        // 统一分段器（Hit44 扩热区＋ink 选中色＋语义字体，与反馈页
+        // typeSegmented 同口径）：视觉高下限 36，热区由 Hit44 扩到 44。
+        let segmented = BearyHit44SegmentedControl(items: options)
         segmented.selectedSegmentIndex = selected
+        segmented.selectedSegmentTintColor = BearyColors.ink
+        applySegmentedTitleAttributes(to: segmented)
+        segmented.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        segmentedControls.append(segmented)
         // 闭包弱引控件：UIAction 被控件持有，强引会造成控件自循环泄漏。
         segmented.addAction(UIAction { [weak segmented] _ in
             guard let segmented = segmented else { return }

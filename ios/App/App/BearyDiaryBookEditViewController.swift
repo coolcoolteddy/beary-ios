@@ -370,7 +370,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     private func updateSaveEnabled() {
         let trimmed = (nameField.text ?? "").trimmed
-        saveButton.isEnabled = !trimmed.isEmpty
+        saveButton.setEnabledVisual(!trimmed.isEmpty)
         // polish-p4-6：保存禁用时读屏说明原因（复用占位 key，不新增文案）。
         saveButton.accessibilityHint = saveButton.isEnabled
             ? nil
@@ -1207,7 +1207,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         } else {
             photoCardButton.accessibilityTraits.remove(.selected)
         }
-        doneButton.isEnabled = draftImage != nil || draftColorHex != nil
+        doneButton.setEnabledVisual(draftImage != nil || draftColorHex != nil)
     }
 
     @objc private func didTapBack() {
