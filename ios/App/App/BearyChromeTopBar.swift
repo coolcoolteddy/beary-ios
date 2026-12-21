@@ -539,6 +539,12 @@ extension BearyChromeViewController {
     /// 超过一天才显，只留灰色小字「上次同步 X 天前」、条不
     /// 显示；纯本地路不提示。待同步有篇数／失败／同步中时
     /// 那些态优先，本字只在已同步静默或待同步无篇数时露。
+    /// 同步条总门（Li 2026-12-21）：iCloud 与局域网都没开启时
+    /// 整个模块隐藏，下拉也不显示；任一开启才走状态机。
+    private var syncSeamEnabled: Bool {
+        BearyCloudKitSync.isEnabled || BearyLANSyncEnabled.isEnabled
+    }
+
     private func staleSyncSeamText() -> String? {
         guard BearyEntrySync.shared.currentRoadKind != .local
                 || BearyDevPreviewState.staleSyncPreview else { return nil }
@@ -585,6 +591,14 @@ extension BearyChromeViewController {
         // 下拉进行中缝线归手势（「下拉同步／松手同步」），状态机
         // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
         guard !syncSeamPullActive, let seam = syncSeamView else { return }
+        guard syncSeamEnabled else {
+            cancelSyncSeamDelay()
+            clearSyncSeamWaitingNetwork()
+            syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
+            hideSyncSeam(seam)
+            return
+        }
         let sync = BearyEntrySync.shared
         // 身份未确认不显示（不冒充游客）；游客与登录态同走下面
         // 状态机——纯本地路在 usingLocal 分支藏，已定同步路显待
@@ -983,6 +997,7 @@ extension BearyChromeViewController {
     /// 不套快同步静默。同步中再下拉不重复触发由时间线侧守卫。
     func updatePullSyncSeam(progress: CGFloat?) {
         guard let seam = syncSeamView else { return }
+        if progress != nil, !syncSeamEnabled { return }
         guard let progress else {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
@@ -1023,6 +1038,7 @@ extension BearyChromeViewController {
     /// willSync 为 false 是时间线节流假完成（未真发 syncNow），完成不震。
     func beginPullSyncSeam(willSync: Bool = true) {
         guard let seam = syncSeamView else { return }
+        guard syncSeamEnabled else { hideSyncSeam(seam); return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         seam.springBackPullMorph()
@@ -1045,6 +1061,7 @@ extension BearyChromeViewController {
     /// 恢复；已结束/纯本地画满显「已同步」停留淡出，主动下拉必有反馈。
     func finishPullSyncSeam() {
         guard let seam = syncSeamView else { return }
+        guard syncSeamEnabled else { hideSyncSeam(seam); return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         seam.springBackPullMorph()
