@@ -1316,12 +1316,12 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         playButton.bearyAddPressFeedback()
         playButton.addSubview(playBadge)
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
-        currentLabel.font = BearyDynamicType.captionFont()
+        currentLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 13)
         currentLabel.adjustsFontForContentSizeCategory = true
         currentLabel.textColor = BearyColors.ink
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
-        durationLabel.font = BearyDynamicType.captionFont()
+        durationLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 13)
         durationLabel.adjustsFontForContentSizeCategory = true
         durationLabel.textColor = BearyColors.gray
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(0)

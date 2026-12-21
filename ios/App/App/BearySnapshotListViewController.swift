@@ -87,9 +87,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         view.addSubview(clearButton)
 
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = false
-        descriptionLabel.font = BearyDynamicType.captionFont()
-        descriptionLabel.adjustsFontForContentSizeCategory = true
-        descriptionLabel.textColor = BearyColors.gray
+        BearySheetChrome.configureTitle(descriptionLabel)
         descriptionLabel.numberOfLines = 0
         descriptionLabel.text = NSLocalizedString("snapshot_list.description", comment: "")
         descriptionLabel.accessibilityLabel = NSLocalizedString("snapshot_list.title", comment: "") + "。" + NSLocalizedString("snapshot_list.description", comment: "")

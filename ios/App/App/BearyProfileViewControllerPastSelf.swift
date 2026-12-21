@@ -509,6 +509,20 @@ extension BearyProfileViewController {
         pastSelfRefreshLayout()
     }
 
+    /// 字号档变化时留话并排双栏同步翻转单列／双栏（UI133 N2）。
+    func updatePastSelfSideRowsLayout() {
+        let singleColumn = traitCollection.preferredContentSizeCategory >= .accessibilityMedium
+        func walk(_ view: UIView) {
+            if let stack = view as? UIStackView, stack.accessibilityIdentifier == "pastSelfSideRow" {
+                stack.axis = singleColumn ? .vertical : .horizontal
+                stack.distribution = singleColumn ? .fill : .fillEqually
+                stack.alignment = singleColumn ? .fill : .top
+            }
+            for subview in view.subviews { walk(subview) }
+        }
+        walk(pastSelfDeliveryStack)
+    }
+
     func pastSelfSideColumn(title: String, body: NSAttributedString, barColor: UIColor) -> UIView {
         pastSelfSideColumnWithBodyLabel(title: title, body: body, barColor: barColor).view
     }
@@ -527,7 +541,7 @@ extension BearyProfileViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 6 // beary-lint: allow
-        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = title
         let bodyLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         bodyLabel.attributedText = body
@@ -589,13 +603,17 @@ extension BearyProfileViewController {
             section.addArrangedSubview(deletedNote)
             return section
         }
-        // 并排对照：左边去年原篇、右边今年留话。
+        // 并排对照：左边去年原篇、右边今年留话。AX 大字号切单列
+        // （与统计格同一阈值，UI133 N2），字号档变化时由
+        // updatePastSelfSideRowsLayout 复核。
         let sideRow = UIStackView()
         sideRow.translatesAutoresizingMaskIntoConstraints = false
-        sideRow.axis = .horizontal
+        sideRow.accessibilityIdentifier = "pastSelfSideRow"
+        let singleColumn = traitCollection.preferredContentSizeCategory >= .accessibilityMedium
+        sideRow.axis = singleColumn ? .vertical : .horizontal
         sideRow.spacing = 10 // beary-lint: allow
-        sideRow.distribution = .fillEqually
-        sideRow.alignment = .top
+        sideRow.distribution = singleColumn ? .fill : .fillEqually
+        sideRow.alignment = singleColumn ? .fill : .top
         let originDate = origin.map { personalDateString(timestampMs: $0.createdAt) }
         let originBody = origin.map { personalExcerptAttributed(entry: $0, limit: 200, font: BearyDynamicType.captionFont()) } ?? NSAttributedString(string: "")
         let originText = originBody.length == 0 ? (origin.map { personalTitleAttributed(entry: $0, font: BearyDynamicType.captionFont()) } ?? NSAttributedString(string: "")) : originBody

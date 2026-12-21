@@ -878,12 +878,14 @@ final class BearyMonthlyCharsChartView: UIView {
         let maxLabel = UILabel()
         // 「最高 N 字」走 captionFont（12 regular scaled，审计 ②）。
         maxLabel.font = BearyDynamicType.captionFont()
+        maxLabel.adjustsFontForContentSizeCategory = true
         maxLabel.textColor = BearyColors.gray
         maxLabel.text = maxValue > 0 ? String(format: NSLocalizedString("year_review.chart_max", comment: ""), "\(maxValue)") : NSLocalizedString("year_review.chart_empty", comment: "")
         titleRow.addArrangedSubview(maxLabel)
         // R7-5：选中月完整数值行（与最高字同款 12pt 灰字），无选中月时隐藏。
         let selectedLabel = UILabel()
         selectedLabel.font = BearyDynamicType.captionFont()
+        selectedLabel.adjustsFontForContentSizeCategory = true
         selectedLabel.textColor = BearyColors.gray
         selectedLabel.isHidden = true
         selectedValueLabel = selectedLabel
@@ -923,7 +925,7 @@ final class BearyMonthlyCharsChartView: UIView {
             valueLabel.textAlignment = .center
             valueLabel.textColor = BearyColors.gray
             valueLabel.text = displayValueText(month: month, value: value, maxValue: maxValue)
-            valueLabel.heightAnchor.constraint(equalToConstant: valueLabel.font.lineHeight).isActive = true
+            valueLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: valueLabel.font.lineHeight).isActive = true
             monthValueLabels.append((month, valueLabel))
             let track = UIView()
             track.backgroundColor = BearyColors.surface2

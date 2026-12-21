@@ -1000,6 +1000,7 @@ class BearyProfileViewController: UIViewController {
             // 超大字号单列：字号档变化时网格布局同步翻转（见 updateStatsGridLayout），
             // 再重算模块层高度。
             updateStatsGridLayout()
+            updatePastSelfSideRowsLayout()
             refreshFooter()
         }
     }

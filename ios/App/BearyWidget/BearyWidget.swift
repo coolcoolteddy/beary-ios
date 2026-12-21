@@ -655,7 +655,7 @@ struct BearyWidgetEntryView: View {
                 .foregroundColor(Color(BearyColors.deepOrangeText))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(large ? 18 : 16)
+        .padding(large ? 18 : 14)
         .widgetURL(url)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(hint)")

@@ -1981,6 +1981,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         clear.setTitle(NSLocalizedString("composer.weather_clear", comment: ""), for: .normal)
         clear.setTitleColor(BearyColors.destructiveText, for: .normal)
         clear.titleLabel?.font = BearyDynamicType.secondaryFont()
+        clear.titleLabel?.adjustsFontForContentSizeCategory = true
         clear.contentHorizontalAlignment = .leading
         clear.backgroundColor = BearyColors.surface2
         clear.layer.cornerRadius = BearyCorners.single

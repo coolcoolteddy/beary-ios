@@ -1250,6 +1250,7 @@ final class BearyPlusPageViewController: UIViewController {
         ])
         for button in [legalPrivacyButton, legalTermsButton, restoreButton, manageSubscriptionButton, refundButton] {
             button.titleLabel?.font = BearyDynamicType.secondaryFont()
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
             // 短链接单行＋抗压缩，永不被挤成竖排；只有长的条款钮
             // 在大字号／长语言下允许多行换行。
             button.titleLabel?.numberOfLines = button === legalTermsButton ? 0 : 1

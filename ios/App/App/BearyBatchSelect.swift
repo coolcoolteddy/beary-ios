@@ -461,6 +461,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 24), for: .normal)
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.captionFont()
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.tintColor = color
             button.setTitleColor(color, for: .normal)
             button.accessibilityLabel = action.title
