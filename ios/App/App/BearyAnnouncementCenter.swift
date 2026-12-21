@@ -3,9 +3,11 @@ import UIKit
 // ===== App 公告栏（2026-11-08）：App 端公告单独一批，不与网页横幅共用 =====
 // 后端 GET /beary/api/app-announcements（公开，不用登录）：只返回 site='app'
 // 且当前有效的公告（event 在时间窗内；after-update 带 target_build）。
-// 游客（未登录且从未登录）同样拉：走无 cookie 隔离会话（requestPublic），
-// 不带账号／设备标识／Cookie，已读只记本机、不回传；同回包的远程 config
-// 纯游客不存不用（只弹公告，不弹更新提示、不吃远程开关）。
+// 纯游客零外联（第 13 项）：未登录且从未登录时冷启动不拉公告、
+// 不拉远程 config、不弹更新提示（checkOnLaunch／fetchList 直接短路，
+// 连无 cookie 的公开请求也不发）；已登录／曾登录才走无 cookie 隔离
+// 会话（requestPublic）拉公告，已读只记本机、不回传。登录后下一次
+// checkOnLaunch（回主界面 viewDidAppear）自然补拉，不等 TTL。
 // 触发只做两种：更新后（构建号变了且跨过目标构建号）、特殊活动（时间窗内）。
 // “有更新了”（发现新版本）不做：无版本比较、无更新提示。
 // 每条公告只弹一次（已展示 id 记 UserDefaults）；拉取失败静默，不拦启动。
@@ -179,6 +181,15 @@ final class BearyAnnouncementCenter {
     /// forceRefresh=true 跳过 6 小时 TTL 真发请求（冷启动后台刷新用）；
     /// 在途去重、失败回旧缓存、15 分钟失败节流由调用方条件守着。
     private func fetchList(forceRefresh: Bool, completion: (([BearyAnnouncement]?) -> Void)?) {
+        // 纯游客零外联：不发请求，只回本机缓存（旧缓存呈现仍由
+        // checkOnLaunch 短路拦住，游客态不弹公告／更新）。
+        if isPureGuest {
+            if let completion = completion {
+                let effective = cachedList.map { droppingExpired($0) }
+                DispatchQueue.main.async { completion(effective) }
+            }
+            return
+        }
         // 无缓存时失败也节流：上次尝试后 15 分钟内不重发，回 nil
         // （调用方走离线 config 判断），免得每次 viewDidAppear 都
         // 打一遍注定失败的请求。forceRefresh（每进程一次的冷启动
@@ -279,14 +290,16 @@ final class BearyAnnouncementCenter {
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
     func checkOnLaunch(from presenter: UIViewController) {
         // 主界面出现后才调用（veil 揭开／viewDidAppear，见调用方），
-        // 拉取全程异步、失败静默，不挡启动。纯游客同样拉公告（无 cookie
-        // 公开请求），但只弹公告：config 不存不用、更新提示不弹
-        // （presentUpdateOrAnnouncement 内分流）；已登录／曾登录照常，
-        // 远程配置只做提示、不锁本地读写。
+        // 拉取全程异步、失败静默，不挡启动。纯游客零外联直接短路
+        // （见下）；已登录／曾登录照常，远程配置只做提示、
+        // 不锁本地读写。
         if isPureGuest {
-            // 曾登录清库回游客：旧 config 当场失效，远程开关／更新
-            // 提示不沿用旧账号配置（新拉的 config 纯游客也不存）。
+            // 纯游客零外联：清旧 config 后直接返回——不拉公告、不拉
+            // 远程 config、不弹公告／更新提示。登录后下一次
+            // checkOnLaunch 再补拉（configPendingAccountFetch 不再需要
+            // 游客期标记，登录态本身即补拉条件）。
             BearyForceUpdateCenter.shared.clearStoredConfig()
+            return
         }
         if let list = cachedList {
             // 有缓存（含冷启动刚从盘上载入的）先按缓存呈现、不等网络：
