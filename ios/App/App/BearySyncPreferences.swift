@@ -26,6 +26,7 @@ enum BearySyncPreferences {
 
     static func noteSyncCompleted() {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastSyncKey)
+        BearyLegacySyncLog.clearStoredEntries()
         cancelLegacyStaleReminder()
     }
 
@@ -65,56 +66,15 @@ enum BearySyncPreferences {
     }
 }
 
-// MARK: - 同步日志
+// MARK: - 旧同步日志清理
 
-/// 一轮同步的落点记录（只记路/结果/时间，不记日记内容）。
-struct BearySyncLogEntry: Codable, Equatable {
-    var at: TimeInterval
-    var road: String
-    var succeeded: Bool
-}
-
-enum BearySyncLog {
-    private static let key = "beary.sync.log"
-    private static let cap = 50
-    private static let lock = NSLock()
-
-    static func record(road: BearySyncTransportKind, succeeded: Bool) {
-        lock.lock()
-        defer { lock.unlock() }
-        var entries = loadLocked()
-        entries.insert(BearySyncLogEntry(at: Date().timeIntervalSince1970,
-                                         road: road.logName, succeeded: succeeded), at: 0)
-        if entries.count > cap { entries = Array(entries.prefix(cap)) }
-        if let data = try? JSONEncoder().encode(entries) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-
-    static func entries() -> [BearySyncLogEntry] {
-        lock.lock()
-        defer { lock.unlock() }
-        return loadLocked()
-    }
-
-    private static func loadLocked() -> [BearySyncLogEntry] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let entries = try? JSONDecoder().decode([BearySyncLogEntry].self, from: data) else {
-            return []
-        }
-        return entries
-    }
-}
-
-extension BearySyncTransportKind {
-    /// 日志/展示用的路名（不本地化存储，展示时再映射）。
-    var logName: String {
-        switch self {
-        case .iCloud: return "icloud"
-        case .lan: return "lan"
-        case .cloud: return "server"
-        case .local: return "local"
-        }
+/// 同步日志（beary.sync.log）已删：每轮写、entries() 全仓零
+/// 调用、反馈包也不带，属只写不读；诊断走 DiagFile／反馈包
+/// 脱敏日志（另一支），不再双轨。存量键在同步成功时顺手清掉，
+/// 不留磁盘堆积。路名 logName 随日志一并删除（无其他调用方）。
+enum BearyLegacySyncLog {
+    static func clearStoredEntries() {
+        UserDefaults.standard.removeObject(forKey: "beary.sync.log")
     }
 }
 

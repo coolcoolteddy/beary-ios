@@ -301,11 +301,8 @@ extension BearyEntrySync {
                     store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
                 }
             }
-            if state == .synced || state == .failed {
-                BearySyncLog.record(road: roadKind(for: accountId), succeeded: state == .synced)
-                if state == .synced {
-                    BearySyncPreferences.noteSyncCompleted()
-                }
+            if state == .synced {
+                BearySyncPreferences.noteSyncCompleted()
             }
         }
         let previousCombinedSyncState = lastCombinedSyncState
