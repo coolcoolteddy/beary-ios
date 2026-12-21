@@ -295,9 +295,10 @@ extension BearyDetailViewController {
                 targets.append(BearySharedHeroTarget(key: "image-0", frameInDetailView: frame, hideViews: [BearyWeakViewBox(poster)]))
             }
         } else if !inlineGridView.isHidden {
-            // 九宫格整片作一个目标（与源端 image-grid 配对快照交叉淡化）。
-            add(key: "image-grid", view: inlineGridView)
-        } else if !imagesScrollView.isHidden {
+            // 九宫格不逐格飞：整组作元数据项淡入兜底（与卡片端
+            // 同 key "grid"，元数据路只淡入淡出、不进飞行）。
+            add(key: "grid", view: inlineGridView)
+        } else if !imagesScrollView.isHidden, inlineGridView.isHidden {
             let stripVisible = imagesScrollView.convert(imagesScrollView.bounds, to: view)
             for (index, slot) in imageSlots.enumerated() where index < imageKeys.count {
                 guard !slot.isHidden else { continue }

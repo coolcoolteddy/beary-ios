@@ -1022,10 +1022,17 @@ extension BearyComposerViewController {
         }
         // 编辑器退出：presenting 方（Chrome）关页，连同其上可能残留的
         // 门禁弹层一并收掉；发布中心已持有快照与闭包，退出不丢流程。
-        if let presenter = presentingViewController {
-            presenter.dismiss(animated: BearyMotion.animated(true))
-        } else {
-            dismiss(animated: BearyMotion.animated(true))
+        // 先收键盘再关页面（与取消路同口径）：presenter.dismiss
+        // 绕过本页 dismiss 重写，故在此先走同一 helper。
+        dismissKeyboardThenClose { [weak self] in
+            guard let self else { return }
+            if let presenter = self.presentingViewController {
+                presenter.dismiss(animated: BearyMotion.animated(true))
+            } else {
+                // 已走过先收键盘 helper，终局直落 performDismiss，
+                // 不再重入 dismiss 重写二次排队。
+                self.performDismiss(animated: BearyMotion.animated(true))
+            }
         }
     }
 

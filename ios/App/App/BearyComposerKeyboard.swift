@@ -185,6 +185,7 @@ extension BearyComposerViewController {
         if let userInfo = notification.userInfo {
             if let d = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double {
                 duration = d
+                if d > 0 { lastKeyboardAnimationDuration = d }
             }
             if let c = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber {
                 curveRaw = c.uintValue

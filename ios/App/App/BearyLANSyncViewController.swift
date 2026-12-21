@@ -533,10 +533,43 @@ final class BearyLANSyncSectionController: NSObject {
                     title: NSLocalizedString(
                         "settings.lan_sync.same_account_auto_sync_later", comment: ""
                     ),
-                    style: .cancel
+                    style: .cancel,
+                    handler: { [weak self] in
+                        self?.showPairedPendingToast(name: name)
+                    }
                 ),
-            ]
+            ],
+            onDismissWithoutAction: { [weak self] in
+                // 下滑关掉与选「暂不」同口径：不静默，明示待同步篇数。
+                self?.showPairedPendingToast(name: name)
+            }
         )
+    }
+
+    /// 选「暂不」后明示待同步篇数（Li 2026-12-21 定 C：保留
+    /// 询问、暂后不静默）。篇数与首页同步条同口径：outbox 中
+    /// 待推 save 的数量，后台数、回主线程弹；0 篇也明示。
+    private func showPairedPendingToast(name: String) {
+        let accountId = SessionManager.shared.currentUser?.id
+            ?? BearyGuestLANIdentity.accountId
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let count = BearySyncOutbox.load(accountId: accountId)
+                .filter { $0.op == .save }.count
+            DispatchQueue.main.async {
+                guard let self,
+                      let hostView = self.hostViewController?.view,
+                      hostView.window != nil else { return }
+                let paired = String(
+                    format: NSLocalizedString(
+                        "settings.lan_sync.paired_with", comment: ""),
+                    name)
+                let pending = String(
+                    format: NSLocalizedString(
+                        "settings.sync_seam.pending_count", comment: ""),
+                    count)
+                BearyToast.show(in: hostView, message: paired + ", " + pending)
+            }
+        }
     }
 
     // MARK: - 动作
