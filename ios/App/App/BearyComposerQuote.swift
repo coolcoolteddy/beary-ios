@@ -570,15 +570,22 @@ extension BearyComposerViewController {
         let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
         var actions: [UIAction] = []
         actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
-            self?.selectedBookId = nil
-            self?.noteLastUsedBook(nil)
-            self?.refreshBookMenu()
+            guard let self = self else { return }
+            self.selectedBookId = nil
+            self.bookSelectionChanged = true
+            // 编辑改归属不改「上次用的本」（那是新建默认，不被旧篇带偏）。
+            if !self.isEditMode { self.noteLastUsedBook(nil) }
+            self.refreshBookMenu()
+            self.updatePublishState()
         })
         for book in books {
             actions.append(UIAction(title: book.name, state: book.id == selectedBookId ? .on : .off) { [weak self] _ in
-                self?.selectedBookId = book.id
-                self?.noteLastUsedBook(book.id)
-                self?.refreshBookMenu()
+                guard let self = self else { return }
+                self.selectedBookId = book.id
+                self.bookSelectionChanged = true
+                if !self.isEditMode { self.noteLastUsedBook(book.id) }
+                self.refreshBookMenu()
+                self.updatePublishState()
             })
         }
         actions.append(UIAction(title: NSLocalizedString("books.create", comment: "")) { [weak self] _ in
@@ -611,9 +618,12 @@ extension BearyComposerViewController {
         guard !(BearyPlusGate.topPresenter(from: self) is BearyDiaryBookEditViewController) else { return }
         let sheet = BearyDiaryBookEditViewController(book: nil)
         sheet.onSaved = { [weak self] book in
-            self?.selectedBookId = book.id
-            self?.noteLastUsedBook(book.id)
-            self?.refreshBookMenu()
+            guard let self = self else { return }
+            self.selectedBookId = book.id
+            self.bookSelectionChanged = true
+            if !self.isEditMode { self.noteLastUsedBook(book.id) }
+            self.refreshBookMenu()
+            self.updatePublishState()
         }
         BearySystemSheet.present(sheet, from: self)
     }

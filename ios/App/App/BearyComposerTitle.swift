@@ -37,14 +37,20 @@ extension BearyComposerViewController {
         headlineText.nilIfEmpty
     }
     /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
-    /// 本被删后恢复时校验不到即回未分类；编辑模式不恢复（编辑不改归属）。
+    /// 本被删后恢复时校验不到即回未分类；编辑模式初值取原篇当前归属。
     func lastUsedBookIdKey(accountId: Int) -> String {
         return "beary.lastUsedBookId.\(accountId)"
     }
 
     func restoreLastUsedBook() {
-        guard !isEditMode else { return }
         let accountId = SessionManager.shared.currentUser?.id ?? -1
+        // 编辑模式：初值是原篇当前归属（菜单打勾对得上），不读上次用的本。
+        if isEditMode {
+            if let entryId = editingEntry?.id, !entryId.isEmpty {
+                selectedBookId = BearyDiaryBookStore.bookId(forEntryId: entryId, accountId: accountId)
+            }
+            return
+        }
         guard let stored = UserDefaults.standard.string(forKey: lastUsedBookIdKey(accountId: accountId)),
               BearyDiaryBookStore.loadBooks(accountId: accountId).contains(where: { $0.id == stored }) else { return }
         selectedBookId = stored

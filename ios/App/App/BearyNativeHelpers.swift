@@ -25,6 +25,8 @@ enum BearyHaptics {
     }
     static func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: enabledDefaultsKey)
+        // 与音效同口径随设置同步（2026-12-21 Li 定）。
+        BearySettingsSync.shared.noteLocalChange(key: enabledDefaultsKey)
     }
     private static var selectionGenerator: UISelectionFeedbackGenerator?
     private static func selectionGen() -> UISelectionFeedbackGenerator {

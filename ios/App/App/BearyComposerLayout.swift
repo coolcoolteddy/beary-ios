@@ -316,7 +316,7 @@ extension BearyComposerViewController {
         draftPillButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(draftPillButton)
         // 顶栏日记本钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，
-        // 与现行顶栏钮间距一致）；编辑模式隐藏（编辑不改归属），菜单由
+        // 与现行顶栏钮间距一致）；新建与编辑同显（编辑可改归属），菜单由
         // refreshBookMenu 按本列表重建，当前本打勾。
         bookButton.setImage(BearyIconImages.image(named: "icon_diary", pointSize: 24), for: .normal)
         bookButton.tintColor = BearyColors.ink
@@ -325,7 +325,6 @@ extension BearyComposerViewController {
         bookButton.showsMenuAsPrimaryAction = true
         bookButton.bearyAddPressFeedback()
         bookButton.translatesAutoresizingMaskIntoConstraints = false
-        BearyMotion.setHidden(isEditMode, on: bookButton)
         topBar.addSubview(bookButton)
         NSLayoutConstraint.activate([
             cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
@@ -338,13 +337,13 @@ extension BearyComposerViewController {
             topTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -BearySpace.sm),
             // 顶栏右上角三钮间距：钮框间 gap 统一 4（2026-12-20 标题恢复
             // 预览 v2 定：8→4 给靠左标题留空，按钮与图标尺寸不变；
-            // 草稿—日记本、日记本—保存、编辑态草稿—保存同口径）。
+            // 草稿—日记本、日记本—保存同口径，新建与编辑同排）。
             // 右沿留白仍 16，与左沿返回钮对称口径不变。
             bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -BearySpace.xs),
             bookButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             bookButton.widthAnchor.constraint(equalToConstant: 44),
             bookButton.heightAnchor.constraint(equalToConstant: 44),
-            draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : bookButton.leadingAnchor, constant: -BearySpace.xs),
+            draftPillButton.trailingAnchor.constraint(equalTo: bookButton.leadingAnchor, constant: -BearySpace.xs),
             draftPillButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),

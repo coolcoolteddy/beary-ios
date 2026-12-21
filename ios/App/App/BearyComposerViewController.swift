@@ -1217,11 +1217,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
     let draftPillButton = BearyHit44Button(type: .custom)
-    /// 日记本钮：写日记时选本（系统 UIMenu 直选）；编辑模式隐藏（编辑不改归属）。
+    /// 日记本钮：选本（系统 UIMenu 直选），新建与编辑同款（编辑可改归属）。
     /// 同草稿钮裸图标去玻璃圆底。
     let bookButton = BearyHit44Button(type: .custom)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
+    /// 编辑模式初值是原篇当前归属（restoreLastUsedBook 填）。
     var selectedBookId: String?
+    /// 编辑模式用户亲手改过归属（选本/未分类/新建本）：保存成功后才落
+    /// assign，没改过不重打归属时间戳、不盖对端并发改动；脏判定同认它。
+    var bookSelectionChanged = false
     /// 底部元信息行（2026-11-18 定位重做，预览 v2）：引用卡下方、@ chips 行与
     /// 标签行上方（2026-11-27 起 @ 与标签行挪到内容栈最末）：定位钮（图钉＋地名，点按重开选地点面板）＋天气 chip
     /// （图标＋天气名＋气温，仅展示、不可点）。无地点时天气 chip 在左下角；

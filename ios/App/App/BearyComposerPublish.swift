@@ -40,6 +40,9 @@ extension BearyComposerViewController {
         if editVoiceRemoved { return true }
         if let voiceItem, voiceItem.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
         if attachmentItems != originalAttachments { return true }
+        // 归属改选（编辑模式选本/未分类/新建本）算改动：只改本也能保存、
+        // 取消时同样弹丢弃确认。
+        if bookSelectionChanged { return true }
         return false
     }
 
@@ -1374,6 +1377,12 @@ extension BearyComposerViewController {
                         title: old.title, content: old.content ?? "")
                 }
                 self.deleteEditLocalFiles()
+                // 归属改选落盘：只在用户亲手改过时 assign（含 nil 解绑），
+                // 没改过不重打时间戳；assign 自带同步记账。
+                if self.bookSelectionChanged {
+                    _ = BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: self.selectedBookId)
+                    self.bookSelectionChanged = false
+                }
                 self.commitVoiceEdit(entryId: entryId)
                 self.commitEditAttachments()
                 self.commitPendingRemoval()
