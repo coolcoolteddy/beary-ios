@@ -615,6 +615,10 @@ class BearyTimelineViewController: UIViewController {
     /// 同步缝线橙墨，不再画下拉图标/转圈、不占刷新头高度。
     var pullSyncRefreshing = false
     var pullEngageTranslation: CGFloat?
+    /// 同步条占位（Li 2026-12-21 改回不浮层）：缝线显时顶距
+    /// 多留缝线高推开内容、藏时收回，长在内容里不覆盖；
+    /// 落位走 BearyTimelineEntry.setSyncSeamReserved。
+    var syncSeamReserved = false
 
     /// 已有内容刷新失败条（RefreshFailedBanner）：已有内容时首拉失败不 toast、
     /// 不清列表，内容顶下方出“未能刷新 · 重试”常驻条；成功或下次刷新时收起。

@@ -32,7 +32,7 @@ enum BearyChromeMetrics {
     }
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
-    /// 同步缝线覆盖浮层高（Li 2026-12-18 覆盖式：不占位、不推列表）。
+    /// 同步条高（Li 2026-12-21 改回不浮层：显时占位推开列表）。
     static let syncSeamHeight: CGFloat = 36
     static let topIconButtonSize: CGFloat = 40
 }
@@ -436,9 +436,9 @@ extension BearyChromeViewController {
     // MARK: - 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，
     // 2026-12-15 确认实施，替代顶栏云图标 #3526）
 
-    /// 建缝线：内容区最顶端覆盖浮层（Li 2026-12-18 定，覆盖
-    /// 12-17 不恒占推挤口径）——顶边贴顶栏底边，浮在内容上方，
-    /// 时间线顶距不为缝线预留、显隐不推列表（无布局跳动）；
+    /// 建缝线：内容区最顶端（Li 2026-12-21 改回不浮层）——
+    /// 顶边贴顶栏底边，显时时间线顶距多留缝线高推开内容、
+    /// 藏时收回，长在内容里不覆盖（占位落位见时间线侧）；
     /// 左右各留 16pt 与内容列对齐，热区高 36pt 以线为中心，
     /// 可读性靠缝线自带 bg 渐变衬底（见 BearySyncSeamView）。
     /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
@@ -499,7 +499,7 @@ extension BearyChromeViewController {
     /// 滑回顶端自动恢复（只认展示目标态＋顶栏显隐）。
     func updateSyncSeamScroll(delta: CGFloat) {
         guard let seam = syncSeamView else { return }
-        // 覆盖式不占位：顶距不随显隐变，delta 即缝线位移，无补偿。
+        // 不浮层占位：顶距含缝线高时 delta 口径不变，位移照旧。
         seam.contentScrollDelta = delta
         let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
         let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
@@ -781,6 +781,11 @@ extension BearyChromeViewController {
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
         syncSeamWantsVisible = true
+        // 不浮层占位（Li 2026-12-21）：非下拉态显时推开内容；
+        // 下拉中手势已拉开空间，暂缓到松手 begin/finish 落位。
+        if !syncSeamPullActive {
+            timelineVC?.setSyncSeamReserved(true)
+        }
         if kind == .syncing, seam.currentKind != .syncing || !wasVisible {
             syncSeamSyncingVisibleSince = Date()
         }
@@ -870,6 +875,8 @@ extension BearyChromeViewController {
             syncSeamCooldownUntil = Date().addingTimeInterval(3)
         }
         syncSeamWantsVisible = false
+        // 不浮层占位收回（Li 2026-12-21）：内容随淡出收回。
+        timelineVC?.setSyncSeamReserved(false)
         // 按压中途被藏：先回落高亮，免得轻缩残留到下次显示。
         if seam.isHighlighted { seam.isHighlighted = false }
         seam.isUserInteractionEnabled = false
@@ -1762,7 +1769,7 @@ final class BearySyncSeamView: UIControl {
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
     private let label = UILabel()
-    /// 衬底渐变：覆盖式浮在内容上方（Li 2026-12-18），字线不叠
+    /// 衬底渐变：占位区内衬底，字线不叠
     /// 在图片／卡片上（Li 2026-12-16 深色截图：橙线压图、
     /// 「正在同步」被盖住）。BearyColors.bg 上浓下淡，底边向下
     /// 多延一个间距档融进内容，不成一条实色带。
