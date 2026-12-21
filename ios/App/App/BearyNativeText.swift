@@ -884,6 +884,18 @@ enum BearyText {
 
     /// 天气 key → 就近静态图 key：drizzle→rain、hail→snow、overcast→cloudy；
     /// 其余直通。三种只有 Lottie、没有 icon_wx_* 静态图，静态回退用就近图。
+    /// 合法天气 key：九键 + 三别名（drizzle/hail/overcast）。
+    static func isValidWeatherKey(_ key: String?) -> Bool {
+        guard let key = key?.nonBlank else { return false }
+        return weatherNames[key] != nil || ["drizzle", "hail", "overcast"].contains(key)
+    }
+
+    /// 气温合理域：-60...60 外按脏值不显/不入库。
+    static func validatedTemperatureC(_ temp: Int?) -> Int? {
+        guard let temp, (-60...60).contains(temp) else { return nil }
+        return temp
+    }
+
     static func weatherStaticKey(for weatherKey: String) -> String {
         switch weatherKey {
         case "drizzle": return "rain"

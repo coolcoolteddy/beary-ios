@@ -439,8 +439,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         let prev = wishes[row].myVote ?? 0
         if prev == 1 { wishes[row].upCount = max(0, wishes[row].upCount - 1) }
         if prev == -1 { wishes[row].downCount = max(0, wishes[row].downCount - 1) }
-        if next == 1 { wishes[row].upCount += 1 }
-        if next == -1 { wishes[row].downCount += 1 }
+        if next == 1 { wishes[row].upCount = max(0, wishes[row].upCount).saturatingAdd(1) }
+        if next == -1 { wishes[row].downCount = max(0, wishes[row].downCount).saturatingAdd(1) }
         wishes[row].myVote = next == 0 ? nil : next
     }
 

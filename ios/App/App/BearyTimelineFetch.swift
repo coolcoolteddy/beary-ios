@@ -218,7 +218,7 @@ extension BearyTimelineViewController {
                     // B-G7: patch the day-panel copy from the fresh timeline copy
                     // before diff/reload, so both copies render the same state.
                     strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
-                    strongSelf.trashCountValue = list.trashCount ?? 0
+                    strongSelf.trashCountValue = max(0, list.trashCount ?? 0)
                     strongSelf.trashCountKnown = true
                     strongSelf.countsValue = list.tlCounts
                     strongSelf.timelineHasMore = (list.entries ?? []).count >= strongSelf.firstPageLimit
@@ -442,7 +442,7 @@ extension BearyTimelineViewController {
                         }
                     }
                     if let trashCount = firstList.trashCount {
-                        strongSelf.trashCountValue = trashCount
+                        strongSelf.trashCountValue = max(0, trashCount)
                         strongSelf.trashCountKnown = true
                     }
                     if let counts = firstList.tlCounts { strongSelf.countsValue = counts }

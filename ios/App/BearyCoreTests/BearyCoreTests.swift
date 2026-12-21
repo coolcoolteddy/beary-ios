@@ -1810,3 +1810,35 @@ final class BearyDiaryImportDesensitizeTests: XCTestCase {
         XCTAssertFalse(result.samples.joined().contains("秘密"))
     }
 }
+
+
+final class BearyInvalidValueHelperTests: XCTestCase {
+    func testNonBlank() {
+        XCTAssertNil("  \n ".nonBlank)
+        XCTAssertEqual("  a  ".nonBlank, "a")
+        let missing: String? = nil
+        XCTAssertNil(missing.nonBlank)
+        XCTAssertEqual(Optional(" x ").nonBlank, "x")
+    }
+
+    func testNormalizedTags() {
+        XCTAssertEqual([" #Life ", "life", "", "#", "  "].normalizedTags, ["Life"])
+        XCTAssertNil(String(repeating: "a", count: 21).normalizedTag)
+        XCTAssertEqual(("#" + String(repeating: "a", count: 20)).normalizedTag, String(repeating: "a", count: 20))
+    }
+
+    func testSaturatingArithmetic() {
+        XCTAssertEqual(Int.max.saturatingAdd(1), Int.max)
+        XCTAssertEqual(Int.min.saturatingSubtract(1), Int.min)
+        XCTAssertEqual(3.saturatingAdd(2), 5)
+    }
+
+    func testSafeTimeConversion() {
+        XCTAssertEqual(Double.nan.clampedMsFromSeconds, 0)
+        XCTAssertEqual((-5.0).clampedMsFromSeconds, 0)
+        XCTAssertEqual(1e30.clampedMsFromSeconds, 4_102_444_800_000)
+        XCTAssertNil(Double.infinity.safeInt64)
+        XCTAssertNil(Int64(-1).normalizedMsFromSecondsIfNeeded)
+        XCTAssertEqual(Int64(1_700_000_000).normalizedMsFromSecondsIfNeeded, 1_700_000_000_000)
+    }
+}

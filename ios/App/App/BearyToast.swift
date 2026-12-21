@@ -182,7 +182,7 @@ enum BearyToast {
     /// 都没有才用调用方的本地化兜底文案。兜底文案由调用方以
     /// NSLocalizedString 字面量传入，i18n 目录核对不丢键。
     static func showError(in container: UIView, message: String?, error: String?, fallback: String) {
-        show(in: container, message: message ?? error ?? fallback)
+        show(in: container, message: message.nonBlank ?? error.nonBlank ?? fallback.nonBlank ?? fallback)
     }
 
     /// 整摞紧凑重排：槽位按现有基线自下而上排（基线越大越靠下），

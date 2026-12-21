@@ -107,4 +107,13 @@ func testWanAndDoubleSignIgnored() {
 let body = "\(open)\n- a ¥3\u{4E07}\n-- b ¥5\n- c 12\u{5143}\u{65E6}\n- d ¥10\n\(close)"
 XCTAssertEqual(BearyAccountingParser.summarize(body)?.expenseCents, 1000)
 }
+
+    func testHugeAmountSkippedNotCrash() {
+        let body = "\(open)\n- a ¥99999999999999999999999\n- b ¥10\n\(close)"
+        XCTAssertEqual(BearyAccountingParser.summarize(body)?.expenseCents, 1000)
+    }
+
+    func testFormatCentsIntMinNotCrash() {
+        XCTAssertFalse(BearyAccountingParser.formatCents(Int.min).isEmpty)
+    }
 }

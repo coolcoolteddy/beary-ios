@@ -29,7 +29,8 @@ enum BearyLegalServerText {
     private static func noticeKey(for doc: Doc, language: String = lang) -> String { key("change_notice", for: doc, lang: language) }
 
     static func cachedText(for doc: Doc) -> String? {
-        UserDefaults.standard.string(forKey: textKey(for: doc))
+        // N101：存量纯空白缓存不覆盖包内兜底。
+        UserDefaults.standard.string(forKey: textKey(for: doc)).nonBlank
     }
 
     static func bundledText(for doc: Doc) -> String {
@@ -47,11 +48,11 @@ enum BearyLegalServerText {
     /// 都没有（未拉到过）返回 nil，该行不展示。
     static func cachedUpdatedAt(for doc: Doc) -> String? {
         let defaults = UserDefaults.standard
-        if let version = defaults.string(forKey: versionKey(for: doc)), !version.isEmpty {
-            let effective = defaults.string(forKey: effectiveKey(for: doc)) ?? version
+        if let version = defaults.string(forKey: versionKey(for: doc)).nonBlank {
+            let effective = defaults.string(forKey: effectiveKey(for: doc)).nonBlank ?? version
             return String(format: NSLocalizedString("settings.legal_version_format", comment: ""), version, effective)
         }
-        if let updated = defaults.string(forKey: updatedKey(for: doc)), !updated.isEmpty {
+        if let updated = defaults.string(forKey: updatedKey(for: doc)).nonBlank {
             return String(format: NSLocalizedString("settings.legal_updated_date", comment: ""), updated)
         }
         return nil
@@ -84,21 +85,21 @@ enum BearyLegalServerText {
         BearyAPI.shared.fetchLegalText(doc: doc.rawValue, lang: requestLang) { result in
             switch result {
             case .success(let resp):
-                guard resp.ok, resp.doc == doc.rawValue, resp.lang == nil || resp.lang == requestLang, let text = resp.text, !text.isEmpty else {
+                guard resp.ok, resp.doc == doc.rawValue, resp.lang == nil || resp.lang == requestLang, let text = resp.text.nonBlank else {
                     DispatchQueue.main.async { completion(nil) }
                     return
                 }
                 let defaults = UserDefaults.standard
                 defaults.set(text, forKey: textKey(for: doc, language: requestLang))
-                if let updated = resp.updatedAt {
+                if let updated = resp.updatedAt.nonBlank {
                     defaults.set(updated, forKey: updatedKey(for: doc, language: requestLang))
                 } else {
                     // 正文已覆盖而服务器未给日期：清旧日期键，防新正文配旧日期。
                     defaults.removeObject(forKey: updatedKey(for: doc, language: requestLang))
                 }
-                if let version = resp.version, !version.isEmpty {
+                if let version = resp.version.nonBlank {
                     defaults.set(version, forKey: versionKey(for: doc, language: requestLang))
-                    if let effective = resp.effectiveAt, !effective.isEmpty {
+                    if let effective = resp.effectiveAt.nonBlank {
                         defaults.set(effective, forKey: effectiveKey(for: doc, language: requestLang))
                     } else {
                         defaults.removeObject(forKey: effectiveKey(for: doc, language: requestLang))
@@ -106,8 +107,8 @@ enum BearyLegalServerText {
                     // 重大变更且本机见过旧版：存待提示，法律页弹一次。
                     // 首次拉到（无旧版）不弹，版本行已写明版本与生效日期。
                     if let oldVersion = oldVersion, oldVersion != version, resp.major == true {
-                        let effective = resp.effectiveAt ?? version
-                        let summary = resp.changeSummary ?? ""
+                        let effective = resp.effectiveAt.nonBlank ?? version
+                        let summary = resp.changeSummary.nonBlank ?? ""
                         let notice = String(
                             format: NSLocalizedString("settings.legal_change_notice_format", comment: ""),
                             version, effective, summary)

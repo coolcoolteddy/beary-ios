@@ -179,6 +179,11 @@ final class BearyMCPInboxSync {
         for item in items {
             var entry = item.entry
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
+            // N106/N108/N110/N111：MCP 落篇边界归一（标签/天气/气温/空图 key）。
+            entry.tags = entry.tags?.normalizedTags
+            if !BearyText.isValidWeatherKey(entry.weather) { entry.weather = nil }
+            entry.temperatureC = BearyText.validatedTemperatureC(entry.temperatureC)
+            entry.images = entry.images?.filter { $0.nonBlank != nil }
             if let date = item.date, let createdAt = entry.createdAt,
                let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, strict: false) {
                 entry.createdAt = moved
@@ -919,10 +924,11 @@ enum BearyMCPCommandExecutor {
         if let title = string(patch, ["title"]) { updated.title = title }
         if let content = string(patch, ["content"]) { updated.content = content }
         if let tags = stringArray(patch, ["tags"]) {
-            var seen = Set<String>()
-            updated.tags = tags
-                .map { $0.trimmed }
-                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+            // N108：超长/空白/#only 标签明说 invalid_argument，不静默丢。
+            guard tags.allSatisfy({ $0.normalizedTag != nil }) else {
+                return failure("invalid_argument", "tags must be 1-20 characters")
+            }
+            updated.tags = tags.normalizedTags
         }
         if let location = string(patch, ["location_name", "locationName", "location"]) {
             updated.locationName = location.nilIfEmpty

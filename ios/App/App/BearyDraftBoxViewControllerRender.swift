@@ -658,6 +658,9 @@ extension BearyDraftBoxViewController {
     /// v3 updatedAt 为秒，转毫秒后传入；无效值回落 feedTimeString，
     /// 与卡片／详情同款兜底。签名与三处调用点不动。
     private func draftTimeText(updatedAtSeconds: TimeInterval) -> String {
+        guard updatedAtSeconds.isFinite, updatedAtSeconds > 0, updatedAtSeconds < 4_102_444_800 else {
+            return BearyDiaryCardCell.feedTimeString(ms: Date.nowMs)
+        }
         let ms = Int(updatedAtSeconds * 1000)
         return BearyVisibilityText.publishedRelativeString(publishedAtMs: ms)
             ?? BearyDiaryCardCell.feedTimeString(ms: ms)

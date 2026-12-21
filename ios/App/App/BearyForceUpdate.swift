@@ -4,7 +4,8 @@ import UIKit
 enum BearySheetNotes {
     static func install(titleLabel: UILabel, bodyLabel: UILabel, notes: BearyAnnouncement, in contentView: UIView, centered: Bool) {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = notes.title
+        titleLabel.text = notes.title.nonBlank
+        titleLabel.isHidden = notes.title.nonBlank == nil
         titleLabel.font = BearyDynamicType.smallActionFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
@@ -12,7 +13,8 @@ enum BearySheetNotes {
         titleLabel.numberOfLines = 0
         contentView.addSubview(titleLabel)
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.text = notes.content
+        bodyLabel.text = notes.content.nonBlank
+        bodyLabel.isHidden = notes.content.nonBlank == nil
         bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
@@ -278,7 +280,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         view.addSubview(titleLabel)
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.text = message.isEmpty ? NSLocalizedString("force_update.too_old_body", comment: "") : message
+        bodyLabel.text = message.nonBlank ?? NSLocalizedString("force_update.too_old_body", comment: "")
         bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray

@@ -127,12 +127,12 @@ final class BearyPlusBenefitsStore {
         var seen = Set<String>()
         var out: [PlusBenefit] = []
         for item in list {
-            let id = item.id.trimmedWhitespace
-            guard !id.isEmpty, seen.insert(id).inserted else { continue }
-            guard !item.title.trimmedWhitespace.isEmpty,
-                  !item.desc.trimmedWhitespace.isEmpty,
-                  !item.icon.trimmedWhitespace.isEmpty else { continue }
-            out.append(item)
+            // N102：trimmed（含换行）判空并存归一值，换行-only 不进宫格。
+            guard let id = item.id.nonBlank, seen.insert(id).inserted,
+                  let title = item.title.nonBlank,
+                  let desc = item.desc.nonBlank,
+                  let icon = item.icon.nonBlank else { continue }
+            out.append(PlusBenefit(id: id, title: title, desc: desc, icon: icon, order: item.order, visible: item.visible))
         }
         return out.sorted { $0.order < $1.order }
     }

@@ -614,12 +614,12 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 nameLabel.adjustsFontForContentSizeCategory = true
                 nameLabel.textColor = BearyColors.ink
                 nameLabel.numberOfLines = 0
-                nameLabel.text = item.name ?? NSLocalizedString("settings.security.passkey_title", comment: "")
+                nameLabel.text = item.name.nonBlank ?? NSLocalizedString("settings.security.passkey_title", comment: "")
                 let textStack = UIStackView(arrangedSubviews: [nameLabel])
                 textStack.axis = .vertical
                 textStack.spacing = BearySpace.xs
                 textStack.alignment = .fill
-                if let createdAt = item.createdAt {
+                if let createdAt = item.createdAt, createdAt > 0 {
                     let detailLabel = UILabel()
                     detailLabel.translatesAutoresizingMaskIntoConstraints = false
                     detailLabel.font = BearyDynamicType.captionFont()

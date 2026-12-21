@@ -123,7 +123,7 @@ extension BearyDiaryCardCell {
         // 112：卡片图片条上限 9 张（详情侧同款 Array(allKeys.prefix(9))）。
         // 脏数据超 9 张时先截断再渲染，灯箱 keys 同步取截断后列表，
         // 第 10 张起既不渲染也不进灯箱；逐项再 guard 三池下标，防池化异常越界。
-        let keys = Array(keys.filter { BearyGIF.isInlineImageKey($0, content: currentEntry?.content ?? "", title: currentEntry?.title ?? "") == false }.prefix(9))
+        let keys = Array(keys.filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: currentEntry?.content ?? "", title: currentEntry?.title ?? "") == false }.prefix(9))
         currentImageKeys = keys
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，

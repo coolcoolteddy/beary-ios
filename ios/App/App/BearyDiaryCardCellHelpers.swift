@@ -274,7 +274,7 @@ extension BearyDiaryCardCell {
             tagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        guard let tags = entry.tags, !tags.isEmpty else {
+        guard let tags = entry.tags?.normalizedTags, !tags.isEmpty else {
             tagsScrollView.isHidden = true
             tagsScrollViewHeightConstraint.isActive = false
             return

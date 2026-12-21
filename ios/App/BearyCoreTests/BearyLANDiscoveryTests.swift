@@ -237,6 +237,8 @@ final class BearyLANDiscoveryTests: XCTestCase {
         let shortKey = Data(repeating: 1, count: 16).base64EncodedString()
         let cases = [
             #"{"ok":false,"epoch":7,"keys":[]}"#,
+            #"{"ok":true,"epoch":0,"keys":[{"epoch":0,"key_b64":"\#(key.base64EncodedString())"}]}"#,
+            #"{"ok":true,"epoch":-9223372036854775808,"keys":[]}"#,
             #"{"ok":true,"epoch":7,"keys":[{"epoch":6,"key_b64":"\#(key.base64EncodedString())"}]}"#,
             #"{"ok":true,"epoch":7,"keys":[{"epoch":7,"key_b64":"\#(shortKey)"}]}"#,
             #"{"ok":true,"keys":[]}"#,

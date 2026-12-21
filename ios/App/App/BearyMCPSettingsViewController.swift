@@ -133,21 +133,21 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         if let keys = keys {
             for item in keys where item.revokedAt == nil {
                 let nameLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
-                nameLabel.text = item.name ?? NSLocalizedString("settings.security.mcp_title", comment: "")
+                nameLabel.text = item.name.nonBlank ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
                 if let prefix = item.keyPrefix, !prefix.isEmpty {
                     details.append(prefix + "…")
                 }
-                if let createdAt = item.createdAt {
+                if let createdAt = item.createdAt, createdAt > 0 {
                     details.append(String(format: NSLocalizedString("settings.security.mcp_created_on", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: createdAt))))
                 }
-                if let lastUsedAt = item.lastUsedAt {
+                if let lastUsedAt = item.lastUsedAt, lastUsedAt > 0 {
                     details.append(String(format: NSLocalizedString("settings.security.mcp_last_used", comment: ""), BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: lastUsedAt))))
                 } else {
                     details.append(NSLocalizedString("settings.security.mcp_never_used", comment: ""))
                 }
                 details.append(NSLocalizedString(item.scope == "read" ? "settings.security.mcp_scope_read" : "settings.security.mcp_scope_write", comment: ""))
-                details.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.security.mcp_calls", comment: "") as NSString, item.callCount ?? 0) as String)
+                details.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.security.mcp_calls", comment: "") as NSString, max(0, item.callCount ?? 0)) as String)
                 let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 detailLabel.text = details.joined(separator: "\n")
                 let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
@@ -193,12 +193,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             }
             for call in calls.prefix(50) {
                 let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
-                titleLabel.text = call.tool ?? NSLocalizedString("settings.security.mcp_title", comment: "")
+                titleLabel.text = call.tool.nonBlank ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
-                if let time = call.time {
+                if let time = call.time, time > 0 {
                     details.append(BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: time)))
                 }
-                if let status = call.status, !status.isEmpty {
+                if let status = call.status.nonBlank {
                     details.append(status)
                 }
                 let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)

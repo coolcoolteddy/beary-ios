@@ -1398,12 +1398,15 @@ enum BearyDiaryImport {
     }
 
     private static func dateFromTimestamp(_ number: Double) -> Date? {
-        guard number > 0 else { return nil }
-        // 毫秒（> 1e12）与秒（> 1e9）都认，其余量级不猜。
+        guard number.isFinite, number > 0 else { return nil }
+        // 毫秒（> 1e12）与秒（> 1e9）都认，其余量级不猜；上界 2100 年，
+        // 超域回 nil 走既有跳过计数，下游 Int(ms) 换算不溢出。
         if number > 1_000_000_000_000 {
+            guard number <= 4_102_444_800_000 else { return nil }
             return Date(millisecondsSince1970: number)
         }
         if number > 1_000_000_000 {
+            guard number <= 4_102_444_800 else { return nil }
             return Date(timeIntervalSince1970: number)
         }
         return nil
@@ -1802,7 +1805,8 @@ enum BearyDiaryImport {
         if !title.isEmpty { dict["title"] = title }
         if !imageKeys.isEmpty { dict["images"] = imageKeys }
         if !imgDims.isEmpty { dict["img_dims"] = imgDims }
-        if !parsed.tags.isEmpty { dict["tags"] = parsed.tags }
+        let normalizedTags = parsed.tags.normalizedTags
+        if !normalizedTags.isEmpty { dict["tags"] = normalizedTags }
         if let value = parsed.locationName { dict["location_name"] = value }
         if let value = parsed.locationDistrict { dict["location_district"] = value }
         if let value = parsed.locationRegion { dict["location_region"] = value }
@@ -1813,8 +1817,8 @@ enum BearyDiaryImport {
         if parsed.archived { dict["archived"] = 1 }
         if parsed.pinned { dict["pinned"] = 1 }
         if parsed.deviceOnly { dict["device_only"] = true }
-        if let value = parsed.weather { dict["weather"] = value }
-        if let value = parsed.temperatureC { dict["temperature_c"] = value }
+        if BearyText.isValidWeatherKey(parsed.weather), let value = parsed.weather?.nonBlank { dict["weather"] = value }
+        if let value = BearyText.validatedTemperatureC(parsed.temperatureC) { dict["temperature_c"] = value }
         if let value = parsed.locationCity { dict["location_city"] = value }
         if let value = parsed.locationStreet { dict["location_street"] = value }
         if let value = parsed.transcriptText, !value.isEmpty { dict["transcript_text"] = value }
@@ -1932,7 +1936,7 @@ enum BearyDiaryImport {
             }
 
             func read(offset: Int, count: Int) -> Data? {
-                guard offset >= 0, count >= 0, offset + count <= size else { return nil }
+                guard offset >= 0, count >= 0, offset <= size, count <= size - offset else { return nil }
                 if count == 0 { return Data() }
                 guard let chunk = readChunk(offset, count), chunk.count == count else { return nil }
                 return chunk
@@ -2115,7 +2119,7 @@ enum BearyDiaryImport {
             let nameLength = Int(readUInt16(localHeader, at: 26))
             let extraLength = Int(readUInt16(localHeader, at: 28))
             let dataStart = localHeaderOffset + 30 + nameLength + extraLength
-            guard dataStart + compressedSize <= access.size else { return false }
+            guard compressedSize >= 0, dataStart >= 0, dataStart <= access.size, compressedSize <= access.size - dataStart else { return false }
             guard FileManager.default.createFile(atPath: fileURL.path, contents: nil),
                   let output = try? FileHandle(forWritingTo: fileURL) else { return false }
             defer { try? output.close() }

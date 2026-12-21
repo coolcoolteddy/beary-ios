@@ -577,7 +577,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
         button.tag = books.firstIndex(where: { $0.id == book.id }) ?? 0
-        button.accessibilityLabel = book.name + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
+        button.accessibilityLabel = (book.name.nonBlank ?? NSLocalizedString("books.title", comment: "")) + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         button.accessibilityHint = NSLocalizedString("collections.book_actions_hint", comment: "")
         button.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: NSLocalizedString("books.rename", comment: "")) { [weak self] _ in
@@ -624,7 +624,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         }
         let isCurrent = currentBookId == book.id
         if isCurrent { button.accessibilityTraits.insert(.selected) }
-        let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(),
+        let nameLabel = makeCellLabel(text: book.name.nonBlank ?? NSLocalizedString("books.title", comment: ""), font: BearyDynamicType.secondaryFont(),
                                       color: BearyColors.ink)
         let wavy = makeWavyUnderline(seedText: book.name, isSelected: isCurrent)
         let countLabel = makeCellLabel(
@@ -856,7 +856,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     /// 长按本书：重命名／删除／取消（删本只解除归类，不删日记）。
     private func confirmBookMenu(book: BearyDiaryBook) {
         BearyConfirmSheet.show(from: self,
-                               title: book.name,
+                               title: book.name.nonBlank ?? NSLocalizedString("books.title", comment: ""),
                                message: nil,
                                actions: [
                                 BearyConfirmSheet.Action(title: NSLocalizedString("books.rename", comment: ""), style: .default) { [weak self] in

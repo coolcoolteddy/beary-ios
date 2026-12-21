@@ -95,7 +95,7 @@ extension BearyDiaryCardCell {
         playWeatherLottie()
         // 气温跟天气图标走同一处：有值显“18°”，无值隐藏、不留空位。
         if !BearyDiaryLock.isLockedUnrevealed(entry: entry),
-           let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
+           let temp = BearyText.validatedTemperatureC(entry.temperatureC) {
             weatherTempLabel.text = String(temp) + "°"
             weatherTempLabel.isHidden = false
         } else {
@@ -222,7 +222,7 @@ extension BearyDiaryCardCell {
         // 天气图标改动态 Lottie（落点行 playWeatherLottie 同款；无天气时其内守卫停播）。
         playWeatherLottie()
         // #427 的气温显示保留。
-        if let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
+        if let temp = BearyText.validatedTemperatureC(entry.temperatureC) {
             weatherTempLabel.text = String(temp) + "°"
             weatherTempLabel.isHidden = false
         } else {

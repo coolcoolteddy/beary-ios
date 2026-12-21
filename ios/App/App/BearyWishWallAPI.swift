@@ -36,7 +36,7 @@ struct BearyWish: Decodable {
         return authorKey == BearyWishWallModeration.ownAuthorKey
     }
 
-    var netVotes: Int { (upCount) - (downCount) }
+    var netVotes: Int { max(0, upCount).saturatingSubtract(max(0, downCount)) }
 }
 
 /// 许愿墙 API 错误（服务端业务码原样透传，调用方按码分流 toast／行内错误）。

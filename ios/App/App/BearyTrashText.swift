@@ -55,13 +55,13 @@ enum TrashText {
     /// W8：任一字段缺失时该段值显示“—”，不得用 1970 年日期或 0 天填充。
     static func metaLine(trashValue: TrashItem) -> String {
         let createdPart: String
-        if let createdAt = trashValue.createdAt {
+        if let createdAt = trashValue.createdAt, createdAt > 0 {
             createdPart = String(format: NSLocalizedString("trash.meta.created", comment: ""), createdLabel(ms: createdAt, timeZone: trashValue.diaryTimeZone))
         } else {
             createdPart = String(format: NSLocalizedString("trash.meta.created", comment: ""), "—")
         }
         let deletedPart: String
-        if let deletedAt = trashValue.deletedAt {
+        if let deletedAt = trashValue.deletedAt, deletedAt > 0 {
             deletedPart = String(format: NSLocalizedString("trash.meta.deleted", comment: ""), deletedLabel(ms: deletedAt))
         } else {
             deletedPart = String(format: NSLocalizedString("trash.meta.deleted", comment: ""), "—")
@@ -73,7 +73,7 @@ enum TrashText {
         // 两者都有时取较小值——倒计时只会减少，既纠正陈旧快照，又不因
         // 设备时钟偏慢而多算；只有快照时沿用快照，两者皆无时显“—”。
         let computedDaysLeft: Int? = {
-            guard let deletedAt = trashValue.deletedAt else { return nil }
+            guard let deletedAt = trashValue.deletedAt, deletedAt > 0 else { return nil }
             let nowMs = Date().timeIntervalSince1970 * 1000.0
             // 保留期免费 30 天、Plus 90 天（2026-12-11 Li 定）。
             let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
@@ -92,8 +92,8 @@ enum TrashText {
         if let storedSnapshot = trashValue.daysLeft, let computed = computedDaysLeft {
             // Plus 的服务端快照可能仍按 30 天算，不拿它压 90 天现算值。
             let stored = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) ? computed : storedSnapshot
-            daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, min(stored, computed)) as String
-        } else if let daysLeft = computedDaysLeft ?? trashValue.daysLeft {
+            daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, max(0, min(stored, computed))) as String
+        } else if let daysLeft = computedDaysLeft ?? trashValue.daysLeft.map({ max(0, $0) }) {
             daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, daysLeft) as String
         } else {
             daysPart = NSLocalizedString("trash.days_left_unknown", comment: "")

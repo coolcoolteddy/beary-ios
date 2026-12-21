@@ -593,6 +593,8 @@ extension BearyDetailViewController {
     private var commentDisplayItems: [BearyCommentDisplayItem] {
         let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
         var items = comments.compactMap { record -> BearyCommentDisplayItem? in
+            // N103：空白正文且无图不渲染空白行（存储/墓碑不动）。
+            if record.content.nonBlank == nil, record.imageHash.nonBlank == nil { return nil }
             if inlineAnnotationRange(for: record, baseText: baseText) != nil {
                 return nil
             }
@@ -604,7 +606,7 @@ extension BearyDetailViewController {
                 createdAt: record.createdAt, imageHash: record.imageHash,
                 legacyNote: nil, quote: quote)
         }
-        items += legacyComments.map {
+        items += legacyComments.filter { $0.content.nonBlank != nil || $0.imageKey.nonBlank != nil || $0.imageUrl.nonBlank != nil }.map {
             BearyCommentDisplayItem(
                 key: "legacy-\($0.id)", content: $0.content,
                 createdAt: Int64($0.createdAt), imageHash: nil, legacyNote: $0)
@@ -822,7 +824,7 @@ extension BearyDetailViewController {
         timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
         timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(millisecondsSince1970: item.createdAt), timeZone: entry.diaryTimeZone)
-        timeLabel.isHidden = item.quote != nil
+        timeLabel.isHidden = item.quote != nil || item.createdAt <= 0
         textStack.addArrangedSubview(contentLabel)
         // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
         // （bearyFeedLoadImage blurUp）、失败亮重试钮；本地评论图走

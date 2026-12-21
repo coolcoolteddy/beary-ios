@@ -59,7 +59,8 @@ final class BearyLANMediaStore {
     /// total size resumes from the first unconfirmed part; anything else
     /// starts a fresh session. Returns the resume payload for the reply.
     func handleInit(payload: [String: Any]) -> [String: Any]? {
-        guard let totalSize = payload["totalSize"] as? Int, totalSize > 0 else { return nil }
+        // 上限 4GB：原图/原视频足够，极值 totalSize 不进分片算术。
+        guard let totalSize = payload["totalSize"] as? Int, totalSize > 0, totalSize <= 4 * 1024 * 1024 * 1024 else { return nil }
         let requestedId = payload["uploadId"] as? String
         lock.lock()
         defer { lock.unlock() }
@@ -69,7 +70,7 @@ final class BearyLANMediaStore {
         }
         let uploadId = requestedId ?? UUID().uuidString
         let partSize = BearyLANConstants.mediaPartBytes
-        let totalParts = (totalSize + partSize - 1) / partSize
+        let totalParts = (totalSize - 1) / partSize + 1
         let session = Session(
             uploadId: uploadId, totalSize: totalSize, partSize: partSize,
             totalParts: totalParts, mimeType: payload["mimeType"] as? String ?? "application/octet-stream",

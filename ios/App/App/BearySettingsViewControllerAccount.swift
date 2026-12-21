@@ -282,7 +282,7 @@ extension BearySettingsViewController {
         // 开发者模式入口：版本号连点 5 次进入，仅 DEBUG／测试版保留。
         // UID 行（#3763）在版本行与致谢块上方，只读；未登录时隐藏，栈内自动收起。
         uidFooterLabel.translatesAutoresizingMaskIntoConstraints = false
-        uidFooterLabel.font = BearyDynamicType.secondaryFont()
+        uidFooterLabel.font = BearyDynamicType.captionFont()
         uidFooterLabel.adjustsFontForContentSizeCategory = true
         uidFooterLabel.numberOfLines = 0
         uidFooterLabel.textColor = BearyColors.gray

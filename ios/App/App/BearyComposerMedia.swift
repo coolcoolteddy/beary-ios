@@ -98,7 +98,7 @@ extension BearyComposerViewController {
             icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
             let nameLabel = UILabel()
-            nameLabel.text = item.fileName
+            nameLabel.text = item.displayName
             nameLabel.font = BearyDynamicType.diaryBodyFont()
             nameLabel.textColor = BearyColors.ink
             nameLabel.lineBreakMode = .byTruncatingTail
@@ -114,7 +114,7 @@ extension BearyComposerViewController {
                 iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
                 accessibilityLabel: String(
                     format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
-                    item.fileName))
+                    item.displayName))
             removeButton.accessibilityUserInputLabels = [NSLocalizedString("attachment.delete", comment: "")]
             removeButton.tag = index
             removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
@@ -131,7 +131,7 @@ extension BearyComposerViewController {
             contentStack.accessibilityTraits = .button
             contentStack.accessibilityLabel = String(
                 format: NSLocalizedString("attachment.preview.accessibility_label", comment: ""),
-                item.fileName,
+                item.displayName,
                 BearyStorageMeter.formatted(bytes: Int64(item.size))
             )
             contentStack.onActivate = { [weak self] in

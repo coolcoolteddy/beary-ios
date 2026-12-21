@@ -76,7 +76,9 @@ extension BearyLANSync {
                       let nextPartIndex = payload["nextPartIndex"] as? Int,
                       let partSize = payload["partSize"] as? Int,
                       let totalParts = payload["totalParts"] as? Int,
-                      partSize > 0, totalParts > 0 else {
+                      partSize > 0, partSize <= 64 * 1024 * 1024,
+                      totalParts > 0, totalParts <= 100_000,
+                      nextPartIndex >= 0, nextPartIndex <= totalParts else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media-init reply does not decode")))))
                     return
                 }
@@ -180,7 +182,7 @@ extension BearyLANSync {
                 state.etags[partNumber] = sha
                 state.nextPartIndex += 1
                 onResumeState?(state)
-                progress?(min(total, Int64(state.nextPartIndex * state.partSize)), total)
+                progress?(min(total, Int64(state.nextPartIndex) * Int64(state.partSize)), total)
             }
             // Complete: hand the etags back for the server to verify.
             guard !isCancelled() else {

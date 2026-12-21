@@ -147,6 +147,8 @@ final class BearyAnnouncementCenter {
     private func droppingExpired(_ list: [BearyAnnouncement]) -> [BearyAnnouncement] {
         let nowMs = Date.nowMs
         return list.filter { ann in
+            // N95：标题与正文皆空白的公告不弹、不进轮播。
+            if ann.title.nonBlank == nil, ann.content.nonBlank == nil { return false }
             if ann.isAfterUpdate { return true }
             if let end = ann.endsAt, nowMs > end { return false }
             return true

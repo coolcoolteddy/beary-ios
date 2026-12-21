@@ -172,7 +172,7 @@ final class BearyBookSync {
     /// 本 updatedAt（秒）转线路毫秒；老文件 updatedAt 为 0 时退回 createdAt。
     static func updatedAtMs(of book: BearyDiaryBook) -> Int64 {
         let seconds = book.updatedAt > 0 ? book.updatedAt : book.createdAt
-        return Int64((seconds * 1000).rounded())
+        return seconds.clampedMsFromSeconds
     }
 
     /// 服务端本记录 → 本地本（createdAt 线上没有，取 updatedAt 充数，只作排序决胜）。

@@ -80,7 +80,7 @@ extension BearySettingsViewController {
                 case .failure(.cancelled):
                     return
                 case .failure(.server(let message, _)):
-                    self.showToast(message: message)
+                    self.showToast(message: message.nonBlank ?? NSLocalizedString("login.email.send_code_failed", comment: ""))
                 case .failure:
                     self.showToast(message: NSLocalizedString("login.email.send_code_failed", comment: ""))
                 }

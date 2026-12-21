@@ -50,7 +50,7 @@ struct BearyEntrySnapshot: Codable, Equatable {
     /// 展示时间：年月日＋时分（设备本地时区）；列表首行与预览副行同款。
     /// 服务端 created_at 是毫秒，相对时间（feedTimeString）不进快照展示。
     var displayDateString: String {
-        guard let ms = createdAt else { return "" }
+        guard let ms = createdAt, ms > 0 else { return "—" }
         // 2026-12-15 日期按语言习惯；2026-12-18 Li 定不带秒，中文
         // 「2026年12月15日 18:23」、非中文走系统 locale 模板，时区跟
         // 设备不变。本文件在测试 target 直编清单里、BearyNativeText
@@ -308,6 +308,9 @@ enum BearySnapshotCache {
             var pendingIdRemap: [String: String] = [:]
             for var snapshot in imported {
                 snapshot.entryId = entryId
+                // N109/N132：无日期补导入时刻；极值 id 按无 id 判重，不走改号减法。
+                if (snapshot.createdAt ?? 0) <= 0 { snapshot.createdAt = Date.nowMs }
+                if let sid = snapshot.id, sid < -9_000_000_000_000_000 { snapshot.id = nil }
                 // D24：导入快照未来时间戳入库前钳（原始值记侧表）。
                 snapshot.createdAt = BearyClockClamp.clampMs(
                     snapshot.createdAt, kind: "snapshot",
@@ -346,8 +349,8 @@ enum BearySnapshotCache {
                             }
                         } else {
                             var reassigned = snapshot
-                            var newId = (snapshot.id ?? -1) - 1
-                            while reservedIds.contains(newId) { newId -= 1 }
+                            var newId = (snapshot.id ?? -1).saturatingSubtract(1)
+                            while reservedIds.contains(newId), newId > Int.min { newId -= 1 }
                             reservedIds.insert(newId)
                             reassigned.id = newId
                             if let snapshotId = snapshot.id {

@@ -70,7 +70,9 @@ enum BearyVideoDiary {
 
     /// 时长文案：m:ss（角标与编辑器视频行共用）。
     static func formattedDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
+        // N115：非有限/非正/超 24 小时按无时长（空串，角标藏）。
+        guard seconds.isFinite, seconds > 0, seconds <= 24 * 60 * 60 else { return "" }
+        let total = Int(seconds.rounded())
         return "\(total / 60):\(String(format: "%02d", total % 60))"
     }
 
@@ -491,7 +493,7 @@ final class BearyVideoPlayerView: UIView {
         signedRefreshAttempted = false
         self.videoURL = videoURL
         isHidden = false
-        if let duration = duration {
+        if let duration = duration, !BearyVideoDiary.formattedDuration(duration).isEmpty {
             durationLabel.text = BearyVideoDiary.formattedDuration(duration)
             durationBadge.isHidden = false
             accessibilityValue = BearyVideoDiary.formattedDuration(duration)
