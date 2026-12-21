@@ -1140,6 +1140,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             if name == BearyFeedbackPackage.metricKitFileName {
                 return NSLocalizedString("feedback.package_file_metrickit", comment: "")
             }
+            if name == BearyFeedbackPackage.appLogFileName {
+                return NSLocalizedString("feedback.package_file_app_log", comment: "")
+            }
             return NSLocalizedString("feedback.package_file_diagnostics", comment: "")
         }
         let message = String(

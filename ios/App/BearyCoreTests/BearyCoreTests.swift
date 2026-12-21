@@ -1869,3 +1869,44 @@ final class BearyLanguageResolverTests: XCTestCase {
             modeRawValue: "en", preferredLanguages: ["zh-Hans-CN"]), "en")
     }
 }
+
+final class BearyAppLogSanitizeTests: XCTestCase {
+    func testApiPathIdsBecomePlaceholder() {
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 api GET /beary/api/entries/abc123def -> 200"),
+            "2026-12-21 23:00:00 api GET /beary/api/entries/{id} -> 200")
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 api POST /beary/api/entries/42/pin -> 404"),
+            "2026-12-21 23:00:00 api POST /beary/api/entries/{id}/pin -> 404")
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 api GET /api/account/me -> 401"),
+            "2026-12-21 23:00:00 api GET /api/account/me -> 401")
+    }
+
+    func testHandleAndQueryDoNotLeak() {
+        let line = BearyAppLog.sanitizedLine(
+            "2026-12-21 23:00:00 api GET /beary/api/search?q=秘密 -> 200")
+        XCTAssertEqual(line, "2026-12-21 23:00:00 api GET /beary/api/search -> 200")
+        XCTAssertFalse(line.contains("秘密"))
+    }
+
+    func testEventTokens() {
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 app launch"),
+            "2026-12-21 23:00:00 app launch")
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 snapshot skip token mismatch userId=12345"),
+            "2026-12-21 23:00:00 snapshot skip token mismatch userId={value}")
+        XCTAssertEqual(
+            BearyAppLog.sanitizedLine("2026-12-21 23:00:00 weird /Users/x/file.log a@b.com"),
+            "2026-12-21 23:00:00 weird {x} {x}")
+    }
+
+    func testMalformedLineAndTailCap() {
+        XCTAssertEqual(BearyAppLog.sanitizedLine("garbage with secret"), "{line}")
+        let many = (0..<600).map { _ in "2026-12-21 23:00:00 app launch" }
+            .joined(separator: "\n")
+        XCTAssertEqual(BearyAppLog.sanitizedLines(from: many).count,
+                       BearyAppLog.sanitizedTailMaxLines)
+    }
+}

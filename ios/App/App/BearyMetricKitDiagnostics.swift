@@ -277,15 +277,18 @@ final class BearyMetricKitCollector: NSObject, MXMetricManagerSubscriber {
 
 // MARK: - 反馈包白名单组装（专家 48 条第 13 条，2026-12-20 定版）
 //
-// 不打包旧日志目录 / 数据库 / 照片：旧日志含条目 id、账号 id、API 路径
+// 不打包原始日志 / 数据库 / 照片：原始日志含条目 id、账号 id、API 路径
 // 里的 id 与 handle、文件路径、对端标识等（全仓扫描实证），不可外发。
-// 反馈包只含白名单诊断文本（版本 / build、系统、机型类别、权益布尔、
-// 篇数区间）与脱敏 MetricKit 记录，用户主动分享 / 发送时才生成临时 zip，
-// 流程结束即清理（清理在反馈页既有 cleanupZip）。
+// 反馈包含白名单诊断文本（版本 / build、系统、机型类别、权益布尔、
+// 篇数区间、诊断开关、日志行数）、脱敏 MetricKit 记录与脱敏应用日志
+// 尾巴（BearyAppLog.sanitizedTail：路径段白名单、其余标识换占位符，
+// 2026-12-21 补——此前包里只有诊断文本，用户反馈无从查）。
+// 用户主动分享 / 发送时才生成临时 zip，流程结束即清理（cleanupZip）。
 
 enum BearyFeedbackPackage {
     static let diagnosticsFileName = "diagnostics.txt"
     static let metricKitFileName = "metrickit.json"
+    static let appLogFileName = "app-log.txt"
 
     /// 篇数只给区间，不给精确数；无完整性标记时 unknown，不猜。
     static func entryCountBucket(_ count: Int?) -> String {
@@ -302,7 +305,8 @@ enum BearyFeedbackPackage {
 
     /// 白名单诊断文本。机型只给类别（iPhone / iPad），不给设备名与
     /// 精确型号；权益只给布尔；不含账号、邮箱、条目标识与任何正文。
-    static func diagnosticsText(isPlus: Bool, entryCount: Int?, metricKitReports: Int) -> String {
+    static func diagnosticsText(isPlus: Bool, entryCount: Int?, metricKitReports: Int,
+                                diagnosticsEnabled: Bool, appLogLines: Int) -> String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         let device = UIDevice.current
@@ -314,6 +318,10 @@ enum BearyFeedbackPackage {
             "plus: \(isPlus)",
             "entry_count_bucket: \(entryCountBucket(entryCount))",
             "metrickit_reports: \(metricKitReports)",
+            // 诊断开关状态：metrickit_reports 为 0 时分清是关了开关、
+            // 系统还没回递，还是真没发生过崩溃 / 卡顿。
+            "diagnostics_enabled: \(diagnosticsEnabled)",
+            "app_log_lines: \(appLogLines)",
         ]
         return lines.joined(separator: "\n") + "\n"
     }
@@ -326,14 +334,20 @@ enum BearyFeedbackPackage {
             .loadCompletion(accountId: BearyEntrySyncStore.localBucketAccountId)?
             .entryCount
         let metricKitData = BearyMetricKitCollector.exportData()
+        let appLog = BearyAppLog.sanitizedTail()
         let text = diagnosticsText(
             isPlus: isPlus,
             entryCount: entryCount,
-            metricKitReports: BearyMetricKitCollector.storedFileCount()
+            metricKitReports: BearyMetricKitCollector.storedFileCount(),
+            diagnosticsEnabled: DiagFile.isEnabled,
+            appLogLines: appLog?.lineCount ?? 0
         )
         var files: [(name: String, data: Data)] = [
             (diagnosticsFileName, Data(text.utf8)),
         ]
+        if let appLog = appLog {
+            files.append((appLogFileName, appLog.data))
+        }
         if let metricKitData = metricKitData {
             files.append((metricKitFileName, metricKitData))
         }
