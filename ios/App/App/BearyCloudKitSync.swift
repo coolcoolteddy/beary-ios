@@ -394,6 +394,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.trashMirror = [:]
             self.purgeMirror = [:]
             self.attachmentMirror = [:]
+            self.pastSelfMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -913,6 +914,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 附件镜像：attachment id -> 最新 zone 附件记录
     /// （2026-12-20 严重3，含墓碑）。
     private var attachmentMirror: [String: CKRecord] = [:]
+    /// 留话镜像：message id -> 最新 zone 留话记录（含撤回墓碑）。
+    private var pastSelfMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
@@ -1005,6 +1008,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("attach-") else { return nil }
         return String(name.dropFirst("attach-".count))
+    }
+
+    private func pastSelfId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("pastself-") else { return nil }
+        return String(name.dropFirst("pastself-".count))
     }
 
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
@@ -1810,6 +1819,41 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return drafts
     }
 
+    /// 留话镜像逐条校验：同草稿腿隔离口径（坏记录前 3 轮整腿
+    /// 失败、第 4 轮隔离）；隔离行不回显本地副本——回显会让
+    /// 调用方误记 deviceSynced，云端其实没确认这条。
+    static func validatedPastSelf(records: [CKRecord],
+                                  accountId: Int) throws -> [BearyPastSelfSyncRecord] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedId(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("pastself-") ? String(name.dropFirst("pastself-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "pastself",
+                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
+        var messages: [BearyPastSelfSyncRecord] = []
+        for record in sortedRecords {
+            let id = expectedId(of: record)
+            guard let message = BearyCloudKitRecord.pastSelfRecord(from: record),
+                  message.messageId == id,
+                  BearyPastSelfSync.message(from: message) != nil else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "pastself",
+                    id: id, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "pastself", id: id)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "pastself item %@ undecodable, quarantined", id)
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "pastself", id: id)
+            messages.append(message)
+        }
+        return messages
+    }
+
     private func mirrorRecord(for entryId: String) -> CKRecord? {
         stateLock.withLock { mirror[entryId] }
     }
@@ -2505,6 +2549,53 @@ extension BearyCloudKitSync {
                 enqueueSave(existing)
             } else {
                 enqueueSave(BearyCloudKitRecord.record(forDraftRecord: draft))
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
+    }
+}
+
+// MARK: - BearySyncTransport: 留话
+
+extension BearyCloudKitSync {
+
+    func syncPastSelf(_ local: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await pushThenPullPastSelf(local)
+                let records = stateLock.withLock { Array(pastSelfMirror.values) }
+                let remote = try Self.validatedPastSelf(records: records,
+                                                        accountId: accountId)
+                completion(.success(remote))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 留话版先拉后推再拉：同草稿腿判定——本地比镜像新（或同
+    /// 毫秒墓碑胜）才入队，镜像记录解不出不推覆盖；发完再拉
+    /// 一次拿最新态回显。schema 未部署时保存被拒、整腿失败，
+    /// 本地行不记确认，下轮重试。
+    private func pushThenPullPastSelf(_ local: [BearyPastSelfSyncRecord]) async throws {
+        try await ensureEngine()
+        try await pullLatest()
+        for message in local {
+            let existing = stateLock.withLock { pastSelfMirror[message.messageId] }
+            let remote = existing.flatMap { BearyCloudKitRecord.pastSelfRecord(from: $0) }
+            if existing != nil && remote == nil { continue }
+            if let remote {
+                let localWins = message.updatedAt > remote.updatedAt
+                    || (message.updatedAt == remote.updatedAt
+                        && message.deleted != 0 && remote.deleted == 0)
+                guard localWins else { continue }
+            }
+            if let existing {
+                BearyCloudKitRecord.update(existing, withPastSelfRecord: message)
+                enqueueSave(existing)
+            } else {
+                enqueueSave(BearyCloudKitRecord.record(forPastSelfRecord: message))
             }
         }
         try await sendPending()
@@ -3308,6 +3399,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         purgeMirror[purgeId] = modification.record
                     } else if let attachmentId = attachmentId(from: modification.record.recordID) {
                         attachmentMirror[attachmentId] = modification.record
+                    } else if let pastSelfId = pastSelfId(from: modification.record.recordID) {
+                        pastSelfMirror[pastSelfId] = modification.record
                     } else if isProfileAssetsRecord(modification.record.recordID) {
                         profileAssetsMirror = modification.record
                     }
@@ -3331,6 +3424,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         purgeMirror.removeValue(forKey: purgeId)
                     } else if let attachmentId = attachmentId(from: deletion.recordID) {
                         attachmentMirror.removeValue(forKey: attachmentId)
+                    } else if let pastSelfId = pastSelfId(from: deletion.recordID) {
+                        pastSelfMirror.removeValue(forKey: pastSelfId)
                     } else if isProfileAssetsRecord(deletion.recordID) {
                         profileAssetsMirror = nil
                     }
@@ -3364,6 +3459,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         purgeMirror[purgeId] = record
                     } else if let attachmentId = attachmentId(from: record.recordID) {
                         attachmentMirror[attachmentId] = record
+                    } else if let pastSelfId = pastSelfId(from: record.recordID) {
+                        pastSelfMirror[pastSelfId] = record
                     } else if isProfileAssetsRecord(record.recordID) {
                         profileAssetsMirror = record
                     }
@@ -3389,6 +3486,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         purgeMirror.removeValue(forKey: purgeId)
                     } else if let attachmentId = attachmentId(from: recordID) {
                         attachmentMirror.removeValue(forKey: attachmentId)
+                    } else if let pastSelfId = pastSelfId(from: recordID) {
+                        pastSelfMirror.removeValue(forKey: pastSelfId)
                     } else if isProfileAssetsRecord(recordID) {
                         profileAssetsMirror = nil
                     }

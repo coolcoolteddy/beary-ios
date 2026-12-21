@@ -53,6 +53,11 @@ protocol BearyLANPeerServing: AnyObject {
     /// this peer's book store, return the merged set.
     func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void)
 
+    /// One past-self exchange: merge the caller's full set (live +
+    /// revoke tombstones) into this peer's message store, return
+    /// the merged set (post-apply snapshot, for echo confirmation).
+    func serveSyncPastSelf(_ records: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void)
+
     /// One purge-tombstone exchange: record the caller's full
     /// set (deleting local copies, purge always wins) and
     /// return this peer's merged full set.
@@ -101,6 +106,12 @@ extension BearyLANPeerServing {
     /// fail loudly instead of silently dropping the set.
     func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "book sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync past-self messages
+    /// (test fakes): fail loudly instead of dropping the set.
+    func serveSyncPastSelf(_ records: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "past-self sync is not supported by this peer"]))))
     }
 
     /// Default for peers that do not exchange purge tombstones
