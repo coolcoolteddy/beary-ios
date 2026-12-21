@@ -202,8 +202,11 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
         XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
     }
 
-    /// 服务端版不更新（updatedAt 相等）：即使有未提交编辑，合并也不改版本基线，
-    /// 检查点仍由编辑器恢复流程接管，不建快照。
+    /// 服务端版不更新（updatedAt 相等且正文相同、指纹相等）：即使有未提交编辑，
+    /// 合并也不改版本基线，检查点仍由编辑器恢复流程接管，不建快照。
+    /// 同毫秒正文真不同不属此例——按指纹 tie-break 定胜负，见下一用例
+    /// （2026-12-21 #4167：旧用例正文不同却断言无快照，只靠旧指纹
+    /// 哈希序本地胜才过，去 visibility／isPublic 后序翻转即红）。
     func testMergeDayPageServerNotNewerCreatesNoSnapshot() {
         let dayKey = "2025-01-01"
         let baseMs = 1735689600000
@@ -220,10 +223,45 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
         defer {
             _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
         }
-        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "server same text")
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
         let grouped = BearyEntrySyncStore.groupByDay([server])
         XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, "local base text")
         XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
+    }
+
+    /// 同毫秒正文真不同按指纹 tie-break 定胜负（四路统一、两台收敛）：
+    /// 拉回指纹胜即拉回版覆盖，检查点文字与两版都不同须存冲突快照，
+    /// 绝不静默丢。正文按指纹大小动态分配，不绑具体哈希序——指纹
+    /// 字段增删使哈希序翻转时本用例仍成立。
+    func testMergeDayPageSameStampTieBreakServerWinsSavesCheckpointSnapshot() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let candidateA = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "tie break alpha")
+        let candidateB = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "tie break beta")
+        let fingerprintA = BearyEntrySyncStore.contentFingerprint(candidateA)
+        let fingerprintB = BearyEntrySyncStore.contentFingerprint(candidateB)
+        XCTAssertNotEqual(fingerprintA, fingerprintB)
+        let local = fingerprintA < fingerprintB ? candidateA : candidateB
+        let server = fingerprintA < fingerprintB ? candidateB : candidateA
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "e1", accountId: testAccountId, content: "local edited text", title: nil,
+            weather: nil, temperature: nil, tags: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil, locationStreet: nil,
+            images: [], quoteId: nil, mentionedUserId: nil, mentionCleared: false,
+            updatedAt: Date().timeIntervalSince1970)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: testAccountId))
+        defer {
+            _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
+        }
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, server.content)
+        let snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1")
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(snapshots.first?.content, "local edited text")
     }
 
     func testCleanupDaysNotInKeepsSeenDaysAndProgressFile() {

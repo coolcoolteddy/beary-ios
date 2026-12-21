@@ -3310,6 +3310,22 @@ extension BearyCloudKitSync {
                 if localUpdated > remoteUpdated {
                     guard let record = recordForPublish(entry: entry) else { continue }
                     enqueueSave(record)
+                } else if localUpdated == remoteUpdated,
+                          let remoteEntry = BearyCloudKitRecord.entry(from: remote) {
+                    // 同戳真差异（同步字段指纹不同且本地 tie-break
+                    // 胜）：不重推则 mergeDayPage 恒保留本地、
+                    // localOrigin 永不清，待同步死锁。bump 1ms
+                    // 推一次，拉回后远端严格更新、标记清除；
+                    // 指纹已只算同步字段，落稳后同指纹不再重推，
+                    // 不乒乓。远端胜时不推，拉回版收敛。
+                    let localFingerprint = BearyEntrySyncStore.contentFingerprint(entry)
+                    let remoteFingerprint = BearyEntrySyncStore.contentFingerprint(remoteEntry)
+                    if localFingerprint > remoteFingerprint {
+                        var bumped = entry
+                        bumped.updatedAt = Int(remoteUpdated) + 1
+                        guard let record = recordForPublish(entry: bumped) else { continue }
+                        enqueueSave(record)
+                    }
                 }
             } else {
                 guard let record = recordForPublish(entry: entry) else { continue }
