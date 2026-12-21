@@ -249,8 +249,9 @@ extension BearyTrashViewController {
         restoreButton.layer.cornerRadius = BearyCorners.single
         restoreButton.backgroundColor = BearyColors.surface2
         restoreButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14) // beary-lint: allow
-        // B-G14: button fixed height 44 (was >= 44).
-        restoreButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // B-G14 钮高 44 为下限（样式§5 固定高均为最小高、禁硬高）：
+        // cappedFont(13) 封顶 20 内在高约 38，常态视觉仍 44 不变。
+        restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         restoreButton.addTarget(self, action: #selector(restoreTapped(_:)), for: .touchUpInside)
         restoreButton.accessibilityLabel = String(format: NSLocalizedString("trash.restore_accessibility", comment: ""), trashRowTitle(trashValue))
         restoreButton.bearyAddPressFeedback()
@@ -287,8 +288,9 @@ extension BearyTrashViewController {
         purgeButton.layer.cornerRadius = BearyCorners.single
         purgeButton.backgroundColor = BearyColors.surface2
         purgeButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14) // beary-lint: allow
-        // B-G14: button fixed height 44 (was >= 44).
-        purgeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // B-G14 钮高 44 为下限（样式§5 固定高均为最小高、禁硬高）：
+        // cappedFont(13) 封顶 20 内在高约 38，常态视觉仍 44 不变。
+        purgeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         purgeButton.addTarget(self, action: #selector(purgeTapped(_:)), for: .touchUpInside)
         purgeButton.accessibilityLabel = String(format: NSLocalizedString("trash.purge_accessibility", comment: ""), trashRowTitle(trashValue))
         purgeButton.bearyAddPressFeedback()

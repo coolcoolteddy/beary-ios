@@ -274,6 +274,7 @@ class BearyButton: BearyHit44Button {
     /// 小图标钮（审查批3-31）：附件行删除钮同款规格收口——system 型、
     /// 图标点数/色/读屏名由调用方给，44x44 命中框工厂内定；不加按压反馈
     /// （附件行原无反馈，调用方需要时自行 bearyAddPressFeedback）。
+    /// 纯图标无文字，44 等边是热区下限本身，不属样式§5 禁的文字钮硬高。
     static func smallIconButton(iconName: String, pointSize: CGFloat, tintColor: UIColor, accessibilityLabel: String) -> UIButton {
         let button = UIButton(type: .system)
         button.setImage(BearyIconImages.image(named: iconName, pointSize: pointSize), for: .normal)
@@ -585,7 +586,7 @@ enum BearyNavRow {
 
 // ===== pill 分段器（审查批3条62：Plus 三档手工分段抽共用件）=====
 // 现行 Plus 几何原样：容器 surface1／圆角 single／高 52，内栈四边 xs、
-// spacing xs、等宽；选中 bg pill＋阴影（黑 0.08／offset 1／radius 4）＋ink 字，
+// spacing xs、等宽；选中 bg pill＋hairline 影（浅暖灰 .08／深黑 .24）＋ink 字，
 // 未选中透明底＋gray 字；标题 smallSemibold。反馈页系统分段器与本件视觉
 // 不同（高 36、系统选中态），统一属可见改动、待预览，反馈页本批只换
 // BearyHit44SegmentedControl 扩热区。点按只回调 onSelect、不自改选中态：
@@ -657,6 +658,15 @@ final class BearyPillSegmentedControl: UIView {
         BearyMotion.animateAlpha(self, to: enabled ? 1 : 0.6)
     }
 
+    /// 深浅切换重刷选中影：影色是 CGColor 不随动态色自动跟随，
+    /// 切换后按新 trait 重 apply（与 BearyButton.refreshChrome 同口径）。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applySelection()
+        }
+    }
+
     @objc private func segmentTapped(_ sender: UIButton) {
         onSelect?(sender.tag)
     }
@@ -668,10 +678,9 @@ final class BearyPillSegmentedControl: UIView {
             button.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
             button.accessibilityTraits = selected ? [.button, .selected] : .button
             if selected {
-                button.layer.shadowColor = UIColor.black.cgColor
-                button.layer.shadowOpacity = 0.08
-                button.layer.shadowOffset = CGSize(width: 0, height: 1)
-                button.layer.shadowRadius = 4
+                // 选中影走 hairline token（浅暖灰 .08／深黑 .24，几何 r4 y1
+                // 与旧纯黑写法同值），不自写纯黑绕 token（样式§2）。
+                BearyShadow.applyHairline(to: button.layer, trait: traitCollection)
             } else {
                 button.layer.shadowOpacity = 0
             }

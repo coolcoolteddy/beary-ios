@@ -872,7 +872,9 @@ extension BearyComposerViewController {
                 titleLabel.translatesAutoresizingMaskIntoConstraints = false
                 titleLabel.font = BearyDynamicType.cardTitleFont()
                 titleLabel.textColor = BearyColors.ink
-                titleLabel.numberOfLines = 1
+                // 长标题允许两行：头行栈长高、行高自适应（正文锚栈底），
+                // 日期/天气抗压不变，超两行才尾截。
+                titleLabel.numberOfLines = 2
                 titleLabel.lineBreakMode = .byTruncatingTail
                 titleLabel.attributedText = quotePanelHighlighted(NSAttributedString(
                     string: title,

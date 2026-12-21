@@ -116,7 +116,9 @@ extension BearyTrashViewController {
         loadMoreRetryButton.accessibilityLabel = NSLocalizedString("trash.load_more_retry_accessibility_label", comment: "")
         loadMoreRetryButton.addTarget(self, action: #selector(retryLoadMoreTapped), for: .touchUpInside)
         loadMoreRetryButton.bearyAddPressFeedback()
-        loadMoreRetryButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // 文字钮高只设下限（样式§5 禁硬高）：secondaryFont 未封顶，
+        // 大字号下钮随字长高不裁字，常态仍 44。
+        loadMoreRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         loadMoreRetryWrap.addArrangedSubview(loadMoreRetryButton)
 
         // W7：401 登录空态（与时间线“请先登录 + 去登录”同口径）。
