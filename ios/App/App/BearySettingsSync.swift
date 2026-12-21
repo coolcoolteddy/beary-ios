@@ -516,6 +516,34 @@ final class BearySettingsSync {
         return nil
     }
 
+    // MARK: - 真备份快照（D25）
+
+    /// 备份包里的设置段：分桶键全量当前值（字符串形态，与
+    /// 同步快照同一份清单，不另维护第二份键表）。
+    static func backupSnapshot() -> [(key: String, value: String)] {
+        bucketValues()
+    }
+
+    /// 恢复备份包的设置段：逐键走 applyLocal 同一入口（副作用
+    /// 如主题／语言／提醒重排照常），未知键跳过。只在主线程调，
+    /// 返回实际应用的键数。恢复是用户显式动作，时间戳记为
+    /// 现在，同步合并时以恢复值为准推向其他设备。
+    @discardableResult
+    static func applyBackupSnapshot(_ entries: [(key: String, value: String)]) -> Int {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let now = nowMs()
+        var applied = 0
+        for entry in entries {
+            let syncEntry = BearySettingsSyncEntry(
+                key: entry.key, value: entry.value, updatedAtMs: now)
+            if applyLocal(syncEntry) {
+                applied += 1
+                shared.stampMeta(key: entry.key, updatedAtMs: now)
+            }
+        }
+        return applied
+    }
+
     // MARK: - 本地快照与记账
 
     /// 全部可同步键的当前本地值（字符串形态，含 meta 时间戳）。

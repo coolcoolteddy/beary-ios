@@ -289,7 +289,9 @@ enum BearyMarkdownExport {
                         files.append((name: "audio/" + name, source: .file(dest)))
                         voiceRefByEntryId[entryId] = "audio/" + name
                     } catch {
-                        // 语音拷贝失败不拦整单，.md 里不留它的引用。
+                        // 语音拷贝失败不拦整单，.md 里不留它的引用；
+                        // 计入缺失数分享前明说，不静默丢（D25）。
+                        missingAttachments += 1
                     }
                 }
             }

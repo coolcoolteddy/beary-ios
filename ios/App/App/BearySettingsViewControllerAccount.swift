@@ -185,10 +185,11 @@ extension BearySettingsViewController {
             deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
             deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
         ])
-        // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
-        // isEnabled 仍由导出流程控制），承载在账号披露组内，与注销同组。
+        // C2：备份与导出行（D25 入口合并：点开与数据组同一
+        // 选择框，真备份／分享格式／导入恢复一处标注范围），
+        // 承载在账号披露组内，与注销同组。
         let exportTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
-        exportTitle.text = NSLocalizedString("settings.export_account_data.title", comment: "")
+        exportTitle.text = NSLocalizedString("settings.backup_export.title", comment: "")
         exportTitle.numberOfLines = 0 // P1-7：行正文标题多行
         let exportDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         exportDetailLabel = exportDetail
@@ -196,8 +197,8 @@ extension BearySettingsViewController {
         exportStack.axis = .vertical
         exportStack.spacing = BearySpace.xs
         exportRowButton.translatesAutoresizingMaskIntoConstraints = false
-        exportRowButton.accessibilityLabel = NSLocalizedString("settings.export_account_data.title", comment: "")
-        exportRowButton.addTarget(self, action: #selector(exportButtonTapped), for: .touchUpInside)
+        exportRowButton.accessibilityLabel = NSLocalizedString("settings.backup_export.title", comment: "")
+        exportRowButton.addTarget(self, action: #selector(openImportExportPage), for: .touchUpInside)
         let exportRow = UIStackView(arrangedSubviews: [makeRowIcon("icon_download"), exportStack])
         exportRow.translatesAutoresizingMaskIntoConstraints = false
         exportRow.axis = .horizontal

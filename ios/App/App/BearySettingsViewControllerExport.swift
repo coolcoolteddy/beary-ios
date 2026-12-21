@@ -437,6 +437,100 @@ extension BearySettingsViewController {
         }
     }
 
+    /// 真备份点按（D25）：含上锁篇明文，先过 Face ID 再打包；
+    /// 不含暗格。缺媒体数在分享前明说并确认，不静默丢。
+    @objc func backupButtonTapped() {
+        guard !isBackingUp else { return }
+        isBackingUp = true
+        importExportDetailLabel.text = NSLocalizedString("settings.backup.exporting", comment: "")
+        BearyAppLockSettings.evaluate(
+            reason: NSLocalizedString("settings.backup.verify_reason", comment: "")) { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard granted else {
+                    self.finishBackupGate()
+                    return
+                }
+                self.startBackupExport()
+            }
+        }
+    }
+
+    private func finishBackupGate() {
+        isBackingUp = false
+        importExportDetailLabel.text = ""
+    }
+
+    private func startBackupExport() {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        BearyBackup.exportAll(accountId: accountId) { [weak self] result in
+            guard let self = self else {
+                if case .success(let report) = result {
+                    try? FileManager.default.removeItem(at: report.zipURL)
+                }
+                return
+            }
+            self.isBackingUp = false
+            self.importExportDetailLabel.text = ""
+            // 打包期间切号：删包不分享，设置段可能已是新账号的。
+            if (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) != accountId {
+                if case .success(let report) = result {
+                    try? FileManager.default.removeItem(at: report.zipURL)
+                }
+                self.showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
+                return
+            }
+            switch result {
+            case .success(let report):
+                let share: () -> Void = { [weak self] in
+                    guard let self = self else {
+                        try? FileManager.default.removeItem(at: report.zipURL)
+                        return
+                    }
+                    let activity = UIActivityViewController(
+                        activityItems: [report.zipURL], applicationActivities: nil)
+                    BearyShareSheet.present(
+                        activity, from: self, sourceView: self.view,
+                        sourceRect: CGRect(
+                            x: self.view.bounds.midX, y: self.view.bounds.midY,
+                            width: 1, height: 1)) { _, _, _, _ in
+                        try? FileManager.default.removeItem(at: report.zipURL)
+                    }
+                }
+                if report.missingMedia > 0, self.presentedViewController == nil {
+                    BearyConfirmSheet.show(
+                        from: self,
+                        title: NSLocalizedString("settings.export.partial_title", comment: ""),
+                        message: NSString.localizedStringWithFormat(
+                            NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
+                            report.missingMedia) as String,
+                        actions: [
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("settings.export.continue_share", comment: ""),
+                                style: .default, handler: { share() }),
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("common.cancel", comment: ""),
+                                style: .cancel, handler: {
+                                    try? FileManager.default.removeItem(at: report.zipURL)
+                                }),
+                        ],
+                        onDismissWithoutAction: {
+                            try? FileManager.default.removeItem(at: report.zipURL)
+                        })
+                } else {
+                    share()
+                }
+            case .failure(let error):
+                if let exportError = error as? BearyBackup.ExportError,
+                   exportError == .empty {
+                    self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                } else {
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                }
+            }
+        }
+    }
+
     func exportWithUser(_ user: MeUser, pin: BearyExportPin,
                         preload: BearyExportLocalPreload? = nil,
                         deadline: Date = Date().addingTimeInterval(BearyExportServerBudget.total)) {
@@ -699,13 +793,30 @@ extension BearySettingsViewController {
                     data["truncation_reason"] = reason
                 }
             }
-            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
-            // 四类集合全量随包（评论含墓碑与图字节、快照含星标、
-            // 日记本含封面字节与指派、收藏含墓碑）：与日记篇同为
-            // 整库备份口径，暗格／上锁篇的记录不另滤（篇本身已
-            // 在包内，敏感确认已覆盖）。收集读盘在本后台队列。
-            let collections = BearyExportCollections.collect(
+            // D25：JSON 降为分享格式——不含暗格（定版口径，旧版
+            // 整库口径含暗格已作废），不含媒体字节／草稿／回收
+            // 站／模板／设置，文件内明示 excludes，恢复请用真
+            // 备份包。上锁篇经导出前 Face ID 后包含。
+            let shareEntries = mineEntries.filter { !$0.isArchived }
+            let vaultIds = Set(mineEntries.filter { $0.isArchived }.compactMap { $0.id })
+            data["share_format"] = true
+            data["excludes"] = ["vault", "media_bytes", "drafts", "trash", "templates", "settings"]
+            counts["diaries"] = shareEntries.count
+            data["counts"] = counts
+            data["diaries"] = shareEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
+            // 四类集合随包（评论含墓碑与图字节、快照含星标、
+            // 日记本含封面字节与指派、收藏含墓碑），暗格篇的
+            // 记录随篇一并排除。收集读盘在本后台队列。
+            var collections = BearyExportCollections.collect(
                 accountId: pin.userId ?? SessionManager.localAccountId)
+            collections.comments.removeAll { vaultIds.contains($0.entryId) }
+            collections.snapshots.removeAll { vaultIds.contains($0.entryId) }
+            collections.bookAssignments.removeAll { vaultIds.contains($0.entryId) }
+            collections.bookmarks.removeAll { vaultIds.contains($0.entryId) }
+            let liveCommentHashes = Set(
+                collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
+            collections.commentImageData = collections.commentImageData
+                .filter { liveCommentHashes.contains($0.key) }
             if let collectionsDict = BearyExportCollections.dictionary(collections) {
                 for (key, value) in collectionsDict where key != "entry_files" {
                     data[key] = value

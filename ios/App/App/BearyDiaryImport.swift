@@ -23,6 +23,9 @@ enum BearyDiaryImport {
         case markdown
         case generic
         case durian
+        /// 真备份包（D25）：清单校验已过，恢复走 BearyBackup，
+        /// 不进日记导入的去重／预览口径。
+        case backup
     }
 
     /// 待导入照片的来源：ZIP 包内照片只记临时文件路径，导入时逐张读入，
@@ -114,6 +117,11 @@ enum BearyDiaryImport {
         /// 临时目录建不出来）：认出的只是部分，须明说有内容没解开，
         /// 不静默当整包成功（专家 r3 第 19 位主要）。
         var extractionIncomplete: Bool = false
+        /// 真备份包（kind == .backup 时有值）：已逐文件校验。
+        var backup: BearyBackup.RestorePackage? = nil
+        /// 是备份包但校验没过（损坏／被改／版本太新／已加密）：
+        /// 整包拒绝并明说，不落通用识别把 data.json 当日记猜。
+        var backupInvalid: Bool = false
 
         func cleanupTempFiles() {
             if let tempDirectory = tempDirectory {
@@ -353,6 +361,20 @@ enum BearyDiaryImport {
                 imageFiles[lower] = file.photoSource
             } else {
                 textFiles.append(file)
+            }
+        }
+        // -1. 真备份包：根目录 manifest.json 认格式，逐文件
+        // 校验 SHA-256；校验不过回 backupInvalid 整包拒绝。
+        if let parsed = BearyBackup.parseRestorePackage(files: files) {
+            switch parsed {
+            case .success(let package):
+                return ParseResult(
+                    kind: .backup, entries: [], skippedEntries: 0,
+                    skippedMedia: 0, backup: package)
+            case .failure:
+                return ParseResult(
+                    kind: .backup, entries: [], skippedEntries: 0,
+                    skippedMedia: 0, backupInvalid: true)
             }
         }
         // 0. 榴莲日记：含 app_database.db（SQLite，可嵌套一层文件夹，
