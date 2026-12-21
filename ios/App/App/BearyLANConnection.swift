@@ -73,7 +73,9 @@ final class BearyLANConnection {
                 onReady?()
                 receiveNext()
             }
-        case .failed, .cancelled:
+        case .failed(let error):
+            failConnection(with: Self.apiError(for: error))
+        case .cancelled:
             failConnection()
         case .waiting(let error):
             // A TLS handshake failure (wrong PSK -> bad MAC) lands here,
@@ -81,18 +83,39 @@ final class BearyLANConnection {
             // would retry a handshake that can never succeed with the same
             // key. Fail fast instead of hanging until a higher timeout.
             // A .waiting with a path error stays retryable (transient).
+            // TLS 失败是配对问题不是断网：分类 auth，文案说
+            // 重新配对，不再全归 cancelled 通用失败。
             if case .tls = error {
-                failConnection()
+                failConnection(with: .authFailure(reason: "lan-pairing",
+                                                  message: nil))
             }
         default:
             break
         }
     }
 
+    /// NWError 分类：TLS 是配对问题、POSIX 连接类是对方
+    /// 不可达、取消是取消；不再一律 .cancelled 让同步条
+    /// 只剩通用失败。
+    private static func apiError(for error: NWError) -> APIError {
+        switch error {
+        case .tls:
+            return .authFailure(reason: "lan-pairing", message: nil)
+        case .posix(let code):
+            if code == .ECANCELED { return .cancelled }
+            if code == .ETIMEDOUT { return .network(URLError(.timedOut)) }
+            return .network(URLError(.cannotConnectToHost))
+        case .dns:
+            return .network(URLError(.cannotFindHost))
+        @unknown default:
+            return .network(URLError(.unknown))
+        }
+    }
+
     /// Shared failure path for .failed / .cancelled / fatal .waiting.
     /// Idempotent: whichever terminal state arrives first wins.
-    private func failConnection() {
-        failAllPending(with: .cancelled)
+    private func failConnection(with error: APIError = .cancelled) {
+        failAllPending(with: error)
         lock.lock()
         let fire = !failedFired
         failedFired = true
@@ -231,7 +254,10 @@ final class BearyLANConnection {
             // hangs up without confirming) only when this fires, and a
             // sync peer that goes away must end its session the same way.
             if error != nil || isComplete {
-                self.failConnection()
+                // 对方断开／接收出错是连接丢失，不是本端取消：
+                // 文案说无法连接，用户查对方设备与网络。
+                self.failConnection(with: error.map { Self.apiError(for: $0) }
+                    ?? .network(URLError(.networkConnectionLost)))
                 return
             }
             self.receiveNext()

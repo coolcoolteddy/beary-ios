@@ -11,7 +11,9 @@ import Foundation
 // 自定义 zone BearySync，recordName 确定性（entry-<id>，见
 // BearyCloudKitMapping）。原图视频 1.0 不同步，只留 originalPending=1
 // 标记；回收站／草稿／日记本／设置同步是 P2；详情页 iCloud 节／
-// quotaExceeded 分支／静默推送不在 P1。
+// 静默推送不在 P1。CKError 分类（限流／空间满／附件缺失／
+// 部分失败／断网）见错误段 syncFailure(from:) 与
+// BearySyncFailure 统一分类层。
 //
 // 读路径：不直接 CKQuery——读走引擎＋内存镜像（mirror）。fetchEntries
 // 先推后拉（见 pushThenPull）：本机有、云上没有或本机更新的日记先推上
@@ -371,11 +373,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     /// 指纹门待确认错误：轮次按失败收尾、不删本地数据；弹窗已由
-    /// notePending 触发，这里只负责把本轮挡下。
-    private static func accountGateError() -> NSError {
-        NSError(domain: "BearyCloudKitSync", code: 1,
-                userInfo: [NSLocalizedDescriptionKey:
-                    "iCloud sync paused pending account confirmation"])
+    /// notePending 触发，这里只负责把本轮挡下。分类 paused，
+    /// 同步条文案说暂停等确认，不冒充断网、不记 outbox 退避。
+    private static func accountGateError() -> APIError {
+        .syncFailure(BearySyncFailure(kind: .paused))
     }
 
     /// 停掉引擎、清空镜像与待发集。Apple ID 变更与路由层丢弃时调用；
@@ -1039,7 +1040,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             return
         }
         guard FileManager.default.ubiquityIdentityToken != nil else {
-            throw APIError.network(Self.noICloudError())
+            throw APIError.authFailure(reason: "icloud",
+                                       message: Self.noICloudError().localizedDescription)
         }
         let container = CKContainer(identifier: Self.containerIdentifier)
         try await verifyAccountGate(container: container)
@@ -1288,8 +1290,54 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 if Self.isZoneMissing(error) { noteZoneDeletedWhileRunning() }
                 throw error
             }
-            if let error = stateLock.withLock({ lastSendErrors.values.first }) {
-                throw error
+            let sendErrors = stateLock.withLock { lastSendErrors }
+            if !sendErrors.isEmpty {
+                // 分类失败按优先级抛（空间满 > 限流 > 附件
+                // 缺失 > 部分失败），逐条 id 带齐、delegate
+                // 已记账标记带上，收尾层不再全表重复记。
+                // 其余错误（冲突／unknownItem／鉴权／断网）
+                // 抛原错误，调用方原有专门处理不变。
+                let classified: [(recordName: String, failure: BearySyncFailure, error: Error)] =
+                    sendErrors.compactMap { recordID, error in
+                        guard let ckError = error as? CKError,
+                              let failure = Self.syncFailure(from: ckError),
+                              [.storageFull, .throttled, .assetMissing, .partial]
+                                .contains(failure.kind) else { return nil }
+                        return (recordID.recordName, failure, error)
+                    }
+                func priority(_ kind: BearySyncFailureKind) -> Int {
+                    switch kind {
+                    case .storageFull: return 0
+                    case .throttled: return 1
+                    case .assetMissing: return 2
+                    case .partial: return 3
+                    case .unreachable, .paused: return 4
+                    }
+                }
+                if let best = classified.sorted(by: {
+                    priority($0.failure.kind) != priority($1.failure.kind)
+                        ? priority($0.failure.kind) < priority($1.failure.kind)
+                        : $0.recordName < $1.recordName
+                }).first {
+                    var failure = best.failure
+                    var ids = Set(failure.failedEntryIds)
+                    for item in classified where item.failure.kind == best.failure.kind {
+                        ids.formUnion(item.failure.failedEntryIds)
+                        if let entryId = Self.entryId(fromRecordName: item.recordName) {
+                            ids.insert(entryId)
+                        }
+                    }
+                    failure.failedEntryIds = ids.sorted()
+                    failure.alreadyRecordedInOutbox = true
+                    if failure.kind == .throttled {
+                        failure.retryAfterSeconds = classified
+                            .filter { $0.failure.kind == .throttled }
+                            .compactMap { $0.failure.retryAfterSeconds }.max()
+                            ?? failure.retryAfterSeconds
+                    }
+                    throw APIError.syncFailure(failure, underlying: best.error)
+                }
+                throw sendErrors.values.first!
             }
         }
     }
@@ -1877,6 +1925,90 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         (error as? CKError)?.code == .unknownItem
     }
 
+    /// CKError 统一分类：限流／空间满／附件缺失／部分失败／
+    /// 断网各归各类（见 BearySyncFailure）；未登录、删区、
+    /// serverRecordChanged、unknownItem 沿原有专门处理，
+    /// 这里回 nil 不抢。partialFailure 逐条看子错误：子错误
+    /// 里有空间满／限流／附件缺失时按更具体的类报（退避与
+    /// 文案认真原因），failedEntryIds 恒带逐条失败的日记 id。
+    static func syncFailure(from ckError: CKError) -> BearySyncFailure? {
+        switch ckError.code {
+        case .requestRateLimited, .serviceUnavailable, .zoneBusy:
+            return BearySyncFailure(kind: .throttled,
+                                    retryAfterSeconds: retryAfterSeconds(from: ckError))
+        case .quotaExceeded:
+            return BearySyncFailure(kind: .storageFull)
+        case .assetFileNotFound, .assetFileModified:
+            return BearySyncFailure(kind: .assetMissing)
+        case .networkUnavailable, .networkFailure:
+            return BearySyncFailure(kind: .unreachable)
+        case .partialFailure:
+            let partial = partialFailures(from: ckError)
+            let entryIds = partial.compactMap { entryId(fromRecordName: $0.recordName) }
+            // 子错误优先级：空间满停重试 > 限流退避 > 附件
+            // 单条 > 纯部分失败。逐条 id 不丢，记账只记这几条。
+            if partial.contains(where: { $0.error.code == .quotaExceeded }) {
+                return BearySyncFailure(kind: .storageFull, failedEntryIds: entryIds)
+            }
+            let throttled = partial.filter {
+                [.requestRateLimited, .serviceUnavailable, .zoneBusy].contains($0.error.code)
+            }
+            if !throttled.isEmpty {
+                return BearySyncFailure(
+                    kind: .throttled,
+                    retryAfterSeconds: throttled.compactMap {
+                        retryAfterSeconds(from: $0.error)
+                    }.max() ?? retryAfterSeconds(from: ckError),
+                    failedEntryIds: entryIds)
+            }
+            if partial.contains(where: {
+                $0.error.code == .assetFileNotFound || $0.error.code == .assetFileModified
+            }) {
+                return BearySyncFailure(kind: .assetMissing, failedEntryIds: entryIds)
+            }
+            return BearySyncFailure(kind: .partial, failedEntryIds: entryIds)
+        default:
+            return nil
+        }
+    }
+
+    /// 对端给的最小等待秒数（CKErrorRetryAfterKey）；无则 nil，
+    /// 退避走本地指数口径。负值／非数当无。
+    private static func retryAfterSeconds(from ckError: CKError) -> Double? {
+        guard let seconds = (ckError.userInfo[CKErrorRetryAfterKey] as? NSNumber)?.doubleValue,
+              seconds > 0 else { return nil }
+        return seconds
+    }
+
+    /// partialFailure 的逐条子错误：键可能是 CKRecord.ID 或
+    /// zone ID，只取 recordName 与 CKError 本身；形状对不上
+    /// 的子项跳过，不编造 id。
+    private static func partialFailures(
+        from ckError: CKError
+    ) -> [(recordName: String, error: CKError)] {
+        guard let partial = ckError.partialErrorsByItemID else { return [] }
+        return partial.compactMap { key, value in
+            guard let subError = value as? CKError else { return nil }
+            if let recordID = key.base as? CKRecord.ID {
+                return (recordID.recordName, subError)
+            }
+            // zone 级子错误没有逐条 id：recordName 留空，
+            // 分类仍认子错误种类（空间满／限流），记账
+            // 不落全表。
+            if key.base is CKRecordZone.ID {
+                return ("", subError)
+            }
+            return nil
+        }
+    }
+
+    /// recordName 还原日记 id（entry-<id>）；非日记记录回 nil。
+    private static func entryId(fromRecordName recordName: String) -> String? {
+        guard recordName.hasPrefix("entry-") else { return nil }
+        let id = String(recordName.dropFirst("entry-".count))
+        return id.isEmpty ? nil : id
+    }
+
     private static func apiError(from error: Error) -> APIError {
         if let apiError = error as? APIError { return apiError }
         if let ckError = error as? CKError {
@@ -1884,6 +2016,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             case .notAuthenticated, .permissionFailure:
                 return .authFailure(reason: "icloud", message: ckError.localizedDescription)
             default:
+                if let failure = syncFailure(from: ckError) {
+                    return .syncFailure(failure, underlying: ckError)
+                }
                 return .network(ckError)
             }
         }
@@ -3376,6 +3511,61 @@ extension BearyCloudKitSync {
 }
 
 
+extension BearyCloudKitSync {
+
+    /// 附件缺失后查本地源重传：失败记录挂过的每个 asset
+    /// 槽位，本地媒体源都还在才重建记录重新入队；任一源
+    /// 不在就不重建——重建会把 asset 字段清掉发出无图版，
+    /// 宁可单条失败留待处理。重建失败恢复镜像原 asset
+    /// 字段，不让镜像被半成品污染。
+    func requeueEntryAfterAssetMissing(entryId: String,
+                                       failedRecord: CKRecord) -> Bool {
+        let assetFields = failedRecord.allKeys().filter {
+            failedRecord[$0] is CKAsset
+        }
+        guard let entry = BearyEntrySyncStore.loadReadableEntries(
+            accountId: accountId, byIds: [entryId])?.first else { return false }
+        for field in assetFields {
+            guard let key = Self.mediaKey(forAssetField: field, entry: entry),
+                  Self.localMediaFileURL(forKey: key) != nil else { return false }
+        }
+        let mirror = mirrorRecord(for: entryId)
+        let savedAssets: [(String, CKAsset)] = assetFields.compactMap { field in
+            (mirror?[field] as? CKAsset).map { (field, $0) }
+        }
+        guard let record = recordForPublish(entry: entry) else { return false }
+        for field in assetFields {
+            guard let asset = record[field] as? CKAsset,
+                  let fileURL = asset.fileURL,
+                  FileManager.default.fileExists(atPath: fileURL.path) else {
+                for (savedField, savedAsset) in savedAssets {
+                    mirror?[savedField] = savedAsset
+                }
+                return false
+            }
+        }
+        enqueueSave(record)
+        return true
+    }
+
+    /// asset 槽位对应的媒体 key（与 attachAssets 同口径）。
+    private static func mediaKey(forAssetField field: String,
+                                 entry: Entry) -> String? {
+        if field == "video0" { return entry.videoKey }
+        if field == "poster0" { return entry.videoPosterKey }
+        if field == "voice0" { return entry.voiceKey }
+        if field.hasPrefix("image"), let index = Int(field.dropFirst("image".count)),
+           let images = entry.images, images.indices.contains(index) {
+            return images[index]
+        }
+        if field.hasPrefix("live"), let index = Int(field.dropFirst("live".count)),
+           let images = entry.images, images.indices.contains(index) {
+            return entry.liveVideos?[images[index]]
+        }
+        return nil
+    }
+}
+
 // MARK: - CKSyncEngineDelegate
 
 extension BearyCloudKitSync: CKSyncEngineDelegate {
@@ -3440,9 +3630,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // 再摘表／记失败，锁序不嵌套。
             var settledSaveIds = Set<String>()
             var settledDeleteIds = Set<String>()
-            var failedSaveIds = Set<String>()
-            var failedDeleteIds = Set<String>()
-            var firstFailure: Error?
+            var failedByEntryId: [String: Error] = [:]
+            var assetMissingRecords: [CKRecord] = []
             stateLock.withLock {
                 for record in sent.savedRecords {
                     if let entryId = entryId(from: record.recordID) {
@@ -3501,27 +3690,92 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 for failed in sent.failedRecordSaves {
                     pendingSaves.removeValue(forKey: failed.record.recordID)
                     lastSendErrors[failed.record.recordID] = failed.error
-                    if let entryId = entryId(from: failed.record.recordID) { failedSaveIds.insert(entryId) }
-                    if firstFailure == nil { firstFailure = failed.error }
+                    if let entryId = entryId(from: failed.record.recordID),
+                       failedByEntryId[entryId] == nil {
+                        failedByEntryId[entryId] = failed.error
+                    }
+                    if (failed.error as? CKError).flatMap({ Self.syncFailure(from: $0) })?.kind
+                        == .assetMissing {
+                        assetMissingRecords.append(failed.record)
+                    }
                 }
                 // failedRecordDeletes 是 [CKRecord.ID: CKError] 字典，不是结构体数组。
                 for (recordID, error) in sent.failedRecordDeletes {
                     pendingDeletes.remove(recordID)
                     lastSendErrors[recordID] = error
-                    if let entryId = entryId(from: recordID) { failedDeleteIds.insert(entryId) }
-                    if firstFailure == nil { firstFailure = error }
+                    if let entryId = entryId(from: recordID),
+                       failedByEntryId[entryId] == nil {
+                        failedByEntryId[entryId] = error
+                    }
                 }
             }
             // 发送成功摘表、失败记 attempts＋退避（重启后按表
             // 恢复待发集并继续退避，不再只靠内存 pending）。
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledSaveIds, op: .save)
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledDeleteIds, op: .delete)
-            let failedIds = failedSaveIds.union(failedDeleteIds)
-            if !failedIds.isEmpty {
+            // 附件缺失单条处置：查本地源，源还在就重建记录
+            // 重新入队重传（本轮仍按失败报，文案说附件问题，
+            // 不当断网）；源也不在只标这一条失败，其余条目
+            // 照常。非日记记录（头像／封面／附件腿）各腿
+            // 下一轮按本地源重建，这里不代劳。
+            for record in assetMissingRecords {
+                if let entryId = entryId(from: record.recordID) {
+                    _ = requeueEntryAfterAssetMissing(entryId: entryId,
+                                                      failedRecord: record)
+                }
+            }
+            // 逐条分类记账：空间满只停这几条（blocked 带路
+            // 后缀）、限流按 retryAfter 下限、部分失败只记
+            // 子错误点名的 id、其余走原退避。不再一锅烩
+            // 全表 attempts+1。
+            var blockedIds = Set<String>()
+            var throttledIds = Set<String>()
+            var throttledRetryAfter: Double?
+            var plainIds = Set<String>()
+            for (entryId, error) in failedByEntryId {
+                let failure = (error as? CKError).flatMap { Self.syncFailure(from: $0) }
+                switch failure?.kind {
+                case .storageFull:
+                    blockedIds.insert(entryId)
+                    if let failure { blockedIds.formUnion(failure.failedEntryIds) }
+                case .throttled:
+                    throttledIds.insert(entryId)
+                    if let retryAfter = failure?.retryAfterSeconds {
+                        throttledRetryAfter = max(throttledRetryAfter ?? retryAfter, retryAfter)
+                    }
+                case .assetMissing, .partial:
+                    if let failure, !failure.failedEntryIds.isEmpty {
+                        plainIds.formUnion(failure.failedEntryIds)
+                    } else {
+                        plainIds.insert(entryId)
+                    }
+                default:
+                    plainIds.insert(entryId)
+                }
+            }
+            // 同一条被多类点名时只记一次：停重试 > 限流 > 普通。
+            throttledIds.subtract(blockedIds)
+            plainIds.subtract(blockedIds)
+            plainIds.subtract(throttledIds)
+            let nowMs = Date.nowMs
+            if !blockedIds.isEmpty {
                 _ = BearySyncOutbox.markFailure(
-                    accountId: accountId, entryIds: failedIds,
-                    error: firstFailure?.localizedDescription ?? "icloud send failed",
-                    nowMs: Date.nowMs,
+                    accountId: accountId, entryIds: blockedIds,
+                    error: "icloud storage full", nowMs: nowMs,
+                    jitterUnit: Double.random(in: 0...1),
+                    blockedReason: "storageFull:icloud")
+            }
+            if !throttledIds.isEmpty {
+                _ = BearySyncOutbox.markFailure(
+                    accountId: accountId, entryIds: throttledIds,
+                    error: "icloud throttled", nowMs: nowMs,
+                    jitterUnit: Double.random(in: 0...1),
+                    minimumDelaySeconds: throttledRetryAfter)
+            }
+            if !plainIds.isEmpty {
+                _ = BearySyncOutbox.markFailure(
+                    accountId: accountId, entryIds: plainIds,
+                    error: "icloud send failed", nowMs: nowMs,
                     jitterUnit: Double.random(in: 0...1))
             }
         case .accountChange:

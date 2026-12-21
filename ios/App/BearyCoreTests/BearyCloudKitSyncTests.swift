@@ -554,6 +554,70 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertEqual(value, 42)
     }
 
+    // MARK: - 同步失败统一分类（CKError／LAN 共用层，纯逻辑不碰 CloudKit）
+
+    func testSyncFailureRoundTripAndRetryDelay() {
+        let throttled = APIError.syncFailure(BearySyncFailure(
+            kind: .throttled, retryAfterSeconds: 600, failedEntryIds: ["e1"]))
+        XCTAssertEqual(throttled.syncFailure?.kind, .throttled)
+        XCTAssertEqual(throttled.syncFailure?.retryAfterSeconds, 600)
+        XCTAssertEqual(throttled.syncFailure?.failedEntryIds, ["e1"])
+        // 限流认 retryAfter 下限、封顶 6 小时；本地退避更大时认本地。
+        XCTAssertEqual(throttled.syncFailure?.retryDelaySeconds(backoffSeconds: 30), 600)
+        XCTAssertEqual(throttled.syncFailure?.retryDelaySeconds(backoffSeconds: 900), 900)
+        let huge = BearySyncFailure(kind: .throttled, retryAfterSeconds: 999_999)
+        XCTAssertEqual(huge.retryDelaySeconds(backoffSeconds: 30), 6 * 3600)
+        // 空间满／暂停停自动重试；部分失败走本地退避。
+        XCTAssertNil(BearySyncFailure(kind: .storageFull)
+            .retryDelaySeconds(backoffSeconds: 30))
+        XCTAssertNil(BearySyncFailure(kind: .paused)
+            .retryDelaySeconds(backoffSeconds: 30))
+        XCTAssertEqual(BearySyncFailure(kind: .partial, failedEntryIds: ["e2"])
+            .retryDelaySeconds(backoffSeconds: 60), 60)
+        // 非分类错误不冒充分类。
+        XCTAssertNil(APIError.network(URLError(.notConnectedToInternet)).syncFailure)
+        XCTAssertNil(APIError.notFound.syncFailure)
+    }
+
+    func testPlainSyncFailureReasonDistinguishesKinds() {
+        func reason(_ kind: BearySyncFailureKind,
+                    road: BearySyncTransportKind = .iCloud) -> String {
+            BearyEntrySync.plainSyncFailureReason(
+                .syncFailure(BearySyncFailure(kind: kind)), kind: road)
+        }
+        // 四类与断网文案互不相同，用户看得出真原因。
+        let texts = [reason(.throttled), reason(.storageFull),
+                     reason(.assetMissing), reason(.partial),
+                     reason(.unreachable), reason(.paused)]
+        XCTAssertEqual(Set(texts).count, texts.count, "\(texts)")
+        // 空间满按路分清理对象：iCloud 与对方设备不同句。
+        XCTAssertNotEqual(reason(.storageFull, road: .iCloud),
+                          reason(.storageFull, road: .lan))
+        // 真断网仍说检查网络，与限流区分。
+        XCTAssertNotEqual(reason(.unreachable), reason(.throttled))
+    }
+
+    func testLANWireErrorCodesRoundTripClassification() {
+        XCTAssertEqual(BearyLANSync.apiError(for: "storage-full").syncFailure?.kind,
+                       .storageFull)
+        XCTAssertEqual(BearyLANSync.apiError(for: "rate-limited").syncFailure?.kind,
+                       .throttled)
+        XCTAssertEqual(BearyLANSync.apiError(for: "asset-missing").syncFailure?.kind,
+                       .assetMissing)
+        XCTAssertEqual(BearyLANSync.apiError(for: "partial").syncFailure?.kind,
+                       .partial)
+        XCTAssertEqual(BearyLANSync.errorCode(
+            for: .syncFailure(BearySyncFailure(kind: .storageFull))), "storage-full")
+        XCTAssertEqual(BearyLANSync.errorCode(
+            for: .syncFailure(BearySyncFailure(kind: .throttled))), "rate-limited")
+        XCTAssertEqual(BearyLANSync.errorCode(for: .unauthorized), "auth")
+        // 旧码表不变，向后兼容。
+        XCTAssertEqual(BearyLANSync.errorCode(for: .notFound), "not-found")
+        if case .notFound = BearyLANSync.apiError(for: "not-found") {} else {
+            XCTFail("not-found should stay notFound")
+        }
+    }
+
     func testRemainingSaveDisposition() {
         let disposition = BearySyncOutbox.remainingSaveDisposition(
             remainingSaveIds: ["a", "b", "c"], localPendingIds: ["b", "d"])

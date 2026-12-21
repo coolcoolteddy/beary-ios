@@ -36,6 +36,11 @@ enum BearySyncOutbox {
         var nextRetryAtMs: Int
         /// 最近一次失败摘要（内部排障用，不展示给用户，截断落盘）。
         var lastError: String?
+        /// 停自动重试的原因（分类 kind 的 rawValue，如
+        /// storageFull）：非空时退避门恒拦、定时器不排，
+        /// 等用户处理后手动同步（force 绕过退避门）；成功
+        /// 摘表或换一种失败记账时清。旧文件无此键解 nil。
+        var blockedReason: String? = nil
         var updatedAtMs: Int
     }
 
@@ -68,14 +73,35 @@ enum BearySyncOutbox {
     /// 时刻（调用方据此跳过本轮并设定时器）；有任一项到期
     /// （含新登记 attempts 为 0 的项）即回 nil——新脏篇不被旧
     /// 失败的退避拖住，整轮照常跑（推集合本就整批重算）。
-    static func backoffUntilMs(items: [Item], nowMs: Int) -> Int? {
+    /// 停自动重试项（blockedReason 非空，如 iCloud 空间满）
+    /// 永不到期：全表只剩这类项时回 Int.max 哨兵，调用方
+    /// 据此只拦不排定时器，等用户手动同步。blockedReason
+    /// 带路后缀（storageFull:icloud／storageFull:lan）：
+    /// 只拦同一条路，另一条路照常跑（iCloud 满不饿死
+    /// 局域网，反之亦然）；roadKey 为 nil 时全拦。
+    static func backoffUntilMs(items: [Item], nowMs: Int,
+                               roadKey: String? = nil) -> Int? {
         guard !items.isEmpty else { return nil }
         var earliest: Int?
+        var hasBlocked = false
         for item in items {
+            if let blockedReason = item.blockedReason {
+                // 非本路的 blocked 跳过继续扫：表里同时有两条
+                // 路的 blocked 时，本路那条仍须拦住本路；只有
+                // 全表无本路 blocked、无退避未到期项时才放行
+                // （另一条路跑成功摘表或失败改记本路原因）。
+                if let roadKey, blockedReason.contains(":"),
+                   !blockedReason.hasSuffix(":" + roadKey) {
+                    continue
+                }
+                hasBlocked = true
+                continue
+            }
             if item.attempts == 0 || item.nextRetryAtMs <= nowMs { return nil }
             earliest = min(earliest ?? item.nextRetryAtMs, item.nextRetryAtMs)
         }
-        return earliest
+        if let earliest { return earliest }
+        return hasBlocked ? Int.max : nil
     }
 
     /// 日记腿成功收尾后剩余 save 项的处置（纯函数，单测直测）：
@@ -178,9 +204,18 @@ enum BearySyncOutbox {
     /// 一轮失败记账：命中项（entryIds 为 nil 即全表）attempts
     /// +1、按退避口径排 nextRetryAtMs、记 lastError。回命中项
     /// 里最早的下次重试时刻（定时器用）；无命中回 nil。
+    /// 分类失败另带口径：minimumDelaySeconds 是对端 retryAfter
+    /// 的下限（限流，本地退避与它取大、封顶 6 小时）；
+    /// blockedReason 非空是停自动重试（空间满），命中项记
+    /// blocked、回 Int.max 哨兵（调用方只拦不排定时器）。
+    /// 非 blocked 的新失败清旧 blocked——手动重试后失败
+    /// 原因已变，不再按旧原因停摆。
     @discardableResult
     static func markFailure(accountId: Int, entryIds: Set<String>? = nil,
-                            error: String, nowMs: Int, jitterUnit: Double) -> Int? {
+                            error: String, nowMs: Int, jitterUnit: Double,
+                            minimumDelaySeconds: Double? = nil,
+                            blockedReason: String? = nil,
+                            clearBlockedReason: Bool = true) -> Int? {
         lock.lock()
         defer { lock.unlock() }
         var items = loadLocked(accountId: accountId)
@@ -188,11 +223,21 @@ enum BearySyncOutbox {
         for index in items.indices {
             if let entryIds, !entryIds.contains(items[index].entryId) { continue }
             items[index].attempts += 1
-            let delayMs = Int(backoffSeconds(attempts: items[index].attempts, jitterUnit: jitterUnit) * 1000)
-            items[index].nextRetryAtMs = nowMs + delayMs
+            var delaySeconds = backoffSeconds(attempts: items[index].attempts, jitterUnit: jitterUnit)
+            if let minimumDelaySeconds {
+                delaySeconds = min(max(delaySeconds, minimumDelaySeconds), 6 * 3600)
+            }
+            items[index].nextRetryAtMs = nowMs + Int(delaySeconds * 1000)
             items[index].lastError = String(error.prefix(200))
+            if blockedReason != nil || clearBlockedReason {
+                items[index].blockedReason = blockedReason
+            }
             items[index].updatedAtMs = nowMs
-            earliest = min(earliest ?? items[index].nextRetryAtMs, items[index].nextRetryAtMs)
+            if blockedReason != nil {
+                earliest = Int.max
+            } else if earliest != Int.max {
+                earliest = min(earliest ?? items[index].nextRetryAtMs, items[index].nextRetryAtMs)
+            }
         }
         guard earliest != nil else { return nil }
         _ = saveLocked(accountId: accountId, items: items)

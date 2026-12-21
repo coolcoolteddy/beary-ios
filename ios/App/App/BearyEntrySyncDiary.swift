@@ -38,7 +38,8 @@ extension BearyEntrySync {
                     // 中止记失败态＋大白话原因供同步页展示，不弹提示，
                     // 下次触发重跑；已落盘的有效页保留，进度文件在可续跑。
                     self.abandonDiaryRun(run, failed: true,
-                                         reason: Self.plainSyncFailureReason(error, kind: run.transportKind))
+                                         reason: Self.plainSyncFailureReason(error, kind: run.transportKind),
+                                         failure: error.syncFailure)
                 case .success(let list):
                     // 第四轮增量 04：entries 缺字段绝不能等同于空列表——服务端
                     // 恒下发数组（worker listPayload），nil 说明回包形状异常，
@@ -272,7 +273,13 @@ extension BearyEntrySync {
                         if let retryAtMs = BearySyncOutbox.markFailure(
                             accountId: run.accountId, entryIds: disposition.unconfirmed,
                             error: "diary save not confirmed by fetch",
-                            nowMs: nowMs, jitterUnit: Double.random(in: 0...1)) {
+                            nowMs: nowMs, jitterUnit: Double.random(in: 0...1),
+                            clearBlockedReason: false),
+                           retryAtMs != Int.max,
+                           !BearySyncOutbox.load(accountId: run.accountId).contains(where: {
+                               disposition.unconfirmed.contains($0.entryId)
+                                   && $0.blockedReason != nil
+                           }) {
                             self.scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
                         }
                     }
@@ -318,7 +325,8 @@ extension BearyEntrySync {
     /// 下次 kick 重跑，进度文件保留可续跑）；failed=false 是陈旧任务丢弃，
     /// 不记失败态。已落盘的页是有效服务端数据的 additive 合并，保留。
     /// 调用方须在同步串行队列上；非当前任务（已被新一轮替换）时不做任何事。
-    func abandonDiaryRun(_ run: DiarySyncRun, failed: Bool, reason: String? = nil) {
+    func abandonDiaryRun(_ run: DiarySyncRun, failed: Bool, reason: String? = nil,
+                         failure: BearySyncFailure? = nil) {
         guard diaryRuns[run.accountId] === run else { return }
         diaryWatchdogWorkItems[run.accountId]?.cancel()
         diaryWatchdogWorkItems[run.accountId] = nil
@@ -335,10 +343,66 @@ extension BearyEntrySync {
             // attempts+1、排下次重试时刻并落盘，到期自动再 kick，
             // 不再只等回前台／下拉。表空（纯拉取失败、无脏篇）不
             // 设定时器，维持 kick 驱动的旧口径。
+            // 分类失败按类记账：空间满停自动重试（blocked 带
+            // 路后缀，另一条路不受牵连）；限流认 retryAfter
+            // 下限；附件缺失／部分失败只记逐条失败的 id，
+            // 不牵连全表；暂停确认不记账（指纹门本身拦路，
+            // 确认后照常跑）。发送 delegate 已逐条记过的
+            // （alreadyRecordedInOutbox）不再重复记，只按
+            // 表里现成的下次重试时刻排定时器。
             let nowMs = Date.nowMs
-            if let retryAtMs = BearySyncOutbox.markFailure(
+            let roadKey = run.transportKind == .lan ? "lan" : "icloud"
+            if let failure, failure.alreadyRecordedInOutbox {
+                let ids = Set(failure.failedEntryIds)
+                let pending = BearySyncOutbox.load(accountId: run.accountId)
+                    .filter { ids.isEmpty || ids.contains($0.entryId) }
+                if let retryAtMs = pending
+                    .filter({ $0.blockedReason == nil && $0.attempts > 0 })
+                    .map({ $0.nextRetryAtMs }).min() {
+                    scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                }
+            } else if let failure {
+                switch failure.kind {
+                case .storageFull:
+                    _ = BearySyncOutbox.markFailure(
+                        accountId: run.accountId,
+                        entryIds: failure.failedEntryIds.isEmpty
+                            ? nil : Set(failure.failedEntryIds),
+                        error: "sync storage full",
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1),
+                        blockedReason: "storageFull:" + roadKey)
+                case .paused:
+                    break
+                case .throttled:
+                    if let retryAtMs = BearySyncOutbox.markFailure(
+                        accountId: run.accountId, error: "sync throttled",
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1),
+                        minimumDelaySeconds: failure.retryAfterSeconds),
+                       retryAtMs != Int.max {
+                        scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                    }
+                case .assetMissing, .partial:
+                    if !failure.failedEntryIds.isEmpty,
+                       let retryAtMs = BearySyncOutbox.markFailure(
+                        accountId: run.accountId,
+                        entryIds: Set(failure.failedEntryIds),
+                        error: "sync partial failure",
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                       retryAtMs != Int.max {
+                        scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                    }
+                case .unreachable:
+                    if let retryAtMs = BearySyncOutbox.markFailure(
+                        accountId: run.accountId, error: "diary sync round failed",
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                       retryAtMs != Int.max {
+                        scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                    }
+                }
+            } else if let retryAtMs = BearySyncOutbox.markFailure(
                 accountId: run.accountId, error: "diary sync round failed",
-                nowMs: nowMs, jitterUnit: Double.random(in: 0...1)) {
+                nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                      retryAtMs != Int.max {
                 scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
             }
         }

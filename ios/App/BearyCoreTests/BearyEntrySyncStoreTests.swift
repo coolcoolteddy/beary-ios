@@ -1113,6 +1113,58 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearySyncOutbox.backoffUntilMs(items: BearySyncOutbox.load(accountId: testAccountId), nowMs: 2000))
     }
 
+    func testOutboxThrottledMinimumDelayAndBlockedStorageFull() {
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
+        // 限流 retryAfter 600 秒压过本地 30 秒退避。
+        let retryAt = BearySyncOutbox.markFailure(
+            accountId: testAccountId, error: "throttled", nowMs: 1000,
+            jitterUnit: 0.5, minimumDelaySeconds: 600)
+        XCTAssertEqual(retryAt, 1000 + 600_000)
+        XCTAssertEqual(BearySyncOutbox.load(accountId: testAccountId).first?.nextRetryAtMs,
+                       1000 + 600_000)
+        // 空间满停自动重试：同路门恒拦（Int.max 哨兵），
+        // 另一条路照常跑，不被 iCloud 满饿死。
+        let blockedAt = BearySyncOutbox.markFailure(
+            accountId: testAccountId, error: "storage full", nowMs: 2000,
+            jitterUnit: 0.5, blockedReason: "storageFull:icloud")
+        XCTAssertEqual(blockedAt, Int.max)
+        let items = BearySyncOutbox.load(accountId: testAccountId)
+        XCTAssertEqual(items.first?.blockedReason, "storageFull:icloud")
+        XCTAssertEqual(BearySyncOutbox.backoffUntilMs(
+            items: items, nowMs: 999_999_999, roadKey: "icloud"), Int.max)
+        XCTAssertNil(BearySyncOutbox.backoffUntilMs(
+            items: items, nowMs: 3000, roadKey: "lan"))
+        // 两条路各有一条 blocked：本路仍拦，不被另一条路
+        // 的 blocked 顺序放行。
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e2", op: .save, nowMs: 2500)
+        _ = BearySyncOutbox.markFailure(
+            accountId: testAccountId, entryIds: ["e2"], error: "storage full",
+            nowMs: 2500, jitterUnit: 0.5, blockedReason: "storageFull:lan")
+        let mixed = BearySyncOutbox.load(accountId: testAccountId)
+        XCTAssertEqual(BearySyncOutbox.backoffUntilMs(
+            items: mixed, nowMs: 3000, roadKey: "icloud"), Int.max)
+        XCTAssertEqual(BearySyncOutbox.backoffUntilMs(
+            items: mixed, nowMs: 3000, roadKey: "lan"), Int.max)
+        _ = BearySyncOutbox.clear(accountId: testAccountId, entryIds: ["e2"], op: .save)
+        // 手动重试后失败原因变了：普通记账清 blocked。
+        _ = BearySyncOutbox.markFailure(accountId: testAccountId, error: "boom",
+                                        nowMs: 4000, jitterUnit: 0.5)
+        XCTAssertNil(BearySyncOutbox.load(accountId: testAccountId).first?.blockedReason)
+    }
+
+    func testOutboxPartialFailureMarksOnlyFailedItems() {
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
+        _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e2", op: .save, nowMs: 1000)
+        // 部分失败逐条落队列：只记 e1，e2 不受牵连、门不拦。
+        _ = BearySyncOutbox.markFailure(
+            accountId: testAccountId, entryIds: ["e1"], error: "partial",
+            nowMs: 1000, jitterUnit: 0.5)
+        let items = BearySyncOutbox.load(accountId: testAccountId)
+        XCTAssertEqual(items.first(where: { $0.entryId == "e1" })?.attempts, 1)
+        XCTAssertEqual(items.first(where: { $0.entryId == "e2" })?.attempts, 0)
+        XCTAssertNil(BearySyncOutbox.backoffUntilMs(items: items, nowMs: 2000))
+    }
+
     func testOutboxClearMatchesOpAndPurgeRemovesFile() {
         _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000)
         _ = BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e2", op: .delete, nowMs: 1000)

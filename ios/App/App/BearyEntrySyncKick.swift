@@ -238,10 +238,16 @@ extension BearyEntrySync {
                 }
                 let nowMs = Date.nowMs
                 let items = BearySyncOutbox.reconcile(accountId: userId, saves: saves, deletes: deletes, nowMs: nowMs)
-                if !force, let retryAtMs = BearySyncOutbox.backoffUntilMs(items: items, nowMs: nowMs) {
+                let roadKey = road.kind == .lan ? "lan" : "icloud"
+                if !force, let retryAtMs = BearySyncOutbox.backoffUntilMs(
+                    items: items, nowMs: nowMs, roadKey: roadKey) {
                     diaryBackoffGated = true
                     self.diaryFailedAccountId = userId
-                    self.scheduleOutboxRetry(accountId: userId, atMs: retryAtMs)
+                    // Int.max 是停自动重试哨兵（空间满）：只拦
+                    // 不排定时器，等用户清理后手动同步。
+                    if retryAtMs != Int.max {
+                        self.scheduleOutboxRetry(accountId: userId, atMs: retryAtMs)
+                    }
                 }
             }
             // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复；
