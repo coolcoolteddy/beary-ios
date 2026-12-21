@@ -1140,13 +1140,6 @@ final class BearyPlusPageViewController: UIViewController {
         return separator
     }()
 
-    private let termsRestoreSeparator: UILabel = {
-        let separator = BearySettingsUI.makeLegalSeparator()
-        // polish-p3-16：分隔点是装饰，不单独读屏停靠。
-        separator.isAccessibilityElement = false
-        return separator
-    }()
-
     private let restoreManageSeparator: UILabel = {
         let separator = BearySettingsUI.makeLegalSeparator()
         separator.isAccessibilityElement = false
@@ -1164,8 +1157,11 @@ final class BearyPlusPageViewController: UIViewController {
     /// 管理订阅→苹果订阅管理页（常显，已开通时靠它取消/改档），
     /// 申请退款→苹果退款页（常显，2026-12-20 Li 定移进 Plus 页：到期/取消后
     /// 不再是 Plus 的人也要能退，不按已开通显隐）。
-    /// 顺序：隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款；
-    /// 已开通时恢复与其前一个分隔符一并隐藏，其余保留。
+    /// 分两行居中：隐私政策 · Apple 使用条款（EULA）／恢复购买 ·
+    /// 管理订阅 · 申请退款。五条一字排开总宽超屏，末尾「申请退款」
+    /// 会被 stack 压缩成一字宽竖排（2026-12-21 Li 真机截图，
+    /// 已开通隐藏恢复购买后四条仍超），故拆两行、短链接不许压缩换行。
+    /// 已开通时恢复购买与其后一个分隔符一并隐藏，其余保留。
     private lazy var legalTermsButton = BearySettingsUI.makeLegalLinkButton(
         title: NSLocalizedString("plus.paywall.terms", comment: ""),
         target: self, action: #selector(legalTermsTapped))
@@ -1182,13 +1178,24 @@ final class BearyPlusPageViewController: UIViewController {
         title: NSLocalizedString("plus.refund.title", comment: ""),
         target: self, action: #selector(refundTapped))
 
-    private lazy var legalLinksRow: UIStackView = {
-        let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton, restoreManageSeparator, manageSubscriptionButton, manageRefundSeparator, refundButton])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = BearySpace.sm
-        return row
+    private lazy var legalLinksStack: UIStackView = {
+        func makeRow(_ views: [UIView]) -> UIStackView {
+            let row = UIStackView(arrangedSubviews: views)
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = BearySpace.sm
+            return row
+        }
+        let stack = UIStackView(arrangedSubviews: [
+            makeRow([legalPrivacyButton, privacyTermsSeparator, legalTermsButton]),
+            makeRow([restoreButton, restoreManageSeparator, manageSubscriptionButton, manageRefundSeparator, refundButton]),
+        ])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        // 两行各 44 高（热区），行距 0，热区不重叠。
+        stack.spacing = 0
+        return stack
     }()
 
     private func buildFoot() {
@@ -1205,7 +1212,7 @@ final class BearyPlusPageViewController: UIViewController {
         foot.addSubview(mainButton)
         foot.addSubview(lifetimeEntry)
         foot.addSubview(renewNoteLabel)
-        foot.addSubview(legalLinksRow)
+        foot.addSubview(legalLinksStack)
         // 入口行显隐时高度与上下间距一并塌掉，不显时页尾与现行一致。
         let entryTop = lifetimeEntry.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: 0)
         let entryMinHeight = lifetimeEntry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
@@ -1228,13 +1235,13 @@ final class BearyPlusPageViewController: UIViewController {
             renewNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             renewNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
             renewNoteLabel.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
-            legalLinksRow.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
-            legalLinksRow.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
+            legalLinksStack.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
+            legalLinksStack.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             // polish-p3-16：法律行加左右界，大字号／长语言不溢出页边；
-            // 三钮标题允许多行换行（见 buildFoot 末尾统一设置）。
-            legalLinksRow.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
-            legalLinksRow.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
-            legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -BearySpace.md),
+            // 长的条款钮允许多行换行，短链接单行不压缩（见下）。
+            legalLinksStack.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
+            legalLinksStack.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
+            legalLinksStack.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -BearySpace.md),
             legalPrivacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -1243,9 +1250,14 @@ final class BearyPlusPageViewController: UIViewController {
         ])
         for button in [legalPrivacyButton, legalTermsButton, restoreButton, manageSubscriptionButton, refundButton] {
             button.titleLabel?.font = BearyDynamicType.secondaryFont()
-            button.titleLabel?.numberOfLines = 0
+            // 短链接单行＋抗压缩，永不被挤成竖排；只有长的条款钮
+            // 在大字号／长语言下允许多行换行。
+            button.titleLabel?.numberOfLines = button === legalTermsButton ? 0 : 1
             button.titleLabel?.lineBreakMode = .byWordWrapping
             button.titleLabel?.textAlignment = .center
+            if button !== legalTermsButton {
+                button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            }
         }
         contentStack.addArrangedSubview(foot)
     }
@@ -1382,8 +1394,8 @@ final class BearyPlusPageViewController: UIViewController {
         if restoreButton.isHidden != isPlusValue {
             BearyMotion.setHidden(isPlusValue, on: restoreButton)
         }
-        if termsRestoreSeparator.isHidden != isPlusValue {
-            BearyMotion.setHidden(isPlusValue, on: termsRestoreSeparator)
+        if restoreManageSeparator.isHidden != isPlusValue {
+            BearyMotion.setHidden(isPlusValue, on: restoreManageSeparator)
         }
         topRestoreButton?.isHidden = isPlusValue
         priceBubbleView?.isHidden = isPlusValue
