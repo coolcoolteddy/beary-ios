@@ -1957,7 +1957,7 @@ extension BearyCloudKitSync {
         let localIds = Set(localTrash.map { $0.id })
         // 本地回收站推上云（只留本机/本地独有不推：前者永不进
         // 同步腿，后者 finalize 本地保留、推了会与保留集重复）。
-        for item in localTrash where !item.isDeviceOnly && !item.isLocalOrigin {
+        for item in localTrash where item.shouldPropagate {
             if let existing = stateLock.withLock({ trashMirror[item.id] }) {
                 let remoteDeletedAt = (existing["deletedAt"] as? NSNumber)?.int64Value ?? 0
                 if Int64(item.deletedAt ?? 0) >= remoteDeletedAt {
@@ -1996,7 +1996,7 @@ extension BearyCloudKitSync {
         // 本地刚推的若镜像还没回（发送成功 delegate 已更新
         // 镜像，正常在内），缺失时以本地版补齐，不回缺集。
         let returnedIds = Set(items.map { $0.id })
-        for item in localTrash where !item.isDeviceOnly && !item.isLocalOrigin
+        for item in localTrash where item.shouldPropagate
         && !returnedIds.contains(item.id) && !purgeIds.contains(item.id) {
             items.append(item)
         }
@@ -3179,7 +3179,7 @@ extension BearyCloudKitSync {
     static func shouldPushEntry(_ entry: Entry) -> Bool {
         // 示例篇不外发（08 R2）：此前只拦只留本机，示例篇照常
         // 推上 iCloud、其他设备出现假日记。
-        !entry.isDeviceOnly && !entry.isSample
+        entry.isSyncable && !entry.isSample
     }
 
     /// 建待发记录：镜像里已有（编辑／重推）就地改——带 server change

@@ -175,6 +175,48 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
         let plain = BearySyncTestHelpers.makeEntry(id: "e-plain", createdAtMs: 1735689600000)
         XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(plain))
+
+        // 本地独有照常随对端同步（isSyncable 档），只挡只留本机；
+        // 与传播档 shouldPropagate 不同，混档即误删/外泄。
+        var localOrigin = BearySyncTestHelpers.makeEntry(id: "e-local-origin", createdAtMs: 1735689600000)
+        localOrigin.localOrigin = true
+        XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(localOrigin))
+    }
+
+    func testSyncExclusionPredicateTiers() {
+        // 同步排除唯一入口三档（收口第5项）：Entry 与 TrashItem 同口径。
+        func entry(id: String = "e-tier", deviceOnly: Bool, localOrigin: Bool) -> Entry {
+            var e = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
+            e.deviceOnly = deviceOnly ? true : nil
+            e.localOrigin = localOrigin ? true : nil
+            return e
+        }
+        func trash(deviceOnly: Bool, localOrigin: Bool) -> TrashItem {
+            TrashItem(id: "t-tier", content: nil, createdAt: nil, publishAt: nil,
+                      deletedAt: nil, daysLeft: nil,
+                      isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin)
+        }
+        for (deviceOnly, localOrigin, isLocalOnly, shouldPropagate, isSyncable) in [
+            (false, false, false, true, true),
+            (true, false, true, false, false),
+            (false, true, true, false, true),
+            (true, true, true, false, false),
+        ] {
+            let e = entry(deviceOnly: deviceOnly, localOrigin: localOrigin)
+            XCTAssertEqual(e.isLocalOnly, isLocalOnly)
+            XCTAssertEqual(e.isLocalOnlyEntry, isLocalOnly)
+            XCTAssertEqual(e.shouldPropagate, shouldPropagate)
+            XCTAssertEqual(e.isSyncable, isSyncable)
+            let t = trash(deviceOnly: deviceOnly, localOrigin: localOrigin)
+            XCTAssertEqual(t.isLocalOnly, isLocalOnly)
+            XCTAssertEqual(t.shouldPropagate, shouldPropagate)
+            XCTAssertEqual(t.isSyncable, isSyncable)
+        }
+        XCTAssertEqual(Entry.deviceOnlyIds(in: [
+            entry(id: "e-device", deviceOnly: true, localOrigin: false),
+            entry(id: "e-local", deviceOnly: false, localOrigin: true),
+            entry(id: "e-plain", deviceOnly: false, localOrigin: false),
+        ]), ["e-device"])
     }
 
     // MARK: - Media cache (content-addressed)

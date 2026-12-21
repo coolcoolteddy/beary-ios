@@ -911,7 +911,7 @@ enum BearyProfileAssetsStore {
             result.comments = []
             return result
         }
-        let deviceOnlyIds = Set(entries.filter { $0.isDeviceOnly }.compactMap { $0.id })
+        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
         guard !deviceOnlyIds.isEmpty else { return result }
         result.comments.removeAll { deviceOnlyIds.contains($0.entryId) }
         return result

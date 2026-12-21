@@ -229,8 +229,24 @@ struct Entry: Codable {
     var localOrigin: Bool?
     /// 本地独有判定：只认显式 true；缺失／false 一律不算（fail-closed）。
     var isLocalOrigin: Bool { localOrigin == true }
-    /// 同步收尾须保留的本地独有篇：只留本机或本地独有任一成立。
-    var isLocalOnlyEntry: Bool { isDeviceOnly || isLocalOrigin }
+    /// 本地独有档（同步排除唯一入口，2026-12-20 收口第5项）：
+    /// 只留本机或本地独有任一成立。同步收尾保留、附件排除、
+    /// 本地权威判定都认这一档，不再各处手写两标记的或。
+    var isLocalOnly: Bool { isDeviceOnly || isLocalOrigin }
+    /// isLocalOnly 的旧名（同步收尾调用点在用），转调唯一入口。
+    var isLocalOnlyEntry: Bool { isLocalOnly }
+    /// 传播档：服务端／墓碑传播只认非本地独有篇——只留本机与
+    /// 本地独有篇从未出境，删／恢复／彻底删除都不向外传播。
+    var shouldPropagate: Bool { !isLocalOnly }
+    /// 对端同步档（iCloud／LAN）：只挡只留本机，本地独有篇
+    /// 照常随对端同步（见 localOrigin 注释）。与 shouldPropagate
+    /// 是两档，混用即外泄或误删，调用点按腿选档。
+    var isSyncable: Bool { !isDeviceOnly }
+    /// 只留本机 id 集合（收藏／评论／日记本指派等附属记录的
+    /// 排除集）：构造口径一处，附属腿不再各写一份 filter。
+    static func deviceOnlyIds(in entries: [Entry]) -> Set<String> {
+        Set(entries.filter { $0.isDeviceOnly }.compactMap { $0.id })
+    }
     /// MCP 止血版本指纹基线（纯本地字段，服务端不下发，
     /// convertFromSnakeCase 直解 server_baseline_fingerprint）：
     /// 本地副本分叉时服务端版的内容指纹（口径见

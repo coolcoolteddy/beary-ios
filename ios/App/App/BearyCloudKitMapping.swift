@@ -731,7 +731,7 @@ enum BearyCloudKitRecord {
     /// entrySnapshot 永不进同步腿，编码前剥掉。deletedAt 单独
     /// 存一份供排序/比对。
     static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
-        guard !item.id.isEmpty, !item.isDeviceOnly else { return nil }
+        guard !item.id.isEmpty, item.isSyncable else { return nil }
         var stripped = item
         stripped.entrySnapshot = nil
         stripped.isDeviceOnly = false
@@ -746,7 +746,7 @@ enum BearyCloudKitRecord {
     }
 
     static func update(_ record: CKRecord, withTrash item: TrashItem) {
-        guard record.recordType == RecordType.trash, !item.isDeviceOnly else { return }
+        guard record.recordType == RecordType.trash, item.isSyncable else { return }
         var stripped = item
         stripped.entrySnapshot = nil
         stripped.isDeviceOnly = false

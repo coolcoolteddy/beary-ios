@@ -61,7 +61,7 @@ extension BearyTrashViewController {
         if trashValue.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
         let entryToSave = entry
-        let propagate = !trashValue.isDeviceOnly && !trashValue.isLocalOrigin
+        let propagate = trashValue.shouldPropagate
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
             let ok = BearyTombstonePropagation.writeRestore(accountId: accountId, entry: entryToSave)
             if ok {
@@ -225,7 +225,7 @@ extension BearyTrashViewController {
             // 不取消——彻底删除后更要删干净。落盘失败行不摘、
             // toast 失败（finishPurge 的 failure 分支）。
             let purgeAccountId = requestAccountId ?? SessionManager.localAccountId
-            let propagatePurge = !trashValue.isDeviceOnly && !trashValue.isLocalOrigin
+            let propagatePurge = trashValue.shouldPropagate
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: purgeAccountId) {
                 let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, entryId: identifier, localOnly: !propagatePurge)
                 DispatchQueue.main.async {
@@ -452,7 +452,7 @@ extension BearyTrashViewController {
                 BearyLocalNotifications.shared.refreshAll(force: true)
                 // 传播只触发一轮：墓碑已逐篇落盘，各路推阶段从墓碑
                 // 导出待删，失败下轮重试（单篇 notePurged 同口径）。
-                if succeeded.contains(where: { $0.isDeviceOnly == false && $0.isLocalOrigin == false }) {
+                if succeeded.contains(where: { $0.shouldPropagate }) {
                     BearyTombstonePropagation.propagatePending(accountId: accountId)
                 }
                 if failedCount > 0 {

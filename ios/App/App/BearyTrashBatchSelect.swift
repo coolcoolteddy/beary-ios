@@ -134,7 +134,7 @@ extension BearyTrashViewController {
         if item.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
         let entryToSave = entry
-        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        let propagate = item.shouldPropagate
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writeRestore(accountId: account, entry: entryToSave)
             DispatchQueue.main.async {
@@ -159,7 +159,7 @@ extension BearyTrashViewController {
         if item.isVaulted { entry.archived = 1 }
         if item.isFaceLocked { entry.faceLocked = 1 }
         let entryToSave = entry
-        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        let propagate = item.shouldPropagate
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writeDeleteTombstone(
                 accountId: account, entry: entryToSave,
@@ -181,7 +181,7 @@ extension BearyTrashViewController {
         }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let attachmentAccountId = BearyDraftStore.currentAccountId
-        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        let propagate = item.shouldPropagate
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writePurge(accountId: account, entryId: item.id)
             DispatchQueue.main.async {
