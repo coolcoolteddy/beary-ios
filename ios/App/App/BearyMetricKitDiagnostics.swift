@@ -162,7 +162,7 @@ final class BearyMetricKitCollector: NSObject, MXMetricManagerSubscriber {
     private static func ensureDirectory() -> URL? {
         guard let dir = directoryURL else { return nil }
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: dir)
         } catch {
             return nil
         }

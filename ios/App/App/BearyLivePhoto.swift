@@ -441,7 +441,7 @@ final class BearyLivePhotoLoader {
         guard let caches = BearyPaths.caches else { return nil }
         let name = BearyCrypto.sha256Hex(key) + "." + ext
         let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        try? FileManager.ensureDirectory(at: dir)
         return dir.appendingPathComponent(name)
     }
 
@@ -544,7 +544,7 @@ final class BearyLivePhotoLoader {
             diskWriteLock.unlock()
             return
         }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
         let oldSize = FileManager.default.fileSize(at: file) ?? 0
         try? data.writeAtomically(to: file)
         let newSize = FileManager.default.fileSize(at: file) ?? 0

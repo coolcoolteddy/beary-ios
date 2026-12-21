@@ -100,7 +100,7 @@ final class BearySnapshotCacheStore {
             encoder.keyEncodingStrategy = .convertToSnakeCase
         }
         guard let data = try? encoder.encode(value) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
         try? data.writeAtomically(to: url)
         FileManager.excludeFromBackup(url)
     }

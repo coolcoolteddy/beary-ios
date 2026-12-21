@@ -95,7 +95,7 @@ enum BearyDiaryAttachmentStore {
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(draftDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: dir)
         }
         return dir
     }
@@ -106,7 +106,7 @@ enum BearyDiaryAttachmentStore {
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: dir)
         }
         return dir
     }
@@ -236,7 +236,7 @@ enum BearyDiaryAttachmentStore {
         defer { metaLock.unlock() }
         guard !items.isEmpty else { return [] }
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return items }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        try? FileManager.ensureDirectory(at: dir)
         var adopted: [BearyDiaryAttachment] = []
         var failed: [BearyDiaryAttachment] = []
         for item in items {
@@ -368,7 +368,7 @@ enum BearyDiaryAttachmentStore {
               BearyStoreSchema.mayWrite(to: metaURL),
               let data = BearyStoreSchema.encodeArray(items, encoder: JSONEncoder()) else { return false }
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try FileManager.ensureDirectory(at: dir)
             try data.writeAtomically(to: metaURL)
         } catch {
             return false
@@ -553,7 +553,7 @@ enum BearyDiaryAttachmentStore {
         // 搬失败项不进 meta（14 L1）：此前 meta 照写、文件不在，
         // 详情显坏附件且草稿目录字节成孤儿；失败项留在草稿
         // 目录并回调用方，meta 只记真落盘的。
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        try? FileManager.ensureDirectory(at: dir)
         var failed: [BearyDiaryAttachment] = []
         for item in current where !originalIds.contains(item.id) {
             guard let source = draftFileURL(for: item, accountId: accountId),
@@ -952,8 +952,7 @@ enum BearyDiaryAttachmentStore {
                 for: item, entryId: record.entryId, accountId: accountId)
         else { return false }
         do {
-            try FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: true, attributes: nil)
+            try FileManager.ensureDirectory(at: dir)
             try data.writeAtomically(to: url)
             return true
         } catch {
@@ -986,8 +985,7 @@ enum BearyDiaryAttachmentStore {
                 for: item, entryId: record.entryId, accountId: accountId)
         else { return false }
         do {
-            try FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: true, attributes: nil)
+            try FileManager.ensureDirectory(at: dir)
             let temp = dir.appendingPathComponent(
                 ".install-\(UUID().uuidString)")
             try FileManager.default.copyItem(at: source, to: temp)
@@ -1041,7 +1039,7 @@ enum BearyDiaryAttachmentStore {
                 let destination = targetRoot.appendingPathComponent(name, isDirectory: true)
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 do {
-                    try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: targetRoot)
                     try FileManager.default.copyItem(at: sourceDir, to: destination)
                 } catch {
                     try? FileManager.default.removeItem(at: destination)
@@ -1057,7 +1055,7 @@ enum BearyDiaryAttachmentStore {
                 let destination = targetDraftDir.appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 do {
-                    try FileManager.default.createDirectory(at: targetDraftDir, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: targetDraftDir)
                     try FileManager.default.copyItem(at: sourceDraftDir.appendingPathComponent(name), to: destination)
                 } catch {
                     try? FileManager.default.removeItem(at: destination)
@@ -1086,7 +1084,7 @@ enum BearyDiaryAttachmentStore {
                 let destination = targetRoot.appendingPathComponent(name, isDirectory: true)
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 do {
-                    try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: targetRoot)
                     try FileManager.default.copyItem(at: sourceDir, to: destination)
                 } catch {
                     // 半截目录删掉，免重试时被“目标已有”跳过成残缺附件。
@@ -1104,7 +1102,7 @@ enum BearyDiaryAttachmentStore {
                 let destination = targetDraftDir.appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 do {
-                    try FileManager.default.createDirectory(at: targetDraftDir, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: targetDraftDir)
                     try FileManager.default.copyItem(
                         at: sourceDraftDir.appendingPathComponent(name), to: destination)
                 } catch {

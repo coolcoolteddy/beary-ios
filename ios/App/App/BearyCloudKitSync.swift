@@ -430,7 +430,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let base = BearyPaths.appSupport
             ?? BearyPaths.temporary
         let dir = base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         return dir
     }
 
@@ -456,7 +456,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let base = BearyPaths.appSupport
             ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("media-rescue", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         return dir
     }
 
@@ -521,7 +521,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         from source: URL, hash: String, to destination: URL? = nil
     ) -> MediaInstallPreparation? {
         let destDir = destination ?? mediaCacheDirectory()
-        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: destDir)
         let dest = destDir.appendingPathComponent(hash)
         if verifyMediaFile(at: dest, expectedHash: hash) { return .alreadyGood }
         guard let sourceSize = mediaFileSize(of: source),
@@ -2633,7 +2633,7 @@ extension BearyCloudKitSync {
         let base = BearyPaths.appSupport
             ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("icloud-cover-assets", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         let fileURL = dir.appendingPathComponent(hash + ".jpg")
         guard (try? data.writeAtomically(to: fileURL)) != nil,
               let uploadURL = assetUploadURL(
@@ -3231,7 +3231,7 @@ extension BearyCloudKitSync {
         let base = BearyPaths.appSupport
             ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("icloud-enc-assets", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         let dest = dir.appendingPathComponent(
             BearyCrypto.sha256Hex(logicalPath + "|" + fileURL.lastPathComponent) + ".enc")
         do {

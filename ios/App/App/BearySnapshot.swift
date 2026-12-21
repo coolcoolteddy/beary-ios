@@ -189,7 +189,7 @@ enum BearySnapshotCache {
             // D23：高版本快照文件只读不写；落盘带 schemaVersion。
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try? data.writeAtomically(to: url)
             enforceLimit(accountId: accountId)
         }
@@ -244,8 +244,7 @@ enum BearySnapshotCache {
             let encoder = BearyJSON.encoder
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try? data.writeAtomically(to: url)
             enforceLimit(accountId: accountId)
         }
@@ -380,8 +379,7 @@ enum BearySnapshotCache {
             guard BearyStoreSchema.mayWrite(to: url),
                   let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return -1 }
             do {
-                try FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
                 try data.writeAtomically(to: url)
             } catch {
                 return -1

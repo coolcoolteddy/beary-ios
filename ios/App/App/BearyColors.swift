@@ -430,6 +430,15 @@ extension FileManager {
         }
     }
 
+    /// 建目录共享入口：原先 77 处各写
+    /// `createDirectory(at:withIntermediateDirectories:true)`（17 处多带
+    /// attributes: nil，与省略同义），中间目录一律建、属性一律默认，
+    /// 收这里一处。抛错原样上抛，调用方保留各自的 try／try?，
+    /// 失败语义不变；要建父目录的调用方自己传 deletingLastPathComponent()。
+    static func ensureDirectory(at url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
     /// 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：详情/搜索/
     /// 相册/统计缓存与本人 FTS 索引都含正文副本，源头在本地日记归档，
     /// 丢了能重建，进备份只是多一份明文副本。日记正文、草稿、附件、

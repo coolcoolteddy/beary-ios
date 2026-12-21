@@ -88,7 +88,7 @@ enum BearyCalendarSnapshotStore {
                 return
             }
             do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
                 try data.writeAtomically(to: url)
                 // 月历快照可重拉，不进设备备份；目录与文件都设，不假设继承。
                 FileManager.excludeFromBackup(url.deletingLastPathComponent())

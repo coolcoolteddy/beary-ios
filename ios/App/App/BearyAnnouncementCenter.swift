@@ -135,7 +135,7 @@ final class BearyAnnouncementCenter {
         cacheIOQueue.async {
             let encoder = BearyJSON.encoder
             guard let data = try? encoder.encode(snapshot) else { return }
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try? data.writeAtomically(to: url)
         }
     }

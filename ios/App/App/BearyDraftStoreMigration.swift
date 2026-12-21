@@ -187,7 +187,7 @@ extension BearyDraftStore {
                 let destination = targetImageDir.appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 do {
-                    try FileManager.default.createDirectory(at: targetImageDir, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: targetImageDir)
                     try FileManager.default.copyItem(at: sourceImageDir.appendingPathComponent(name), to: destination)
                 } catch {
                     try? FileManager.default.removeItem(at: destination)
@@ -245,7 +245,7 @@ extension BearyDraftStore {
         guard let sourceDir = BearyDraftImageStore.directory(forAccount: SessionManager.localAccountId),
               let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path),
               let targetDir = BearyDraftImageStore.directory(forAccount: accountId) else { return }
-        try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true, attributes: nil)
+        try? FileManager.ensureDirectory(at: targetDir)
         for name in names {
             let src = sourceDir.appendingPathComponent(name)
             let dst = targetDir.appendingPathComponent(name)
@@ -269,7 +269,7 @@ extension BearyDraftStore {
         let legacyDir = base.appendingPathComponent(BearyDraftImageStore.directoryName, isDirectory: true)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: legacyDir.path),
               let targetDir = BearyDraftImageStore.directory(forAccount: accountId) else { return }
-        try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true, attributes: nil)
+        try? FileManager.ensureDirectory(at: targetDir)
         for name in names {
             let src = legacyDir.appendingPathComponent(name)
             let dst = targetDir.appendingPathComponent(name)

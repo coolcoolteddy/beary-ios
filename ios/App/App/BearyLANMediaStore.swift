@@ -40,7 +40,7 @@ final class BearyLANMediaStore {
         }
         let directory = caches.appendingPathComponent("lan-media", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: directory)
         } catch {
             return nil
         }
@@ -79,7 +79,7 @@ final class BearyLANMediaStore {
             profileAssetHash: payload["profileAssetHash"] as? String
         )
         sessions[uploadId] = session
-        try? FileManager.default.createDirectory(at: sessionDirectory(uploadId: uploadId), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: sessionDirectory(uploadId: uploadId))
         return resumePayload(for: session, nextPartIndex: 0)
     }
 

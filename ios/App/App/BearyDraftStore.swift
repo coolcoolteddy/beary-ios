@@ -130,7 +130,7 @@ enum BearyDraftStore {
         guard let accountId = accountId else { return nil }
         guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
-            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: base)
         }
         return base.appendingPathComponent("beary_draft_v3_-1.json")
     }

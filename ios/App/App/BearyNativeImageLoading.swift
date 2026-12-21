@@ -397,7 +397,7 @@ enum BearyOwnMediaStore {
     private static func saveRegistryLocked(accountId: Int) {
         guard let dir = directory(accountId: accountId),
               let url = registryURL(accountId: accountId) else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         let keys = Array(registryCache[accountId] ?? []).sorted()
         if BearyStoreSchema.mayWrite(to: url),
            let data = BearyStoreSchema.encodeArray(keys, encoder: JSONEncoder()) {
@@ -456,7 +456,7 @@ enum BearyOwnMediaStore {
                           !FileManager.default.fileExists(atPath: dest.path) else { continue }
                     let source = cacheDir.appendingPathComponent(BearyCrypto.sha256Hex(url.absoluteString))
                     guard let data = try? Data(contentsOf: source), !data.isEmpty else { continue }
-                    try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? FileManager.ensureDirectory(at: dest.deletingLastPathComponent())
                     try? data.writeAtomically(to: dest)
                 }
             }
@@ -499,7 +499,7 @@ enum BearyOwnMediaStore {
         guard let accountId = accountId, let parsed = imageKey(for: url),
               isRegistered(key: parsed.key, accountId: accountId),
               let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
         try? data.writeAtomically(to: file)
     }
 
@@ -541,7 +541,7 @@ enum BearyOwnMediaStore {
             guard let tempURL = tempURL,
                   let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   isRegistered(key: videoKey, accountId: accountId) else { return }
-            try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: dest.deletingLastPathComponent())
             let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
             do {
                 try FileManager.default.moveItem(at: tempURL, to: staging)
@@ -976,7 +976,7 @@ final class BearyImageLoader {
             diskWriteLock.unlock()
             return
         }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
         let oldSize = FileManager.default.fileSize(at: file) ?? 0
         try? data.writeAtomically(to: file)
         // 原子写失败时旧文件仍在，newSize == oldSize，delta 为 0，不污染累计值。

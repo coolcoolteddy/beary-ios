@@ -119,8 +119,8 @@ enum BearyMarkdownExport {
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
             let interval = BearyPerf.begin("export.markdown.collect")
             do {
-                try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
-                try FileManager.default.createDirectory(at: videosDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: imagesDir)
+                try FileManager.ensureDirectory(at: videosDir)
             } catch {
                 BearyPerf.end(interval)
                 completion(.failure(ExportError.buildFailed))
@@ -254,7 +254,7 @@ enum BearyMarkdownExport {
                                       ext.isEmpty ? "" : "." + ext)
                     let dest = attachmentsDir.appendingPathComponent(name)
                     do {
-                        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+                        try FileManager.ensureDirectory(at: attachmentsDir)
                         // 图片附件同照片口径：默认剥定位，剥失败计缺失不进包。
                         // 扩展名未知/缺失时按文件头魔数认图片，防改名绕过。
                         if !keepOriginalPhotos,
@@ -284,7 +284,7 @@ enum BearyMarkdownExport {
                     let name = String(format: "%03d-%@.%@", voiceCounter, String(entryId.prefix(8)), ext.isEmpty ? "m4a" : ext)
                     let dest = audioDir.appendingPathComponent(name)
                     do {
-                        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+                        try FileManager.ensureDirectory(at: audioDir)
                         try FileManager.default.copyItem(at: voiceURL, to: dest)
                         files.append((name: "audio/" + name, source: .file(dest)))
                         voiceRefByEntryId[entryId] = "audio/" + name

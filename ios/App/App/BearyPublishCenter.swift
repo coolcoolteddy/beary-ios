@@ -970,7 +970,7 @@ final class BearyPublishCenter {
     private static func stageOriginalFile(originalFile: String) -> URL? {
         guard let source = BearyDraftImageStore.fileURL(for: originalFile) else { return nil }
         let dir = stagedOriginalsDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         let dest = dir.appendingPathComponent(UUID().uuidString + ".orig")
         do {
             try FileManager.default.copyItem(at: source, to: dest)

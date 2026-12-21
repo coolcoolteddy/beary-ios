@@ -1348,7 +1348,7 @@ enum BearyTagCache {
             guard let url = fileURL(bucket: bucket) else { return }
             let encoder = BearyJSON.encoder
             guard let data = try? encoder.encode(snap) else { return }
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try? data.writeAtomically(to: url)
         }
     }

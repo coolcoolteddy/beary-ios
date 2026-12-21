@@ -119,7 +119,7 @@ enum BearySyncOutbox {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(sorted, encoder: JSONEncoder()) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch {
