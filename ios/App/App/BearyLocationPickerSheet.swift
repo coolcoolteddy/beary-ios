@@ -175,13 +175,15 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         currentNameLabel.font = BearyDynamicType.titleBoldFont()
         currentNameLabel.adjustsFontForContentSizeCategory = true
         currentNameLabel.textColor = BearyColors.ink
-        currentNameLabel.numberOfLines = 1
+        // 长地点名/副行允许两行：卡高由标签链自适应（副行底锚卡底），
+        // sheet 按 fitting 量高，超两行才尾截。
+        currentNameLabel.numberOfLines = 2
         currentNameLabel.lineBreakMode = .byTruncatingTail
         currentCard.addSubview(currentNameLabel)
         currentSublineLabel.translatesAutoresizingMaskIntoConstraints = false
         currentSublineLabel.font = BearyDynamicType.secondaryFont()
         currentSublineLabel.textColor = BearyColors.gray
-        currentSublineLabel.numberOfLines = 1
+        currentSublineLabel.numberOfLines = 2
         currentSublineLabel.lineBreakMode = .byTruncatingTail
         currentCard.addSubview(currentSublineLabel)
         // 卡上 × 是全面板唯一的取消入口（编辑器底部位置行上没有 ×）：

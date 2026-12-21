@@ -114,8 +114,12 @@ final class BearyArchivedViewController: UIViewController {
         } else {
             closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
             closeButton.setTitleColor(BearyColors.ink, for: .normal)
-            closeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+            // 文字回退落在 44 玻璃圆内（固定高容器）：cappedFont 封顶 20
+            // 防行高撑破圆，再缩字适配圆宽（下限 0.8）；图标路径不受影响。
+            closeButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            closeButton.titleLabel?.adjustsFontSizeToFitWidth = true
+            closeButton.titleLabel?.minimumScaleFactor = 0.8
         }
         closeButton.tintColor = BearyColors.ink
         closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")

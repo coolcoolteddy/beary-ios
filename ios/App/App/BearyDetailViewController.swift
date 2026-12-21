@@ -182,21 +182,23 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 页标题位常驻日期时间（2026-12-17 Li 定：日期时间挪到页标题，
     /// 进页就显、不等滚动；正文顶部不再重复日期行）。含星期；
     /// 编辑于只进本标签无障碍文案。字号走页标题档 20 bold（2026-12-17
-    /// Li 定，与其他页标题同档）；长日期／大字号在左右玻璃圆之间
-    /// 自动缩字号不截断（下限 0.5），不压返回／••• 钮。
+    /// Li 定，与其他页标题同档）；顶栏固定 60 属固定高容器，字体走
+    /// cappedFont 封顶 20（样式§11），长日期在左右玻璃圆之间最多缩到
+    /// 0.8（约 16pt 仍可读），再长中段截断保日期头与时间尾，
+    /// 不压返回／••• 钮。
     /// 无日期或占位／失败态隐藏且不进无障碍树，不挡触摸。
     let topCenterLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.pageTitleFont()
+        lb.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 20, weight: .bold)) // beary-lint: allow
         lb.adjustsFontForContentSizeCategory = true
         lb.adjustsFontSizeToFitWidth = true
-        lb.minimumScaleFactor = 0.5
+        lb.minimumScaleFactor = 0.8
         lb.baselineAdjustment = .alignCenters
         lb.textColor = BearyColors.ink
         lb.textAlignment = .center
         lb.numberOfLines = 1
-        lb.lineBreakMode = .byTruncatingTail
+        lb.lineBreakMode = .byTruncatingMiddle
         lb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         lb.isHidden = true
         lb.isUserInteractionEnabled = false
