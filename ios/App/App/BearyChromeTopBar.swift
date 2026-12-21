@@ -37,60 +37,39 @@ enum BearyChromeMetrics {
     static let topIconButtonSize: CGFloat = 40
 }
 
-/// 滚动收栏方向跟踪（Li 2026-12-13 定：上滑收起顶栏、底栏与悬浮 +，
-/// 下滑恢复；覆盖此前「下滑藏栏已拆除、栏常驻」口径）。
-/// 锚点累积防抖：上滑累积过阈值且已离开顶部一段才藏，下滑累积过
-/// 较小阈值即恢复（回程更跟手），近顶恒恢复；方向反转重置锚点，
-/// 小幅来回不反复翻转。返回 true=藏、false=显、nil=不变。
+/// 滚动收栏进度跟踪（Li 2026-12-21 定根本修法：顶栏＋吸顶条合成
+/// 整体、位置由滚动实时驱动，不再各跑动画）。滚动位移 1:1 换算成
+/// 收起进度（60pt 行程走满 0→1），手指停哪栏停哪；松手后由容器
+/// 吸附到最近的显／藏终态。近顶进度封顶为离顶距离占比，回顶过程
+/// 栏随位置自然展开，不等到顶才整块弹回。返回新进度，nil=不变。
 struct BearyChromeScrollTracker {
-    private var anchor: CGFloat?
     private var lastOffset: CGFloat?
-    /// 本跟踪器已发出的藏显态，只在翻转时返回，避免每帧重启动画。
-    private var isHidden = false
 
     mutating func reset() {
-        anchor = nil
         lastOffset = nil
-        isHidden = false
     }
 
-    /// userScrolling=false（程序化跳位/布局纠正）只认近顶恢复，
-    /// 不按方向藏显，免得切日/回顶动画误藏。
+    /// userScrolling=false（程序化跳位／布局纠正）不按位移推进，
+    /// 只认近顶封顶，免得切日／回顶动画误藏；回顶动画本身靠封顶
+    /// 逐帧展开，与滚动同速。
     mutating func update(offsetY: CGFloat, topInset: CGFloat,
-                         userScrolling: Bool) -> Bool? {
+                         userScrolling: Bool,
+                         currentProgress: CGFloat) -> CGFloat? {
         defer { lastOffset = offsetY }
-        if offsetY <= -topInset + 1 { // beary-lint: allow
-            anchor = offsetY
-            if isHidden {
-                isHidden = false
-                return false
-            }
-            return nil
+        let distanceFromTop = offsetY + topInset
+        if distanceFromTop <= 1 { // beary-lint: allow
+            return currentProgress == 0 ? nil : 0
         }
-        guard userScrolling else {
-            anchor = offsetY
-            return nil
+        // 近顶封顶：离顶不足一个行程时，收起量不得超过离顶距离。
+        let cap = min(distanceFromTop / 60, 1)
+        if currentProgress > cap {
+            return cap
         }
-        guard let last = lastOffset, let start = anchor else {
-            anchor = offsetY
-            return nil
-        }
-        // 方向反转：锚点移到反转点，累积重新起算。
-        if (offsetY - last) * (last - start) < 0 {
-            anchor = last
-        }
-        let travelled = offsetY - (anchor ?? offsetY)
-        if !isHidden, travelled > BearySpace.xxl, offsetY > -topInset + 80 {
-            anchor = offsetY
-            isHidden = true
-            return true
-        }
-        if isHidden, travelled < -BearySpace.md {
-            anchor = offsetY
-            isHidden = false
-            return false
-        }
-        return nil
+        guard userScrolling, let last = lastOffset else { return nil }
+        let delta = offsetY - last
+        guard delta != 0 else { return nil }
+        let progress = min(max(currentProgress + delta / 60, 0), cap)
+        return progress == currentProgress ? nil : progress
     }
 }
 
@@ -523,8 +502,9 @@ extension BearyChromeViewController {
         // 覆盖式不占位：顶距不随显隐变，delta 即缝线位移，无补偿。
         seam.contentScrollDelta = delta
         let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
-        seam.isUserInteractionEnabled = syncSeamWantsVisible && headerVisible && onContentTop
-        seam.accessibilityElementsHidden = !(syncSeamWantsVisible && headerVisible && onContentTop)
+        let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
+        seam.isUserInteractionEnabled = seamUsable
+        seam.accessibilityElementsHidden = !seamUsable
     }
 
     /// 同步态广播：只认当前展示账号（登录号或游客桶）那条，
@@ -847,9 +827,9 @@ extension BearyChromeViewController {
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
         let onContentTop = seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
-        seam.isUserInteractionEnabled = headerVisible && onContentTop
-        seam.accessibilityElementsHidden = !(headerVisible && onContentTop)
-        let target: CGFloat = headerVisible ? 1 : 0
+        seam.isUserInteractionEnabled = chromeTopHideProgress < 0.5 && onContentTop
+        seam.accessibilityElementsHidden = !(chromeTopHideProgress < 0.5 && onContentTop)
+        let target: CGFloat = 1 - chromeTopHideProgress
         if wasVisible, seam.matches(kind: kind, text: text), seam.alpha == target {
             return
         }
@@ -1136,7 +1116,7 @@ extension BearyChromeViewController {
         banner.isAccessibilityElement = true
         banner.accessibilityLabel = NSLocalizedString("offline.banner_showing_cached", comment: "")
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 108 : 0) + BearyDeveloperMode.shared.devBannerInset)
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + 108 + BearyDeveloperMode.shared.devBannerInset)
         offlineBannerTopConstraint = top
         NSLayoutConstraint.activate([
             top,
@@ -1162,7 +1142,7 @@ extension BearyChromeViewController {
     /// 开着时再往下叠 36pt（与各页 devBannerInset 同值，不与橙条重叠）。
     func updateOfflineBannerPosition(animated: Bool = false) {
         guard let top = offlineBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + (headerVisible ? 108 : 0) + BearyDeveloperMode.shared.devBannerInset
+        let offset = view.safeAreaInsets.top + 108 + BearyDeveloperMode.shared.devBannerInset
         guard top.constant != offset else { return }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -1232,7 +1212,7 @@ extension BearyChromeViewController {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(closeButton)
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? BearyTopBar.defaultHeight : 0))
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + BearyTopBar.defaultHeight)
         devBannerTopConstraint = top
         NSLayoutConstraint.activate([
             top,
@@ -1274,7 +1254,7 @@ extension BearyChromeViewController {
     /// 开发者模式横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶。
     func updateDevBannerPosition(animated: Bool = false) {
         guard let top = devBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + (headerVisible ? BearyTopBar.defaultHeight : 0)
+        let offset = view.safeAreaInsets.top + BearyTopBar.defaultHeight
         guard top.constant != offset else { return }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -1417,74 +1397,97 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 顶栏最终 transform：抽屉滑出的 X 位移 ＋ 顶栏收起的 Y 上移，两者叠加
-    /// （抽屉新形态 2026-12-11：内容右滑时顶栏跟着右移；setHeaderVisible
-    /// 与抽屉进度都走这里拼，不再各自直写 transform，免得互相盖掉）。
+    /// 顶栏有效收起进度：顶栏只在时间线出现，他页恒为全收起；
+    /// 时间线内跟滚动进度走。吸顶条／横幅／缝线全认这一个值，
+    /// 与顶栏同位移同淡出，中间无缝可裂（2026-12-21 根本修法）。
+    var chromeTopHideProgress: CGFloat {
+        headerVisible ? chromeHideProgress : 1
+    }
+
+    /// 顶栏最终 transform：抽屉滑出的 X 位移 ＋ 收起的 Y 上移。
+    /// 上移只走吸顶行程 60pt（底边全程贴吸顶条顶边），其余靠
+    /// alpha 淡出；旧版上移自身全高（安全区＋60＋12）与吸顶条
+    /// 60pt 行程同速不同距，动画中途裂缝露内容，即本次根因。
     func chromeTopBarTransform() -> CGAffineTransform {
-        // 上移量取顶栏自身当前高度（布局后即安全区顶 + 60）；未布局时
-        // bounds 仍为 buildChrome 初值 60，退回安全区顶 + 60 换算。
-        let height = topGlass?.bounds.height ?? 0
-        let hideOffset: CGFloat = height > 0 ? height : view.safeAreaInsets.top + 60
-        return CGAffineTransform(translationX: drawerSlideOffsetX, y: headerVisible ? 0 : -hideOffset)
+        CGAffineTransform(translationX: drawerSlideOffsetX,
+                          y: -60 * chromeTopHideProgress)
     }
 
-    /// 底栏组（tab bar＋悬浮 +）最终 transform：抽屉
-    /// 滑出的 X 位移（与首页同进度同位移，Li 2026-12-13 定：负一屏打开
-    /// 时底栏跟首页一起移动，不留在原地）＋收起的 Y 下移，两者叠加；
-    /// setBarsVisible 与抽屉进度都走这里拼，免得各自直写互相盖掉。
+    /// 底栏组（tab bar＋悬浮 +）最终 transform：抽屉 X 位移 ＋
+    /// 收起 Y 下移（80pt 行程与顶栏 60pt 同进度比例走）。
     func chromeBottomBarTransform() -> CGAffineTransform {
-        CGAffineTransform(translationX: drawerSlideOffsetX, y: barsVisible ? 0 : 80)
+        CGAffineTransform(translationX: drawerSlideOffsetX,
+                          y: 80 * chromeHideProgress)
     }
 
-    /// 22(b) Plan A：header 只在时间线出现（调用点不变：showPage 只在时间线传 true，
-    /// setBarsVisible 的 headerTarget 同样只在首页为真），显隐只改顶栏自身的
-    /// transform + alpha——显示 = 位移归零 + alpha 1，收起 = 整块上移自身高度 +
-    /// alpha 0 + 不可点。高度约束恒为安全区顶 + 60 不再动，显隐不再改各页
-    /// contentInset，动画块里不再 layoutIfNeeded：动画期间零布局，内容不跳，
-    /// 也不再有每帧改 inset 触发的重新布局开销。顶栏是覆盖层（页框本就贴
-    /// view.top），恒占位不挤页。减动效分支保留：直设终值。
-    /// 注意：本函数不再调 applyHeaderTopInsets；布局纠正（旋转/分屏/首建）
-    /// 仍走 viewDidLayoutSubviews 与各页懒建初值，各页顶距只认各自恒定态，
-    /// 真机须复核首访他页顶距是否在交叉淡入内干净收敛（见提交说明）。
+    /// 统一进度落位（2026-12-21 根本修法）：顶栏、吸顶条、失败条、
+    /// 开发者／离线横幅、同步缝线、底栏组全部由这一个进度在同一
+    /// 拍内写 transform／alpha，不各跑动画、不改约束（滚动逐帧零
+    /// 布局）。滚动时 animated=false 逐帧直写跟手；松手吸附与
+    /// 程序化显隐 animated=true，整组同时长同曲线一起走。
+    func applyChromeHideProgress(_ progress: CGFloat, animated: Bool = false) {
+        chromeHideProgress = min(max(progress, 0), 1)
+        let apply = {
+            let topProgress = self.chromeTopHideProgress
+            self.topGlass.transform = self.chromeTopBarTransform()
+            self.topGlass.alpha = 1 - topProgress
+            self.topGlass.isUserInteractionEnabled = topProgress < 0.5
+            let bottomTransform = self.chromeBottomBarTransform()
+            let bottomAlpha = 1 - self.chromeHideProgress
+            self.bottomTabBar?.transform = bottomTransform
+            self.bottomTabBar?.alpha = bottomAlpha
+            self.bottomTabBar?.isUserInteractionEnabled = self.chromeHideProgress < 0.5
+            self.bottomTabBar?.accessibilityElementsHidden = self.chromeHideProgress >= 0.5
+            self.bottomBlurPad?.transform = bottomTransform
+            self.bottomBlurPad?.alpha = bottomAlpha
+            self.composeFabButton?.transform = bottomTransform
+            self.composeFabButton?.alpha = bottomAlpha
+            self.composeFabButton?.isUserInteractionEnabled = self.chromeHideProgress < 0.5
+            for cap in self.christmasSnowCaps {
+                cap.transform = bottomTransform
+                cap.alpha = bottomAlpha
+            }
+            // 横幅与顶栏同属顶部整体：开发者横幅贴顶栏底边同走 60pt，
+            // 离线横幅在其下 48pt 处同比例收回安全区顶，终态与旧版一致。
+            self.devBannerView?.transform = CGAffineTransform(
+                translationX: self.drawerSlideOffsetX, y: -60 * topProgress)
+            self.offlineBannerView?.transform = CGAffineTransform(
+                translationX: self.drawerSlideOffsetX, y: -108 * topProgress)
+            if let seam = self.syncSeamView, self.syncSeamWantsVisible {
+                seam.isHidden = false
+                seam.alpha = 1 - topProgress
+                let usable = topProgress < 0.5
+                    && seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
+                seam.isUserInteractionEnabled = usable
+                seam.accessibilityElementsHidden = !usable
+            }
+            self.timelineVC?.applyStickyChromeProgress(topProgress)
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    /// 松手吸附：进度过半收满、未过半展开，整组同拍动画；
+    /// 已在终态不动作。减动效直设终值（apply 内处理）。
+    func settleChromeHideProgress() {
+        let target: CGFloat = chromeHideProgress < 0.5 ? 0 : 1
+        barsVisible = target == 0
+        guard chromeHideProgress != target else { return }
+        applyChromeHideProgress(target, animated: true)
+    }
+
+    /// 顶栏是否允许出现（只在时间线）：只翻标志并按当前进度
+    /// 重新落位，顶栏与吸顶条／横幅／缝线同拍，不再单独动画。
     func setHeaderVisible(_ visible: Bool, animated: Bool) {
         headerVisible = visible
-        topGlass.isUserInteractionEnabled = visible
-        // 日期吸顶顶边跟顶栏显隐走（2026-12-17 重做）：显时贴顶栏底边、
-        // 收起时贴安全区顶，与顶栏同速让位，不重叠。
-        timelineVC?.topBarVisibilityChanged(visible: visible, animated: animated)
-        if animated && !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                self.applyChromeContentTransforms()
-                self.topGlass.alpha = visible ? 1 : 0
-            })
-        } else {
-            applyChromeContentTransforms()
-            topGlass.alpha = visible ? 1 : 0
-        }
-        // 同步缝线跟顶栏显隐走：只认显式目标态——展示态收起时
-        // 淡出且不可点、恢复时淡回；隐藏态（含淡出中途）顶栏
-        // 切换不碰它，不复活、不留隐形热区。
-        if let seam = syncSeamView {
-            if syncSeamWantsVisible {
-                seam.isHidden = false
-                seam.isUserInteractionEnabled = visible
-                seam.accessibilityElementsHidden = !visible
-                if animated && !UIAccessibility.isReduceMotionEnabled {
-                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                        seam.alpha = visible ? 1 : 0
-                    }
-                } else {
-                    seam.alpha = visible ? 1 : 0
-                }
-            } else {
-                seam.isUserInteractionEnabled = false
-                seam.accessibilityElementsHidden = true
-            }
-        }
-        // 开发者模式横幅：跟顶栏显隐走（显示时贴顶栏下方，收起时贴安全区顶）。
-        updateDevBannerPosition(animated: animated)
-        // P0-3：离线横幅位置跟顶栏显隐走（同上，另叠开发者横幅 36pt）。
-        updateOfflineBannerPosition(animated: animated)
+        updateDevBannerPosition()
+        updateOfflineBannerPosition()
+        applyChromeHideProgress(chromeHideProgress, animated: animated)
     }
 
     /// 顶栏透度批：各页顶距只认各自的恒定态，与当前选中页无关——时间线恒显示态
@@ -1518,45 +1521,20 @@ extension BearyChromeViewController {
     /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
     func setBarsVisible(_ visible: Bool, animated: Bool) {
         barsVisible = visible
-        // 52 批：header 高度走 setHeaderVisible——时间线才显示、他页恒收起（各页 setChromeHidden(false)
-        // 强制显示调用至此即按新规则收敛：他页只恢复底栏，不恢复 header；
-        // A1-1（搜索回首页不打断顶栏动画）：若再以 animated:false 调 setHeaderVisible，
-        // 会立即 layoutIfNeeded 把 showPage 刚启动的 0.26s 顶栏动画首帧硬切到终态；
-        // 目标与当前 headerVisible 一致时跳过（动画继续走完），底栏恢复仍按原口径走。
+        // 52 批：header 只在时间线显示（他页 setChromeHidden(false)
+        // 只恢复底栏，不恢复 header）。目标与当前 headerVisible
+        // 一致时跳过，进度动画继续走完。
         let headerTarget = visible && currentPage == .timeline
         if headerTarget != headerVisible {
             setHeaderVisible(headerTarget, animated: animated)
         }
-        let applyBars = {
-            if let tabBar = self.bottomTabBar {
-                tabBar.alpha = visible ? 1 : 0
-                tabBar.accessibilityElementsHidden = !visible
-                tabBar.transform = self.chromeBottomBarTransform()
-            }
-            // 渐变模糊垫随栏同显隐、同位移（与底栏同口径）。
-            self.bottomBlurPad?.alpha = visible ? 1 : 0
-            self.bottomBlurPad?.transform = self.chromeBottomBarTransform()
-            // 悬浮写日记钮随栏同显隐、同位移（与底栏同口径）。
-            self.composeFabButton?.alpha = visible ? 1 : 0
-            self.composeFabButton?.transform = self.chromeBottomBarTransform()
-            // 圣诞积雪随栏同显隐、同位移（节日期间判定走 isHidden）。
-            for cap in self.christmasSnowCaps {
-                cap.alpha = visible ? 1 : 0
-                cap.transform = self.chromeBottomBarTransform()
-            }
-        }
-        if !animated || UIAccessibility.isReduceMotionEnabled {
-            applyBars()
-        } else {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: applyBars)
-        }
-        bottomTabBar?.isUserInteractionEnabled = visible
-        composeFabButton?.isUserInteractionEnabled = visible
+        bottomTabBar?.accessibilityElementsHidden = !visible
+        applyChromeHideProgress(visible ? 0 : 1, animated: animated)
     }
 
 
-    /// 栏显隐容器 API（清单第 2 项容器侧）：时间线／个人主页的滚动回调调此方法；
-    /// 52 批：hidden=false 时底栏恢复，header 只在时间线恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
+    /// 栏显隐容器 API：程序化显隐走统一进度（滚动跟手不走这里，
+    /// 直接 applyChromeHideProgress 逐帧落位）。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
     /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。

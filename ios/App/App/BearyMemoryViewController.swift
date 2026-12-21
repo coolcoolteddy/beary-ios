@@ -818,11 +818,12 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     /// 悬浮 +（本页无顶栏），下滑/近顶恢复。只认主表，pill 横滚不算。
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
-        if let hidden = chromeScrollTracker.update(
+        if let progress = chromeScrollTracker.update(
             offsetY: scrollView.contentOffset.y,
             topInset: scrollView.adjustedContentInset.top,
-            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
-            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating,
+            currentProgress: SceneDelegate.chrome?.chromeHideProgress ?? 0) {
+            SceneDelegate.chrome?.applyChromeHideProgress(progress)
         }
     }
 
@@ -945,5 +946,19 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             guard let first = lines.first else { return ("", nil) }
             return (first, lines.dropFirst().first)
         }
+    }
+}
+
+
+// 滚动收栏吸附（2026-12-21 统一进度）：松手／减速停稳后吸附终态。
+extension BearyMemoryViewController {
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard scrollView === tableView, !decelerate else { return }
+        SceneDelegate.chrome?.settleChromeHideProgress()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        SceneDelegate.chrome?.settleChromeHideProgress()
     }
 }

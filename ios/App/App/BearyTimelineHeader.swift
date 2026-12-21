@@ -328,24 +328,28 @@ extension BearyTimelineViewController {
         ])
     }
 
-    /// 吸顶容器顶边距安全区顶的距离：失败条在屏时贴失败条底边（即表框
-    /// 顶，可见内容顶）；否则顶栏显时贴顶栏底边（60）、收起时贴安全区
-    /// 顶，开发者横幅开着再叠其高（横幅贴顶栏下方／安全区顶，见
-    /// BearyChromeTopBar.updateDevBannerPosition）。
+    /// 吸顶容器模型顶边距安全区顶的距离（恒为顶栏显时位置）：
+    /// 失败条在屏时贴失败条底边；否则贴顶栏底边（60），开发者
+    /// 横幅开着再叠其高。收起位移不改约束，由统一进度 transform
+    /// 与顶栏同拍上移（applyStickyChromeProgress），模型位恒定。
     func stickyHeaderTopOffset() -> CGFloat {
         if stickyBannerVisible {
             let bannerHeight = max(44, refreshFailedBanner.bounds.height)
             let bannerTop = (refreshFailedBannerTopConstraint?.constant ?? 0)
             return bannerTop + bannerHeight
         }
-        return (stickyTopBarVisible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        return 60 + BearyDeveloperMode.shared.devBannerInset
     }
 
-    /// 顶栏显隐变化（容器 setHeaderVisible 通知）：吸顶顶边跟顶栏同速
-    /// 让位，不与顶栏重叠；减动效直设终值。
-    func topBarVisibilityChanged(visible: Bool, animated: Bool) {
-        stickyTopBarVisible = visible
-        moveStickyHeaderTop(animated: animated)
+    /// 统一收起进度落位（容器 applyChromeHideProgress 同拍调用）：
+    /// 吸顶容器与失败条同走 60pt 行程，顶边全程贴顶栏底边，
+    /// 不再与顶栏各跑动画裂缝。落位后按呈现位置重算吸顶内容。
+    func applyStickyChromeProgress(_ progress: CGFloat) {
+        stickyChromeProgress = progress
+        let transform = CGAffineTransform(translationX: 0, y: -60 * progress)
+        stickyHeaderContainer.transform = transform
+        refreshFailedBanner.transform = transform
+        updateStickyHeader()
     }
 
     /// 刷新失败条显隐（setRefreshFailedBannerVisible 调用）：吸顶条移到
@@ -401,7 +405,11 @@ extension BearyTimelineViewController {
             return
         }
         // 吸顶线在内容坐标里的位置：容器顶边（视图坐标）换算到表内容。
-        let stickyTopInView = view.safeAreaInsets.top + (stickyHeaderTopConstraint?.constant ?? 0)
+        // 吸顶线按模型位＋进度位移算：滚动逐帧时即呈现位置；
+        // 吸附动画时即终态位置，顶替位移同在动画块内写终值，
+        // 容器与顶替同拍插值，不留动画后 stale 偏移。
+        let stickyTopInView = view.safeAreaInsets.top
+            + stickyHeaderTopOffset() - 60 * stickyChromeProgress
         let top = tableView.contentOffset.y + (stickyTopInView - tableView.frame.minY)
         // 可见行 frame 按分区归拢（只碰可见行，数量有界）。
         var cellTopBySection: [Int: CGFloat] = [:]
@@ -444,8 +452,12 @@ extension BearyTimelineViewController {
             title: title, width: stickyHeaderContainer.bounds.width, kind: .date)
         var offset: CGFloat = 0
         let next = current + 1
-        if next < count, let nextHeader = tableView.headerView(forSection: next) {
-            let nextHeaderTop = nextHeader.frame.minY
+        if next < count {
+            // 下一组头位置认 rectForHeader 几何，不认 headerView
+            // 是否已建：组头刚进顶替区时视图可能尚未创建，旧版
+            // 因此整段顶替不发生、旧日期直接消失（2026-12-21
+            // Li 真机）。几何恒在，新条上来 1:1 把旧条顶走。
+            let nextHeaderTop = tableView.rectForHeader(inSection: next).minY
             if nextHeaderTop < top + headerHeight {
                 offset = max(nextHeaderTop - (top + headerHeight), -headerHeight)
             }
@@ -481,17 +493,19 @@ extension BearyTimelineViewController {
         // 同步缝线在内容区最顶端，随日记同速滚动（Li 2026-12-16 定）。
         SceneDelegate.chrome?.updateSyncSeamScroll(
             delta: scrollView.contentOffset.y + scrollView.contentInset.top)
-        updateStickyHeader()
-        // 滚动收栏（Li 2026-12-13 定）：上滑藏顶栏、底栏与悬浮 +，
-        // 下滑/近顶恢复；多选激活时栏给操作条让位，滚动不恢复。
+        // 滚动收栏（2026-12-21 根本修法）：位移逐帧换算统一进度，
+        // 顶栏＋吸顶条＋横幅＋底栏同拍落位；多选激活时栏给操作条
+        // 让位，滚动不驱动。进度先落，吸顶再按新呈现位置算。
         if batchSelect?.isActive == true {
             chromeScrollTracker.reset()
-        } else if let hidden = chromeScrollTracker.update(
+        } else if let progress = chromeScrollTracker.update(
             offsetY: scrollView.contentOffset.y,
             topInset: scrollView.adjustedContentInset.top,
-            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
-            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating,
+            currentProgress: SceneDelegate.chrome?.chromeHideProgress ?? 0) {
+            SceneDelegate.chrome?.applyChromeHideProgress(progress)
         }
+        updateStickyHeader()
         // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
         // loadTimelineNextPage；loading/失败/无更多时守卫拦住）。
         if !timelineLoadingMore, timelineHasMore, !timelinePageFailed, !timelineEntries.isEmpty {
@@ -516,6 +530,10 @@ extension BearyTimelineViewController {
             // 未过阈值松手回弹：缝线进度清掉，恢复状态机显隐。
             SceneDelegate.chrome?.updatePullSyncSeam(progress: nil)
         }
+        // 松手不减速：收栏进度吸附到最近终态。
+        if !decelerate, batchSelect?.isActive != true {
+            SceneDelegate.chrome?.settleChromeHideProgress()
+        }
         // 秒开批·图片预热：不减速即已停稳，直接预热下一屏。
         if !decelerate {
             prefetchNextScreen()
@@ -527,6 +545,10 @@ extension BearyTimelineViewController {
     /// 不与当前屏抢连接。
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        // 减速停稳：收栏进度吸附到最近终态。
+        if batchSelect?.isActive != true {
+            SceneDelegate.chrome?.settleChromeHideProgress()
+        }
         prefetchNextScreen()
         consumePendingSyncRefreshIfNeeded()
     }

@@ -139,9 +139,11 @@ extension BearyChromeViewController {
         drawerHomeLightenView?.alpha = drawerSlideProgress * veilAlpha
         // 横幅（开发者／离线）是全宽首页层，旧版不跟移、不裁角：抽屉开着
         // 时横幅仍贴屏左盖住负一屏顶部。同口径跟移＋统一轮廓遮罩。
-        for banner in [devBannerView, offlineBannerView] {
+        for (banner, hideTravel) in [(devBannerView, CGFloat(60)), (offlineBannerView, CGFloat(108))] {
             guard let banner else { continue }
-            banner.transform = CGAffineTransform(translationX: dx, y: 0)
+            // Y 位移认统一收起进度（与顶栏／吸顶条同整体），抽屉只叠 X。
+            banner.transform = CGAffineTransform(
+                translationX: dx, y: -hideTravel * chromeTopHideProgress)
             applyDrawerContentCorner(banner, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
         // 同步缝线钉内容展示区顶部（Li 2026-12-16 定）：抽屉推开
