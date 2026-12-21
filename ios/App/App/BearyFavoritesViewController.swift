@@ -375,6 +375,7 @@ final class BearyFavoritesViewController: UIViewController {
         // 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）。
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        rowView.bearyAddRowPressFeedback()
         rowView.isAccessibilityElement = true
         rowView.accessibilityTraits = .button
         rowView.accessibilityLabel = favoritesSummary(entry) + ", " + favoritesMetaLine(entry: entry)

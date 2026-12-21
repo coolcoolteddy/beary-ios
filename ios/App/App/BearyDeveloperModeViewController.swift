@@ -403,6 +403,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         row.addArrangedSubview(button)
         return row
     }
@@ -416,6 +417,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         button.contentHorizontalAlignment = .left
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         return button
     }
 

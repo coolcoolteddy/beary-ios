@@ -323,6 +323,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        rowView.bearyAddRowPressFeedback()
         rowView.onActivate = { [weak self, weak rowView] in
             guard let self = self, let rowView = rowView else { return false }
             self.openRow(rowView)

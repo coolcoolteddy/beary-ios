@@ -1496,6 +1496,18 @@ class BearyHit44Button: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         BearyHit44.contains(point, in: bounds)
     }
+
+    /// 读屏焦点框随热区扩到 44（UI133 N23，与日历标题栈同口径）。
+    override var accessibilityFrame: CGRect {
+        get {
+            let frame = super.accessibilityFrame
+            guard frame.width > 0, frame.height > 0 else { return frame }
+            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
+            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
+            return frame.insetBy(dx: -dx, dy: -dy)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
 }
 
 /// 自钉子视图的可点容器：无 intrinsicContentSize，宽高由子视图约束链推导。
@@ -1506,12 +1518,36 @@ final class BearyHit44Control: UIControl {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         BearyHit44.contains(point, in: bounds)
     }
+
+    /// 读屏焦点框随热区扩到 44（UI133 N23，与日历标题栈同口径）。
+    override var accessibilityFrame: CGRect {
+        get {
+            let frame = super.accessibilityFrame
+            guard frame.width > 0, frame.height > 0 else { return frame }
+            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
+            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
+            return frame.insetBy(dx: -dx, dy: -dy)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
 }
 
 
 final class BearyHit44SegmentedControl: UISegmentedControl {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         BearyHit44.contains(point, in: bounds)
+    }
+
+    /// 读屏焦点框随热区扩到 44（UI133 N23，与日历标题栈同口径）。
+    override var accessibilityFrame: CGRect {
+        get {
+            let frame = super.accessibilityFrame
+            guard frame.width > 0, frame.height > 0 else { return frame }
+            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
+            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
+            return frame.insetBy(dx: -dx, dy: -dy)
+        }
+        set { super.accessibilityFrame = newValue }
     }
 
     /// 重拍回调：点按已选段抬起时触发，传抬起落点的段号。

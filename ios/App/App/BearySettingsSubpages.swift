@@ -250,10 +250,10 @@ class BearySettingsSubpageViewController: UIViewController {
     /// 行间分隔线 backgroundColor 走动态 UIColor、自动跟随，不用重刷；
     /// 当前设备 curPill 绿边是固定绿，不动。
 
-    /// 分组卡走共享入口（见 BearySettingsUI）；子页此前无覆盖按钮重钉，
-    /// 传 repinCoverButtons: false 保持原样，只取卡片。
+    /// 分组卡走共享入口（见 BearySettingsUI）；覆盖按钮重钉外层 wrap
+    /// 含留白，与设置主页同口径（UI133 N8：此前子页热区只有内容高）。
     func makeGroupCard(title: String?, rows: [UIView]) -> UIView {
-        BearySettingsUI.makeGroupCard(title: title, rows: rows, repinCoverButtons: false).card
+        BearySettingsUI.makeGroupCard(title: title, rows: rows, repinCoverButtons: true).card
     }
 
     /// 标签走共享入口（见 BearySettingsUI）；子页无 alignment 参数，默认左对齐。
