@@ -164,7 +164,7 @@ class BearySettingsSubpageViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
-        contentStack.spacing = 20
+        contentStack.spacing = BearySpace.xxl
         contentStack.alignment = .fill
         contentScrollView.addSubview(contentStack)
         // 审计-个人页设置：子页壳 iPad 列宽与设置主页/法律/诊断对齐——

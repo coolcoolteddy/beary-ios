@@ -334,7 +334,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             // 按钮贴底固定（==）：滚动结构下底锚须钉死，封顶压缩时
             // 先断滚动区底边（999），按钮不浮起、不被挤出（公告同款）。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         if notes != nil {
             // SheetScrollPin 把滚动区顶钉到容器顶，这里标题／正文固定
@@ -375,13 +375,13 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     /// （公告 sheet 同款），封顶 0.88 仍由容器做，超高时说明滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         // 段距：顶 lg＋标题＋md＋说明＋xxl＋（更新说明＋xxl）＋
-        // 按钮组＋lg＋底安全区；标签段扣 32、说明段同宽，分段
+        // 按钮组＋内容底边距＋底安全区；标签段扣 32、说明段同宽，分段
         // 合成与柔性更新同走一处（收口第 2 项）。
         var segments: [BearySystemSheet.FittingSegment] = [
             BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
             BearySystemSheet.FittingSegment(bodyLabel, widthInset: BearySpace.xxxl),
         ]
-        var bottomPadding = BearySpace.lg + BearySpace.md + BearySpace.xxl + BearySpace.lg
+        var bottomPadding = BearySpace.lg + BearySpace.md + BearySpace.xxl + BearySystemSheet.contentBottomPadding
         if notes != nil {
             segments.append(BearySystemSheet.FittingSegment(notesContentView))
             bottomPadding += BearySpace.xxl
@@ -491,7 +491,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             // 按钮组贴底固定（==），理由同强制版滚动结构。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         if notes != nil {
             // 同强制版：标题固定在滚动区上方，手写 pin 不用 SheetScrollPin。
@@ -529,12 +529,12 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
     /// 滚动区无固有高：各段分别 fitting 相加（公告 sheet 同款）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         // 段距：顶距 titleTopInset＋标题＋（更新说明 lg＋段＋lg／
-        // 无说明 sm）＋按钮组＋lg＋底安全区；标签段扣 32、说明
+        // 无说明 sm）＋按钮组＋内容底边距＋底安全区；标签段扣 32、说明
         // 段同宽，分段合成与强制更新同走一处（收口第 2 项）。
         var segments: [BearySystemSheet.FittingSegment] = [
             BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
         ]
-        var bottomPadding = BearySheetChrome.titleTopInset + BearySpace.lg
+        var bottomPadding = BearySheetChrome.titleTopInset + BearySystemSheet.contentBottomPadding
         if notes != nil {
             segments.append(BearySystemSheet.FittingSegment(notesContentView))
             bottomPadding += BearySpace.lg + BearySpace.lg

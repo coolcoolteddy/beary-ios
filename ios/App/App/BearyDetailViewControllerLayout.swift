@@ -83,9 +83,10 @@ extension BearyDetailViewController {
         NSLayoutConstraint.activate([
             topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            // 左右各让出玻璃圆 44＋边距 16＋间隔 8，长日期缩字号不压钮。
-            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 68),
-            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -68),
+            // 左右各让出页边距＋玻璃圆 44＋间隔，长日期不压钮；
+            // 对称限宽保标题居中，宽屏同口径不另放宽。
+            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg + 44 + BearySpace.sm),
+            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -(BearySpace.lg + 44 + BearySpace.sm)),
         ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false

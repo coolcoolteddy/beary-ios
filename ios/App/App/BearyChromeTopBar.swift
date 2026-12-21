@@ -403,10 +403,10 @@ extension BearyChromeViewController {
         fab.isUserInteractionEnabled = false
         let fabEdgeTrailing = fab.trailingAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
-        // 列右缘 = 屏心 + 600 列半宽，留既有边距 BearySpace.lg 后即
+        // 列右缘 = 屏心 + 内容列半宽，留既有边距 BearySpace.lg 后即
         // 卡片右缘，与窄屏贴边留 16 同一视觉对齐。
         let fabColumnTrailing = fab.trailingAnchor.constraint(
-            equalTo: view.centerXAnchor, constant: 600 / 2 - BearySpace.lg)
+            equalTo: view.centerXAnchor, constant: BearyDesktop.columnWidth / 2 - BearySpace.lg)
         // 分栏态右缘贴左栏右缘留同边距（2026-12-18 两栏），
         // 优先于桌面列/贴边两态，开关随 updateDesktopLayout。
         let fabSplitTrailing = fab.trailingAnchor.constraint(

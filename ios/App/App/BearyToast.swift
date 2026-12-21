@@ -308,9 +308,12 @@ class BearyFloatingBar: UIView {
     private var stackOffset: CGFloat = 0
     private weak var floatingContainer: UIView?
     private var bottomConstraint: NSLayoutConstraint?
-    /// 键盘在 container 坐标系中的顶边；nil = 无贴底键盘（未弹出、
-    /// 已收起、或悬浮／分体等不贴底边、不盖住底部浮层的形态）。
+    /// 压住本条的键盘在 container 坐标系中的顶边；nil = 无键盘
+    /// 压条（未弹出、已收起、或悬浮键盘悬在条上方未压住）。
     private var keyboardTopInContainer: CGFloat?
+    /// 最近一帧键盘帧（container 坐标）：整摞重排后基线带上移，
+    /// 靠它重判悬浮键盘是否压住新位置，不只在通知拍判一次。
+    private var lastKeyboardFrameInContainer: CGRect?
 
     /// 落点安装：居中（右端避 ＋钮时降为 defaultHigh，短文案仍居中、
     /// 长文案左移／换行不压钮）＋左留白 20＋右内缩（trailingInset
@@ -346,7 +349,10 @@ class BearyFloatingBar: UIView {
         self.bottomConstraint = bottomConstraint
         floatingContainer = container
         let guideFrame = container.keyboardLayoutGuide.layoutFrame
-        keyboardTopInContainer = guideFrame.height > 0 ? guideFrame.minY : nil
+        lastKeyboardFrameInContainer = guideFrame.height > 0 ? guideFrame : nil
+        keyboardTopInContainer = lastKeyboardFrameInContainer.flatMap {
+            keyboardTopToAvoid(frameInContainer: $0, container: container)
+        }
         applyKeyboardAvoidance()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardDidChange(_:)),
@@ -364,20 +370,14 @@ class BearyFloatingBar: UIView {
     @objc private func keyboardDidChange(_ notification: Notification) {
         guard let container = floatingContainer, superview != nil else { return }
         if notification.name == UIResponder.keyboardWillHideNotification {
+            lastKeyboardFrameInContainer = nil
             keyboardTopInContainer = nil
         } else if let frameValue = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
             // 与编辑器 applyKeyboard 同口径：from: nil 即按 window 坐标换算。
             let inContainer = container.convert(frameValue.cgRectValue, from: nil)
-            let bounds = container.bounds
-            // 只认贴底键盘：帧须与容器相交且触到容器底边；悬浮键盘
-            // （帧悬在半空、不触底边）不盖底部浮层，不应把条顶上去。
-            // 收起途中的 WillChangeFrame 终帧在屏外（minY 已过底边），同判为无。
-            if inContainer.minY < bounds.maxY - 1, inContainer.maxY >= bounds.maxY - 1,
-               inContainer.intersects(bounds) {
-                keyboardTopInContainer = inContainer.minY
-            } else {
-                keyboardTopInContainer = nil
-            }
+            lastKeyboardFrameInContainer = inContainer
+            keyboardTopInContainer = keyboardTopToAvoid(frameInContainer: inContainer,
+                                                         container: container)
         }
         var duration: TimeInterval = 0.25
         var curveRaw: UInt = 0
@@ -414,6 +414,28 @@ class BearyFloatingBar: UIView {
         }
     }
 
+    /// 键盘帧是否真压住本条基线位置：贴底键盘与悬浮／分体键盘同判——
+    /// 帧与容器相交、横向与条重叠、纵向压到条基线带（基线底减条高
+    /// 至基线底）才避让，取键盘顶。悬浮键盘悬在条上方不抬条（免把条
+    /// 顶到屏中）；收起终帧在屏外不相交，同判为无。条未布局时横向
+    /// 按重叠、条高取固有高兜底 44。
+    private func keyboardTopToAvoid(frameInContainer frame: CGRect,
+                                    container: UIView) -> CGFloat? {
+        guard frame.intersects(container.bounds) else { return nil }
+        let barFrame = convert(bounds, to: container)
+        if barFrame.width > 0, frame.maxX <= barFrame.minX || frame.minX >= barFrame.maxX {
+            return nil
+        }
+        let safeBottomY = container.bounds.height - container.safeAreaInsets.bottom
+        let restingBottom = safeBottomY + baseBottomConstant
+        let barHeight = bounds.height > 0 ? bounds.height
+            : max(intrinsicContentSize.height, 44)
+        guard frame.minY < restingBottom, frame.maxY > restingBottom - barHeight else {
+            return nil
+        }
+        return frame.minY
+    }
+
     /// 落点 = min(基线, 键盘顶之上 12pt 再减堆叠偏移)：键盘顶更高
     /// （Y 更小）时取键盘，否则维持基线；无键盘时恒为基线。
     /// 仅改 constant，不触布局本身；初次调用时只设值、不强制布局，
@@ -432,6 +454,12 @@ class BearyFloatingBar: UIView {
     fileprivate func moveBottom(toConstant constant: CGFloat, stackOffset: CGFloat) {
         baseBottomConstant = constant
         self.stackOffset = stackOffset
+        // 基线带随堆叠上移后，用最近键盘帧重判是否压住新位置
+        // （悬浮键盘只压上层条时，初绑按未堆叠基线判会漏）。
+        if let container = floatingContainer, let frame = lastKeyboardFrameInContainer {
+            keyboardTopInContainer = keyboardTopToAvoid(frameInContainer: frame,
+                                                         container: container)
+        }
         applyKeyboardAvoidance()
     }
 
@@ -659,7 +687,7 @@ final class BearyPublishPillView: BearyFloatingBar {
 
         let stack = UIStackView(arrangedSubviews: [checkView, label])
         stack.axis = .horizontal
-        stack.spacing = 6
+        stack.spacing = BearySpace.iconTextGap
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)

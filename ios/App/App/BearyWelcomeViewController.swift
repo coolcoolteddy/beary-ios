@@ -1090,7 +1090,7 @@ private final class BearyEnvelopeStackView: UIView {
                 layer.contents = tile.image.cgImage
                 layer.contentsScale = traitCollection.displayScale
                 layer.shadowColor = UIColor.black.cgColor
-                layer.shadowOpacity = dark ? 0.35 : 0.12
+                layer.shadowOpacity = dark ? 0.24 : 0.12
                 layer.shadowRadius = 6
                 layer.shadowOffset = CGSize(width: 0, height: 3.5)
                 layer.shadowPath = tile.shadowPath

@@ -186,7 +186,7 @@ final class BearyEmailLoginViewController: UIViewController {
             // 全屏形态锚安全区（原 sheet 形态锚 view.top 26；全屏下
             // view.top 是屏顶，26 会压进状态栏／灵动岛）。
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
-            closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -22),
+            closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             closeButton.widthAnchor.constraint(equalToConstant: 38),
             closeButton.heightAnchor.constraint(equalToConstant: 38),
         ])

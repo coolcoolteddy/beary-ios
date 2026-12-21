@@ -929,7 +929,7 @@ final class BearyMonthlyCharsChartView: UIView {
             monthValueLabels.append((month, valueLabel))
             let track = UIView()
             track.backgroundColor = BearyColors.surface2
-            track.layer.cornerRadius = 2 // 微元素小角（lint 放行值），视觉与原 3pt 几乎一致
+            track.layer.cornerRadius = 2 // beary-lint: allow（微元素小角，视觉与原 3pt 几乎一致）
             track.clipsToBounds = true
             track.heightAnchor.constraint(equalToConstant: 110).isActive = true
             let fill = UIView()
@@ -1099,7 +1099,7 @@ final class BearyYearReviewViewController: UIViewController {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 20
+        stack.spacing = BearySpace.xxl
         return stack
     }()
 
@@ -1109,7 +1109,7 @@ final class BearyYearReviewViewController: UIViewController {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 20
+        stack.spacing = 20 // beary-lint: allow（年份头内部标题→选择器密度，非组间距，保留现行值）
         return stack
     }()
 
@@ -1156,7 +1156,7 @@ final class BearyYearReviewViewController: UIViewController {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 20
+        stack.spacing = BearySpace.xxl
         contentScrollView.addSubview(stack)
         // 年份选择器固定头：标题＋年份行挂 view 上、不进滚动栈；
         // 滚动视图顶边锚到头底部，首屏视觉位置与原来一致（标题仍在安全区 +56）。

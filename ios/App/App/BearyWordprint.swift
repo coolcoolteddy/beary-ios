@@ -156,7 +156,7 @@ final class BearyWordprintView: UIView {
         let headerRow = UIStackView()
         headerRow.translatesAutoresizingMaskIntoConstraints = false
         headerRow.axis = .horizontal
-        headerRow.spacing = 6
+        headerRow.spacing = BearySpace.iconTextGap
         headerRow.alignment = .center
         headerRow.addArrangedSubview(fingerprintImageView)
         headerRow.addArrangedSubview(titleLabel)
@@ -281,7 +281,7 @@ final class BearyWordprintView: UIView {
         let barBackground = UIView()
         barBackground.translatesAutoresizingMaskIntoConstraints = false
         barBackground.backgroundColor = BearyColors.line
-        barBackground.layer.cornerRadius = 3
+        barBackground.layer.cornerRadius = 3 // beary-lint: allow（微元素横条小角）
         barBackground.clipsToBounds = true
         // unslop 25：填充橙色按数值走（同值同色）：满格 1.0，越小越淡；
         // 名次只由排列顺序表达。此前按名次递减（1.0／0.6／0.35），
@@ -468,7 +468,7 @@ final class BearyWordprintDetailViewController: UIViewController {
             monthLabels.append(monthLabel)
             let barBackground = UIView()
             barBackground.backgroundColor = BearyColors.surface2
-            barBackground.layer.cornerRadius = 4
+            barBackground.layer.cornerRadius = 4 // beary-lint: allow（微元素横条小角）
             barBackground.clipsToBounds = true
             let barFill = UIView()
             barFill.translatesAutoresizingMaskIntoConstraints = false
