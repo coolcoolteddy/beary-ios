@@ -173,9 +173,12 @@ struct BearyWidgetEntryView: View {
     }
 
     private var appLockedView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // 大号与内容/骨架同档（padding 18/headline），其余 14/subheadline，
+        // 锁定切换时标题不跳位。
+        let large = family == .systemLarge
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Beary")
-                .font(.subheadline)
+                .font(large ? .headline : .subheadline)
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             Spacer(minLength: 0)
@@ -189,7 +192,7 @@ struct BearyWidgetEntryView: View {
                 .foregroundColor(Color(BearyColors.deepOrangeText))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(14)
+        .padding(large ? 18 : 14)
         .widgetURL(URL(string: "beary://timeline"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(NSLocalizedString("app_lock.locked", comment: ""))
@@ -222,6 +225,7 @@ struct BearyWidgetEntryView: View {
                     .font(.caption)
                     .foregroundColor(Color(BearyColors.gray))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -430,6 +434,10 @@ struct BearyWidgetEntryView: View {
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 Text(NSLocalizedString("widget.history.empty", comment: ""))
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundColor(Color(BearyColors.ink))
+                Text(NSLocalizedString("widget.memory.empty.hint", comment: ""))
                     .font(.caption)
                     .foregroundColor(Color(BearyColors.gray))
             }
@@ -454,14 +462,27 @@ struct BearyWidgetEntryView: View {
                             .fontWeight(.bold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(1)
+                        Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
+                            .font(.footnote)
+                            .foregroundColor(Color(BearyColors.gray))
+                            .lineLimit(2)
+                    } else {
+                        // 无标题摘录升档，与记忆卡同款。
+                        Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(Color(BearyColors.ink))
+                            .lineLimit(3)
                     }
-                    Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
-                        .font(.footnote)
-                        .foregroundColor(Color(BearyColors.gray))
-                        .lineLimit(2)
                 } else {
-                    Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
+                    // 摘录关两行式，与记忆卡同款。
+                    Text(NSLocalizedString("widget.excerpt.hidden.memory", comment: ""))
                         .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundColor(Color(BearyColors.ink))
+                        .lineLimit(2)
+                    Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
+                        .font(.caption)
                         .foregroundColor(Color(BearyColors.gray))
                 }
             }
@@ -576,6 +597,8 @@ struct BearyWidgetEntryView: View {
             Text(NSLocalizedString("widget.rhythm.title", comment: ""))
                 .font(.caption)
                 .foregroundColor(Color(BearyColors.gray))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             ForEach(0..<4, id: \.self) { week in
                 HStack(spacing: 3) {
                     ForEach(0..<7, id: \.self) { day in
@@ -611,7 +634,7 @@ struct BearyWidgetEntryView: View {
     /// 骨架轮廓：灰块＋点阵示意＋一句入口文案。画的是形状示意，
     /// 不是真实卡片模糊——快照里没有付费字段，无障碍也只读标题与入口。
     private func skeletonView(title: String, hint: String, url: URL?, large: Bool) -> some View {
-        VStack(alignment: .leading, spacing: large ? 14 : 10) {
+        VStack(alignment: .leading, spacing: large ? 12 : 8) {
             HStack {
                 Text(title)
                     .font(large ? .headline : .subheadline)
@@ -629,7 +652,7 @@ struct BearyWidgetEntryView: View {
                     ForEach(0..<3, id: \.self) { _ in
                         RoundedRectangle(cornerRadius: BearyCorners.single)
                             .fill(Color(BearyColors.surface2))
-                            .frame(height: 64)
+                            .frame(height: 72)
                     }
                 }
             }
@@ -646,7 +669,7 @@ struct BearyWidgetEntryView: View {
             }
             if large {
                 HeatDots(levels: String(repeating: "0", count: 35), columns: 18,
-                         dotSize: 8, spacing: 6, todayRing: false)
+                         dotSize: 11, spacing: 6, todayRing: false)
             }
             Spacer(minLength: 0)
             Text(hint)
