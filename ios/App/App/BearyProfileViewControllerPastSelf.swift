@@ -155,16 +155,15 @@ extension BearyProfileViewController {
             }
         case .waiting(let message):
             BearyMotion.setHidden(false, on: pastSelfWaitingSection)
-            // r25-48：未同步（localOnly）时标明仅保存在本机；服务端创建回包一到
-            // 即去 localOnly 化，重渲染后该后缀自动消失。提交 toast 文案不动。
+            // 未获任何一路同步确认（服务器 localOnly 且 iCloud/局域网
+            // 未回显）时标明等待同步；任一路确认后后缀自动消失。
             // 年份词走 main 的 pastSelfYearWord（#1648 动态今年/明年），不写死“明年”。
-            pastSelfWaitingStatusLabel.text = String(format: NSLocalizedString("pastself.waiting_status", comment: ""), pastSelfYearWord(for: message.deliverOn), pastSelfDisplayMonthDay(message.deliverOn)) + (message.localOnly ? NSLocalizedString("pastself.local_only_suffix", comment: "") : "")
+            pastSelfWaitingStatusLabel.text = String(format: NSLocalizedString("pastself.waiting_status", comment: ""), pastSelfYearWord(for: message.deliverOn), pastSelfDisplayMonthDay(message.deliverOn)) + (message.localOnly && !message.deviceSynced ? NSLocalizedString("pastself.local_only_suffix", comment: "") : "")
             pastSelfWaitingBodyLabel.text = message.body
-            // 等待态按 localOnly 区分：仅本设备行显「仅保存在本设备，等待同步」，
-            // 已同步行只留原句（原句即已同步态，不另加字样）；网络/5xx 创建
-            // 失败过的行改显「同步失败，点按重试」，点按重发创建（见
-            // pastSelfSyncRetryTapped）。业务码拒绝不给重试，只显等待同步。
-            if message.localOnly {
+            // 等待态按同步确认区分：未确认行显「等待同步」，已确认行
+            // 只留原句；网络/5xx 创建失败过的行改显「同步失败，点按
+            // 重试」，点按重跑同步腿（见 pastSelfSyncRetryTapped）。
+            if message.localOnly && !message.deviceSynced {
                 pastSelfSyncPendingLabel.text = NSLocalizedString("profile.local_only_pending_sync", comment: "")
                 let failed = pastSelfCreateFailedLocalIds.contains(message.id)
                 BearyMotion.setHidden(failed, on: pastSelfSyncPendingLabel)
@@ -178,8 +177,8 @@ extension BearyProfileViewController {
             pastSelfDueNoteLabel.text = NSLocalizedString("pastself.due.note", comment: "")
         case .answered(let waiting, _):
             BearyMotion.setHidden(false, on: pastSelfDueNoteLabel)
-            // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
-            pastSelfDueNoteLabel.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
+            // 同上，未获同步确认时标明等待同步。
+            pastSelfDueNoteLabel.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly && !waiting.deviceSynced ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
         }
         pastSelfRefreshLayout()
     }
@@ -238,7 +237,8 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSString.localizedStringWithFormat(NSLocalizedString("pastself.max_length", comment: "") as NSString, PastSelfLogic.maxBodyLength) as String)
             return
         }
-        guard let message = store.add(originEntryId: mainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
+        let originDeviceOnly = pastSelfVisibleEntries().first { $0.id == mainId }?.isDeviceOnly ?? false
+        guard let message = store.add(originEntryId: mainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar, originDeviceOnly: originDeviceOnly) else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(pastSelfComposeSubmitButton)
             // 审计登录杂项：等待中超限时拒绝新留话并行内提示（不关编辑器、不清草稿，
@@ -264,6 +264,7 @@ extension BearyProfileViewController {
         // 的创建回包还会走 save，读晚了计数会被清零。
         let trimmed = store.takeTrimmedCount()
         pastSelfPushCreate(message)
+        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))
@@ -297,6 +298,7 @@ extension BearyProfileViewController {
                 pastSelfPushRevoke(waiting.id)
                 BearyToast.show(in: view, message: NSLocalizedString("pastself.withdrawing_sync", comment: ""))
             }
+            BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
             // 本地通知：撤回即取消该留话的送达提醒。
             BearyLocalNotifications.shared.refreshAll(force: true)
         } else {
@@ -307,15 +309,18 @@ extension BearyProfileViewController {
 
     /// 等待态同步失败重试：只重发当前这条等待中的留话创建（走留话自己的
     /// pastSelfPushCreate，不复用日记/回收站的 kickForCurrentUser）。
-    /// 点按即把行切回「仅保存在本设备，等待同步」（在途守卫防重复提交；
+    /// 点按即把行切回「等待同步」并重跑同步腿（在途守卫防重复提交；
     /// 再失败时回包会把重试钮带回来，成功则行变已同步态）。
     @objc func pastSelfSyncRetryTapped() {
         guard let mainId = pastSelfAnchorEntryId, let store = pastSelfStore() else { return }
         let today = pastSelfToday()
         guard let waiting = PastSelfLogic.waitingMessage(store.loadAll(), chainId: mainId, today: today),
-              waiting.localOnly else { return }
+              waiting.localOnly, !waiting.deviceSynced else { return }
         pastSelfCreateFailedLocalIds.remove(waiting.id)
         pastSelfPushCreate(waiting)
+        if let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id {
+            BearyPastSelfSync.shared.kickIfNeeded(userId: userId, force: true)
+        }
         renderPastSelf(visible: pastSelfVisibleEntries())
     }
 
@@ -629,8 +634,8 @@ extension BearyProfileViewController {
         // 下方动作：未回过 → 「再回一句」；已回过 → 明年见提示，不再出按钮。
         if isAnswered, let waiting = waiting {
             let answeredNote = pastSelfMetaLabel()
-            // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
-            answeredNote.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
+            // 同上，未获同步确认时标明等待同步。
+            answeredNote.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly && !waiting.deviceSynced ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
             section.addArrangedSubview(answeredNote)
         } else if pastSelfReplyingChainId == chainId {
             // 09：按 chainId 复用输入框——服务端回包重建各节时不再新建
@@ -752,7 +757,8 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSString.localizedStringWithFormat(NSLocalizedString("pastself.max_length", comment: "") as NSString, PastSelfLogic.maxBodyLength) as String)
             return
         }
-        guard let message = store.add(originEntryId: chainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
+        let originDeviceOnly = pastSelfVisibleEntries().first { $0.id == chainId }?.isDeviceOnly ?? false
+        guard let message = store.add(originEntryId: chainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar, originDeviceOnly: originDeviceOnly) else {
             BearyHaptics.rejectionWarning()
             pastSelfDenyShake(sender)
             // 审计登录杂项：同上，等待中超限时只提示、不清回复态与草稿。
@@ -776,6 +782,7 @@ extension BearyProfileViewController {
         // 立刻读走，后续的创建回包还会走 save，读晚了计数会被清零。
         let trimmed = store.takeTrimmedCount()
         pastSelfPushCreate(message)
+        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))

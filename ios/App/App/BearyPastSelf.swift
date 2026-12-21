@@ -58,6 +58,13 @@ struct PastSelfMessage: Codable, Equatable {
     /// 仅本地：撤回已获服务端确认（撤回回包成功，或服务端下发已带 revoked_at）。
     /// 确认后同步循环不再重发该行的撤回请求；服务端不下发该字段，缺失时按 false 计。
     var revokeSynced: Bool = false
+    /// 仅本地：已获 iCloud/局域网同步集逐条回显确认（专家 r3 第 20 项）。
+    /// 与服务器路 localOnly/revokeSynced 分开记：本腿确认不清除服务器
+    /// 标志，服务器路若恢复仍按旧标志补推，不漏正文/撤回。
+    var deviceSynced: Bool = false
+    /// 创建时原篇是否只留本机（isDeviceOnly）：true 的留话不进任何
+    /// 同步集。老行无此字段为 nil，出集时按现行原篇状态复核。
+    var originDeviceOnly: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -72,6 +79,8 @@ struct PastSelfMessage: Codable, Equatable {
         case clientRequestId = "client_req"
         case localOnly = "local_only"
         case revokeSynced = "revoke_synced"
+        case deviceSynced = "device_synced"
+        case originDeviceOnly = "origin_device_only"
     }
 }
 
@@ -99,6 +108,8 @@ extension PastSelfMessage {
         clientRequestId = try container.decodeIfPresent(String.self, forKey: .clientRequestId)
         localOnly = try container.decodeIfPresent(Bool.self, forKey: .localOnly) ?? false
         revokeSynced = try container.decodeIfPresent(Bool.self, forKey: .revokeSynced) ?? false
+        deviceSynced = try container.decodeIfPresent(Bool.self, forKey: .deviceSynced) ?? false
+        originDeviceOnly = try container.decodeIfPresent(Bool.self, forKey: .originDeviceOnly)
     }
 }
 
@@ -306,7 +317,7 @@ final class PastSelfStore {
     /// （撤回本身也未同步——同步扫描先补推创建、回包一到再补推撤回）。
     /// 数据状态页「留话」分项用。
     var unsyncedCount: Int {
-        loadAll().filter { $0.localOnly }.count
+        loadAll().filter { $0.localOnly && !$0.deviceSynced }.count
     }
 
     /// 存储已满且无可丢行时为 true，新增应拒绝并行内提示。可丢行 = 已撤回行，
@@ -367,7 +378,7 @@ final class PastSelfStore {
             // 再无记录可发，服务端旧留话下次拉取即重新出现；等待中行与各链
             // 最新已送达行（待回复锚点）同样绝不丢——若可丢行不够填 overflow，
             // 剩余超限部分原样保留（不砍受保护行）。
-            let revoked = capped.indices.filter { capped[$0].revokedAtMs != nil && capped[$0].revokeSynced }.sorted {
+            let revoked = capped.indices.filter { capped[$0].revokedAtMs != nil && (capped[$0].revokeSynced || capped[$0].deviceSynced) }.sorted {
                 capped[$0].createdAtMs < capped[$1].createdAtMs
             }
             var drop = Set<Int>()
@@ -396,7 +407,7 @@ final class PastSelfStore {
 
     /// 新增留话。nil = 拒绝：正文空 / 超 500 字 / 原篇 id 空 / 该链已有等待中的留话
     /// （一链同一时间只留一句，防同一天堆出两条同日送达）。
-    func add(originEntryId: String, body: String, createdAtMs: Int, calendar: Calendar) -> PastSelfMessage? {
+    func add(originEntryId: String, body: String, createdAtMs: Int, calendar: Calendar, originDeviceOnly: Bool = false) -> PastSelfMessage? {
         lastRejection = nil
         let text = body.trimmed
         guard !originEntryId.isEmpty, !text.isEmpty, text.count <= PastSelfLogic.maxBodyLength else { return nil }
@@ -437,7 +448,8 @@ final class PastSelfStore {
             // #37 完整修复：创建本地行时生成稳定客户端请求 ID，随行持久化；
             // 创建与之后所有重试都带同一个，服务端按它幂等重放。
             clientRequestId: UUID().uuidString,
-            localOnly: true
+            localOnly: true,
+            originDeviceOnly: originDeviceOnly ? true : nil
         )
         all.append(message)
         save(all)
@@ -456,6 +468,7 @@ final class PastSelfStore {
         guard PastSelfLogic.liveChainMessages(all, chainId: message.chainId).last?.id == messageId else { return false }
         guard !PastSelfLogic.isDue(deliverOn: message.deliverOn, today: today) else { return false }
         all[index].revokedAtMs = nowMs
+        recordTombstone(all[index])
         save(all)
         return true
     }
@@ -610,6 +623,129 @@ final class PastSelfStore {
         // 直接存 [] 等于删一条清整库。
         guard case .loaded(let all) = loadOutcome() else { return }
         save(all.filter { $0.id != id })
+    }
+
+    // MARK: - 同步墓碑台账与同步集合并（专家 r3 第 20 项）
+
+    /// 墓碑台账 key：撤回行（正文已剥）按 id 存，永不清理。
+    /// 200 行裁剪可丢墓碑行，台账仍出集，离线旧副本带不回正文。
+    private var tombstoneKey: String { "beary.pastSelf.tombstones.v1.-1" }
+
+    private func loadTombstones() -> [String: PastSelfMessage] {
+        guard let data = defaults.data(forKey: tombstoneKey),
+              let decoded = try? JSONDecoder().decode([String: PastSelfMessage].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    /// 记一条撤回墓碑进台账（正文剥空，只留链元数据）。
+    func recordTombstone(_ message: PastSelfMessage) {
+        guard message.revokedAtMs != nil else { return }
+        var ledger = loadTombstones()
+        var tombstone = message
+        tombstone.body = ""
+        tombstone.localOnly = false
+        tombstone.revokeSynced = false
+        tombstone.deviceSynced = false
+        if let existing = ledger[message.id],
+           (existing.revokedAtMs ?? 0) >= (message.revokedAtMs ?? 0) { return }
+        ledger[message.id] = tombstone
+        if let data = try? JSONEncoder().encode(ledger) {
+            defaults.set(data, forKey: tombstoneKey)
+        }
+    }
+
+    /// 台账全部墓碑（同步出集用；与行集合同 id 时行优先）。
+    func tombstoneMessages() -> [PastSelfMessage] {
+        Array(loadTombstones().values)
+    }
+
+    /// iCloud/局域网同步回集合并落盘：per-id last-write-wins 按
+    /// max(created, revoked) 毫秒、同毫秒撤回胜；回集缺失行不删
+    /// （集不是全量删除承诺）；回显行记 deviceSynced。存储损坏
+    /// 整集拒绝回 false，不拿回集覆盖损坏的本地库。作者不按当前
+    /// 登录过滤：单桶存储含旧账号行，换号/换机恢复不能整批挡掉，
+    /// 展示层本就只给作者看。
+    @discardableResult
+    func applySyncedMessages(_ incoming: [PastSelfMessage]) -> Bool {
+        var all: [PastSelfMessage]
+        switch loadOutcome() {
+        case .corrupt:
+            return false
+        case .empty:
+            all = []
+        case .loaded(let rows):
+            all = rows
+        }
+        let ledger = loadTombstones()
+        var byId: [String: PastSelfMessage] = [:]
+        for row in all { byId[row.id] = row }
+        func stamp(_ message: PastSelfMessage) -> Int {
+            max(message.createdAtMs, message.revokedAtMs ?? 0)
+        }
+        for var remote in incoming {
+            // 台账墓碑恒胜离线旧活副本，不复活已撤回正文。
+            if remote.revokedAtMs == nil, let tombstone = ledger[remote.id] {
+                remote.revokedAtMs = tombstone.revokedAtMs
+            }
+            // 已撤回行正文恒清：回集行、台账命中行都不带正文落盘。
+            if remote.revokedAtMs != nil { remote.body = "" }
+            // 同 client_req 不同 id（服务器 id 与本地 ps_ id 双份）：
+            // 认领为一行，撤回取并集，canonical 优先非 ps_ id。
+            if let reqId = remote.clientRequestId, !reqId.isEmpty,
+               let alias = byId.values.first(where: {
+                   $0.id != remote.id && $0.clientRequestId == reqId
+               }) {
+                let keepRemote = alias.id.hasPrefix("ps_") && !remote.id.hasPrefix("ps_")
+                var merged = keepRemote ? remote : alias
+                if merged.revokedAtMs == nil {
+                    merged.revokedAtMs = keepRemote ? alias.revokedAtMs : remote.revokedAtMs
+                }
+                if merged.revokedAtMs != nil {
+                    merged.body = ""
+                } else if merged.body.isEmpty {
+                    merged.body = keepRemote ? alias.body : remote.body
+                }
+                merged.localOnly = alias.localOnly && remote.localOnly
+                merged.revokeSynced = alias.revokeSynced || remote.revokeSynced
+                merged.deviceSynced = true
+                merged.originDeviceOnly = alias.originDeviceOnly ?? remote.originDeviceOnly
+                byId.removeValue(forKey: alias.id)
+                byId[merged.id] = merged
+                if merged.revokedAtMs != nil {
+                    recordTombstone(merged)
+                    var aliasTombstone = merged
+                    aliasTombstone.id = keepRemote ? alias.id : remote.id
+                    recordTombstone(aliasTombstone)
+                }
+                continue
+            }
+            guard let local = byId[remote.id] else {
+                remote.deviceSynced = true
+                byId[remote.id] = remote
+                if remote.revokedAtMs != nil { recordTombstone(remote) }
+                continue
+            }
+            let remoteWins = stamp(remote) > stamp(local)
+                || (stamp(remote) == stamp(local)
+                    && remote.revokedAtMs != nil && local.revokedAtMs == nil)
+            var merged = remoteWins ? remote : local
+            if merged.revokedAtMs != nil {
+                merged.body = ""
+            } else if merged.body.isEmpty, !local.body.isEmpty {
+                merged.body = local.body
+            }
+            // 服务器路标志以本地为准（回集已剥），本腿确认记回显。
+            merged.localOnly = local.localOnly
+            merged.revokeSynced = local.revokeSynced
+            merged.deviceSynced = true
+            merged.originDeviceOnly = local.originDeviceOnly ?? remote.originDeviceOnly
+            byId[remote.id] = merged
+            if merged.revokedAtMs != nil { recordTombstone(merged) }
+        }
+        save(Array(byId.values), skipTrim: true)
+        return true
     }
 }
 
