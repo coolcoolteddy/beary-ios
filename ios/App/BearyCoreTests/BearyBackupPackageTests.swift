@@ -52,6 +52,22 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
+    /// 旧包清单 counts 无 past_self 键：容缺解 0，不整包拒绝。
+    func testOldManifestCountsWithoutPastSelfDecodes() {
+        let json = """
+        {"format":"beary-backup","format_version":1,"exported_at":"2026-12-20T00:00:00Z",\
+        "encryption":"none","excludes":["vault"],"missing_media":0,\
+        "counts":{"diaries":2,"media_files":3,"drafts":1,"trash":1},\
+        "files":[]}
+        """
+        let decoded = BearyBackupPackage.decodeManifest(Data(json.utf8))
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.counts.diaries, 2)
+        XCTAssertEqual(decoded?.counts.mediaFiles, 3)
+        XCTAssertEqual(decoded?.counts.pastSelf, 0)
+        XCTAssertEqual(decoded?.counts.attachments, 0)
+    }
+
     func testVerifyPasses() {
         let dataURL = writeFile("data.json", "hello")
         let mediaURL = writeFile("media/0001", "bytes")

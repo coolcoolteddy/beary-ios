@@ -377,7 +377,7 @@
 "settings.backup.restored":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Restored %1$d diaries, %2$d drafts, %3$d trashed diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已恢复 %1$d 篇日记、%2$d 篇草稿、%3$d 篇回收站日记"}}}},
 "settings.backup.restoring":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Restoring…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在恢复…"}}}},
 "settings.backup.skipped_newer":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d newer on this device, kept"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%d 篇本机更新，已保留"}}}},
-"settings.backup.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diaries, media, drafts, trash, templates and settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日记、媒体、草稿、回收站、模板与设置"}}}},
+"settings.backup.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diaries, media, drafts, trash, notes, templates and settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日记、媒体、草稿、回收站、留话、模板与设置"}}}},
 "settings.backup.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Backup (restorable)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"备份（可恢复）"}}}},
 "settings.backup.verify_reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to back up all diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证后备份全部日记"}}}},
 "settings.backup_export.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Backup & Export"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"备份与导出"}}}},
@@ -422,4 +422,6 @@
 "feedback.package_file_app_log":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"App log (redacted; events and API status only)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"应用日志（已脱敏，只含事件和接口状态）"}}}},
 "feedback.share_attachments_dropped":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d attachment(s) could not be shared"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"有 %d 个附件没能分享出去"}}}},
 "feedback.share_feedback":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share feedback"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享反馈"}}}},
-"feedback.shared":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Feedback shared"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"反馈已分享"}}}}},"version":"1.0"}
+"feedback.shared":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Feedback shared"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"反馈已分享"}}}},
+"settings.backup.restore_past_self":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Includes %d notes to your future self."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"含 %d 条留话。"}}}},
+"settings.backup.restored_past_self":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Restored %d notes to your future self"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已恢复 %d 条留话"}}}}},"version":"1.0"}

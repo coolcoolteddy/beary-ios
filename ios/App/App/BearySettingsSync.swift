@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // ===== 设置同步（2026-12-07）：跨设备偏好同步 =====
 // 触发点：登录／切号（SceneDelegate onUserChanged）、回前台（sceneWillEnterForeground）、
@@ -522,10 +523,103 @@ final class BearySettingsSync {
 
     // MARK: - 真备份快照（D25）
 
-    /// 备份包里的设置段：分桶键全量当前值（字符串形态，与
-    /// 同步快照同一份清单，不另维护第二份键表）。
+    /// 备份专用键（只进真备份包，不进设置同步白名单、不分桶）：
+    /// 纯本机显示／手感偏好，换机恢复应带过去，但不值得为它们
+    /// 扩同步白名单（小组件摘录本就是纯本机口径）。
+    private static let backupOnlyKeys: Set<String> = [
+        "beary_haptics_enabled",
+        "beary_festival_fall_enabled",
+        "beary_widget_show_excerpts",
+        "beary.sync.pref.wifiOnly",
+        "beary_app_icon_name",
+    ]
+
+    /// 备份包里的设置段：分桶键全量＋备份专用键当前值。
+    /// 不进备份的键与理由：生物识别锁／锁宽限／隐私遮罩（安全
+    /// 类，换机须本人重新开启，不随包静默打开）；语音转录同意
+    /// （账号类同意，须本人在本机重新同意）；iCloud／局域网／
+    /// E2E 同步开关（安全与同步状态，恢复不静默开同步或改
+    /// 加密口径）；诊断／开发者模式（本机状态）；游客备份提示
+    /// 与最近同步时刻（本机记账）。
     static func backupSnapshot() -> [(key: String, value: String)] {
-        bucketValues()
+        var values = bucketValues()
+        values.append(("beary_haptics_enabled",
+                       BearyHaptics.isEnabled ? "true" : "false"))
+        values.append(("beary_festival_fall_enabled",
+                       BearyFestivalFallSettings.isEnabled ? "true" : "false"))
+        values.append(("beary_widget_show_excerpts",
+                       BearyWidgetExcerpts.isEnabled ? "true" : "false"))
+        values.append(("beary.sync.pref.wifiOnly",
+                       BearySyncPreferences.wifiOnly ? "true" : "false"))
+        // App 图标：空串＝默认图标；圣诞帽是节日期间自动戴的，
+        // 按默认图标记，恢复后由季节逻辑自行戴帽。
+        // 备份收集在后台队列，图标名是 UIKit 状态，回主线程读。
+        let iconName: String? = Thread.isMainThread
+            ? UIApplication.shared.alternateIconName
+            : DispatchQueue.main.sync { UIApplication.shared.alternateIconName }
+        values.append(("beary_app_icon_name",
+                       iconName == BearyChristmasHat.alternateIconName
+                           ? "" : (iconName ?? "")))
+        return values
+    }
+
+    /// 备份专用键的应用（恢复时逐键走这里，不走同步 applyLocal，
+    /// 远端同步永远带不进这些键）。未知值跳过回 false。
+    private static func applyBackupOnly(_ entry: BearySettingsSyncEntry) -> Bool {
+        switch entry.key {
+        case "beary_haptics_enabled":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearyHaptics.setEnabled(enabled)
+            return true
+        case "beary_festival_fall_enabled":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearyFestivalFallSettings.setEnabled(enabled)
+            return true
+        case "beary_widget_show_excerpts":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearyWidgetExcerpts.setEnabled(enabled)
+            // 与隐私页开关同口径：立即重写快照，关时旧摘录当场剥离。
+            BearyWidgetSnapshotWriter.refresh()
+            return true
+        case "beary.sync.pref.wifiOnly":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearySyncPreferences.wifiOnly = enabled
+            return true
+        case "beary_app_icon_name":
+            return applyBackupAppIcon(name: entry.value)
+        default:
+            return false
+        }
+    }
+
+    /// 恢复 App 图标：只认现行款式表（与设置页 appIconOptions
+    /// 同一份名单，改款式时两处同步）；Plus 款本机无权益时不
+    /// 恢复（备份不能绕 Plus 门）；与当前相同不动（免系统确认
+    /// 弹窗）；不同才调系统 API，系统确认弹窗由用户当场定。
+    private static func applyBackupAppIcon(name: String) -> Bool {
+        let freeNames: Set<String> = ["", "AppIconCrayon"]
+        let plusNames: Set<String> = [
+            "AppIconBlueprint", "AppIconPixel",
+            "AppIconDoodle", "AppIconKids", "AppIconSticker",
+        ]
+        guard freeNames.contains(name) || plusNames.contains(name),
+              UIApplication.shared.supportsAlternateIcons else { return false }
+        if plusNames.contains(name),
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            return false
+        }
+        let target: String? = name.isEmpty ? nil : name
+        let current = UIApplication.shared.alternateIconName
+        if current == target
+            || (target == nil && current == BearyChristmasHat.alternateIconName) {
+            return true
+        }
+        UIApplication.shared.setAlternateIconName(target) { error in
+            if error == nil {
+                BearyChristmasHat.noteManualIconSelection()
+            }
+        }
+        return true
     }
 
     /// 恢复备份包的设置段：逐键走 applyLocal 同一入口（副作用
@@ -540,7 +634,10 @@ final class BearySettingsSync {
         for entry in entries {
             let syncEntry = BearySettingsSyncEntry(
                 key: entry.key, value: entry.value, updatedAtMs: now)
-            if applyLocal(syncEntry) {
+            if backupOnlyKeys.contains(entry.key) {
+                // 备份专用键不记同步账、不进分桶。
+                if applyBackupOnly(syncEntry) { applied += 1 }
+            } else if applyLocal(syncEntry) {
                 applied += 1
                 shared.stampMeta(key: entry.key, updatedAtMs: now)
             }

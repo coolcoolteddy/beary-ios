@@ -116,15 +116,31 @@ enum BearyOfflineOutbox {
     /// mine set; flush retries on reconnect. Local state is never
     /// rolled back for a queued response.
     static func enqueueEmote(entryId: String, mineKeys: [String]) {
+        // 非 cloud 路不入队：回应已落本地字段随同步路对账，
+        // 服务器补发队列在现行选路下永不消费，入队只堆磁盘。
+        // 调用方已有同款门，这里兜底直调。存量旧条目由 flush
+        // 非 cloud 路落盘清理。
+        guard let accountId = SessionManager.shared.currentUser?.id,
+              BearyEntrySync.shared.roadKind(for: accountId) == .cloud else { return }
         enqueue(QueuedWrite(kind: "emote", entryId: entryId, userId: nil, followTarget: nil, pinned: nil, emoteKeys: mineKeys, enqueuedAtMs: nowMs()))
         flush()
     }
 
     static func flush() {
         guard !flushing else { return }
-        guard !BearyConnectivity.isOffline,
-              let accountId = SessionManager.shared.currentUser?.id else { return }
+        guard let accountId = SessionManager.shared.currentUser?.id else { return }
         var list = load(accountId: accountId)
+        // 非 cloud 路存量清理（离线也清，不等联网）：emote 意图
+        // 已落本地字段、follow 社交已删，两类条目永不消费，
+        // 落盘删掉不留磁盘堆积。pin 条目不在此清，走下方迁移。
+        if BearyEntrySync.shared.roadKind(for: accountId) != .cloud {
+            let pruned = list.filter { $0.kind != "emote" && $0.kind != "follow" }
+            if pruned.count != list.count {
+                list = pruned
+                save(list, accountId: accountId)
+            }
+        }
+        guard !BearyConnectivity.isOffline else { return }
         guard !list.isEmpty else { return }
         // 路线门（功能本地化补核）：置顶已是日记本地字段（pinned/
         // pinnedAt 落盘、随四路同步对账），新置顶不再进本队列
@@ -135,11 +151,8 @@ enum BearyOfflineOutbox {
         // BearyAPI.pinEntry/unpinEntry。
         if BearyEntrySync.shared.roadKind(for: accountId) != .cloud {
             list = migrateQueuedPins(list, accountId: accountId)
-            // Non-cloud routes never send responses to the Beary
-            // server: queued emote intents stay on disk untouched
-            // (local copy already holds the response) until a cloud
-            // route is allowed again.
-            list = list.filter { $0.kind != "emote" }
+            // emote／follow 存量已在 flush 入口落盘清理，这里
+            // 只剩迁移后的非 pin 条目（现行无此类新条目）。
             guard !list.isEmpty else { return }
         }
         flushing = true
