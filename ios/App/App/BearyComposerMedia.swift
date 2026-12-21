@@ -153,15 +153,17 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
     }
 
-    /// 文件附件钮：点开系统文件选择器（文档＋音频；图片走照片入口）。
-    /// 音频文件回包时转语音项（见 documentPicker 分流），文档进附件列。
+    /// 文件附件钮：点开系统文件选择器（文档＋音频＋视频；图片走照片入口）。
+    /// 音频文件回包时转语音项、视频文件转视频项（见 documentPicker 分流），
+    /// 文档进附件列。151 反馈视频／录音不能导入：视频此前只在相册选择器
+    /// 里可选、文件里的视频全灰，录音与视频落库又被 nil 账号守卫挡死。
     /// 发布在途时不接新文件（图片钮同款第一道守卫）；多选一次可加多份，
     /// 每份单独过上限（见 addAttachmentFile）。
     @objc func didTapAddFile() {
         if isPublishing {
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + [UTType.audio], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + [UTType.audio, UTType.movie], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
         present(picker, animated: BearyMotion.animated(true))
@@ -1289,9 +1291,10 @@ extension BearyComposerViewController {
     // MARK: - UIDocumentPickerDelegate
 
 
-    /// 文件选择器回包：音频文件转语音项（只收一段，已有录音／录音中／
-    /// 多选第二段音频 toast 说明、不静默替换），其余逐个进附件列
-    /// （asCopy 临时拷贝直接搬进草稿目录，不读安全域）。
+    /// 文件选择器回包：视频文件转视频项、音频文件转语音项（各只收
+    /// 一段，已有／多选第二段 toast 说明、不静默替换），其余逐个进
+    /// 附件列（asCopy 临时拷贝直接搬进草稿目录，不读安全域；视频
+    /// 拷贝由 handleVideoFile 处理完删除，与相册路 tmp 同口径）。
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         controller.dismiss(animated: BearyMotion.animated(true))
         // 多选批量：单份失败不逐个弹 toast，收尾汇总一句；
@@ -1299,8 +1302,19 @@ extension BearyComposerViewController {
         let isBatch = urls.count > 1
         var failedCount = 0
         var plusGatedCount = 0
+        var didRouteVideo = false
         for url in urls {
-            if BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
+            if ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) {
+                if videoItem != nil || didRouteVideo {
+                    if isBatch { failedCount += 1 } else {
+                        showToast(message: NSLocalizedString("composer.video.only_one", comment: ""))
+                    }
+                    try? FileManager.default.removeItem(at: url)
+                } else {
+                    didRouteVideo = true
+                    handleVideoFile(url: url)
+                }
+            } else if BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
                 if voiceRecorder != nil {
                     if isBatch { failedCount += 1 } else {
                         showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))

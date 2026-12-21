@@ -192,7 +192,7 @@ extension BearyComposerViewController {
         // （见 didTapVoice），不走 Plus 门。
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
         // 文件附件：语音钮后第 3 位（icon_attachment 在官方手绘包内已有），
-        // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
+        // 与图片钮同款 24pt＋Hit44＋按压反馈；收文档／音频／视频（见 didTapAddFile）。
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
         // 六工具常驻顺序：模板 → 图片 → 相机 → 语音 → 引用 → 文件。模板落笔前
         // 锚点、图片最高频前两位不动保肌肉记忆；语音/引用中频居中；
