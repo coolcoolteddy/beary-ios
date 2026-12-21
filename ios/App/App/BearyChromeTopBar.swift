@@ -48,7 +48,7 @@ enum BearySyncSeamTiming {
     /// 换字：字淡下／淡回。
     static let textMorphOut: TimeInterval = 0.08
     static let textMorphIn: TimeInterval = 0.14
-    /// 同步中填色跟真实进度推进的动画（腿完成一档走一档）。
+    /// 同步中填色跟真实进度推进的动画（记录确认一档走一档）。
     static let inkProgress: TimeInterval = 0.35
     /// 失败首次出现轻抖。
     static let shake: TimeInterval = 0.4
@@ -744,19 +744,20 @@ extension BearyChromeViewController {
                 cancelSyncSeamDelay()
                 syncSeamShownSyncing = true
             }
-            // 真实进度（Li 2026-12-21）：松手后虚线底条＋填色
-            // 清零，按在途腿数推进——本轮峰值在途为分母，腿
-            // 完成越多填得越多，只进不退；峰值在离开同步态
-            // 与松手／自动重试时清零。无线字抖动。
-            let syncingLegs = sync.displaySyncingLegTitles.count
-            syncSeamProgressPeakLegs = max(syncSeamProgressPeakLegs, syncingLegs)
-            if syncSeamProgressPeakLegs > 0 {
-                let fraction = 1 - CGFloat(syncingLegs) / CGFloat(syncSeamProgressPeakLegs)
-                syncSeamProgressShown = max(syncSeamProgressShown, fraction)
-                seam.setSyncProgress(syncSeamProgressShown)
-            }
+            // 真实进度（Li 2026-12-21 否决腿数假进度与不确定
+            // 态）：填色只认上传记录真完成率（待发集合为分母、
+            // 服务端确认数为分子，新待发登记进来可回退，如实）；
+            // 下载总数引擎不报，不编百分比，文案显已处理项数
+            // 随批次实时跳。无待发时只有虚线底条＋计数。
+            let work = sync.displaySyncWorkProgress
+            seam.setSyncProgress(CGFloat(work?.uploadFraction ?? 0))
+            let syncingText = (work?.processedCount ?? 0) > 0
+                ? String(format: NSLocalizedString(
+                    "settings.sync_seam.syncing_processed_count", comment: ""),
+                    work?.processedCount ?? 0)
+                : sync.displaySyncState.displayText
             if syncSeamShownSyncing {
-                showSyncSeam(seam, kind: .syncing, text: sync.displaySyncState.displayText)
+                showSyncSeam(seam, kind: .syncing, text: syncingText)
             } else if syncSeamDelayWork == nil {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
@@ -781,8 +782,6 @@ extension BearyChromeViewController {
         case .synced:
             cancelSyncSeamDelay()
             syncSeamFailedAutoRetried = false
-            syncSeamProgressPeakLegs = 0
-            syncSeamProgressShown = 0
             if syncSeamShownSyncing {
                 syncSeamShownSyncing = false
                 // 主动下拉真同步完成 selection 一次（标记消费即清，自动同步
@@ -852,8 +851,6 @@ extension BearyChromeViewController {
                !syncSeamOffline, !BearyDevPreviewState.syncFailedPreview {
                 syncSeamFailedAutoRetried = true
                 syncSeamShownSyncing = true
-                syncSeamProgressPeakLegs = 0
-                syncSeamProgressShown = 0
                 seam.setSyncProgress(0)
                 showSyncSeam(seam, kind: .syncing,
                              text: BearySyncState.syncing.displayText)
@@ -861,15 +858,11 @@ extension BearyChromeViewController {
                 return
             }
             syncSeamShownSyncing = false
-            syncSeamProgressPeakLegs = 0
-            syncSeamProgressShown = 0
             showSyncSeam(seam, kind: .failed,
                          text: NSLocalizedString("settings.data_status.sync_failed", comment: ""))
         case .usingLocal:
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
-            syncSeamProgressPeakLegs = 0
-            syncSeamProgressShown = 0
             // 非纯本地路落到待同步终态不算真完成，清标记；纯本地终态留给
             // finishPullSyncSeam 消费（下拉刷新本身已完成）。
             if sync.currentRoadKind != .local {
@@ -1098,8 +1091,10 @@ extension BearyChromeViewController {
     }
 
     /// 下拉进度驱动缝线（Li 2026-12-16 三方定版）：progress 为
-    /// 手指行程/140pt，0…1 橙墨两边往中间填、字「下拉同步」，
-    /// 填满字变「松手同步」；填满松手后才变「正在同步」并真同步
+    /// 手指行程/140pt，0…1 虚线两边往中间填、字「下拉同步」，
+    /// 填满字变「松手同步」；填满松手后才变「正在同步」，橙线
+    /// 这时才按真实进度填（Li 2026-12-21 纠正：下拉先填虚线，
+    /// 不是填橙线）
     /// （beginPullSyncSeam），下拉中不冒充同步中。填满过程渐强
     /// 震动 60% selection／80% light／100% medium，一轮每档至多
     /// 一次（快拉跳档只震最高档，不叠震），遵守振动开关。
@@ -1166,7 +1161,7 @@ extension BearyChromeViewController {
             ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
             : NSLocalizedString("settings.sync_seam.pull", comment: "")
         showSyncSeam(seam, kind: .pull, text: text)
-        seam.setPullInkProgress(progress)
+        seam.setPullDashedProgress(progress)
     }
 
     /// 下拉过阈值松手：虚线底条出现、填色清零，之后跟真实
@@ -1192,8 +1187,6 @@ extension BearyChromeViewController {
         }
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
-        syncSeamProgressPeakLegs = 0
-        syncSeamProgressShown = 0
         seam.setSyncProgress(0)
         showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
     }
@@ -1911,8 +1904,8 @@ final class BearySyncSeamView: UIView {
     private let rightBase = CAShapeLayer()
     private let leftInk = CAShapeLayer()
     private let rightInk = CAShapeLayer()
-    /// 同步中真实进度填色（0…1，宿主按在途腿数驱动）：
-    /// 松手清零，腿完成一档推进一档；完成切已同步填满。
+    /// 同步中真实进度填色（0…1，宿主按上传记录真完成率
+    /// 驱动）：无待发恒 0 只显虚线底条；完成切已同步填满。
     private(set) var syncProgress: CGFloat = 0
     /// 抽屉推开内容的位移（宿主 applyChromeContentTransforms 驱动）：
     /// 缝线钉内容区顶部随内容走，与按压轻缩合成同一 transform。
@@ -2112,28 +2105,38 @@ final class BearySyncSeamView: UIView {
         label.attributedText = attributed
         switch kind {
         case .pull:
-            // 下拉中：橙墨进度由 setPullInkProgress 跟手，
-            // 这里不清零也不自动画。
+            // 下拉中：虚线进度由 setPullDashedProgress 跟手，
+            // 橙线恒 0 藏起（圆头在 0 处会留残点），松手切
+            // 同步中才按真实进度填。
+            setInkStrokeEnd(0)
             break
         case .syncing:
-            // 虚线底条＋填色跟真实进度（Li 2026-12-21）：
-            // 松手清零后按腿完成推进，无线字抖动。
+            // 虚线底条＋填色跟上传真完成率（Li 2026-12-21），
+            // 下载计数在文案里跳，无线字抖动。
             setInkStrokeEnd(syncProgress)
         case .synced:
             setInkStrokeEnd(1)
         case .pending, .failed, .stale, .offline:
             setInkStrokeEnd(0)
         }
+        if kind != .pull {
+            // 非下拉态虚线是完整底轨：下拉未满松手／填满松手
+            // 切过来都复位满格，不留跟手残段；关隐式动画直落。
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            leftBase.strokeEnd = 1
+            rightBase.strokeEnd = 1
+            CATransaction.commit()
+        }
         // 久未同步／无网络只留小字（Li 2026-12-19），待同步／
-        // 失败收小字同形（Li 2026-12-21）：线与衬底全藏；
-        // 下拉积攒／同步中只显橙段，不留全程淡底线。
+        // 失败收小字同形（Li 2026-12-21）：线与衬底全藏。
         let textOnly = kind == .stale || kind == .offline || compact
-        // 同步中显虚线底条（Li 2026-12-21），下拉只显橙段。
-        let hideBase = textOnly || kind == .pull
-        leftBase.isHidden = hideBase
-        rightBase.isHidden = hideBase
-        leftInk.isHidden = textOnly
-        rightInk.isHidden = textOnly
+        // 下拉先填虚线、同步中虚线作底轨（Li 2026-12-21）；
+        // 橙线下拉藏起，松手后才显真实进度。
+        leftBase.isHidden = textOnly
+        rightBase.isHidden = textOnly
+        leftInk.isHidden = textOnly || kind == .pull
+        rightInk.isHidden = textOnly || kind == .pull
         backdrop.isHidden = textOnly
         refreshLineColors()
         setNeedsLayout()
@@ -2150,20 +2153,28 @@ final class BearySyncSeamView: UIView {
         rightInk.removeAnimation(forKey: "inkDraw")
     }
 
-    /// 下拉进度：橙墨 strokeEnd 直接跟手（0…1）。
-    func setPullInkProgress(_ progress: CGFloat) {
+    /// 下拉进度：虚线 strokeEnd 直接跟手（0…1，两边往中间
+    /// 填），橙线保持 0；填满松手切同步中后橙线才按真实
+    /// 进度填（Li 2026-12-21）。进度 0 时虚线藏起，免圆头
+    /// 残点；跟手关隐式动画，不拖尾。
+    func setPullDashedProgress(_ progress: CGFloat) {
         leftInk.removeAnimation(forKey: "inkDraw")
         rightInk.removeAnimation(forKey: "inkDraw")
+        let value = min(1, max(0, progress))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        leftInk.strokeEnd = min(1, max(0, progress))
-        rightInk.strokeEnd = min(1, max(0, progress))
+        leftBase.strokeEnd = value
+        rightBase.strokeEnd = value
+        leftBase.isHidden = value <= 0
+        rightBase.isHidden = value <= 0
+        leftInk.strokeEnd = 0
+        rightInk.strokeEnd = 0
         CATransaction.commit()
     }
 
-    /// 同步中真实进度填色：宿主按在途腿数算好比例喂进来，
-    /// 橙墨平滑推进到该档；不在同步中态只记值，configure
-    /// 切同步中时落位。减动效直落。
+    /// 同步中真实进度填色：宿主按上传记录真完成率喂进来，
+    /// 橙墨平滑推进（新待发登记可回退，如实）；不在同步中
+    /// 态只记值，configure 切同步中时落位。减动效直落。
     func setSyncProgress(_ fraction: CGFloat) {
         syncProgress = min(1, max(0, fraction))
         guard kind == .syncing else { return }
@@ -2230,7 +2241,7 @@ final class BearySyncSeamView: UIView {
         let base = (kind == .failed ? Self.failColor : Self.baseColor).resolvedColor(with: trait)
         leftBase.strokeColor = base.cgColor
         rightBase.strokeColor = base.cgColor
-        let dashed = kind == .pending || kind == .syncing
+        let dashed = kind == .pull || kind == .pending || kind == .syncing
         leftBase.lineDashPattern = dashed ? [5, 5] : nil
         rightBase.lineDashPattern = dashed ? [5, 5] : nil
         let ink = Self.inkColor.resolvedColor(with: trait)
@@ -2286,7 +2297,10 @@ final class BearySyncSeamView: UIView {
         let amplitude = 1 + 0.6 * min(1, max(0, pullMorph))
         leftBase.path = Self.leftPath(width: leftWidth, midY: bounds.midY, amplitude: amplitude).cgPath
         leftInk.path = Self.leftPath(width: leftWidth, midY: bounds.midY, amplitude: amplitude).cgPath
-        rightBase.path = Self.rightBasePath(width: rightWidth, midY: bounds.midY, originX: rightX, amplitude: amplitude).cgPath
+        // 右虚线与右橙线同路同向（右外侧往中间）：下拉虚线
+        // strokeEnd 跟手时左右对称往中间填，松手橙线沿同一
+        // 条轨推进，不错位。
+        rightBase.path = Self.rightInkPath(width: rightWidth, midY: bounds.midY, originX: rightX, amplitude: amplitude).cgPath
         rightInk.path = Self.rightInkPath(width: rightWidth, midY: bounds.midY, originX: rightX, amplitude: amplitude).cgPath
         CATransaction.commit()
     }
@@ -2307,20 +2321,8 @@ final class BearySyncSeamView: UIView {
         return p
     }
 
-    private static func rightBasePath(width w: CGFloat, midY: CGFloat, originX: CGFloat, amplitude: CGFloat = 1) -> UIBezierPath {
-        let p = UIBezierPath()
-        guard w > 4 else { return p }
-        let x: (CGFloat) -> CGFloat = { originX + ($0 / 120.0) * w }
-        let y: (CGFloat) -> CGFloat = { midY + ($0 - 3.0) * amplitude }
-        p.move(to: CGPoint(x: x(1), y: y(3.0)))
-        p.addCurve(to: CGPoint(x: x(119), y: y(3.4)),
-                   controlPoint1: CGPoint(x: x(35), y: y(4.2)),
-                   controlPoint2: CGPoint(x: x(70), y: y(2.4)))
-        return p
-    }
-
-    /// 右橙墨方向相反（起点右外侧、终点中间），strokeEnd 0→1
-    /// 即从右往中间画；控制点与底线微错位是原型手绘质感，保留。
+    /// 右段方向（起点右外侧、终点中间），虚线与橙线共用：
+    /// strokeEnd 0→1 即从右往中间画，与左段对称。
     private static func rightInkPath(width w: CGFloat, midY: CGFloat, originX: CGFloat, amplitude: CGFloat = 1) -> UIBezierPath {
         let p = UIBezierPath()
         guard w > 4 else { return p }

@@ -80,6 +80,17 @@ extension BearyEntrySync {
                     }
                     run.pageCount += 1
                     run.totalFetched += livePage.count
+                    // 真实进度计数：局域网路每页落盘后记已处理
+                    // 篇数（总数对端不报，只数已处理）；iCloud 路
+                    // 已在 CloudKit 批次计数，这里不重复记。
+                    if run.transportKind == .lan {
+                        let pageIds = Set(livePage.compactMap { $0.id })
+                        if !pageIds.isEmpty {
+                            self.noteSyncWork(accountId: run.accountId) {
+                                $0.noteDownloaded(ids: pageIds)
+                            }
+                        }
+                    }
                     for (dayKey, entries) in grouped.grouped {
                         run.seenDayKeys.insert(dayKey)
                         var ids = run.entryIdsByDay[dayKey] ?? Set<String>()

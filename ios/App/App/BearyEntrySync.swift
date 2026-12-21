@@ -311,6 +311,41 @@ final class BearyEntrySync {
         return publishedSyncStartedAt[accountId]
     }
 
+    /// 同步真实进度计数（Li 2026-12-21）：按账号隔离、锁保护，
+    /// 任意线程可记（CloudKit delegate／发送队列／日记分页）；
+    /// 变化时借组合态广播刷新同步条（观察方只重读展示快照）。
+    /// 轮次离开同步态时由 publish 清掉，下一轮从零数。
+    let syncWorkLock = NSLock()
+    var syncWorkProgressByAccount: [Int: BearySyncWorkProgress] = [:]
+
+    /// 展示用真实进度，口径同 displaySyncState。
+    var displaySyncWorkProgress: BearySyncWorkProgress? {
+        guard let accountId = displayAccountId else { return nil }
+        return syncWorkLock.withLock { syncWorkProgressByAccount[accountId] }
+    }
+
+    func noteSyncWork(accountId: Int, _ update: (inout BearySyncWorkProgress) -> Void) {
+        let changed = syncWorkLock.withLock { () -> Bool in
+            var progress = syncWorkProgressByAccount[accountId] ?? BearySyncWorkProgress()
+            let before = progress
+            update(&progress)
+            syncWorkProgressByAccount[accountId] = progress
+            return progress != before
+        }
+        guard changed else { return }
+        DispatchQueue.main.async {
+            BearyBroadcast.post(
+                name: .bearySyncStateDidPublish, object: nil,
+                userInfo: ["accountId": accountId,
+                           "state": BearySyncState.syncing.rawValue,
+                           "failedLegTitles": [String]()])
+        }
+    }
+
+    func clearSyncWorkProgress(accountId: Int) {
+        syncWorkLock.withLock { syncWorkProgressByAccount[accountId] = nil }
+    }
+
     /// 当前展示账号最近一轮的路（设置页状态行读；身份未确认时 .local）。
     var currentRoadKind: BearySyncTransportKind {
         guard let accountId = displayAccountId else { return .local }

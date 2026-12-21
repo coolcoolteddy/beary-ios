@@ -741,11 +741,6 @@ final class BearyChromeViewController: UIViewController {
     /// 过拉新音效一轮下拉只响一次（Li 2026-12-21）：跨进过拉区
     /// 播 sync_stretch，松手／回弹清零，下一轮再响。
     var syncSeamOverpullSoundPlayed = false
-    /// 同步中真实进度（Li 2026-12-21）：松手后填色清零，按本轮
-    /// 在途腿数算——峰值在途为分母，腿完成越多填色越多，只进
-    /// 不退（腿 staggered 开跑峰值后涨也不回退已显进度）。
-    var syncSeamProgressPeakLegs = 0
-    var syncSeamProgressShown: CGFloat = 0
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。

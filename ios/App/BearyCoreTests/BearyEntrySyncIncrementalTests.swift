@@ -361,4 +361,32 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
         BearyEntrySyncStore.clearDiaryProgress(accountId: testAccountId)
         BearyTrashSyncStore.clearTrashProgress(accountId: testAccountId)
     }
+
+    // MARK: - 真实进度计数（Li 2026-12-21）
+
+    func testSyncWorkProgressUploadFractionAndCounts() {
+        var progress = BearySyncWorkProgress()
+        // 无待发登记：无分母不画比例，计数为零。
+        XCTAssertNil(progress.uploadFraction)
+        XCTAssertEqual(progress.processedCount, 0)
+        // 登记待发集合，重复登记按 id 去重不虚增分母。
+        progress.registerUpload(ids: ["a", "b", "c", "d"])
+        progress.registerUpload(ids: ["c", "d"])
+        XCTAssertEqual(progress.uploadFraction, 0)
+        // 服务端确认两条：真完成率一半；未登记的确认不虚增。
+        progress.completeUpload(ids: ["a", "b", "zzz"])
+        XCTAssertEqual(progress.uploadFraction, 0.5)
+        XCTAssertEqual(progress.processedCount, 2)
+        // 新待发登记进来分母变大，比例如实回退，不钳制。
+        progress.registerUpload(ids: ["e", "f", "g", "h"])
+        XCTAssertEqual(progress.uploadFraction, 0.25)
+        // 下载只数已处理项数（按 id 去重），不进比例分母。
+        progress.noteDownloaded(ids: ["x", "y"])
+        progress.noteDownloaded(ids: ["y", "z"])
+        XCTAssertEqual(progress.processedCount, 5)
+        XCTAssertEqual(progress.uploadFraction, 0.25)
+        // 全部确认才满格。
+        progress.completeUpload(ids: ["c", "d", "e", "f", "g", "h"])
+        XCTAssertEqual(progress.uploadFraction, 1)
+    }
 }

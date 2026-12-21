@@ -285,6 +285,11 @@ extension BearyEntrySync {
         // 腿真跑过的轮次从 syncing 落到 synced/failed 的跳变；
         // 设置等单腿轮次、去重没跑的 kick 都不冒充整轮同步。
         let recordRound = diaryTrashRoundAccounts.contains(accountId)
+        if lastCombinedSyncState == .syncing, state != .syncing {
+            // 真实进度计数随轮次收尾清零，下一轮从零数；
+            // 已同步满格由状态本身画，不靠计数残留。
+            clearSyncWorkProgress(accountId: accountId)
+        }
         if lastCombinedSyncState == .syncing, state != .syncing, recordRound {
             diaryTrashRoundAccounts.remove(accountId)
             if roadKind(for: accountId) == .lan,

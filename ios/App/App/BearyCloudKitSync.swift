@@ -1835,6 +1835,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             guard hasPendingChanges() else { return }
             // 有待发即真有变化：同步条照常显正在同步。
             BearyICloudSyncActivity.noteChanges(accountId: accountId)
+            // 真实进度分母：发送前枚举待发记录集合登记；
+            // 多腿多次 sendPending 登记同一集合按 id 去重，
+            // 新入队记录登记进来分母变大、比例如实回退。
+            let pendingIds = stateLock.withLock {
+                Set(pendingSaves.keys.map { $0.recordName })
+                    .union(pendingDeletes.map { $0.recordName })
+            }
+            BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
+                $0.registerUpload(ids: pendingIds)
+            }
             try requireEncryptionKeyForPendingSaves()
             // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
             stateLock.withLock { lastSendErrors = [:] }
@@ -4307,6 +4317,16 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
         switch event {
         case .fetchedRecordZoneChanges(let changes):
+            // 真实进度计数：本批已落镜像的记录数（下载总数
+            // 引擎不报，只数已处理，不编百分比）。
+            let downloadedIds = Set(
+                changes.modifications.map { $0.record.recordID.recordName })
+                .union(changes.deletions.map { $0.recordID.recordName })
+            if !downloadedIds.isEmpty {
+                BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
+                    $0.noteDownloaded(ids: downloadedIds)
+                }
+            }
             stateLock.withLock {
                 for modification in changes.modifications {
                     guard let (kind, id) = mirrorKind(
@@ -4379,6 +4399,15 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }
             // 发送成功摘表、失败记 attempts＋退避（重启后按表
             // 恢复待发集并继续退避，不再只靠内存 pending）。
+            // 真实进度分子：服务端已确认 saved／deleted 的记录；
+            // 失败不计完成，比例停在真完成率。
+            let confirmedIds = Set(sent.savedRecords.map { $0.recordID.recordName })
+                .union(sent.deletedRecordIDs.map { $0.recordName })
+            if !confirmedIds.isEmpty {
+                BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
+                    $0.completeUpload(ids: confirmedIds)
+                }
+            }
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledSaveIds, op: .save)
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledDeleteIds, op: .delete)
             if !sent.savedRecords.isEmpty || !sent.deletedRecordIDs.isEmpty {
