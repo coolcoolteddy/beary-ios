@@ -60,3 +60,41 @@ struct TrashSyncProgress: Codable {
     var totalFetched: Int
     var seenIds: [String]
 }
+
+/// 同步真实进度（Li 2026-12-21 否决假进度与不确定态）：
+/// 只数真记录，不拿腿数／操作数凑权重。
+/// - 上传：待发记录在发送前可枚举（pendingSaves／pendingDeletes
+///   的 recordName 集合），分母是本轮登记过的待发集合，分子是
+///   服务端已确认 saved／deleted 的集合，比例是真完成率；
+///   失败不计完成，新待发登记进来分母变大、比例可回退，如实。
+/// - 下载：CKSyncEngine fetchChanges 不报总数，任何下载百分比
+///   都是编的；只数已落镜像的记录数，文案显已处理项数实时跳，
+///   不进比例分母（到达即完成同增只会把比例顶向满格，假）。
+/// 纯逻辑，单测直测。
+struct BearySyncWorkProgress: Equatable {
+    private(set) var uploadRegisteredIds: Set<String> = []
+    private(set) var uploadCompletedIds: Set<String> = []
+    private(set) var downloadedIds: Set<String> = []
+
+    /// 已处理项数：上传已确认 + 下载已落镜像（按 id 去重）。
+    var processedCount: Int { uploadCompletedIds.count + downloadedIds.count }
+
+    /// 上传真完成率；本轮没有待发登记时 nil（无分母不画比例）。
+    var uploadFraction: Double? {
+        guard !uploadRegisteredIds.isEmpty else { return nil }
+        return Double(uploadCompletedIds.count) / Double(uploadRegisteredIds.count)
+    }
+
+    mutating func registerUpload(ids: Set<String>) {
+        uploadRegisteredIds.formUnion(ids)
+    }
+
+    /// 只认已登记的 id：迟到／重复确认不虚增分子。
+    mutating func completeUpload(ids: Set<String>) {
+        uploadCompletedIds.formUnion(ids.intersection(uploadRegisteredIds))
+    }
+
+    mutating func noteDownloaded(ids: Set<String>) {
+        downloadedIds.formUnion(ids)
+    }
+}
