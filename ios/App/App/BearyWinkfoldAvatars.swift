@@ -153,6 +153,16 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return }
+        BearyIconMotion.rowPressDown(on: cell.contentView)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return }
+        BearyIconMotion.rowPressUp(on: cell.contentView)
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let group = BearyWinkfoldAvatars.groups[indexPath.section]
         guard let image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: group.slugs[indexPath.item])),

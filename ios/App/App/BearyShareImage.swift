@@ -682,6 +682,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             hintCloseButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
             hintCloseButton.translatesAutoresizingMaskIntoConstraints = false
             hintCloseButton.addTarget(self, action: #selector(hintCloseTapped), for: .touchUpInside)
+            hintCloseButton.bearyAddPressFeedback()
             hintView.addSubview(hintLabel)
             hintView.addSubview(hintCloseButton)
             NSLayoutConstraint.activate([

@@ -265,6 +265,7 @@ final class BearyEmailLoginViewController: UIViewController {
         resendButton.setTitleColor(BearyColors.deepBlueText, for: .normal)
         resendButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         resendButton.addTarget(self, action: #selector(resendButtonTapped), for: .touchUpInside)
+        resendButton.bearyAddPressFeedback()
         // polish-p3-9：命中补 44（字号视觉不变，行高随之）。
         resendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         codeStatusRow.addArrangedSubview(resendButton)
@@ -359,6 +360,7 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
         passwordToggleButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         passwordToggleButton.addTarget(self, action: #selector(passwordToggleTapped), for: .touchUpInside)
+        passwordToggleButton.bearyAddPressFeedback()
         passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(passwordToggleButton)
 
@@ -367,6 +369,7 @@ final class BearyEmailLoginViewController: UIViewController {
         changeEmailButton.setTitleColor(BearyColors.gray, for: .normal)
         changeEmailButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         changeEmailButton.addTarget(self, action: #selector(changeEmailTapped), for: .touchUpInside)
+        changeEmailButton.bearyAddPressFeedback()
         changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(changeEmailButton)
 

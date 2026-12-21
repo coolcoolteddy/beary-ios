@@ -244,6 +244,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         pillButton.titleLabel?.font = BearyDynamicType.captionFont()
         pillButton.accessibilityLabel = pillTitle
         pillButton.addTarget(self, action: #selector(sendToAgentTapped(_:)), for: .touchUpInside)
+        pillButton.bearyAddPressFeedback()
         let pillVisualHeight: CGFloat = 28
         let pillBackground = UIView()
         pillBackground.translatesAutoresizingMaskIntoConstraints = false

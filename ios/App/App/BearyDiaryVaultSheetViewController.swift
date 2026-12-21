@@ -249,6 +249,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         button.accessibilityLabel = title
         button.accessibilityHint = desc
         button.addTarget(self, action: #selector(actionRowTapped(_:)), for: .touchUpInside)
+        button.bearyAddPressFeedback()
         let titleLabel = UILabel()
         titleLabel.text = title
         titleLabel.font = BearyDynamicType.diaryBodyFont()

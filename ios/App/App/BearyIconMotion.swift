@@ -178,6 +178,8 @@ extension UIControl {
     /// 审计第 30 项：touchDragEnter 改挂 bearyPressDownVisual——同一次按压
     /// 滑出再滑入只恢复视觉按压态。（2026-11-19 震动精简：按压轻震去掉。）
     func bearyAddPressFeedback() {
+        // 工厂钮 init 已自带挂载，调用方再补挂不叠加（防双挂重启同一动画）。
+        if actions(forTarget: self, forControlEvent: .touchDown)?.contains("bearyPressDownVisual") == true { return }
         addTarget(self, action: #selector(bearyPressDownVisual), for: .touchDown)
         addTarget(self, action: #selector(bearyPressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         addTarget(self, action: #selector(bearyPressDownVisual), for: .touchDragEnter)

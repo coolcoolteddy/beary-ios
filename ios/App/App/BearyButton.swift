@@ -125,6 +125,9 @@ class BearyButton: BearyHit44Button {
         super.init(frame: .zero)
         self.applyStyle()
         self.bearyApplyUnifiedButtonRules(minimumHeight: minimumHeight ?? style.height)
+        // 按压反馈工厂自带（不再靠调用方记着补挂，漏补即无反馈）；
+        // bearyAddPressFeedback 自带防双挂，调用方旧补挂无害。
+        self.bearyAddPressFeedback()
     }
 
     required init?(coder: NSCoder) {
@@ -132,6 +135,7 @@ class BearyButton: BearyHit44Button {
         super.init(coder: coder)
         self.applyStyle()
         self.bearyApplyUnifiedButtonRules(minimumHeight: style.height)
+        self.bearyAddPressFeedback()
     }
 
     /// 快捷构造：带标题的工厂钮（标题仍可事后改 setTitle 覆盖）。

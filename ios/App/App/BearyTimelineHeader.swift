@@ -641,6 +641,7 @@ extension BearyTimelineViewController {
         tagFilterClearButton.addAction(UIAction { [weak self] _ in
             self?.setTagFilter(nil)
         }, for: .touchUpInside)
+        tagFilterClearButton.bearyAddPressFeedback()
         tagFilterBar.addSubview(tagFilterLabel)
         tagFilterBar.addSubview(tagFilterClearButton)
         NSLayoutConstraint.activate([
