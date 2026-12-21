@@ -637,8 +637,8 @@ class BearyTimelineViewController: UIViewController {
     /// 吸顶条与真实组头共用同一组件（BearyTimelineDayHeaderView），指标单源。
     let stickyHeaderView = BearyTimelineDayHeaderView(kind: .date)
     var stickyHeaderTopConstraint: NSLayoutConstraint?
-    /// 顶栏当前显隐（容器 setHeaderVisible 通知；初值与容器 headerVisible 同为显）。
-    var stickyTopBarVisible = true
+    /// 统一收起进度在本页的落位值（容器同拍写入，吸顶线按它算）。
+    var stickyChromeProgress: CGFloat = 0
     /// 刷新失败条目标显隐（setRefreshFailedBannerVisible 同步；淡出中途也按目标态让位）。
     var stickyBannerVisible = false
     // 吸顶头状态栏区底色：只盖 view 顶到安全区顶沿这一段（吸顶头自身已盖安全区下方）。

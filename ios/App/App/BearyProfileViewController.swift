@@ -1094,11 +1094,26 @@ extension BearyProfileViewController: UIScrollViewDelegate {
     /// 悬浮 +（本页无顶栏），下滑/近顶恢复。只认模块主滚动。
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === moduleScrollView else { return }
-        if let hidden = chromeScrollTracker.update(
+        if let progress = chromeScrollTracker.update(
             offsetY: scrollView.contentOffset.y,
             topInset: scrollView.adjustedContentInset.top,
-            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
-            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating,
+            currentProgress: SceneDelegate.chrome?.chromeHideProgress ?? 0) {
+            SceneDelegate.chrome?.applyChromeHideProgress(progress)
         }
+    }
+}
+
+
+// 滚动收栏吸附（2026-12-21 统一进度）：松手／减速停稳后吸附终态。
+extension BearyProfileViewController {
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard scrollView === moduleScrollView, !decelerate else { return }
+        SceneDelegate.chrome?.settleChromeHideProgress()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === moduleScrollView else { return }
+        SceneDelegate.chrome?.settleChromeHideProgress()
     }
 }

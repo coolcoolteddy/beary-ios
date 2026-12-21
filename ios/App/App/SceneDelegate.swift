@@ -748,6 +748,10 @@ final class BearyChromeViewController: UIViewController {
     /// 调用点：viewDidLayoutSubviews 布局纠正与开发者横幅开关；切页时只准备入场页，
     /// 见 applyHeaderTopInsetForPage；各页懒建初值同样走各自恒定态。
     var headerVisible = true
+    /// 统一收起进度（2026-12-21 根本修法）：0=栏全显、1=全收，
+    /// 滚动逐帧驱动，顶栏／吸顶条／横幅／缝线／底栏同认此值，
+    /// 落位见 BearyChromeTopBar.applyChromeHideProgress。
+    var chromeHideProgress: CGFloat = 0
     /// 底栏显隐态（setBarsVisible 写）：底栏 transform 拼抽屉 X 位移＋
     /// 收起 Y 下移时读它，与 headerVisible 同口径，免得两处直写互相盖掉。
     var barsVisible = true
@@ -1230,9 +1234,9 @@ final class BearyChromeViewController: UIViewController {
         if let heightConstraint = topHeightConstraint {
             let corrected = view.safeAreaInsets.top + 60 + topGlassTopOvershoot
             if heightConstraint.constant != corrected { heightConstraint.constant = corrected }
-            if !headerVisible {
-                topGlass.transform = CGAffineTransform(translationX: 0, y: -corrected)
-            }
+            // 收起位移认统一进度（只走 60pt 行程），安全区变化后
+            // 按当前进度重落位，不再整高上移。
+            topGlass.transform = chromeTopBarTransform()
         }
         // 开发者模式横幅：安全区顶变了（旋转/分屏），位置跟变。
         updateDevBannerPosition()
