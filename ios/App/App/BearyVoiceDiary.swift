@@ -47,7 +47,7 @@ enum BearyVoiceStore {
               let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: dir)
         }
         return dir
     }

@@ -1966,8 +1966,7 @@ enum BearyDiaryImport {
             guard budget.reserveEntries(totalEntries) else { return nil }
             let tempDirectory = BearyPaths.temporary
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
-            guard (try? FileManager.default.createDirectory(
-                at: tempDirectory, withIntermediateDirectories: true)) != nil else {
+            guard (try? FileManager.ensureDirectory(at: tempDirectory)) != nil else {
                 // 临时目录建不出来（多半空间不足）：置不完整标记，
                 // 调用方明说，不与未识别格式混为一谈。
                 budget.markIncomplete()

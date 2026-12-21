@@ -23,7 +23,7 @@ enum BearyDraftImageStore {
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: dir)
         }
         // D1：备份完整草稿——图片目录不再排除备份，文字与图片整份草稿都可备份。
         return dir

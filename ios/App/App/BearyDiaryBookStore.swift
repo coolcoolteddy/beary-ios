@@ -128,7 +128,7 @@ enum BearyDiaryBookStore {
         let fileName = bookId + ".jpg"
         let url = dir.appendingPathComponent(fileName)
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: dir)
             try data.writeAtomically(to: url)
         } catch {
             return nil
@@ -178,7 +178,7 @@ enum BearyDiaryBookStore {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil
         }) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
         } catch {
             return false
@@ -267,7 +267,7 @@ enum BearyDiaryBookStore {
                 if FileManager.default.fileExists(atPath: sourceFile.path),
                    !FileManager.default.fileExists(atPath: destination.path) {
                     do {
-                        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                        try FileManager.ensureDirectory(at: targetDir)
                         try FileManager.default.copyItem(at: sourceFile, to: destination)
                     } catch { return false }
                 }
@@ -329,7 +329,7 @@ enum BearyDiaryBookStore {
             if FileManager.default.fileExists(atPath: destination.path) { continue }
             guard FileManager.default.fileExists(atPath: sourceURL.path) else { continue }
             do {
-                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetDir)
                 try FileManager.default.copyItem(at: sourceURL, to: destination)
             } catch {
                 return false

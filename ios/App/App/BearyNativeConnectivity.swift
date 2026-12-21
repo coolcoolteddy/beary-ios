@@ -199,7 +199,7 @@ enum BearyOfflineOutbox {
     private static func fileURL(accountId: Int) -> URL? {
         guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
-            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: base)
         }
         return base.appendingPathComponent("beary_offline_outbox_\(accountId).json")
     }

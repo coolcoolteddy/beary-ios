@@ -229,8 +229,7 @@ enum BearyStoreSchema {
             return (try? data.writeAtomically(to: fallback)) != nil
         }
         do {
-            try FileManager.default.createDirectory(
-                at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: target.deletingLastPathComponent())
             try data.writeAtomically(to: target)
             return true
         } catch {

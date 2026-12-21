@@ -91,7 +91,7 @@ enum BearyTimelineCache {
             guard capturedGeneration == generation(for: bucket) else { return }
             guard let url = fileURL(bucket: bucket) else { return }
             guard let data = try? JSONEncoder().encode(snap) else { return }
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try? data.writeAtomically(to: url)
         }
     }

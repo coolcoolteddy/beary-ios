@@ -61,7 +61,7 @@ enum BearySyncStateStore {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(state, encoder: sharedEncoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch {
@@ -717,7 +717,7 @@ enum BearyEntrySyncStore {
         guard let data = BearyStoreSchema.encodeArray(entries, encoder: BearyJSON.encoder) else { return false }
         let url = dir.appendingPathComponent("\(dayKey).json")
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: dir)
             try data.writeAtomically(to: url)
             return true
         } catch {
@@ -828,7 +828,7 @@ enum BearyEntrySyncStore {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch {
@@ -932,7 +932,7 @@ enum BearyEntrySyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(
                 ArchiveRevision(revision: next), encoder: sharedPlainEncoder) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
         do {
             try data.writeAtomically(to: url)
         } catch {
@@ -999,7 +999,7 @@ enum BearyEntrySyncStore {
         // 旧 staging 是上次中断的残留，先清掉。
         try? FileManager.default.removeItem(at: staging)
         do {
-            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: staging)
         } catch {
             removeCompletion(accountId: accountId)
             return false
@@ -1960,7 +1960,7 @@ enum BearyEntrySyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch { return false }
@@ -2021,7 +2021,7 @@ enum BearyEntrySyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch { return false }
@@ -2556,7 +2556,7 @@ enum BearyEntrySyncStore {
             let destination = targetDir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: destination.path) { continue }
             do {
-                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetDir)
                 try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
             } catch {
                 ok = false
@@ -2898,7 +2898,7 @@ enum BearyEntrySyncStore {
                 }
             }
             do {
-                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetDir)
                 try FileManager.default.copyItem(at: source, to: destination)
             } catch { ok = false }
         }
@@ -2916,7 +2916,7 @@ enum BearyEntrySyncStore {
             let destination = targetDir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: destination.path) { continue }
             do {
-                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetDir)
                 try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
             } catch { ok = false }
         }
@@ -3056,7 +3056,7 @@ enum BearyEntrySyncStore {
             let source = base.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: source.path) else { continue }
             do {
-                try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: backupDir)
                 try FileManager.default.moveItem(at: source, to: backupDir.appendingPathComponent(name))
                 movedAny = true
             } catch {
@@ -3069,7 +3069,7 @@ enum BearyEntrySyncStore {
         if let existing = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
             for name in existing where prefixes.contains(where: { name.hasPrefix($0) }) {
                 do {
-                    try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+                    try FileManager.ensureDirectory(at: backupDir)
                     try FileManager.default.moveItem(
                         at: base.appendingPathComponent(name),
                         to: backupDir.appendingPathComponent(name))
@@ -3158,7 +3158,7 @@ enum BearySyncConflictSnapshotStore {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(snapshots, encoder: BearyJSON.encoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch {
@@ -3284,7 +3284,7 @@ enum BearySyncConflictSnapshotStore {
                 continue
             }
             do {
-                try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetURL.deletingLastPathComponent())
                 try encoded.writeAtomically(to: targetURL)
             } catch {
                 ok = false
@@ -3334,8 +3334,7 @@ enum BearySyncConflictSnapshotStore {
                 continue
             }
             do {
-                try FileManager.default.createDirectory(
-                    at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.ensureDirectory(at: targetURL.deletingLastPathComponent())
                 try encoded.writeAtomically(to: targetURL)
             } catch {
                 ok = false
@@ -3509,7 +3508,7 @@ enum BearyTrashSyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(items, encoder: BearyJSON.encoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
         } catch {
             return false
@@ -3532,7 +3531,7 @@ enum BearyTrashSyncStore {
         let dir = url.deletingLastPathComponent()
         let tmpURL = dir.appendingPathComponent("trash.json.tmp.\(UUID().uuidString)")
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: dir)
             try data.writeAtomically(to: tmpURL)
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
@@ -3726,7 +3725,7 @@ enum BearyTrashSyncStore {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
             return true
         } catch { return false }

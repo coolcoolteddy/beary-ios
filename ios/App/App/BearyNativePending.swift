@@ -15,7 +15,7 @@ private enum BearyInflightPersistIO {
     static func fileURL(name: String, accountId: Int) -> URL? {
         guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
-            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: base)
         }
         return base.appendingPathComponent("\(name)_\(accountId).json")
     }

@@ -10,7 +10,7 @@ extension BearyDraftStore {
         guard !entryId.isEmpty else { return nil } // 单桶：检查点恒 -1
         guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
-            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+            try? FileManager.ensureDirectory(at: base)
         }
         let safeEntryId = entryId.sanitizedFileStem(replacingWith: "-")
         let fileName = "beary_edit_checkpoint_-1_\(safeEntryId).json"

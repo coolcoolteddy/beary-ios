@@ -1054,7 +1054,7 @@ enum BearyProfileAssetsStore {
         let base = BearyPaths.appSupport
             ?? BearyPaths.temporary
         let dir = base.appendingPathComponent("profile-assets", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.ensureDirectory(at: dir)
         return dir
     }
 

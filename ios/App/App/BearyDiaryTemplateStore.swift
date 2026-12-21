@@ -57,7 +57,7 @@ enum BearyDiaryTemplateStore {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil
         }) else { return false }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
         } catch {
             return false
