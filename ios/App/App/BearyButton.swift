@@ -611,7 +611,7 @@ final class BearyPillSegmentedControl: UIView {
         stack.alignment = .fill
         stack.distribution = .fillEqually
         for (index, title) in titles.enumerated() {
-            let button = UIButton(type: .custom)
+            let button = BearyHit44Button(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.setTitle(title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()

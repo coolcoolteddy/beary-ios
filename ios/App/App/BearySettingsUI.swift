@@ -22,7 +22,7 @@ enum BearySwitchStyle {
 /// 两处内联同形的开关行也由此出（`makeSwitchRow`）。
 /// 卡片体形以主设置页为准（surface1 底、cornerRadius single、
 /// 标题 16／-8、行间 1pt divider 分隔（左缩进 49）、行 wrap 内边距 14／16）；
-/// 子页版与之一致，只是不做覆盖按钮重钉（见 `repinCoverButtons`）。
+/// 子页版与之一致，覆盖按钮同样重钉含留白（见 `repinCoverButtons`）。
 enum BearySettingsUI {
 
     // MARK: - 标签
@@ -121,8 +121,8 @@ enum BearySettingsUI {
     /// 一并返回行间分隔线：separators[i] 位于 wrappers[i] 与 wrappers[i + 1] 之间；
     /// 隐藏第 i（i > 0）行时须连同其前分隔线 separators[i - 1] 一并藏，否则留 stray 线
     /// （第十一轮审计 1：通知提示行与开发者模式行只藏 row，残留 wrap 内边距与分隔线）。
-    /// - Parameter repinCoverButtons: 主设置页行为（默认 true）：可点行的覆盖按钮改钉
-    ///   外层 wrap 四边；设置子页此前无此逻辑，传 false 保持原样。
+    /// - Parameter repinCoverButtons: 默认 true：可点行的覆盖按钮改钉外层
+    ///   wrap 四边（含留白）；传 false 的调用方（如导入映射行自挂手势）保持原样。
     static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
         let card = makeCardView()
         let stack = UIStackView()

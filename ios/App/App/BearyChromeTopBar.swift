@@ -1327,7 +1327,7 @@ extension BearyChromeViewController {
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
 
-        let enterButton = UIButton(type: .system)
+        let enterButton = BearyHit44Button(type: .system)
         enterButton.setTitle(NSLocalizedString("devmode.enter", comment: ""), for: .normal)
         enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -1360,8 +1360,9 @@ extension BearyChromeViewController {
             label.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.sm),
             enterButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             enterButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
-            enterButton.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.xs),
-            enterButton.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.xs),
+            enterButton.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor),
+            enterButton.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor),
+            enterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             closeButton.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -8),
             closeButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 36),

@@ -412,6 +412,7 @@ final class BearyArchivedViewController: UIViewController {
         // 点在「移出暗格」钮上时由按钮自己处理，行手势不重复开详情。
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        rowView.bearyAddRowPressFeedback()
         // 读屏整行一停：双击开详情（accessibilityActivate），移出暗格走自定义操作；
         // 行内摘要／meta／按钮不再单独停靠，标签带篇名＋日期。
         rowView.isAccessibilityElement = true

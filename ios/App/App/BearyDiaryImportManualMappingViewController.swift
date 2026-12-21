@@ -174,6 +174,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         for (index, wrap) in grouped.wrappers.enumerated() {
             let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
             wrap.addGestureRecognizer(tap)
+            wrap.bearyAddRowPressFeedback()
             wrap.tag = index
         }
 
