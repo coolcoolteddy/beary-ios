@@ -22,15 +22,60 @@ enum BearySearchSnippet {
     static func snippet(for text: String, query: String,
                         limit: Int = maxLength,
                         context: Int = contextBeforeHit) -> String {
-        let collapsed = collapseWhitespace(text)
-        guard !collapsed.isEmpty else { return "" }
+        // 只对命中附近窗口算（2026-12-21 搜索卡死）：先在原文找命中，
+        // 只切窗口折叠空白/分可见单元，不再逐行全文折叠+全文切片。
+        // 窗口按可见字预算放大取（记号 raw 长、只算 1 可见字，留足
+        // 余量），窗口边缘的半截记号离命中远超窗口预算、进不了摘要。
         let trimmedQuery = query.trimmed
-        guard !trimmedQuery.isEmpty else { return prefixSnippet(collapsed, maxLength: limit) }
-        guard let hitRange = firstHitRange(in: collapsed, query: trimmedQuery) else {
-            return prefixSnippet(collapsed, maxLength: limit)
+        guard !trimmedQuery.isEmpty,
+              let hitRange = firstHitRange(in: text, query: trimmedQuery) else {
+            return prefixSnippet(text, maxLength: limit)
         }
-        return windowSnippet(collapsed, hitRange: hitRange,
-                             maxLength: limit, contextBeforeHit: context)
+        let window = windowSlice(of: text, around: hitRange, limit: limit, context: context)
+        let collapsed = collapseWhitespace(window.text)
+        guard !collapsed.isEmpty else { return "" }
+        guard let collapsedHit = firstHitRange(in: collapsed, query: trimmedQuery) else {
+            // 命中在原文靠分词定位、窗口折叠后仍找不到（极端空白形态）：
+            // 退到窗口前缀，不回退全文处理。
+            return prefixSnippet(window.text, maxLength: limit)
+        }
+        return windowSnippet(collapsed, hitRange: collapsedHit,
+                             maxLength: limit, contextBeforeHit: context,
+                             hasLeadingText: window.hasLeadingText,
+                             hasTrailingText: window.hasTrailingText)
+    }
+
+    /// 命中附近的原文窗口：左取 context、右取 limit 个可见字的
+    /// 放大预算（每可见字按 24 raw 字留记号余量），并报窗口外
+    /// 是否还有正文（省略号口径与全文版一致）。
+    private static func windowSlice(of text: String, around hitRange: Range<String.Index>,
+                                    limit: Int, context: Int)
+        -> (text: String, hasLeadingText: Bool, hasTrailingText: Bool) {
+        let leftBudget = context * 24 + 64
+        let rightBudget = limit * 24 + 64
+        var start = text.index(hitRange.lowerBound, offsetBy: -leftBudget,
+                               limitedBy: text.startIndex) ?? text.startIndex
+        var end = text.index(hitRange.upperBound, offsetBy: rightBudget,
+                             limitedBy: text.endIndex) ?? text.endIndex
+        // 窗口边缘切在记号中间时向外扩到记号边界：正文大段空白
+        // 折叠后窗口单元很少，半截记号也可能进摘要，不留半截原文。
+        if start > text.startIndex {
+            let lookback = text.index(start, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+            if let bracket = text[lookback..<start].lastIndex(of: "["),
+               !text[bracket..<start].contains("]"),
+               !text[bracket..<start].contains(where: { $0.isWhitespace }) {
+                start = bracket
+            }
+        }
+        if end < text.endIndex {
+            let lookahead = text.index(end, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex
+            if let bracket = text[end..<lookahead].firstIndex(of: "]"),
+               !text[end..<bracket].contains("["),
+               !text[end..<bracket].contains(where: { $0.isWhitespace }) {
+                end = text.index(after: bracket)
+            }
+        }
+        return (String(text[start..<end]), start > text.startIndex, end < text.endIndex)
     }
 
     // MARK: - 内部
@@ -59,14 +104,30 @@ enum BearySearchSnippet {
         return earliest
     }
 
+    /// 前缀摘要只切头部窗口（maxLength 可见字的放大预算）折叠/切片，
+    /// 不全文处理；窗口外还有正文时补省略号。
     private static func prefixSnippet(_ text: String, maxLength: Int) -> String {
-        let units = visibleUnits(in: text)
-        guard units.count > maxLength else { return text }
-        return units.prefix(maxLength).map { String(text[$0]) }.joined() + "…"
+        let headEnd = text.index(text.startIndex, offsetBy: maxLength * 24 + 64,
+                                 limitedBy: text.endIndex) ?? text.endIndex
+        let hasMore = headEnd < text.endIndex
+        var head = String(text[..<headEnd])
+        if hasMore {
+            // 头部窗口尾部可能切在记号中间：去掉半截，不露原文。
+            head = BearyInlineToken.stripTrailingPartial(head)
+        }
+        let collapsed = collapseWhitespace(head)
+        guard !collapsed.isEmpty else { return "" }
+        let units = visibleUnits(in: collapsed)
+        guard units.count > maxLength else {
+            return hasMore ? collapsed + "…" : collapsed
+        }
+        return units.prefix(maxLength).map { String(collapsed[$0]) }.joined() + "…"
     }
 
     private static func windowSnippet(_ text: String, hitRange: Range<String.Index>,
-                                      maxLength: Int, contextBeforeHit: Int) -> String {
+                                      maxLength: Int, contextBeforeHit: Int,
+                                      hasLeadingText: Bool = false,
+                                      hasTrailingText: Bool = false) -> String {
         let units = visibleUnits(in: text)
         // 命中词所在的可见单元；命中词落在记号里时命中单元即该记号本身。
         let hitUnit = units.firstIndex(where: { $0.contains(hitRange.lowerBound) }) ?? 0
@@ -83,10 +144,11 @@ enum BearySearchSnippet {
             endUnit = startUnit + maxLength
         }
         var result = units[startUnit..<endUnit].map { String(text[$0]) }.joined()
-        if startUnit > 0 {
+        // 窗口外还有正文同样补省略号（窗口版与全文版口径一致）。
+        if startUnit > 0 || hasLeadingText {
             result = "…" + result
         }
-        if endUnit < units.count {
+        if endUnit < units.count || hasTrailingText {
             result += "…"
         }
         return result

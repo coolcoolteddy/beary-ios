@@ -10,7 +10,10 @@ extension BearySearchViewController {
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
         searchSeq += 1
         let seq = searchSeq
-        // S10：旧回包由序号守卫丢弃（本地 FTS 无在途任务可取消）。
+        // 可取消（2026-12-21 搜索卡死）：新一轮作废旧轮，旧轮在
+        // 索引串行队列里排到即返回、重活中途过期即停，不再排队跑完；
+        // searchSeq 仍作回包第二道守卫。
+        let generation = BearyMineSearchIndex.shared.beginSearch()
         // sweep32-2：新一轮搜索作废上一批的翻页态与在途翻页请求。
         resetSearchPagination()
         if trimmed.isEmpty {
@@ -30,9 +33,9 @@ extension BearySearchViewController {
             showLoadingState()
         }
         // 本地优先：只搜本机 FTS（BearyMineSearchIndex），不再发服务端搜索。
-        // 后台算、回主线程交结果；旧轮回包凭 searchSeq 丢弃。
+        // 后台算、回主线程交结果；旧轮凭轮次取消、回包凭 searchSeq 丢弃。
         DispatchQueue.global(qos: .userInitiated).async {
-            let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed)
+            let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed, generation: generation)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 if seq != self.searchSeq { return }

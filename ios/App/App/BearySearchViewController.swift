@@ -365,6 +365,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 网页 closeSearch 口径：清防抖计时、序号 +1 使在途请求回包失效。
         searchDebouncer.cancel()
         searchSeq += 1
+        // 索引侧旧轮一并作废，离页后不再占串行队列跑重活。
+        BearyMineSearchIndex.shared.cancelSearches()
         // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
         // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 离页时在途翻页被取消：记一笔，回来时按原游标续跑（见 viewDidAppear）。
