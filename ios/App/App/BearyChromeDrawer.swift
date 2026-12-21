@@ -59,8 +59,18 @@ extension BearyChromeViewController {
     /// 每次布局（applyChromeContentTransforms，右栏嵌／摘后
     /// 布局拍即刷新，不依赖内嵌侧另行通知）。
     func refreshSplitDivider() {
+        // 右栏空态从简（2026-12-21 第16项）：分栏、时间线页、
+        // 右栏无详情/编辑器时一行字；搜索/回顾占右栏时不显。
+        let rightPageShowing = currentPage == .search || currentPage == .me
+        splitEmptyLabel?.isHidden = !(splitActive
+            && currentPage == .timeline
+            && splitDetailVC == nil && splitComposerVC == nil)
         guard let divider = splitDividerView else { return }
-        let hasSplitContent = splitDetailVC != nil || splitComposerVC != nil
+        let hasSplitContent = (splitDetailVC != nil
+                && splitDetailVC?.view.isHidden == false)
+            || (splitComposerVC != nil
+                && splitComposerVC?.view.isHidden == false)
+            || rightPageShowing
         divider.isHidden = !(splitActive && hasSplitContent) || drawerSlideProgress >= 1
         divider.alpha = 1 - drawerSlideProgress
     }
@@ -163,6 +173,7 @@ extension BearyChromeViewController {
         // 两栏分界线随内容同位移（抽屉推开时线跟着内容走，
         // 不留在左栏右缘切抽屉）；显隐／alpha 同拍刷新。
         splitDividerView?.transform = CGAffineTransform(translationX: dx, y: 0)
+        splitEmptyLabel?.transform = CGAffineTransform(translationX: dx, y: 0)
         refreshSplitDivider()
         updateDrawerHomeShadow(offsetX: dx)
     }

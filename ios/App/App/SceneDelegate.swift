@@ -974,6 +974,12 @@ final class BearyChromeViewController: UIViewController {
     /// 关闭经各自 onCloseRequest 回容器摘除，见 BearyChromeEntry）。
     var splitDetailVC: BearyDetailViewController?
     var splitComposerVC: BearyComposerViewController?
+    /// 右栏详情／编辑器内嵌时的来源页（2026-12-21 第16项）：
+    /// 搜索／回顾也进右栏后，park 只藏、回来源页才恢复，
+    /// 不在别的右栏页上突然盖回来。
+    var splitPaneOriginPage: ContainerPage?
+    /// 右栏空态一行字（分栏且右栏无内容时显，从简）。
+    var splitEmptyLabel: UILabel?
     /// 左右栏分界线（贴左栏右缘；显隐见 refreshSplitDivider）。
     var splitDividerView: UIView?
     /// chrome 层分栏约束对登记表（2026-12-20 分栏收口）：顶栏实色层／
@@ -1330,41 +1336,26 @@ final class BearyChromeViewController: UIViewController {
     /// 尺寸、底距、显隐与位移口径不动。
     func updateDesktopLayout() {
         let wantDesktop = isDesktopLayout()
-        // 两栏只在时间线页（左时间线、右详情/编辑器）。编辑器不再
-        // 硬撑分栏无下限（P1-7）：变窄后右栏去向交
+        // 两栏在时间线／搜索／回顾页（2026-12-21 第16项）：
+        // 左时间线常驻 380，右栏放详情/编辑器，或搜索/回顾页
+        // 本身（内容列 600 居中于右区，600 仍是内容上限）。
+        // 编辑器不再硬撑分栏无下限（P1-7）：变窄后右栏去向交
         // reconcileSplitPaneAfterLayoutChange 升 modal 保活。
-        let wantSplit = BearyDesktop.isSplitLayout(view.bounds.width) && currentPage == .timeline
+        let wantSplit = BearyDesktop.isSplitLayout(view.bounds.width)
+            && (currentPage == .timeline || currentPage == .search
+                || currentPage == .me)
         if wantDesktop == desktopActive && wantSplit == splitActive {
-            // 分栏态没变但右栏内容可能刚嵌／刚摘，分界线显隐仍要跟；
-            // 右栏去向同样复核（变窄后 splitActive 已 false 的拍）。
+            // 分栏态没变但页可能刚懒建（搜索/回顾首开时分栏
+            // 已开），列约束仍要按当前态落位；右栏内容刚嵌／
+            // 刚摘时分界线显隐与右栏去向同样复核。
+            applyPageColumns(wantDesktop: wantDesktop, wantSplit: wantSplit)
             refreshSplitDivider()
             reconcileSplitPaneAfterLayoutChange()
             return
         }
         desktopActive = wantDesktop
         splitActive = wantSplit
-        // 各页桌面式列锁 600 宽居中，iPhone 式回全宽（首页已删，feed 列锚随之取消）。
-        // 分栏时时间线页改左栏定宽 380 贴左缘，其余页口径不变。
-        for (page, column) in pageColumns {
-            if wantSplit && page == .timeline {
-                column.trailing.isActive = false
-                column.centerX.isActive = false
-                column.colWidth.constant = BearyDesktop.splitListWidth
-                column.leading.isActive = true
-                column.colWidth.isActive = true
-            } else if wantDesktop {
-                column.leading.isActive = false
-                column.trailing.isActive = false
-                column.colWidth.constant = BearyDesktop.columnWidth
-                column.colWidth.isActive = true
-                column.centerX.isActive = true
-            } else {
-                column.colWidth.isActive = false
-                column.centerX.isActive = false
-                column.leading.isActive = true
-                column.trailing.isActive = true
-            }
-        }
+        applyPageColumns(wantDesktop: wantDesktop, wantSplit: wantSplit)
         // 分栏收起（变窄/切页）右栏不销毁（P1-7）：切页藏起保活、
         // 变窄升 modal，唯一裁决在 reconcileSplitPaneAfterLayoutChange。
         // chrome 各层（顶栏实色层／栈／底栏／模糊垫／缝线／横幅）
@@ -1383,6 +1374,40 @@ final class BearyChromeViewController: UIViewController {
             composeFabColumnTrailingConstraint?.isActive = true
         } else {
             composeFabEdgeTrailingConstraint?.isActive = true
+        }
+    }
+
+    /// 页列约束落位（幂等）：桌面式 600 居中、iPhone 式全宽；
+    /// 分栏时时间线左栏 380，搜索/回顾 600 居中于右区
+    /// （中心偏移左栏半宽，600 仍是内容上限）。
+    func applyPageColumns(wantDesktop: Bool, wantSplit: Bool) {
+        // 分栏开关时左时间线显隐跟随：进分栏（搜索/回顾页
+        // 变宽）亮出左栏，出分栏（变窄）藏回，免得压在整页下。
+        if currentPage == .search || currentPage == .me {
+            timelineVC?.view.isHidden = !wantSplit
+        }
+        for (page, column) in pageColumns {
+            if wantSplit && page == .timeline {
+                column.trailing.isActive = false
+                column.centerX.isActive = false
+                column.colWidth.constant = BearyDesktop.splitListWidth
+                column.leading.isActive = true
+                column.colWidth.isActive = true
+            } else if wantDesktop {
+                column.leading.isActive = false
+                column.trailing.isActive = false
+                column.colWidth.constant = BearyDesktop.columnWidth
+                column.colWidth.isActive = true
+                column.centerX.constant = (wantSplit
+                    && (page == .search || page == .me))
+                    ? BearyDesktop.splitListWidth / 2 : 0
+                column.centerX.isActive = true
+            } else {
+                column.colWidth.isActive = false
+                column.centerX.isActive = false
+                column.leading.isActive = true
+                column.trailing.isActive = true
+            }
         }
     }
 

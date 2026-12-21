@@ -275,6 +275,7 @@ extension BearyChromeViewController {
     /// 600 内容列逻辑按右栏宽（≥821）自动居中，不另定宽。
     /// 栏层（顶栏/底栏/＋/分界线）保持在上，右栏内容不盖左栏 chrome。
     func embedInSplitPane(_ vc: UIViewController) {
+        splitPaneOriginPage = currentPage
         addChild(vc)
         vc.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(vc.view)
@@ -300,6 +301,7 @@ extension BearyChromeViewController {
     func closeSplitDetail() {
         guard let detail = splitDetailVC else { return }
         splitDetailVC = nil
+        if splitComposerVC == nil { splitPaneOriginPage = nil }
         detail.onCloseRequest = nil
         removeFromSplitPane(detail)
         if let entryId = detail.entry.id, !entryId.isEmpty {
@@ -311,6 +313,7 @@ extension BearyChromeViewController {
     func closeSplitComposer() {
         guard let composer = splitComposerVC else { return }
         splitComposerVC = nil
+        splitPaneOriginPage = nil
         composer.onCloseRequest = nil
         removeFromSplitPane(composer)
         updateDesktopLayout()
@@ -341,7 +344,7 @@ extension BearyChromeViewController {
     /// 保活的详情／编辑器升为全屏 modal（内容不丢），而不是静默
     /// 销毁或留一块隐藏的 child 压在单栏下面。showPage 切页后调。
     func restoreSplitPaneOnTimelineReturn() {
-        guard currentPage == .timeline else { return }
+        guard currentPage == splitPaneOriginPage else { return }
         if splitActive {
             splitDetailVC?.view.isHidden = false
             splitComposerVC?.view.isHidden = false
@@ -359,7 +362,7 @@ extension BearyChromeViewController {
     /// 幂等：无右栏、或已在目标态时重复调无副作用。
     func reconcileSplitPaneAfterLayoutChange() {
         guard splitDetailVC != nil || splitComposerVC != nil else { return }
-        if currentPage != .timeline {
+        if currentPage != splitPaneOriginPage {
             parkSplitPane()
         } else if splitActive {
             splitDetailVC?.view.isHidden = false

@@ -257,14 +257,21 @@ extension BearyChromeViewController {
         // 期间右栏详情还压在入场页上；回时间线在下方
         // updateDesktopLayout 后 restore。编辑器切页已在入口拦截，
         // 这里实际藏的是详情（编辑器为兜底）。
-        if page != .timeline {
+        if page != splitPaneOriginPage {
             parkSplitPane()
         }
         // 淡入复加（Li 拍板）：先记下离场页视图，暂不立即隐藏，下方与入场页做
         // 交叉淡入；减动效时仍走旧的即时显隐。M4 删的是整页滑动，2026-12-15
         // 预览④在此基础上加方向性轻位移（见下方 tabShift），不恢复整页滑。
+        // 分栏下时间线是左栏常驻页：切到搜索/回顾（右栏）
+        // 不隐藏、不淡出时间线；其余切页口径不变。
+        let splitKeepsTimeline = BearyDesktop.isSplitLayout(view.bounds.width)
+            && previousPage == .timeline
+            && (page == .search || page == .me)
         let outgoingView: UIView?
-        if let prev = currentPage {
+        if splitKeepsTimeline {
+            outgoingView = nil
+        } else if let prev = currentPage {
             outgoingView = pageView(for: prev).view
         } else {
             outgoingView = nil
@@ -443,7 +450,8 @@ extension BearyChromeViewController {
         // setHeaderVisible 的高度动效（减动效时内部直达）；页的淡入＋轻位移
         // 见上方段（不含 M4 的整页滑动）。顶栏／底栏显隐动画与页位移同为
         // normal 档、并行不叠加：栏本身不移，抽屉钮淡入在 updateTabSelection。
-        setHeaderVisible(page == .timeline, animated: true)
+        // 分栏时顶栏归左栏，搜索/回顾进右栏也保留。
+        setHeaderVisible(page == .timeline || splitActive, animated: true)
         // E 批搜索藏栏（Li 2026-10-24 拍板：搜索页打开时 bnav 藏）：
         // 容器切页只改 isHidden、不触发子页 appearance 回调，故藏/恢复只能落
         // 在唯一切页点 showPage，不走 SearchVC 生命周期（详情/登录等模态盖在
@@ -451,7 +459,7 @@ extension BearyChromeViewController {
         // 只认“进搜索 / 离搜索”两次变迁：他页之间切页不碰栏（首页滚动藏栏、
         // 时间线/个人主页/消息的原口径保持原样）。setBarsVisible 内 header
         // 与上面一行同值收敛，无额外 header 变化。
-        if page == .search {
+        if page == .search && !splitActive {
             setBarsVisible(false, animated: true)
         } else if previousPage == .search {
             setBarsVisible(true, animated: true)
@@ -459,7 +467,7 @@ extension BearyChromeViewController {
         // A1-3：滚隐后跳页时恢复栏可见态——此前 showPage 只在离搜索时恢复底栏，
         // 其他页滚隐（setChromeHidden(true)）后跳页，底栏会一直藏着。
         // 搜索页本身仍走上方的隐藏分支；离搜索时已用 animated:false 恢复，不重复调。
-        if page != .search && previousPage != .search {
+        if (page != .search || splitActive) && previousPage != .search {
             setBarsVisible(true, animated: true)
         }
     }
@@ -776,7 +784,7 @@ extension BearyChromeViewController {
             guard let self = self else { return }
             if reveal {
                 self.timelineVC?.view.isHidden = false
-            } else if self.currentPage == .search {
+            } else if self.currentPage == .search && !self.splitActive {
                 self.timelineVC?.view.isHidden = true
             }
         }
