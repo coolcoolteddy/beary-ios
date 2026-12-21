@@ -408,7 +408,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             return engine
         }
         if let engine {
-            Task { await engine.cancelOperations() }
+            // stop() 会在 CKSyncEngine delegate 回调里被调（账号变更／
+            // 删区事件）；普通 Task 继承回调的串行执行器，
+            // cancelOperations 仍算递归、触发 CloudKit 断言闪退
+            // （151 真机日志）。detached 切断继承，取消在回调外跑。
+            Task.detached { await engine.cancelOperations() }
         }
     }
 
