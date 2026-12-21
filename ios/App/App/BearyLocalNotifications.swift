@@ -647,7 +647,15 @@ final class BearyLocalNotifications: NSObject {
                 guard !Entry.sampleEntryIds.contains(item.id),
                       !item.isVaulted,
                       let deletedAt = item.deletedAt else { continue }
-                let deletedDate = Date(millisecondsSince1970: deletedAt)
+                // D24：未来删除时间按现在计，提醒不推到远未来；
+                // 先粘性钳制，起点至多滑容差一天不无限滑。
+                let clampedDeletedAt = BearyClockClamp.clampMs(
+                    Int64(deletedAt), kind: "trash", id: item.id,
+                    field: "deletedAt")
+                let startMs = BearyClockClamp.retentionStartMs(
+                    deletedAtMs: clampedDeletedAt,
+                    nowMs: Int64(now.timeIntervalSince1970 * 1000))
+                let deletedDate = Date(millisecondsSince1970: Int(startMs))
                 guard let expiryDate = localCalendar.date(byAdding: .day, value: trashRetentionDays, to: deletedDate),
                       let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
                 let fireParts = localCalendar.dateComponents([.year, .month, .day], from: fireDay)

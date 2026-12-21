@@ -62,6 +62,268 @@ enum BearySyncTransportKind {
     case local
 }
 
+// MARK: - 设备时钟快一年防护（D24，Li 2026-12-20 批准轻量版）
+
+/// 入库时间戳钳制：对端／导入数据的时间戳超过本机时间＋容差时，
+/// 钳到本机时间＋容差再进合并，合并算法本身一字不动——快一年
+/// 的设备不再在 LWW 里永久胜出，容差过后本机正常编辑即可胜出。
+///
+/// 容差取 24 小时：绝对毫秒时间戳不受时区影响，正常 NTP 偏差
+/// 只有秒级；24 小时盖住手动把时钟设成另一时区墙钟、日期型
+/// 导入跨日界、以及明天日期的日记，代价是快时钟版本最多多
+/// 胜一天。容差再大（数天）会让快几天设备继续压本机编辑，
+/// 再小（分钟级）会把跨时区日期型导入误钳到今天。
+///
+/// 原始值记在本机 UserDefaults 侧表（kind＋id＋field →
+/// [原始值, 钳后值]），不进同步载荷、不改 CloudKit schema。
+/// 同一原始值再次入库（iCloud 镜像每轮重读、LAN 重交换）回
+/// 首次钳后值，不随每轮 now 往前滑——否则钳后值永远是
+/// now＋容差，本机编辑永远追不上。侧表上限 2048 条，超限
+/// 淘汰钳后值最旧的；被淘汰的未来记录再入库会重新钳一次，
+/// 只影响极端量级下的收敛速度，不丢内容。
+enum BearyClockClamp {
+
+    /// 容差毫秒（24 小时，理由见类型注释）。
+    static let toleranceMs: Int64 = 24 * 60 * 60 * 1000
+
+    private static let tableKey = "beary.clockClamp.originals.v1"
+    private static let maxRecorded = 2048
+    private static let lock = NSLock()
+    private static var cachedTable: [String: [String]]?
+
+    static func nowMs() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    /// 钳一个毫秒时间戳。nowMs 可注入供单测；生产取本机时间。
+    static func clampMs(_ ms: Int64, kind: String, id: String,
+                        field: String, nowMs: Int64? = nil) -> Int64 {
+        let now = nowMs ?? Self.nowMs()
+        let cap = now > Int64.max - toleranceMs
+            ? Int64.max : now + toleranceMs
+        lock.lock()
+        defer { lock.unlock() }
+        var table = loadTableLocked()
+        let key = tableEntryKey(kind: kind, id: id, field: field)
+        if let recorded = table[key], recorded.count == 2,
+           let original = Int64(recorded[0]),
+           let clamped = Int64(recorded[1]) {
+            // 同一原始值重入库：回首次钳后值，不往前滑；本机
+            // 时间追近原始值、落入容差内时也不跳回原始值。
+            if original == ms { return clamped }
+            // 输入已是钳后值（本机时钟又往回拨时 cap 变小）：
+            // 不把钳后值当新原始值再钳一层。
+            if clamped == ms { return ms }
+        }
+        guard ms > cap else { return ms }
+        table[key] = [String(ms), String(cap)]
+        if table.count > maxRecorded {
+            let evictCount = table.count - maxRecorded
+            let oldest = table.sorted {
+                (Int64($0.value.last ?? "") ?? 0)
+                    < (Int64($1.value.last ?? "") ?? 0)
+            }.prefix(evictCount).map { $0.key }
+            for evictKey in oldest { table.removeValue(forKey: evictKey) }
+        }
+        cachedTable = table
+        UserDefaults.standard.set(table, forKey: tableKey)
+        return cap
+    }
+
+    /// 钳可选 Int 毫秒（Entry／TrashItem 字段形态）。
+    static func clampMs(_ ms: Int?, kind: String, id: String,
+                        field: String, nowMs: Int64? = nil) -> Int? {
+        guard let ms else { return nil }
+        return Int(clampMs(Int64(ms), kind: kind, id: id,
+                           field: field, nowMs: nowMs))
+    }
+
+    /// 回收站保留期起点：未来删除时间按现在计（不加容差），
+    /// 还剩天数最多是完整保留期，不随快时钟多出一年。
+    static func retentionStartMs(deletedAtMs: Int64,
+                                 nowMs: Int64? = nil) -> Int64 {
+        min(deletedAtMs, nowMs ?? Self.nowMs())
+    }
+
+    /// 已记原始值（诊断／单测读回；无记录回 nil）。
+    static func recordedOriginalMs(kind: String, id: String,
+                                   field: String) -> Int64? {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = tableEntryKey(kind: kind, id: id, field: field)
+        guard let recorded = loadTableLocked()[key],
+              let first = recorded.first else { return nil }
+        return Int64(first)
+    }
+
+    /// 清侧表（单测隔离用；生产不调——清掉后未来记录重入库
+    /// 会按新 now 重新钳，粘性失效）。
+    static func resetForTests() {
+        lock.lock()
+        defer { lock.unlock() }
+        cachedTable = [:]
+        UserDefaults.standard.removeObject(forKey: tableKey)
+    }
+
+    private static func tableEntryKey(kind: String, id: String,
+                                      field: String) -> String {
+        // id 可能含分隔符，base64 后拼键防撞键。
+        let encodedId = Data(id.utf8).base64EncodedString()
+        return "\(kind)|\(field)|\(encodedId)"
+    }
+
+    private static func loadTableLocked() -> [String: [String]] {
+        if let cachedTable { return cachedTable }
+        let table = UserDefaults.standard
+            .dictionary(forKey: tableKey) as? [String: [String]] ?? [:]
+        cachedTable = table
+        return table
+    }
+
+    // MARK: 各记录形态的入库钳制（合并前调用，算法不动）
+
+    static func entry(_ entry: Entry, nowMs: Int64? = nil) -> Entry {
+        let nowMs = nowMs ?? Self.nowMs()
+        var out = entry
+        let id = entry.id ?? ""
+        out.createdAt = clampMs(entry.createdAt, kind: "entry",
+                                id: id, field: "createdAt", nowMs: nowMs)
+        out.publishAt = clampMs(entry.publishAt, kind: "entry",
+                                id: id, field: "publishAt", nowMs: nowMs)
+        out.updatedAt = clampMs(entry.updatedAt, kind: "entry",
+                                id: id, field: "updatedAt", nowMs: nowMs)
+        out.publishedAt = clampMs(entry.publishedAt, kind: "entry",
+                                  id: id, field: "publishedAt", nowMs: nowMs)
+        out.pinnedAt = clampMs(entry.pinnedAt, kind: "entry",
+                               id: id, field: "pinnedAt", nowMs: nowMs)
+        out.archivedAt = clampMs(entry.archivedAt, kind: "entry",
+                                 id: id, field: "archivedAt", nowMs: nowMs)
+        out.faceLockedAt = clampMs(entry.faceLockedAt, kind: "entry",
+                                   id: id, field: "faceLockedAt", nowMs: nowMs)
+        out.editDeadline = clampMs(entry.editDeadline, kind: "entry",
+                                   id: id, field: "editDeadline", nowMs: nowMs)
+        if var quote = entry.quote {
+            let quoteId = quote.id ?? id
+            quote.createdAt = clampMs(quote.createdAt, kind: "quote",
+                                      id: quoteId, field: "createdAt",
+                                      nowMs: nowMs)
+            quote.publishedAt = clampMs(quote.publishedAt, kind: "quote",
+                                        id: quoteId, field: "publishedAt",
+                                        nowMs: nowMs)
+            out.quote = quote
+        }
+        return out
+    }
+
+    static func trashItem(_ item: TrashItem,
+                          nowMs: Int64? = nil) -> TrashItem {
+        let nowMs = nowMs ?? Self.nowMs()
+        var out = item
+        out.createdAt = clampMs(item.createdAt, kind: "trash",
+                                id: item.id, field: "createdAt", nowMs: nowMs)
+        out.publishAt = clampMs(item.publishAt, kind: "trash",
+                                id: item.id, field: "publishAt", nowMs: nowMs)
+        out.deletedAt = clampMs(item.deletedAt, kind: "trash",
+                                id: item.id, field: "deletedAt", nowMs: nowMs)
+        if let snapshot = item.entrySnapshot {
+            out.entrySnapshot = entry(snapshot, nowMs: nowMs)
+        }
+        return out
+    }
+
+    static func bookmark(_ record: BearyBookmarkSyncRecord,
+                         nowMs: Int64? = nil) -> BearyBookmarkSyncRecord {
+        var out = record
+        out.bookmarkedAt = clampMs(record.bookmarkedAt, kind: "bookmark",
+                                   id: record.entryId,
+                                   field: "bookmarkedAt", nowMs: nowMs)
+        return out
+    }
+
+    static func purge(_ record: BearyPurgeSyncRecord,
+                      nowMs: Int64? = nil) -> BearyPurgeSyncRecord {
+        var out = record
+        out.purgedAt = clampMs(record.purgedAt, kind: "purge",
+                               id: record.entryId, field: "purgedAt",
+                               nowMs: nowMs)
+        return out
+    }
+
+    static func attachment(_ record: BearyAttachmentSyncRecord,
+                           nowMs: Int64? = nil) -> BearyAttachmentSyncRecord {
+        var out = record
+        out.updatedAt = clampMs(record.updatedAt, kind: "attachment",
+                                id: record.attachmentId,
+                                field: "updatedAt", nowMs: nowMs)
+        return out
+    }
+
+    static func draftRecord(_ record: BearyDraftSyncRecord,
+                            nowMs: Int64? = nil) -> BearyDraftSyncRecord {
+        var out = record
+        out.updatedAt = clampMs(record.updatedAt, kind: "draft",
+                                id: record.draftId, field: "updatedAt",
+                                nowMs: nowMs)
+        return out
+    }
+
+    static func bookRecord(_ record: BearyBookSyncRecord,
+                           nowMs: Int64? = nil) -> BearyBookSyncRecord {
+        var out = record
+        out.updatedAt = clampMs(record.updatedAt, kind: "book",
+                                id: record.bookId, field: "updatedAt",
+                                nowMs: nowMs)
+        return out
+    }
+
+    static func assignmentRecord(
+        _ record: BearyBookAssignmentRecord,
+        nowMs: Int64? = nil) -> BearyBookAssignmentRecord {
+        var out = record
+        out.updatedAt = clampMs(record.updatedAt, kind: "assignment",
+                                id: record.entryId, field: "updatedAt",
+                                nowMs: nowMs)
+        return out
+    }
+
+    static func bookSet(_ set: BearyBookSyncSet,
+                        nowMs: Int64? = nil) -> BearyBookSyncSet {
+        let nowMs = nowMs ?? Self.nowMs()
+        var out = set
+        out.books = set.books.map { bookRecord($0, nowMs: nowMs) }
+        out.assignments = set.assignments.map {
+            assignmentRecord($0, nowMs: nowMs)
+        }
+        return out
+    }
+
+    static func setting(_ entry: BearySettingsSyncEntry,
+                        nowMs: Int64? = nil) -> BearySettingsSyncEntry {
+        BearySettingsSyncEntry(
+            key: entry.key, value: entry.value,
+            updatedAtMs: clampMs(entry.updatedAtMs, kind: "setting",
+                                 id: entry.key, field: "updatedAtMs",
+                                 nowMs: nowMs))
+    }
+
+    static func profileAssets(_ set: BearyProfileAssetsSet,
+                              nowMs: Int64? = nil) -> BearyProfileAssetsSet {
+        let nowMs = nowMs ?? Self.nowMs()
+        var out = set
+        out.avatar.updatedAt = clampMs(set.avatar.updatedAt,
+                                       kind: "avatar", id: "avatar",
+                                       field: "updatedAt", nowMs: nowMs)
+        out.comments = set.comments.map { record in
+            var copy = record
+            copy.createdAt = clampMs(record.createdAt, kind: "comment",
+                                     id: record.uuid, field: "createdAt",
+                                     nowMs: nowMs)
+            return copy
+        }
+        return out
+    }
+}
+
 // MARK: - 解码失败隔离（毒丸保活）
 
 /// 远端逐条解码失败的隔离计数（WebDAV／iCloud 共用）。
@@ -551,6 +813,8 @@ enum BearyBookmarkSyncStore {
     /// carries entryId + time, no diary content.
     @discardableResult
     static func applyRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int) -> Bool {
+        // D24：入库前钳未来时间戳（合并算法不动）。
+        let remote = remote.map { BearyClockClamp.bookmark($0) }
         // Local table corrupt with no last-good: abort this merge
         // round instead of rebuilding from empty + remote and
         // dropping local-only bookmarks and tombstones.
@@ -773,6 +1037,8 @@ enum BearyTombstoneStore {
     @discardableResult
     static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
                                   accountId: Int) -> Set<String> {
+        // D24：入库前钳未来时间戳（合并算法不动）。
+        let remote = remote.map { BearyClockClamp.purge($0) }
         lock.lock()
         defer { lock.unlock() }
         var records = load(accountId: accountId)

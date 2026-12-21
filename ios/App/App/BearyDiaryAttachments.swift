@@ -805,6 +805,8 @@ enum BearyDiaryAttachmentStore {
         defer { BearyPerf.end(interval) }
         metaLock.lock()
         defer { metaLock.unlock() }
+        // D24：入库前钳未来时间戳（合并算法不动）。
+        let remote = remote.map { BearyClockClamp.attachment($0) }
         let local = syncRecords(
             accountId: accountId, excludedEntryIds: excludedEntryIds)
         let merged = BearyAttachmentSyncRecord.merge(

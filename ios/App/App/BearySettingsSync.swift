@@ -304,7 +304,9 @@ final class BearySettingsSync {
                     self.finishSync(accountId: userId, runId: runId, succeeded: false)
                 case .success(let remote):
                     let freshLocal = Self.localSnapshot()
-                    let plan = BearySettingsSyncMerge.plan(local: freshLocal, remote: remote)
+                    // D24：合并前钳未来时间戳（合并算法不动）。
+                    let clampedRemote = remote.map { BearyClockClamp.setting($0) }
+                    let plan = BearySettingsSyncMerge.plan(local: freshLocal, remote: clampedRemote)
                     self.applyRemote(plan.toApply, userId: userId)
                     self.finishSync(accountId: userId, runId: runId, succeeded: true)
                 }
@@ -316,6 +318,8 @@ final class BearySettingsSync {
     ///（覆盖 GET 与 POST 之间别的设备又写了的竞态；本地在同步途中被改过时，
     /// 防抖 kick 会再跑一轮补推，这里不重复推）。
     private func applyPlan(local: [BearySettingsSyncEntry], remote: [BearySettingsSyncEntry], userId: Int, runId: Int) {
+        // D24：合并前钳未来时间戳（合并算法不动）。
+        let remote = remote.map { BearyClockClamp.setting($0) }
         let plan = BearySettingsSyncMerge.plan(local: local, remote: remote)
         applyRemote(plan.toApply, userId: userId)
         let now = Self.nowMs()
@@ -344,7 +348,8 @@ final class BearySettingsSync {
                     return BearySettingsSyncEntry(key: key, value: value, updatedAtMs: updatedAt)
                 }
                 let freshLocal = Self.localSnapshot()
-                let secondPlan = BearySettingsSyncMerge.plan(local: freshLocal, remote: returned)
+                let clampedReturned = returned.map { BearyClockClamp.setting($0) }
+                let secondPlan = BearySettingsSyncMerge.plan(local: freshLocal, remote: clampedReturned)
                 self.applyRemote(secondPlan.toApply, userId: userId)
             }
             if case .success = result {
@@ -360,7 +365,10 @@ final class BearySettingsSync {
     func serveExchange(remote: [BearySettingsSyncEntry], accountId: Int) -> [BearySettingsSyncEntry]? {
         guard bucketOwner == nil || bucketOwner == accountId else { return nil }
         let local = Self.localSnapshot()
+        // D24：交换前钳未来时间戳，回合并集亦为钳后值。
+        let remote = remote.map { BearyClockClamp.setting($0) }
         let merged = BearySettingsSyncMerge.mergedSet(local: local, remote: remote)
+            .map { BearyClockClamp.setting($0) }
         let plan = BearySettingsSyncMerge.plan(local: local, remote: merged)
         applyRemote(plan.toApply, userId: accountId)
         return merged

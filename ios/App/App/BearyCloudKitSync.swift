@@ -1957,9 +1957,15 @@ extension BearyCloudKitSync {
         let localIds = Set(localTrash.map { $0.id })
         // 本地回收站推上云（只留本机/本地独有不推：前者永不进
         // 同步腿，后者 finalize 本地保留、推了会与保留集重复）。
-        for item in localTrash where item.shouldPropagate {
+        for rawItem in localTrash where rawItem.shouldPropagate {
+            // D24：本机存量未来条目推云前钳，不把未来值写回云端。
+            let item = BearyClockClamp.trashItem(rawItem)
             if let existing = stateLock.withLock({ trashMirror[item.id] }) {
-                let remoteDeletedAt = (existing["deletedAt"] as? NSNumber)?.int64Value ?? 0
+                // D24：比对用与解码一致的粘性钳后值，未来云端值
+                // 不再挡住本机版推上去。
+                let remoteDeletedAt = BearyClockClamp.clampMs(
+                    (existing["deletedAt"] as? NSNumber)?.int64Value ?? 0,
+                    kind: "trash", id: item.id, field: "deletedAt")
                 if Int64(item.deletedAt ?? 0) >= remoteDeletedAt {
                     BearyCloudKitRecord.update(existing, withTrash: item)
                     enqueueSave(existing)
@@ -2307,10 +2313,15 @@ extension BearyCloudKitSync {
         // 本机新版（历史迁移哈希版）推不出去，随后拉回旧版盖回。
         // 本文件其余读本地处同口径（子集只少推／少删，不误删）。
         let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
-        for entry in local {
+        for rawEntry in local {
+            // D24：本机存量未来篇推云前钳，不把未来值写回云端。
+            let entry = BearyClockClamp.entry(rawEntry)
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
             if let remote = mirrorRecord(for: entryId) {
-                let remoteUpdated = (remote["updatedAt"] as? NSNumber)?.int64Value ?? 0
+                // D24：比对用与解码一致的粘性钳后值。
+                let remoteUpdated = BearyClockClamp.clampMs(
+                    (remote["updatedAt"] as? NSNumber)?.int64Value ?? 0,
+                    kind: "entry", id: entryId, field: "updatedAt")
                 let localUpdated = Int64(entry.updatedAt ?? entry.createdAt ?? 0)
                 if localUpdated > remoteUpdated {
                     guard let record = recordForPublish(entry: entry) else { continue }

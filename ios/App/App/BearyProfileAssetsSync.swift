@@ -692,6 +692,8 @@ enum BearyProfileAssetsStore {
     /// 合并对端全集进本地（腿的收尾）：有变化才写盘＋广播。
     @discardableResult
     static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
+        // D24：入库前钳未来时间戳（合并算法不动）。
+        let remote = BearyClockClamp.profileAssets(remote)
         mutationLock.lock()
         defer { mutationLock.unlock() }
         // 本地集损坏且无 last-good 可恢复时中止本轮合并：拿空集
@@ -1490,6 +1492,14 @@ enum BearyExportCollections {
         var changed = false
         var appliedBooks = 0
         for imported in importedBooks {
+            // D24：导入本时间戳（秒）入库前钳，未来本不永久胜出。
+            var imported = imported
+            imported.createdAt = Double(BearyClockClamp.clampMs(
+                Int64(imported.createdAt * 1000), kind: "book",
+                id: imported.id, field: "createdAt")) / 1000
+            imported.updatedAt = Double(BearyClockClamp.clampMs(
+                Int64(imported.updatedAt * 1000), kind: "book",
+                id: imported.id, field: "updatedAt")) / 1000
             let coverData = payload.bookCoverImageData[imported.id]
                 .flatMap { Data(base64Encoded: $0) }
                 .flatMap { $0.count <= maxCoverImageBytes && !$0.isEmpty ? $0 : nil }
@@ -1534,6 +1544,11 @@ enum BearyExportCollections {
         }
         var appliedAssignments = 0
         for assignment in importedAssignments {
+            // D24：导入归属时间戳入库前钳。
+            var assignment = assignment
+            assignment.updatedAt = BearyClockClamp.clampMs(
+                assignment.updatedAt, kind: "assignment",
+                id: assignment.entryId, field: "updatedAt")
             guard let resolved = resolve(assignment.entryId) else { continue }
             if let bookId = assignment.bookId,
                !state.books.contains(where: { $0.id == bookId }) { continue }

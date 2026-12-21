@@ -495,7 +495,10 @@ final class BearyDraftSync {
         // 与本机同步轮次同队列串行，状态文件/草稿库不并发写。
         queue.sync {
             guard let local = localSnapshot(accountId: accountId) else { return nil }
+            // D24：交换前钳未来时间戳，水位不被推到未来。
+            let remote = remote.map { BearyClockClamp.draftRecord($0) }
             let merged = Self.mergedSet(local: local, remote: remote)
+                .map { BearyClockClamp.draftRecord($0) }
             guard applyExchangeResult(merged, accountId: accountId) else { return nil }
             return merged
         }
@@ -507,6 +510,8 @@ final class BearyDraftSync {
     /// 水位推到集内最大毫秒。须在同步队列或 peer 服务队列调。
     @discardableResult
     func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int) -> Bool {
+        // D24：落盘前钳未来时间戳（合并算法不动）。
+        let records = records.map { BearyClockClamp.draftRecord($0) }
         guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
             return false
         }
@@ -794,6 +799,8 @@ final class BearyDraftSync {
     /// 拉取结果落盘：远端合并且 + 墓碑删除一次写盘；成功才推水位。
     /// 本地库读不出/写盘失败时返回 nil（整轮记不成功，下次 kick 重试）。
     private func applyPulledRecords(_ records: [BearyDraftSyncRecord], accountId: Int) -> BearyDraftSyncMergeOutcome? {
+        // D24：落盘前钳未来时间戳，水位不被推到未来。
+        let records = records.map { BearyClockClamp.draftRecord($0) }
         guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
             return nil
         }

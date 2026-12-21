@@ -309,6 +309,11 @@ enum BearySnapshotCache {
             var pendingIdRemap: [String: String] = [:]
             for var snapshot in imported {
                 snapshot.entryId = entryId
+                // D24：导入快照未来时间戳入库前钳（原始值记侧表）。
+                snapshot.createdAt = BearyClockClamp.clampMs(
+                    snapshot.createdAt, kind: "snapshot",
+                    id: "\(entryId)/\(snapshot.id ?? 0)",
+                    field: "createdAt")
                 let matchIndex: Int?
                 if let snapshotId = snapshot.id {
                     matchIndex = merged.firstIndex { $0.id == snapshotId }

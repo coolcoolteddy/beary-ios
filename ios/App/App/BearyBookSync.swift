@@ -399,7 +399,10 @@ final class BearyBookSync {
     /// LAN peer 日记本交换：同队列串行合并落盘，回合并集。
     func serveExchange(remote: BearyBookSyncSet, accountId: Int) -> BearyBookSyncSet? {
         queue.sync {
-            let merged = Self.mergedSet(local: localSnapshot(accountId: accountId), remote: remote)
+            // D24：交换前钳未来时间戳，水位不被推到未来。
+            let merged = BearyClockClamp.bookSet(Self.mergedSet(
+                local: localSnapshot(accountId: accountId),
+                remote: BearyClockClamp.bookSet(remote)))
             guard applyExchangeResult(merged, accountId: accountId) else { return nil }
             return merged
         }
@@ -411,6 +414,8 @@ final class BearyBookSync {
     /// 合并集确认的待删，水位推到集内最大毫秒。
     @discardableResult
     func applyExchangeResult(_ set: BearyBookSyncSet, accountId: Int) -> Bool {
+        // D24：落盘前钳未来时间戳（合并算法不动）。
+        let set = BearyClockClamp.bookSet(set)
         let localState = BearyDiaryBookStore.loadState(accountId: accountId)
         let outcome = Self.merge(books: set.books, assignments: set.assignments, localState: localState)
         guard BearyDiaryBookStore.applySyncedBooks(
@@ -701,6 +706,11 @@ final class BearyBookSync {
     /// 拉取结果落盘：本合并且 + 映射合并且一次写盘；成功才推水位。
     /// 本地库写盘失败时返回 nil（整轮记不成功，下次 kick 重试）。
     private func applyPulledRecords(_ books: [BearyBookSyncRecord], assignments: [BearyBookAssignmentRecord], accountId: Int) -> BearyBookSyncMergeOutcome? {
+        // D24：落盘前钳未来时间戳，水位不被推到未来。
+        let books = books.map { BearyClockClamp.bookRecord($0) }
+        let assignments = assignments.map {
+            BearyClockClamp.assignmentRecord($0)
+        }
         let localState = BearyDiaryBookStore.loadState(accountId: accountId)
         let outcome = BearyBookSync.merge(books: books, assignments: assignments, localState: localState)
         let applied = BearyDiaryBookStore.applySyncedBooks(

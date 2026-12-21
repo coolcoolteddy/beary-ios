@@ -953,7 +953,9 @@ enum BearyEntrySyncStore {
     /// 组内按服务端序重排：created_at DESC, id DESC。
     static func groupByDay(_ entries: [Entry]) -> GroupedDays {
         var result = GroupedDays()
-        for entry in entries {
+        // D24：分组前钳未来时间戳，条目落钳后日期文件；
+        // 分页游标在调用方取原页末条原始值，不受影响。
+        for entry in entries.map({ BearyClockClamp.entry($0) }) {
             guard let createdAt = entry.createdAt, entry.id != nil,
                   let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else {
                 // 5-30：静默丢条改记一条日志——若服务端某天漏发或改名字段，
@@ -1677,6 +1679,8 @@ enum BearyEntrySyncStore {
     /// 落盘口径除外，单日文件读写）。
     @discardableResult
     static func seedLocalCopyIfAbsent(accountId: Int, entry: Entry) -> Bool {
+        // D24：显示版落本地副本前钳未来时间戳。
+        let entry = BearyClockClamp.entry(entry)
         guard let entryId = entry.id, !entryId.isEmpty,
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
@@ -2110,6 +2114,8 @@ enum BearyEntrySyncStore {
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
     static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false) -> Bool {
+        // D24：单篇入库前钳未来时间戳，落钳后日期文件。
+        let entry = BearyClockClamp.entry(entry)
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
@@ -3572,6 +3578,8 @@ enum BearyTrashSyncStore {
     /// 返回 false 仅当应写未写成；调用方失败时记日志（静默刷新/同步处）。
     @discardableResult
     static func saveAll(accountId: Int, items: [TrashItem]) -> Bool {
+        // D24：整桶写入前钳未来时间戳（含本地存量条目）。
+        let items = items.map { BearyClockClamp.trashItem($0) }
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         noteTrashWrite()
@@ -3579,7 +3587,8 @@ enum BearyTrashSyncStore {
         // 覆盖前把本地标记按 id 带回来，否则一次静默刷新就把遮罩洗掉；
         // 只留本机条目远端根本没有，入参里缺席时保留本地条目整条，
         // 否则整桶覆盖会把只留本机篇的回收站记录直接抹掉。
-        let existing = loadAll(accountId: accountId) ?? []
+        let existing = (loadAll(accountId: accountId) ?? [])
+            .map { BearyClockClamp.trashItem($0) }
         var localById: [String: TrashItem] = [:]
         for item in existing { localById[item.id] = item }
         var merged = items.map { item -> TrashItem in
@@ -3629,10 +3638,13 @@ enum BearyTrashSyncStore {
     /// baseline 为 nil 时不拦截（无基线记录时只走正常提交）。
     @discardableResult
     static func mergeTrashPage(accountId: Int, items: [TrashItem], unchangedSince baseline: Int?) -> TrashCommitOutcome {
+        // D24：合并前钳未来时间戳（合并算法不动）。
+        let items = items.map { BearyClockClamp.trashItem($0) }
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         if let baseline = baseline, baseline != currentWriteSequence() { return .stale }
-        let existing = loadAll(accountId: accountId) ?? []
+        let existing = (loadAll(accountId: accountId) ?? [])
+            .map { BearyClockClamp.trashItem($0) }
         var byId: [String: TrashItem] = [:]
         for item in existing { byId[item.id] = item }
         // 彻底删除墓碑拦回桶：远端 trash 旧副本拉回时不重新进桶。
@@ -3908,7 +3920,10 @@ enum BearyTrashSyncStore {
         if protectedIds.contains(item.id) { return false }
         if deviceOnlyOnly && item.shouldPropagate { return false }
         guard let deletedAt = item.deletedAt else { return false }
-        return nowMs >= deletedAt + retentionDays * 24 * 3600 * 1000
+        // D24：保留期对未来删除时间按现在计。
+        let start = BearyClockClamp.retentionStartMs(
+            deletedAtMs: Int64(deletedAt), nowMs: Int64(nowMs))
+        return Int64(nowMs) >= start + Int64(retentionDays * 24 * 3600 * 1000)
     }
 
     /// 本地过期清理整桶版（判定走 isExpiredLocalItem）。
@@ -3916,12 +3931,34 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let items = loadAll(accountId: accountId) else { return nil }
-        let kept = items.filter { item in
+        // D24：存量未来时间戳先粘性钳制并写回（本机快时钟删的、
+        // 旧版存入的未来条目也收敛，不靠每次评估取 min 滑动）。
+        let normalized = items.map {
+            BearyClockClamp.trashItem($0, nowMs: Int64(nowMs))
+        }
+        let kept = normalized.filter { item in
             !isExpiredLocalItem(item, retentionDays: retentionDays,
                                 deviceOnlyOnly: deviceOnlyOnly,
                                 nowMs: nowMs, protectedIds: protectedIds)
         }
-        guard kept.count != items.count else { return items }
+        let timestampsChanged = zip(normalized, items).contains {
+            $0.createdAt != $1.createdAt || $0.publishAt != $1.publishAt
+                || $0.deletedAt != $1.deletedAt
+                || $0.entrySnapshot?.createdAt != $1.entrySnapshot?.createdAt
+                || $0.entrySnapshot?.publishAt != $1.entrySnapshot?.publishAt
+                || $0.entrySnapshot?.updatedAt != $1.entrySnapshot?.updatedAt
+                || $0.entrySnapshot?.publishedAt != $1.entrySnapshot?.publishedAt
+                || $0.entrySnapshot?.pinnedAt != $1.entrySnapshot?.pinnedAt
+                || $0.entrySnapshot?.archivedAt != $1.entrySnapshot?.archivedAt
+                || $0.entrySnapshot?.faceLockedAt != $1.entrySnapshot?.faceLockedAt
+                || $0.entrySnapshot?.editDeadline != $1.entrySnapshot?.editDeadline
+                || $0.entrySnapshot?.quote?.createdAt
+                    != $1.entrySnapshot?.quote?.createdAt
+                || $0.entrySnapshot?.quote?.publishedAt
+                    != $1.entrySnapshot?.quote?.publishedAt
+        }
+        guard kept.count != normalized.count || timestampsChanged
+        else { return normalized }
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: kept) ? kept : items
     }

@@ -137,9 +137,13 @@ extension BearyTrashViewController {
                 let protectedItems: [TrashItem] = retentionDays == BearyPlusGate.freeTrashRetentionDays
                     ? (BearyTrashSyncStore.loadAll(accountId: uid) ?? []).filter { item in
                         guard isGuestBucket || item.isLocalOnly,
-                              let deletedAt = item.deletedAt,
-                              nowMs >= deletedAt + BearyPlusGate.freeTrashRetentionDays * dayMs,
-                              nowMs < deletedAt + BearyPlusGate.plusTrashRetentionDays * dayMs else { return false }
+                              let deletedAt = item.deletedAt else { return false }
+                        // D24：未来删除时间按现在计。
+                        let startMs = Int(BearyClockClamp.retentionStartMs(
+                            deletedAtMs: Int64(deletedAt),
+                            nowMs: Int64(nowMs)))
+                        guard nowMs >= startMs + BearyPlusGate.freeTrashRetentionDays * dayMs,
+                              nowMs < startMs + BearyPlusGate.plusTrashRetentionDays * dayMs else { return false }
                         return hasExpiredPlus || (item.daysLeft ?? 0) > BearyPlusGate.freeTrashRetentionDays
                     }
                     : []
