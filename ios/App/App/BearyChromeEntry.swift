@@ -486,13 +486,28 @@ extension BearyChromeViewController {
             detailEdgeDismiss.sharedHeroTargetProvider = { [weak detail] in
                 detail?.sharedElementTargets() ?? []
             }
+            // 图片位置双向同步：时间线当前页／横滚偏移定详情首显
+            // （源／目标同图共享转场才飞），详情切页／横滚实时同步回卡
+            // （返回落同图）。两栏内嵌同样接线，左栏卡跟右栏详情走。
+            if let position = timelineVC?.imageStripPosition(entryId: entryId) {
+                detail.pendingInitialImagePage = position.page
+                detail.pendingInitialImageStripOffset = position.offset
+            }
+            detail.onImageStripPositionChanged = { [weak self] page, offset in
+                self?.timelineVC?.syncImageStripPosition(entryId: entryId, page: page, offset: offset)
+            }
         }
         // 审计 7-6：来源列表在第一次被露出前预恢复锚点——边缘拖动开拖插底层
         // 画面时、正式退场动画起播前各恢复一次（不消费上下文）；正式的消费型
         // 恢复仍由 viewDidDisappear 的 onDismissed 走，上下文一次只消费一次。
         if let entryId = entry.id, !entryId.isEmpty {
-            detailEdgeDismiss.onSourceViewWillReveal = { [weak self] in
+            detailEdgeDismiss.onSourceViewWillReveal = { [weak self, weak detail] in
                 self?.prepareDetailReturnPosition(entryId: entryId)
+                // 兜底同步图片位置（实时上报漏掉的减动效切页等）：本钩子
+                // 在返程源捕获之前跑，同步完源／目标同图再起飞。
+                if source == .timeline, let position = detail?.currentImageStripPosition {
+                    self?.timelineVC?.syncImageStripPosition(entryId: entryId, page: position.page, offset: position.offset)
+                }
             }
         }
         // 详情闪退诊断：present 前留一条（与详情 viewDidLoad/rendered 两条对照，

@@ -151,6 +151,13 @@ final class BearySharedHeroFlight {
             if element.targetFly != nil {
                 element.sourceFly.alpha = fade
                 element.targetFly?.alpha = 1 - fade
+                // 图片／九宫格整片：源／目标飞层都补满容器交叉淡化
+                // （两端填充方式／尺寸不同靠淡化过渡，不跳裁、不拉伸
+                // 内容本身，contentMode 各跟源／目标槽走）。
+                if element.source.image != nil || element.source.key == "image-grid" {
+                    element.sourceFly.frame = element.container.bounds
+                    element.targetFly?.frame = element.container.bounds
+                }
             } else {
                 // 图片单份飞图：飞图须始终补满容器。begin 时飞图框定格在
                 // 源尺寸，容器向目标尺寸插值时不跟，落地前图只占一角、
@@ -208,10 +215,17 @@ func bearyMakeSharedFlight(sources: [BearySharedHeroSource], targets: [BearyShar
               let rest = sourceRestFrames[source.key],
               rest.width > 0, rest.height > 0,
               target.frameInDetailView.width > 0, target.frameInDetailView.height > 0 else { continue }
+        // 图片不再按源／目标比例降级：源／目标两份飞层交叉淡化，
+        // 横列单图 fill→fit、轮播 fit→fit 都平滑过渡（旧 15% 门
+        // 让横列单图常不飞、硬切）。详情真图未到垫源图，目标飞层
+        // 图未到同样垫源图，落地不空白。
+        let targetFly = target.makeFlyView?()
         if source.key.hasPrefix("image") {
-            guard bearySharedHeroAspectClose(source: rest, target: target.frameInDetailView) else { continue }
             if let targetImageView = target.primaryView as? UIImageView, targetImageView.image == nil, let image = source.image {
                 targetImageView.image = image
+            }
+            if let targetFlyImageView = targetFly as? UIImageView, targetFlyImageView.image == nil, let image = source.image {
+                targetFlyImageView.image = image
             }
         }
         let sourceLocal = CGRect(
@@ -227,22 +241,13 @@ func bearyMakeSharedFlight(sources: [BearySharedHeroSource], targets: [BearyShar
             sourceLocalFrame: sourceLocal,
             container: UIView(),
             sourceFly: source.makeFlyView(),
-            targetFly: target.makeFlyView?(),
+            targetFly: targetFly,
             sourceAlphas: source.hideViews.map { $0.view?.alpha ?? 1 },
             targetAlphas: target.hideViews.map { $0.view?.alpha ?? 1 }
         ))
     }
     return elements.isEmpty ? nil : BearySharedHeroFlight(elements: elements)
 }
-
-/// 比例接近才飞图：源／目标宽高比相对差超一成半即该图降级。
-func bearySharedHeroAspectClose(source: CGRect, target: CGRect) -> Bool {
-    guard source.width > 0, source.height > 0, target.width > 0, target.height > 0 else { return false }
-    let sourceAspect = source.width / source.height
-    let targetAspect = target.width / target.height
-    return abs(sourceAspect - targetAspect) / targetAspect <= 0.15
-}
-
 
 /// 元数据转场：地址／天气等元数据两端位置不同，不参与共享飞行。
 /// 进详情卡片端约 100ms 淡出，详情端与主体同钟淡入＋上移 7pt

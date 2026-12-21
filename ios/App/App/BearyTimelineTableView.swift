@@ -393,6 +393,26 @@ extension BearyTimelineViewController {
         return []
     }
 
+    /// 该篇卡片图片条当前位置（进详情定页／定偏移用）；卡不在可见行回 nil。
+    func imageStripPosition(entryId: String) -> (page: Int, offset: CGFloat)? {
+        for cell in tableView.visibleCells {
+            if let timelineCell = cell as? BearyTimelineCell,
+               let position = timelineCell.imageStripPosition(entryId: entryId) {
+                return position
+            }
+        }
+        return nil
+    }
+
+    /// 详情图片位置同步回可见卡（返回落同图）；卡已滚出／复用即无事发生。
+    func syncImageStripPosition(entryId: String, page: Int, offset: CGFloat) {
+        for cell in tableView.visibleCells {
+            if let timelineCell = cell as? BearyTimelineCell {
+                timelineCell.syncImageStripPosition(entryId: entryId, page: page, offset: offset)
+            }
+        }
+    }
+
     /// 时间线小熊回应：开弹窗选一个（单贴，点已贴的取消），
     /// 先行改模型＋本地落盘，服务端失败回滚。
     func presentTimelineResponsePicker(entry: Entry) {
