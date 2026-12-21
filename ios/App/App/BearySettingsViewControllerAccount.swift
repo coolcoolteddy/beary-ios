@@ -289,7 +289,10 @@ extension BearySettingsViewController {
 
         let versionLabel = creditLabel("settings.credits.version_format")
         let versionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"
-        versionLabel.text = String(format: NSLocalizedString("settings.credits.version_format", comment: ""), versionShort)
+        let versionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–"
+        // 脚注两值与反馈设备信息同口径：版本 短版本（构建号 NNN）。
+        let versionTwoValues = String(format: NSLocalizedString("feedback.app_version_format", comment: ""), versionShort, versionBuild)
+        versionLabel.text = String(format: NSLocalizedString("settings.credits.version_format", comment: ""), versionTwoValues)
         // 开发者模式入口：版本号连点 5 次进入，仅 DEBUG／测试版保留。
         // UID 行（#3763）在版本行与致谢块上方，只读；未登录时隐藏，栈内自动收起。
         uidFooterLabel.translatesAutoresizingMaskIntoConstraints = false
