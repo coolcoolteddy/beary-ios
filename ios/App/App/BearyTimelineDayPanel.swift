@@ -260,7 +260,10 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 6A：滚动到指定行并闪一下（两段 async：先等重载落定，再等滚动落定取 cell）。
+    /// 6A：滚动到指定行并闪一下。先等重载落定再滚；高亮等滚动动画
+    /// 真正结束才播（scrollViewDidEndScrollingAnimation 消费挂起），
+    /// 不在下一 runloop 就闪——远行时高亮会在滚动中播完。减动效
+    /// 无滚动动画，落定后直接消费。
     func scrollToEntryRow(section: Int, row: Int, entryId: String) {
         let sections = currentSections()
         guard section < sections.count, row < sections[section].entries.count else { return }
@@ -270,15 +273,57 @@ extension BearyTimelineViewController {
             guard let self = self else { return }
             let fresh = self.currentSections()
             guard section < fresh.count, row < fresh[section].entries.count else { return }
+            self.locateHighlightGeneration += 1
+            let generation = self.locateHighlightGeneration
+            self.pendingLocateHighlight = (path: path, entryId: entryId, generation: generation)
             self.tableView.scrollToRow(at: path, at: .middle, animated: animated)
-            DispatchQueue.main.async { [weak self] in
-                guard let cell = self?.tableView.cellForRow(at: path) as? BearyTimelineCell else { return }
-                cell.flashHighlight()
-                // E3：定位落定后，目标行天气标重播 Lottie（同 key 覆盖层只重播、不重建）。
-                // 全站统一彩色动图后各行 configure 已逐行播，不再停其他可见行。
-                cell.playWeatherLottie()
+            if animated {
+                // 兜底：已在位无滚动动画、或动画被打断时 delegate 不回调。
+                // 只在确认静止（呈现 offset 与模型一致、非拖动/减速）且
+                // 目标行可见时消费；仍在滚则续等，有限次后作废不误闪。
+                self.scheduleLocateHighlightFallback(generation: generation, attemptsLeft: 6)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.consumePendingLocateHighlight(generation: generation)
+                }
             }
         }
+    }
+
+    private func scheduleLocateHighlightFallback(generation: Int, attemptsLeft: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.pendingLocateHighlight?.generation == generation else { return }
+            let presentationY = self.tableView.layer.presentation()?.bounds.origin.y
+                ?? self.tableView.contentOffset.y
+            let settled = !self.tableView.isDragging && !self.tableView.isDecelerating
+                && abs(presentationY - self.tableView.contentOffset.y) < 0.5
+            let targetVisible = self.pendingLocateHighlight.map {
+                self.tableView.indexPathsForVisibleRows?.contains($0.path) == true
+            } ?? false
+            if settled, targetVisible {
+                self.consumePendingLocateHighlight(generation: generation)
+            } else if attemptsLeft > 0 {
+                self.scheduleLocateHighlightFallback(generation: generation,
+                                                     attemptsLeft: attemptsLeft - 1)
+            }
+            // 耗尽只停轮询、保留挂起等滚动结束回调（长距离滚动可能
+            // 超过兜底窗）；用户拖动/新定位会作废，不误闪。
+        }
+    }
+
+    /// 消费定位高亮挂起（只消费一次）：重取 cell 并核 entryId 一致、
+    /// 行在可见区内才闪，防复用错行/已滚走误闪。
+    func consumePendingLocateHighlight(generation: Int? = nil) {
+        guard let pending = pendingLocateHighlight else { return }
+        if let generation, pending.generation != generation { return }
+        pendingLocateHighlight = nil
+        guard tableView.indexPathsForVisibleRows?.contains(pending.path) == true,
+              let cell = tableView.cellForRow(at: pending.path) as? BearyTimelineCell,
+              cell.displayedEntryId == pending.entryId else { return }
+        cell.flashHighlight()
+        // E3：定位落定后，目标行天气标重播 Lottie（同 key 覆盖层只重播、不重建）。
+        // 全站统一彩色动图后各行 configure 已逐行播，不再停其他可见行。
+        cell.playWeatherLottie()
     }
 
     /// 当日面板分区安全重载（行数版）：在分区数守卫之外，再核对表当前已渲染

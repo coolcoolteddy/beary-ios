@@ -495,8 +495,21 @@ extension UITableView {
     /// - foldButtonContentY：折叠钮中心在表内容坐标系里的 Y（cell.foldButtonCenterY(in:)）。
     ///   拿不到、或行高没变矮时回落原口径。
     func performFoldHeightUpdate(collapsing: Bool, cell: UITableViewCell, at indexPath: IndexPath, foldButtonContentY: CGFloat?) {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        // 展开（或拿不到锚点）：行高与正文淡化/箭头同钟 normal；
+        // 减动效无动画直达终值。
         guard collapsing, let buttonY = foldButtonContentY else {
-            performBatchUpdates(nil)
+            if reduceMotion {
+                UIView.performWithoutAnimation {
+                    performBatchUpdates(nil)
+                    layoutIfNeeded()
+                }
+            } else {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.performBatchUpdates(nil)
+                }
+            }
             return
         }
         let oldHeight = rectForRow(at: indexPath).height
@@ -507,7 +520,17 @@ extension UITableView {
         ).height
         let delta = newHeight - oldHeight
         guard delta < -0.5, newHeight > 0 else {
-            performBatchUpdates(nil)
+            if reduceMotion {
+                UIView.performWithoutAnimation {
+                    performBatchUpdates(nil)
+                    layoutIfNeeded()
+                }
+            } else {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.performBatchUpdates(nil)
+                }
+            }
             return
         }
         // 钮在 cell 内的相对位置不变：行高缩 delta，钮的内容坐标同向移 delta；
@@ -520,6 +543,14 @@ extension UITableView {
         let maxOffsetY = contentSize.height + delta - bounds.height + contentInset.bottom
         let clampedTargetY = min(max(targetOffsetY, minOffsetY), max(maxOffsetY, minOffsetY))
         let targetOffset = CGPoint(x: 0, y: clampedTargetY)
+        if reduceMotion {
+            UIView.performWithoutAnimation {
+                performBatchUpdates(nil)
+                contentOffset = targetOffset
+                layoutIfNeeded()
+            }
+            return
+        }
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: {
             self.performBatchUpdates(nil, completion: { _ in
                 // 兜底：若批更新内系统又动了 offset，这里一次复位（与目标一致时 no-op）。

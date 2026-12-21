@@ -649,15 +649,25 @@ extension BearyComposerViewController {
         // 改完后变了的项淡入；同值不重播。旧实现末尾 crossfade 时
         // 文案已换完、快照拍的是新画面，等于没动画。
         let oldLocationText = locationMetaLabel.text
+        // animated 兑现（此前被忽略）：只有选定/清除地点等显式传 true
+        // 才播定位淡入＋chip FLIP，且两者同钟 normal 同一块；其余刷新
+        // （天气异步回包等）直接换字落终值，不带动效。
+        let shouldAnimate = animated && BearyMotion.animated(true) && metaFlowView.window != nil
         // chip 换宽 FLIP：先记各钮旧中心，换字落位后按位移反向
         // transform 再动画归零，后排 chip 滑过去不跳位。
         let flipViews: [UIView] = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
         let flipOldCenters: [ObjectIdentifier: CGPoint] = {
-            guard BearyMotion.animated(true), metaFlowView.window != nil else { return [:] }
+            guard shouldAnimate else { return [:] }
             metaFlowView.layoutIfNeeded()
             var centers: [ObjectIdentifier: CGPoint] = [:]
             for view in flipViews where !view.isHidden {
-                centers[ObjectIdentifier(view)] = metaFlowView.convert(view.center, from: view.superview)
+                // 上一轮 FLIP 未完时以呈现中心为旧位，连点不跳回模型位。
+                var center = metaFlowView.convert(view.center, from: view.superview)
+                if let presentation = view.layer.presentation() {
+                    center.x += presentation.transform.m41
+                    center.y += presentation.transform.m42
+                }
+                centers[ObjectIdentifier(view)] = center
             }
             return centers
         }()
@@ -768,34 +778,33 @@ extension BearyComposerViewController {
         locationMetaIconCenterYConstraint?.constant = locationMetaLabel.font.lineHeight / 2
         updatePreferredContentSize()
         updateTextViewHeight()
-        _ = animated
-        // 地址文案变了才渐显文字（不淡图钉；normal 档只动 opacity，
-        // 减动效/未进窗口直达终值）。天气/标签入口不参与淡入
-        // （2026-12-16 Li 真机能点看不见），换字直接落终值。
-        // 淡入中再刷新不从 0 重播：alpha 已在动画中时只续到 1。
-        if locationMetaLabel.text != oldLocationText, locationMetaLabel.alpha >= 1 {
-            locationMetaLabel.alpha = 0
-        }
-        if locationMetaLabel.text == oldLocationText {
-            metaFlowView.layoutIfNeeded()
-        } else if !BearyMotion.animated(true) || metaFlowView.window == nil {
+        locationMetaButton.alpha = 1
+        guard shouldAnimate else {
+            // 非 animated 刷新直设终值，并摘掉上一轮未完的淡入/FLIP
+            // 呈现占用，免得旧动画继续写 alpha/transform。
+            BearyMotion.cancelAnimations(on: locationMetaLabel, keyPaths: ["opacity"])
             locationMetaLabel.alpha = 1
+            for view in flipViews {
+                BearyMotion.cancelAnimations(on: view, keyPaths: ["transform"])
+                view.transform = .identity
+            }
             metaFlowView.layoutIfNeeded()
-        } else {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
-                           animations: {
-                               self.locationMetaLabel.alpha = 1
-                               self.metaFlowView.layoutIfNeeded()
-                           })
+            return
+        }
+        // 地址文案变了才渐显文字（不淡图钉；normal 档只动 opacity）。
+        // 天气/标签入口不参与淡入（2026-12-16 Li 真机能点看不见），
+        // 换字直接落终值。淡入中再刷新不从 0 重播：alpha 已在动画中
+        // 时只续到 1。定位淡入与 chip FLIP 同钟 normal、同一动画块。
+        let locationTextChanged = locationMetaLabel.text != oldLocationText
+        if locationTextChanged, locationMetaLabel.alpha >= 1 {
+            locationMetaLabel.alpha = 0
         }
         locationMetaButton.transform = .identity
         weatherChipButton.transform = .identity
-        locationMetaButton.alpha = 1
         metaFlowView.layoutIfNeeded()
-        // FLIP 落位：位移超过 1pt 的钮反向偏移后 micro 滑回；
+        // FLIP 落位：位移超过 1pt 的钮反向偏移后滑回；
         // 新出现/消失的钮不参与（显隐由 setHidden 承接）。
-        var flippedViews: Set<ObjectIdentifier> = []
+        var hasFlip = false
         for view in flipViews {
             guard let oldCenter = flipOldCenters[ObjectIdentifier(view)], !view.isHidden else { continue }
             let newCenter = metaFlowView.convert(view.center, from: view.superview)
@@ -803,16 +812,19 @@ extension BearyComposerViewController {
             let dy = oldCenter.y - newCenter.y
             if abs(dx) >= 1 || abs(dy) >= 1 {
                 view.transform = CGAffineTransform(translationX: dx, y: dy)
-                flippedViews.insert(ObjectIdentifier(view))
+                hasFlip = true
             }
         }
-        if !flippedViews.isEmpty {
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+        if hasFlip || locationTextChanged {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: {
+                self.locationMetaLabel.alpha = 1
                 for view in flipViews { view.transform = .identity }
+                self.metaFlowView.layoutIfNeeded()
             })
         } else {
+            locationMetaLabel.alpha = 1
             for view in flipViews { view.transform = .identity }
         }
     }
@@ -1400,12 +1412,14 @@ extension BearyComposerViewController {
             setDraftStatusBannerVisible(false)
             return
         }
-        BearyMotion.setHidden(false, on: draftStatusGroup)
+        // animated 时组与图标直设终值、只留下面图标/文案一层淡变，
+        // 不再组淡入×图标淡入×文案淡入父子相乘；平时显隐照常淡化。
+        BearyMotion.setHidden(false, on: draftStatusGroup, animated: !animated)
         // D-G14：落盘后停掉保存中转圈、换回对勾图；仅 lvl2 显示图标（lvl1/失败态网页均无图标）。
         BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
         draftStatusIcon.image = BearyIconImages.image(named: "icon_check", pointSize: 15)
         draftStatusIcon.tintColor = BearyColors.blue
-        BearyMotion.setHidden(level != 2, on: draftStatusIcon)
+        BearyMotion.setHidden(level != 2, on: draftStatusIcon, animated: !animated)
         if level == 2 {
             // 109：文案缩短为「已保存」（对勾图标已在左侧，合起来即「✓ 已保存」，意思不变），
             // 压缩阻力拉到 required，优先保全文案、不再被左侧图标组与字数圆环挤成「草…」。
@@ -1431,11 +1445,13 @@ extension BearyComposerViewController {
             // 同款缓动；beginFromCurrentState 使新输入改写状态行时不与淡入打架）。
             // 减动效门控：减动效开时不播淡入，直接落终值 alpha = 1。
             if BearyMotion.animated(true) {
-                draftStatusIcon.alpha = 0
+                // 图标只在显示态（lvl2）参与淡变：藏态写 alpha 会污染
+                // setHidden 下次显示的基准透明度。
+                if level == 2 { draftStatusIcon.alpha = 0 }
                 draftStatusLabel.alpha = 0
                 draftStatusBannerLabel.alpha = 0
                 UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
-                    self.draftStatusIcon.alpha = 1
+                    if level == 2 { self.draftStatusIcon.alpha = 1 }
                     self.draftStatusLabel.alpha = 1
                     self.draftStatusBannerLabel.alpha = 1
                 })

@@ -557,6 +557,15 @@ extension BearyTimelineViewController {
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         BearyImagePrefetcher.shared.cancel()
+        // 用户接管滚动：定位高亮挂起作废，不在滚走后误闪。
+        pendingLocateHighlight = nil
+        locateHighlightGeneration += 1
+    }
+
+    /// 程序化定位滚动结束：消费高亮挂起（等滚动落定才闪）。
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        consumePendingLocateHighlight()
     }
 
     func buildHeader() {

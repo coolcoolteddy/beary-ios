@@ -39,30 +39,33 @@ extension BearyDiaryCardCell {
         return overflow
     }
 
-    /// M7：折叠箭头与编辑器附加栏同口径——0.18s 旋转动画；变换未变时不播（复用/重渲染不闪）。
-    /// 折叠正文无透明度动画是刻意选择（与网页一致），不补。
-    func animateFoldArrow(expanded: Bool) {
+    /// 折叠箭头旋转：点按展开/收起时与正文淡化、行高同钟 normal；
+    /// configure/复用路径直设不播（防滚动中箭头自己转）。变换未变不播。
+    func animateFoldArrow(expanded: Bool, animated: Bool = false) {
         let target = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : .identity
         guard foldButton.imageView?.transform != target else { return }
-        if UIAccessibility.isReduceMotionEnabled {
-            foldButton.imageView?.transform = target
+        if animated, BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.foldButton.imageView?.transform = target
+            }
         } else {
-            UIView.animate(withDuration: BearyMotion.micro) { self.foldButton.imageView?.transform = target }
+            foldButton.imageView?.transform = target
         }
     }
 
-    func applyFoldVisibility(overflow: Bool) {
+    func applyFoldVisibility(overflow: Bool, animatedArrow: Bool = false) {
         contentLabel.numberOfLines = isExpanded ? 0 : (overflow ? 6 : 0)
         if overflow {
             foldButton.isHidden = false
             foldButton.setTitle(isExpanded ? NSLocalizedString("memory.collapse", comment: "") : NSLocalizedString("common.expand_full", comment: ""), for: .normal)
-            animateFoldArrow(expanded: isExpanded)
+            animateFoldArrow(expanded: isExpanded, animated: animatedArrow)
         } else {
             foldButton.isHidden = true
         }
     }
 
-    func updateContentAndFold() {
+    func updateContentAndFold(animatedArrow: Bool = false) {
         let fullText = currentEntry?.content ?? ""
         // 上锁未揭示：正文不赋原文，空白行撑高（行数按字数估、封顶 6），泡泡替代。
         if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
@@ -80,7 +83,7 @@ extension BearyDiaryCardCell {
         let width = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
         let overflow = measuredFoldOverflow(contentWidth: width)
         foldOverflow = overflow
-        applyFoldVisibility(overflow: overflow)
+        applyFoldVisibility(overflow: overflow, animatedArrow: animatedArrow)
     }
 
     /// 收起锚点：折叠钮中心在指定视图坐标系里的 Y（传表即内容坐标）。
@@ -101,7 +104,7 @@ extension BearyDiaryCardCell {
             self.foldButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : .identity
             self.contentLabel.numberOfLines = expanded ? 0 : 6
         }
-        if animated {
+        if animated, BearyMotion.animated(true) {
             UIView.transition(with: contentLabel, duration: BearyMotion.normal, options: .transitionCrossDissolve, animations: apply)
         } else {
             apply()
@@ -113,9 +116,19 @@ extension BearyDiaryCardCell {
             onFoldToggle?()
             return
         }
-        // F6：展开/收起平滑切换（91 包 L21，已推翻即时切换定版）：正文 0.22s 交叉淡入，
-        // 行高由控制器 performBatchUpdates 平滑伸缩；引用异步落位仍走 onNeedsRowReload。
+        // 展开/收起单钟 normal：正文交叉淡化、箭头旋转、行高伸缩同起
+        // 同长。行高不再靠 onNeedsFoldAnimation 回调（全仓无赋值、行高
+        // 一直瞬跳）：cell 沿 superview 自找表（同引用卡 notify 写法），
+        // 折叠前先捕获钮的内容坐标 Y 供收起锚定，切换后直接驱动行高。
         guard let entryIdValue = cellEntryId else { return }
+        var tableView: UITableView?
+        var ancestor = superview
+        while let current = ancestor {
+            if let table = current as? UITableView { tableView = table; break }
+            ancestor = current.superview
+        }
+        let foldButtonY = tableView.flatMap { foldButtonCenterY(in: $0) }
+        let collapsing = isExpanded
         if isExpanded {
             BearyDiaryCardCell.expandedEntryIds.remove(entryIdValue)
             isExpanded = false
@@ -123,10 +136,18 @@ extension BearyDiaryCardCell {
             BearyDiaryCardCell.expandedEntryIds.insert(entryIdValue)
             isExpanded = true
         }
-        UIView.transition(with: contentLabel, duration: BearyMotion.normal, options: .transitionCrossDissolve, animations: {
-            self.updateContentAndFold()
-        })
+        if BearyMotion.animated(true) {
+            UIView.transition(with: contentLabel, duration: BearyMotion.normal,
+                              options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+                self.updateContentAndFold(animatedArrow: true)
+            })
+        } else {
+            updateContentAndFold()
+        }
         updateDiaryStackSpacing()
-        onNeedsFoldAnimation?()
+        if let tableView, let indexPath = tableView.indexPath(for: self) {
+            tableView.performFoldHeightUpdate(collapsing: collapsing, cell: self,
+                                              at: indexPath, foldButtonContentY: foldButtonY)
+        }
     }
 }

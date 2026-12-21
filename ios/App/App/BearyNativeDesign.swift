@@ -298,6 +298,9 @@ enum BearyMotion {
         enum Phase { case visible, showing, hidden, hiding }
         var phase: Phase?
         var baseAlpha: CGFloat = 1
+        /// 每次新起显隐/透明度过渡递增；完成回调只认自己那代，
+        /// 快速往返时旧回调不落终值（phase 相同也会误通过，故用代次）。
+        var generation = 0
         /// 隐藏时由本 helper 关掉的触摸，显示时只恢复这一份；
         /// 调用方自设的 isUserInteractionEnabled=false 不被抢开。
         var interactionDisabledByHelper = false
@@ -340,9 +343,16 @@ enum BearyMotion {
     ///   进同一动画块，淡出与收高同步，不先淡完再跳位；覆盖层
     ///   只淡、完成才藏。被打断（finished=false）不落终值，
     ///   以最后一次调用的目标态为准。减动效/未进窗口直设终值。
-    /// withAnimation=false 时只落终值并同步状态机相位（容器层让位
-    /// 给内层淡入／错峰做唯一写手时用，防嵌套 alpha 相乘）。
-    static func setHidden(_ hidden: Bool, on view: UIView, duration: TimeInterval = micro, withAnimation: Bool = true) {
+    /// - baseAlpha: 显示态基准透明度（忙碌/禁用等）。传入即由本 helper
+    ///   独占 alpha 写入：显隐过渡与基准变化同走一条动画，调用方不再
+    ///   另调 animateAlpha 同写竞争。藏态传入只更新基准，下次显示生效。
+    /// - animated / withAnimation: 任一为 false 时直设终值并同步状态机
+    ///   （摘掉在途 opacity 动画、旧完成回调代次作废），供外层已有自己
+    ///   一层淡变时去嵌套相乘（两名同义，分别兼容两批调用方）。
+    static func setHidden(_ hidden: Bool, on view: UIView, duration: TimeInterval = micro,
+                          baseAlpha: CGFloat? = nil, animated: Bool = true,
+                          withAnimation: Bool = true) {
+        let animated = animated && withAnimation
         let state = visibilityState(for: view)
         // 首次调用以现状定相位：可见即 visible、藏着即 hidden，
         // 目标与现状一致时幂等返回，不动 alpha/触摸。
@@ -360,11 +370,68 @@ enum BearyMotion {
                 view.isUserInteractionEnabled = true
             }
         }
+        if let baseAlpha, baseAlpha > 0 { state.baseAlpha = baseAlpha }
+        if !animated {
+            // 直设终值：先递增代次作废旧回调，再摘在途 opacity 动画
+            // （只摘 opacity，不误杀 transform 等其他动画），终值落齐。
+            state.generation += 1
+            cancelAnimations(on: view, keyPaths: ["opacity"])
+            if hidden {
+                if view.isUserInteractionEnabled {
+                    state.interactionDisabledByHelper = true
+                    view.isUserInteractionEnabled = false
+                }
+                state.phase = .hidden
+                view.isHidden = true
+            } else {
+                if state.interactionDisabledByHelper {
+                    state.interactionDisabledByHelper = false
+                    view.isUserInteractionEnabled = true
+                }
+                state.phase = .visible
+                view.isHidden = false
+            }
+            view.alpha = state.baseAlpha
+            // 不碰 superview 布局：祖先 layoutIfNeeded 会把兄弟在途的
+            // 约束动画一并结算跳变；栈塌高/展开随下一轮布局落位，
+            // 与调用方同 runloop、渲染前完成，不闪帧。
+            return
+        }
+        if !hidden, baseAlpha != nil,
+           state.phase == .visible || state.phase == .showing,
+           view.alpha != state.baseAlpha {
+            // 已显示（或显示中）只变基准透明度：helper 自己重定向
+            // alpha 到新基准，不另起调用方动画；代次递增作废旧回调。
+            state.generation += 1
+            let generation = state.generation
+            state.phase = .showing
+            guard Self.animated(true), view.window != nil else {
+                view.alpha = state.baseAlpha
+                state.phase = .visible
+                return
+            }
+            UIView.animate(withDuration: duration, delay: 0,
+                           options: [easeOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: { view.alpha = state.baseAlpha },
+                           completion: { _ in
+                guard state.generation == generation, state.phase == .showing else { return }
+                view.alpha = state.baseAlpha
+                state.phase = .visible
+            })
+            return
+        }
         if hidden {
-            guard state.phase == .visible || state.phase == .showing else { return }
+            guard state.phase == .visible || state.phase == .showing else {
+                // 已藏态只更新基准：alpha 同步新基准，下次显示不闪旧值；
+                // hiding 中途不碰，淡出完成自会还原新基准。
+                if baseAlpha != nil, state.phase == .hidden { view.alpha = state.baseAlpha }
+                return
+            }
             // 显示动画中途模型 alpha 已是 baseAlpha；静止可见时
             // 现值即调用方最新设定（忙碌/禁用），以现值为准。
-            if state.phase == .visible, view.alpha > 0 { state.baseAlpha = view.alpha }
+            if baseAlpha == nil, state.phase == .visible, view.alpha > 0 { state.baseAlpha = view.alpha }
+            state.generation += 1
+            let generation = state.generation
             state.phase = .hiding
             state.didPopIn = false
             if view.isUserInteractionEnabled {
@@ -372,7 +439,7 @@ enum BearyMotion {
                 view.isUserInteractionEnabled = false
             }
             let collapses = view.superview is UIStackView || collapsesWithSiblings(view)
-            guard withAnimation, animated(true), view.window != nil else {
+            guard Self.animated(true), view.window != nil else {
                 view.isHidden = true
                 view.alpha = state.baseAlpha
                 state.phase = .hidden
@@ -390,7 +457,7 @@ enum BearyMotion {
                 // finished=false 且相位未变 = 被 helper 外的动画/
                 // 移除打断（被新 setHidden 打断时相位已翻）：直接
                 // 落目标终值收敛，免得卡在 hiding 被同向调用吞掉。
-                guard state.phase == .hiding else { return }
+                guard state.generation == generation, state.phase == .hiding else { return }
                 _ = finished
                 view.isHidden = true
                 view.alpha = state.baseAlpha
@@ -400,19 +467,21 @@ enum BearyMotion {
             guard state.phase == .hidden || state.phase == .hiding else { return }
             let wasHidden = view.isHidden
             let wasFullyHidden = state.phase == .hidden
-            if wasFullyHidden {
+            if wasFullyHidden, baseAlpha == nil {
                 // 藏态 alpha 是 baseAlpha 的还原值；调用方在藏态改过
                 // alpha（非 0）以新值为准，alpha=0 视为旧式手动藏，
                 // 基准回 1 免得显示出来仍全透明。
                 state.baseAlpha = view.alpha > 0 ? view.alpha : 1
             }
+            state.generation += 1
+            let generation = state.generation
             state.phase = .showing
             if state.interactionDisabledByHelper {
                 state.interactionDisabledByHelper = false
                 view.isUserInteractionEnabled = true
             }
             let collapses = view.superview is UIStackView || collapsesWithSiblings(view)
-            guard withAnimation, animated(true), view.window != nil else {
+            guard Self.animated(true), view.window != nil else {
                 view.isHidden = false
                 view.alpha = state.baseAlpha
                 state.phase = .visible
@@ -435,12 +504,23 @@ enum BearyMotion {
                 }
                 view.alpha = state.baseAlpha
             }, completion: { finished in
-                guard state.phase == .showing else { return }
+                guard state.generation == generation, state.phase == .showing else { return }
                 _ = finished
                 view.isHidden = false
                 view.alpha = state.baseAlpha
                 state.phase = .visible
             })
+        }
+    }
+
+    /// 只摘指定 keyPath 的在途动画（opacity/transform），不误杀
+    /// 同一视图上的其他动画；直设终值前清掉旧过渡的呈现值占用。
+    static func cancelAnimations(on view: UIView, keyPaths: Set<String>) {
+        for key in view.layer.animationKeys() ?? [] {
+            if let animation = view.layer.animation(forKey: key) as? CABasicAnimation,
+               let keyPath = animation.keyPath, keyPaths.contains(keyPath) {
+                view.layer.removeAnimation(forKey: key)
+            }
         }
     }
 
