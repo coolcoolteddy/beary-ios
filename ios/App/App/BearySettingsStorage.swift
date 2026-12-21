@@ -2,15 +2,20 @@ import UIKit
 
 // ===== 管理存储（2026-11-19 设置页重组）：真实测量＋真清除 =====
 // 分类口径（全部实测，不写死、不估算）：
-// - 媒体存储：图片磁盘缓存（Caches/BearyImageCache，各账号桶合计）＋
-//   实况磁盘缓存（Caches/BearyLiveCache，各账号桶合计）。
-// - 数据：应用支持目录（草稿、同步本地库、私信本地库）＋文稿目录＋
-//   偏好设置文件——这是用户数据（草稿与未同步内容），清除时不动它。
-// - 其他：Caches 目录其余内容（媒体两目录之外的缓存文件）。
+// - 媒体存储：原图原视频持久目录（应用支持目录 icloud-media）＋
+//   旧版媒体目录（Caches/icloud-media、Caches/lan-media，迁移前
+//   本地唯一字节）＋图片磁盘缓存（Caches/BearyImageCache）＋
+//   实况磁盘缓存（Caches/BearyLiveCache），各账号桶合计。
+//   2026-12-21 修分类：此前原图只算缩略图缓存，旧媒体目录被
+//   误计「其他」、持久目录被误计「数据」，媒体数与实占对不上。
+// - 数据：应用支持目录（草稿、同步本地库、私信本地库，扣除
+//   icloud-media 持久媒体防双计）＋文稿目录＋偏好设置文件——
+//   这是用户数据（草稿与未同步内容），清除时不动它。
+// - 其他：Caches 目录其余内容（媒体目录之外的缓存文件）。
 // 顶部“已使用 / 总容量”：已使用 = 本 App 三类合计（X 管理存储页同款口径），
 // 总容量 = 设备总容量（FileManager 文件系统属性实测）。
-// 清除所有存储：只清缓存类（媒体＋其他），数据（草稿／日记本地库）
-// 不清除——删了会丢未同步内容；确认弹窗里写清这一点。
+// 清除缓存：只清缓存类（缩略图缓存＋其他），原图原视频与数据
+// （草稿／日记本地库）不清除——删了会丢内容；确认弹窗里写清这一点。
 // 测量与清除都在后台队列跑，不占主线程；调用方回主线程刷 UI。
 
 enum BearyStorageMeter {
@@ -44,9 +49,12 @@ enum BearyStorageMeter {
         var result = Measurement()
         let fileManager = FileManager.default
         guard let caches = BearyPaths.caches else { return result }
-        // Caches 一次枚举分类（10 轻微 14）：媒体两目录计 media，
-        // 其余计 other，不再整棵树枚举三遍。
-        let mediaPrefixes = ["BearyImageCache", "BearyLiveCache"].map {
+        // Caches 一次枚举分类（10 轻微 14）：媒体目录（缩略图缓存＋
+        // 旧版媒体两目录）计 media，其余计 other，不再整棵树枚举三遍。
+        let mediaPrefixes = [
+            "BearyImageCache", "BearyLiveCache",
+            BearyCloudKitSync.mediaCacheFolder, "lan-media",
+        ].map {
             caches.appendingPathComponent($0).path + "/"
         }
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
@@ -65,8 +73,12 @@ enum BearyStorageMeter {
             }
         }
         // 数据：应用支持目录＋文稿目录＋偏好设置（用户数据，只量不清除）。
+        // 持久媒体目录在应用支持目录内：单列计 media，数据里扣除防双计。
         if let support = BearyPaths.appSupport {
-            result.data += directorySize(support)
+            let persistentMedia = directorySize(
+                support.appendingPathComponent(BearyCloudKitSync.mediaCacheFolder))
+            result.media += persistentMedia
+            result.data += max(directorySize(support) - persistentMedia, 0)
         }
         if let documents = BearyPaths.documents {
             result.data += directorySize(documents)
@@ -82,7 +94,8 @@ enum BearyStorageMeter {
         return result
     }
 
-    /// 清除全部缓存（媒体＋其他），不碰用户数据。
+    /// 清除全部缓存（媒体缓存＋其他），不碰用户数据：持久媒体与
+    /// 旧版媒体目录是原图原视频，不在本清除范围内（见下保护名单）。
     /// 完成后回主线程调 completion（带清除后的新测量值）。
     static func clearAllCaches(completion: @escaping (Measurement) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
