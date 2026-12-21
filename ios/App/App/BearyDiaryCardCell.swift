@@ -1272,8 +1272,11 @@ extension BearyDiaryCardCell {
                 height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
             } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
                 // 轮播档：统一容器高（列宽 3:4 夹 [216,340]）＋条→圆点 8
-                // ＋圆点行 16＋圆点→下行 12；单图仍走图片条。
+                // ＋圆点行 16＋圆点→下行 12。
                 height += BearyImageStrip.carouselHeight(pageWidth: contentWidth) + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
+            } else if BearyImageLayout.current != .row && imageKeys.count == 1 {
+                // 单图跟版式：完整显示统一高＋间距，无圆点行。
+                height += BearyImageStrip.carouselHeight(pageWidth: contentWidth) + 12
             } else {
                 height += BearyImageStrip.height + 12                              // 图片条 + 间距
             }

@@ -281,7 +281,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     private var reduceMotionPan: UIPanGestureRecognizer?
 
     /// 开启轮播：条改整页滚动、圆点显；同条同页数时保持当前页，其余置 0。
-    func activate(scrollView: UIScrollView, pageCount: Int, dotsView: BearyImageCarouselDotsView, applyPageWidth: @escaping (CGFloat) -> Void) {
+    func activate(scrollView: UIScrollView, pageCount: Int, dotsView: BearyImageCarouselDotsView, showDots: Bool = true, applyPageWidth: @escaping (CGFloat) -> Void) {
         let keepPage = isActive && self.scrollView === scrollView && self.pageCount == pageCount
         self.scrollView = scrollView
         self.dotsView = dotsView
@@ -289,8 +289,8 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         self.applyPageWidth = applyPageWidth
         if !keepPage { currentPage = 0 }
         isActive = true
-        scrollView.isPagingEnabled = true
-        dotsView.isHidden = false
+        scrollView.isPagingEnabled = pageCount > 1
+        dotsView.isHidden = !showDots
         dotsView.configure(count: pageCount, current: currentPage)
         installReduceMotionPan(on: scrollView)
         refreshMotionMode()

@@ -131,6 +131,9 @@ extension BearyDiaryCardCell {
         let locked = currentEntry.map { BearyDiaryLock.isLockedUnrevealed(entry: $0) } ?? false
         let useGrid = !locked && BearyImageLayout.current == .grid && keys.count > 1
         let useCarousel = !locked && BearyImageLayout.current == .carousel && keys.count > 1
+        // 单图跟版式（与时间线／详情同口径）：九宫格／轮播档单图完整显示
+        // （fit＋暖底＋统一高、列宽），不出圆点、不分页；横列单图仍图片条。
+        let fitSingle = !locked && keys.count == 1 && BearyImageLayout.current != .row
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
@@ -157,7 +160,7 @@ extension BearyDiaryCardCell {
         }
         imagesScrollView.isHidden = false
         // 轮播统一高（完整显示不裁切）／横列 216，与详情／时间线同公式。
-        let containerHeight = useCarousel
+        let containerHeight = (useCarousel || fitSingle)
             ? BearyImageStrip.carouselHeight(pageWidth: imagesScrollView.bounds.width)
             : BearyImageStrip.height
         imageHeightConstraint?.constant = containerHeight
@@ -165,18 +168,18 @@ extension BearyDiaryCardCell {
             heightConstraint.constant = containerHeight
         }
         for (slotIndex, slot) in imageSlots.enumerated() {
-            slot.contentMode = useCarousel ? .scaleAspectFit : .scaleAspectFill
-            slot.backgroundColor = useCarousel ? BearyColors.carouselBackdrop
+            slot.contentMode = (useCarousel || fitSingle) ? .scaleAspectFit : .scaleAspectFill
+            slot.backgroundColor = (useCarousel || fitSingle) ? BearyColors.carouselBackdrop
                 : (cardMode == .feed ? BearyColors.line : BearyColors.surface2)
             if slotIndex < imageSlotLiveViews.count {
-                imageSlotLiveViews[slotIndex].setPhotoContentMode(useCarousel ? .aspectFit : .aspectFill)
+                imageSlotLiveViews[slotIndex].setPhotoContentMode((useCarousel || fitSingle) ? .aspectFit : .aspectFill)
             }
         }
         // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
         // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
         let pageWidth = imagesScrollView.bounds.width
-        if useCarousel {
-            imagesScrollView.isPagingEnabled = true
+        if useCarousel || fitSingle {
+            imagesScrollView.isPagingEnabled = useCarousel
             imagesStack.spacing = 0
         } else {
             imagesScrollView.isPagingEnabled = false
@@ -188,7 +191,7 @@ extension BearyDiaryCardCell {
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
             let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
-            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
             // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
@@ -240,8 +243,8 @@ extension BearyDiaryCardCell {
             }
             setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
         }
-        if useCarousel {
-            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+        if useCarousel || fitSingle {
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView, showDots: useCarousel) { [weak self] width in
                 guard let self = self else { return }
                 for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
                     self.imageSlotWidthConstraints[index].constant = width
