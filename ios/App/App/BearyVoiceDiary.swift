@@ -883,7 +883,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         startButton.titleLabel?.numberOfLines = 0
         startButton.titleLabel?.textAlignment = .center
         startButton.backgroundColor = BearyColors.orange
-        startButton.layer.cornerRadius = 999
+        startButton.clipsToBounds = true
         startButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: BearySpace.xxl, bottom: BearySpace.md, right: BearySpace.xxl)
         startButton.accessibilityLabel = NSLocalizedString("composer.voice.start_recording", comment: "")
         startButton.addTarget(self, action: #selector(didTapStart), for: .touchUpInside)
@@ -893,7 +893,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         cancelButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         cancelButton.tintColor = BearyColors.ink
         cancelButton.backgroundColor = BearyColors.surface2
-        cancelButton.layer.cornerRadius = 999
+        cancelButton.clipsToBounds = true
         cancelButton.accessibilityLabel = NSLocalizedString("common.cancel", comment: "")
         cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
         cancelButton.bearyAddPressFeedback()
@@ -902,7 +902,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         doneButton.setImage(BearyIconImages.image(named: "icon_check", pointSize: 24), for: .normal)
         doneButton.tintColor = BearyColors.onBrand
         doneButton.backgroundColor = BearyColors.orange
-        doneButton.layer.cornerRadius = 999
+        doneButton.clipsToBounds = true
         doneButton.accessibilityLabel = NSLocalizedString("composer.voice.done", comment: "")
         doneButton.addTarget(self, action: #selector(didTapDone), for: .touchUpInside)
         doneButton.bearyAddPressFeedback()
@@ -935,7 +935,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         transcribeButton.titleLabel?.textAlignment = .center
         transcribeButton.layer.borderColor = BearyColors.orange.cgColor
         transcribeButton.layer.borderWidth = 1
-        transcribeButton.layer.cornerRadius = 999
+        transcribeButton.clipsToBounds = true
         transcribeButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: BearySpace.xxl, bottom: BearySpace.md, right: BearySpace.xxl)
         transcribeButton.addTarget(self, action: #selector(didTapTranscribe), for: .touchUpInside)
         transcribeButton.bearyAddPressFeedback()
@@ -959,7 +959,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         retryButton.titleLabel?.font = BearyDynamicType.buttonFont()
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.backgroundColor = BearyColors.orange
-        retryButton.layer.cornerRadius = 999
+        retryButton.clipsToBounds = true
         retryButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: BearySpace.xxl, bottom: BearySpace.md, right: BearySpace.xxl)
         retryButton.accessibilityLabel = NSLocalizedString("composer.voice.retry", comment: "")
         retryButton.addTarget(self, action: #selector(didTapRetry), for: .touchUpInside)
@@ -1030,6 +1030,12 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         listeningDot.layer.cornerRadius = listeningDot.bounds.height / 2
+        // 胶囊圆角按实高半值写，不写 999：真机 backgroundColor＋999
+        // 背景不渲染，152 浅色下白字白图标压白底整颗看不见（深色靠
+        // 白前景可见）；五钮同口径，字号长高时圆角跟高走。
+        for button in [startButton, cancelButton, doneButton, transcribeButton, retryButton] {
+            button.layer.cornerRadius = button.bounds.height / 2
+        }
         updatePreferredContentSize()
     }
 
