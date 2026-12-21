@@ -16,7 +16,7 @@ extension BearyComposerViewController {
 
 
 
-    // 外层 ×（fixall-composer：卡已复用共享卡，× 在 wrap 层）；
+    // 卡内右上 ×（fixall-composer：卡已复用共享卡，× 在 wrap 层叠卡内）；
     // 编辑模式引用可改可删，× 同样显示）
 
     func buildQuoteSection() {
@@ -27,16 +27,38 @@ extension BearyComposerViewController {
         // 左 3pt 线 / surface2 底随共享卡走。头像/名不加回（lite 卡去头像名口径不变）。
         // 移除钮作为外层叠加：放在 wrap 层、不进共享卡内部；编辑模式引用仍可删
         // （PUT 清 quote_id，见 didTapRemoveQuote），引用面板入口在编辑态仍锁定
-        // （见工具栏守卫），不动。位置注意：共享卡日期在行内右上角，若 × 叠在卡内
-        // 右上（原自绘卡 top 8 / right 8）会压住日期尾字，故卡右缩 36（钮宽 28 + 间隙 8），
-        // × 落在卡右侧条带、仍顶右对齐，卡内日期/正文/图条零遮挡。
+        // （见工具栏守卫），不动。2026-12-21 Li 定：× 进卡内右上角、与图片删除
+        // 叉同款（22pt 深色半透明圆 + 白叉，44 热区全收进卡内），卡恢复全宽；
+        // 卡内容右避让 32（12 内边距 + 32 = 44，内容右缘与热区左缘齐平），来源行/正文/图条
+        // 不钻到 × 圆与热区底下。
         // 编辑器内引用卡不导航：卡本身交互关闭（onTapped/onRetryTapped 均不接），
         // 移除钮是 wrap 的兄弟视图，故关卡交互不影响移除点按。
         quoteCard.isUserInteractionEnabled = false
-        quoteCardRemoveButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+        quoteCard.reservedTrailingWidth = 32 // beary-lint: allow
         quoteCardRemoveButton.accessibilityLabel = NSLocalizedString("composer.quote.remove", comment: "")
         quoteCardRemoveButton.accessibilityUserInputLabels = [NSLocalizedString("composer.quote.remove", comment: "")]
-        quoteCardRemoveButton.tintColor = BearyColors.gray
+        let removeCircle = UIView()
+        removeCircle.translatesAutoresizingMaskIntoConstraints = false
+        removeCircle.backgroundColor = BearyColors.imageScrim
+        removeCircle.layer.cornerRadius = 11 // beary-lint: allow
+        removeCircle.layer.masksToBounds = true
+        removeCircle.isUserInteractionEnabled = false
+        let removeIcon = UIImageView(image: BearyIconImages.image(named: "icon_close", pointSize: 12))
+        removeIcon.translatesAutoresizingMaskIntoConstraints = false
+        removeIcon.tintColor = UIColor.white
+        removeIcon.contentMode = .scaleAspectFit
+        removeCircle.addSubview(removeIcon)
+        quoteCardRemoveButton.addSubview(removeCircle)
+        NSLayoutConstraint.activate([
+            removeCircle.topAnchor.constraint(equalTo: quoteCardRemoveButton.topAnchor, constant: 4),
+            removeCircle.trailingAnchor.constraint(equalTo: quoteCardRemoveButton.trailingAnchor, constant: -4),
+            removeCircle.widthAnchor.constraint(equalToConstant: 22),
+            removeCircle.heightAnchor.constraint(equalToConstant: 22),
+            removeIcon.centerXAnchor.constraint(equalTo: removeCircle.centerXAnchor),
+            removeIcon.centerYAnchor.constraint(equalTo: removeCircle.centerYAnchor),
+            removeIcon.widthAnchor.constraint(equalToConstant: 12),
+            removeIcon.heightAnchor.constraint(equalToConstant: 12),
+        ])
         quoteCardRemoveButton.addTarget(self, action: #selector(didTapRemoveQuote), for: .touchUpInside)
         quoteCardRemoveButton.bearyAddPressFeedback()
         for v in [quoteSection, quoteCardWrap, quoteCard, quoteCardRemoveButton, quoteDeletedRow, quoteDeletedLabel, quoteDeletedRemoveButton, quoteUnavailableRow, quoteUnavailableLabel, quoteUnavailableRemoveButton, quoteFetchFailedRow, quoteFetchFailedLabel, quoteFetchFailedRetryButton] {
@@ -123,13 +145,13 @@ extension BearyComposerViewController {
         NSLayoutConstraint.activate([
             quoteCard.topAnchor.constraint(equalTo: quoteCardWrap.topAnchor),
             quoteCard.leadingAnchor.constraint(equalTo: quoteCardWrap.leadingAnchor),
-            // 卡右缩 36 给外层移除钮留条带（见上注：卡内叠 × 会压日期），钮仍顶右。
-            quoteCard.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor, constant: -36),
+            // 卡全宽，× 叠卡内右上（44 热区全收进卡内，与图片删除叉同款）。
+            quoteCard.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor),
             quoteCard.bottomAnchor.constraint(equalTo: quoteCardWrap.bottomAnchor),
-            quoteCardRemoveButton.topAnchor.constraint(equalTo: quoteCardWrap.topAnchor, constant: 8),
-            quoteCardRemoveButton.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor, constant: -8),
-            quoteCardRemoveButton.widthAnchor.constraint(equalToConstant: 28),
-            quoteCardRemoveButton.heightAnchor.constraint(equalToConstant: 28),
+            quoteCardRemoveButton.topAnchor.constraint(equalTo: quoteCardWrap.topAnchor),
+            quoteCardRemoveButton.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor),
+            quoteCardRemoveButton.widthAnchor.constraint(equalToConstant: 44),
+            quoteCardRemoveButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         refreshQuoteSection()
         // 卡片在标题与正文之间：卡后留 12pt（与正文后间距同节奏），不贴正文。
@@ -139,7 +161,7 @@ extension BearyComposerViewController {
     /// 引用区状态：stack 内的隐藏项高塌掉，但区后自定义间距不塌
     /// （见 applyQuoteSectionVisibility），空区时须把间距归 0，
     /// 否则正文被多顶下 12pt（2026-11-22 纵向位置修）。
-    /// 新建未选 → 挑按钮；新建已选 → 共享卡 + 右上 15px ×（网页 quoteChipX 口径，点即清除引用）；
+    /// 新建未选 → 挑按钮；新建已选 → 共享卡 + 卡内右上 × 圆（与图片删除叉同款，点即清除引用）；
     /// 编辑 → 锁定的共享卡（面板入口锁定，× 仍可删）或都不显示。
     /// 共享卡口径变化（相对原自绘卡）：正文 13.5 且最多 3 行（原不限行 16.5）、
     /// 图条 42（原 118）、日期走共享卡 feedTimeString（原 BearyText.timeString）。

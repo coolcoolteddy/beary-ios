@@ -226,6 +226,19 @@ final class BearyQuoteCardView: UIView {
 
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private var thumbsWidthConstraint: NSLayoutConstraint?
+    private var contentTrailingConstraint: NSLayoutConstraint?
+    /// 卡外叠加钮（如编辑器引用移除 × 圆）占的右宽：内容栈右内边距在
+    /// 12 之外再让出这段，来源行/正文/图条不钻到叠加钮底下。
+    /// 默认 0，时间线/详情等无叠加钮的调用方布局不变。宿主布局属性：
+    /// 由宿主建视图时设一次，clear()/configure() 不重置（同 allowGoneTap 口径）。
+    var reservedTrailingWidth: CGFloat = 0 {
+        didSet {
+            guard reservedTrailingWidth != oldValue else { return }
+            contentTrailingConstraint?.constant = -12 - reservedTrailingWidth
+            invalidateThumbsLayoutCache()
+            setNeedsLayout()
+        }
+    }
     /// A23：缩略图条总宽（单张 42 + 间距 5）；布局时按网页 .quote-thumbs flex:1 分配，
     /// 不再封顶 180，超出部分在条内横向滚动。
     private var thumbsTotalWidth: CGFloat = 0
@@ -253,7 +266,7 @@ final class BearyQuoteCardView: UIView {
     /// 行内元素现为 [图标][正文栈][图条]（日期已并入顶部来源行，不再占行内宽）。
     private func refreshThumbsWidth() {
         guard thumbsScrollView.isHidden == false, thumbsTotalWidth > 0 else { return }
-        let rowWidth = bounds.width - 24
+        let rowWidth = bounds.width - 24 - reservedTrailingWidth
         if rowWidth <= 0 { return }
         // 审计 15 项第 6 项：先用内容文本＋字体＋可用宽度判缓存命中，
         // 命中直接返回，不先做 sizeThatFits；未命中才实测正文自然宽。
@@ -382,6 +395,8 @@ final class BearyQuoteCardView: UIView {
         contentTop.priority = UILayoutPriority(999)
         let contentBottom = contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9)
         contentBottom.priority = UILayoutPriority(999)
+        let contentTrailing = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12 - reservedTrailingWidth)
+        contentTrailingConstraint = contentTrailing
         NSLayoutConstraint.activate([
             leftBorderView.leadingAnchor.constraint(equalTo: leadingAnchor),
             leftBorderView.topAnchor.constraint(equalTo: topAnchor),
@@ -389,7 +404,7 @@ final class BearyQuoteCardView: UIView {
             leftBorderView.widthAnchor.constraint(equalToConstant: 3),
             contentTop,
             contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            contentTrailing,
             contentBottom,
             height,
             thumbsWidth,
