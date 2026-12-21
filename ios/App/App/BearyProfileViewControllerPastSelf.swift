@@ -14,7 +14,11 @@ extension BearyProfileViewController {
     // 可见性每渲染重算（见 PastSelfVisibility），回收站恢复后串自动重现。
 
     func pastSelfStore() -> PastSelfStore? {
-        guard let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id, userId > 0 else { return nil }
+        // 留话是纯本地功能，游客同样可用（2026-12-21 Li 定）：游客走
+        // 本地桶 -1（存储本就是单桶 key），登录后同一桶不丢；服务端
+        // 补推仍只在登录云路线（pastSelfAllowsServerSync）。
+        let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id
+            ?? SessionManager.localAccountId
         return PastSelfStore(userId: userId)
     }
 
@@ -264,7 +268,7 @@ extension BearyProfileViewController {
         // 的创建回包还会走 save，读晚了计数会被清零。
         let trimmed = store.takeTrimmedCount()
         pastSelfPushCreate(message)
-        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
+        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))
@@ -298,7 +302,7 @@ extension BearyProfileViewController {
                 pastSelfPushRevoke(waiting.id)
                 BearyToast.show(in: view, message: NSLocalizedString("pastself.withdrawing_sync", comment: ""))
             }
-            BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
+            BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId)
             // 本地通知：撤回即取消该留话的送达提醒。
             BearyLocalNotifications.shared.refreshAll(force: true)
         } else {
@@ -318,9 +322,9 @@ extension BearyProfileViewController {
               waiting.localOnly, !waiting.deviceSynced else { return }
         pastSelfCreateFailedLocalIds.remove(waiting.id)
         pastSelfPushCreate(waiting)
-        if let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id {
-            BearyPastSelfSync.shared.kickIfNeeded(userId: userId, force: true)
-        }
+        BearyPastSelfSync.shared.kickIfNeeded(
+            userId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId,
+            force: true)
         renderPastSelf(visible: pastSelfVisibleEntries())
     }
 
@@ -800,7 +804,7 @@ extension BearyProfileViewController {
         // 立刻读走，后续的创建回包还会走 save，读晚了计数会被清零。
         let trimmed = store.takeTrimmedCount()
         pastSelfPushCreate(message)
-        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id)
+        BearyPastSelfSync.shared.noteLocalChange(accountId: viewerUserIdValue ?? SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId)
         BearyHaptics.publishSuccess()
         if trimmed > 0 {
             BearyToast.show(in: view, message: NSLocalizedString("pastself.kept_recent_200", comment: ""))

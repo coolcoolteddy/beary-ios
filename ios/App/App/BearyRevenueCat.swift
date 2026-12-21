@@ -67,10 +67,9 @@ struct BearyPlusEntitlementSnapshot: Equatable {
     let isTrial: Bool
     let hasBillingIssue: Bool
 
-    /// 权益对应的档位；早鸟免费永久档同样认作永久。
+    /// 权益对应的档位。
     var plan: BearyPlusProduct? {
-        if productID == BearyRevenueCat.freeLifetimeProductID { return .lifetime }
-        return BearyPlusProduct.allCases.first { $0.productID == productID }
+        BearyPlusProduct.allCases.first { $0.productID == productID }
     }
 
     var isLifetime: Bool { plan == .lifetime }
@@ -97,12 +96,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     static let apiKey = "appl_AqxeBurlWQZYZbZujvkVLNpqdiZ"
     /// Plus 权益 identifier（RevenueCat 后台 Entitlements → plus）。
     static let plusEntitlementID = "plus"
-    /// 早鸟免费永久档商品（RevenueCat 后台未挂权益，只作商品拉取用；
-    /// Plus 页三档不展示它，保留供商品拉取与早鸟发放核对）。
-    static let freeLifetimeProductID = "plus_lifetime_free"
-
     static var productIDs: [String] { BearyPlusProduct.allCases.map { $0.productID } }
-    static var allProductIDs: [String] { productIDs + [freeLifetimeProductID] }
 
     /// 权益快照变化广播（Plus 页到期行刷新用；权益翻转仍走
     /// bearyPlusStatusChanged，本通知只管快照内容变化，
@@ -351,7 +345,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     func loadProducts(completion: @escaping (Result<[Product], BearyRevenueCatError>) -> Void) {
         guard isConfigured else { completion(.failure(.productsUnavailable)); return }
         Task {
-            let storeProducts = await Purchases.shared.products(Self.allProductIDs)
+            let storeProducts = await Purchases.shared.products(Self.productIDs)
             let products = storeProducts.compactMap { $0.sk2Product }
             await MainActor.run {
                 var byId: [String: StoreProduct] = [:]
@@ -371,10 +365,6 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
 
     func product(for plan: BearyPlusProduct) -> Product? {
         cachedSKProducts[plan.productID]
-    }
-
-    func freeLifetimeProduct() -> Product? {
-        cachedSKProducts[Self.freeLifetimeProductID]
     }
 
     /// 买一件商品。交易完成不等于权益到账：须校验 CustomerInfo 里
@@ -460,7 +450,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     }
 
     /// 当前权益档（含永久）：Plus 权益对应的商品；无权益回 nil。
-    /// 早鸟免费永久档商品同样认作永久。同一权益只有一个在期商品。
+    /// 同一权益只有一个在期商品。
     func fetchEntitlementPlan() async -> BearyPlusProduct? {
         guard isConfigured else { return nil }
         do {
@@ -472,7 +462,6 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
             guard let entitlement = info.entitlements[Self.plusEntitlementID],
                   entitlement.isActive else { return nil }
             let pid = entitlement.productIdentifier
-            if pid == Self.freeLifetimeProductID { return .lifetime }
             return BearyPlusProduct.allCases.first { $0.productID == pid }
         } catch {
             return nil

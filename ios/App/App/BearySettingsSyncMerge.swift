@@ -45,6 +45,7 @@ enum BearySettingsSyncKeys {
         "beary.localNotifications.pastDay",
         "beary.localNotifications.pastSelfDelivery",
         "beary_sound_enabled",
+        "beary_haptics_enabled",
         "beary_image_layout",
         themeKey,
         trashExpiryKey,

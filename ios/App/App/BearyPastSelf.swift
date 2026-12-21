@@ -463,7 +463,8 @@ final class PastSelfStore {
         // 不拿空数组覆盖（找不到 id 提前返回的安全口径保留）。
         guard case .loaded(var all) = loadOutcome() else { return false }
         // 审计登录杂项：补 authorId == userId 校验（防御性缺口：越界混入的行不得撤回他人留话）。
-        guard let index = all.firstIndex(where: { $0.id == messageId && $0.authorId == userId && $0.revokedAtMs == nil }) else { return false }
+        // 游客期留话 authorId == -1（本地桶），登录后仍是本人的，放行撤回。
+        guard let index = all.firstIndex(where: { $0.id == messageId && ($0.authorId == userId || $0.authorId == -1) && $0.revokedAtMs == nil }) else { return false }
         let message = all[index]
         guard PastSelfLogic.liveChainMessages(all, chainId: message.chainId).last?.id == messageId else { return false }
         guard !PastSelfLogic.isDue(deliverOn: message.deliverOn, today: today) else { return false }

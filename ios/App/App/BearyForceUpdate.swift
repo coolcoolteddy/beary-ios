@@ -55,12 +55,11 @@ struct BearyAppConfig: Decodable {
     // disabled_features 转成这些 camelCase 名再匹配（同 BearyAnnouncement）。
 }
 
+/// 远程可关停的功能：只剩许愿墙（盲盒/私信/邀请已随纯本地版删除，
+/// 写日记入口绝不被云配置锁）；旧服务端下发的已删功能名只存不用，
+/// isFeatureDisabled 只认本枚举，不受影响。
 enum BearyDisabledFeature: String {
-    case blindbox
     case wishwall
-    case publish
-    case dm
-    case invite
 }
 
 final class BearyForceUpdateCenter {
@@ -176,10 +175,8 @@ final class BearyForceUpdateCenter {
     }
 
     func isFeatureDisabled(_ feature: BearyDisabledFeature) -> Bool {
-        // 写日记入口绝不被云配置锁（纯本地定版）；其余远程开关
-        // 7 天失效放行。
-        if feature == .publish { return false }
-        return isConfigFresh && storedDisabledFeatures.contains(feature.rawValue)
+        // 远程开关 7 天失效放行（纯本地定版：远程配置只做提示）。
+        isConfigFresh && storedDisabledFeatures.contains(feature.rawValue)
     }
 
     /// 强制 > 柔性 > 无。返回 true 表示已弹出更新 UI，调用方不再弹公告。

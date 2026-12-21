@@ -488,6 +488,10 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearySoundPlayer.setEnabled(enabled)
             return true
+        case "beary_haptics_enabled":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearyHaptics.setEnabled(enabled)
+            return true
         case "beary_image_layout":
             guard let value = BearyImageLayout(rawValue: entry.value) else { return false }
             BearyImageLayout.setCurrent(value)
@@ -569,6 +573,7 @@ final class BearySettingsSync {
             ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
             ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
+            ("beary_haptics_enabled", BearyHaptics.isEnabled ? "true" : "false"),
             ("beary_image_layout", BearyImageLayout.current.rawValue),
             (BearySettingsSyncKeys.themeKey, BearyTheme.mode),
         ]
@@ -577,7 +582,7 @@ final class BearySettingsSync {
 
     /// 分桶键默认值（新账号无桶时重置用，与各偏好未写档口径一致：
     /// 上传原图、实况关、定位开、语言跟随、提醒 dailyReminder 与
-    /// trashExpiry 默认开其余关、音效开、排版横列、主题跟随系统）。
+    /// trashExpiry 默认开其余关、音效开、振动开、排版横列、主题跟随系统）。
     private static func defaultEntries() -> [(key: String, value: String)] {
         [
             ("beary_upload_quality", BearyUploadQuality.original.rawValue),
@@ -590,6 +595,7 @@ final class BearySettingsSync {
             ("beary.localNotifications.pastSelfDelivery", "false"),
             (BearySettingsSyncKeys.trashExpiryKey, "true"),
             ("beary_sound_enabled", "true"),
+            ("beary_haptics_enabled", "true"),
             ("beary_image_layout", BearyImageLayout.row.rawValue),
             (BearySettingsSyncKeys.themeKey, "system"),
         ]

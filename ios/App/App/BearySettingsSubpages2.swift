@@ -387,7 +387,9 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         // Plus 页时看得出是门控、不是坏了（桌面图标同款标记口径）。
         let canUsePlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: canUsePlus ? nil : "Plus", isOn: BearyAppLockSettings.isMaskEnabled && canUsePlus, target: self, action: #selector(maskSwitchChanged(_:)))
-        // 自动定位没系统权限时不显假开：开关态 = 偏好 && 已授权。
+        // 自动定位没系统权限时不显假开：开关态 = 偏好 && 已授权；
+        // 权限被撤时读偏好即自动关档（见 BearyAutoFetch），恢复权限
+        // 不自动复活，须在此再开。
         let locationAuthorized = CLLocationManager().authorizationStatus == .authorizedWhenInUse
             || CLLocationManager().authorizationStatus == .authorizedAlways
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_location_detail", comment: ""), isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))

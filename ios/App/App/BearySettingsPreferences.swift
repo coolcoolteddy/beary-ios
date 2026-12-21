@@ -1,3 +1,4 @@
+import CoreLocation
 import UIKit
 import WidgetKit
 
@@ -98,8 +99,20 @@ enum BearyAutoFetch {
     private static let weatherKey = "beary_auto_fetch_weather_enabled"
 
     /// 未写过档时默认开（现行行为）；写过档按档走。
+    /// 系统定位权限被撤（已拒绝/受限）时偏好自动关（2026-12-21 Li 定）：
+    /// 只写本机档、不记同步账——系统权限是本机概念，不连带关掉其他
+    /// 设备；恢复权限不自动复活，须回隐私页再开。未决定（还没问过）
+    /// 不动偏好。读口统一对账，编辑器/隐私页/同步快照读到的都是关后值。
     static var isLocationEnabled: Bool {
-        UserDefaults.standard.bool(forKey: locationKey, defaultValue: true)
+        let enabled = UserDefaults.standard.bool(forKey: locationKey, defaultValue: true)
+        guard enabled else { return false }
+        switch CLLocationManager().authorizationStatus {
+        case .denied, .restricted:
+            UserDefaults.standard.set(false, forKey: locationKey)
+            return false
+        default:
+            return true
+        }
     }
 
     static func setLocationEnabled(_ enabled: Bool) {
