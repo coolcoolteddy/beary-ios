@@ -24,17 +24,9 @@ enum BearyLocalizedDate {
     /// language：中国大陆档→zh-Hans；English 档→en；跟随系统→系统首选语言属于 {zh, en} 时用它，否则用 en。
     /// region：中国大陆档→CN；其余→系统地区。日期／数字／周起始日一律按 region 生成，不再用 Locale.current 混算。
     static var locale: Locale {
-        let language: String
-        switch BearyAppLanguage.mode {
-        case .mainland:
-            language = "zh-Hans"
-        case .english:
-            language = "en"
-        case .system:
-            let preferred = Locale.preferredLanguages.first ?? "en"
-            let code = Locale(identifier: preferred).languageCode ?? "en"
-            language = (code == "zh" || code == "en") ? languagePart(of: preferred) : "en"
-        }
+        // 语言判定单源 BearyLanguageResolver（2026-12-21
+        // 第18项）：默认跟系统、中文取中文、其余兜底英文。
+        let language = BearyLanguageResolver.currentLanguageIdentifier
         let region: String
         switch BearyAppLanguage.mode {
         case .mainland:
@@ -45,12 +37,6 @@ enum BearyLocalizedDate {
         return Locale(identifier: "\(language)_\(region)")
     }
 
-    /// preferredLanguages 条目（如 zh-Hans-CN／en-US）去掉末尾地区码，只留语言（＋书写体）。
-    private static func languagePart(of identifier: String) -> String {
-        let parts = identifier.split(separator: "-")
-        guard parts.count > 1, parts.last?.count == 2 else { return identifier }
-        return parts.dropLast().joined(separator: "-")
-    }
     /// 部署目标仍为 iOS 15（升 16 的 #2054 未合），不用 iOS 16 才有的
     /// Locale.Language API；languageCode 在 15 上可用。
     static var isChinese: Bool { locale.languageCode == "zh" }

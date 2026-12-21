@@ -250,11 +250,9 @@ final class BearyHeatmapView: UIView {
     // MARK: - 数据
 
     private static func appLocale() -> Locale {
-        switch BearyAppLanguage.mode {
-        case .mainland: return Locale(identifier: "zh-Hans")
-        case .english: return Locale(identifier: "en")
-        case .system: return Locale.current
-        }
+        // 跟 App 内语言（2026-12-21 第18项）：系统档也走
+        // BearyLocalizedDate 的中文／英文兜底，不用 Locale.current。
+        BearyLocalizedDate.locale
     }
 
     private static func makeDateFormatter(template: String) -> DateFormatter {

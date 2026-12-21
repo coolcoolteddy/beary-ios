@@ -1,5 +1,50 @@
 import Foundation
 
+/// App 语言解析单源（2026-12-21 第18项）：默认跟随系统，
+/// 系统首选语言为中文取中文、其余（英文与其它语言）兜底英文；
+/// 设置里强制简中／英文时按档。放在本文件是因为它同时编进
+/// App 与单测 target——BearyLocalizedDate（BearyNativeText）
+/// 与快照展示共用这一份判定，不各写一份漂移。
+enum BearyLanguageResolver {
+    /// 语言档存储键（与 BearyAppLanguage.key 同值；本文件进
+    /// 单测 target、引不了 BearySettingsPreferences，故键在此
+    /// 登记、两处须同值）。
+    static let defaultsKey = "beary_app_language"
+
+    /// 有效语言标识：zh-Hans／en／系统首选的语言部分
+    /// （如 zh-Hant、en-GB 的语言段）。
+    static func languageIdentifier(modeRawValue: String?,
+                                   preferredLanguages: [String]) -> String {
+        switch modeRawValue {
+        case "zh-Hans": return "zh-Hans"
+        case "en": return "en"
+        default:
+            let preferred = preferredLanguages.first ?? "en"
+            let code = Locale(identifier: preferred).languageCode ?? "en"
+            return (code == "zh" || code == "en")
+                ? languagePart(of: preferred) : "en"
+        }
+    }
+
+    static var currentLanguageIdentifier: String {
+        languageIdentifier(
+            modeRawValue: UserDefaults.standard.string(forKey: defaultsKey),
+            preferredLanguages: Locale.preferredLanguages)
+    }
+
+    static var isChinese: Bool {
+        Locale(identifier: currentLanguageIdentifier).languageCode == "zh"
+    }
+
+    /// preferredLanguages 条目（如 zh-Hans-CN／en-US）去掉
+    /// 末尾地区码，只留语言（＋书写体）。
+    private static func languagePart(of identifier: String) -> String {
+        let parts = identifier.split(separator: "-")
+        guard parts.count > 1, parts.last?.count == 2 else { return identifier }
+        return parts.dropLast().joined(separator: "-")
+    }
+}
+
 // 日记快照（2026-11-11 产品冲突清单第 4 条定版）：旧文字版，只含文字、不含照片。
 // 服务端 GET /beary/api/entries/:id/snapshots 只返回最近 30 天内产生的版本，
 // 星标版长期保留；恢复前服务端先自动存一遍当前版本（不自动加星标）。
@@ -52,9 +97,9 @@ struct BearyEntrySnapshot: Codable, Equatable {
     var displayDateString: String {
         guard let ms = createdAt, ms > 0 else { return "—" }
         // 2026-12-15 日期按语言习惯；2026-12-18 Li 定不带秒，中文
-        // 「2026年12月15日 18:23」、非中文走系统 locale 模板，时区跟
-        // 设备不变。本文件在测试 target 直编清单里、BearyNativeText
-        // 不在，故此处本地组装不引统一入口。
+        // 「2026年12月15日 18:23」、非中文走 App 语言模板，时区跟
+        // 设备不变。语言判定走 BearyLanguageResolver 单源
+        // （2026-12-21 第18项：跟 App 内语言，不跟系统 locale）。
         let formatter = DateFormatter()
         // 语言源跟 App 语言档（UI133 N45）：本文件在测试 target 直编、
         // 引不了 BearyAppLanguage，轻量读同一 UserDefaults 档位

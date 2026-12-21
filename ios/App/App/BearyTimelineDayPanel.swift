@@ -721,8 +721,8 @@ extension BearyTimelineViewController {
             let beijing = TimeZone(secondsFromGMT: 8 * 3600)
             weekdayText = BearyLocalizedDate.formatter(template: "EEE", zhFormat: "EEE", timeZone: beijing).string(from: date)
             head = isSelectedDayOutsideCalendarView(year: year, month: month, day: day)
-                ? BearyLocalizedDate.formatter(template: "yMMMMd", zhFormat: "yyyy 年 M 月 d 日", timeZone: beijing).string(from: date)
-                : BearyLocalizedDate.formatter(template: "MMMMd", zhFormat: "M 月 d 日", timeZone: beijing).string(from: date)
+                ? BearyLocalizedDate.formatter(template: "yMMMMd", zhFormat: "yyyy年M月d日", timeZone: beijing).string(from: date)
+                : BearyLocalizedDate.formatter(template: "MMMMd", zhFormat: "M月d日", timeZone: beijing).string(from: date)
         }
         if dayState == .failed {
             return (head, NSLocalizedString("timeline.day_panel.load_failed_suffix", comment: ""), true)
