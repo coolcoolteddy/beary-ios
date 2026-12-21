@@ -424,12 +424,17 @@ extension UIButton {
     /// 按钮统一规则（2026-12-18 Li 定，口径见文件头）：只统一下限与防护，
     /// 不定死高度——最小高是地板，内容与字号把钮撑多高就多高。
     /// 纵向 hugging 960：栈里有余高时不被拉伸（余高归 spacer／弹性区）；
-    /// 纵向抗压 required：不被压到内容以下截字。热区不在此列：
+    /// 纵向抗压 998：不被压到内容以下截字。最小高与抗压同降 998——
+    /// 钮藏进 UIStackView 时塌高约束 required 须胜出，否则隐藏区按
+    /// 最小高参与 fitting 把容器撑高（回顾留话卡撑满整屏实证）；
+    /// 可见时 998 仍高于 hugging 960，高度不变。热区不在此列：
     /// BearyHit44Button 子类自带 44 扩区，普通 UIButton 调用方自理或换子类。
     func bearyApplyUnifiedButtonRules(minimumHeight: CGFloat) {
-        heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight).isActive = true
+        let minimumHeightConstraint = heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight)
+        minimumHeightConstraint.priority = UILayoutPriority(rawValue: 998)
+        minimumHeightConstraint.isActive = true
         setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
-        setContentCompressionResistancePriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(UILayoutPriority(rawValue: 998), for: .vertical)
         titleLabel?.numberOfLines = 0
         titleLabel?.lineBreakMode = .byWordWrapping
     }

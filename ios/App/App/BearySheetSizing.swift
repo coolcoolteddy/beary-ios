@@ -93,3 +93,16 @@ enum BearySheetSizing {
         zeroHeight.isActive = true
     }
 }
+
+extension NSLayoutConstraint {
+    /// 降到 998：藏进 UIStackView 时让 required 塌高约束胜出，
+    /// 隐藏区内部定高/最小高不再参与 fitting 撑高容器；可见时
+    /// 998 仍高于 hugging，尺寸不变。返回自身便于写进 activate 数组。
+    /// 定义放本文件（双 target、只依赖 UIKit）：调用方 BearyPastSelf
+    /// 双 target 编译，定义若放仅 App target 的 BearyButton，
+    /// BearyCoreTests 编 PastSelf 时报无此成员（#4161 CI 实证）。
+    func bearyPriority998() -> NSLayoutConstraint {
+        priority = UILayoutPriority(rawValue: 998)
+        return self
+    }
+}

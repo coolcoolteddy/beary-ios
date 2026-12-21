@@ -180,7 +180,7 @@ final class BearyHeatmapView: UIView {
             dot.backgroundColor = BearyColors.alpha(BearyColors.ink, alpha)
             dot.layer.cornerRadius = size / 2
             dot.widthAnchor.constraint(equalToConstant: size).isActive = true
-            dot.heightAnchor.constraint(equalToConstant: size).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: size).bearyPriority998().isActive = true
             legendStack.addArrangedSubview(dot)
         }
         let moreLabel = UILabel()
@@ -228,10 +228,10 @@ final class BearyHeatmapView: UIView {
             legendStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             legendStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
-        legendHeightConstraint = legendStack.heightAnchor.constraint(equalToConstant: 20)
+        legendHeightConstraint = legendStack.heightAnchor.constraint(equalToConstant: 20).bearyPriority998()
         legendHeightConstraint?.isActive = true
         canvasHeightConstraint = canvas.heightAnchor.constraint(
-            equalToConstant: adaptiveCanvasHeight(monthCount: 0))
+            equalToConstant: adaptiveCanvasHeight(monthCount: 0)).bearyPriority998()
         canvasHeightConstraint?.isActive = true
     }
 
