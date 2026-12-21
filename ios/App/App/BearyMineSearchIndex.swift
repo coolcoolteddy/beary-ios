@@ -43,6 +43,49 @@ final class BearyMineSearchIndex {
     private var db: OpaquePointer?
     private var openAccountId: Int?
 
+    /// 搜索轮次（可取消，2026-12-21 搜索卡死）：新一轮 beginSearch /
+    /// 敲键 cancelSearches 都 +1。旧轮在串行队列里排到时先查轮次，
+    /// 过期直接返回，不再把零命中直扫、全量指纹等重活排队跑完；
+    /// 重活中途（指纹/直扫/增量写库）也查轮次，过期即停。
+    /// 锁保护：敲键在主线程 bump，查轮次在索引队列。
+    private let generationLock = NSLock()
+    private var searchGeneration = 0
+    /// 零命中自愈已完整做过的（账号，归档修订号）：同一修订号只
+    /// 全量直扫一次，之后零命中直接回空。只在索引队列内读写。
+    private var zeroHitHealAccountId: Int?
+    private var zeroHitHealRevision: Int?
+    /// 修订号变后的后台追平是否已排期（只在索引队列内读写，防重复排）。
+    private var catchUpScheduled = false
+
+    /// 开新一轮搜索并作废旧轮，返回本轮轮次号（调用方传给 searchMine）。
+    func beginSearch() -> Int {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        searchGeneration += 1
+        return searchGeneration
+    }
+
+    /// 作废在途/排队中的搜索（敲键、离页、注销时调）：旧轮排到
+    /// 队列头即返回，重活中途查到过期即停，不等它跑完。
+    func cancelSearches() {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        searchGeneration += 1
+    }
+
+    /// 当前轮次号（翻页沿用本轮，不另开轮次、不作废自己）。
+    func currentSearchGeneration() -> Int {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return searchGeneration
+    }
+
+    private func isGenerationCurrent(_ generation: Int) -> Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generation == searchGeneration
+    }
+
     private init() {}
 
     deinit {
@@ -62,8 +105,11 @@ final class BearyMineSearchIndex {
     /// 缺省 0 即首批。过期过滤放截取之前，offset 只计有效命中。
     /// - Returns: entries＝命中；partialArchive＝本次结果是否只来自部分归档
     ///   （调用方只在断网只渲本地组时据此亮横幅；在线合并服务端结果时不亮）。
-    func searchMine(query: String, offset: Int = 0) -> (entries: [Entry], partialArchive: Bool) {
-        queue.sync { searchMineLocked(query: query, offset: max(0, offset)) }
+    /// generation：本轮轮次号（beginSearch 取得）；不传则新开一轮
+    /// 并作废旧轮。轮次已过期时直接回空，不排队跑重活。
+    func searchMine(query: String, offset: Int = 0, generation: Int? = nil) -> (entries: [Entry], partialArchive: Bool) {
+        let generation = generation ?? beginSearch()
+        return queue.sync { searchMineLocked(query: query, offset: max(0, offset), generation: generation) }
     }
 
     /// 「修复数据」第二步：无条件重建本人日记索引（设置页存储与数据组）。
@@ -103,7 +149,10 @@ final class BearyMineSearchIndex {
         }
     }
 
-    private func searchMineLocked(query: String, offset: Int) -> (entries: [Entry], partialArchive: Bool) {
+    private func searchMineLocked(query: String, offset: Int, generation: Int) -> (entries: [Entry], partialArchive: Bool) {
+        // 排队期间已被新一轮/敲键作废：直接回空，不读盘、不查库，
+        // 把串行队列让给最新一轮（调用方另有序号守卫丢弃本回包）。
+        guard isGenerationCurrent(generation) else { return ([], false) }
         // 游客搜本地桶（与合集/记忆读 -1 桶同口径）；退出登录后
         // currentUser 为 nil 同样落 -1，不会串到上一账号的索引文件。
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
@@ -134,8 +183,17 @@ final class BearyMineSearchIndex {
         let markerJustLost = !markerComplete && storedPartialArchive() != true && storedFingerprint() != nil
         // 索引行数与建索引时记下的篇数对不上（表被删空/半截写入/文件被
         // 换过）时修订号相等也不能跳过，否则查空表恒无结果。
-        if storedRevision() != revision || storedFingerprint() == nil || markerJustLost || indexedCountMismatch() {
-            if markerComplete, let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+        let revisionChanged = storedRevision() != revision
+        let indexUsable = storedFingerprint() != nil && !indexedCountMismatch()
+        if revisionChanged || !indexUsable || markerJustLost {
+            if revisionChanged && indexUsable && !markerJustLost {
+                // 同步期间修订号频变（2026-12-21 搜索卡死）：旧索引还
+                // 可用时先查旧索引出结果，不在本轮全量读盘+全量指纹；
+                // 追平排到后台（见 scheduleCatchUp），打字新轮会作废
+                // 追平、停手后排的那轮跑完即追平。刚删/上锁/进暗格的
+                // 篇仍由下面取回时的可见性过滤挡住，不露摘要。
+                scheduleCatchUp(accountId: accountId, generation: generation)
+            } else if markerComplete, let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
@@ -224,6 +282,8 @@ final class BearyMineSearchIndex {
         var skipped = 0
         var ftsOffset = 0
         while results.count < pageSize {
+            // 翻页取回中途被作废即停，不再逐页读盘。
+            guard isGenerationCurrent(generation) else { return ([], false) }
             // 先 reset 再 bind：step 到 DONE 后未 reset 就 bind 会得
             // SQLITE_MISUSE、offset 绑不上，下一轮重查同一页——命中
             // 不足一页时死循环堵死串行队列，搜索恒无结果（2026-12-21）。
@@ -286,7 +346,12 @@ final class BearyMineSearchIndex {
         // 会恒空且修订号相等不再重建。首批零命中时直扫活盘可见篇做子串
         // 匹配——扫到命中说明索引已过期，当场按活盘快照重建并返回直扫
         // 结果；扫不到才是真无结果。只在零命中时付一次读盘代价。
-        if results.isEmpty && offset == 0 {
+        // 同一修订号只自愈直扫一次（2026-12-21 搜索卡死）：扫完确认
+        // 真无结果（或已重建）后，后续零命中直接回空，不再每轮
+        // 全量读盘+逐篇子串直扫；修订号变了才重新允许直扫一次。
+        if results.isEmpty && offset == 0
+            && !(zeroHitHealAccountId == accountId && zeroHitHealRevision == revision) {
+            guard isGenerationCurrent(generation) else { return ([], false) }
             var scanVisible: [Entry]? = loadedEntries
             var scanPartial = partialArchive
             if scanVisible == nil {
@@ -301,11 +366,19 @@ final class BearyMineSearchIndex {
             if let visible = scanVisible {
                 // 直扫口径与索引一致：标题/标签/正文（含转写）命中，评论不搜；
                 // 排序同索引查询（标题命中排前，其余新到旧）。
-                let hits = visible.filter { entry in
-                    (entry.title ?? "").localizedCaseInsensitiveContains(trimmed)
-                        || (entry.tags ?? []).contains { $0.localizedCaseInsensitiveContains(trimmed) }
-                        || searchableBody(for: entry).localizedCaseInsensitiveContains(trimmed)
-                }.sorted { lhs, rhs in
+                // 中途查轮次：已被新一轮作废即停扫、不记自愈（下轮重试）。
+                var scannedHits: [Entry] = []
+                for (index, entry) in visible.enumerated() {
+                    if index % 16 == 0, !isGenerationCurrent(generation) {
+                        return ([], false)
+                    }
+                    if (entry.title ?? "").localizedCaseInsensitiveContains(trimmed)
+                        || (entry.tags ?? []).contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
+                        || searchableBody(for: entry).localizedCaseInsensitiveContains(trimmed) {
+                        scannedHits.append(entry)
+                    }
+                }
+                let hits = scannedHits.sorted { lhs, rhs in
                     let lhsTitle = (lhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
                     let rhsTitle = (rhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
                     if lhsTitle != rhsTitle { return lhsTitle }
@@ -314,14 +387,21 @@ final class BearyMineSearchIndex {
                     }
                     return (lhs.id ?? "") > (rhs.id ?? "")
                 }
-                if !hits.isEmpty {
+                if hits.isEmpty {
+                    // 完整扫完确认真无结果：记下本修订号已自愈，
+                    // 后续零命中不再直扫。
+                    zeroHitHealAccountId = accountId
+                    zeroHitHealRevision = revision
+                } else {
                     // 指纹可能与活盘一致但表内容已脱节（同篇数 stale）：
                     // 先清指纹强制真重建，不让 rebuildIfNeeded 凭指纹跳过。
                     sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
-                    if rebuildIfNeeded(entries: visible) {
+                    if rebuildIfNeeded(entries: visible, isCancelled: { !self.isGenerationCurrent(generation) }) {
                         storeRevision(revision)
                         storePartialArchive(scanPartial)
                         partialArchive = scanPartial
+                        zeroHitHealAccountId = accountId
+                        zeroHitHealRevision = revision
                     }
                     return (Array(hits.prefix(pageSize)), partialArchive)
                 }
@@ -332,13 +412,58 @@ final class BearyMineSearchIndex {
 
     // MARK: - 索引维护
 
+    /// 修订号变后的后台追平：延迟一小段再跑，打字期间新轮搜索会
+    /// bump 轮次、本轮追平排到时查到过期直接作废（新轮搜索会再排）；
+    /// 停手后排的那轮把索引增量追平到最新修订号。追平中途同样查
+    /// 轮次，过期即回滚停手，不堵住最新一轮搜索。读盘失败不清空
+    /// 旧索引、不记修订号，下次搜索再排。
+    /// 须在索引队列内调用（catchUpScheduled 只在队列内读写）。
+    private func scheduleCatchUp(accountId: Int, generation: Int) {
+        guard !catchUpScheduled else { return }
+        catchUpScheduled = true
+        queue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self else { return }
+            self.catchUpScheduled = false
+            guard self.isGenerationCurrent(generation) else { return }
+            let currentAccountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            guard currentAccountId == accountId else { return }
+            guard self.openIfNeeded(accountId: accountId) else { return }
+            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+            guard self.storedRevision() != revision else { return }
+            let loaded: [Entry]?
+            let partial: Bool
+            if BearyEntrySyncStore.isArchiveComplete(accountId: accountId),
+               let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+                loaded = entries
+                partial = false
+            } else if let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
+                loaded = entries
+                partial = true
+            } else {
+                loaded = nil
+                partial = false
+            }
+            guard let loaded = loaded else { return }
+            let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
+            if self.rebuildIfNeeded(entries: visible, isCancelled: { !self.isGenerationCurrent(generation) }) {
+                self.storeRevision(revision)
+                self.storePartialArchive(partial)
+            }
+        }
+    }
+
     /// 注销清索引（本地化批4支14）：关掉正开着的该账号库（不关
     /// 直接删文件，SQLite 句柄还握着已删 inode、在途搜索会把正文
     /// 命中继续递出），再删库文件与 WAL/SHM/journal 边车。走内部
     /// 串行队列同步执行，与搜索互斥；清完才返回，注销标记清除前
     /// 索引已不在盘上。
     func purge(accountId: Int) {
+        // 先作废在途/排队搜索，再清索引：排队中的旧轮排到即回空，
+        // 不会在清完后重开库把命中递出。
+        cancelSearches()
         queue.sync {
+            zeroHitHealAccountId = nil
+            zeroHitHealRevision = nil
             if openAccountId == accountId, let db = db {
                 sqlite3_close(db)
                 self.db = nil
@@ -435,6 +560,20 @@ final class BearyMineSearchIndex {
                 mix(UInt64(scalar.value))
             }
             mix(0x1E)
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    /// 整表指纹 = 逐篇指纹按序 FNV-1a 合成（见 rebuildIfNeeded）。
+    private func combinedFingerprint(_ entryFingerprints: [String]) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for fp in entryFingerprints {
+            for scalar in fp.unicodeScalars {
+                hash ^= UInt64(scalar.value)
+                hash &*= 0x100000001b3
+            }
+            hash ^= 0x1E
+            hash &*= 0x100000001b3
         }
         return String(format: "%016llx", hash)
     }
@@ -589,11 +728,12 @@ final class BearyMineSearchIndex {
     /// 对不上时全量重建一次并补逐篇指纹。
     /// 返回索引是否已是这批快照的最新态；失败返回 false——调用方
     /// 不记修订号，下次搜索重试。
-    private func rebuildIfNeeded(entries: [Entry]) -> Bool {
+    /// isCancelled：搜索/追平路径传轮次检查，指纹计算与增量写库
+    /// 中途过期即停（写库在事务内，停手即回滚、不留半截索引，
+    /// 也不记指纹/修订号，下轮重试）；修复路径不传、恒跑完。
+    private func rebuildIfNeeded(entries: [Entry], isCancelled: @escaping () -> Bool = { false }) -> Bool {
         let interval = BearyPerf.begin("search.index.rebuild")
         defer { BearyPerf.end(interval) }
-        let fingerprint = fingerprint(entries: entries)
-        guard fingerprint != storedFingerprint() || storedSchemaVersion() != currentSchemaVersion || indexedCountMismatch() else { return true }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
             value.withCString { sqlite3_bind_text(stmt, index, $0, -1, transient) }
@@ -603,13 +743,23 @@ final class BearyMineSearchIndex {
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
             return stmt
         }
+        // 逐篇指纹只算一遍（转录 sidecar 逐篇读文件是重活）：整表
+        // 指纹由逐篇指纹按序合成，不再先全量算一遍整表指纹、变化
+        // 时再逐篇重算一遍。合成口径与旧整表指纹不同，存量索引
+        // 下次修订号变时走一次增量更新并换存新指纹，逐篇指纹
+        // 口径不变、未变篇不重写。
         var newFingerprints: [String: String] = [:]
         var entryById: [String: Entry] = [:]
-        for entry in entries {
+        var orderedIds: [String] = []
+        for (index, entry) in entries.enumerated() {
+            if index % 16 == 0, isCancelled() { return false }
             guard let id = entry.id else { continue }
+            if newFingerprints[id] == nil { orderedIds.append(id) }
             newFingerprints[id] = entryFingerprint(entry)
             entryById[id] = entry
         }
+        let fingerprint = combinedFingerprint(orderedIds.compactMap { newFingerprints[$0] })
+        guard fingerprint != storedFingerprint() || storedSchemaVersion() != currentSchemaVersion || indexedCountMismatch() else { return true }
         let stored = storedEntryFingerprints()
         let fullRebuild = stored.isEmpty && storedFingerprint() != nil
             || indexedCountMismatch()
@@ -624,7 +774,10 @@ final class BearyMineSearchIndex {
         if ok, !fullRebuild,
            let deleteStmt = prepare("DELETE FROM mine_fts WHERE entry_id = ?"),
            let deleteFpStmt = prepare("DELETE FROM mine_entry_fp WHERE entry_id = ?") {
+            var deleteIndex = 0
             for (id, fp) in stored where newFingerprints[id] != fp {
+                deleteIndex += 1
+                if deleteIndex % 16 == 0, isCancelled() { ok = false; break }
                 for stmt in [deleteStmt, deleteFpStmt] {
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
@@ -642,7 +795,10 @@ final class BearyMineSearchIndex {
         if ok,
            let insertStmt = prepare("INSERT INTO mine_fts(entry_id, title, tags, body, created_at) VALUES (?, ?, ?, ?, ?)"),
            let fpStmt = prepare("INSERT OR REPLACE INTO mine_entry_fp(entry_id, fp) VALUES (?, ?)") {
+            var insertIndex = 0
             for (id, fp) in newFingerprints where fullRebuild || stored[id] != fp {
+                insertIndex += 1
+                if insertIndex % 16 == 0, isCancelled() { ok = false; break }
                 guard let entry = entryById[id] else { continue }
                 sqlite3_reset(insertStmt)
                 sqlite3_clear_bindings(insertStmt)

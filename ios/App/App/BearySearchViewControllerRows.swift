@@ -29,15 +29,16 @@ extension BearySearchViewController {
             dateLabel.text = searchDateString(ms: created, timeZone: entry.diaryTimeZone)
         }
 
-        let contentText = collapsedWhitespace(entry.content ?? "")
         // T3：摘要优先命中词附近的句子——服务端下发 snippet 时直接用，
         // 未下发（现行接口只给全文）时由 BearySearchSnippet 就地算；
         // 行仍只占 3 行，命中词高亮口径不变。
+        // 正文原文直传摘要（2026-12-21 搜索卡死）：不再先全文折叠
+        // 空白再让摘要折叠一遍，摘要只对命中附近窗口算。
         let snippetText: String
         if let serverSnippet = entry.snippet, !serverSnippet.trimmed.isEmpty {
             snippetText = collapsedWhitespace(serverSnippet)
         } else {
-            snippetText = BearySearchSnippet.snippet(for: contentText, query: query)
+            snippetText = BearySearchSnippet.snippet(for: entry.content ?? "", query: query)
         }
         let contentLabel = BearyRoundedMarkLabel()
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -230,9 +231,11 @@ extension BearySearchViewController {
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
-        if !contentText.isEmpty {
-            let summary = String(contentText.prefix(100))
-            entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (contentText.count > 100 ? "…" : "")))
+        // 读屏摘要只折叠正文头部窗口，不再为它全文折叠（同上）。
+        let a11yBody = collapsedWhitespace(String((entry.content ?? "").prefix(400)))
+        if !a11yBody.isEmpty {
+            let summary = String(a11yBody.prefix(100))
+            entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (a11yBody.count > 100 ? "…" : "")))
         }
         if let imageCount = entry.images?.count, imageCount > 0 {
             entryA11yParts.append(NSString.localizedStringWithFormat(NSLocalizedString("search.result.image_count", comment: "") as NSString, imageCount) as String)

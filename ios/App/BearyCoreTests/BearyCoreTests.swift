@@ -1317,6 +1317,31 @@ final class BearySearchSnippetTests: XCTestCase {
         XCTAssertTrue(snippet.contains("天气"))
     }
 
+    func testHitDeepInLongTextUsesWindowOnly() {
+        // 命中在长文深处：摘要只取命中附近窗口，两端省略号、长度有界。
+        let text = String(repeating: "啊", count: 5000) + "。这里有关键词出现。" + String(repeating: "哦", count: 5000)
+        let snippet = BearySearchSnippet.snippet(for: text, query: "关键词")
+        XCTAssertTrue(snippet.contains("关键词"))
+        XCTAssertTrue(snippet.hasPrefix("…"))
+        XCTAssertTrue(snippet.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(snippet.count, 122)
+        XCTAssertFalse(snippet.contains(String(repeating: "啊", count: 100)))
+    }
+
+    func testWindowCollapsesWhitespaceAroundHit() {
+        let text = String(repeating: "啊", count: 300) + "\n\n  关键词\n\t在这里  \n" + String(repeating: "哦", count: 300)
+        let snippet = BearySearchSnippet.snippet(for: text, query: "关键词")
+        XCTAssertTrue(snippet.contains("关键词 在这里"))
+        XCTAssertFalse(snippet.contains("\n"))
+    }
+
+    func testLongTextWithoutHitPrefixIsBounded() {
+        let text = String(repeating: "啊", count: 5000)
+        let snippet = BearySearchSnippet.snippet(for: text, query: "不存在")
+        XCTAssertEqual(snippet.count, 121)
+        XCTAssertTrue(snippet.hasSuffix("…"))
+    }
+
     func testEntryDecodesServerSnippet() throws {
         let json = "{\"id\":\"b_snip1\",\"content\":\"今天天气很好。我去公园散步。\",\"snippet\":\"…公园散步…\",\"created_at\":1761000000000}"
         let entry = try bearyDecoder().decode(Entry.self, from: Data(json.utf8))

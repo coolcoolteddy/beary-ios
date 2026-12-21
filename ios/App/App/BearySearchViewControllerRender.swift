@@ -111,7 +111,10 @@ extension BearySearchViewController {
     /// 无现成句柄可原地改字段，故内容变了走重建——重建只发生在内容真
     /// 变的行上，未变行仍原地保留、不重播入场。
     func entryRowContentSignature(entry: Entry) -> String {
-        let content = collapsedWhitespace(entry.content ?? "")
+        // 签名用正文原文（2026-12-21 搜索卡死）：逐行全文折叠空白
+        // 只为比签名太重；原文变了即重建行，空白-only 变化多重建
+        // 一次无害，漏判（旧行不更新）不会发生。
+        let content = entry.content ?? ""
         let firstImage = entry.images?.first ?? ""
         let isSelf = entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id
         return [

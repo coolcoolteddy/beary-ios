@@ -48,6 +48,9 @@ extension BearySearchViewController {
         // 期内返回的旧词回包也一样，不写回列表、不写最近搜索）；防抖只决定
         // 新请求何时发起，不再是旧请求失效的时机。
         searchSeq += 1
+        // 同时作废索引侧旧轮（2026-12-21 搜索卡死）：排队中的旧轮
+        // 不再跑零命中直扫/全量指纹，防抖到期只跑最新一轮。
+        BearyMineSearchIndex.shared.cancelSearches()
         // 中文组词未提交时不发查询：markedTextRange 非空说明输入法正在
         // 组词，当前文本只是中间态；提交后 editingChanged 会再触发，届时
         // markedTextRange 已空、防抖计时重新开始，才真正发起搜索。
@@ -96,11 +99,14 @@ extension BearySearchViewController {
         searchFooterRetryIsLoadMore = false
         updateSearchFooter()
         let seq = searchSeq
+        // 翻页沿用本轮轮次：敲键/新搜索作废轮次时翻页一并停，
+        // 翻页自己不 bump 轮次、不作废本轮首批。
+        let generation = BearyMineSearchIndex.shared.currentSearchGeneration()
         var mergedChanged = false
         var seenMineEntryIds = Set<String>(rowEntryIds)
         let localOffset = searchMineLocalOffset
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let page = BearyMineSearchIndex.shared.searchMine(query: query, offset: localOffset).entries
+            let page = BearyMineSearchIndex.shared.searchMine(query: query, offset: localOffset, generation: generation).entries
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 if seq != self.searchSeq { return }
