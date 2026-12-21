@@ -302,8 +302,9 @@ extension BearySettingsViewController {
 
     /// 数据与同步卡（2026-12-15 五组版）：同步（行尾当前路＋状态，
     /// 点进同步子页）／存储空间（行尾用量）／导入与导出（选择框直达，
-    /// 行尾显进度）／上传画质／自动播放实况（自存储子页挪来）；
-    /// 修复数据收进存储子页。
+    /// 行尾显进度）／清除本机数据；修复数据收进存储子页。
+    /// 图片画质／自动播放实况是媒体偏好，2026-12-21 起挪出本卡、
+    /// 在其下单独成「媒体」组（行／动作／存储键不变）。
     func buildStorageDataSection() {
         let syncStatusDetail = syncStatusDetailLabel
         syncStatusDetail.font = BearyDynamicType.buttonRegularFont()
@@ -349,11 +350,16 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
-            makeSettingsTappableRow(content: qualityContent, button: qualityButton),
-            autoplayRow,
             makeSettingsTappableRow(content: clearLocalContent, button: clearLocalButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
+        // 媒体组（2026-12-21）：图片画质／自动播放实况单独成组，
+        // 紧贴数据与同步卡之下；两行建造与动作与挪出前一致。
+        let mediaGroup = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.media_group", comment: ""), rows: [
+            makeSettingsTappableRow(content: qualityContent, button: qualityButton),
+            autoplayRow,
+        ])
+        storageDataWrap.addArrangedSubview(mediaGroup.card)
     }
 
     func uploadQualityDetailText() -> String {
