@@ -907,6 +907,9 @@ class BearyDiaryCardCell: UITableViewCell {
         layer.removeAllAnimations()
         alpha = 1
         transform = .identity
+        // 多选右移在内层（见 BearyBatchShiftable），复用同步复位，
+        // 防选中行右移串到下一行。
+        for shiftView in batchShiftViews { shiftView.transform = .identity }
         profileFirstRow = false
         suppressBottomSeparator = false
         separatorHeightConstraint?.constant = BearyColors.dividerHeight
@@ -1110,6 +1113,14 @@ extension BearyDiaryCardCell {
               gestureRecognizer.numberOfTouches >= 2,
               imageSlots.filter({ !$0.isHidden }).count >= 2 else { return false }
         return true
+    }
+}
+
+extension BearyDiaryCardCell: BearyBatchShiftable {
+    /// 多选右移落内层：contentView 直属子视图全列（与旧整 cell
+    /// 右移同视觉），表格重写 cell.frame 不再抵消。
+    var batchShiftViews: [UIView] {
+        [avatarContainer, headerStack, bodyStack, lockBlurView, separatorView, moreButton]
     }
 }
 

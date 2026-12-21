@@ -6,6 +6,16 @@ import UIKit
 // 选中图标、未选卡不动（Li 2026-12-13 纠正），不改各页 cell 布局。
 // 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
 
+/// 多选右移落点：表格行须把右移加在 contentView 内层视图上——
+/// UITableView 滑动时重写 cell.frame，frame setter 按 transform
+/// 反推 center 抵消右移，卡片滑着滑着回原位而 transform 仍是
+/// 让位量（151 反馈 #13）。内层视图由约束定位、表格不碰，
+/// transform 稳定保留。勾选圈仍挂行本体，不随卡右移。
+/// 未遵循的行（stack 页行视图，约束定位）右移直接加行本体。
+protocol BearyBatchShiftable: AnyObject {
+    var batchShiftViews: [UIView] { get }
+}
+
 struct BearyBatchAction {
     let key: String
     let title: String
@@ -222,10 +232,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 进多选先清可见行横向残留（复用/左滑/入场动画留下的 tx），
         // 再从原位动画右移选中卡；残留不先清，未选卡会停在屏外左侧。
         for (_, _, rowView) in config.visibleRows() {
-            guard let rowView = rowView, rowView.transform.tx != 0 else { continue }
-            var target = rowView.transform
-            target.tx = 0
-            rowView.transform = target
+            guard let rowView = rowView else { continue }
+            for view in [rowView] + shiftViews(for: rowView) where view.transform.tx != 0 {
+                var target = view.transform
+                target.tx = 0
+                view.transform = target
+            }
         }
         shiftedViews.removeAllObjects()
         applyRowShift(animated: true)
@@ -569,7 +581,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func rowId(at point: CGPoint) -> String? {
-        for (entryId, frame, _) in config.visibleRows() {
+        for (entryId, frame, rowView) in config.visibleRows() {
             // 多选态命中区：左界统一扩到勾选区（原位左侧 rowShift），
             // 右界取当前 frame 右缘。选中卡 frame 已含右移 rowShift，
             // 左扩须叠加这段右移，右缘才不被截回原位——否则选中卡
@@ -577,7 +589,16 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             // 未选 [minX-rowShift, maxX]、选中 [minX-2*rowShift, maxX]，
             // 左界同为原位左侧 rowShift，取消后原地再点仍命中。
             let hit: CGRect
-            if isActive {
+            if isActive, rowView is BearyBatchShiftable {
+                // 表格行 frame 不含右移（右移在内层）：选中卡视觉
+                // 右缘在 frame 右缘外 rowShift，勾选圈在 frame 内
+                // 左侧，命中区右扩 rowShift、左界取 frame 左界；
+                // 未选行即 frame 本身。
+                hit = selected.contains(entryId)
+                    ? CGRect(x: frame.minX, y: frame.minY,
+                             width: frame.width + rowShift, height: frame.height)
+                    : frame
+            } else if isActive {
                 let leftExpand = selected.contains(entryId) ? rowShift * 2 : rowShift
                 hit = CGRect(x: frame.minX - leftExpand, y: frame.minY,
                              width: frame.width + leftExpand, height: frame.height)
@@ -589,6 +610,19 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         return nil
     }
 
+    /// 行的右移落点：表格行取内层视图列，其余行取行本体。
+    /// 未遵循协议的表格行兜底取 contentView 子视图（除勾选圈），
+    /// 绝不回退到 cell 本体——那正是滑动回位的根因落点。
+    private func shiftViews(for rowView: UIView) -> [UIView] {
+        if let shiftable = rowView as? BearyBatchShiftable {
+            return shiftable.batchShiftViews
+        }
+        if let cell = rowView as? UITableViewCell {
+            return cell.contentView.subviews.filter { $0.tag != Self.checkViewTag }
+        }
+        return [rowView]
+    }
+
     /// 选中卡右移露勾、未选卡不动（Li 2026-12-13 纠正：长按一卡
     /// 其余没选也右移很混乱，要右滑编辑那种选中那块区域右移）。
     /// 新滚入/复用的行由 layoutChecks 逐帧补位（不动画，动画中途不打断）。
@@ -596,22 +630,24 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         for (entryId, _, rowView) in rows ?? config.visibleRows() {
             guard let rowView = rowView else { continue }
             let targetTx = selected.contains(entryId) ? rowShift : 0
-            if targetTx == rowShift { shiftedViews.add(rowView) }
-            guard rowView.transform.tx != targetTx else { continue }
-            // tx 不是 0/rowShift 的是复用、左滑或入场动画残留，逐帧
-            // 直接纠正到目标位；旧写法跳过这类行，残留左移永远不
-            // 复位、未选卡内容停在屏幕左侧外（2026-12-16 Li 真机）。
-            // 动画中 model tx 已是目标值，不会被这里打断。
-            var target = rowView.transform
-            target.tx = targetTx
-            if animated && !UIAccessibility.isReduceMotionEnabled {
-                // Li 2026-12-13：横向位移落位先快后慢、无过冲（对勾缩放不动）。
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-                    rowView.transform = target
+            for shiftView in shiftViews(for: rowView) {
+                if targetTx == rowShift { shiftedViews.add(shiftView) }
+                guard shiftView.transform.tx != targetTx else { continue }
+                // tx 不是 0/rowShift 的是复用、左滑或入场动画残留，逐帧
+                // 直接纠正到目标位；旧写法跳过这类行，残留左移永远不
+                // 复位、未选卡内容停在屏幕左侧外（2026-12-16 Li 真机）。
+                // 动画中 model tx 已是目标值，不会被这里打断。
+                var target = shiftView.transform
+                target.tx = targetTx
+                if animated && !UIAccessibility.isReduceMotionEnabled {
+                    // Li 2026-12-13：横向位移落位先快后慢、无过冲（对勾缩放不动）。
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                                   options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                        shiftView.transform = target
+                    }
+                } else {
+                    shiftView.transform = target
                 }
-            } else {
-                rowView.transform = target
             }
         }
     }
@@ -621,7 +657,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 表里，可见行一并归零，选中与未选都回原位。
         var views = shiftedViews.allObjects
         for (_, _, rowView) in config.visibleRows() {
-            if let rowView = rowView, !views.contains(rowView) { views.append(rowView) }
+            guard let rowView = rowView else { continue }
+            for shiftView in shiftViews(for: rowView) where !views.contains(shiftView) {
+                views.append(shiftView)
+            }
         }
         for rowView in views where rowView.transform.tx != 0 {
             var target = rowView.transform
@@ -659,7 +698,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             hasher.combine(selected.contains(entryId))
             if let rowView {
                 hasher.combine(ObjectIdentifier(rowView))
-                hasher.combine(rowView.transform.tx)
+                for shiftView in shiftViews(for: rowView) {
+                    hasher.combine(shiftView.transform.tx)
+                }
                 hasher.combine(rowView.bounds.height)
             }
         }
@@ -706,7 +747,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 checkViews[entryId] = view
                 if isNewCheck { BearyMotion.popIn(view) }
             }
-            let checkFrame = CGRect(x: BearySpace.sm - rowShift,
+            // 表格行本体不右移，圈落在行内左侧留白；stack 行本体
+            // 右移 rowShift，圈本地 x 须减让位量才落在同一留白区。
+            let checkX = rowView is BearyBatchShiftable
+                ? BearySpace.sm : BearySpace.sm - rowShift
+            let checkFrame = CGRect(x: checkX,
                                     y: rowView.bounds.midY - 12, width: 24, height: 24)
             if view.frame != checkFrame { view.frame = checkFrame }
         }
