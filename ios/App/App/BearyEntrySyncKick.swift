@@ -6,15 +6,11 @@ import UIKit
 
 extension BearyEntrySync {
 
-    /// 5-27 重跑入口：前台恢复 / 时间线下拉刷新时调本方法即可补一次 kick。
+    /// 单腿重跑入口：保存／账号变化等明确事件时调本方法补一次 kick。
     /// 内部去重已覆盖：已同步（synced 标志）→ 不跑；在途 → 不重复；
     /// 曾被写盘守卫挡下（未置 synced）→ 重跑。未登录时只走局域网（哨兵 -1），
-    /// 没连上配对对端即不跑，不发云请求。
-    /// 接线（须在主线程调；currentUser 读取口径与全站一致）：
-    ///   SceneDelegate.sceneWillEnterForeground 内加一行：
-    ///       BearyEntrySync.shared.kickForCurrentUser()
-    ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
-    /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
+    /// 没连上配对对端即不跑，不发云请求。回前台不调本方法
+    /// （2026-12-21 Li 定），整轮同步只走下拉手动 syncNow。
     /// 自动轮次触发原因（启动/保存默认同步不再给关，2026-12-19
     /// 精简；手动立即同步走 syncNow，不受仅 WiFi 开关限制）。
     enum KickReason {
@@ -33,19 +29,12 @@ extension BearyEntrySync {
         kickIfNeeded(userId: uid, force: force, preferLAN: preferLAN)
     }
 
-    /// 一个入口（Li 2026-12-19 同步精简）：启动回前台、登录／切号、
-    /// 手动立即同步都走这里——选路只选一次，八条腿共用同一条路；
-    /// 各腿内部去重／防抖不变。保存触发的单腿防抖（草稿／本／设置
-    /// 改动）仍走各腿自己的 kick，那是一条腿的一轮、同样只选一次路。
+    /// 一个入口（Li 2026-12-19 同步精简）：登录／切号、手动立即
+    /// 同步都走这里——选路只选一次，八条腿共用同一条路；各腿内部
+    /// 去重／防抖不变。保存触发的单腿防抖（草稿／本／设置改动）
+    /// 仍走各腿自己的 kick，那是一条腿的一轮、同样只选一次路。
+    /// 回前台不再触发整轮同步（2026-12-21 Li 定），只留下拉手动。
     /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
-    func kickAllForCurrentUser(reason: KickReason = .other) {
-        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
-        if SessionManager.shared.currentUser != nil {
-            BearyEntrySync.onKickForLoggedInUser?(uid)
-        }
-        kickAll(userId: uid, settingsAccountId: displayAccountId)
-    }
-
     /// settingsAccountId 为 nil 时不踢设置腿（身份未确认不拿游客桶
     /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?) {
@@ -113,7 +102,11 @@ extension BearyEntrySync {
         // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
         // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
         // 手动同步整轮八条腿一起跑（此前只跑日记侧四腿，草稿等
-        // 失败了点重试也带不上）。
+        // 失败了点重试也带不上）。迁移重试钩子原随回前台 kick 触发，
+        // 回前台自动同步删掉后改挂手动入口，点同步即一并重试。
+        if SessionManager.shared.currentUser != nil {
+            BearyEntrySync.onKickForLoggedInUser?(uid)
+        }
         kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId)
     }
 
