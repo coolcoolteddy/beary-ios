@@ -22,6 +22,9 @@ enum BearyMarkdownExport {
         var missingImages: Int
         var videosNotIncluded: Int
         var missingAttachments: Int
+        /// 四类集合侧车写失败（条11）：评论／快照／日记本／
+        /// 收藏整类没进包，分享前确认必须明说。
+        var collectionsMissing: Bool = false
     }
 
     /// 导出全部本地日记，打成一个 zip；完成时在主线程回调结果报告。
@@ -348,12 +351,19 @@ enum BearyMarkdownExport {
             let includedIds = Set(entries.compactMap { $0.id }.filter { !$0.isEmpty })
             let collections = BearyExportCollections.collect(
                 accountId: accountId, entryIds: includedIds, entryFiles: entryFiles)
+            var collectionsMissing = false
             if var sidecar = BearyExportCollections.dictionary(collections) {
                 sidecar["format_version"] = 1
                 if let sidecarData = try? JSONSerialization.data(
                     withJSONObject: sidecar, options: [.sortedKeys]) {
                     files.append((name: "beary-collections.json", source: .data(sidecarData)))
+                } else {
+                    collectionsMissing = true
                 }
+            } else if !collections.isEmpty {
+                // 有集合却写不出侧车：整类丢，计入报告明说（条11）；
+                // 集合为空不写侧车不算失败。
+                collectionsMissing = true
             }
             let zipURL = Self.zipFileURL()
             guard Self.writeZip(files: files, to: zipURL) else {
@@ -373,11 +383,114 @@ enum BearyMarkdownExport {
             return .success(ExportReport(
                 zipURL: zipURL, missingImages: missingImages,
                 videosNotIncluded: videosNotIncluded,
-                missingAttachments: missingAttachments))
+                missingAttachments: missingAttachments,
+                collectionsMissing: collectionsMissing))
         }
 
         private func cleanup() {
             try? FileManager.default.removeItem(at: stagingDir)
+        }
+
+        private static func frontMatter(for entry: Entry, dateLine: String) -> String {
+            func quoted(_ value: String) -> String {
+                guard let data = try? JSONSerialization.data(
+                    withJSONObject: [value]),
+                      let text = String(data: data, encoding: .utf8)
+                else { return "\"\"" }
+                return String(text.dropFirst().dropLast())
+            }
+            func iso(_ ms: Int?) -> String? {
+                guard let ms else { return nil }
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime]
+                return formatter.string(
+                    from: Date(millisecondsSince1970: ms))
+            }
+            var lines = ["---", "beary: 1", "date: " + dateLine]
+            if let tzName = entry.tzName, !tzName.isEmpty {
+                lines.append("timezone: " + tzName)
+            }
+            if entry.isFaceLocked { lines.append("face_locked: true") }
+            if entry.isDeviceOnly { lines.append("device_only: true") }
+            if entry.isPinned { lines.append("pinned: true") }
+            if let value = iso(entry.faceLockedAt) {
+                lines.append("face_locked_at: " + value)
+            }
+            if let value = iso(entry.pinnedAt) {
+                lines.append("pinned_at: " + value)
+            }
+            if let weather = entry.weather, !weather.isEmpty {
+                lines.append("weather: " + weather)
+            }
+            if let temperature = entry.temperatureC {
+                lines.append("temperature_c: \(temperature)")
+            }
+            let locationFields: [(String, String?)] = [
+                ("location_name", entry.locationName),
+                ("location_district", entry.locationDistrict),
+                ("location_region", entry.locationRegion),
+                ("location_country", entry.locationCountry),
+                ("location_city", entry.locationCity),
+                ("location_street", entry.locationStreet),
+            ]
+            for (key, value) in locationFields {
+                if let value, !value.isEmpty {
+                    lines.append(key + ": " + quoted(value))
+                }
+            }
+            if let latitude = entry.locationLatitude {
+                lines.append("location_latitude: \(latitude)")
+            }
+            if let longitude = entry.locationLongitude {
+                lines.append("location_longitude: \(longitude)")
+            }
+            if let transcript = entry.transcriptText, !transcript.isEmpty {
+                lines.append("transcript_text: " + quoted(transcript))
+            }
+            if let quote = entry.quote {
+                if let id = quote.id, !id.isEmpty {
+                    lines.append("quote_id: " + quoted(id))
+                }
+                if let content = quote.content, !content.isEmpty {
+                    lines.append("quote_content: " + quoted(content))
+                }
+                if let images = quote.images, !images.isEmpty {
+                    lines.append(
+                        "quote_image_keys: " + images.joined(separator: ","))
+                }
+                if let value = iso(quote.createdAt) {
+                    lines.append("quote_created_at: " + value)
+                }
+                if let locked = quote.locked {
+                    lines.append("quote_locked: \(locked)")
+                }
+                if let gone = quote.gone {
+                    lines.append("quote_gone: \(gone)")
+                }
+                if let isPublic = quote.isPublic {
+                    lines.append("quote_is_public: \(isPublic)")
+                }
+                if let name = quote.authorName, !name.isEmpty {
+                    lines.append("quote_author_name: " + quoted(name))
+                }
+                if let handle = quote.authorHandle, !handle.isEmpty {
+                    lines.append("quote_author_handle: " + quoted(handle))
+                }
+                if let tzName = quote.tzName, !tzName.isEmpty {
+                    lines.append("quote_tz_name: " + tzName)
+                }
+            }
+            if let emotes = entry.emotes, !emotes.isEmpty {
+                let parts = emotes.compactMap { item -> String? in
+                    guard let emote = item.emote else { return nil }
+                    return emote + ":\(item.count ?? 0):\(item.mine == true ? 1 : 0)"
+                }
+                if !parts.isEmpty {
+                    lines.append("emotes: " + parts.joined(separator: ","))
+                }
+            }
+            lines.append("---")
+            return lines.joined(separator: "\n")
         }
 
         /// 一篇的 .md 全文：标题、日期、正文、图片、视频／实况、语音、
@@ -391,6 +504,10 @@ enum BearyMarkdownExport {
             dateTimeFormatter.timeZone = entry.diaryTimeZone
             let dateLine = dateTimeFormatter.string(from: date)
             var blocks: [String] = []
+            // frontmatter 带回标记（条2）：上锁／只留本机／置顶／
+            // 天气／地点／引用／转录／时区，导入认回；旧文件无
+            // frontmatter 导入走原路。字符串值 JSON 转义单行。
+            blocks.append(Self.frontMatter(for: entry, dateLine: dateLine))
             blocks.append("# " + (title.isEmpty ? dateLine : title))
             if !title.isEmpty {
                 blocks.append(dateLine)
