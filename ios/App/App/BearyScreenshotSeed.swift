@@ -30,6 +30,7 @@ enum BearyScreenshotPage: String {
     case editprofile
     case userprofile
     case yearreview
+    case annualreport
     case map
     case wishwall
     case feedback

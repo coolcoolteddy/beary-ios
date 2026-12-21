@@ -115,6 +115,16 @@ extension BearyChromeViewController {
             let review = BearyYearReviewFancyViewController(year: year, allEntries: BearyScreenshotSeed.makeEntries(), isOwn: true)
             review.preferredContentSize = CGSize(width: view.bounds.width, height: view.bounds.height)
             BearySystemSheet.present(review, from: self)
+        case .annualreport:
+            // 年度报告：种子篇当今年全量，真实入口同款全屏 present。
+            // 金句页几何断言在截图测试 test58（列宽塌窄一字一行防复发）。
+            let year = Calendar.current.component(.year, from: Date())
+            let report = BearyAnnualReportViewController(
+                data: AnnualReportData(entries: BearyScreenshotSeed.makeEntries(), year: year),
+                entries: BearyScreenshotSeed.makeEntries(),
+                accountKey: "own:\(BearyScreenshotSeed.seedUserId)")
+            report.modalPresentationStyle = .fullScreen
+            present(report, animated: BearyMotion.animated(true), completion: nil)
         case .map:
             // 地图：presentFullscreenNav 已随本地版删除，改走截图子页同款
             // present（全屏＋EdgeDismiss）；本页无封面数据时空态。
