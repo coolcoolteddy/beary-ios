@@ -132,6 +132,23 @@ enum BearyDiaryAttachmentStore {
         guard isValidSyncId(record.attachmentId),
               isValidSyncId(record.entryId),
               record.size >= 0 else { return false }
+        // 超 12 图溢出记录走自己的严格形状（描述符/id/哈希
+        // 三方对齐才认），不套文档附件的 storedName 白名单；
+        // 形状不合的溢出记录整条丢弃，同毒记录口径。
+        if record.attachmentId.hasPrefix(overflowIdPrefix)
+            || record.fileName.hasPrefix(overflowDescriptorPrefix) {
+            guard let overflow = overflowMedia(of: record) else {
+                return false
+            }
+            if record.deleted == 0 {
+                return isContentHash(record.contentHash)
+                    && record.size > 0
+                    && (overflow.kind == .live
+                        || record.contentHash == overflow.imageKey)
+            }
+            return record.contentHash.isEmpty
+                || isContentHash(record.contentHash)
+        }
         if record.deleted == 0 {
             guard isValidStoredNameShape(record.storedName),
                   record.contentHash.count == 64,
@@ -141,6 +158,134 @@ enum BearyDiaryAttachmentStore {
             guard isValidStoredNameShape(record.storedName) else { return false }
         }
         return true
+    }
+
+    // MARK: - 超 12 图溢出独立记录（2026-12-21）
+
+    /// CloudKit DiaryEntry 的 asset 槽位只有 image0-11/live0-11，
+    /// 编辑器上限 9 图但导入/存量篇可超：第 13 张起的图与其实况
+    /// 视频按附件式逐条走 EntryAttachment 独立记录（iCloud 与
+    /// LAN 同一条附件腿），前 12 槽保留兼容旧包，本地图片清单
+    /// 与字节永不截断。不新增 CloudKit 类型/字段：顺序与类型
+    /// 编码进既有 fileName 字段（E2E 开启时随 writeFields 整包
+    /// 进 encPayload，明文时是既有字段），字节挂既有 asset。
+    /// 旧版 App 不认 storedName 形状会整条丢弃溢出记录，前
+    /// 12 张照常显示，不写坏附件 meta。
+    static let overflowSlotCount = 12
+    private static let overflowIdPrefix = "ovf-"
+    private static let overflowDescriptorPrefix = "beary-overflow-v1:"
+
+    enum OverflowMediaKind: String {
+        case image
+        case live
+    }
+
+    /// 溢出描述符解析结果：类型＋在 images 清单里的位置＋
+    /// 所属静态图 key（顺序真相仍是 Entry.images 本身，
+    /// 描述符只作对齐校验与类型区分）。
+    struct OverflowMedia: Equatable {
+        var kind: OverflowMediaKind
+        var index: Int
+        var imageKey: String
+    }
+
+    private static func isContentHash(_ hash: String) -> Bool {
+        hash.count == 64 && hash.allSatisfy { $0.isHexDigit }
+    }
+
+    /// 溢出记录判定＋描述符解析：id、fileName 描述符、
+    /// storedName 三处必须互相吻合（防远端伪造记录借溢出
+    /// 通道往媒体缓存塞任意哈希字节或冒充文档附件）。
+    static func overflowMedia(
+        of record: BearyAttachmentSyncRecord) -> OverflowMedia? {
+        let parts = record.fileName.split(
+            separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 4,
+              record.fileName.hasPrefix(overflowDescriptorPrefix),
+              let kind = OverflowMediaKind(rawValue: String(parts[1])),
+              let index = Int(parts[2]), index >= overflowSlotCount,
+              isContentHash(String(parts[3])) else { return nil }
+        let imageKey = String(parts[3])
+        let kindMark = kind == .image ? "i" : "l"
+        guard record.attachmentId
+                == "\(overflowIdPrefix)\(record.entryId)-\(kindMark)\(index)",
+              record.storedName == "overflow-\(index).bin"
+        else { return nil }
+        return OverflowMedia(kind: kind, index: index, imageKey: imageKey)
+    }
+
+    static func isOverflowRecord(
+        _ record: BearyAttachmentSyncRecord) -> Bool {
+        overflowMedia(of: record) != nil
+    }
+
+    /// 一篇的溢出活记录：images 第 13 张起逐张一条，带实况
+    /// 的再加一条 live。只在本机字节在位时发活记录（size
+    /// 取实测）：本机缺字节时不发空壳记录冒充胜出，别的
+    /// 设备有字节自会发。updatedAt 取篇的 updatedAt，篇
+    /// 编辑后同 id 新哈希靠 LWW 收敛。
+    static func overflowRecords(
+        entryId: String, images: [String],
+        liveVideos: [String: String]?, updatedAt: Int64,
+        byteSize: (String) -> Int64?) -> [BearyAttachmentSyncRecord] {
+        guard isValidSyncId(entryId),
+              images.count > overflowSlotCount else { return [] }
+        var records: [BearyAttachmentSyncRecord] = []
+        for index in overflowSlotCount..<images.count {
+            let imageKey = images[index]
+            guard isContentHash(imageKey) else { continue }
+            let candidates: [(OverflowMediaKind, String)] =
+                [(.image, imageKey)]
+                + (liveVideos?[imageKey].map { [(.live, $0)] } ?? [])
+            for (kind, hash) in candidates {
+                guard isContentHash(hash),
+                      let size = byteSize(hash), size > 0 else { continue }
+                let kindMark = kind == .image ? "i" : "l"
+                records.append(BearyAttachmentSyncRecord(
+                    attachmentId:
+                        "\(overflowIdPrefix)\(entryId)-\(kindMark)\(index)",
+                    entryId: entryId, contentHash: hash,
+                    fileName: "\(overflowDescriptorPrefix)\(kind.rawValue):\(index):\(imageKey)",
+                    storedName: "overflow-\(index).bin",
+                    size: size, mimeType: "application/octet-stream",
+                    updatedAt: updatedAt, deleted: 0))
+            }
+        }
+        return records
+    }
+
+    /// 本机全部可同步篇的溢出记录（syncRecords 并入附件集）。
+    /// 只留本机/本地独有/已 purge 篇由 excluded 挡，示例篇
+    /// 不外发（同日记腿 shouldPushEntry 口径）；暗格/上锁篇
+    /// 随篇照常同步。字节在位判定走媒体缓存（内容寻址）。
+    private static func localOverflowRecords(
+        accountId: Int?, excludedEntryIds: Set<String>)
+        -> [BearyAttachmentSyncRecord] {
+        guard let accountId,
+              let entries = BearyEntrySyncStore.loadReadableEntries(
+                accountId: accountId) else { return [] }
+        var records: [BearyAttachmentSyncRecord] = []
+        for entry in entries {
+            guard let entryId = entry.id, !entryId.isEmpty,
+                  !excludedEntryIds.contains(entryId),
+                  !entry.isLocalOnly, !entry.isSample,
+                  let images = entry.images,
+                  images.count > overflowSlotCount else { continue }
+            records += overflowRecords(
+                entryId: entryId, images: images,
+                liveVideos: entry.liveVideos,
+                updatedAt: Int64(entry.updatedAt ?? entry.createdAt ?? 0),
+                byteSize: { hash in
+                    guard let url = BearyCloudKitSync
+                        .localMediaFileURL(forKey: hash),
+                          let size = (try? FileManager.default
+                            .attributesOfItem(atPath: url.path))?[.size]
+                            as? NSNumber, size.int64Value > 0
+                    else { return nil }
+                    return size.int64Value
+                })
+        }
+        return records
     }
 
     /// 单篇日记的附件目录（根目录/<entryId>/；不存在时不建，由写入方建）。
@@ -610,7 +755,7 @@ enum BearyDiaryAttachmentStore {
     private static let syncCacheLock = NSLock()
     private static var syncCacheGeneration = 0
     private static var syncCache: (accountId: Int?, excluded: Set<String>,
-                                   generation: Int, at: Date,
+                                   generation: Int, revision: Int, at: Date,
                                    records: [BearyAttachmentSyncRecord])?
 
     private static func bumpSyncCacheGeneration() {
@@ -741,11 +886,17 @@ enum BearyDiaryAttachmentStore {
     static func syncRecords(accountId: Int?,
                             excludedEntryIds: Set<String>)
         -> [BearyAttachmentSyncRecord] {
+        // 溢出记录由篇的图片清单现算：篇编辑推进归档修订号，
+        // 缓存键带上修订号，改图后不拿旧溢出集外发。
+        let revision = accountId.map {
+            BearyEntrySyncStore.archiveRevision(accountId: $0)
+        } ?? 0
         syncCacheLock.lock()
         let cacheGeneration = syncCacheGeneration
         if let cache = syncCache, cache.accountId == accountId,
            cache.excluded == excludedEntryIds,
            cache.generation == cacheGeneration,
+           cache.revision == revision,
            Date().timeIntervalSince(cache.at) < 60 {
             let cached = cache.records
             syncCacheLock.unlock()
@@ -784,10 +935,13 @@ enum BearyDiaryAttachmentStore {
         }
         records += attachmentTombstones()
             .filter { isValidSyncRecord($0) && !excludedEntryIds.contains($0.entryId) }
+        // 超 12 图溢出活记录并入同一附件集（iCloud/LAN 同腿）。
+        records += localOverflowRecords(
+            accountId: accountId, excludedEntryIds: excludedEntryIds)
         let merged = BearyAttachmentSyncRecord.merge(local: records, remote: [])
         syncCacheLock.lock()
         syncCache = (accountId, excludedEntryIds, cacheGeneration,
-                     Date(), merged)
+                     revision, Date(), merged)
         syncCacheLock.unlock()
         return merged
     }
@@ -809,11 +963,55 @@ enum BearyDiaryAttachmentStore {
         let remote = remote.map { BearyClockClamp.attachment($0) }
         let local = syncRecords(
             accountId: accountId, excludedEntryIds: excludedEntryIds)
-        let merged = BearyAttachmentSyncRecord.merge(
+        var merged = BearyAttachmentSyncRecord.merge(
             local: local, remote: remote.filter {
                 isValidSyncRecord($0)
                     && !excludedEntryIds.contains($0.entryId)
             })
+        // 溢出记录与本机篇清单对账：篇已编辑到该位置不再是
+        // 这张图（删图/重排/降到 12 张内）且本机篇不旧于记录
+        // 时，活记录转墓碑随墓碑表下一轮传播，云端/对端旧
+        // 字节记录收敛删除；本机篇更旧时记录可能来自尚未
+        // 到达的新版篇，不动它。字节本身留在媒体缓存不删
+        // （内容寻址，别篇可能共用同一哈希）。
+        if let accountId,
+           let entries = BearyEntrySyncStore.loadReadableEntries(
+               accountId: accountId) {
+            var entryById: [String: Entry] = [:]
+            for entry in entries {
+                if let id = entry.id { entryById[id] = entry }
+            }
+            merged = merged.map { record in
+                guard record.deleted == 0,
+                      let overflow = overflowMedia(of: record),
+                      let entry = entryById[record.entryId],
+                      Int64(entry.updatedAt ?? entry.createdAt ?? 0)
+                        >= record.updatedAt else { return record }
+                let images = entry.images ?? []
+                let stillCurrent = overflow.index < images.count
+                    && images[overflow.index] == overflow.imageKey
+                    && (overflow.kind == .image
+                        || entry.liveVideos?[overflow.imageKey]
+                            == record.contentHash)
+                guard !stillCurrent else { return record }
+                // 同槽位已被新图/新实况占住时不转墓碑：新活
+                // 记录同 id、同 updatedAt 靠 LWW 覆盖旧活，
+                // 转墓碑会在同毫秒 tie-break 里反杀新图
+                // （本机新字节暂缺位时尤其）。只在槽位已空
+                // （删图降到该位置之外、或实况已移除）时墓碑。
+                let slotOccupied = overflow.index < images.count
+                    && (overflow.kind == .image
+                        || entry.liveVideos?[images[overflow.index]]
+                            != nil)
+                guard !slotOccupied else { return record }
+                var tombstone = record
+                tombstone.deleted = 1
+                tombstone.updatedAt = max(
+                    record.updatedAt,
+                    Int64(entry.updatedAt ?? entry.createdAt ?? 0))
+                return tombstone
+            }
+        }
         // 墓碑表全量覆盖时保留排除篇的本地墓碑：它们不
         // 外发但永不清理，删了取消排除后远端附件会复活。
         // 读保留集＋合并＋写回同一把锁，与并发记墓碑不
@@ -827,7 +1025,10 @@ enum BearyDiaryAttachmentStore {
                 local: keptExcluded,
                 remote: merged.filter { $0.deleted != 0 }))
         tombstoneLock.unlock()
-        let byEntry = Dictionary(grouping: merged, by: { $0.entryId })
+        // 溢出记录只带字节、不进附件 meta（详情页附件列表
+        // 不该出现日记图片）；墓碑已在上面并入墓碑表。
+        let metaMerged = merged.filter { !isOverflowRecord($0) }
+        let byEntry = Dictionary(grouping: metaMerged, by: { $0.entryId })
         for (entryId, entryRecords) in byEntry {
             let live = entryRecords.filter { $0.deleted == 0 }
             let current = entryAttachments(
@@ -908,6 +1109,17 @@ enum BearyDiaryAttachmentStore {
     /// 不再靠每轮哈希自愈，换来同步轮从读全部字节降到 stat。
     static func presentByteURL(
         _ record: BearyAttachmentSyncRecord, accountId: Int?) -> URL? {
+        // 溢出字节住媒体缓存（内容寻址，显示按图 key 读），
+        // 不住附件目录；size 对不上按缺字节下轮补。
+        if isOverflowRecord(record) {
+            guard let url = BearyCloudKitSync.localMediaFileURL(
+                    forKey: record.contentHash),
+                  let size = (try? FileManager.default
+                      .attributesOfItem(atPath: url.path))?[.size]
+                      as? NSNumber, size.int64Value == record.size
+            else { return nil }
+            return url
+        }
         let item = BearyDiaryAttachment(
             id: record.attachmentId, fileName: record.fileName,
             storedName: record.storedName, size: Int(record.size),
@@ -942,6 +1154,16 @@ enum BearyDiaryAttachmentStore {
         guard BearyCrypto.sha256Hex(data) == record.contentHash else {
             return false
         }
+        if isOverflowRecord(record) {
+            // 溢出字节装入媒体缓存（哈希即文件名，装入验哈希）。
+            let temp = BearyPaths.temporary.appendingPathComponent(
+                "beary-overflow-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do { try data.writeAtomically(to: temp) }
+            catch { return false }
+            return BearyCloudKitSync.installMediaFile(
+                from: temp, expectedHash: record.contentHash)
+        }
         let item = BearyDiaryAttachment(
             id: record.attachmentId, fileName: record.fileName,
             storedName: record.storedName, size: Int(record.size),
@@ -975,6 +1197,10 @@ enum BearyDiaryAttachmentStore {
         metaLock.lock()
         defer { metaLock.unlock() }
         guard fileHash(at: source) == record.contentHash else { return false }
+        if isOverflowRecord(record) {
+            return BearyCloudKitSync.installMediaFile(
+                from: source, expectedHash: record.contentHash)
+        }
         let item = BearyDiaryAttachment(
             id: record.attachmentId, fileName: record.fileName,
             storedName: record.storedName, size: Int(record.size),
@@ -999,6 +1225,13 @@ enum BearyDiaryAttachmentStore {
     /// 本机字节（推对端用；哈希对不上不推）。
     static func attachmentData(
         _ record: BearyAttachmentSyncRecord, accountId: Int?) -> Data? {
+        if isOverflowRecord(record) {
+            guard let data = BearyCloudKitSync.localMediaData(
+                    forKey: record.contentHash),
+                  BearyCrypto.sha256Hex(data) == record.contentHash
+            else { return nil }
+            return data
+        }
         let item = BearyDiaryAttachment(
             id: record.attachmentId, fileName: record.fileName,
             storedName: record.storedName, size: Int(record.size),

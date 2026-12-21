@@ -158,6 +158,87 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
     }
 
     /// 附件同步记录合并：LWW、同毫秒墓碑胜。
+    // 超 12 图溢出独立记录：描述符/id 严格对齐才认，
+    // 生成只发第 13 张起且本机字节在位的。
+    func testOverflowRecordGenerationAndValidation() {
+        let hashes = (0..<15).map {
+            String(repeating: "a", count: 63) + String($0 % 10)
+        }
+        let liveHash = String(repeating: "b", count: 64)
+        let records = BearyDiaryAttachmentStore.overflowRecords(
+            entryId: "entry-1", images: hashes,
+            liveVideos: [hashes[12]: liveHash], updatedAt: 1000,
+            byteSize: { _ in 42 })
+        // 第 13/14/15 张图 + 第 13 张实况 = 4 条，顺序即位置。
+        XCTAssertEqual(records.count, 4)
+        XCTAssertEqual(records.map { $0.attachmentId }, [
+            "ovf-entry-1-i12", "ovf-entry-1-l12",
+            "ovf-entry-1-i13", "ovf-entry-1-i14",
+        ])
+        for record in records {
+            XCTAssertTrue(
+                BearyDiaryAttachmentStore.isValidSyncRecord(record))
+            XCTAssertTrue(
+                BearyDiaryAttachmentStore.isOverflowRecord(record))
+        }
+        let parsed = BearyDiaryAttachmentStore.overflowMedia(
+            of: records[1])
+        XCTAssertEqual(parsed?.kind, .live)
+        XCTAssertEqual(parsed?.index, 12)
+        XCTAssertEqual(parsed?.imageKey, hashes[12])
+        // 12 张内不生成；本机缺字节不发空壳。
+        XCTAssertTrue(BearyDiaryAttachmentStore.overflowRecords(
+            entryId: "entry-1", images: Array(hashes.prefix(12)),
+            liveVideos: nil, updatedAt: 1000,
+            byteSize: { _ in 42 }).isEmpty)
+        XCTAssertTrue(BearyDiaryAttachmentStore.overflowRecords(
+            entryId: "entry-1", images: hashes,
+            liveVideos: nil, updatedAt: 1000,
+            byteSize: { _ in nil }).isEmpty)
+    }
+
+    func testOverflowRecordRejectsForgedShapes() {
+        let hash = String(repeating: "c", count: 64)
+        func record(id: String, fileName: String,
+                    storedName: String, deleted: Int = 0)
+            -> BearyAttachmentSyncRecord {
+            BearyAttachmentSyncRecord(
+                attachmentId: id, entryId: "entry-1",
+                contentHash: hash, fileName: fileName,
+                storedName: storedName, size: 42,
+                mimeType: "application/octet-stream",
+                updatedAt: 1000, deleted: deleted)
+        }
+        let good = record(
+            id: "ovf-entry-1-i12",
+            fileName: "beary-overflow-v1:image:12:\(hash)",
+            storedName: "overflow-12.bin")
+        XCTAssertTrue(BearyDiaryAttachmentStore.isValidSyncRecord(good))
+        // id 与描述符位置对不上、storedName 冒充文档附件、
+        // 位置落在槽位内、图哈希与内容哈希对不上：一律拒。
+        XCTAssertFalse(BearyDiaryAttachmentStore.isValidSyncRecord(
+            record(id: "ovf-entry-1-i13",
+                   fileName: "beary-overflow-v1:image:12:\(hash)",
+                   storedName: "overflow-12.bin")))
+        XCTAssertFalse(BearyDiaryAttachmentStore.isValidSyncRecord(
+            record(id: "ovf-entry-1-i12",
+                   fileName: "beary-overflow-v1:image:12:\(hash)",
+                   storedName: UUID().uuidString + ".pdf")))
+        XCTAssertFalse(BearyDiaryAttachmentStore.isValidSyncRecord(
+            record(id: "ovf-entry-1-i3",
+                   fileName: "beary-overflow-v1:image:3:\(hash)",
+                   storedName: "overflow-3.bin")))
+        var mismatched = good
+        mismatched.contentHash = String(repeating: "d", count: 64)
+        XCTAssertFalse(
+            BearyDiaryAttachmentStore.isValidSyncRecord(mismatched))
+        // 墓碑同形状放行（删图传播）。
+        var tombstone = good
+        tombstone.deleted = 1
+        XCTAssertTrue(
+            BearyDiaryAttachmentStore.isValidSyncRecord(tombstone))
+    }
+
     func testAttachmentSyncRecordMerge() {
         let live = BearyAttachmentSyncRecord(
             attachmentId: "a1", entryId: "e1", contentHash: "h1",
