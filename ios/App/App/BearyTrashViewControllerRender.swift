@@ -7,9 +7,9 @@ extension BearyTrashViewController {
     // MARK: - 渲染（原地更新：只增删行视图，不整列重建、不滚顶）
 
     func renderStateViews() {
-        // 新规矩(b)：空/失败/登录态由隐藏变可见时淡入 0.25；列表行已有 stagger，不动。
-        let emptyWasHidden = emptyStateView.isHidden
-        let failureWasHidden = failureStateView.isHidden
+        // 空/失败态淡入只留 BearyStateView 自带一层（isHidden 覆写
+        // micro 淡入），本处不再叠第二遍；登录态无自带淡入，保留
+        // 本处一层。整页转场期三态一律落终值，不与右滑入叠播。
         let loginWasHidden = loginWrap.isHidden
         let hasItems = trashItems.isEmpty == false
         // 首屏骨架：只在网络首拉在途且尚无行时出；有缓存秒显／静默重拉不出。
@@ -33,14 +33,16 @@ extension BearyTrashViewController {
         loginWrap.isHidden = trashLoginEmpty == false
         // 三态全藏（有行／加载中）wrap 塌掉，不留视口高空白可滚。
         stateWrap.isHidden = emptyStateView.isTargetHidden && failureStateView.isTargetHidden && loginWrap.isHidden
-        if UIAccessibility.isReduceMotionEnabled == false {
-            for (view, wasHidden) in [(emptyStateView, emptyWasHidden), (failureStateView, failureWasHidden), (loginWrap, loginWasHidden)] {
-                if wasHidden && view.isHidden == false {
-                    view.alpha = 0
-                    UIView.animate(withDuration: BearyMotion.normal) {
-                        view.alpha = 1
-                    }
-                }
+        if BearyMotion.isPageTransitionActive(self) {
+            for stateView in [emptyStateView, failureStateView, loginWrap] where stateView.isHidden == false {
+                stateView.layer.removeAllAnimations()
+                stateView.alpha = 1
+            }
+        } else if UIAccessibility.isReduceMotionEnabled == false,
+                  loginWasHidden, loginWrap.isHidden == false {
+            loginWrap.alpha = 0
+            UIView.animate(withDuration: BearyMotion.normal) {
+                self.loginWrap.alpha = 1
             }
         }
         listStack.isHidden = hasItems == false
@@ -107,7 +109,11 @@ extension BearyTrashViewController {
             restoreEntries.removeAll(id: identifier)
             purgeEntries.removeAll(id: identifier)
         }
+        // 整页转场期／未进窗口时新行只落终值，错峰不与右滑入叠播
+        // （数据在转场前到达时动画离屏起播同样会叠进滑入）。
         let staggerEnabled = UIAccessibility.isReduceMotionEnabled == false
+            && view.window != nil
+            && BearyMotion.isPageTransitionActive(self) == false
         var placedIdentifiers = Set<String>()
         for (index, trashValue) in trashItems.enumerated() {
             if let identifier = rowIdentifier(of: trashValue),

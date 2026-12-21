@@ -64,7 +64,7 @@ extension BearyProfileViewController {
         layoutModuleLayer(photosView: photosView, footerWidth: footerWidth)
         // 审计-个人页设置：照片墙首次出现补与空态同款 0.26s 淡入（只淡照片区
         // 本身，不整层淡入；缓存视图复用时签名不变不重播；模块组淡入已由
-        // renderModules 的 fadeInViewIfAppearing 覆盖，本处不重复加）。
+        // renderModules 容器落终值、内卡淡入为唯一一层，本处不重复加）。
         if let photosView = photosView, cachedPhotosFooterSignature != lastPhotosFooterFadeSignature,
            UIAccessibility.isReduceMotionEnabled == false {
             lastPhotosFooterFadeSignature = cachedPhotosFooterSignature

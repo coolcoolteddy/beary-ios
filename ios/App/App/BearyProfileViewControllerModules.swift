@@ -233,7 +233,9 @@ extension BearyProfileViewController {
             .filter { !$0.isHidden }
         guard !cards.isEmpty else { return false }
         modulesEntrancePlayed = true
-        guard BearyMotion.animated(true) else {
+        // 切页交叉淡入窗口内到齐只落终值并消费只播一次旗，模块卡
+        // 错峰不与底栏横移淡入叠播。
+        guard BearyMotion.animated(true), BearyMotion.isPageSwitchActive == false else {
             cards.forEach { $0.alpha = 1; $0.transform = .identity }
             return true
         }
@@ -553,16 +555,13 @@ extension BearyProfileViewController {
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
             // 失败态容器恒显：有语料时装各卡 + 重试行，无语料时只装重试行。
-            let modulesWasHidden = modulesContainer.isHidden
-            BearyMotion.setHidden(false, on: modulesContainer)
+            // 容器落终值不淡入，内卡／重试行淡入为唯一一层（防嵌套相乘）。
+            BearyMotion.setHidden(false, on: modulesContainer, withAnimation: false)
             modulesHeightConstraint.isActive = false
             if headerWidthValue > 0 {
                 layoutHeaderForced(widthValue: headerWidthValue)
             }
             refreshFooter()
-            // 淡入须在 refreshFooter 把容器接进脚部之后（此前容器未进窗口，
-            // window 守卫会直接置终值、播不出动画）。
-            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
             return
         }
         BearyMotion.setHidden(true, on: modulesRetryRow)
@@ -576,14 +575,13 @@ extension BearyProfileViewController {
             }
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
-            let modulesWasHidden = modulesContainer.isHidden
-            BearyMotion.setHidden(false, on: modulesContainer)
+            // 容器落终值不淡入，加载行淡入为唯一一层（防嵌套相乘）。
+            BearyMotion.setHidden(false, on: modulesContainer, withAnimation: false)
             modulesHeightConstraint.isActive = false
             if headerWidthValue > 0 {
                 layoutHeaderForced(widthValue: headerWidthValue)
             }
             refreshFooter()
-            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
             return
         }
         // r17-C7：新语料到齐，快照使命结束；记下今日北京时间日期供跨日比对。
@@ -604,8 +602,10 @@ extension BearyProfileViewController {
         // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
         let showEmptyState = countable.isEmpty
         modulesEmptyStateView.isHidden = !showEmptyState
-        let modulesWasHidden = modulesContainer.isHidden
-        BearyMotion.setHidden(showEmptyState || !anyVisible, on: modulesContainer)
+        // 容器显只落终值（内卡入场错峰／淡入为唯一一层，防双写与
+        // 嵌套相乘）；容器藏保留淡出（无内层动画与之叠）。
+        let modulesShouldHide = showEmptyState || !anyVisible
+        BearyMotion.setHidden(modulesShouldHide, on: modulesContainer, withAnimation: modulesShouldHide)
         modulesHeightConstraint.isActive = !anyVisible
         if headerWidthValue > 0 {
             layoutHeaderForced(widthValue: headerWidthValue)
@@ -616,9 +616,10 @@ extension BearyProfileViewController {
         refreshFooter()
         if showEmptyState {
             modulesEmptyStateView.replayMoodAnimationIfNeeded()
-        } else if !playModulesEntranceIfNeeded() {
-            // 入场已播过时容器再出现仍走原淡入；内容变化不重播错峰。
-            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+        } else {
+            // 入场已播过时容器再现落终值即可，内容变化不重播错峰、
+            // 不再补一层容器淡入。
+            playModulesEntranceIfNeeded()
         }
     }
 
