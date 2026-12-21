@@ -196,9 +196,9 @@ extension BearyDiaryCardCell {
             // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
             // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
-            // 当前网络是弱网档（蜂窝／低数据模式）时只加载缩略图、
-            // 不加载原图（画质下降换流量），点开大图才加载原图；
-            // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
+            // 降档只为省流量：本机已有原图字节或蜂窝时走原图；
+            // 真要下载的旧图在低数据模式／离线才走缩略图，
+            // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
             // 上锁未揭示：原图不加载，槽位留空撑高，泡泡彩点替代。
             if locked {
@@ -221,7 +221,8 @@ extension BearyDiaryCardCell {
                 setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
                 continue
             }
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { image in
+            let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: imageKey)
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: thumbOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly, onSuccess: { image in
                 // 布局跳动批 12：异步到图只记实测尺寸供下次首帧定宽，
                 // 不再当场纠宽横移后续槽位（同步缓存命中仍首帧纠宽）。
                 BearyStripDimsCache.record(key: imageKey, size: image.size)
