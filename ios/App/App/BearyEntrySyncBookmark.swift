@@ -114,11 +114,11 @@ extension BearyEntrySync {
                 .loadAll(accountId: accountId) else { return nil }
         var excluded = purgeIds
         for entry in entries
-        where entry.isDeviceOnly || entry.isLocalOrigin {
+        where entry.isLocalOnly {
             if let id = entry.id { excluded.insert(id) }
         }
         for item in trash
-        where item.isDeviceOnly || item.isLocalOrigin {
+        where item.isLocalOnly {
             excluded.insert(item.id)
         }
         excludedCacheLock.lock()

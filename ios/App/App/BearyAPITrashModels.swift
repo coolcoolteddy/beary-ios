@@ -64,6 +64,16 @@ struct TrashItem: Codable {
     var isContentExposable: Bool { isContentVisible && !isSample }
     /// 可计档：上锁计、暗格与示例不计（与 Entry.isCountable 同口径）。
     var isCountable: Bool { !isVaulted && !isSample }
+    /// 本地独有档（与 Entry.isLocalOnly 同口径，同步排除唯一
+    /// 入口）：只留本机或本地独有任一成立。计算属性不进
+    /// CodingKeys，落盘格式不变。
+    var isLocalOnly: Bool { isDeviceOnly || isLocalOrigin }
+    /// 传播档（与 Entry.shouldPropagate 同口径）：恢复／彻底
+    /// 删除／云端回收站推送只认非本地独有条目。
+    var shouldPropagate: Bool { !isLocalOnly }
+    /// 对端同步档（与 Entry.isSyncable 同口径）：LAN 下发只挡
+    /// 只留本机条目，本地独有条目照常下发。
+    var isSyncable: Bool { !isDeviceOnly }
 
     // CodingKeys 取 camelCase 名：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 created_at/publish_at/deleted_at/days_left 转成这些名再匹配；

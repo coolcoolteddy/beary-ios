@@ -1000,7 +1000,7 @@ enum BearyMCPCommandExecutor {
         if hasConflict(payload: payload, entry: entry) {
             return failure("conflict", "entry changed since base_version")
         }
-        let propagate = !entry.isDeviceOnly && !entry.isLocalOrigin
+        let propagate = entry.shouldPropagate
         let ok = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
             BearyTombstonePropagation.writeDeleteTombstone(
                 accountId: accountId, entry: entry,
@@ -1028,7 +1028,7 @@ enum BearyMCPCommandExecutor {
         entry.deviceOnly = item.isDeviceOnly ? true : nil
         if item.isLocalOrigin { entry.localOrigin = true }
         entry.updatedAt = Date.nowMs
-        let propagate = !item.isDeviceOnly && !item.isLocalOrigin
+        let propagate = item.shouldPropagate
         let entryToSave = entry
         let ok = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
             BearyTombstonePropagation.writeRestore(accountId: accountId, entry: entryToSave)

@@ -383,8 +383,8 @@ final class BearyBookSync {
                 bookId: bookId, name: "", coverTheme: "", sortOrder: 0,
                 updatedAt: ms, deleted: 1))
         }
-        let deviceOnlyIds = Set(BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { $0.isDeviceOnly }.compactMap { $0.id })
+        let deviceOnlyIds = Entry.deviceOnlyIds(
+            in: BearyDiaryBookStore.localEntries(accountId: accountId))
         let assignments: [BearyBookAssignmentRecord] = localState.assignmentUpdatedAt
             .filter { !deviceOnlyIds.contains($0.key) }
             .map { entryId, ms in
@@ -800,8 +800,8 @@ final class BearyBookSync {
             // 篇本身不去服务端，归属痕迹同样不去。关掉只留本机时隐私页
             // 同值重记指派时间戳（水位可能已越过旧时间戳），恢复后照常推。
             if !dirtyIds.isEmpty {
-                let deviceOnlyIds = Set(BearyDiaryBookStore.localEntries(accountId: accountId)
-                    .filter { $0.isDeviceOnly }.compactMap { $0.id })
+                let deviceOnlyIds = Entry.deviceOnlyIds(
+                    in: BearyDiaryBookStore.localEntries(accountId: accountId))
                 if !deviceOnlyIds.isEmpty {
                     dirtyIds.removeAll { deviceOnlyIds.contains($0) }
                 }

@@ -253,7 +253,7 @@ extension BearyEntrySync {
                     let remainingSaveIds = Set(BearySyncOutbox.load(accountId: run.accountId)
                         .filter { $0.op == .save }.map { $0.entryId })
                     let localPendingIds = Set(BearyEntrySyncStore.localOnlyEntries(accountId: run.accountId)
-                        .filter { !$0.isDeviceOnly }.compactMap { $0.id })
+                        .filter { $0.isSyncable }.compactMap { $0.id })
                     let disposition = BearySyncOutbox.remainingSaveDisposition(
                         remainingSaveIds: remainingSaveIds, localPendingIds: localPendingIds)
                     if !disposition.stale.isEmpty {

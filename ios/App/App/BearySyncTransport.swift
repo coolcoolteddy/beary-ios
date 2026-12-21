@@ -457,7 +457,7 @@ enum BearyBookmarkSyncStore {
         guard !all.isEmpty else { return [] }
         let ids = Set(all.map { $0.entryId })
         guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return [] }
-        let deviceOnlyIds = Set(entries.filter { $0.isDeviceOnly }.compactMap { $0.id })
+        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
         guard !deviceOnlyIds.isEmpty else { return all }
         return all.filter { !deviceOnlyIds.contains($0.entryId) }
     }

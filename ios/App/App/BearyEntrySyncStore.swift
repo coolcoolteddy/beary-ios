@@ -1146,7 +1146,7 @@ enum BearyEntrySyncStore {
     ///     localOrigin／deviceOnly 时本地版权威，不看 updatedAt。
     /// saveDay 保值、读侧回包叠加（BearyDiaryLock）、.bak 恢复共用。
     static func overlayingLocalHashMedia(_ entry: Entry, local: Entry) -> Entry {
-        let localAuthoritative = local.isLocalOrigin || local.isDeviceOnly
+        let localAuthoritative = local.isLocalOnly
         guard localAuthoritative
                 || (local.updatedAt ?? 0) >= (entry.updatedAt ?? 0) else { return entry }
         var result = entry
@@ -3598,7 +3598,7 @@ enum BearyTrashSyncStore {
             return copy
         }
         let incomingIds = Set(items.map { $0.id })
-        for item in existing where (item.isDeviceOnly || item.isLocalOrigin)
+        for item in existing where item.isLocalOnly
             && !incomingIds.contains(item.id) {
             merged.append(item)
         }
@@ -3906,7 +3906,7 @@ enum BearyTrashSyncStore {
                                    deviceOnlyOnly: Bool, nowMs: Int,
                                    protectedIds: Set<String> = []) -> Bool {
         if protectedIds.contains(item.id) { return false }
-        if deviceOnlyOnly && !item.isDeviceOnly && !item.isLocalOrigin { return false }
+        if deviceOnlyOnly && item.shouldPropagate { return false }
         guard let deletedAt = item.deletedAt else { return false }
         return nowMs >= deletedAt + retentionDays * 24 * 3600 * 1000
     }

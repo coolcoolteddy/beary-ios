@@ -523,7 +523,7 @@ extension BearyChromeViewController {
         let isGuestLocal = entry.authorId == SessionManager.localAccountId && viewerId == nil
         // 传播口径：只留本机／本地独有篇从未出境不传播；其余
         // （含游客局域网篇）删后登记墓碑传播到各条同步路。
-        let propagateDelete = !entry.isDeviceOnly && !entry.isLocalOrigin
+        let propagateDelete = entry.shouldPropagate
         guard isGuestLocal || entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
         // 删除统一本地先行（批1止血支3）：确认即乐观摘行＋写本地
         // 墓碑（回收站桶＋日文件摘篇，唯一真相），传播随后走同步

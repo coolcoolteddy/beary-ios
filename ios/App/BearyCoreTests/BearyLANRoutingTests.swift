@@ -102,6 +102,29 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertEqual(BearyLANIdMap.resolvedTrashItems([trash], accountId: accountId).first?.id, "cloud-1001")
     }
 
+    func testWebDAVLegacyMapStillResolvesReadSide() throws {
+        // WebDAV 写侧已退役，读侧须继续认旧 webdav_id_map.json
+        // 的 …ByDavId 键（参数化核心合并后不丢旧映射）。
+        let accountId = kickAccountId
+        let dir = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: accountId))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let legacy = #"{"clientReqByDavId":{"dav-legacy-1":"req-legacy"},"cloudIdByDavId":{"dav-legacy-1":"cloud-2002"}}"#
+        try Data(legacy.utf8).write(to: dir.appendingPathComponent("webdav_id_map.json"))
+        let entry = BearySyncTestHelpers.makeEntry(id: "dav-legacy-1", createdAtMs: 1735689600000)
+        XCTAssertEqual(BearyWebDAVIdMap.resolvedEntry(entry, accountId: accountId).id, "cloud-2002")
+        let unknown = BearySyncTestHelpers.makeEntry(id: "dav-unknown", createdAtMs: 1735689600000)
+        XCTAssertEqual(BearyWebDAVIdMap.resolvedEntry(unknown, accountId: accountId).id, "dav-unknown")
+        // LAN 映射不认 dav id，两图不串。
+        XCTAssertEqual(BearyLANIdMap.resolvedEntry(entry, accountId: accountId).id, "dav-legacy-1")
+
+        // 旧 lan_id_map.json 的 …ByLanId 键同样须认（双键解码对称）。
+        let legacyLan = #"{"clientReqByLanId":{"lan-legacy-1":"req-lan"},"cloudIdByLanId":{"lan-legacy-1":"cloud-3003"}}"#
+        try Data(legacyLan.utf8).write(to: dir.appendingPathComponent("lan_id_map.json"))
+        let lanEntry = BearySyncTestHelpers.makeEntry(id: "lan-legacy-1", createdAtMs: 1735689600000)
+        XCTAssertEqual(BearyLANIdMap.resolvedEntry(lanEntry, accountId: accountId).id, "cloud-3003")
+        XCTAssertEqual(BearyLANIdMap.clientReq(forLanId: "lan-legacy-1", accountId: accountId), "req-lan")
+    }
+
     // MARK: Deterministic publish (real store server)
 
     func testLANPublishReturnsDeterministicId() {
