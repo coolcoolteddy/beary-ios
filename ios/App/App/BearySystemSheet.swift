@@ -500,11 +500,14 @@ enum BearySystemSheet {
     /// 键盘升／降档（FloatingShadowHandler 键盘监听调）：升档挂
     /// 大档并选中，降档先选回内容档再摘大档，同 animateChanges
     /// 一次完成，收键盘动画与 detent 回落同帧。
-    fileprivate static func setKeyboardRaised(_ raised: Bool, for sheet: UIViewController) {
+    fileprivate static func setKeyboardRaised(_ raised: Bool, for sheet: UIViewController, animated: Bool = true) {
         guard let spc = sheet.sheetPresentationController else { return }
         let isRaised = spc.selectedDetentIdentifier == keyboardDetentIdentifier
         guard raised != isRaised else { return }
-        spc.animateChanges {
+        // 动效叠加修复（2026-12-21）：进场转场中升档直接落终值、
+        // 不走 animateChanges——sheet 上滑本身就是入场，再叠一层
+        // detent 升档动画等于四股向上；静态时键盘开关联动照常动画。
+        let apply = {
             if raised {
                 spc.detents = detents(for: sheet, keyboardRaised: true)
                 spc.selectedDetentIdentifier = keyboardDetentIdentifier
@@ -512,6 +515,11 @@ enum BearySystemSheet {
                 spc.selectedDetentIdentifier = customDetentIdentifier
                 spc.detents = detents(for: sheet)
             }
+        }
+        if animated {
+            spc.animateChanges(apply)
+        } else {
+            apply()
         }
     }
 
@@ -930,10 +938,20 @@ enum BearySystemSheet {
 
         private func setRaised(_ raised: Bool, note: Notification) {
             guard raised != isKeyboardRaised, let sheet = sheet else { return }
+            // 动效叠加修复（2026-12-21）：退场中冻结 detent/垫色跟随
+            // ——整卡下滑退场时键盘 hide 不再触发降档收缩，三层同下
+            // 只留整卡一层；进场中升档落终值不另起动画（见
+            // setKeyboardRaised animated 口径），垫色同理直设。
+            if sheet.isBeingDismissed {
+                // 只更新状态机不动画：交互退场取消后下一次键盘升起
+                // 不被 raised == isKeyboardRaised 守卫吞掉。
+                isKeyboardRaised = raised
+                return
+            }
             isKeyboardRaised = raised
-            BearySystemSheet.setKeyboardRaised(raised, for: sheet)
+            BearySystemSheet.setKeyboardRaised(raised, for: sheet, animated: !sheet.isBeingPresented)
             let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-            if UIAccessibility.isReduceMotionEnabled {
+            if UIAccessibility.isReduceMotionEnabled || sheet.isBeingPresented {
                 padView.alpha = raised ? 1 : 0
             } else {
                 UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState]) { [weak self] in
@@ -1091,10 +1109,21 @@ final class BearySheetKeyboardAvoidance {
 
     private func apply(keyboardTop: CGFloat?, lift: CGFloat, note: Notification) {
         guard let view = view else { return }
+        // 动效叠加修复（2026-12-21）：按钮组不自加顶升动画层——
+        // 进场转场中顶升量直接落终值随卡/键盘系统联动升入，
+        // 退场中冻结跟随（键盘 hide 不再把按钮组往下拽一截），
+        // 只留整卡一层；静态时键盘开关联动照常同曲线动画。
+        var owner: UIViewController?
+        var responder: UIResponder? = view
+        while let current = responder {
+            if let vc = current as? UIViewController { owner = vc; break }
+            responder = current.next
+        }
+        if owner?.isBeingDismissed == true { return }
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
         let options = UIView.AnimationOptions(rawValue: curveRaw << 16)
-        if UIAccessibility.isReduceMotionEnabled {
+        if UIAccessibility.isReduceMotionEnabled || owner?.isBeingPresented == true {
             onKeyboardTopChange(keyboardTop, lift)
             view.layoutIfNeeded()
             return

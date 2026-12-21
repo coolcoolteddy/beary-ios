@@ -193,7 +193,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         // （之后重复出现时重复挂也无害）；待撤销笔只在箱内删卡后才产生，
         // 此时 appear 早已跑完，守门不会迟到。
         presentationController?.delegate = self
-        // 卡片入场仍由 tryPlayEntrance 的 draftsInitialLoaded 门控。
+        // 卡片随 sheet 入场、不再自播错峰（见 tryPlayEntrance）。
         tryPlayEntrance()
         // 无障碍：打开首焦点只发一次，落到面板标题“草稿箱”；上层弹框关闭
         // 回来时不再重发抢焦点。未开 VoiceOver 时 post 为空操作。
@@ -206,46 +206,14 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         }
     }
 
-    /// 88 包 M8：入场错峰只在“已 Appear 且首轮 loadDrafts 已渲染”时播一次；
-    /// 减动效与已播过时与原来一致，直接返回。
-    /// 审计第 12 项：本函数是卡片入场唯一入口——“数据就绪（draftsInitialLoaded）+
-    /// 面板可见（draftBoxAppeared）+ 首屏卡片入场”在此一处协调，不再由
-    /// renderDrafts 自行播卡片。renderDrafts 只建卡片终态，入场初态与动画一律
-    /// 由本函数在面板到位时设置。面板框架入场走系统 sheet 动画，不在此播。
+    /// 动效叠加修复（2026-12-21）：卡片不再自播入场错峰——sheet 上滑
+    /// 本身就是内容入场，落位后再清透明上浮 8pt 逐张错峰等于升两次。
+    /// 卡片随 sheet 一层升入、直接落终值；本函数只留已播标记，
+    /// 调用点（缓存/读盘/viewDidAppear）不变，后续重渲照常不重播。
     func tryPlayEntrance() {
-        guard !didPlayEntrance, draftBoxAppeared, draftsInitialLoaded,
-              !UIAccessibility.isReduceMotionEnabled else { return }
+        guard !didPlayEntrance, draftBoxAppeared, draftsInitialLoaded else { return }
         didPlayEntrance = true
         draftCardsAnimatedOnce = true
-        // 只动画当前可见卡片：卡片在滚动区坐标系内与当前可视区域相交才入场；
-        // 屏外卡片保持终态（alpha 1、identity），滚到时直接可见，不补播、
-        // 不留隐藏态。空态/失败态 wrap 不是卡片，不进此列。
-        let visibleRect = CGRect(origin: sheetScrollView.contentOffset, size: sheetScrollView.bounds.size)
-        var cardViews: [UIView] = []
-        for entry in cardEntries {
-            let card = entry.button
-            let frameInScroll = card.convert(card.bounds, to: sheetScrollView)
-            if frameInScroll.intersects(visibleRect) {
-                cardViews.append(card)
-            }
-        }
-        for cardView in cardViews {
-            cardView.alpha = 0
-            cardView.transform = CGAffineTransform(translationX: 0, y: 8)
-        }
-        // 卡片播放入 playCards：错峰延迟设上限，逐张 +0.03，但累计不超过 0.24——
-        // 大量草稿时尾部可见卡片不再拖出超长尾巴；超上限的卡片同批播出。
-        let playCards = {
-            let maxDelay: TimeInterval = 0.24
-            for (index, cardView) in cardViews.enumerated() {
-                let delay = min(TimeInterval(index) * 0.03, maxDelay)
-                UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
-                    cardView.alpha = 1
-                    cardView.transform = .identity
-                })
-            }
-        }
-        playCards()
     }
 
     override func viewDidLayoutSubviews() {

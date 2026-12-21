@@ -1513,6 +1513,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 把底锚换回键盘顶，编辑态布局不受影响；正常首次出现时旗标为 false，无动作。
         if toolbarReanchoredForDismiss {
             toolbarReanchoredForDismiss = false
+            toolbarBottomToSafeAreaConstraint?.constant = 0
             toolbarBottomToKeyboardConstraint?.isActive = true
             toolbarBottomToSafeAreaConstraint?.isActive = false
         }
@@ -1543,24 +1544,24 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 一笔待保存的草稿）；deinit 仍保留作兜底。
     }
 
-    /// 关闭退场 B 修法：退场开始时把工具栏底锚从键盘顶换成自身 safeArea 底，
-    /// 整簇（工具栏行、限时行、展开的写给行、弹出框均锚在工具栏上）
-    /// 钉回视图自身、随页滑走，不再被键盘 0.25s 收 vs 页面 0.5s 滑的时钟差落在屏底。
-    /// 无跳变口径：换锚后的布局沿退场转场协调器同步播（与页面滑走同一时钟），
-    /// 工具栏在视图内平滑滑到底边、随页出屏；无协调器（非动画退场，含减动效路径）
-    /// 则立即落终值，视图本就瞬时消失，无可见跳变。编辑态（键盘立着时）仍钉键盘顶，本函数只在 dismiss 时跑。
+    /// 关闭退场冻结（动效叠加修复 2026-12-21，推荐口径）：退场开始
+    /// 把工具栏底锚从键盘顶换成自身 safeArea 底＋当前偏移常量，
+    /// 无动画落位——工具栏在页内原位不动、随整页右移，键盘独自
+    /// 下滑，不再右滑×下滑走斜线（旧 B 修法 alongside 动画下滑
+    /// 正是斜线来源）。不先收键盘等落位，避免多一段等待。
+    /// 无键盘时偏移为 0，换锚无可见变化。退场取消回页时
+    /// viewWillAppear 换回键盘锚、常量归零。
     func reanchorToolbarForDismiss() {
         guard !toolbarReanchoredForDismiss else { return }
         guard let keyboardConstraint = toolbarBottomToKeyboardConstraint,
               let safeAreaConstraint = toolbarBottomToSafeAreaConstraint else { return }
         toolbarReanchoredForDismiss = true
+        // 当前工具栏底边相对 safeArea 底的偏移（键盘立着时为负）。
+        safeAreaConstraint.constant =
+            toolbarContainer.frame.maxY - (view.bounds.height - view.safeAreaInsets.bottom)
         keyboardConstraint.isActive = false
         safeAreaConstraint.isActive = true
-        if let coordinator = transitionCoordinator {
-            coordinator.animate(alongsideTransition: { _ in self.view.layoutIfNeeded() }, completion: nil)
-        } else {
-            view.layoutIfNeeded()
-        }
+        view.layoutIfNeeded()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1617,6 +1618,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 审计 P2-24：引用面板已播入场行的键集（搜索页 lastResultRowKeys 同口径）——
     /// 换 tab 重建时只播新 key 行，已播行不重播；面板每次打开时清空（见 setQuotePanelOpen）。
     var quotePanelAnimatedRowKeys: Set<String> = []
+    /// 动效叠加修复（2026-12-21）：引用 sheet 进场转场落定标记——
+    /// 转场期间渲染的行只落终值不播错峰（sheet 上滑即入场），
+    /// present 完成回调置真后新行（搜索/加载更多）才错峰。
+    var quoteSheetEntranceSettled = false
 
     // MARK: - 底部元信息行与选地点面板（2026-11-18 定位重做，预览 v2）
 

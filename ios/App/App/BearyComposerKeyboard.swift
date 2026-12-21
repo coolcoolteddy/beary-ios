@@ -198,6 +198,16 @@ extension BearyComposerViewController {
         if showing && height > 0 && keyboardVisible && (height == lastAppliedKeyboardHeight || height == currentKeyboardHeight) {
             return
         }
+        // 动效叠加修复（2026-12-21）：退场中冻结键盘跟随布局——
+        // 只更新状态变量（退场取消回页时口径一致），不播布局/
+        // 滚动恢复动画，工具栏随整页右移、键盘独自下滑。
+        if isBeingDismissed {
+            currentKeyboardHeight = height
+            keyboardVisible = showing && height > 0
+            lastAppliedKeyboardHeight = keyboardVisible ? height : -1
+            keyboardAnimationInFlight = false
+            return
+        }
         keyboardAnimationInFlight = true
         // 编辑器批第 5 项：键盘高度存属性供 updateTextViewHeight 封顶扣减。
         currentKeyboardHeight = height

@@ -459,6 +459,7 @@ extension BearyComposerViewController {
             guard presentedViewController == nil else { return }
             // 审计 P2-24：面板新开时入场键集清零（关闭重开再播）。
             quotePanelAnimatedRowKeys.removeAll()
+            quoteSheetEntranceSettled = false
             view.endEditing(true)
             // 天气 callout 与定位 popover 在 #1985 已删（天气自动显示、
             // 定位走底 sheet，受 presentedViewController == nil 守卫），无可收。
@@ -478,7 +479,9 @@ extension BearyComposerViewController {
             quoteSheetTransitioning = true
             // 系统 sheet 呈现（见 BearySystemSheet）：present 即置 presentedViewController，
             // 重入仍由上方守卫挡住，在途标记随即清掉。
-            BearySystemSheet.present(sheet, from: self)
+            BearySystemSheet.present(sheet, from: self) { [weak self] in
+                self?.quoteSheetEntranceSettled = true
+            }
             quoteSheetTransitioning = false
             loadQuotePanelTab()
         } else {
@@ -1100,7 +1103,15 @@ extension BearyComposerViewController {
         }
         // M6：行入场错峰淡入＋8pt 上滑（减动效跳过；审计 P2-24：只播新 key 行——换 tab
         // 重建时已播过的行不重播，错峰序号按本轮新行动，不按绝对行号）。
-        if UIAccessibility.isReduceMotionEnabled == false {
+        // 动效叠加修复（2026-12-21）：sheet 进场转场未落定时渲染的行
+        // 只记已播、落终值随 sheet 升入，不再叠一层上浮错峰（异步
+        // 读盘回包落在转场中同理）；落位后的搜索/加载更多新行照常错峰。
+        if !quoteSheetEntranceSettled {
+            for (index, _) in quotePanelRowButtons.enumerated() {
+                let key = index < quotePanelRowEntries.count ? (quotePanelRowEntries[index].id ?? "row-\(index)") : "row-\(index)"
+                quotePanelAnimatedRowKeys.insert(key)
+            }
+        } else if UIAccessibility.isReduceMotionEnabled == false {
             var animIndex = 0
             for (index, button) in quotePanelRowButtons.enumerated() {
                 let key = index < quotePanelRowEntries.count ? (quotePanelRowEntries[index].id ?? "row-\(index)") : "row-\(index)"

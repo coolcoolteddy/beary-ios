@@ -285,34 +285,39 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         actionBar.isUserInteractionEnabled = false
         overlayGeneration += 1
         let generation = overlayGeneration
-        // 顶栏上滑淡出、操作条下滑淡出，与行复位同 normal 档；
-        // 动画中重新进入多选时完成回调不摘新覆盖层（代次守卫）。
+        // 动效叠加修复（2026-12-21）：顶栏/操作条退出只淡出、不再
+        // 上/下滑——与行左移复位、底栏恢复同 normal 档同曲线，
+        // 收敛为同钟单转场（进场同口径，见 buildOverlay）。
+        // 勾选圈随行同块淡出，不再瞬时消失；动画中重新进入多选时
+        // 完成回调不摘新覆盖层（代次守卫），圈由 layoutChecks 接管。
+        // 孤儿圈（淡出中被摘出字典、或随复用行串走）一并收集淡出，
+        // 只清字典会留勾选态在已复位的行上。
+        var fadingChecks = Array(checkViews.values)
+        for (_, _, rowView) in config.visibleRows() {
+            for orphan in rowView?.subviews.filter({ $0.tag == Self.checkViewTag }) ?? []
+            where !fadingChecks.contains(where: { $0 === orphan }) {
+                fadingChecks.append(orphan)
+            }
+        }
         if BearyMotion.animated(true), topBar.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
-                self.topBar.transform = CGAffineTransform(translationX: 0, y: -12)
                 self.actionBar.alpha = 0
-                self.actionBar.transform = CGAffineTransform(translationX: 0, y: 12)
+                for view in fadingChecks { view.alpha = 0 }
             }, completion: { [weak self] _ in
                 guard let self = self, !self.isActive, self.overlayGeneration == generation else { return }
                 self.topBar.removeFromSuperview()
                 self.actionBar.removeFromSuperview()
                 self.topBar.alpha = 1
                 self.actionBar.alpha = 1
-                self.topBar.transform = .identity
-                self.actionBar.transform = .identity
+                for view in fadingChecks { view.removeFromSuperview() }
+                self.checkViews.removeAll()
             })
         } else {
             topBar.removeFromSuperview()
             actionBar.removeFromSuperview()
-        }
-        for view in checkViews.values { view.removeFromSuperview() }
-        checkViews.removeAll()
-        // 退出清孤儿圈：淡出中被摘出字典、或随复用行串走的圈不在
-        // checkViews 里，只清字典会留勾选态在已复位的行上。
-        for (_, _, rowView) in config.visibleRows() {
-            rowView?.subviews.filter { $0.tag == Self.checkViewTag }
-                .forEach { $0.removeFromSuperview() }
+            for view in fadingChecks { view.removeFromSuperview() }
+            checkViews.removeAll()
         }
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
         if host?.parent === SceneDelegate.chrome,
@@ -475,19 +480,25 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
         ])
         layoutChecks(animatedShift: true)
-        // 顶栏自上滑入淡入、操作条自下滑入淡入（transform+opacity，
-        // 与行右移同 normal 档，可打断）；减动效直落终值。
+        // 动效叠加修复（2026-12-21）：顶栏/操作条只淡入、不再上/下滑
+        // ——与行右移、底栏隐藏同 normal 档同曲线，收敛为同钟单转场。
+        // 退出淡出中重进时栏还在层级里：不直设 alpha 初值，
+        // beginFromCurrentState 从呈现值接续淡入，不 snap；
+        // 首次进入（栏刚挂上、alpha 为终值 1）才先置透明再淡入。
         if BearyMotion.animated(true), container.window != nil {
-            topBar.alpha = 0
-            topBar.transform = CGAffineTransform(translationX: 0, y: -12)
-            actionBar.alpha = 0
-            actionBar.transform = CGAffineTransform(translationX: 0, y: 12)
+            if topBar.alpha >= 1 { topBar.alpha = 0 }
+            if actionBar.alpha >= 1 { actionBar.alpha = 0 }
+            topBar.transform = .identity
+            actionBar.transform = .identity
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 1
-                self.topBar.transform = .identity
                 self.actionBar.alpha = 1
-                self.actionBar.transform = .identity
             })
+        } else {
+            topBar.alpha = 1
+            actionBar.alpha = 1
+            topBar.transform = .identity
+            actionBar.transform = .identity
         }
     }
 
@@ -746,6 +757,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 rowView.addSubview(view)
                 checkViews[entryId] = view
                 if isNewCheck { BearyMotion.popIn(view) }
+            }
+            // 退出淡出中重进：复用的圈 alpha 模型值已被淡出写成 0，
+            // 从呈现值接续淡回，不 snap 也不留隐形圈。
+            if !isNewCheck, view.alpha < 1 {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    view.alpha = 1
+                }
             }
             // 表格行本体不右移，圈落在行内左侧留白；stack 行本体
             // 右移 rowShift，圈本地 x 须减让位量才落在同一留白区。
