@@ -8,8 +8,7 @@ import ImageIO
 enum BearyDraftImageStore {
     static let directoryName = "beary_draft_images"
 
-    /// 按账号分桶的图片目录：已登录为 beary_draft_images_<uid>，未登录为 nil
-    ///（调用方 save/image/delete/sweep 均已对 nil 做了无操作降级，见各函数守卫）。
+    /// 单桶图片目录恒 beary_draft_images_-1，不认账号；nil 同归本地桶。
     static func directory() -> URL? {
         return directory(forAccount: BearyDraftStore.currentAccountId)
     }
@@ -19,7 +18,7 @@ enum BearyDraftImageStore {
     /// 内部可见：BearyDraftStore 的后台迁移（mergeLegacyImageDir）
     /// 按捕获账号算目标目录。
     static func directory(forAccount accountId: Int?) -> URL? {
-        guard let accountId = accountId else { return nil }
+        _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {

@@ -938,6 +938,19 @@ final class BearyDraftBackupTests: XCTestCase {
         XCTAssertEqual(rewritten.count, 1)
         XCTAssertEqual(rewritten.first?.draftId, "d_good")
     }
+
+    // 151 反馈：游客首启身份未确认（accountId nil）时草稿保存恒失败。
+    // 单桶口径下 nil 归一本地桶，保存与回读都必须成功。
+    func testSaveDraftWithNilAccountUsesLocalBucket() {
+        let previousAccount = BearyDraftStore.currentAccountId
+        defer { cleanupDraftTestFiles(); _ = BearyDraftStore.setAccount(previousAccount) }
+        cleanupDraftTestFiles()
+        BearyDraftStore.currentAccountId = nil
+        let draft = BearyDraft(draftId: "d_guest", content: "", images: [], clientReq: "req-guest", updatedAt: 1762000000, locationName: "竹根", quoteImages: [], quoteDeleted: false)
+        XCTAssertTrue(BearyDraftStore.save(draft, forAccount: nil))
+        XCTAssertEqual(BearyDraftStore.loadAll(forAccount: nil).first?.draftId, "d_guest")
+        XCTAssertNotNil(BearyDraftImageStore.directory(forAccount: nil))
+    }
 }
 
 // MARK: - 第 18 项用例 2：回收站编解码往返（#1034）

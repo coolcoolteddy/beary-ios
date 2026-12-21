@@ -2,9 +2,9 @@ import UIKit
 import ImageIO
 
 // ===== 原生编辑器草稿 v3（多槽）=====
-// v3 多槽按账号隔离：草稿文件与图片目录均按用户 ID 分桶
-//（beary_draft_v3_<uid>.json、beary_draft_images_<uid>/）；未登录时
-//（currentAccountId == nil）读空、写失败，不读不写任何账号的数据。
+// 单桶（2026-12-15）：草稿文件与图片目录恒本地桶
+//（beary_draft_v3_-1.json、beary_draft_images_-1/），不认账号；
+// 未登录／身份未确认（accountId == nil）同归本地桶，照常读写。
 // 旧全局文件（beary_draft_v3.json）与旧全局图片目录在 setAccount(_:) 时
 // 一次性迁移到当前账号名下，迁移后旧全局文件即消失；已分桶后不再动旧路径。
 // 退出只清内存态（本存储本身无内存态，调用方在内存的编辑中草稿由容器
@@ -113,9 +113,10 @@ enum BearyDraftStore {
     private static let legacyV2FileName = "beary_draft_v2.json"
     static let v1Key = "beary_native_draft_v1"
 
-    /// 账号隔离 1 号：当前账号（容器 onUserChanged 写入）。nil = 未登录，
-    /// 此时 fileURL() 为 nil、loadAllResult() 直接返回空，不读任何账号文件。
-    static var currentAccountId: Int?
+    /// 单桶口径：恒本地桶。默认即 localAccountId——游客首启／/me 未回包
+    /// 时 setAccount 还没被调，草稿也必须能存（151 反馈：空正文＋自动
+    /// 地点触发保存、账号为 nil 时写盘恒失败，关闭被拦死循环）。
+    static var currentAccountId: Int? = SessionManager.localAccountId
 
     /// 引导试写旧写盘口 saveTrialDraftToLegacyGlobal 已删：试写屏现只计字数
     /// （见 BearyOnboardingViewController），不再写旧全局文件；该函数已无调用点，
@@ -127,7 +128,8 @@ enum BearyDraftStore {
 
     /// 捕获账号版路径：后台写任务专用，目的目录只由入队时捕获的账号决定。
     static func fileURL(for accountId: Int?) -> URL? {
-        guard let accountId = accountId else { return nil }
+        // 单桶：入参只作兼容保留，nil（身份未确认）与真账号同归本地桶。
+        _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
         if !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.ensureDirectory(at: base)
@@ -212,14 +214,9 @@ enum BearyDraftStore {
         // A1：本次读取先清部分恢复记录，只在本次真的走部分恢复时再置位，
         // 不让上一次的找回数漏到下一次干净读取的文案里。
         lastPartialRecovery = nil
-        // 账号隔离 1 号：未登录不读任何账号文件（也不触发 v2/v1 迁移，
-        // 迁移只在登录后的账号分桶里发生）。此处判的是入队时捕获的账号：
-        // 入队时未登录则写任务按失败处理（见 save/delete 捕获版），不因
-        // 执行时已登录而改写进新登录的账号。
-        guard accountId != nil else {
-            lastLoadError = nil
-            return .success([])
-        }
+        // 单桶：nil（游客首启／身份未确认）归一本地桶，与 -1 同一份库、
+        // 同一份缓存键，不再读空写失败。
+        let accountId = accountId ?? SessionManager.localAccountId
         // B5：账号 + 成功提交版本未变时，复用最近一次已确认的列表，跳过整库解码。
         let readVersion = currentCommittedVersion()
         if let cached = cachedRawDrafts(forAccount: accountId) {

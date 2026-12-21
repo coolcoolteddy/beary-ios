@@ -171,7 +171,7 @@ extension BearyDraftStore {
     /// 恢复与清理共用同一份数据（P2-10），不在本函数内再读一次；
     /// excludingDraftId 只排除普通草稿（其记录正在同批删除／重写），检查点不受影响。
     static func referencedLocalFiles(drafts: [BearyDraft], forAccount accountId: Int?, excludingDraftId: String? = nil) -> Set<String>? {
-        guard let accountId = accountId else { return nil }
+        let accountId = accountId ?? SessionManager.localAccountId
         var referenced = Set<String>()
         for draft in drafts {
             if let excluded = excludingDraftId, draft.draftId == excluded { continue }
