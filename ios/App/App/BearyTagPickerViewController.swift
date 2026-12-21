@@ -118,6 +118,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             placeholder: NSLocalizedString("tag.input_placeholder", comment: ""),
             autocapitalizationType: .none,
             returnKeyType: .done,
+            clearButtonMode: .whileEditing,
             delegate: self)
         let fieldContainer = BearyInputContainer(content: newTagField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true

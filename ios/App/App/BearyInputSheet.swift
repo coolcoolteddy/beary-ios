@@ -118,7 +118,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             autocapitalizationType: fieldAutocapitalizationType,
             returnKeyType: .done,
             textContentType: fieldTextContentType,
-            delegate: self)
+            clearButtonMode: .whileEditing,            delegate: self)
         inputField.accessibilityLabel = sheetTitle
         inputField.text = fieldInitialText
         let fieldContainer = BearyInputContainer(content: inputField)

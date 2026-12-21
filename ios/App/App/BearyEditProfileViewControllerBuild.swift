@@ -9,15 +9,32 @@ extension BearyEditProfileViewController {
         avatarImageView.layer.bearyDynamicBorderColor = BearyColors.bg
     }
 
-    /// F15：表单标签（网页 ed-rlabel 口径：宽 58、15/600）。
+    /// 表单标签列宽：三行标签取最宽者（下限 58），英文 Display name
+    /// 不截尾、三行输入左缘仍对齐；提示行左缘随之算。
+    var formLabelWidth: CGFloat {
+        let font = BearyDynamicType.smallSemiboldFont()
+        let texts = [
+            NSLocalizedString("editprofile.name_label", comment: ""),
+            NSLocalizedString("editprofile.signature_label", comment: ""),
+            NSLocalizedString("editprofile.joined_label", comment: ""),
+        ]
+        let widest = texts.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 58
+        return max(58, widest)
+    }
+
+    /// F15：表单标签（网页 ed-rlabel 口径：15/600，宽走 formLabelWidth）。
     func makeFormLabel(_ text: String) -> UILabel {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.font = BearyDynamicType.smallSemiboldFont()
+        labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.text = text
+        // 宽为下限＋抗压缩：AX 字号中途变大时标签按 intrinsic 长宽不截尾。
+        labelValue.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        labelValue.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            labelValue.widthAnchor.constraint(equalToConstant: 58),
+            labelValue.widthAnchor.constraint(greaterThanOrEqualToConstant: formLabelWidth),
         ])
         return labelValue
     }
@@ -25,14 +42,14 @@ extension BearyEditProfileViewController {
     /// F15：表单行包容器（上下 7 内边距＋输入容器最小高 44，行总高 58
     /// 与原 15＋28＋15 同值，命中区由 28 补到 44）。
     /// 字段内联提示行（数据同步审阅 #10）：位置与上下边距走表单行同款
-    /// （文案左缘 86 = 标签 58＋间隙 14＋容器内边距 14，与输入文字左缘对齐）；默认隐藏，
+    /// （文案左缘 = 标签列宽＋间隙 14＋容器内边距 14，与输入文字左缘对齐）；默认隐藏，
     /// stack 会收起。约束只用 constant，不走 stack spacing（lint 口径）。
     func makeFieldHintWrap(label: UILabel) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 86),
+            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: formLabelWidth + 28),
             label.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
             label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 8),
             label.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),

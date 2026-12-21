@@ -114,6 +114,7 @@ final class BearyWishWallFormView: UIView {
             placeholder: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
             pointSize: 15,
             returnKeyType: .next,
+            clearButtonMode: .whileEditing,
             delegate: self
         )
         titleField.accessibilityLabel = NSLocalizedString("wishwall.wish_label", comment: "")

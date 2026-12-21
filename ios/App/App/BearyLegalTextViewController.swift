@@ -52,6 +52,8 @@ final class BearyLegalTextViewController: UIViewController {
         textView.backgroundColor = BearyColors.bg
         textView.text = pageText
         textView.textContainerInset = UIEdgeInsets(top: BearySpace.lg, left: 0, bottom: BearySpace.lg, right: 0)
+        // 清默认 5pt lineFragmentPadding，正文左缘与版本行齐平。
+        textView.textContainer.lineFragmentPadding = 0
         versionLabel.translatesAutoresizingMaskIntoConstraints = false
         versionLabel.font = BearyDynamicType.secondaryFont()
         versionLabel.adjustsFontForContentSizeCategory = true

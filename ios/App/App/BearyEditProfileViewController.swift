@@ -316,7 +316,8 @@ class BearyEditProfileViewController: UIViewController {
         // delegate／returnKey 仍在 viewDidLoad 里设（原位置不动）。
         BearyFormField.configure(
             fieldValue,
-            placeholder: NSLocalizedString("profile.edit.name_placeholder", comment: "")
+            placeholder: NSLocalizedString("profile.edit.name_placeholder", comment: ""),
+            clearButtonMode: .whileEditing
         )
         return fieldValue
     }()
