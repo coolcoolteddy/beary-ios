@@ -151,10 +151,11 @@ extension BearyComposerViewController {
         if let touchedView = touch.view, touchedView.isDescendant(of: headlineWrap) || touchedView === headlineField {
             return false
         }
-        // 图片条与底部元信息行（地点/天气/标签 chip）点按不收键盘：
-        // 点图进裁剪、点 chip 开选择器/重试时键盘保持，回来接着写。
-        if let touchedView = touch.view,
-           touchedView.isDescendant(of: imageStackView) || touchedView.isDescendant(of: metaFlowView) {
+        // 标签浮条点选插入 #标签、撤销条点按要保键盘接着写，不收；
+        // 图片条/meta 行（地点/天气/标签）/工具栏/顶栏点按都收键盘
+        // （2026-12-21 Li 定：点地点或其他地方键盘自动收起），
+        // cancelsTouchesInView=false 原点按照常开选择器。
+        if let touchedView = touch.view, touchedView.isDescendant(of: transientBarContainer) {
             return false
         }
         return true

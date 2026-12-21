@@ -825,8 +825,35 @@ enum BearySheetChrome {
 /// 底边由调用方传入——贴按钮组顶边的三处（Input／Tag／Announcement）带 999 优先级
 /// （容器封顶压短时先断底边、保按钮可见），LocationPicker 直钉 view.bottom。
 /// 只收钉位，不动各页抓手／标题等其余约束。
+extension UIView {
+    /// 点空白收键盘共用件（2026-12-21 Li 反馈全查）：挂整页 view，
+    /// cancelsTouchesInView=false 不吞点按；落在输入框/控件子树内的
+    /// 点按不收（连写、连加、开关切换不被打断），其余空白/正文/行
+    /// 点按收键盘且原点按照常走。重复安装只挂一次。
+    func bearyInstallTapToDismissKeyboard() {
+        guard !(gestureRecognizers ?? []).contains(where: { $0.name == "bearyTapToDismissKeyboard" }) else { return }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(bearyTapToDismissKeyboard(_:)))
+        tap.name = "bearyTapToDismissKeyboard"
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
+    }
+
+    @objc func bearyTapToDismissKeyboard(_ gesture: UITapGestureRecognizer) {
+        var hit = hitTest(gesture.location(in: self), with: nil)
+        while let view = hit {
+            if view is UITextField || view is UITextView || view is UIControl { return }
+            hit = view.superview
+        }
+        endEditing(true)
+    }
+}
+
 enum SheetScrollPin {
     static func pin(scrollView: UIScrollView, contentView: UIView, in container: UIView, bottom: NSLayoutConstraint) {
+        // 输入型 sheet 统一滚动收键盘＋点空白收键盘（2026-12-21 全查：
+        // 此前各 sheet 都没设，键盘只能手动关）。
+        scrollView.keyboardDismissMode = .interactive
+        container.bearyInstallTapToDismissKeyboard()
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: container.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),

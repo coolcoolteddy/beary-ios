@@ -62,6 +62,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private let stackView = UIStackView()
     private let titleLabel = UILabel()
     private let nameField = UITextField()
+    private var didAutoFocusName = false
     private let coverLabel = UILabel()
     private let collectionView: UICollectionView
     private let fontLabel = UILabel()
@@ -140,7 +141,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         flushPendingSheetHeight()
-        nameField.becomeFirstResponder()
+        // 只首次自动聚焦：从封面/Plus 返回不把用户已收的键盘弹回来。
+        if !didAutoFocusName { didAutoFocusName = true; nameField.becomeFirstResponder() }
     }
 
     private func buildLayout() {
@@ -148,6 +150,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         scrollView.showsVerticalScrollIndicator = false
         scrollView.delaysContentTouches = false
         scrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         view.addSubview(scrollView)
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical

@@ -9,6 +9,7 @@ extension BearySearchViewController {
     func buildViews() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         scrollView.delegate = self
         // 底留白 90：与 Feed/时间线/消息同口径，末行不再被底栏分段器盖住。
         scrollView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: BearyChrome.chromeBottomInset(includesFab: false, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom), right: 0)

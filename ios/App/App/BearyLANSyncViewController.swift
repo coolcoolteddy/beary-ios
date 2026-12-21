@@ -1045,18 +1045,22 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         refresh()
     }
 
+    private var didAutoFocusCode = false
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if mode == .join {
+        if mode == .join && !didAutoFocusCode {
+            didAutoFocusCode = true
             codeField.becomeFirstResponder()
-        } else {
+        } else if mode != .join {
             startExpiryTimer()
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if mode == .join && !codeField.isFirstResponder {
+        if mode == .join && !didAutoFocusCode && !codeField.isFirstResponder {
+            didAutoFocusCode = true
             codeField.becomeFirstResponder()
         }
         // 码在开页前已过期：进场即收起，不留一张死码。
