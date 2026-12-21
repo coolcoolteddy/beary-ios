@@ -289,6 +289,7 @@ final class BearyAppLockManager {
         title.adjustsFontForContentSizeCategory = true
         title.textColor = BearyColors.ink
         title.textAlignment = .center
+        title.numberOfLines = 0
         title.text = String(format: NSLocalizedString("app_lock.unlock_with_biometry", comment: ""), name)
 
         let status = UILabel()

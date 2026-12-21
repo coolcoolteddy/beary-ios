@@ -263,7 +263,8 @@ final class BearyEmailLoginViewController: UIViewController {
         resendButton.translatesAutoresizingMaskIntoConstraints = false
         resendButton.setTitle(NSLocalizedString("login.email.resend", comment: ""), for: .normal)
         resendButton.setTitleColor(BearyColors.deepBlueText, for: .normal)
-        resendButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        resendButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 13, weight: .semibold)
+        resendButton.titleLabel?.adjustsFontForContentSizeCategory = true
         resendButton.addTarget(self, action: #selector(resendButtonTapped), for: .touchUpInside)
         resendButton.bearyAddPressFeedback()
         // polish-p3-9：命中补 44（字号视觉不变，行高随之）。
@@ -297,6 +298,7 @@ final class BearyEmailLoginViewController: UIViewController {
         // 宽随内容列（iPad 432 上限由内容列统一管），高 ≥56。
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.titleLabel?.font = BearyDynamicType.buttonFont()
+        actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
         // UI 审查二轮 A3：竖向内边距让 intrinsic 随字号长（默认约 44＜56，视觉不变）。
         actionButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: 0, bottom: BearySpace.md, right: 0)
         actionButton.layer.cornerRadius = BearyCorners.single
@@ -359,6 +361,7 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordToggleButton.translatesAutoresizingMaskIntoConstraints = false
         passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
         passwordToggleButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        passwordToggleButton.titleLabel?.adjustsFontForContentSizeCategory = true
         passwordToggleButton.addTarget(self, action: #selector(passwordToggleTapped), for: .touchUpInside)
         passwordToggleButton.bearyAddPressFeedback()
         passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -368,6 +371,7 @@ final class BearyEmailLoginViewController: UIViewController {
         changeEmailButton.setTitle(NSLocalizedString("login.email.change_email", comment: ""), for: .normal)
         changeEmailButton.setTitleColor(BearyColors.gray, for: .normal)
         changeEmailButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        changeEmailButton.titleLabel?.adjustsFontForContentSizeCategory = true
         changeEmailButton.addTarget(self, action: #selector(changeEmailTapped), for: .touchUpInside)
         changeEmailButton.bearyAddPressFeedback()
         changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
