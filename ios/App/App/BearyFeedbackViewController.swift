@@ -710,7 +710,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         ])
         diagnosticsBodyStack.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsBodyStack.axis = .vertical
-        diagnosticsBodyStack.spacing = 20
+        diagnosticsBodyStack.spacing = 20 // beary-lint: allow（诊断区内部栈密度，非组间距，保留现行值）
         diagnosticsBodyStack.alignment = .fill
         diagnosticsBodyStack.isHidden = true
         diagnosticsBodyStack.addArrangedSubview(deviceLabel)
@@ -726,13 +726,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         for viewItem in views {
             contentStack.addArrangedSubview(viewItem)
         }
-        contentStack.setCustomSpacing(20, after: statusCard)
+        contentStack.setCustomSpacing(BearySpace.xxl, after: statusCard)
         contentStack.setCustomSpacing(8, after: descLabel)
-        contentStack.setCustomSpacing(20, after: descCard)
+        contentStack.setCustomSpacing(BearySpace.xxl, after: descCard)
         contentStack.setCustomSpacing(8, after: mediaLabel)
-        contentStack.setCustomSpacing(20, after: attachCard)
+        contentStack.setCustomSpacing(BearySpace.xxl, after: attachCard)
         contentStack.setCustomSpacing(8, after: submitButton)
-        contentStack.setCustomSpacing(20, after: submitHintRow)
+        contentStack.setCustomSpacing(BearySpace.xxl, after: submitHintRow)
         contentStack.setCustomSpacing(8, after: diagnosticsHeaderWrap)
         NSLayoutConstraint.activate([
         ])

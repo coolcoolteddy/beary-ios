@@ -1325,8 +1325,9 @@ final class BearyChromeViewController: UIViewController {
     /// 不进「列表锁 600 宽居中」的桌面态）；宽度阈值保留作 iPad 窄屏/分屏的补充条件。
     /// iPad 竖屏 820 回 iPhone 式，横屏 1180 走桌面式；旋转/多任务改 bounds 时 viewDidLayoutSubviews 重算。
     func isDesktopLayout() -> Bool {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return false }
-        return view.bounds.width >= 821
+        // 821 是单栏 600 居中的遗留阈值（BearyDesktop.isWide 单点定义）；
+        // 两栏另走 isSplitLayout 的 1012 阈值，821–1011 仍单栏居中。
+        BearyDesktop.isWide(view.bounds.width)
     }
 
     /// 列表显隐或 bounds 变化时重算：桌面式 → 列表列锁 600 宽居中；iPhone 式 → 列表回全宽。

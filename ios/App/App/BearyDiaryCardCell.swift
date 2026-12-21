@@ -234,7 +234,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.backgroundColor = BearyColors.line
-        v.layer.cornerRadius = 20
+        v.layer.cornerRadius = 20 // beary-lint: allow（头像 40 半高圆，非卡片圆角档）
         v.clipsToBounds = true
         return v
     }()
@@ -254,7 +254,7 @@ class BearyDiaryCardCell: UITableViewCell {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.contentMode = .scaleAspectFill
         v.clipsToBounds = true
-        v.layer.cornerRadius = 20
+        v.layer.cornerRadius = 20 // beary-lint: allow（头像 40 半高圆，非卡片圆角档）
         v.backgroundColor = BearyColors.alpha(BearyColors.line, 0)
         return v
     }()
@@ -469,7 +469,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [weatherWrapLabel, weatherNameLabel, weatherTempLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 6
+        st.spacing = BearySpace.tightGap
         st.alignment = .center
         return st
     }()
@@ -485,7 +485,7 @@ class BearyDiaryCardCell: UITableViewCell {
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         // 整行统一间距 6。
-        st.spacing = 6
+        st.spacing = BearySpace.tightGap
         // 标题行对齐（Li 2026-10-27 定：两页统一按文字基线对齐）：feed 与
         // profile 均为 .firstBaseline（网页口径 display:flex;align-items:baseline，
         // 16.5 名与 14 时间、天气、心情按基线对齐）。

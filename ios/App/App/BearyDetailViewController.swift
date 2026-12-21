@@ -278,7 +278,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let st = UIStackView(arrangedSubviews: [weatherWrapLabel, weatherNameLabel, weatherTempLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 6
+        st.spacing = BearySpace.tightGap
         st.alignment = .center
         return st
     }()
