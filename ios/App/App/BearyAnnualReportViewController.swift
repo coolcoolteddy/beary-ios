@@ -1987,10 +1987,10 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         let width = scrollView.bounds.width
         let height = scrollView.bounds.height
         guard width > 0, height > 0 else { return }
-        scrollView.contentSize = CGSize(width: width * CGFloat(builtPages.count), height: height)
-        for (index, built) in builtPages.enumerated() {
-            built.view.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: height)
-        }
+        // 页框与 contentSize 全由 buildPages 的约束链推导（frameLayoutGuide
+        // 定页宽高、contentLayoutGuide 链式 leading），这里只在宽度变化
+        // （旋转/分屏）时把 offset 停回当前页，不再手动写 page.frame——
+        // frame 与页内约束混用时列宽按零宽求解、整页一字一行（152 真机）。
         if abs(width - lastLaidOutWidth) > 0.5 {
             lastLaidOutWidth = width
             scrollView.contentOffset = CGPoint(x: CGFloat(currentIndex) * width, y: 0)
@@ -2002,6 +2002,29 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func buildPages() {
         builtPages = pages.map { buildPage($0) }
         for built in builtPages { scrollView.addSubview(built.view) }
+        // 页框纯约束：每页宽高 = scrollView 可视框，横向链式 leading，
+        // 首尾钉 contentLayoutGuide，contentSize 由约束推导。旧版页是
+        // frame-based（translates 默认 true、初始 zero frame、布局时手动
+        // 改 frame），页内内容列约束锚 page 宽，求解时拿到零/旧宽，
+        // 列宽塌成一字宽、很多页文字一字一行竖排（152 真机金句页）；
+        // 上一修的列宽下限 240@800 在零宽地基前必被打破，治不了根。
+        var previous: UIView?
+        for built in builtPages {
+            let page = built.view
+            NSLayoutConstraint.activate([
+                page.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+                page.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+                page.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+                page.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
+                page.leadingAnchor.constraint(
+                    equalTo: previous?.trailingAnchor ?? scrollView.contentLayoutGuide.leadingAnchor),
+            ])
+            previous = page
+        }
+        if let last = previous {
+            last.trailingAnchor.constraint(
+                equalTo: scrollView.contentLayoutGuide.trailingAnchor).isActive = true
+        }
         // 表情建好即播，全部页一次建完会让离屏页一直播；先全停，进页再播。
         for built in builtPages {
             for (emote, _) in built.emotes { emote.stop() }
@@ -2591,6 +2614,9 @@ private extension BearyAnnualReportViewController {
     /// 分享渲染时再由 shareTapped 按末页底色垫底）。
     func makePage() -> UIView {
         let page = UIView()
+        // 页框走 buildPages 约束链（见该处注释），绝不 frame-based：
+        // translates 默认 true＋zero frame 会让页内列宽按零宽求解竖排。
+        page.translatesAutoresizingMaskIntoConstraints = false
         page.backgroundColor = .clear
         page.clipsToBounds = true
         // 页一造好就挂进 scrollView：建页期间页内多处锚 view.safeAreaLayoutGuide

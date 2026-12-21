@@ -601,6 +601,25 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "57-composer-saved")
     }
 
+    /// 年度报告金句页几何断言（2026-12-21 Li 真机：很多页一字一行
+    /// 竖排，根因页 frame 与页内约束混用、列宽按零宽求解；年报此前
+    /// 无截图覆盖才漏检）。翻到金句页（第 2 页），金句 label 须横排
+    /// 撑满内容列：宽达下限、高不超三行量级，竖排时宽约一字、高数百
+    /// pt，两条任一都会红。
+    func test58AnnualReportQuoteGeometry() {
+        let app = launch(page: "annualreport", seeded: true)
+        waitFor(app, textContaining(app, "年度报告"), name: "58-annualreport", timeout: 60)
+        capture(app, name: "58-annualreport-cover")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        let quote = textContaining(app, "重要的不是写了多少篇")
+        waitFor(app, quote, name: "58-annualreport-quote", timeout: 30)
+        XCTAssertTrue(quote.frame.width >= 240,
+                      "金句须横排撑满内容列，frame=\(quote.frame) window=\(app.frame)")
+        XCTAssertTrue(quote.frame.height <= 320,
+                      "金句高须为三行量级（一字一行时数百 pt），frame=\(quote.frame)")
+        capture(app, name: "58-annualreport-quote")
+    }
+
     /// 失联诊断：应用已退出（state=notRunning）时，XCUIScreen 截全屏
     /// （不依赖应用进程），把退出时间＋最后一次心跳附进 xcresult。
     /// diagnose() 此时跑不了（它要查应用层级），不要调它。
