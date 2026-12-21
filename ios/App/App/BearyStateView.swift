@@ -110,6 +110,20 @@ final class BearyStateView: UIView {
         return target.centerYAnchor.constraint(equalTo: guide.bottomAnchor)
     }
 
+    /// 按可用宽量当前配置（图标＋标题＋副文案＋动作钮）的实际高。
+    /// sheet 局部空态区高走本值撑开（标签选择器同款口径）：区高写死
+    /// 时大字号标题换行变高，居中的空态会溢出区外压住上方说明文字
+    /// （2026-12-21 快照空态图标压说明实证，根因另有整页上移量误套
+    /// 局部区，#4148 已去掉）。调用前须先 configure 到目标态。
+    func fittingHeight(forWidth width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        return ceil(systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height)
+    }
+
     private let stack = UIStackView()
     private let iconWrap = UIView()
     private let iconCircle = UIView()

@@ -7,9 +7,10 @@ import UIKit
 // 投票乐观更新＋失败回滚＋单条串行，照网页版逻辑；排序服务端定序，客户端不排序。
 final class BearyWishWallViewController: UIViewController, BearySystemSheetSizing {
 
-    /// 空态行区高（快照列表同款：加载态即按此预留，面板打开就不以 0 高亮相）。
+    /// 空态行区高下限（快照列表同款：加载态即按此预留，面板打开就
+    /// 不以 0 高亮相；实际行区高按空态实测高撑开，见 currentRowHeight）。
     private static let emptyRowHeight: CGFloat = 116
-    /// 失败态 StateView 多一行重试钮（间距 12＋钮高 44）。
+    /// 失败态行区高下限：StateView 多一行重试钮（间距 12＋钮高 44）。
     private static let failedRowHeight: CGFloat = 172
     /// 行区封顶高：最多露约 3 张卡，超出滚动；sheet 本身另有 88% 屏高封顶。
     /// 表头与页脚不算进行区（2026-12-12 预览定版：sheet 高按内容撑开）。
@@ -85,8 +86,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     /// 底安全区。表只钉顶／底，detent 决定高、表内滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         let rowHeight = currentRowHeight()
-        // 空态／加载锚到表头以下的行区，不再居中压在表头区。
-        emptyCenterYConstraint?.constant = headerHeight + (loadFailed ? Self.failedRowHeight : Self.emptyRowHeight) / 2
+        // 空态／加载锚到表头以下的行区中心，行区高随空态实测高走，
+        // 不再居中压在表头区（有行时空态隐藏，中心位置不显）。
+        emptyCenterYConstraint?.constant = headerHeight + rowHeight / 2
         loadingCenterYConstraint?.constant = headerHeight + rowHeight / 2
         BearySystemSheet.applyComposedContentSize(
             for: self,
@@ -97,11 +99,15 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     }
 
     private func currentRowHeight() -> CGFloat {
-        if loadFailed {
-            return Self.failedRowHeight
-        }
-        if wishes.isEmpty {
-            return Self.emptyRowHeight
+        if loadFailed || wishes.isEmpty {
+            // 行区高取下限与空态实测高＋上下留白的较大者（快照列表
+            // 同款）：写死高在大字号标题换行时会溢出压表头副标题。
+            // refreshEmptyState 已 configure 到目标态后才量。
+            let baseHeight = loadFailed ? Self.failedRowHeight : Self.emptyRowHeight
+            let availableWidth = tableView.bounds.width > 0
+                ? tableView.bounds.width - BearySpace.xxxl
+                : max(bearyFallbackWidth(for: view) - BearySpace.xxxl, 0)
+            return max(baseHeight, emptyStateView.fittingHeight(forWidth: availableWidth) + BearySpace.lg)
         }
         let rowsHeight = tableView.contentSize.height - headerHeight - footerHeight
         return min(max(rowsHeight, Self.emptyRowHeight), Self.maxRowHeight)

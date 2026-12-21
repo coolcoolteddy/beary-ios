@@ -63,10 +63,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         return max(64, ceil(11 + time + 3 + caption + 11))
     }
     private static var maxTableHeight: CGFloat { rowHeight * 6 }
-    /// 空态表高：加载态即按此预留，面板打开就不以 0 高亮相；空态回包后
-    /// 高度不变，有行时再按行数长（走底 sheet 同一次尺寸动画）。
+    /// 空态表高下限：加载态即按此预留，面板打开就不以 0 高亮相；空态
+    /// 回包后按空态实测高撑开（大字号标题换行时不溢出压说明文字），
+    /// 有行时再按行数长（走底 sheet 同一次尺寸动画）。
     private static let emptyTableHeight: CGFloat = 116
-    /// 失败态 StateView 多一行重试钮（间距 12＋钮高 44）。
+    /// 失败态表高下限：StateView 多一行重试钮（间距 12＋钮高 44）。
     private static let failedTableHeight: CGFloat = 172
 
     init(entry: Entry) {
@@ -132,9 +133,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySheetChrome.listBottomPadding),
 
             emptyStateView.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            // 局部区内居中（#4148 去整页上移量），上下界钉在表内：
+            // 空态整块不许探出表顶压说明文字，表高按实测高撑开见
+            // updateTableHeight。
             emptyStateView.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            emptyStateView.topAnchor.constraint(greaterThanOrEqualTo: tableView.topAnchor),
+            emptyStateView.bottomAnchor.constraint(lessThanOrEqualTo: tableView.bottomAnchor),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
@@ -149,6 +155,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 空／失败态表高随宽与字号走（标题换行高变）：布局轮次重算，
+        // 高没变 updateTableHeight 不动约束，不成环。
+        if !emptyStateView.isTargetHidden {
+            updateTableHeight()
+        }
         updatePreferredContentSize()
     }
 
@@ -508,13 +519,17 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     }
 
     private func updateTableHeight() {
-        // 空态/失败态按 StateView 高预留（图标＋标题，失败再加重试钮）；
-        // 有行时按行数算、最多露 6 行。
+        // 空态/失败态表高取下限与空态实测高＋上下留白的较大者
+        //（标签选择器同款）：写死高在大字号标题换行时会溢出压说明；
+        // 有行时按行数算、最多露 6 行。调用前 refreshEmptyState
+        // 已 configure 到目标态（各回包路径同序）。
         let height: CGFloat
-        if loadFailed {
-            height = Self.failedTableHeight
-        } else if snapshots.isEmpty {
-            height = Self.emptyTableHeight
+        if loadFailed || snapshots.isEmpty {
+            let baseHeight = loadFailed ? Self.failedTableHeight : Self.emptyTableHeight
+            let availableWidth = view.bounds.width > 0
+                ? view.bounds.width - BearySpace.xxxl
+                : max(bearyFallbackWidth(for: view) - BearySpace.xxxl, 0)
+            height = max(baseHeight, emptyStateView.fittingHeight(forWidth: availableWidth) + BearySpace.lg)
         } else {
             height = min(CGFloat(snapshots.count) * Self.rowHeight, Self.maxTableHeight)
         }
