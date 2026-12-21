@@ -696,8 +696,8 @@ final class BearyChromeViewController: UIViewController {
     var developerModeEdgeDismiss: BearyEdgeDismissController?
     /// 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，替代顶栏云图标
     /// #3526）：顶栏下方手绘横线中间嵌状态字，已同步／纯本地不显示，
-    /// 快同步不冒线、慢同步才浮现，待同步／失败常驻，点按立即同步
-    /// 不跳页（Li 2026-12-16 按 Gemini 版逐态补全）。
+    /// 快同步不冒线、慢同步才浮现；待同步／失败全线显一阵收小字；
+    /// 不点按（Li 2026-12-21 去掉点按立即同步），只下拉触发。
     var syncSeamView: BearySyncSeamView?
     /// 慢同步延迟浮现的计时（同步开始后 2.5 秒仍在同步才显示）。
     var syncSeamDelayWork: DispatchWorkItem?
@@ -707,19 +707,23 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamWantsVisible = false
     /// 缝线不浮层（Li 2026-12-21 改回）：显时时间线顶距多留
     /// 缝线高推开内容、藏时收回，占位态在时间线侧。
-    /// 「已同步」停留 0.8 秒的计时（可取消）：状态一变就取消，
-    /// 不让旧计时藏掉后来显示的缝线。
+    /// 「已同步」停留计时（可取消，时长见 BearySyncSeamTiming）：
+    /// 状态一变就取消，不让旧计时藏掉后来显示的缝线。
     var syncSeamLingerWork: DispatchWorkItem?
     /// 本轮同步已浮现过缝线（完成时才显「已同步」停留再淡出；
     /// 快同步全程没浮现过，完成也不冒字）。
     var syncSeamShownSyncing = false
     /// 待同步篇数（outbox 待推 save 数，后台数完回主线程刷缝线字）。
     var syncSeamPendingCount = 0
-    /// 待同步点按后的「等待网络恢复…」暂态（Gemini 版）：点线轻抖
-    /// ＋暂换字 2 秒，同时已触发立即同步；状态切到同步中即清暂态
-    /// 由同步中字接管，2 秒内没切走再恢复待同步字。
-    var syncSeamShowsWaitingNetwork = false
-    var syncSeamWaitingWork: DispatchWorkItem?
+    /// 待同步／失败全线显一阵收小字的计时与已收态（Li
+    /// 2026-12-21 连贯优化）：同态同文案重复广播不重置计时，
+    /// 文案变（篇数变）重新展开全线再计时；占位不收回。
+    var syncSeamCollapseWork: DispatchWorkItem?
+    var syncSeamCollapseKey: String?
+    var syncSeamCollapsedKind: BearySyncSeamView.Kind?
+    /// 失败自动重试一次的预算（Li 2026-12-21）：首败自动重跑
+    /// 一轮，再败才显失败；真同步成功或主动下拉时重置预算。
+    var syncSeamFailedAutoRetried = false
     /// 流程规格防闪烁：同步中浮现时刻（最短显示 800ms）与可见
     /// 同步淡出后 3 秒冷却（冷却内新同步静默阈值 2.5→5 秒）。
     var syncSeamSyncingVisibleSince: Date?
@@ -733,8 +737,16 @@ final class BearyChromeViewController: UIViewController {
     /// 主动下拉真同步待完成震标记（2026-12-20 Li 批准）：下拉过阈值且真
     /// 发起 syncNow（非节流假完成、非无网络）才置位，真完成（已同步/纯
     /// 本地终态）消费震 selection 一次；失败/离线/切号清掉。自动同步与
-    /// 点缝线手动同步不置位，完成不震。
+    /// 自动同步不置位，完成不震。
     var syncSeamManualPullHapticPending = false
+    /// 过拉新音效一轮下拉只响一次（Li 2026-12-21）：跨进过拉区
+    /// 播 sync_stretch，松手／回弹清零，下一轮再响。
+    var syncSeamOverpullSoundPlayed = false
+    /// 同步中真实进度（Li 2026-12-21）：松手后填色清零，按本轮
+    /// 在途腿数算——峰值在途为分母，腿完成越多填色越多，只进
+    /// 不退（腿 staggered 开跑峰值后涨也不回退已显进度）。
+    var syncSeamProgressPeakLegs = 0
+    var syncSeamProgressShown: CGFloat = 0
     /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
     /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
     /// 统一放数组里，transitioningDelegate 弱引用才不断。

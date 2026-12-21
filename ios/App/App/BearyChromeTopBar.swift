@@ -37,6 +37,34 @@ enum BearyChromeMetrics {
     static let topIconButtonSize: CGFloat = 40
 }
 
+/// 同步条时长单一来源（Li 2026-12-21 连贯优化）：此前十几处
+/// 字面量散在状态机与缝线视图里，调手感要满文件找；收成一表，
+/// 数值除已同步停留（0.9→0.6）外与现行一致。
+enum BearySyncSeamTiming {
+    /// 显隐淡入淡出。
+    static let fade: TimeInterval = 0.25
+    /// 换字：字淡下／淡回。
+    static let textMorphOut: TimeInterval = 0.08
+    static let textMorphIn: TimeInterval = 0.14
+    /// 同步中填色跟真实进度推进的动画（腿完成一档走一档）。
+    static let inkProgress: TimeInterval = 0.35
+    /// 失败首次出现轻抖。
+    static let shake: TimeInterval = 0.4
+    /// 待同步篇数字轻弹半程。
+    static let labelBounceHalf: TimeInterval = 0.075
+    /// 慢同步延迟浮现／冷却期内延长值。
+    static let slowSyncDelay: TimeInterval = 2.5
+    static let slowSyncDelayCooling: TimeInterval = 5
+    /// 可见缝线淡出后的冷却窗。
+    static let cooldown: TimeInterval = 3
+    /// 「同步中」最短展示。
+    static let minSyncingShow: TimeInterval = 0.8
+    /// 「已同步」停留（Li 2026-12-21：0.9 太长，改 0.6）。
+    static let syncedLinger: TimeInterval = 0.6
+    /// 待同步／失败全线显一阵后收小字。
+    static let collapseDelay: TimeInterval = 6
+}
+
 /// 滚动收栏进度跟踪（Li 2026-12-21 定根本修法：顶栏＋吸顶条合成
 /// 整体、位置由滚动实时驱动，不再各跑动画）。滚动位移 1:1 换算成
 /// 收起进度（60pt 行程走满 0→1），手指停哪栏停哪；松手后由容器
@@ -444,7 +472,8 @@ extension BearyChromeViewController {
     /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
     /// 上滑跟着内容走、滑到顶栏下被顶栏盖住；下拉过顶时位置
     /// 锚定在内容区最顶端不跟手指走（Li 2026-12-18：同一个
-    /// 组件原地变，不变位置）。
+    /// 组件原地变，不变位置）。不点按（Li 2026-12-21 去掉点按
+    /// 立即同步）：触摸恒关，只下拉触发、只读屏播报。
     /// 首帧藏，状态广播／登录态确认后再按快照显隐，免冷启动闪现。
     func buildSyncSeam() {
         let seam = BearySyncSeamView()
@@ -453,7 +482,6 @@ extension BearyChromeViewController {
         seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = true
         seam.translatesAutoresizingMaskIntoConstraints = false
-        seam.addTarget(self, action: #selector(didTapSyncSeam), for: .touchUpInside)
         // 层级在顶栏之下＋裁剪容器（Li 2026-12-16 真机：顶栏透明，
         // 只靠层级缝线会上滑露到顶栏上方）：容器顶贴顶栏底边、
         // clipsToBounds，缝线随内容上滑在顶栏底边被裁，与日历区
@@ -503,7 +531,7 @@ extension BearyChromeViewController {
         seam.contentScrollDelta = delta
         let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
         let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
-        seam.isUserInteractionEnabled = seamUsable
+        seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = !seamUsable
     }
 
@@ -540,8 +568,8 @@ extension BearyChromeViewController {
 
     /// 无网络小字是否该露（Li 2026-12-19 预览定版）：已定真实
     /// 同步路且当前无网络时，代替待同步／久未同步只留灰字
-    /// 「当前无网络」，不加线、不加胶囊（渲染同久未同步小字，
-    /// kind 独立以便点按只重检网络）；纯本地不显，局域网路
+    /// 「当前无网络」，不加线、不加胶囊（渲染同久未同步小字）；
+    /// 纯本地不显，局域网路
     /// 同网同步不靠外网也不显；失败态优先不抢，同步中遇无
     /// 网络也回此字（轮次跑不动，不冒充同步中）。
     private var syncSeamOffline: Bool {
@@ -560,20 +588,20 @@ extension BearyChromeViewController {
     /// 等 2.5 秒，慢同步才浮现「同步中…」（局域网轮次除外，
     /// 返回时间线当场显，见 .syncing 分支），快
     /// 同步全程不冒线、完成也不闪「已同步」；浮现过才在完成时
-    /// 画满橙墨显「已同步」停 0.9 秒淡出；
-    /// 待同步（已定真实同步路却还没同步成功）灰虚线常驻；
-    /// 失败砖红实线常驻。无网络时代替待同步／久未同步只留
-    /// 灰字「当前无网络」（Li 2026-12-19），联网恢复自动退回。
-    /// 待同步／失败点按直接立即同步（Li
-    /// 2026-12-16 定，不再跳同步设置页）；冲突副本入口仍只在
-    /// 同步页（设置里进）。
+    /// 填满显「已同步」停留后淡出（时长见
+    /// BearySyncSeamTiming.syncedLinger）；
+    /// 待同步（已定真实同步路却还没同步成功）灰虚线、失败砖红
+    /// 实线，全线显一阵收成小字（Li 2026-12-21），占位不收回；
+    /// 失败先自动重试一次，再败才显失败。无网络时代替待同步／
+    /// 久未同步只留灰字「当前无网络」（Li 2026-12-19），联网
+    /// 恢复自动退回。不点按（Li 2026-12-21）；冲突副本入口仍
+    /// 只在同步页（设置里进）。
     func refreshSyncSeam() {
         // 下拉进行中缝线归手势（「下拉同步／松手同步」），状态机
         // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
         guard !syncSeamPullActive, let seam = syncSeamView else { return }
         guard syncSeamEnabled else {
             cancelSyncSeamDelay()
-            clearSyncSeamWaitingNetwork()
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
             hideSyncSeam(seam)
@@ -585,15 +613,14 @@ extension BearyChromeViewController {
         // 同步、失败显失败，不借缝线催注册、也不吞已开的同步。
         guard sync.displayAccountId != nil else {
             cancelSyncSeamDelay()
-            clearSyncSeamWaitingNetwork()
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
+            syncSeamFailedAutoRetried = false
             hideSyncSeam(seam)
             return
         }
         switch sync.displaySyncState {
         case .syncing:
-            clearSyncSeamWaitingNetwork()
             if syncSeamOffline {
                 // 无网络时同步轮次跑不动（下拉触发的 syncNow
                 // 也一样）：松手回「当前无网络」，不冒充同步中
@@ -620,13 +647,27 @@ extension BearyChromeViewController {
                 cancelSyncSeamDelay()
                 syncSeamShownSyncing = true
             }
+            // 真实进度（Li 2026-12-21）：松手后虚线底条＋填色
+            // 清零，按在途腿数推进——本轮峰值在途为分母，腿
+            // 完成越多填得越多，只进不退；峰值在离开同步态
+            // 与松手／自动重试时清零。无线字抖动。
+            let syncingLegs = sync.displaySyncingLegTitles.count
+            syncSeamProgressPeakLegs = max(syncSeamProgressPeakLegs, syncingLegs)
+            if syncSeamProgressPeakLegs > 0 {
+                let fraction = 1 - CGFloat(syncingLegs) / CGFloat(syncSeamProgressPeakLegs)
+                syncSeamProgressShown = max(syncSeamProgressShown, fraction)
+                seam.setSyncProgress(syncSeamProgressShown)
+            }
             if syncSeamShownSyncing {
                 showSyncSeam(seam, kind: .syncing, text: sync.displaySyncState.displayText)
             } else if syncSeamDelayWork == nil {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
                     self.syncSeamDelayWork = nil
-                    guard BearyEntrySync.shared.displaySyncState == .syncing,
+                    // 下拉中旧回调不抢字（Li 2026-12-21）：松手后
+                    // begin/finish 会按当时状态接管，不靠本回调。
+                    guard !self.syncSeamPullActive,
+                          BearyEntrySync.shared.displaySyncState == .syncing,
                           let seam = self.syncSeamView else { return }
                     self.syncSeamShownSyncing = true
                     self.showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
@@ -635,11 +676,16 @@ extension BearyChromeViewController {
                 // 冷却期（流程规格）：可见同步刚淡出 3 秒内又触发，
                 // 静默阈值延长到 5 秒，免得缝线反复冒头。
                 let cooling = (syncSeamCooldownUntil ?? .distantPast) > Date()
-                DispatchQueue.main.asyncAfter(deadline: .now() + (cooling ? 5.0 : 2.5), execute: work)
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + (cooling ? BearySyncSeamTiming.slowSyncDelayCooling
+                                               : BearySyncSeamTiming.slowSyncDelay),
+                    execute: work)
             }
         case .synced:
-            clearSyncSeamWaitingNetwork()
             cancelSyncSeamDelay()
+            syncSeamFailedAutoRetried = false
+            syncSeamProgressPeakLegs = 0
+            syncSeamProgressShown = 0
             if syncSeamShownSyncing {
                 syncSeamShownSyncing = false
                 // 主动下拉真同步完成 selection 一次（标记消费即清，自动同步
@@ -648,27 +694,31 @@ extension BearyChromeViewController {
                     syncSeamManualPullHapticPending = false
                     BearyHaptics.selection()
                 }
-                // 最短显示（流程规格）：「同步中…」至少展示 800ms，
-                // 2.6 秒完成也不立刻闪变成「已同步」；满后橙墨没
-                // 画满再 .35 秒补满，足额停留 0.9 秒淡出。
+                // 最短显示（流程规格）：「同步中…」至少展示
+                // minSyncingShow，刚浮现就完成也不立刻闪变成
+                // 「已同步」；填色直接满格，停留 syncedLinger
+                // 后淡出。下拉中
+                // 旧回调不抢字，松手收尾按当时状态接管。
                 let shownFor = syncSeamSyncingVisibleSince.map { Date().timeIntervalSince($0) } ?? 1
-                let minShowWait = max(0, 0.8 - shownFor)
+                let minShowWait = max(0, BearySyncSeamTiming.minSyncingShow - shownFor)
                 DispatchQueue.main.asyncAfter(deadline: .now() + minShowWait) { [weak self] in
-                    guard let self, let seam = self.syncSeamView,
+                    guard let self, !self.syncSeamPullActive, let seam = self.syncSeamView,
                           BearyEntrySync.shared.displaySyncState == .synced else { return }
                     seam.finishInkAnimation { [weak self] in
-                    guard let self, let seam = self.syncSeamView,
+                    guard let self, !self.syncSeamPullActive, let seam = self.syncSeamView,
                           BearyEntrySync.shared.displaySyncState == .synced else { return }
                     self.showSyncSeam(seam, kind: .synced,
                                       text: BearySyncState.synced.displayText)
                     let linger = DispatchWorkItem { [weak self] in
                         guard let self, let seam = self.syncSeamView else { return }
                         self.syncSeamLingerWork = nil
-                        guard BearyEntrySync.shared.displaySyncState == .synced else { return }
+                        guard !self.syncSeamPullActive,
+                              BearyEntrySync.shared.displaySyncState == .synced else { return }
                         self.refreshSyncSeam()
                     }
                     self.syncSeamLingerWork = linger
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + BearySyncSeamTiming.syncedLinger, execute: linger)
                     }
                 }
             } else if sync.currentRoadKind != .local, syncSeamPendingCount > 0 {
@@ -679,7 +729,8 @@ extension BearyChromeViewController {
                     showSyncSeamOffline(seam)
                 } else {
                     showSyncSeam(seam, kind: .pending,
-                                 text: String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount))
+                                 text: String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount),
+                                 showsDot: true)
                 }
                 refreshSyncSeamPendingCount()
             } else if let stale = staleSyncSeamText() {
@@ -695,38 +746,51 @@ extension BearyChromeViewController {
                 if sync.currentRoadKind != .local { refreshSyncSeamPendingCount() }
             }
         case .failed:
-            clearSyncSeamWaitingNetwork()
             cancelSyncSeamDelay()
-            syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
+            // 失败自动重试一次（Li 2026-12-21）：首败不显失败，
+            // 原地切同步中重跑一轮；再败才显失败全线、收小字。
+            // 纯本地／无网络／开发者预览不自动重试，如实显失败。
+            if !syncSeamFailedAutoRetried, sync.currentRoadKind != .local,
+               !syncSeamOffline, !BearyDevPreviewState.syncFailedPreview {
+                syncSeamFailedAutoRetried = true
+                syncSeamShownSyncing = true
+                syncSeamProgressPeakLegs = 0
+                syncSeamProgressShown = 0
+                seam.setSyncProgress(0)
+                showSyncSeam(seam, kind: .syncing,
+                             text: BearySyncState.syncing.displayText)
+                sync.syncNow()
+                return
+            }
+            syncSeamShownSyncing = false
+            syncSeamProgressPeakLegs = 0
+            syncSeamProgressShown = 0
             showSyncSeam(seam, kind: .failed,
-                         text: NSLocalizedString("settings.sync_seam.failed_retry", comment: ""))
+                         text: NSLocalizedString("settings.data_status.sync_failed", comment: ""))
         case .usingLocal:
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
+            syncSeamProgressPeakLegs = 0
+            syncSeamProgressShown = 0
             // 非纯本地路落到待同步终态不算真完成，清标记；纯本地终态留给
             // finishPullSyncSeam 消费（下拉刷新本身已完成）。
             if sync.currentRoadKind != .local {
                 syncSeamManualPullHapticPending = false
                 if syncSeamOffline {
-                    clearSyncSeamWaitingNetwork()
                     showSyncSeamOffline(seam)
                     refreshSyncSeamPendingCount()
                     return
                 }
-                if !syncSeamShowsWaitingNetwork, syncSeamPendingCount == 0,
-                   let stale = staleSyncSeamText() {
+                if syncSeamPendingCount == 0, let stale = staleSyncSeamText() {
                     showSyncSeam(seam, kind: .stale, text: stale)
                     refreshSyncSeamPendingCount()
                     return
                 }
-                let text = syncSeamShowsWaitingNetwork
-                    ? NSLocalizedString("settings.sync_seam.waiting_network", comment: "")
-                    : syncSeamPendingCount > 0
+                let text = syncSeamPendingCount > 0
                     ? String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount)
                     : NSLocalizedString("settings.sync_seam.pending", comment: "")
-                showSyncSeam(seam, kind: .pending, text: text,
-                             showsDot: !syncSeamShowsWaitingNetwork)
+                showSyncSeam(seam, kind: .pending, text: text, showsDot: true)
                 refreshSyncSeamPendingCount()
             } else {
                 hideSyncSeam(seam)
@@ -751,8 +815,9 @@ extension BearyChromeViewController {
                 let hadCount = self.syncSeamPendingCount > 0
                 self.syncSeamPendingCount = count
                 self.refreshSyncSeam()
-                // 计数涨落橙点轻弹（流程规格 150ms），首显不弹。
-                if hadCount, self.syncSeamWantsVisible,
+                // 计数涨落橙点轻弹（流程规格），首显不弹；
+                // 下拉中不弹，免得跟手形变打架。
+                if hadCount, !self.syncSeamPullActive, self.syncSeamWantsVisible,
                    self.syncSeamView?.currentKind == .pending {
                     self.syncSeamView?.bounceLabel()
                 }
@@ -767,16 +832,68 @@ extension BearyChromeViewController {
         syncSeamLingerWork = nil
     }
 
+    /// 待同步／失败收小字调度（Li 2026-12-21）：全线显
+    /// collapseDelay 后收成小字（去线去衬底，占位不收回、
+    /// 内容不跳）；同态同文案重复广播不重置，文案变重新展开。
+    /// 回调校验仍是同一态同一文案且不在下拉中才收，状态已变
+    /// 自动作废。
+    private func scheduleSyncSeamCollapse(kind: BearySyncSeamView.Kind,
+                                          text: String, showsDot: Bool) {
+        syncSeamCollapseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let seam = self.syncSeamView else { return }
+            self.syncSeamCollapseWork = nil
+            guard !self.syncSeamPullActive, self.syncSeamWantsVisible,
+                  seam.currentKind == kind, !seam.isCompact,
+                  self.syncSeamCollapseKey == "\(kind)|\(text)" else { return }
+            self.syncSeamCollapsedKind = kind
+            self.showSyncSeam(seam, kind: kind, text: text,
+                              showsDot: showsDot, forceCompact: true)
+        }
+        syncSeamCollapseWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + BearySyncSeamTiming.collapseDelay, execute: work)
+    }
+
+    private func cancelSyncSeamCollapse() {
+        syncSeamCollapseWork?.cancel()
+        syncSeamCollapseWork = nil
+        syncSeamCollapseKey = nil
+        syncSeamCollapsedKind = nil
+    }
+
     /// 显示缝线：显式目标态先落（syncSeamWantsVisible），触摸/
     /// 读屏只认目标态＋顶栏显隐，不认动画中途 alpha。已在展示
     /// 且文案未变时幂等不重播；状态切换同一组件原地过渡
     /// （Li 2026-12-18：不走整视图快照交叉淡化，字在组件内
-    /// 淡下换字再淡回、线色同帧切），显隐淡入淡出 0.25
-    /// easeInOut。顶栏收起时目标态仍为展示、alpha 0 且不可点，
+    /// 淡下换字再淡回、线色同帧切），显隐淡入淡出走
+    /// BearySyncSeamTiming.fade。顶栏收起时目标态仍为展示、alpha 0，
     /// 顶栏恢复时由 setHeaderVisible 按目标态淡回。
     private func showSyncSeam(_ seam: BearySyncSeamView, kind: BearySyncSeamView.Kind,
-                              text: String, showsDot: Bool = false) {
+                              text: String, showsDot: Bool = false,
+                              forceCompact: Bool = false) {
         cancelSyncSeamLinger()
+        // 收小字口径：待同步／失败先全线、到时收小字；已收且
+        // 同文案保持小字；文案变重新展开并重计时；其余态清掉。
+        let compact: Bool
+        if kind == .pending || kind == .failed {
+            let key = "\(kind)|\(text)"
+            if forceCompact || (syncSeamCollapsedKind == kind && syncSeamCollapseKey == key) {
+                compact = true
+                syncSeamCollapsedKind = kind
+                syncSeamCollapseKey = key
+            } else {
+                compact = false
+                if syncSeamCollapseKey != key || syncSeamCollapseWork == nil {
+                    syncSeamCollapsedKind = nil
+                    syncSeamCollapseKey = key
+                    scheduleSyncSeamCollapse(kind: kind, text: text, showsDot: showsDot)
+                }
+            }
+        } else {
+            compact = false
+            cancelSyncSeamCollapse()
+        }
         let wasVisible = syncSeamWantsVisible
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
@@ -789,37 +906,22 @@ extension BearyChromeViewController {
         if kind == .syncing, seam.currentKind != .syncing || !wasVisible {
             syncSeamSyncingVisibleSince = Date()
         }
-        // 无障碍分态（Gemini 规格）：同步中静态文本常更新、待同步/
-        // 失败按钮、失败带重试提示；不可见时 hide 侧整组隐藏。
+        // 无障碍分态：不点按（Li 2026-12-21）后全是静态文本，
+        // 同步中常更新；不可见时 hide 侧整组隐藏。
+        seam.accessibilityHint = nil
         switch kind {
-        case .pull:
+        case .pull, .pending, .stale, .offline:
             seam.accessibilityLabel = text
             seam.accessibilityTraits = .staticText
-            seam.accessibilityHint = nil
         case .syncing:
             seam.accessibilityLabel = NSLocalizedString("settings.sync_seam.syncing_diary", comment: "")
             seam.accessibilityTraits = [.staticText, .updatesFrequently]
-            seam.accessibilityHint = nil
         case .synced:
             seam.accessibilityLabel = NSLocalizedString("settings.sync.synced", comment: "")
             seam.accessibilityTraits = .staticText
-            seam.accessibilityHint = nil
-        case .pending:
-            seam.accessibilityLabel = text
-            seam.accessibilityTraits = .button
-            seam.accessibilityHint = nil
-        case .stale:
-            seam.accessibilityLabel = text
-            seam.accessibilityTraits = .button
-            seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
-        case .offline:
-            seam.accessibilityLabel = text
-            seam.accessibilityTraits = .button
-            seam.accessibilityHint = NSLocalizedString("settings.sync_seam.offline_hint", comment: "")
         case .failed:
             seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
-            seam.accessibilityTraits = .button
-            seam.accessibilityHint = NSLocalizedString("settings.lan_sync.sync_now", comment: "")
+            seam.accessibilityTraits = .staticText
         }
         // 状态跃迁播报：同步中→已同步、进入失败各播一次，同态重复不播。
         if kind == .synced, wasVisible, seam.currentKind == .syncing {
@@ -832,32 +934,33 @@ extension BearyChromeViewController {
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
         let onContentTop = seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
-        seam.isUserInteractionEnabled = chromeTopHideProgress < 0.5 && onContentTop
+        seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = !(chromeTopHideProgress < 0.5 && onContentTop)
         let target: CGFloat = 1 - chromeTopHideProgress
-        if wasVisible, seam.matches(kind: kind, text: text), seam.alpha == target {
+        if wasVisible, seam.matches(kind: kind, text: text, compact: compact),
+           seam.alpha == target {
             return
         }
         if wasVisible, headerVisible, !UIAccessibility.isReduceMotionEnabled {
             // 换字过渡：同一个组件自己变——字淡下、原地换字、
             // 淡回（morphConfigure），不生成快照视图冒充过渡；
             // alpha 本体不动（模型值已是 1）。
-            seam.morphConfigure(kind: kind, text: text, showsDot: showsDot)
+            seam.morphConfigure(kind: kind, text: text, showsDot: showsDot, compact: compact)
             if kind == .failed, !wasFailed { seam.shake() }
             if seam.alpha != target {
-                UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
+                UIView.animate(withDuration: BearySyncSeamTiming.fade, delay: 0,
                                options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
                     seam.alpha = target
                 }
             }
             return
         }
-        seam.configure(kind: kind, text: text, showsDot: showsDot)
+        seam.configure(kind: kind, text: text, showsDot: showsDot, compact: compact)
         if kind == .failed, !wasFailed { seam.shake() }
         if UIAccessibility.isReduceMotionEnabled {
             seam.alpha = target
         } else {
-            UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
+            UIView.animate(withDuration: BearySyncSeamTiming.fade, delay: 0,
                            options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
                 seam.alpha = target
             }
@@ -868,17 +971,15 @@ extension BearyChromeViewController {
     /// 无隐形热区）；完成回调只认目标态仍为 hidden 才真正藏，
     /// 不查 alpha——被 show 打断或顶栏切换都不复活/误藏。
     private func hideSyncSeam(_ seam: BearySyncSeamView) {
-        seam.stopSyncingAnimation()
         cancelSyncSeamLinger()
+        cancelSyncSeamCollapse()
         if syncSeamWantsVisible {
-            // 可见缝线淡出后进 3 秒冷却（流程规格防闪烁）。
-            syncSeamCooldownUntil = Date().addingTimeInterval(3)
+            // 可见缝线淡出后进冷却窗（流程规格防闪烁）。
+            syncSeamCooldownUntil = Date().addingTimeInterval(BearySyncSeamTiming.cooldown)
         }
         syncSeamWantsVisible = false
         // 不浮层占位收回（Li 2026-12-21）：内容随淡出收回。
         timelineVC?.setSyncSeamReserved(false)
-        // 按压中途被藏：先回落高亮，免得轻缩残留到下次显示。
-        if seam.isHighlighted { seam.isHighlighted = false }
         seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = true
         if UIAccessibility.isReduceMotionEnabled || seam.isHidden {
@@ -886,7 +987,7 @@ extension BearyChromeViewController {
             seam.isHidden = true
             return
         }
-        UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
+        UIView.animate(withDuration: BearySyncSeamTiming.fade, delay: 0,
                        options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
                        animations: { seam.alpha = 0 },
                        completion: { [weak self] finished in
@@ -895,93 +996,20 @@ extension BearyChromeViewController {
                        })
     }
 
-    private func clearSyncSeamWaitingNetwork() {
-        syncSeamWaitingWork?.cancel()
-        syncSeamWaitingWork = nil
-        syncSeamShowsWaitingNetwork = false
-    }
-
-    /// 缝线点按（Li 2026-12-16 按 Gemini 版逐态定，不进设置页）：
-    /// 同步中点线只轻提示「正在同步日记…」；待同步点线轻抖＋
-    /// 暂显「等待网络恢复…」2 秒，同时触发立即同步（能触发就
-    /// 触发，状态切同步中后由同步中字接管、暂态清掉）；失败
-    /// 点线重试进同步中。触发走与同步页同一 syncNow 入口；
-    /// 设置与冲突副本入口留在设置页。
-    @objc func didTapSyncSeam() {
-        let state = BearyEntrySync.shared.displaySyncState
-        if syncSeamOffline, state != .failed {
-            // 无网络点按只重检网络（Li 2026-12-19）：不进
-            // 「正在同步…」，仍无网络就留着此字，联网了退回
-            // 待同步／久未同步，再点才真同步。
-            refreshSyncSeam()
-            return
-        }
-        if syncSeamView?.currentKind == .stale, state != .syncing {
-            // 久未同步小字点按立即同步（Li 2026-12-19），
-            // 不抖、不显等待网络暂态。
-            if !BearyDevPreviewState.syncFailedPreview {
-                syncSeamShownSyncing = true
-                BearyEntrySync.shared.syncNow()
-            }
-            return
-        }
-        if state == .synced, syncSeamView?.currentKind == .pending {
-            // 已同步态下露出的待同步点按立即同步，不当淡出处理。
-            if !BearyDevPreviewState.syncFailedPreview {
-                syncSeamShownSyncing = true
-                BearyEntrySync.shared.syncNow()
-            }
-            return
-        }
-        if state == .synced {
-            // 「已同步」停留中点线立即加速淡出（流程规格）。
-            if let seam = syncSeamView { hideSyncSeam(seam) }
-            return
-        }
-        if state == .syncing {
-            showSyncSeamToast()
-            return
-        }
-        if state == .usingLocal {
-            syncSeamView?.shake()
-            syncSeamShowsWaitingNetwork = true
-            syncSeamWaitingWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.syncSeamWaitingWork = nil
-                self.syncSeamShowsWaitingNetwork = false
-                self.refreshSyncSeam()
-            }
-            syncSeamWaitingWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
-            refreshSyncSeam()
-        }
-        // 同步失败预览只演状态，不真跑同步（与同步页同口径）。
-        if !BearyDevPreviewState.syncFailedPreview {
-            BearyEntrySync.shared.syncNow()
-        }
-        // 只置标记不立即 refresh：此刻状态多半还没切到 syncing，
-        // 立即刷会走 usingLocal 分支把标记冲掉；等状态广播切到
-        // syncing 时标记已在，缝线当场切「同步中…」不等 2.5 秒。
-        syncSeamShownSyncing = true
-        if state == .failed {
-            BearyToast.show(in: view, message: NSLocalizedString("settings.data_status.resyncing", comment: ""))
-        }
-    }
-
     /// 下拉进度驱动缝线（Li 2026-12-16 三方定版）：progress 为
     /// 手指行程/140pt，0…1 橙墨两边往中间填、字「下拉同步」，
     /// 填满字变「松手同步」；填满松手后才变「正在同步」并真同步
     /// （beginPullSyncSeam），下拉中不冒充同步中。填满过程渐强
     /// 震动 60% selection／80% light／100% medium，一轮每档至多
     /// 一次（快拉跳档只震最高档，不叠震），遵守振动开关。
-    /// 过拉（progress>1）再拉 40pt 缝线原地形变跟手（Li
-    /// 2026-12-18：位置锚定不变、不整体缩放放大，同一组件
-    /// 线变粗／起伏变大／衬底延展），松手形变弹簧收回
-    /// （缝线侧 displayLink，与滚动位移互不打架）。
+    /// 过拉（progress>1）再拉 40pt 缝线原地形变跟手：线变粗／
+    /// 起伏变大／衬底延展，整条轻放大 3%＋新音效响一次（Li
+    /// 2026-12-21，覆盖 12-18 不整体缩放口径），松手形变弹簧
+    /// 收回（缝线侧 displayLink，与滚动位移互不打架）。
     /// nil＝未过阈值松手回弹，恢复状态机。用户主动下拉要给
     /// 反馈：置 syncSeamShownSyncing，完成时显「已同步」淡出，
-    /// 不套快同步静默。同步中再下拉不重复触发由时间线侧守卫。
+    /// 不套快同步静默。同步中下拉只显「正在同步」、不重复显
+    /// 下拉进度（Li 2026-12-21），不震不响。
     func updatePullSyncSeam(progress: CGFloat?) {
         guard let seam = syncSeamView else { return }
         if progress != nil, !syncSeamEnabled { return }
@@ -989,15 +1017,26 @@ extension BearyChromeViewController {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
             syncSeamPullHapticStage = 0
+            syncSeamOverpullSoundPlayed = false
             seam.springBackPullMorph()
             if BearyEntrySync.shared.displaySyncState == .syncing {
                 syncSeamShownSyncing = true
                 refreshSyncSeam()
-                seam.resumeInkAnimation()
             } else {
                 syncSeamShownSyncing = false
                 refreshSyncSeam()
             }
+            return
+        }
+        // 同步中下拉不重复进度：只显正在同步（虚线＋真实填色），手势
+        // 仍占缝线防状态机抢字，松手走 nil／begin 收尾。
+        if BearyEntrySync.shared.displaySyncState == .syncing {
+            syncSeamPullActive = true
+            syncSeamShownSyncing = true
+            cancelSyncSeamDelay()
+            seam.springBackPullMorph()
+            showSyncSeam(seam, kind: .syncing,
+                         text: BearySyncState.syncing.displayText)
             return
         }
         syncSeamPullActive = true
@@ -1013,7 +1052,15 @@ extension BearyChromeViewController {
             }
         }
         let overpull = max(0, progress - 1) * 140
-        seam.setPullMorph(min(1, overpull / 40))
+        let morph = min(1, overpull / 40)
+        seam.setPullMorph(morph)
+        // 过拉新音效一轮只响一次（Li 2026-12-21）：跨进过拉区
+        // 即响，与满格 medium 震同发不叠震；音效开关／静音键
+        // 走 BearySoundPlayer 既有口径，减动效照常响。
+        if morph > 0, !syncSeamOverpullSoundPlayed {
+            syncSeamOverpullSoundPlayed = true
+            BearySoundPlayer.play(.syncStretch)
+        }
         let text = progress >= 1
             ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
             : NSLocalizedString("settings.sync_seam.pull", comment: "")
@@ -1021,13 +1068,17 @@ extension BearyChromeViewController {
         seam.setPullInkProgress(progress)
     }
 
-    /// 下拉过阈值松手：进入同步中态，橙墨从当前进度续画。
+    /// 下拉过阈值松手：虚线底条出现、填色清零，之后跟真实
+    /// 同步进度走（Li 2026-12-21），不假填、不抖动。
     /// willSync 为 false 是时间线节流假完成（未真发 syncNow），完成不震。
     func beginPullSyncSeam(willSync: Bool = true) {
         guard let seam = syncSeamView else { return }
         guard syncSeamEnabled else { hideSyncSeam(seam); return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
+        syncSeamOverpullSoundPlayed = false
+        // 主动下拉是新一轮尝试，失败自动重试预算重置。
+        if willSync { syncSeamFailedAutoRetried = false }
         seam.springBackPullMorph()
         // 真发起同步才置待完成震标记；无网络不冒充同步中、也不置标记。
         syncSeamManualPullHapticPending = willSync && !syncSeamOffline
@@ -1040,17 +1091,20 @@ extension BearyChromeViewController {
         }
         syncSeamShownSyncing = true
         cancelSyncSeamDelay()
+        syncSeamProgressPeakLegs = 0
+        syncSeamProgressShown = 0
+        seam.setSyncProgress(0)
         showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
-        seam.resumeInkAnimation()
     }
 
     /// 下拉触发的刷新收尾：同步还在跑交状态机；失败/待同步如实
-    /// 恢复；已结束/纯本地画满显「已同步」停留淡出，主动下拉必有反馈。
+    /// 恢复；已结束/纯本地填满显「已同步」停留淡出，主动下拉必有反馈。
     func finishPullSyncSeam() {
         guard let seam = syncSeamView else { return }
         guard syncSeamEnabled else { hideSyncSeam(seam); return }
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
+        syncSeamOverpullSoundPlayed = false
         seam.springBackPullMorph()
         let state = BearyEntrySync.shared.displaySyncState
         if state == .syncing {
@@ -1084,18 +1138,13 @@ extension BearyChromeViewController {
         let linger = DispatchWorkItem { [weak self] in
             guard let self, let seam = self.syncSeamView else { return }
             self.syncSeamLingerWork = nil
+            // 下拉中旧回调不抢字：松手收尾按当时状态接管。
+            guard !self.syncSeamPullActive else { return }
             self.hideSyncSeam(seam)
         }
         syncSeamLingerWork = linger
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: linger)
-    }
-
-    /// 同步中点线轻提示：并入统一 BearyToast（surface3 底、墨字
-    /// 14pt、按内容定宽、主页面落点安全区上 76），不再自写深底
-    /// 白字小条。重复点按走 toast 同文案 3 秒去重，只出一条。
-    private func showSyncSeamToast() {
-        BearyToast.show(in: view,
-                        message: NSLocalizedString("settings.sync_seam.syncing_diary", comment: ""))
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + BearySyncSeamTiming.syncedLinger, execute: linger)
     }
 
     /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
@@ -1763,11 +1812,14 @@ private final class BearySyncSeamClipView: UIView {
     }
 }
 
-final class BearySyncSeamView: UIControl {
+final class BearySyncSeamView: UIView {
     enum Kind { case pull, syncing, synced, pending, failed, stale, offline }
 
     private var kind: Kind = .pending
     var currentKind: Kind { kind }
+    /// 收小字形态（Li 2026-12-21）：待同步／失败显一阵后
+    /// 去线去衬底只留小字，占位不变。
+    private(set) var isCompact = false
     private let label = UILabel()
     /// 衬底渐变：占位区内衬底，字线不叠
     /// 在图片／卡片上（Li 2026-12-16 深色截图：橙线压图、
@@ -1778,24 +1830,25 @@ final class BearySyncSeamView: UIControl {
     private let rightBase = CAShapeLayer()
     private let leftInk = CAShapeLayer()
     private let rightInk = CAShapeLayer()
-    /// 本轮橙墨开画时刻（完成时判断画满没有：没画满加速 .35 补满）。
-    private var inkStartTime: CFTimeInterval = 0
+    /// 同步中真实进度填色（0…1，宿主按在途腿数驱动）：
+    /// 松手清零，腿完成一档推进一档；完成切已同步填满。
+    private(set) var syncProgress: CGFloat = 0
     /// 抽屉推开内容的位移（宿主 applyChromeContentTransforms 驱动）：
     /// 缝线钉内容区顶部随内容走，与按压轻缩合成同一 transform。
     var drawerOffsetX: CGFloat = 0 {
-        didSet { applyCombinedTransform(animated: false) }
+        didSet { applyCombinedTransform() }
     }
     /// 列表离开顶部的距离（宿主 updateSyncSeamScroll 驱动）：
     /// 缝线在内容区最顶端，随日记同速上滑；下拉过顶（负值）
     /// 位置锚定不下移（Li 2026-12-18），只原地形变。与抽屉
     /// X 位移、按压轻缩合成同一 transform。
     var contentScrollDelta: CGFloat = 0 {
-        didSet { applyCombinedTransform(animated: false) }
+        didSet { applyCombinedTransform() }
     }
-    /// 下拉过拉形变量（Li 2026-12-18）：0…1 跟手，驱动同一
-    /// 组件原地形变——线变粗、手绘起伏变大、衬底向下延展；
-    /// 位置与整体尺寸不变、不走 transform 缩放。松手
-    /// displayLink 弹簧收回 0，收回期间滚动位移照常跟内容走。
+    /// 下拉过拉形变量：0…1 跟手，驱动同一组件原地形变——
+    /// 线变粗、手绘起伏变大、衬底向下延展，整条轻放大 3%
+    /// （Li 2026-12-21，合成进 applyCombinedTransform）。
+    /// 松手 displayLink 弹簧收回 0，收回期间滚动照常跟内容。
     private var pullMorph: CGFloat = 0
     private var pullMorphLink: CADisplayLink?
     private var pullMorphVelocity: CGFloat = 0
@@ -1810,6 +1863,7 @@ final class BearySyncSeamView: UIControl {
         pullMorphVelocity = 0
         pullMorph = UIAccessibility.isReduceMotionEnabled ? 0 : min(1, max(0, morph))
         applyPullMorph()
+        applyCombinedTransform()
     }
 
     /// 松手收回：欠阻尼弹簧约 0.3 秒回 0（轻微过冲读作弹
@@ -1822,6 +1876,7 @@ final class BearySyncSeamView: UIControl {
         guard pullMorph != 0, !UIAccessibility.isReduceMotionEnabled else {
             pullMorph = 0
             applyPullMorph()
+            applyCombinedTransform()
             return
         }
         pullMorphLastTime = CACurrentMediaTime()
@@ -1849,11 +1904,12 @@ final class BearySyncSeamView: UIControl {
             pullMorphLink = nil
         }
         applyPullMorph()
+        applyCombinedTransform()
     }
 
     /// 形变量落到组件自身几何：底线 2.0→2.7、橙墨 2.2→3.1
     /// 变粗，起伏与衬底延展在 layoutSubviews 按同一量算；
-    /// 帧与位置不动，字不缩放。
+    /// 整条放大走 transform（applyCombinedTransform）。
     private func applyPullMorph() {
         let m = min(1, max(0, pullMorph))
         // 关隐式动画：线宽逐帧跟手，不被 CA 默认 0.25 秒拖尾。
@@ -1868,38 +1924,34 @@ final class BearySyncSeamView: UIControl {
     /// 同一组件换字（Li 2026-12-18）：字淡下、原地换字、
     /// 淡回，线色/线型随 configure 同帧切；不生成快照视图。
     /// 连换字只认最后一代，旧 completion 不回滚文案。
-    func morphConfigure(kind: Kind, text: String, showsDot: Bool = false) {
+    func morphConfigure(kind: Kind, text: String, showsDot: Bool = false,
+                        compact: Bool = false) {
         textMorphGeneration += 1
         let generation = textMorphGeneration
-        UIView.animate(withDuration: 0.08, delay: 0, // beary-lint: allow
+        UIView.animate(withDuration: BearySyncSeamTiming.textMorphOut, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                        animations: { self.label.alpha = 0.2 },
                        completion: { _ in
                            guard generation == self.textMorphGeneration else { return }
-                           self.configure(kind: kind, text: text, showsDot: showsDot)
-                           UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
+                           self.configure(kind: kind, text: text, showsDot: showsDot,
+                                          compact: compact)
+                           UIView.animate(withDuration: BearySyncSeamTiming.textMorphIn, delay: 0,
                                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
                                self.label.alpha = 1
                            }
                        })
     }
 
-    private func applyCombinedTransform(animated: Bool) {
-        let press = isHighlighted && !UIAccessibility.isReduceMotionEnabled
-            ? CGAffineTransform(scaleX: 0.99, y: 0.94) : .identity
+    private func applyCombinedTransform() {
         // 下拉过顶位置锚定（Li 2026-12-18）：负 delta 不下移，
         // 缝线钉在内容区最顶端原地形变；上滑照常跟内容走。
-        // 过拉形变走线形几何（applyPullMorph），不进 transform。
+        // 过拉整条轻放大 3%（Li 2026-12-21）：与线形形变同一
+        // 量、同一弹簧收回；减动效时 pullMorph 恒 0 不放大。
+        let scale = 1 + 0.03 * min(1, max(0, pullMorph))
         let target = CGAffineTransform(translationX: drawerOffsetX,
-                                       y: -max(0, contentScrollDelta)).concatenating(press)
-        if animated {
-            UIView.animate(withDuration: 0.12, delay: 0, // beary-lint: allow
-                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-                self.transform = target
-            }
-        } else {
-            transform = target
-        }
+                                       y: -max(0, contentScrollDelta))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+        transform = target
     }
 
     // 缝线五色走 BearyColors seam* token（2026-12-17 收 token，值不变）。
@@ -1915,7 +1967,7 @@ final class BearySyncSeamView: UIControl {
         backdrop.locations = [0, 0.72, 1]
         layer.addSublayer(backdrop)
         isAccessibilityElement = true
-        accessibilityTraits = .button
+        accessibilityTraits = .staticText
         // 11pt semibold scaled 跟系统字号（批3 1F）、字距 .02em、单行。
         label.font = BearyDynamicType.syncSeamFont()
         label.adjustsFontForContentSizeCategory = true
@@ -1940,41 +1992,27 @@ final class BearySyncSeamView: UIControl {
             label.centerXAnchor.constraint(equalTo: centerXAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        // 常驻 boil 门控变化（减动效／低电量开）即停抖，橙墨进度保留。
-        for name in BearyMotion.persistentAnimationGateNotifications {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(persistentAnimationGateChanged),
-                name: name, object: nil)
-        }
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func persistentAnimationGateChanged() {
-        if !BearyMotion.allowsPersistentAnimation { stopBoil() }
-    }
-
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 热区上下各外扩 4pt 至 44（视觉 36 不变，HIG 最小触控高）。
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: 0, dy: -4).contains(point)
-    }
-
     /// 当前是否已是该状态字（同文案重复广播幂等判断）。
-    func matches(kind: Kind, text: String) -> Bool {
-        self.kind == kind && label.text == text
+    func matches(kind: Kind, text: String, compact: Bool = false) -> Bool {
+        self.kind == kind && label.text == text && isCompact == compact
     }
 
-    /// 配置状态：字（待同步带橙点前缀、等待网络暂态不带）、线色/
-    /// 线型、橙墨开画/清零、boil 起停。返回是否真变了。
+    /// 配置状态：字（待同步带橙点前缀）、线色/
+    /// 线型、橙墨填色。返回是否真变了。
     @discardableResult
-    func configure(kind: Kind, text: String, showsDot: Bool = false) -> Bool {
-        let changed = self.kind != kind || label.text != text
-        let wasSyncing = self.kind == .syncing
+    func configure(kind: Kind, text: String, showsDot: Bool = false,
+                   compact: Bool = false) -> Bool {
+        let changed = self.kind != kind || label.text != text || isCompact != compact
         self.kind = kind
+        isCompact = compact
         let textColor = kind == .failed ? Self.failColor : Self.labelColor
         let attributed = NSMutableAttributedString()
         if showsDot {
@@ -1988,23 +2026,24 @@ final class BearySyncSeamView: UIControl {
         label.attributedText = attributed
         switch kind {
         case .pull:
-            // 下拉中：停 boil，橙墨进度由 setPullInkProgress 跟手，
+            // 下拉中：橙墨进度由 setPullInkProgress 跟手，
             // 这里不清零也不自动画。
-            stopBoil()
+            break
         case .syncing:
-            if !wasSyncing { startInkAnimation() }
+            // 虚线底条＋填色跟真实进度（Li 2026-12-21）：
+            // 松手清零后按腿完成推进，无线字抖动。
+            setInkStrokeEnd(syncProgress)
         case .synced:
-            stopBoil()
             setInkStrokeEnd(1)
         case .pending, .failed, .stale, .offline:
-            stopBoil()
             setInkStrokeEnd(0)
         }
-        // 久未同步／无网络只留小字（Li 2026-12-19）：线与
-        // 衬底全藏，不加线、不加胶囊；下拉积攒／同步中只显
-        // 橙段，不留全程淡底线。
-        let textOnly = kind == .stale || kind == .offline
-        let hideBase = textOnly || kind == .pull || kind == .syncing
+        // 久未同步／无网络只留小字（Li 2026-12-19），待同步／
+        // 失败收小字同形（Li 2026-12-21）：线与衬底全藏；
+        // 下拉积攒／同步中只显橙段，不留全程淡底线。
+        let textOnly = kind == .stale || kind == .offline || compact
+        // 同步中显虚线底条（Li 2026-12-21），下拉只显橙段。
+        let hideBase = textOnly || kind == .pull
         leftBase.isHidden = hideBase
         rightBase.isHidden = hideBase
         leftInk.isHidden = textOnly
@@ -2025,9 +2064,8 @@ final class BearySyncSeamView: UIControl {
         rightInk.removeAnimation(forKey: "inkDraw")
     }
 
-    /// 下拉进度：橙墨 strokeEnd 直接跟手（0…1），停 boil 与自动绘制。
+    /// 下拉进度：橙墨 strokeEnd 直接跟手（0…1）。
     func setPullInkProgress(_ progress: CGFloat) {
-        stopBoil()
         leftInk.removeAnimation(forKey: "inkDraw")
         rightInk.removeAnimation(forKey: "inkDraw")
         CATransaction.begin()
@@ -2037,131 +2075,57 @@ final class BearySyncSeamView: UIControl {
         CATransaction.commit()
     }
 
-    /// 松手触发后橙墨从当前进度续画到满（0.6s easeOut）＋boil。
-    func resumeInkAnimation() {
-        inkStartTime = CACurrentMediaTime()
+    /// 同步中真实进度填色：宿主按在途腿数算好比例喂进来，
+    /// 橙墨平滑推进到该档；不在同步中态只记值，configure
+    /// 切同步中时落位。减动效直落。
+    func setSyncProgress(_ fraction: CGFloat) {
+        syncProgress = min(1, max(0, fraction))
+        guard kind == .syncing else { return }
         let current = leftInk.presentation()?.strokeEnd ?? leftInk.strokeEnd
-        setInkStrokeEnd(1)
-        guard BearyMotion.animated(true), current < 1 else { return }
+        setInkStrokeEnd(syncProgress)
+        guard !UIAccessibility.isReduceMotionEnabled, current != syncProgress else { return }
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = current
-        draw.toValue = 1
-        draw.duration = 0.6 // beary-lint: allow
+        draw.toValue = syncProgress
+        draw.duration = BearySyncSeamTiming.inkProgress
         draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
         leftInk.add(draw, forKey: "inkDraw")
         rightInk.add(draw, forKey: "inkDraw")
-        startBoil()
     }
 
-    /// 橙墨向心绘制：左右同时从最外侧往中间画 1.6s，CSS ease
-    /// 曲线 (0.25,0.1,0.25,1)，停终点；boil 离散微颤线字同动。
-    /// 减动效／低电量：不 boil，橙墨进度推进保留（规格）。
-    private func startInkAnimation() {
-        inkStartTime = CACurrentMediaTime()
-        setInkStrokeEnd(1)
-        let draw = CABasicAnimation(keyPath: "strokeEnd")
-        draw.fromValue = 0
-        draw.toValue = 1
-        draw.duration = 1.6 // beary-lint: allow
-        draw.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
-        leftInk.add(draw, forKey: "inkDraw")
-        rightInk.add(draw, forKey: "inkDraw")
-        startBoil()
-    }
-
-    /// boil 无限微颤唯一入口：常驻动画统一门控（减动效／低电量
-    /// 不抖），橙墨有限绘制不受此门影响、照常推进。
-    private func startBoil() {
-        guard BearyMotion.allowsPersistentAnimation else { return }
-        let boil = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        boil.values = [0.0, 0.6, -0.4]
-        boil.keyTimes = [0.0, 0.5, 1.0]
-        boil.calculationMode = .discrete
-        boil.duration = 0.34 // beary-lint: allow
-        boil.repeatCount = .infinity
-        boil.isRemovedOnCompletion = false
-        for line in [leftBase, rightBase, leftInk, rightInk] {
-            line.add(boil, forKey: "boil")
-        }
-        // 字跟线同相位一起抖（Li 2026-12-16）：同一 boil 动画
-        // 挂 label 层，不另加一套抖动。
-        label.layer.add(boil, forKey: "boil")
-    }
-
-    private func stopBoil() {
-        for line in [leftBase, rightBase, leftInk, rightInk] {
-            line.removeAnimation(forKey: "boil")
-        }
-        label.layer.removeAnimation(forKey: "boil")
-    }
-
-    func stopSyncingAnimation() {
-        stopBoil()
-    }
-
-    /// 待同步计数变化时字（含橙点）轻弹一次（150ms 放大回弹）。
+    /// 待同步计数变化时字（含橙点）轻弹一次（放大回弹）。
     func bounceLabel() {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
-        UIView.animate(withDuration: 0.075, delay: 0, // beary-lint: allow
+        UIView.animate(withDuration: BearySyncSeamTiming.labelBounceHalf, delay: 0,
                        options: [.curveEaseOut, .allowUserInteraction],
                        animations: { self.label.transform = CGAffineTransform(scaleX: 1.12, y: 1.12) },
                        completion: { _ in
-                           UIView.animate(withDuration: 0.075, delay: 0, // beary-lint: allow
+                           UIView.animate(withDuration: BearySyncSeamTiming.labelBounceHalf, delay: 0,
                                           options: [.curveEaseIn, .allowUserInteraction]) {
                                self.label.transform = .identity
                            }
                        })
     }
 
-    /// 同步完成收尾：橙墨没画满（显示不足 1.6s）不瞬间跳满，
-    /// 剩余进度 .35s 平滑画满再回调切「已同步」；已画满直接回调。
+    /// 同步完成收尾：填色直接满格再回调切「已同步」。
     func finishInkAnimation(completion: @escaping () -> Void) {
-        stopBoil()
-        let elapsed = CACurrentMediaTime() - inkStartTime
-        guard kind == .syncing, elapsed < 1.6,
-              !UIAccessibility.isReduceMotionEnabled else {
-            setInkStrokeEnd(1)
-            completion()
-            return
-        }
-        let current = leftInk.presentation()?.strokeEnd ?? 1
+        syncProgress = 1
         setInkStrokeEnd(1)
-        let draw = CABasicAnimation(keyPath: "strokeEnd")
-        draw.fromValue = current
-        draw.toValue = 1
-        draw.duration = 0.35 // beary-lint: allow
-        draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(completion)
-        leftInk.add(draw, forKey: "inkDraw")
-        rightInk.add(draw, forKey: "inkDraw")
-        CATransaction.commit()
+        completion()
     }
 
-    /// 轻抖一次（.4s ±3pt，keyTimes 0/.25/.75/1 easeInOut）：
-    /// 待同步点按与失败首次出现；减动效不抖。
+    /// 轻抖一次（±3pt，keyTimes 0/.25/.75/1 easeInOut）：
+    /// 失败首次出现；减动效不抖。
     func shake() {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
         anim.values = [0.0, -3.0, 3.0, 0.0]
         anim.keyTimes = [0.0, 0.25, 0.75, 1.0]
-        anim.duration = 0.4 // beary-lint: allow
+        anim.duration = BearySyncSeamTiming.shake
         anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         // additive：叠在抽屉位移上抖，不把缝线拽回原位。
         anim.isAdditive = true
         layer.add(anim, forKey: "seamShake")
-    }
-
-    /// 按压反馈：全宽缝线只轻缩不抢 alpha，0.12 秒；减动效只淡字。
-    override var isHighlighted: Bool {
-        didSet {
-            guard isHighlighted != oldValue else { return }
-            if UIAccessibility.isReduceMotionEnabled {
-                label.alpha = isHighlighted ? 0.6 : 1
-                return
-            }
-            applyCombinedTransform(animated: true)
-        }
     }
 
     private func refreshBackdropColors() {
@@ -2180,8 +2144,9 @@ final class BearySyncSeamView: UIControl {
         let base = (kind == .failed ? Self.failColor : Self.baseColor).resolvedColor(with: trait)
         leftBase.strokeColor = base.cgColor
         rightBase.strokeColor = base.cgColor
-        leftBase.lineDashPattern = kind == .pending ? [5, 5] : nil
-        rightBase.lineDashPattern = kind == .pending ? [5, 5] : nil
+        let dashed = kind == .pending || kind == .syncing
+        leftBase.lineDashPattern = dashed ? [5, 5] : nil
+        rightBase.lineDashPattern = dashed ? [5, 5] : nil
         let ink = Self.inkColor.resolvedColor(with: trait)
         leftInk.strokeColor = ink.cgColor
         rightInk.strokeColor = ink.cgColor

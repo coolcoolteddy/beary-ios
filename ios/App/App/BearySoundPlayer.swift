@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 // MARK: - 音效播放器（2026-10-29 音效包接入，Li 定用助理代码合成版）
-// 音频文件：App/Sounds/*.wav（本枚举 8 个，另 3 个 notif_* 归本地通知，Bundle.main Resources 平铺，
+// 音频文件：App/Sounds/*.wav（本枚举 9 个，另 3 个 notif_* 归本地通知，Bundle.main Resources 平铺，
 // 与 Lottie json 同款入包口径）；播放口径与 BearyHaptics 三件套同款：
 // 音效只叠加在震动之上、绝不替代震动；不拿减动效门控（减动效只管视觉，
 // 震动与音效照常给）；唯一门控是设置页“音效”开关 + 系统静音键。
@@ -17,6 +17,8 @@ enum BearySound: String, CaseIterable {
     case deleteSwoosh = "delete_swoosh"
     case refuseBonk = "refuse_bonk"
     case loginChime = "login_chime"
+    /// 同步条过拉（Li 2026-12-21 新造）：轻拉伸上滑音，非点按声。
+    case syncStretch = "sync_stretch"
 }
 
 enum BearySoundPlayer {
@@ -52,7 +54,7 @@ enum BearySoundPlayer {
     /// 播放器、就绪后符合新鲜度才播放（见 play 未命中路径），播完回池
     /// 时按上限丢弃多余。
     private static let maxPooledPerSound = 2
-    /// 审计动效组：全部 8 音在启动或闲时预热解码（旧口径只预热 3 音，
+    /// 审计动效组：全部 9 音在启动或闲时预热解码（旧口径只预热 3 音，
     /// 其余音首次播放走主线程文件 IO）；预热只做后台解码，不改音色、
     /// 音量与触发点，门控仍是设置页开关 + .ambient + mixWithOthers。
     private static let prewarmSounds: [BearySound] = BearySound.allCases
@@ -67,7 +69,7 @@ enum BearySoundPlayer {
     /// prepareToPlay）只在这里做，绝不上主线程；播放调用本身只做取池 + play()。
     private static let poolQueue = DispatchQueue(label: "com.beary.soundPool", qos: .utility)
 
-    /// 审计动效组：启动时调用（见 AppDelegate），后台解码全部 8 音；
+    /// 审计动效组：启动时调用（见 AppDelegate），后台解码全部 9 音；
     /// 与 play 内的 schedulePrewarmIfNeeded 共用一次门控，重复调用无额外开销。
     /// 第三轮审计 14：音效关闭时不排预热（门控在这里，任何调用点都安全）；
     /// 用户重新开启音效时由开关回调再调一次（一次门控尚未消耗，仍可调度）。
