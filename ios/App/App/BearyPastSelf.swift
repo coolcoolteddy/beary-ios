@@ -780,7 +780,7 @@ final class PastSelfIconView: UIView {
                 imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
                 imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
                 widthAnchor.constraint(equalToConstant: pointSize),
-                heightAnchor.constraint(equalToConstant: pointSize),
+                heightAnchor.constraint(equalToConstant: pointSize).bearyPriority998(),
             ])
             accessibilityLabel = imagesetName
         } else {
@@ -788,7 +788,7 @@ final class PastSelfIconView: UIView {
             layer.applyLineBorder()
             layer.cornerRadius = BearyCorners.single
             NSLayoutConstraint.activate([
-                heightAnchor.constraint(equalToConstant: 20),
+                heightAnchor.constraint(equalToConstant: 20).bearyPriority998(),
             ])
             accessibilityLabel = imagesetName + NSLocalizedString("common.icon_pending_registration_suffix", comment: "")
         }
@@ -837,7 +837,7 @@ final class PastSelfComposeView: UIView, UITextViewDelegate {
             textView.leadingAnchor.constraint(equalTo: leadingAnchor),
             textView.trailingAnchor.constraint(equalTo: trailingAnchor),
             textView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 88),
+            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 88).bearyPriority998(),
             textView.heightAnchor.constraint(lessThanOrEqualToConstant: 240),
             // 间距 token 不在 BearyCoreTests target，本文件双 target 编译，内边距留字面量。
             placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 10),

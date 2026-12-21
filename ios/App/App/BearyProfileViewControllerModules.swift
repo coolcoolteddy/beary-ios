@@ -108,7 +108,7 @@ extension BearyProfileViewController {
         thisDayRow.alignment = .top
         NSLayoutConstraint.activate([
             thisDayThumbView.widthAnchor.constraint(equalToConstant: 72),
-            thisDayThumbView.heightAnchor.constraint(equalToConstant: 72),
+            thisDayThumbView.heightAnchor.constraint(equalToConstant: 72).bearyPriority998(),
         ])
         let thisDayThumbTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
         thisDayThumbView.isUserInteractionEnabled = true
@@ -122,11 +122,12 @@ extension BearyProfileViewController {
         pastSelfEntryRow.addArrangedSubview(pastSelfEntryIconView)
         pastSelfEntryRow.addArrangedSubview(pastSelfEntryButton)
         // 独立留话行形态（无往年篇、锚今天篇）行尾 chevron；卡内形态隐藏，
-        // 由 renderPastSelfThisDay 按语境开关。spacer 撑开把 chevron 推到行尾。
-        let pastSelfEntrySpacer = UIView()
-        pastSelfEntrySpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        pastSelfEntryRow.addArrangedSubview(pastSelfEntrySpacer)
+        // 由 renderPastSelfThisDay 按语境开关。入口钮横向 hugging low 撑满
+        // 剩余行宽把 chevron 推到行尾，整行可点（旧 spacer 占宽时只有
+        // 文字宽可点、高约 20，点不进去）；行高最小 44 满足热区。
+        pastSelfEntryButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
         pastSelfEntryRow.addArrangedSubview(pastSelfEntryChevronView)
+        pastSelfEntryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
         pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeSubmitButton)
         pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeCancelButton)
         pastSelfComposeSection.addArrangedSubview(pastSelfComposeView)
@@ -150,9 +151,9 @@ extension BearyProfileViewController {
         pastSelfComposeCancelButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
         pastSelfRevokeButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
         NSLayoutConstraint.activate([
-            pastSelfComposeSubmitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            pastSelfComposeCancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            pastSelfRevokeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            pastSelfComposeSubmitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
+            pastSelfComposeCancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
+            pastSelfRevokeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
         pastSelfComposeView.onTextChange = { [weak self] text in
             self?.pastSelfThisDayDraft = text
@@ -161,7 +162,7 @@ extension BearyProfileViewController {
         // —— 过去的自己对话（送达卡；模块栈顶，见 renderPastSelfDelivery）。
         pastSelfDeliveryCard.contentStack.addArrangedSubview(pastSelfDeliveryStack)
         NSLayoutConstraint.activate([
-            thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).bearyPriority998(),
         ])
 
         // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
@@ -186,7 +187,7 @@ extension BearyProfileViewController {
         randomRow.alignment = .top
         NSLayoutConstraint.activate([
             randomThumbView.widthAnchor.constraint(equalToConstant: 72),
-            randomThumbView.heightAnchor.constraint(equalToConstant: 72),
+            randomThumbView.heightAnchor.constraint(equalToConstant: 72).bearyPriority998(),
         ])
         let randomThumbTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
         randomThumbView.isUserInteractionEnabled = true
@@ -195,14 +196,14 @@ extension BearyProfileViewController {
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
         randomCard.contentStack.addArrangedSubview(randomShuffleButton)
         NSLayoutConstraint.activate([
-            randomShuffleButton.heightAnchor.constraint(equalToConstant: 44),
+            randomShuffleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
         // —— 年度回顾入口：当年累计行 + 进入年报最小版的钮。
         yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
         yearCard.contentStack.addArrangedSubview(yearOpenButton)
         NSLayoutConstraint.activate([
-            yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
         modulesStack.addArrangedSubview(pastSelfDeliveryCard)

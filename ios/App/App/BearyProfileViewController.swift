@@ -411,12 +411,12 @@ class BearyProfileViewController: UIViewController {
             thisDayTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
             thisDayTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
             thisDayTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
-            thisDayTagsStack.heightAnchor.constraint(equalToConstant: 44),
+            thisDayTagsStack.heightAnchor.constraint(equalToConstant: 44).bearyPriority998(),
         ])
         return scrollValue
     }()
     lazy var thisDayTagsHeightConstraint: NSLayoutConstraint = {
-        thisDayTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
+        thisDayTagsScrollView.heightAnchor.constraint(equalToConstant: 44).bearyPriority998()
     }()
     lazy var thisDayExpandButton: UIButton = {
         // polish-p1-16：Hit44 扩命中至 44，帧高 32 视觉不变。
@@ -453,9 +453,6 @@ class BearyProfileViewController: UIViewController {
     /// 地图行是否有带地点日记（renderModules 按地图聚合同源谓词缓存，
     /// layoutModuleLayer 只读；切账号清零，加载未到齐不露行）。
     var mapEntryHasLocatedEntries = false
-    /// 独立留话行形态入口行最小高（24＋卡上下内边距 12×2=48 行高）；
-    /// 卡内形态不激活，视觉不变。
-    var pastSelfEntryRowHeightConstraint: NSLayoutConstraint?
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（官方 shuffle
     /// 图标左侧 16pt + 文字，不用 icon_refresh 顶替）。
@@ -478,8 +475,8 @@ class BearyProfileViewController: UIViewController {
         return stackValue
     }()
     let pastSelfEntryIconView = PastSelfIconView(imagesetName: "icon_past_present", pointSize: 20)
-    lazy var pastSelfEntryButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
+    lazy var pastSelfEntryButton: BearyHit44Button = {
+        let buttonValue = BearyHit44Button(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("pastself.leave_message_button", comment: ""), for: .normal)
         // 审计-个人页设置：橙色正文对比度约 2.20:1 低于 AA，改深橙文字 token；
@@ -507,9 +504,11 @@ class BearyProfileViewController: UIViewController {
         let imageView = BearyIconImageView.make(
             image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16),
             isHidden: true)
+        let chevronHeight = imageView.heightAnchor.constraint(equalToConstant: 16)
+        chevronHeight.priority = UILayoutPriority(rawValue: 998)
         NSLayoutConstraint.activate([
             imageView.widthAnchor.constraint(equalToConstant: 16),
-            imageView.heightAnchor.constraint(equalToConstant: 16),
+            chevronHeight,
         ])
         return imageView
     }()
@@ -724,12 +723,12 @@ class BearyProfileViewController: UIViewController {
             randomTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
             randomTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
             randomTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
-            randomTagsStack.heightAnchor.constraint(equalToConstant: 44),
+            randomTagsStack.heightAnchor.constraint(equalToConstant: 44).bearyPriority998(),
         ])
         return scrollValue
     }()
     lazy var randomTagsHeightConstraint: NSLayoutConstraint = {
-        randomTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
+        randomTagsScrollView.heightAnchor.constraint(equalToConstant: 44).bearyPriority998()
     }()
     lazy var randomShuffleButton: UIButton = {
         let buttonValue = UIButton(type: .system)

@@ -244,10 +244,7 @@ extension BearyProfileViewController {
         for arrangedView in thisDayCard.contentStack.arrangedSubviews {
             arrangedView.isHidden = rowMode && arrangedView !== pastSelfThisDaySection
         }
-        if pastSelfEntryRowHeightConstraint == nil {
-            pastSelfEntryRowHeightConstraint = pastSelfEntryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
-        }
-        pastSelfEntryRowHeightConstraint?.isActive = rowMode
+        // 入口行最小高 44 在搭建时恒激活（热区），两形态同高，不随形态开关。
     }
 
     /// 独立留话行锚点：今天写的篇（各篇自身时区年月日=今天，与那年今日
