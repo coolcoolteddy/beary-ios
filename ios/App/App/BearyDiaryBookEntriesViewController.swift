@@ -63,7 +63,8 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private var headerCollapsedConstraint: NSLayoutConstraint?
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyContainer = UIView()
-    private let stateLabel = UILabel()
+    /// 空态走统一 BearyStateView（规范 §9：图标圆＋一行标题、无副文无按钮）。
+    private let emptyStateView = BearyStateView()
     private var batchSelect: BearyBatchSelectController?
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；标签页同款）。
@@ -104,17 +105,12 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         tableView.estimatedRowHeight = 240
         tableView.register(BearyDiaryCardCell.self, forCellReuseIdentifier: "BearyDiaryCardCell")
         view.addSubview(tableView)
-        stateLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateLabel.font = BearyDynamicType.captionFont()
-        stateLabel.adjustsFontForContentSizeCategory = true
-        stateLabel.textColor = BearyColors.gray
-        stateLabel.textAlignment = .center
-        stateLabel.numberOfLines = 0
-        stateLabel.isHidden = true
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
         // 空态进表尾滚动层（与时间线同口径）：容器高＝表高，中心坐
         // 上三分之一，下拉回弹同拍；不再覆盖层居中贴屏。
         emptyContainer.backgroundColor = BearyColors.bg
-        emptyContainer.addSubview(stateLabel)
+        emptyContainer.addSubview(emptyStateView)
         let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
         colWidth.priority = .defaultHigh
         let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
@@ -127,10 +123,10 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             colCap,
             colWidth,
-            stateLabel.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            BearyStateView.upperThirdCenterYConstraint(for: stateLabel, in: emptyContainer),
-            stateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
-            stateLabel.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: emptyContainer),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
         reload()
         installBatchSelect()
@@ -305,19 +301,21 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     private func refreshEmptyState() {
         if entries.isEmpty {
+            let emptyTitle: String
             switch filter {
             case .all:
-                stateLabel.text = NSLocalizedString("books.empty_all", comment: "")
+                emptyTitle = NSLocalizedString("books.empty_all", comment: "")
             case .uncategorized, .book:
-                stateLabel.text = NSLocalizedString("books.empty_entries", comment: "")
+                emptyTitle = NSLocalizedString("books.empty_entries", comment: "")
             }
-            stateLabel.isHidden = false
+            emptyStateView.configure(kind: .empty, title: emptyTitle, subtitle: nil, iconName: "icon_diary", actionTitle: nil)
+            emptyStateView.isHidden = false
             if tableView.tableFooterView !== emptyContainer {
                 tableView.tableFooterView = emptyContainer
             }
             resizeEmptyFooter()
         } else {
-            stateLabel.isHidden = true
+            emptyStateView.isHidden = true
             if tableView.tableFooterView === emptyContainer {
                 tableView.tableFooterView = nil
             }

@@ -95,12 +95,13 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         rangeLabel.textColor = BearyColors.gray
         rangeLabel.numberOfLines = 0
 
-        // 预告卡：浅橙底＋橙描边，两行说清将导入／跳过重复／照片原图／未导入。
+        // 预告卡：浅橙底＋深橙描边（1pt 小描边走 deepOrangeText，规范 §7；
+        // 0.08 橙底是大面积淡填充保留），两行说清将导入／跳过重复／照片原图／未导入。
         forecastCard.translatesAutoresizingMaskIntoConstraints = false
         forecastCard.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.08)
         forecastCard.layer.cornerRadius = BearyCorners.single
         forecastCard.layer.borderWidth = 1
-        forecastCard.layer.bearyDynamicBorderColor = BearyColors.orange
+        forecastCard.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
         forecastCard.clipsToBounds = true
         forecastLabel.translatesAutoresizingMaskIntoConstraints = false
         forecastLabel.font = BearyDynamicType.diaryBodyFont()

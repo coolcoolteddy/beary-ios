@@ -933,7 +933,9 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         transcribeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         transcribeButton.titleLabel?.numberOfLines = 0
         transcribeButton.titleLabel?.textAlignment = .center
-        transcribeButton.layer.borderColor = BearyColors.orange.cgColor
+        // 1pt 小描边走 deepOrangeText＋动态边框唯一写入口（规范 §7），
+        // 深浅切换由集中重刷跟随，不再直写 CGColor＋手写 trait 重赋。
+        transcribeButton.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
         transcribeButton.layer.borderWidth = 1
         transcribeButton.clipsToBounds = true
         transcribeButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: BearySpace.xxl, bottom: BearySpace.md, right: BearySpace.xxl)
@@ -1052,11 +1054,6 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             extraBottomInset: extraBottomInset,
             minimumHeight: state == .recorded ? 208 : 0
         )
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        transcribeButton.layer.borderColor = BearyColors.orange.resolvedColor(with: traitCollection).cgColor
     }
 
     // MARK: - 状态

@@ -327,7 +327,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
     /// 按缓存的 diff 结果渲染：动态字号变化只走这里，不重算。
     /// 改动＝橙底纹＋下划线（不只靠颜色）；删除＝灰红删除线；
-    /// 新增＝淡显＋下划线；折叠删除＝一行占位，点按展开。
+    /// 新增＝淡显＋淡橙底＋深橙下划线；折叠删除＝一行占位，点按展开。
     private func renderDiff() {
         guard let result = diffResult else { return }
         let paragraph = NSMutableParagraphStyle()
@@ -362,8 +362,11 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
             case .added:
                 var attrs = base
                 attrs[.foregroundColor] = BearyColors.alpha(BearyColors.ink, 0.75)
+                // 新增段权重：深橙下划线（规范 §7 小前景）＋0.12 淡橙底，
+                // 仍明显弱于变更段 0.35 底／0.85 高亮，不混淆两态。
+                attrs[.backgroundColor] = BearyColors.alpha(BearyColors.orange, 0.12)
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                attrs[.underlineColor] = BearyColors.orange
+                attrs[.underlineColor] = BearyColors.deepOrangeText
                 attributed.append(NSAttributedString(string: segment.newText, attributes: attrs))
             case .deleted:
                 var attrs = base
